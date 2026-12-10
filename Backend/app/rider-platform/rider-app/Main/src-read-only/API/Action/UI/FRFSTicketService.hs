@@ -110,36 +110,28 @@ type API =
                     )
                       :<|> ( ( TokenAuth
                                  :> ( "frfs"
-                                        :> ( "stations"
+                                        :> ( "routesV2"
                                                :> ( QueryParam
-                                                      "city"
-                                                      Kernel.Types.Beckn.Context.City
+                                                      "endStationCode"
+                                                      Data.Text.Text
                                                       :> ( QueryParam
-                                                             "endStationCode"
-                                                             Data.Text.Text
+                                                             "platformType"
+                                                             Domain.Types.IntegratedBPPConfig.PlatformType
                                                              :> ( QueryParam
-                                                                    "location"
-                                                                    Kernel.External.Maps.Types.LatLong
+                                                                    "serviceTier"
+                                                                    BecknV2.FRFS.Enums.ServiceTierType
                                                                     :> ( QueryParam
-                                                                           "minimalData"
-                                                                           Kernel.Prelude.Bool
-                                                                           :> ( QueryParam
-                                                                                  "platformType"
-                                                                                  Domain.Types.IntegratedBPPConfig.PlatformType
-                                                                                  :> ( QueryParam
-                                                                                         "routeCode"
-                                                                                         Data.Text.Text
-                                                                                         :> ( QueryParam
-                                                                                                "startStationCode"
-                                                                                                Data.Text.Text
-                                                                                                :> ( MandatoryQueryParam
-                                                                                                       "vehicleType"
-                                                                                                       BecknV2.FRFS.Enums.VehicleCategory
-                                                                                                       :> Get
-                                                                                                            '[JSON]
-                                                                                                            [API.Types.UI.FRFSTicketService.FRFSStationAPI]
-                                                                                                   )
-                                                                                            )
+                                                                           "startStationCode"
+                                                                           Data.Text.Text
+                                                                           :> ( MandatoryQueryParam
+                                                                                  "city"
+                                                                                  Kernel.Types.Beckn.Context.City
+                                                                                  :> ( MandatoryQueryParam
+                                                                                         "vehicleType"
+                                                                                         BecknV2.FRFS.Enums.VehicleCategory
+                                                                                         :> Get
+                                                                                              '[JSON]
+                                                                                              [API.Types.UI.FRFSTicketService.FRFSJourneyRouteAPI]
                                                                                      )
                                                                               )
                                                                        )
@@ -152,22 +144,36 @@ type API =
                                :<|> ( ( TokenAuth
                                           :> ( "frfs"
                                                  :> ( "stations"
-                                                        :> ( "possibleStops"
+                                                        :> ( QueryParam
+                                                               "city"
+                                                               Kernel.Types.Beckn.Context.City
                                                                :> ( QueryParam
-                                                                      "city"
-                                                                      Kernel.Types.Beckn.Context.City
+                                                                      "endStationCode"
+                                                                      Data.Text.Text
                                                                       :> ( QueryParam
-                                                                             "platformType"
-                                                                             Domain.Types.IntegratedBPPConfig.PlatformType
-                                                                             :> ( MandatoryQueryParam
-                                                                                    "vehicleType"
-                                                                                    BecknV2.FRFS.Enums.VehicleCategory
-                                                                                    :> ( ReqBody
-                                                                                           '[JSON]
-                                                                                           API.Types.UI.FRFSTicketService.FRFSPossibleStopsReq
-                                                                                           :> Post
-                                                                                                '[JSON]
-                                                                                                [API.Types.UI.FRFSTicketService.FRFSStationAPI]
+                                                                             "location"
+                                                                             Kernel.External.Maps.Types.LatLong
+                                                                             :> ( QueryParam
+                                                                                    "minimalData"
+                                                                                    Kernel.Prelude.Bool
+                                                                                    :> ( QueryParam
+                                                                                           "platformType"
+                                                                                           Domain.Types.IntegratedBPPConfig.PlatformType
+                                                                                           :> ( QueryParam
+                                                                                                  "routeCode"
+                                                                                                  Data.Text.Text
+                                                                                                  :> ( QueryParam
+                                                                                                         "startStationCode"
+                                                                                                         Data.Text.Text
+                                                                                                         :> ( MandatoryQueryParam
+                                                                                                                "vehicleType"
+                                                                                                                BecknV2.FRFS.Enums.VehicleCategory
+                                                                                                                :> Get
+                                                                                                                     '[JSON]
+                                                                                                                     [API.Types.UI.FRFSTicketService.FRFSStationAPI]
+                                                                                                            )
+                                                                                                     )
+                                                                                              )
                                                                                        )
                                                                                 )
                                                                          )
@@ -178,25 +184,23 @@ type API =
                                       )
                                         :<|> ( ( TokenAuth
                                                    :> ( "frfs"
-                                                          :> ( "route"
-                                                                 :> ( Capture
-                                                                        "routeCode"
-                                                                        Data.Text.Text
+                                                          :> ( "stations"
+                                                                 :> ( "possibleStops"
                                                                         :> ( QueryParam
-                                                                               "integratedBppConfigId"
-                                                                               (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
+                                                                               "city"
+                                                                               Kernel.Types.Beckn.Context.City
                                                                                :> ( QueryParam
                                                                                       "platformType"
                                                                                       Domain.Types.IntegratedBPPConfig.PlatformType
                                                                                       :> ( MandatoryQueryParam
-                                                                                             "city"
-                                                                                             Kernel.Types.Beckn.Context.City
-                                                                                             :> ( MandatoryQueryParam
-                                                                                                    "vehicleType"
-                                                                                                    BecknV2.FRFS.Enums.VehicleCategory
-                                                                                                    :> Get
+                                                                                             "vehicleType"
+                                                                                             BecknV2.FRFS.Enums.VehicleCategory
+                                                                                             :> ( ReqBody
+                                                                                                    '[JSON]
+                                                                                                    API.Types.UI.FRFSTicketService.FRFSPossibleStopsReq
+                                                                                                    :> Post
                                                                                                          '[JSON]
-                                                                                                         API.Types.UI.FRFSTicketService.FRFSRouteAPI
+                                                                                                         [API.Types.UI.FRFSTicketService.FRFSStationAPI]
                                                                                                 )
                                                                                          )
                                                                                   )
@@ -207,33 +211,25 @@ type API =
                                                )
                                                  :<|> ( ( TokenAuth
                                                             :> ( "frfs"
-                                                                   :> ( "search"
-                                                                          :> ( QueryParam
-                                                                                 "city"
-                                                                                 Kernel.Types.Beckn.Context.City
+                                                                   :> ( "route"
+                                                                          :> ( Capture
+                                                                                 "routeCode"
+                                                                                 Data.Text.Text
                                                                                  :> ( QueryParam
-                                                                                        "enforceFRFSPass"
-                                                                                        Kernel.Prelude.Bool
+                                                                                        "integratedBppConfigId"
+                                                                                        (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
                                                                                         :> ( QueryParam
-                                                                                               "hasPasses"
-                                                                                               Kernel.Prelude.Bool
-                                                                                               :> ( QueryParam
-                                                                                                      "integratedBppConfigId"
-                                                                                                      (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
-                                                                                                      :> ( QueryParam
-                                                                                                             "newServiceTiers"
-                                                                                                             [BecknV2.FRFS.Enums.ServiceTierType]
-                                                                                                             :> ( MandatoryQueryParam
-                                                                                                                    "vehicleType"
-                                                                                                                    BecknV2.FRFS.Enums.VehicleCategory
-                                                                                                                    :> ( ReqBody
-                                                                                                                           '[JSON]
-                                                                                                                           API.Types.UI.FRFSTicketService.FRFSSearchAPIReq
-                                                                                                                           :> Post
-                                                                                                                                '[JSON]
-                                                                                                                                API.Types.UI.FRFSTicketService.FRFSSearchAPIRes
-                                                                                                                       )
-                                                                                                                )
+                                                                                               "platformType"
+                                                                                               Domain.Types.IntegratedBPPConfig.PlatformType
+                                                                                               :> ( MandatoryQueryParam
+                                                                                                      "city"
+                                                                                                      Kernel.Types.Beckn.Context.City
+                                                                                                      :> ( MandatoryQueryParam
+                                                                                                             "vehicleType"
+                                                                                                             BecknV2.FRFS.Enums.VehicleCategory
+                                                                                                             :> Get
+                                                                                                                  '[JSON]
+                                                                                                                  API.Types.UI.FRFSTicketService.FRFSRouteAPI
                                                                                                          )
                                                                                                   )
                                                                                            )
@@ -244,17 +240,35 @@ type API =
                                                         )
                                                           :<|> ( ( TokenAuth
                                                                      :> ( "frfs"
-                                                                            :> ( "discovery"
-                                                                                   :> ( "search"
+                                                                            :> ( "search"
+                                                                                   :> ( QueryParam
+                                                                                          "city"
+                                                                                          Kernel.Types.Beckn.Context.City
                                                                                           :> ( QueryParam
-                                                                                                 "integratedBppConfigId"
-                                                                                                 (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
-                                                                                                 :> ( ReqBody
-                                                                                                        '[JSON]
-                                                                                                        API.Types.UI.FRFSTicketService.FRFSDiscoverySearchAPIReq
-                                                                                                        :> Post
-                                                                                                             '[JSON]
-                                                                                                             Kernel.Types.APISuccess.APISuccess
+                                                                                                 "enforceFRFSPass"
+                                                                                                 Kernel.Prelude.Bool
+                                                                                                 :> ( QueryParam
+                                                                                                        "hasPasses"
+                                                                                                        Kernel.Prelude.Bool
+                                                                                                        :> ( QueryParam
+                                                                                                               "integratedBppConfigId"
+                                                                                                               (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
+                                                                                                               :> ( QueryParam
+                                                                                                                      "newServiceTiers"
+                                                                                                                      [BecknV2.FRFS.Enums.ServiceTierType]
+                                                                                                                      :> ( MandatoryQueryParam
+                                                                                                                             "vehicleType"
+                                                                                                                             BecknV2.FRFS.Enums.VehicleCategory
+                                                                                                                             :> ( ReqBody
+                                                                                                                                    '[JSON]
+                                                                                                                                    API.Types.UI.FRFSTicketService.FRFSSearchAPIReq
+                                                                                                                                    :> Post
+                                                                                                                                         '[JSON]
+                                                                                                                                         API.Types.UI.FRFSTicketService.FRFSSearchAPIRes
+                                                                                                                                )
+                                                                                                                         )
+                                                                                                                  )
+                                                                                                           )
                                                                                                     )
                                                                                              )
                                                                                       )
@@ -263,21 +277,17 @@ type API =
                                                                  )
                                                                    :<|> ( ( TokenAuth
                                                                               :> ( "frfs"
-                                                                                     :> ( "search"
-                                                                                            :> ( Capture
-                                                                                                   "searchId"
-                                                                                                   (Kernel.Types.Id.Id Domain.Types.FRFSSearch.FRFSSearch)
-                                                                                                   :> ( "quote"
-                                                                                                          :> ( QueryParam
-                                                                                                                 "hasPasses"
-                                                                                                                 Kernel.Prelude.Bool
-                                                                                                                 :> ( QueryParam
-                                                                                                                        "tripTime"
-                                                                                                                        Kernel.Prelude.UTCTime
-                                                                                                                        :> Get
-                                                                                                                             '[JSON]
-                                                                                                                             [API.Types.UI.FRFSTicketService.FRFSQuoteAPIRes]
-                                                                                                                    )
+                                                                                     :> ( "discovery"
+                                                                                            :> ( "search"
+                                                                                                   :> ( QueryParam
+                                                                                                          "integratedBppConfigId"
+                                                                                                          (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
+                                                                                                          :> ( ReqBody
+                                                                                                                 '[JSON]
+                                                                                                                 API.Types.UI.FRFSTicketService.FRFSDiscoverySearchAPIReq
+                                                                                                                 :> Post
+                                                                                                                      '[JSON]
+                                                                                                                      Kernel.Types.APISuccess.APISuccess
                                                                                                              )
                                                                                                       )
                                                                                                )
@@ -286,17 +296,21 @@ type API =
                                                                           )
                                                                             :<|> ( ( TokenAuth
                                                                                        :> ( "frfs"
-                                                                                              :> ( "quote"
+                                                                                              :> ( "search"
                                                                                                      :> ( Capture
-                                                                                                            "quoteId"
-                                                                                                            (Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote)
-                                                                                                            :> ( "confirm"
+                                                                                                            "searchId"
+                                                                                                            (Kernel.Types.Id.Id Domain.Types.FRFSSearch.FRFSSearch)
+                                                                                                            :> ( "quote"
                                                                                                                    :> ( QueryParam
-                                                                                                                          "isMockPayment"
+                                                                                                                          "hasPasses"
                                                                                                                           Kernel.Prelude.Bool
-                                                                                                                          :> Post
-                                                                                                                               '[JSON]
-                                                                                                                               API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
+                                                                                                                          :> ( QueryParam
+                                                                                                                                 "tripTime"
+                                                                                                                                 Kernel.Prelude.UTCTime
+                                                                                                                                 :> Get
+                                                                                                                                      '[JSON]
+                                                                                                                                      [API.Types.UI.FRFSTicketService.FRFSQuoteAPIRes]
+                                                                                                                             )
                                                                                                                       )
                                                                                                                )
                                                                                                         )
@@ -306,22 +320,16 @@ type API =
                                                                                      :<|> ( ( TokenAuth
                                                                                                 :> ( "frfs"
                                                                                                        :> ( "quote"
-                                                                                                              :> ( "v2"
-                                                                                                                     :> ( Capture
-                                                                                                                            "quoteId"
-                                                                                                                            (Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote)
-                                                                                                                            :> ( "confirm"
-                                                                                                                                   :> ( QueryParam
-                                                                                                                                          "isMockPayment"
-                                                                                                                                          Kernel.Prelude.Bool
-                                                                                                                                          :> ( ReqBody
-                                                                                                                                                 '[JSON]
-                                                                                                                                                 API.Types.UI.FRFSTicketService.FRFSQuoteConfirmReq
-                                                                                                                                                 :> Post
-                                                                                                                                                      '[JSON]
-                                                                                                                                                      API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
-                                                                                                                                             )
-                                                                                                                                      )
+                                                                                                              :> ( Capture
+                                                                                                                     "quoteId"
+                                                                                                                     (Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote)
+                                                                                                                     :> ( "confirm"
+                                                                                                                            :> ( QueryParam
+                                                                                                                                   "isMockPayment"
+                                                                                                                                   Kernel.Prelude.Bool
+                                                                                                                                   :> Post
+                                                                                                                                        '[JSON]
+                                                                                                                                        API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
                                                                                                                                )
                                                                                                                         )
                                                                                                                  )
@@ -330,17 +338,23 @@ type API =
                                                                                             )
                                                                                               :<|> ( ( TokenAuth
                                                                                                          :> ( "frfs"
-                                                                                                                :> ( "pass"
-                                                                                                                       :> ( "instantBook"
-                                                                                                                              :> ( QueryParam
-                                                                                                                                     "forceBook"
-                                                                                                                                     Kernel.Prelude.Bool
-                                                                                                                                     :> ( ReqBody
-                                                                                                                                            '[JSON]
-                                                                                                                                            API.Types.UI.FRFSTicketService.FRFSPassInstantBookReq
-                                                                                                                                            :> Post
-                                                                                                                                                 '[JSON]
-                                                                                                                                                 API.Types.UI.FRFSTicketService.FRFSPassInstantBookResp
+                                                                                                                :> ( "quote"
+                                                                                                                       :> ( "v2"
+                                                                                                                              :> ( Capture
+                                                                                                                                     "quoteId"
+                                                                                                                                     (Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote)
+                                                                                                                                     :> ( "confirm"
+                                                                                                                                            :> ( QueryParam
+                                                                                                                                                   "isMockPayment"
+                                                                                                                                                   Kernel.Prelude.Bool
+                                                                                                                                                   :> ( ReqBody
+                                                                                                                                                          '[JSON]
+                                                                                                                                                          API.Types.UI.FRFSTicketService.FRFSQuoteConfirmReq
+                                                                                                                                                          :> Post
+                                                                                                                                                               '[JSON]
+                                                                                                                                                               API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
+                                                                                                                                                      )
+                                                                                                                                               )
                                                                                                                                         )
                                                                                                                                  )
                                                                                                                           )
@@ -349,15 +363,17 @@ type API =
                                                                                                      )
                                                                                                        :<|> ( ( TokenAuth
                                                                                                                   :> ( "frfs"
-                                                                                                                         :> ( "quote"
-                                                                                                                                :> ( Capture
-                                                                                                                                       "quoteId"
-                                                                                                                                       (Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote)
-                                                                                                                                       :> ( "payment"
-                                                                                                                                              :> ( "retry"
+                                                                                                                         :> ( "pass"
+                                                                                                                                :> ( "instantBook"
+                                                                                                                                       :> ( QueryParam
+                                                                                                                                              "forceBook"
+                                                                                                                                              Kernel.Prelude.Bool
+                                                                                                                                              :> ( ReqBody
+                                                                                                                                                     '[JSON]
+                                                                                                                                                     API.Types.UI.FRFSTicketService.FRFSPassInstantBookReq
                                                                                                                                                      :> Post
                                                                                                                                                           '[JSON]
-                                                                                                                                                          API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
+                                                                                                                                                          API.Types.UI.FRFSTicketService.FRFSPassInstantBookResp
                                                                                                                                                  )
                                                                                                                                           )
                                                                                                                                    )
@@ -366,14 +382,16 @@ type API =
                                                                                                               )
                                                                                                                 :<|> ( ( TokenAuth
                                                                                                                            :> ( "frfs"
-                                                                                                                                  :> ( "booking"
+                                                                                                                                  :> ( "quote"
                                                                                                                                          :> ( Capture
-                                                                                                                                                "bookingId"
-                                                                                                                                                (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                                                                                :> ( "status"
-                                                                                                                                                       :> Get
-                                                                                                                                                            '[JSON]
-                                                                                                                                                            API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
+                                                                                                                                                "quoteId"
+                                                                                                                                                (Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote)
+                                                                                                                                                :> ( "payment"
+                                                                                                                                                       :> ( "retry"
+                                                                                                                                                              :> Post
+                                                                                                                                                                   '[JSON]
+                                                                                                                                                                   API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
+                                                                                                                                                          )
                                                                                                                                                    )
                                                                                                                                             )
                                                                                                                                      )
@@ -382,25 +400,13 @@ type API =
                                                                                                                          :<|> ( ( TokenAuth
                                                                                                                                     :> ( "frfs"
                                                                                                                                            :> ( "booking"
-                                                                                                                                                  :> ( "list"
-                                                                                                                                                         :> ( QueryParam
-                                                                                                                                                                "limit"
-                                                                                                                                                                Kernel.Prelude.Int
-                                                                                                                                                                :> ( QueryParam
-                                                                                                                                                                       "offset"
-                                                                                                                                                                       Kernel.Prelude.Int
-                                                                                                                                                                       :> ( QueryParam
-                                                                                                                                                                              "overrideEntityId"
-                                                                                                                                                                              Data.Text.Text
-                                                                                                                                                                              :> ( QueryParam
-                                                                                                                                                                                     "vehicleType"
-                                                                                                                                                                                     BecknV2.FRFS.Enums.VehicleCategory
-                                                                                                                                                                                     :> Get
-                                                                                                                                                                                          '[JSON]
-                                                                                                                                                                                          [API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes]
-                                                                                                                                                                                 )
-                                                                                                                                                                          )
-                                                                                                                                                                   )
+                                                                                                                                                  :> ( Capture
+                                                                                                                                                         "bookingId"
+                                                                                                                                                         (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
+                                                                                                                                                         :> ( "status"
+                                                                                                                                                                :> Get
+                                                                                                                                                                     '[JSON]
+                                                                                                                                                                     API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
                                                                                                                                                             )
                                                                                                                                                      )
                                                                                                                                               )
@@ -409,13 +415,25 @@ type API =
                                                                                                                                   :<|> ( ( TokenAuth
                                                                                                                                              :> ( "frfs"
                                                                                                                                                     :> ( "booking"
-                                                                                                                                                           :> ( Capture
-                                                                                                                                                                  "bookingId"
-                                                                                                                                                                  (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                                                                                                  :> ( "canCancel"
-                                                                                                                                                                         :> Post
-                                                                                                                                                                              '[JSON]
-                                                                                                                                                                              Kernel.Types.APISuccess.APISuccess
+                                                                                                                                                           :> ( "list"
+                                                                                                                                                                  :> ( QueryParam
+                                                                                                                                                                         "limit"
+                                                                                                                                                                         Kernel.Prelude.Int
+                                                                                                                                                                         :> ( QueryParam
+                                                                                                                                                                                "offset"
+                                                                                                                                                                                Kernel.Prelude.Int
+                                                                                                                                                                                :> ( QueryParam
+                                                                                                                                                                                       "overrideEntityId"
+                                                                                                                                                                                       Data.Text.Text
+                                                                                                                                                                                       :> ( QueryParam
+                                                                                                                                                                                              "vehicleType"
+                                                                                                                                                                                              BecknV2.FRFS.Enums.VehicleCategory
+                                                                                                                                                                                              :> Get
+                                                                                                                                                                                                   '[JSON]
+                                                                                                                                                                                                   [API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes]
+                                                                                                                                                                                          )
+                                                                                                                                                                                   )
+                                                                                                                                                                            )
                                                                                                                                                                      )
                                                                                                                                                               )
                                                                                                                                                        )
@@ -428,11 +446,9 @@ type API =
                                                                                                                                                                            "bookingId"
                                                                                                                                                                            (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
                                                                                                                                                                            :> ( "canCancel"
-                                                                                                                                                                                  :> ( "status"
-                                                                                                                                                                                         :> Get
-                                                                                                                                                                                              '[JSON]
-                                                                                                                                                                                              API.Types.UI.FRFSTicketService.FRFSCanCancelStatus
-                                                                                                                                                                                     )
+                                                                                                                                                                                  :> Post
+                                                                                                                                                                                       '[JSON]
+                                                                                                                                                                                       Kernel.Types.APISuccess.APISuccess
                                                                                                                                                                               )
                                                                                                                                                                        )
                                                                                                                                                                 )
@@ -444,10 +460,12 @@ type API =
                                                                                                                                                                              :> ( Capture
                                                                                                                                                                                     "bookingId"
                                                                                                                                                                                     (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                                                                                                                    :> ( "cancel"
-                                                                                                                                                                                           :> Post
-                                                                                                                                                                                                '[JSON]
-                                                                                                                                                                                                Kernel.Types.APISuccess.APISuccess
+                                                                                                                                                                                    :> ( "canCancel"
+                                                                                                                                                                                           :> ( "status"
+                                                                                                                                                                                                  :> Get
+                                                                                                                                                                                                       '[JSON]
+                                                                                                                                                                                                       API.Types.UI.FRFSTicketService.FRFSCanCancelStatus
+                                                                                                                                                                                              )
                                                                                                                                                                                        )
                                                                                                                                                                                 )
                                                                                                                                                                          )
@@ -459,14 +477,10 @@ type API =
                                                                                                                                                                                       :> ( Capture
                                                                                                                                                                                              "bookingId"
                                                                                                                                                                                              (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                                                                                                                             :> ( "reschedule"
-                                                                                                                                                                                                    :> ( ReqBody
-                                                                                                                                                                                                           '[JSON]
-                                                                                                                                                                                                           API.Types.UI.FRFSTicketService.FRFSRescheduleReq
-                                                                                                                                                                                                           :> Post
-                                                                                                                                                                                                                '[JSON]
-                                                                                                                                                                                                                API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
-                                                                                                                                                                                                       )
+                                                                                                                                                                                             :> ( "cancel"
+                                                                                                                                                                                                    :> Post
+                                                                                                                                                                                                         '[JSON]
+                                                                                                                                                                                                         Kernel.Types.APISuccess.APISuccess
                                                                                                                                                                                                 )
                                                                                                                                                                                          )
                                                                                                                                                                                   )
@@ -475,14 +489,16 @@ type API =
                                                                                                                                                                       :<|> ( ( TokenAuth
                                                                                                                                                                                  :> ( "frfs"
                                                                                                                                                                                         :> ( "booking"
-                                                                                                                                                                                               :> ( "cancel"
-                                                                                                                                                                                                      :> ( Capture
-                                                                                                                                                                                                             "bookingId"
-                                                                                                                                                                                                             (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                                                                                                                                             :> ( "status"
-                                                                                                                                                                                                                    :> Get
+                                                                                                                                                                                               :> ( Capture
+                                                                                                                                                                                                      "bookingId"
+                                                                                                                                                                                                      (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
+                                                                                                                                                                                                      :> ( "reschedule"
+                                                                                                                                                                                                             :> ( ReqBody
+                                                                                                                                                                                                                    '[JSON]
+                                                                                                                                                                                                                    API.Types.UI.FRFSTicketService.FRFSRescheduleReq
+                                                                                                                                                                                                                    :> Post
                                                                                                                                                                                                                          '[JSON]
-                                                                                                                                                                                                                         API.Types.UI.FRFSTicketService.FRFSCancelStatus
+                                                                                                                                                                                                                         API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes
                                                                                                                                                                                                                 )
                                                                                                                                                                                                          )
                                                                                                                                                                                                   )
@@ -491,25 +507,15 @@ type API =
                                                                                                                                                                              )
                                                                                                                                                                                :<|> ( ( TokenAuth
                                                                                                                                                                                           :> ( "frfs"
-                                                                                                                                                                                                 :> ( "ticket"
-                                                                                                                                                                                                        :> ( "verify"
-                                                                                                                                                                                                               :> ( QueryParam
-                                                                                                                                                                                                                      "platformType"
-                                                                                                                                                                                                                      Domain.Types.IntegratedBPPConfig.PlatformType
-                                                                                                                                                                                                                      :> ( MandatoryQueryParam
-                                                                                                                                                                                                                             "city"
-                                                                                                                                                                                                                             Kernel.Types.Beckn.Context.City
-                                                                                                                                                                                                                             :> ( MandatoryQueryParam
-                                                                                                                                                                                                                                    "vehicleType"
-                                                                                                                                                                                                                                    BecknV2.FRFS.Enums.VehicleCategory
-                                                                                                                                                                                                                                    :> ( ReqBody
-                                                                                                                                                                                                                                           '[JSON]
-                                                                                                                                                                                                                                           API.Types.UI.FRFSTicketService.FRFSTicketVerifyReq
-                                                                                                                                                                                                                                           :> Post
-                                                                                                                                                                                                                                                '[JSON]
-                                                                                                                                                                                                                                                Kernel.Types.APISuccess.APISuccess
-                                                                                                                                                                                                                                       )
-                                                                                                                                                                                                                                )
+                                                                                                                                                                                                 :> ( "booking"
+                                                                                                                                                                                                        :> ( "cancel"
+                                                                                                                                                                                                               :> ( Capture
+                                                                                                                                                                                                                      "bookingId"
+                                                                                                                                                                                                                      (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
+                                                                                                                                                                                                                      :> ( "status"
+                                                                                                                                                                                                                             :> Get
+                                                                                                                                                                                                                                  '[JSON]
+                                                                                                                                                                                                                                  API.Types.UI.FRFSTicketService.FRFSCancelStatus
                                                                                                                                                                                                                          )
                                                                                                                                                                                                                   )
                                                                                                                                                                                                            )
@@ -518,17 +524,25 @@ type API =
                                                                                                                                                                                       )
                                                                                                                                                                                         :<|> ( ( TokenAuth
                                                                                                                                                                                                    :> ( "frfs"
-                                                                                                                                                                                                          :> ( "booking"
-                                                                                                                                                                                                                 :> ( Capture
-                                                                                                                                                                                                                        "bookingId"
-                                                                                                                                                                                                                        (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                                                                                                                                                        :> ( "feedback"
-                                                                                                                                                                                                                               :> ( ReqBody
-                                                                                                                                                                                                                                      '[JSON]
-                                                                                                                                                                                                                                      API.Types.UI.FRFSTicketService.FRFSBookingFeedbackReq
-                                                                                                                                                                                                                                      :> Post
-                                                                                                                                                                                                                                           '[JSON]
-                                                                                                                                                                                                                                           Kernel.Types.APISuccess.APISuccess
+                                                                                                                                                                                                          :> ( "ticket"
+                                                                                                                                                                                                                 :> ( "verify"
+                                                                                                                                                                                                                        :> ( QueryParam
+                                                                                                                                                                                                                               "platformType"
+                                                                                                                                                                                                                               Domain.Types.IntegratedBPPConfig.PlatformType
+                                                                                                                                                                                                                               :> ( MandatoryQueryParam
+                                                                                                                                                                                                                                      "city"
+                                                                                                                                                                                                                                      Kernel.Types.Beckn.Context.City
+                                                                                                                                                                                                                                      :> ( MandatoryQueryParam
+                                                                                                                                                                                                                                             "vehicleType"
+                                                                                                                                                                                                                                             BecknV2.FRFS.Enums.VehicleCategory
+                                                                                                                                                                                                                                             :> ( ReqBody
+                                                                                                                                                                                                                                                    '[JSON]
+                                                                                                                                                                                                                                                    API.Types.UI.FRFSTicketService.FRFSTicketVerifyReq
+                                                                                                                                                                                                                                                    :> Post
+                                                                                                                                                                                                                                                         '[JSON]
+                                                                                                                                                                                                                                                         Kernel.Types.APISuccess.APISuccess
+                                                                                                                                                                                                                                                )
+                                                                                                                                                                                                                                         )
                                                                                                                                                                                                                                   )
                                                                                                                                                                                                                            )
                                                                                                                                                                                                                     )
@@ -541,10 +555,14 @@ type API =
                                                                                                                                                                                                                           :> ( Capture
                                                                                                                                                                                                                                  "bookingId"
                                                                                                                                                                                                                                  (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                                                                                                                                                                 :> ( "rating"
-                                                                                                                                                                                                                                        :> Get
-                                                                                                                                                                                                                                             '[JSON]
-                                                                                                                                                                                                                                             API.Types.UI.FRFSTicketService.FRFSBookingRatingAggRes
+                                                                                                                                                                                                                                 :> ( "feedback"
+                                                                                                                                                                                                                                        :> ( ReqBody
+                                                                                                                                                                                                                                               '[JSON]
+                                                                                                                                                                                                                                               API.Types.UI.FRFSTicketService.FRFSBookingFeedbackReq
+                                                                                                                                                                                                                                               :> Post
+                                                                                                                                                                                                                                                    '[JSON]
+                                                                                                                                                                                                                                                    Kernel.Types.APISuccess.APISuccess
+                                                                                                                                                                                                                                           )
                                                                                                                                                                                                                                     )
                                                                                                                                                                                                                              )
                                                                                                                                                                                                                       )
@@ -552,32 +570,14 @@ type API =
                                                                                                                                                                                                         )
                                                                                                                                                                                                           :<|> ( ( TokenAuth
                                                                                                                                                                                                                      :> ( "frfs"
-                                                                                                                                                                                                                            :> ( "trip"
+                                                                                                                                                                                                                            :> ( "booking"
                                                                                                                                                                                                                                    :> ( Capture
-                                                                                                                                                                                                                                          "tripId"
-                                                                                                                                                                                                                                          Data.Text.Text
-                                                                                                                                                                                                                                          :> ( "route"
-                                                                                                                                                                                                                                                 :> ( Capture
-                                                                                                                                                                                                                                                        "routeId"
-                                                                                                                                                                                                                                                        Data.Text.Text
-                                                                                                                                                                                                                                                        :> ( "seats"
-                                                                                                                                                                                                                                                               :> ( QueryParam
-                                                                                                                                                                                                                                                                      "fromStopCode"
-                                                                                                                                                                                                                                                                      Data.Text.Text
-                                                                                                                                                                                                                                                                      :> ( QueryParam
-                                                                                                                                                                                                                                                                             "toStopCode"
-                                                                                                                                                                                                                                                                             Data.Text.Text
-                                                                                                                                                                                                                                                                             :> ( QueryParam
-                                                                                                                                                                                                                                                                                    "vehicleNumber"
-                                                                                                                                                                                                                                                                                    Data.Text.Text
-                                                                                                                                                                                                                                                                                    :> Get
-                                                                                                                                                                                                                                                                                         '[JSON]
-                                                                                                                                                                                                                                                                                         API.Types.UI.FRFSTicketService.SeatLayoutResp
-                                                                                                                                                                                                                                                                                )
-                                                                                                                                                                                                                                                                         )
-                                                                                                                                                                                                                                                                  )
-                                                                                                                                                                                                                                                           )
-                                                                                                                                                                                                                                                    )
+                                                                                                                                                                                                                                          "bookingId"
+                                                                                                                                                                                                                                          (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
+                                                                                                                                                                                                                                          :> ( "rating"
+                                                                                                                                                                                                                                                 :> Get
+                                                                                                                                                                                                                                                      '[JSON]
+                                                                                                                                                                                                                                                      API.Types.UI.FRFSTicketService.FRFSBookingRatingAggRes
                                                                                                                                                                                                                                              )
                                                                                                                                                                                                                                       )
                                                                                                                                                                                                                                )
@@ -585,17 +585,31 @@ type API =
                                                                                                                                                                                                                  )
                                                                                                                                                                                                                    :<|> ( ( TokenAuth
                                                                                                                                                                                                                               :> ( "frfs"
-                                                                                                                                                                                                                                     :> ( "route"
+                                                                                                                                                                                                                                     :> ( "trip"
                                                                                                                                                                                                                                             :> ( Capture
-                                                                                                                                                                                                                                                   "routeId"
+                                                                                                                                                                                                                                                   "tripId"
                                                                                                                                                                                                                                                    Data.Text.Text
-                                                                                                                                                                                                                                                   :> ( "seatLayout"
-                                                                                                                                                                                                                                                          :> ( QueryParam
-                                                                                                                                                                                                                                                                 "vehicleNumber"
+                                                                                                                                                                                                                                                   :> ( "route"
+                                                                                                                                                                                                                                                          :> ( Capture
+                                                                                                                                                                                                                                                                 "routeId"
                                                                                                                                                                                                                                                                  Data.Text.Text
-                                                                                                                                                                                                                                                                 :> Get
-                                                                                                                                                                                                                                                                      '[JSON]
-                                                                                                                                                                                                                                                                      API.Types.UI.FRFSTicketService.SeatLayoutDetailsResp
+                                                                                                                                                                                                                                                                 :> ( "seats"
+                                                                                                                                                                                                                                                                        :> ( QueryParam
+                                                                                                                                                                                                                                                                               "fromStopCode"
+                                                                                                                                                                                                                                                                               Data.Text.Text
+                                                                                                                                                                                                                                                                               :> ( QueryParam
+                                                                                                                                                                                                                                                                                      "toStopCode"
+                                                                                                                                                                                                                                                                                      Data.Text.Text
+                                                                                                                                                                                                                                                                                      :> ( QueryParam
+                                                                                                                                                                                                                                                                                             "vehicleNumber"
+                                                                                                                                                                                                                                                                                             Data.Text.Text
+                                                                                                                                                                                                                                                                                             :> Get
+                                                                                                                                                                                                                                                                                                  '[JSON]
+                                                                                                                                                                                                                                                                                                  API.Types.UI.FRFSTicketService.SeatLayoutResp
+                                                                                                                                                                                                                                                                                         )
+                                                                                                                                                                                                                                                                                  )
+                                                                                                                                                                                                                                                                           )
+                                                                                                                                                                                                                                                                    )
                                                                                                                                                                                                                                                              )
                                                                                                                                                                                                                                                       )
                                                                                                                                                                                                                                                )
@@ -608,13 +622,13 @@ type API =
                                                                                                                                                                                                                                                      :> ( Capture
                                                                                                                                                                                                                                                             "routeId"
                                                                                                                                                                                                                                                             Data.Text.Text
-                                                                                                                                                                                                                                                            :> ( "serviceability"
-                                                                                                                                                                                                                                                                   :> ( ReqBody
-                                                                                                                                                                                                                                                                          '[JSON]
-                                                                                                                                                                                                                                                                          API.Types.UI.FRFSTicketService.FRFSRouteServiceabilityReq
-                                                                                                                                                                                                                                                                          :> Post
+                                                                                                                                                                                                                                                            :> ( "seatLayout"
+                                                                                                                                                                                                                                                                   :> ( QueryParam
+                                                                                                                                                                                                                                                                          "vehicleNumber"
+                                                                                                                                                                                                                                                                          Data.Text.Text
+                                                                                                                                                                                                                                                                          :> Get
                                                                                                                                                                                                                                                                                '[JSON]
-                                                                                                                                                                                                                                                                               API.Types.UI.MultimodalConfirm.RouteWithLiveVehicle
+                                                                                                                                                                                                                                                                               API.Types.UI.FRFSTicketService.SeatLayoutDetailsResp
                                                                                                                                                                                                                                                                       )
                                                                                                                                                                                                                                                                )
                                                                                                                                                                                                                                                         )
@@ -623,67 +637,87 @@ type API =
                                                                                                                                                                                                                                    )
                                                                                                                                                                                                                                      :<|> ( ( TokenAuth
                                                                                                                                                                                                                                                 :> ( "frfs"
-                                                                                                                                                                                                                                                       :> ( "activeRoutes"
-                                                                                                                                                                                                                                                              :> ( MandatoryQueryParam
-                                                                                                                                                                                                                                                                     "vehicleType"
-                                                                                                                                                                                                                                                                     BecknV2.FRFS.Enums.VehicleCategory
-                                                                                                                                                                                                                                                                     :> Get
-                                                                                                                                                                                                                                                                          '[JSON]
-                                                                                                                                                                                                                                                                          [API.Types.UI.FRFSTicketService.ActiveRouteRes]
+                                                                                                                                                                                                                                                       :> ( "route"
+                                                                                                                                                                                                                                                              :> ( Capture
+                                                                                                                                                                                                                                                                     "routeId"
+                                                                                                                                                                                                                                                                     Data.Text.Text
+                                                                                                                                                                                                                                                                     :> ( "serviceability"
+                                                                                                                                                                                                                                                                            :> ( ReqBody
+                                                                                                                                                                                                                                                                                   '[JSON]
+                                                                                                                                                                                                                                                                                   API.Types.UI.FRFSTicketService.FRFSRouteServiceabilityReq
+                                                                                                                                                                                                                                                                                   :> Post
+                                                                                                                                                                                                                                                                                        '[JSON]
+                                                                                                                                                                                                                                                                                        API.Types.UI.MultimodalConfirm.RouteWithLiveVehicle
+                                                                                                                                                                                                                                                                               )
+                                                                                                                                                                                                                                                                        )
                                                                                                                                                                                                                                                                  )
                                                                                                                                                                                                                                                           )
                                                                                                                                                                                                                                                    )
                                                                                                                                                                                                                                             )
                                                                                                                                                                                                                                               :<|> ( ( TokenAuth
                                                                                                                                                                                                                                                          :> ( "frfs"
-                                                                                                                                                                                                                                                                :> ( "trip"
-                                                                                                                                                                                                                                                                       :> ( Capture
-                                                                                                                                                                                                                                                                              "tripId"
-                                                                                                                                                                                                                                                                              Data.Text.Text
-                                                                                                                                                                                                                                                                              :> ( "route"
-                                                                                                                                                                                                                                                                                     :> ( Capture
-                                                                                                                                                                                                                                                                                            "routeId"
-                                                                                                                                                                                                                                                                                            Data.Text.Text
-                                                                                                                                                                                                                                                                                            :> ( "manifest"
-                                                                                                                                                                                                                                                                                                   :> Get
-                                                                                                                                                                                                                                                                                                        '[JSON]
-                                                                                                                                                                                                                                                                                                        API.Types.UI.FRFSTicketService.FRFSTripPassengerManifestResp
-                                                                                                                                                                                                                                                                                               )
-                                                                                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                                                                                 )
+                                                                                                                                                                                                                                                                :> ( "activeRoutes"
+                                                                                                                                                                                                                                                                       :> ( MandatoryQueryParam
+                                                                                                                                                                                                                                                                              "vehicleType"
+                                                                                                                                                                                                                                                                              BecknV2.FRFS.Enums.VehicleCategory
+                                                                                                                                                                                                                                                                              :> Get
+                                                                                                                                                                                                                                                                                   '[JSON]
+                                                                                                                                                                                                                                                                                   [API.Types.UI.FRFSTicketService.ActiveRouteRes]
                                                                                                                                                                                                                                                                           )
                                                                                                                                                                                                                                                                    )
                                                                                                                                                                                                                                                             )
                                                                                                                                                                                                                                                      )
                                                                                                                                                                                                                                                        :<|> ( ( TokenAuth
                                                                                                                                                                                                                                                                   :> ( "frfs"
-                                                                                                                                                                                                                                                                         :> ( "fleetOperator"
-                                                                                                                                                                                                                                                                                :> ( "tripAction"
-                                                                                                                                                                                                                                                                                       :> ( ReqBody
-                                                                                                                                                                                                                                                                                              '[JSON]
-                                                                                                                                                                                                                                                                                              API.Types.UI.FRFSTicketService.FleetOperatorTripActionReq
-                                                                                                                                                                                                                                                                                              :> Post
-                                                                                                                                                                                                                                                                                                   '[JSON]
-                                                                                                                                                                                                                                                                                                   API.Types.UI.FRFSTicketService.FleetOperatorTripActionResp
+                                                                                                                                                                                                                                                                         :> ( "trip"
+                                                                                                                                                                                                                                                                                :> ( Capture
+                                                                                                                                                                                                                                                                                       "tripId"
+                                                                                                                                                                                                                                                                                       Data.Text.Text
+                                                                                                                                                                                                                                                                                       :> ( "route"
+                                                                                                                                                                                                                                                                                              :> ( Capture
+                                                                                                                                                                                                                                                                                                     "routeId"
+                                                                                                                                                                                                                                                                                                     Data.Text.Text
+                                                                                                                                                                                                                                                                                                     :> ( "manifest"
+                                                                                                                                                                                                                                                                                                            :> Get
+                                                                                                                                                                                                                                                                                                                 '[JSON]
+                                                                                                                                                                                                                                                                                                                 API.Types.UI.FRFSTicketService.FRFSTripPassengerManifestResp
+                                                                                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                                                                                 )
                                                                                                                                                                                                                                                                                           )
                                                                                                                                                                                                                                                                                    )
                                                                                                                                                                                                                                                                             )
                                                                                                                                                                                                                                                                      )
                                                                                                                                                                                                                                                               )
-                                                                                                                                                                                                                                                                :<|> ( TokenAuth
-                                                                                                                                                                                                                                                                         :> ( "frfs"
-                                                                                                                                                                                                                                                                                :> ( "fleetOperator"
-                                                                                                                                                                                                                                                                                       :> ( "currentOperation"
-                                                                                                                                                                                                                                                                                              :> ( ReqBody
-                                                                                                                                                                                                                                                                                                     '[JSON]
-                                                                                                                                                                                                                                                                                                     API.Types.UI.FRFSTicketService.FleetOperatorCurrentOperationReq
-                                                                                                                                                                                                                                                                                                     :> Post
-                                                                                                                                                                                                                                                                                                          '[JSON]
-                                                                                                                                                                                                                                                                                                          API.Types.UI.FRFSTicketService.FleetOperatorCurrentOperationResp
-                                                                                                                                                                                                                                                                                                 )
-                                                                                                                                                                                                                                                                                          )
-                                                                                                                                                                                                                                                                                   )
-                                                                                                                                                                                                                                                                            )
+                                                                                                                                                                                                                                                                :<|> ( ( TokenAuth
+                                                                                                                                                                                                                                                                           :> ( "frfs"
+                                                                                                                                                                                                                                                                                  :> ( "fleetOperator"
+                                                                                                                                                                                                                                                                                         :> ( "tripAction"
+                                                                                                                                                                                                                                                                                                :> ( ReqBody
+                                                                                                                                                                                                                                                                                                       '[JSON]
+                                                                                                                                                                                                                                                                                                       API.Types.UI.FRFSTicketService.FleetOperatorTripActionReq
+                                                                                                                                                                                                                                                                                                       :> Post
+                                                                                                                                                                                                                                                                                                            '[JSON]
+                                                                                                                                                                                                                                                                                                            API.Types.UI.FRFSTicketService.FleetOperatorTripActionResp
+                                                                                                                                                                                                                                                                                                   )
+                                                                                                                                                                                                                                                                                            )
+                                                                                                                                                                                                                                                                                     )
+                                                                                                                                                                                                                                                                              )
+                                                                                                                                                                                                                                                                       )
+                                                                                                                                                                                                                                                                         :<|> ( TokenAuth
+                                                                                                                                                                                                                                                                                  :> ( "frfs"
+                                                                                                                                                                                                                                                                                         :> ( "fleetOperator"
+                                                                                                                                                                                                                                                                                                :> ( "currentOperation"
+                                                                                                                                                                                                                                                                                                       :> ( ReqBody
+                                                                                                                                                                                                                                                                                                              '[JSON]
+                                                                                                                                                                                                                                                                                                              API.Types.UI.FRFSTicketService.FleetOperatorCurrentOperationReq
+                                                                                                                                                                                                                                                                                                              :> Post
+                                                                                                                                                                                                                                                                                                                   '[JSON]
+                                                                                                                                                                                                                                                                                                                   API.Types.UI.FRFSTicketService.FleetOperatorCurrentOperationResp
+                                                                                                                                                                                                                                                                                                          )
+                                                                                                                                                                                                                                                                                                   )
+                                                                                                                                                                                                                                                                                            )
+                                                                                                                                                                                                                                                                                     )
+                                                                                                                                                                                                                                                                              )
                                                                                                                                                                                                                                                                      )
                                                                                                                                                                                                                                                             )
                                                                                                                                                                                                                                                    )
@@ -715,7 +749,7 @@ type API =
          )
 
 handler :: Environment.FlowServer API
-handler = getFrfsConfig :<|> getFrfsAutocomplete :<|> getFrfsRoutes :<|> getFrfsStations :<|> postFrfsStationsPossibleStops :<|> getFrfsRoute :<|> postFrfsSearch :<|> postFrfsDiscoverySearch :<|> getFrfsSearchQuote :<|> postFrfsQuoteConfirm :<|> postFrfsQuoteV2Confirm :<|> postFrfsPassInstantBook :<|> postFrfsQuotePaymentRetry :<|> getFrfsBookingStatus :<|> getFrfsBookingList :<|> postFrfsBookingCanCancel :<|> getFrfsBookingCanCancelStatus :<|> postFrfsBookingCancel :<|> postFrfsBookingReschedule :<|> getFrfsBookingCancelStatus :<|> postFrfsTicketVerify :<|> postFrfsBookingFeedback :<|> getFrfsBookingRating :<|> getFrfsTripRouteSeats :<|> getFrfsRouteSeatLayout :<|> postFrfsRouteServiceability :<|> getFrfsActiveRoutes :<|> getFrfsTripRouteManifest :<|> postFrfsFleetOperatorTripAction :<|> postFrfsFleetOperatorCurrentOperation
+handler = getFrfsConfig :<|> getFrfsAutocomplete :<|> getFrfsRoutes :<|> getFrfsRoutesV2 :<|> getFrfsStations :<|> postFrfsStationsPossibleStops :<|> getFrfsRoute :<|> postFrfsSearch :<|> postFrfsDiscoverySearch :<|> getFrfsSearchQuote :<|> postFrfsQuoteConfirm :<|> postFrfsQuoteV2Confirm :<|> postFrfsPassInstantBook :<|> postFrfsQuotePaymentRetry :<|> getFrfsBookingStatus :<|> getFrfsBookingList :<|> postFrfsBookingCanCancel :<|> getFrfsBookingCanCancelStatus :<|> postFrfsBookingCancel :<|> postFrfsBookingReschedule :<|> getFrfsBookingCancelStatus :<|> postFrfsTicketVerify :<|> postFrfsBookingFeedback :<|> getFrfsBookingRating :<|> getFrfsTripRouteSeats :<|> getFrfsRouteSeatLayout :<|> postFrfsRouteServiceability :<|> getFrfsActiveRoutes :<|> getFrfsTripRouteManifest :<|> postFrfsFleetOperatorTripAction :<|> postFrfsFleetOperatorCurrentOperation
 
 getFrfsConfig ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -737,6 +771,13 @@ getFrfsRoutes ::
   ) ->
   (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Prelude.Maybe Domain.Types.IntegratedBPPConfig.PlatformType -> (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Types.Beckn.Context.City -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler [API.Types.UI.FRFSTicketService.FRFSRouteAPI])))))
 getFrfsRoutes a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.FRFSTicketService.getFrfsRoutes (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+
+getFrfsRoutesV2 ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Prelude.Maybe Domain.Types.IntegratedBPPConfig.PlatformType -> (Kernel.Prelude.Maybe BecknV2.FRFS.Enums.ServiceTierType -> (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Types.Beckn.Context.City -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler [API.Types.UI.FRFSTicketService.FRFSJourneyRouteAPI]))))))
+getFrfsRoutesV2 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a7) $ Domain.Action.UI.FRFSTicketService.getFrfsRoutesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a7) a6 a5 a4 a3 a2 a1
 
 getFrfsStations ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
