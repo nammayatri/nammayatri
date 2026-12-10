@@ -794,10 +794,17 @@ DocumentVerificationConfig:
     # TextConstraints is the input-transform bag: clients apply trimSpaces -> removeCharacters -> autoCaseCorrect
     # in that order, THEN check the length bounds. Keys left out decode as Nothing, so a literal carries only what
     # it sets. `hint` is tooltip copy for the field; `description` remains the helper text under the input.
+    #
+    # UNIQUENESS: `isUnique: true` on a top-level text or number field of a COMMON document means no two owners in the
+    # merchant may hold an approved document with the same value (a national number). A submit or an approval fails with
+    # DOCUMENT_ALREADY_LINKED_TO_ANOTHER_DRIVER when another owner holds the value; the value becomes the owner's when the
+    # document is approved (SharedLogic.DriverOnboarding.UniqueFields, table document_unique_value). A field with no
+    # `requestKey` is not checked, and on a document stored as a typed record the key must be one that record keeps.
     FieldInfo:
       name: Text
       _type: FieldType
       isMandatory: Bool
+      isUnique: Maybe Bool
       regexValidation: Maybe Text
       description: Maybe Text
       descriptionUrl: Maybe Text
@@ -1615,6 +1622,34 @@ DocumentVerificationStagesConfig:
       orderBy:
         field: order
         order: asc
+
+DocumentUniqueValue:
+  tableName: document_unique_value
+  derives: "Generic,Show,Eq"
+  fields:
+    id: Id DocumentUniqueValue
+    documentType: DocumentType
+    fieldKey: Text
+    valueHash: DbHash
+    ownerId: Text
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+  constraints:
+    id: PrimaryKey
+    valueHash: SecondaryKey
+    ownerId: SecondaryKey
+  queries:
+    findAllByValueHash:
+      kvFunction: findAllWithKV
+      where: valueHash
+    findAllByOwnerId:
+      kvFunction: findAllWithKV
+      where: ownerId
+    deleteById:
+      kvFunction: deleteWithKV
+      where: id
+  extraOperations:
+    - GENERATE_INDEXES
 
 DocumentOnboardingFlowConfig:
   tableName: document_onboarding_flow_config

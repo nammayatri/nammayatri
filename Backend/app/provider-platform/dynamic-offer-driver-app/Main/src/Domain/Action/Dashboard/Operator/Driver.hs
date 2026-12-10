@@ -38,6 +38,7 @@ import qualified Domain.Action.UI.OperationHub as Domain
 import qualified Domain.Action.UI.Registration as DReg
 import qualified Domain.Types.AadhaarCard as DAadhaarCard
 import qualified Domain.Types.Common as DC
+import Domain.Types.CommonDocumentData (renderCommonDocumentData)
 import qualified Domain.Types.CommonDriverOnboardingDocuments as DCommonDoc
 import qualified Domain.Types.DocumentReminderHistory as DRH
 import qualified Domain.Types.DocumentVerificationConfig as DVC
@@ -93,6 +94,7 @@ import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAcce
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
 import qualified SharedLogic.FleetOperatorStats as FleetOpStats
 import SharedLogic.MediaFileDocument (finalizeInspectionMedia)
@@ -1275,7 +1277,10 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
               QVI.updateVerificationStatusAndRejectReasonByRcId Documents.INVALID rejectReason Nothing rcId
               -- An insurance uploaded as a common document takes its status from that row instead.
               mbCommonDoc <- QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType (QCommonDocExtra.OwnedByRc rcId) DVC.VehicleInsurance
-              forM_ mbCommonDoc $ \commonDoc -> QCommonDoc.updateByPrimaryKey commonDoc {DCommonDoc.verificationStatus = Documents.INVALID, DCommonDoc.rejectReason = rejectReason}
+              forM_ mbCommonDoc $ \commonDoc -> do
+                QCommonDoc.updateByPrimaryKey commonDoc {DCommonDoc.verificationStatus = Documents.INVALID, DCommonDoc.rejectReason = rejectReason}
+                SUniqueFields.releaseUniqueFieldValues True commonDoc.merchantId commonDoc.merchantOperatingCityId commonDoc.driverId commonDoc.rcId commonDoc.documentType (renderCommonDocumentData commonDoc.documentData)
+                SUniqueFields.reclaimCurrentApprovedValues commonDoc.driverId commonDoc.rcId commonDoc.documentType
             _ -> pure ()
         _ -> do
           let personId = Kernel.Types.Id.Id entityIdTxt

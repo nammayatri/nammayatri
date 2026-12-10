@@ -160,6 +160,7 @@ import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
 import qualified SharedLogic.DriverOnboardingDocumentVersion as SDocVersion
 import qualified SharedLogic.Finance.TdsRate as STds
@@ -898,6 +899,9 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
         intraDuplicateIds = newInvoiceIds \\ uniqueNewInvoiceIds
     unless (Kernel.Prelude.null intraDuplicateIds) $
       throwError $ InvalidRequest $ "Duplicate TDS invoiceIds in the same request: " <> T.intercalate ", " (nub intraDuplicateIds)
+
+  SUniqueFields.claimUniqueFieldValues True merchant.id merchantOpCityId (Just driverPersonId) mbVehicleRcId (mapDocumentType documentType) documentData
+    >>= SUniqueFields.throwIfUniqueFieldConflicts (mapDocumentType documentType)
 
   let createDocumentEntry = do
         documentId <- generateGUID
@@ -2374,13 +2378,14 @@ approveAndUpdateCommonDocument req _mId _mOpCityId = do
   document <- mbDocument & fromMaybeM (DocumentNotFound documentId.getId)
 
   -- Update document with new data if provided, otherwise just update verification status
-  updatedDocument <- case req.updatedDocumentData of
-    Just newData -> do
-      let typedDocumentData = DCommonDocData.parseCommonDocumentDataSafe document.documentType newData
-      pure document {DCommonDoc.documentData = typedDocumentData, DCommonDoc.verificationStatus = VALID}
-    Nothing -> pure document {DCommonDoc.verificationStatus = VALID}
-
+  let updatedDocument = case req.updatedDocumentData of
+        Just newData -> document {DCommonDoc.documentData = DCommonDocData.parseCommonDocumentDataSafe document.documentType newData, DCommonDoc.verificationStatus = VALID}
+        Nothing -> document {DCommonDoc.verificationStatus = VALID}
+      approvedData = DCommonDocData.renderCommonDocumentData updatedDocument.documentData
+  SUniqueFields.claimUniqueFieldValues False document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType approvedData
+    >>= SUniqueFields.throwIfUniqueFieldConflicts document.documentType
   QCommonDriverOnboardingDocuments.updateByPrimaryKey updatedDocument
+  SUniqueFields.releaseUniqueFieldValues False document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType approvedData
   -- Keep image and common-doc statuses in sync for common document approvals.
   whenJust document.documentImageId $ \documentImageId ->
     QImage.updateVerificationStatusOnlyById VALID (Id documentImageId.getId)
@@ -2418,6 +2423,8 @@ rejectAndUpdateCommonDocument req _mOpCityId = do
   let updatedDocument = document {DCommonDoc.verificationStatus = INVALID, DCommonDoc.rejectReason = Just req.reason}
 
   QCommonDriverOnboardingDocuments.updateByPrimaryKey updatedDocument
+  SUniqueFields.releaseUniqueFieldValues True document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType (DCommonDocData.renderCommonDocumentData document.documentData)
+  SUniqueFields.reclaimCurrentApprovedValues document.driverId document.rcId document.documentType
   whenJust document.documentImageId $ \imageId ->
     QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid req.reason) imageId
 

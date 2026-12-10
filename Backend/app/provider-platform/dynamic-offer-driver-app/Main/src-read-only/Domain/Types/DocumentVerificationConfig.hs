@@ -170,6 +170,7 @@ data FieldInfo = FieldInfo
     hint :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     images :: Kernel.Prelude.Maybe [Domain.Types.DocumentVerificationConfig.ImageInfo],
     isMandatory :: Kernel.Prelude.Bool,
+    isUnique :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     name :: Kernel.Prelude.Text,
     placeholder :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     regexValidation :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

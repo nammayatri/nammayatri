@@ -733,6 +733,7 @@ library
       SharedLogic.DriverOnboarding.OnboardingFlags.Guard
       SharedLogic.DriverOnboarding.OnboardingFlags.Types
       SharedLogic.DriverOnboarding.Status
+      SharedLogic.DriverOnboarding.UniqueFields
       SharedLogic.DriverOnboarding.VehicleDocs
       SharedLogic.DriverOnboarding.VehicleImageGridVerification
       SharedLogic.DriverOnboardingDocumentVersion
@@ -1698,6 +1699,7 @@ library
       Domain.Types.DigilockerVerification
       Domain.Types.DocumentOnboardingFlowConfig
       Domain.Types.DocumentReminderHistory
+      Domain.Types.DocumentUniqueValue
       Domain.Types.DocumentVerificationConfig
       Domain.Types.DocumentVerificationStagesConfig
       Domain.Types.DocumentVersionMetadata
@@ -1915,6 +1917,7 @@ library
       Storage.Beam.DigilockerVerification
       Storage.Beam.DocumentOnboardingFlowConfig
       Storage.Beam.DocumentReminderHistory
+      Storage.Beam.DocumentUniqueValue
       Storage.Beam.DocumentVerificationConfig
       Storage.Beam.DocumentVerificationStagesConfig
       Storage.Beam.DocumentVersionMetadata
@@ -2138,6 +2141,7 @@ library
       Storage.Queries.DigilockerVerification
       Storage.Queries.DocumentOnboardingFlowConfig
       Storage.Queries.DocumentReminderHistory
+      Storage.Queries.DocumentUniqueValue
       Storage.Queries.DocumentVerificationConfig
       Storage.Queries.DocumentVerificationStagesConfig
       Storage.Queries.DocumentVersionMetadata
@@ -2731,6 +2735,7 @@ test-suite driver-app-test
       NavigationTilesTests
       RideEditChargeTests
       StopChangeTests
+      UniqueFieldsTests
       Paths_dynamic_offer_driver_app
   hs-source-dirs:
       test
