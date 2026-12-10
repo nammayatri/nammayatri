@@ -11,8 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE PackageImports #-}
-
 -- | Self-service "forgot password" for Control Centre users, by email link.
 --
 -- 1. 'forgotPassword' (no login): for an eligible account, issue a random one-time token and email
@@ -32,14 +30,8 @@ module Domain.Action.Dashboard.ForgotPassword
   )
 where
 
--- Package-qualified: the passkey feature adds a crypton dependency, which also exposes
--- Crypto.Random. This binding is cryptonite's (unchanged behaviour).
-import "cryptonite" Crypto.Random (getRandomBytes)
-import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertToBase)
-import qualified Data.ByteString as BS
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
-import qualified Data.Text.Encoding as TE
 import Domain.Action.Dashboard.PasswordEmail (buildPasswordEmailTargets, sendPasswordEmail)
 import Domain.Action.Dashboard.Person (validateStrongPassword)
 import Domain.Action.Dashboard.ResetLink
@@ -128,21 +120,10 @@ forgotPassword req = do
       then QP.findByEmail email
       else pure Nothing
   whenJust (mfilter isEligible mbPerson) $ \person -> do
-    mbControlCentreUrl <- asks (.controlCentreUrl)
-    case mbControlCentreUrl of
+    mbLink <- issueResetLink linkTtlInSecs person.id
+    case mbLink of
       Nothing -> logWarning $ "controlCentreUrl is not configured; no forgot password link sent for person " <> person.id.getId
-      Just controlCentreUrl -> do
-        randomBytes <- liftIO (getRandomBytes 32 :: IO BS.ByteString)
-        let token = TE.decodeUtf8 (convertToBase Base64URLUnpadded randomBytes)
-            tokenHash = sha256Hex token
-            -- After '#', so the token never reaches web server logs or Referer headers.
-            link = T.dropWhileEnd (== '/') controlCentreUrl <> "/reset-password#token=" <> token
-        -- Only the newest link works. The lock makes "cancel the previous link, store the new one"
-        -- one step, so two simultaneous requests cannot both leave a working link.
-        withIssueLock person.id $ do
-          cancelResetLink person.id
-          Redis.setExp (tokenKey tokenHash) person.id.getId linkTtlInSecs
-          Redis.setExp (personLinkKey person.id) tokenHash linkTtlInSecs
+      Just link -> do
         targets <- buildPasswordEmailTargets [person]
         fork "forgotPassword:email" $ forM_ targets (sendPasswordEmail InternalClient.FORGOT_PASSWORD (Just link))
         logInfo $ "Forgot password link issued for person " <> person.id.getId

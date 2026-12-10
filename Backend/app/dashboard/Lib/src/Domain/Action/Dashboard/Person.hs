@@ -27,7 +27,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Capability as DCap
 import qualified Domain.Action.Dashboard.PasswordEmail as PasswordEmail
-import Domain.Action.Dashboard.ResetLink (cancelResetLink, cancelResetLinks)
+import Domain.Action.Dashboard.ResetLink (cancelResetLink, cancelResetLinks, issueResetLink)
 import qualified Domain.Types.Capability as DC
 import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.DeletedUser as DDU
@@ -468,6 +468,9 @@ createPerson ::
   ( BeamFlow m r,
     EncFlow m r,
     CoreMetrics m,
+    MonadMask m,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["controlCentreUrl" ::: Maybe Text],
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]
   ) =>
@@ -520,7 +523,8 @@ createPerson tokenInfo personEntity = do
   decPerson <- decrypt person
   let personAPIEntity = AP.makePersonAPIEntity decPerson role [] Nothing [] Nothing
   QP.create person
-  sendWelcomeEmail merchant role personEntity
+  resetPasswordLink <- issueResetLink welcomeResetLinkTtlInSecs person.id
+  sendWelcomeEmail merchant role personEntity resetPasswordLink
   return $ CreatePersonRes personAPIEntity
 
 -- | Emails the new user their login details through the driver app's internal
@@ -536,8 +540,9 @@ sendWelcomeEmail ::
   DMerchant.Merchant ->
   DRole.Role ->
   CreatePersonReq ->
+  Maybe Text ->
   m ()
-sendWelcomeEmail merchant role personEntity = do
+sendWelcomeEmail merchant role personEntity resetPasswordLink = do
   let shortId = getShortId merchant.shortId
       -- The template lives with the driver app, whose merchants are X_PARTNER.
       bppShortId = if "_PARTNER" `T.isSuffixOf` shortId then shortId else shortId <> "_PARTNER"
@@ -545,12 +550,16 @@ sendWelcomeEmail merchant role personEntity = do
         InternalClient.SendWelcomeEmailReq
           { email = personEntity.email,
             roleName = role.name,
-            password = personEntity.password
+            password = personEntity.password,
+            resetPasswordLink
           }
   result <- try @_ @SomeException $ InternalClient.callBPPInternalSendWelcomeEmail bppShortId personEntity.operatingCity req
   case result of
     Right _ -> pure ()
     Left _ -> logError $ "Welcome email request failed for merchant " <> shortId <> ", city " <> show personEntity.operatingCity <> ", role " <> role.name
+
+welcomeResetLinkTtlInSecs :: Int
+welcomeResetLinkTtlInSecs = 7 * 24 * 60 * 60
 
 driverRoleName :: MonadFlow m => DRole.DashboardAccessType -> m Text
 driverRoleName role = case role of
