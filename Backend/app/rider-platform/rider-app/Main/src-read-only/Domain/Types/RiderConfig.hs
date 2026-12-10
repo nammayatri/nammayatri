@@ -311,12 +311,9 @@ data ParkingConfig = ParkingConfig
     holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     storageFeePerDay :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     towingFee :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
-    vendors :: Kernel.Prelude.Maybe [Domain.Types.RiderConfig.ParkingVendor],
     violationFines :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ParkingViolationFines
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
-
-data ParkingVendor = ParkingVendor {allowedIps :: [Kernel.Prelude.Text], vendorId :: Kernel.Prelude.Text} deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data ParkingViolationFines = ParkingViolationFines {clamping :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney, towing :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
