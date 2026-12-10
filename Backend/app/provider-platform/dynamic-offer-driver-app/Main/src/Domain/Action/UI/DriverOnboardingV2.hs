@@ -285,6 +285,7 @@ mkOnboardingFlowAPIEntity language flow = do
     API.Types.UI.DriverOnboardingV2.OnboardingFlowAPIEntity
       { vehicleCategory = flow.vehicleCategory,
         onboardingType = flow.onboardingType,
+        vehicleType = DFO.onboardingVehicleType flow.onboardingType,
         title = textOf (OnboardingFlow_Title flow.vehicleCategory flow.onboardingType) flow.title,
         content = textOf (OnboardingFlow_Content flow.vehicleCategory flow.onboardingType) flow.content,
         iconUrl = flow.iconUrl,

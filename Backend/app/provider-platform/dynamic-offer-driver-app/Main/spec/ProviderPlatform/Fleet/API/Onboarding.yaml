@@ -226,6 +226,7 @@ types:
   OnboardingFlowAPIEntity:
     vehicleCategory: VehicleCategory
     onboardingType: "!Text"
+    vehicleType: VehicleType
     title: TranslatedText
     content: TranslatedText
     iconUrl: "Maybe !Text"

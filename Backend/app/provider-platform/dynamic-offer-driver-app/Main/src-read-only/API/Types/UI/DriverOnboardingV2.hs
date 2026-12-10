@@ -316,7 +316,8 @@ data OnboardingFlowAPIEntity = OnboardingFlowAPIEntity
     onboardingType :: Domain.Types.FleetOwnership.OnboardingType,
     order :: Kernel.Prelude.Int,
     title :: Domain.Types.TranslationKey.TranslatedText,
-    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory
+    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory,
+    vehicleType :: Domain.Types.FleetOwnership.VehicleType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
