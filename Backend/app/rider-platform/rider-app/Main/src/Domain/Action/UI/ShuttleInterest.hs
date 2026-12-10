@@ -204,8 +204,15 @@ baseStopOf person mbCompany interest = case interest.morningStopCode <|> interes
       if interest.stopCode == Just code && isJust interest.stopName
         then pure interest.stopName
         else maybe (pure Nothing) (gimsStopName code) mbCompany
-    pure $ Just API.ShuttleCurrentStop {API.stopCode = code, API.name = fromMaybe code name}
+    -- a stop the planner made for the rider (CORP_…) may not be named in GIMS: its name is on their rides there
+    name' <- maybe (rideStopName code) (pure . Just) name
+    pure $ Just API.ShuttleCurrentStop {API.stopCode = code, API.name = fromMaybe code name'}
   where
+    rideStopName code = do
+      result <- withTryCatch "getShuttleInterest:rideStopName" $ do
+        rides <- DShuttleSession.upcomingRides person
+        pure $ listToMaybe [n | (date, session, view) <- rides, let t = mkTripResp date session view, t.stopCode == Just code, Just n <- [t.stopName], not (T.null (T.strip n))]
+      pure $ either (const Nothing) identity result
     gimsStopName code company = do
       result <- withTryCatch "getShuttleInterest:baseStopName" $ do
         moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
