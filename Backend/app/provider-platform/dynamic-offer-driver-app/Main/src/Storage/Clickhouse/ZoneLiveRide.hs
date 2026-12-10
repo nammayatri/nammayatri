@@ -17,8 +17,7 @@ data RideT f = RideT
   { bookingId :: C f (Maybe Text),
     driverId :: C f (Maybe Text),
     status :: C f (Maybe Text),
-    createdAt :: C f UTCTime,
-    sign :: C f Int
+    createdAt :: C f UTCTime
   }
   deriving (Generic)
 
@@ -30,8 +29,7 @@ rideTTable =
     { bookingId = "booking_id",
       driverId = "driver_id",
       status = "status",
-      createdAt = "created_at",
-      sign = "sign"
+      createdAt = "created_at"
     }
 
 type Ride = RideT Identity
@@ -44,8 +42,6 @@ data ZoneRide = ZoneRide
     rideStatus :: DRide.RideStatus
   }
 
--- | Every ride of these bookings created since @since@ (a ride comes after its booking, so the bound only
--- prunes old partitions). ride is a collapsing table: only rows with sign 1 are live.
 findAllByBookingIds ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   UTCTime ->
@@ -59,7 +55,6 @@ findAllByBookingIds since bookingIds =
         ( \ride ->
             ride.bookingId `CH.in_` map Just bookingIds
               CH.&&. ride.createdAt >=. since
-              CH.&&. ride.sign CH.==. 1
         )
         (CH.all_ @CH.APP_SERVICE_CLICKHOUSE rideTTable)
 
