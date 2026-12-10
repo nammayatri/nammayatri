@@ -35,6 +35,7 @@ instance ConfigDimensions TranslationDimensions where
   getConfigList a =
     listToMaybe
       <$> LCP.resolveConfigList
+        LCP.ByDimensions
         a
         (LYT.DRIVER_CONFIG Translation)
         (Id (fromMaybe "" a.merchantOperatingCityId))

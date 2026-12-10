@@ -43,6 +43,7 @@ instance ConfigDimensions RideFeedbackConfigDimensions where
   getConfigType _ = RideFeedbackConfig
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG RideFeedbackConfig)
       (Id a.merchantOperatingCityId)

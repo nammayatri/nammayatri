@@ -31,6 +31,7 @@ instance ConfigDimensions TagActionNotificationConfigDimensions where
   configDBFetch a = Just (SQ.findAllByMerchantOperatingCityId (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG TagActionNotificationConfig)
       (Id a.merchantOperatingCityId)

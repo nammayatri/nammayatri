@@ -32,6 +32,7 @@ instance ConfigDimensions ReminderConfigDimensions where
   configDBFetch a = Just (SQ.findAllByMerchantOpCityId (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG ReminderConfig)
       (Id a.merchantOperatingCityId)

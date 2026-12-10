@@ -33,6 +33,7 @@ instance ConfigDimensions MerchantPushNotificationDimensions where
   configDBFetch a = Just (SQ.findAllByMerchantOpCityId (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG MerchantPushNotification)
       (Id a.merchantOperatingCityId)

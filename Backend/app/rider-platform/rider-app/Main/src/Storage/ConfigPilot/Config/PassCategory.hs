@@ -34,6 +34,7 @@ instance ConfigDimensions PassCategoryDimensions where
       Nothing -> QPassCategory.findAllByMerchantOperatingCityId (Id a.merchantOperatingCityId)
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.RIDER_CONFIG PassCategory)
       (Id a.merchantOperatingCityId)

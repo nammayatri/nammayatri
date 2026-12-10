@@ -1062,6 +1062,7 @@ postNammaTagConfigPilotCreateUiConfig _ _ ccr = do
   when (isJust configInfo) $ do
     throwError $ InvalidRequest "Config already exists"
   QUiConfig.create $ cfg merchantOpCityId now id'
+  invalidateConfigInMem LYT.UiDriverConfig
   return Kernel.Types.APISuccess.Success
   where
     cfg merchantOpCityId now id' =
@@ -1124,7 +1125,10 @@ postNammaTagConfigPilotActionChange _merchantShortId _opCity req = do
     LYT.DRIVER_CONFIG cfgType -> do
       TDL.deleteConfigHashKey (cast merchantOpCityId) domain
       invalidateConfigInMem (TC.toCacheConfigType cfgType)
+      -- FleetOwnerDocumentVerificationConfig falls back to the city's DocumentVerificationConfig rows
+      when (cfgType == LYT.DocumentVerificationConfig) $ invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
       logDebug $ "CP Log: Cleared Cache for " <> show cfgType
+    LYT.UI_DRIVER _ _ -> invalidateConfigInMem LYT.UiDriverConfig
     _ -> pure ()
   pure result
 

@@ -31,6 +31,7 @@ instance ConfigDimensions HotSpotConfigDimensions where
   getConfigList a =
     listToMaybe
       <$> LCP.resolveConfigList
+        LCP.ByDimensions
         a
         (LYT.RIDER_CONFIG HotSpotConfig)
         (Id a.merchantOperatingCityId)

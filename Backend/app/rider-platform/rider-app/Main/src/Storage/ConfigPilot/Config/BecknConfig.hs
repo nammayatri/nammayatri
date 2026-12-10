@@ -38,6 +38,7 @@ instance ConfigDimensions BecknConfigDimensions where
   configDBFetch a = Just (SQBC.findAllByMerchantOperatingCityId (Just (Id a.merchantOperatingCityId)))
   getConfigList a =
     CR.resolveConfigList
+      CR.ByDimensions
       a
       (LYT.RIDER_CONFIG BecknConfig)
       (Id a.merchantOperatingCityId)

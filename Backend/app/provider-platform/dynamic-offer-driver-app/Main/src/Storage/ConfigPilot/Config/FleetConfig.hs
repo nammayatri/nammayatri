@@ -39,6 +39,7 @@ instance ConfigDimensions FleetConfigDimensions where
   configDBFetch a = Just (fetchFleetConfigs a)
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG FleetConfig)
       (Id a.merchantOperatingCityId)

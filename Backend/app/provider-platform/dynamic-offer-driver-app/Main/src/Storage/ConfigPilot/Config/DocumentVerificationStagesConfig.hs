@@ -36,6 +36,7 @@ instance ConfigDimensions DocumentVerificationStagesConfigDimensions where
   getConfigType _ = DocumentVerificationStagesConfig
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG DocumentVerificationStagesConfig)
       (Id a.merchantOperatingCityId)

@@ -32,6 +32,7 @@ instance ConfigDimensions RiderConfigDimensions where
   getConfigList a =
     listToMaybe
       <$> LCP.resolveConfigList
+        LCP.WholeCity
         a
         (LYT.RIDER_CONFIG RiderConfig)
         (Id a.merchantOperatingCityId)

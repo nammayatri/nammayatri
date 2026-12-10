@@ -32,6 +32,7 @@ instance ConfigDimensions RideRelatedNotificationConfigDimensions where
   configDBFetch a = Just (QRideRelatedNotificationConfig.findAllByMerchantOperatingCityId (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.RIDER_CONFIG RideRelatedNotificationConfigRider)
       (Id a.merchantOperatingCityId)
