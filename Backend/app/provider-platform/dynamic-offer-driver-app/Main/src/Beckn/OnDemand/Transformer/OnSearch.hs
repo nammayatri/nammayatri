@@ -59,7 +59,7 @@ tfCatalogProviders res bppConfig isValueAddNP = do
       providerPayments_ = Just $ mkPayment res.provider bppConfig Nothing (Beckn.OnDemand.Utils.Common.pickAdvertisedPaymentInstrument (show bppConfig.collectedBy) res.paymentMethodsInfo)
       providerDescriptor_ = Just $ Beckn.OnDemand.Utils.Common.mkProviderDescriptor res.provider
       pricings = (map (Beckn.OnDemand.Utils.Common.convertEstimateToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.estimates) <> (map (Beckn.OnDemand.Utils.Common.convertQuoteToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.quotes)
-      providerFulfillments_ = map (tfProviderFulfillments res) pricings & Just
+      providerFulfillments_ = map (tfProviderFulfillments res isValueAddNP) pricings & Just
       providerItems_ = Just $ map (tfProviderItems res isValueAddNP) pricings
       allTripCategories = Data.List.nubBy (\a b -> BecknV2.OnDemand.Utils.Common.tripCategoryToCategoryCode a == BecknV2.OnDemand.Utils.Common.tripCategoryToCategoryCode b) $ map (.tripCategory) pricings
       providerCategories_ = Just $ map BecknV2.OnDemand.Utils.Common.mkCategory allTripCategories
@@ -79,8 +79,8 @@ tfItemPrice pricing = do
     then Nothing
     else Just returnData
 
-tfProviderFulfillments :: Domain.Action.Beckn.Search.DSearchRes -> Beckn.OnDemand.Utils.Common.Pricing -> BecknV2.OnDemand.Types.Fulfillment
-tfProviderFulfillments res pricing = do
+tfProviderFulfillments :: Domain.Action.Beckn.Search.DSearchRes -> Bool -> Beckn.OnDemand.Utils.Common.Pricing -> BecknV2.OnDemand.Types.Fulfillment
+tfProviderFulfillments res isValueAddNP pricing = do
   let fulfillmentAgent_ = Nothing
       fulfillmentCustomer_ = Nothing
       fulfillmentId_ = Just pricing.pricingId
@@ -92,13 +92,18 @@ tfProviderFulfillments res pricing = do
       -- A one-sided special location does not build a drop location, so on_select still has no END stop.
       -- on_search keeps the old coordinates-only END stop from the drop point in that case.
       addressedStops = Beckn.OnDemand.Utils.Common.mkStops' res.originAddress res.destinationAddress res.stopAddresses Nothing Nothing (Just res.startTime) mbScheduledPickupDuration
-      gpsEndStop =
-        Beckn.OnDemand.Utils.Common.mkStops res.fromLocation res.toLocation res.stops res.startTime mbScheduledPickupDuration
-          >>= Data.List.find (\stop -> stop.stopType == Just "END")
-      fulfillmentStops_ =
-        if isJust res.destinationAddress
-          then addressedStops
-          else (<> maybe [] (: []) gpsEndStop) <$> addressedStops
+      gpsStops = Beckn.OnDemand.Utils.Common.mkStops res.fromLocation res.toLocation res.stops res.startTime mbScheduledPickupDuration
+      gpsEndStop = gpsStops >>= Data.List.find (\stop -> stop.stopType == Just "END")
+      -- Keeps the [START, END, intermediates...] order that mkStops and mkStops' emit everywhere else.
+      insertEndAfterStart endStop stops = case stops of
+        (start : rest) -> start : endStop : rest
+        [] -> [endStop]
+      -- Addresses are for external BAPs; our own BAP does not read on_search stops, so it keeps the coordinates-only payload.
+      fulfillmentStops_
+        | isValueAddNP = gpsStops
+        | otherwise = case (res.destinationAddress, gpsEndStop) of
+          (Nothing, Just endStop) -> insertEndAfterStart endStop <$> addressedStops
+          _ -> addressedStops
       fulfillmentTags_ = Beckn.OnDemand.Utils.Common.mkVehicleTags pricing.vehicleServiceTierAirConditioned pricing.isAirConditioned (pricing.fareParams >>= (.driverCancellationNotAllowed)) (pricing.farePolicy >>= (.luggageFitEnabled))
       fulfillmentType_ = Just pricing.fulfillmentType
       fulfillmentVehicle_ = tfVehicle pricing
