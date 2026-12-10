@@ -349,9 +349,11 @@ handler merchant req validatedQuote = do
     updateBookingDetails isNewRider booking riderDetails = do
       when isNewRider $ QRD.create riderDetails
       QRB.updateRiderIdAndConsentSnapshot booking.id riderDetails.id riderDetails.consentToShareMobileNumber
-      QL.updateAddress booking.fromLocation.id req.fromAddress
-      whenJust booking.toLocation $ \toLocation -> do
-        whenJust req.toAddress $ \toAddress -> QL.updateAddress toLocation.id toAddress
+      -- a shared-route run's locations are its stops, shared by every seat: a seat's own pickup and drop never rename them
+      unless (isSharedRouteTrip booking.tripCategory) $ do
+        QL.updateAddress booking.fromLocation.id req.fromAddress
+        whenJust booking.toLocation $ \toLocation -> do
+          whenJust req.toAddress $ \toAddress -> QL.updateAddress toLocation.id toAddress
       whenJust req.mbRiderName $ QRB.updateRiderName booking.id
       whenJust req.paymentId $ QRB.updatePaymentId booking.id
       whenJust req.paymentStatus $ \status -> QRB.updatePaymentStatus (Just status) booking.id
