@@ -4,6 +4,8 @@ module Lib.ConfigPilot.Config.GetterInternal
     selectActiveElementVersions,
     invalidateConfigInMem,
     configPilotInMemKey,
+    configPilotRedisKey,
+    registerConfigPilotRelease,
     getCodeVersion,
     PersonIdKey (..),
   )
@@ -24,7 +26,7 @@ import Kernel.Tools.Metrics.CoreMetrics.Types (CoreMetrics)
 import Kernel.Types.CacheFlow (HasInMemEnv)
 import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, MonadFlow, getCurrentTime, logDebug, throwError)
+import Kernel.Utils.Common (CacheFlow, MonadFlow, getCurrentTime, logDebug, throwError, withTryCatch)
 import Lib.ConfigPilot.Interface.Types (ConfigDimensions (..))
 import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicRollout as CADLR
@@ -150,6 +152,35 @@ getConfigImpl activeElementVersions wrappedConfig logicDomain merchantOpCityId =
 configPilotInMemKey :: ConfigDimensions a => a -> [Text]
 configPilotInMemKey dims = ["ConfigPilot", show (getConfigType dims), dimensionsCacheKey dims]
 
+-- | The Redis (L2) hash for one config type and one release: @ConfigPilot:<type>:c:<release>@.
+--
+-- The release is part of the key, not of each field, because Redis TTLs are per key: every
+-- 'Hedis.withRedisCache' fill sets the hash's TTL, so with every release's fields in one hash
+-- the hash never expired while any pod kept filling it, and each release's copy stayed
+-- forever (TranslationRider reached 273 MB, mostly field names of past releases). Now a
+-- release's hash expires on its own once no pod of that release fills it.
+configPilotRedisKey :: ConfigType -> Text -> Text
+configPilotRedisKey cfgType release = "ConfigPilot:" <> show cfgType <> ":c:" <> release
+
+-- | The releases that have a live 'configPilotRedisKey' hash for a config type, so
+-- 'invalidateConfigInMem' can delete them all.
+configPilotReleasesKey :: ConfigType -> Text
+configPilotReleasesKey cfgType = "ConfigPilot:" <> show cfgType <> ":releases"
+
+-- | Record that this release fills a hash for @cfgType@. Called on L2 misses only; the set's
+-- TTL matches the hash's, so it outlives every hash it names.
+registerConfigPilotRelease :: (MonadFlow m, CacheFlow m r) => ConfigType -> Text -> Hedis.ExpirationTime -> m ()
+registerConfigPilotRelease cfgType release ttl =
+  Hedis.sAddExp (configPilotReleasesKey cfgType) [release] ttl
+
+-- | Delete every release's L2 hash for @cfgType@, plus the single pre-release-key hash that
+-- older pods may still fill.
+delConfigPilotRedis :: (MonadFlow m, CacheFlow m r) => ConfigType -> m ()
+delConfigPilotRedis cfgType = do
+  releases <- either (const []) (\rs -> rs) <$> withTryCatch "delConfigPilotRedis:sMembers" (Hedis.sMembers @Text (configPilotReleasesKey cfgType))
+  forM_ releases $ Hedis.del . configPilotRedisKey cfgType
+  Hedis.delRedisCacheBucket ("ConfigPilot:" <> show cfgType)
+
 getCodeVersion :: MonadIO m => m Text
 getCodeVersion = do
   mbVersion <- liftIO $ lookupEnv "DEPLOYMENT_VERSION"
@@ -165,10 +196,10 @@ invalidateConfigInMem cfgType = do
   now <- getCurrentTime
   let val = A.object ["forceCleanupTimestamp" .= timeOfDayFromUTCTime now, "forceCleanupKeyPrefix" .= keyPrefix]
   Hedis.setExp "inmem:force:cleanup:timeofday" val 600
-  Hedis.delRedisCacheBucket keyPrefix -- L2 under caller's keyModifier
+  delConfigPilotRedis cfgType -- L2 under caller's keyModifier
   Hedis.withCrossAppRedis $ do
     Hedis.setExp "inmem:force:cleanup:timeofday" val 600
-    Hedis.delRedisCacheBucket keyPrefix -- L2 unprefixed (kafka-consumers / cross-app readers)
+    delConfigPilotRedis cfgType -- L2 unprefixed (kafka-consumers / cross-app readers)
   logDebug $ "Redis Key Deleted (prefixed + unprefixed): " <> keyPrefix
   IM.refreshInMem keyPrefix -- L1: clear in-mem across pods via the shudhi sidecar (the Redis flag above is the TTL-based fallback)
   logDebug $ "InMemKey Key Deleted : " <> keyPrefix

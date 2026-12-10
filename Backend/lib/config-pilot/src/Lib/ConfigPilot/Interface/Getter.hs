@@ -15,7 +15,7 @@ import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Storage.InMem as IM
 import Kernel.Types.Id
 import Kernel.Utils.Logging (logDebug)
-import Lib.ConfigPilot.Config.GetterInternal (PersonIdKey (..), configPilotInMemKey, getCodeVersion, getConfigImpl, invalidateConfigInMem, selectActiveElementVersions)
+import Lib.ConfigPilot.Config.GetterInternal (PersonIdKey (..), configPilotInMemKey, configPilotRedisKey, getCodeVersion, getConfigImpl, invalidateConfigInMem, registerConfigPilotRelease, selectActiveElementVersions)
 import Lib.ConfigPilot.Interface.Types (ConfigDimensions (..))
 import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Yudhishthira.Types as LYT
@@ -72,11 +72,13 @@ resolveConfigList dims logicDomain mocId fetch matchers fallback = do
   let versionKey = show (sort versions)
   deploymentVersion <- getCodeVersion
   let l1Key = configPilotInMemKey dims <> [versionKey]
-  let l2Field = dimensionsCacheKey dims <> ":v:" <> versionKey <> ":c:" <> deploymentVersion
-  logDebug $ "CP Log: [READ] domain=" <> show logicDomain <> " dims=" <> dimensionsCacheKey dims <> " selectedVersions=" <> versionKey <> " codeVersion=" <> deploymentVersion <> " l1Key=" <> show l1Key <> " l2Field=" <> l2Field
+  let l2Key = configPilotRedisKey (getConfigType dims) deploymentVersion
+  let l2Field = dimensionsCacheKey dims <> ":v:" <> versionKey
+  logDebug $ "CP Log: [READ] domain=" <> show logicDomain <> " dims=" <> dimensionsCacheKey dims <> " selectedVersions=" <> versionKey <> " codeVersion=" <> deploymentVersion <> " l1Key=" <> show l1Key <> " l2Key=" <> l2Key <> " l2Field=" <> l2Field
 
   IM.withInMemCache l1Key 7200 $
-    Hedis.withRedisCache redisHashPrefix [l2Field] 14400 $ do
+    Hedis.withRedisCache l2Key [l2Field] l2TtlSeconds $ do
+      registerConfigPilotRelease (getConfigType dims) deploymentVersion l2TtlSeconds
       logDebug $ "CP Log: [FILL] domain=" <> show logicDomain <> " dims=" <> dimensionsCacheKey dims <> " versions=" <> versionKey <> " codeVersion=" <> deploymentVersion
       cfgs <- runInMasterDbAndRedis (runWithLenientDecode fetch)
       let applyMatchers ms = filter (\c -> all (matchesDim dims c) ms) cfgs
@@ -86,6 +88,7 @@ resolveConfigList dims logicDomain mocId fetch matchers fallback = do
       let wrappers = map (\c -> LYT.Config {config = c, extraDimensions = Nothing, identifier = 0}) filtered
       mapM (\w -> getConfigImpl versions w logicDomain mocId) wrappers
   where
-    redisHashPrefix = "ConfigPilot:" <> show (getConfigType dims)
+    l2TtlSeconds :: Hedis.ExpirationTime
+    l2TtlSeconds = 14400
     matchesDim dims' c (DimMatcher getDimVal getCfgVal eqFn) =
       maybe True (\dv -> maybe False (eqFn dv) (getCfgVal c)) (getDimVal dims')
