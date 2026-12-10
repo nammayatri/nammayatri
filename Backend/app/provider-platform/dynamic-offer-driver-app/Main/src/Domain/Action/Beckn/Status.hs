@@ -72,12 +72,9 @@ handler transporterId req = withDynamicLogLevel "bpp-status-domain" $ do
           pure $ RideStartedReq DRideStartedReq {..}
         DRide.COMPLETED -> do
           logDebug $ "BPP_STATUS_DEBUG: Processing COMPLETED ride for booking: " <> booking.id.getId
-          bookingDetails <- SyncRide.fetchBookingDetails ride booking
-          SyncRide.RideCompletedInfo {..} <- SyncRide.fetchRideCompletedInfo ride booking
-          let tripEndLocation = bookingDetails.ride.tripEndPos
           -- ONDC on_status: attach the invoice as a pre-signed PDF URL in documents[] (only when already stored).
           mbInvoiceDocumentUrl <- InvoiceDocument.getStoredInvoiceDocumentUrl booking
-          pure $ RideCompletedReq DRideCompletedReq {..}
+          SyncRide.mkRideCompletedOnStatus booking ride mbInvoiceDocumentUrl
         DRide.CANCELLED -> do
           case booking.status of
             DBooking.REALLOCATED -> do
@@ -88,11 +85,9 @@ handler transporterId req = withDynamicLogLevel "bpp-status-domain" $ do
               -- The rider app closed this booking itself when its replacement was confirmed; it is not cancelled.
               throwError (InvalidRequest $ "Booking was rescheduled: " <> booking.id.getId)
             _ -> do
-              bookingDetails <- SyncRide.fetchBookingDetails ride booking
-              SyncRide.BookingCancelledInfo {..} <- SyncRide.fetchBookingCancelledInfo (Just ride)
               -- ONDC on_status: attach the cancellation invoice as a pre-signed PDF URL in documents[] (only when already stored).
               mbInvoiceDocumentUrl <- InvoiceDocument.getStoredInvoiceDocumentUrl booking
-              pure $ BookingCancelledReq DBookingCancelledReq {bookingDetails = Just bookingDetails, cancellationFee = Nothing, ..}
+              SyncRide.mkBookingCancelledOnStatus booking (Just ride) mbInvoiceDocumentUrl
     Nothing -> do
       case booking.status of
         DBooking.NEW -> do
@@ -104,9 +99,8 @@ handler transporterId req = withDynamicLogLevel "bpp-status-domain" $ do
           logDebug $ "BPP_STATUS_DEBUG: ERROR: COMPLETED booking without ride record: " <> booking.id.getId
           throwError (RideNotFound $ "BookingId: " <> booking.id.getId)
         DBooking.CANCELLED -> do
-          bookingCancelledInfo <- SyncRide.fetchBookingCancelledInfo Nothing
           mbInvoiceDocumentUrl <- InvoiceDocument.getStoredInvoiceDocumentUrl booking
-          pure $ BookingCancelledReq DBookingCancelledReq {bookingDetails = Nothing, cancellationFee = Nothing, cancellationSource = bookingCancelledInfo.cancellationSource, cancellationReasonCode = bookingCancelledInfo.cancellationReasonCode, ..}
+          SyncRide.mkBookingCancelledOnStatus booking Nothing mbInvoiceDocumentUrl
         DBooking.REALLOCATED -> do
           logDebug $ "BPP_STATUS_DEBUG: ERROR: REALLOCATED booking without ride record: " <> booking.id.getId
           throwError (RideNotFound $ "BookingId: " <> booking.id.getId)
