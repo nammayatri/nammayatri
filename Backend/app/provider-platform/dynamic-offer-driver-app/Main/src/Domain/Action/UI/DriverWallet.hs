@@ -121,6 +121,7 @@ import qualified Lib.Payment.Payout.PayoutItems as PayoutItems
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequestExtra as QPayoutRequestExtra
 import SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout (findKernelSweepRule)
+import qualified SharedLogic.Finance.OfferPayout as OfferPayout
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, tdsReimbursementReferenceType)
 import qualified SharedLogic.Finance.Rails as Rails
@@ -527,7 +528,7 @@ fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate = do
       Nothing
       Nothing
       mbConcernedIndividualId
-  pure $ filter ((/= FLedgerEntry.VOIDED) . (.status)) entries
+  pure $ filter (\e -> e.status /= FLedgerEntry.VOIDED && not (OfferPayout.isPendingOfferAmount e)) entries
 
 ledgerEntryToWalletRow :: FLedgerEntry.LedgerEntry -> CHLE.WalletEntryRow
 ledgerEntryToWalletRow e =
@@ -757,6 +758,7 @@ allWalletReferences =
     walletReferenceD2DReferral,
     walletReferenceAirportEntryFee,
     walletReferenceWalletIncentive,
+    walletReferenceOfferAmount,
     walletReferenceRideFareRefund,
     walletReferenceTollRefund,
     walletReferenceParkingRefund,
@@ -815,6 +817,7 @@ referenceTypeToItemName isVat storedRef
   | ref == walletReferenceDiscounts = "Discounts Incl. " <> taxLabel
   | ref == walletReferenceMinimumGuaranteeBonus = "Minimum Guarantee Bonus"
   | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
+  | ref == walletReferenceOfferAmount = "Offer Amount"
   | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
   | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
   | ref == walletReferenceCommission = "Commission"
@@ -917,7 +920,7 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
   case mbWalletAcc of
     Nothing -> pure DriverWallet.WalletTransactionHistoryResponse {items = []}
     Just walletAcc -> do
-      entries <- QLedgerEntry.findByAccountsWithOptions [walletAcc.id] [] mbFromDate mbToDate mbLimit mbOffset
+      entries <- filter (not . OfferPayout.isPendingOfferAmount) <$> QLedgerEntry.findByAccountsWithOptions [walletAcc.id] [] mbFromDate mbToDate mbLimit mbOffset
       let language = fromMaybe ENGLISH (mbLanguage <|> person.language)
       nameOf <- walletItemNamer mocId language (map (.referenceType) entries)
       groupOf <- walletItemGrouper mocId language (itemGroupsOf transporterConfig)
@@ -1145,7 +1148,7 @@ getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, moc
           mbRide <- QRide.findById (Id entityId)
           pure $ entityId : [ride.bookingId.getId | Just ride <- [mbRide], ride.driverId == driverId]
       let matchesEntity e = e.referenceId `elem` entityIds || maybe False (`elem` entityIds) e.entityReferenceId
-          keepEntry e = if null entityIds then e.status == FLedgerEntry.SETTLED else matchesEntity e
+          keepEntry e = if null entityIds then e.status == FLedgerEntry.SETTLED else matchesEntity e && not (OfferPayout.isPendingOfferAmount e)
       entries <-
         if fetchEarnings && null entityIds
           then filter (keepWalletRef True . (.referenceType)) <$> fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate
@@ -1422,7 +1425,7 @@ getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mb
 
   refreshNonTerminalWalletPayouts driverId
   -- EXCLUDED rows are for admins (the driver gets a push); dropped in the query so limit/offset stay right.
-  items <- PayoutItems.getPayoutItems driverId.getId mbFrom mbTo statuses [PR.EXCLUDED] limit offset
+  items <- PayoutItems.getPayoutItems driverId.getId mbFrom mbTo statuses [PR.EXCLUDED, PR.APPROVAL_PENDING] limit offset
 
   let apiItems = map (toHistoryItem rounded) items
       totalPaidOut = rounded $ sum [fromMaybe 0 i.amount | i <- items, isPaidOut i.status]
@@ -1523,7 +1526,8 @@ postWalletPayout (mbPersonId, merchantId, mocId) = do
         WalletPayoutParams
           { payoutType = PR.INSTANT,
             mbMinimumPayoutOverride = Nothing, -- the class config's minTransferOutAmount applies
-            throwOnBelowMinimum = True
+            throwOnBelowMinimum = True,
+            mbEntryPayout = Nothing
           }
   runInstantPayout ctx params
   pure APISuccess.Success
