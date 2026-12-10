@@ -69,7 +69,7 @@ data DriverCoinsFunctionType
   | CoinsRedemptionRefund
   | FraudCoinsReversal
   | IncentiveJourneyMilestoneCompleted Kernel.Prelude.Text
-  | SpotRideCompleted
+  | SpotRideCompleted Kernel.Prelude.Int
   deriving stock (Generic, Eq, Ord)
   deriving anyclass (ToSchema, ToJSON)
 
@@ -103,7 +103,7 @@ instance Show DriverCoinsFunctionType where
   show (FraudCoinsReversal) = "FraudCoinsReversal"
   show (IncentiveJourneyMilestoneCompleted journeyName) =
     "IncentiveJourneyMilestoneCompleted " <> show journeyName
-  show SpotRideCompleted = "SpotRideCompleted"
+  show (SpotRideCompleted n) = "SpotRideCompleted " <> show n
 
 -- These instance are for backward compatibility of the Old Events stored in the DB.
 instance Read DriverCoinsFunctionType where
@@ -251,7 +251,11 @@ instance Read DriverCoinsFunctionType where
                  | r1 <- stripPrefix "IncentiveJourneyMilestoneCompleted " r,
                    (journeyName, r2) <- readsPrec (app_prec + 1) r1
                ]
-            ++ [ (SpotRideCompleted, r2)
+            ++ [ (SpotRideCompleted v1, r2)
+                 | r1 <- stripPrefix "SpotRideCompleted " r,
+                   (v1, r2) <- readsPrec (app_prec + 1) r1
+               ]
+            ++ [ (SpotRideCompleted 1, r2)
                  | r1 <- stripPrefix "SpotRideCompleted" r,
                    ((), r2) <- pure ((), r1)
                ]
@@ -293,7 +297,7 @@ instance FromJSON DriverCoinsFunctionType where
       "BonusQuizCoins" -> pure BonusQuizCoins
       "CoinsRedemptionRefund" -> pure CoinsRedemptionRefund
       "FraudCoinsReversal" -> pure FraudCoinsReversal
-      "SpotRideCompleted" -> pure SpotRideCompleted
+      "SpotRideCompleted" -> SpotRideCompleted . fromMaybe 1 <$> obj .:? "contents"
       "IncentiveJourneyMilestoneCompleted" -> IncentiveJourneyMilestoneCompleted <$> obj .: "contents"
       "RidesCompleted" -> RidesCompleted <$> obj .: "contents"
       "RidesCompletedOnServiceTier" -> do
