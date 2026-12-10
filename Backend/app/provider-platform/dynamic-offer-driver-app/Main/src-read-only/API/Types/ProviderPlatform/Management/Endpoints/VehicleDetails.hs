@@ -6,6 +6,7 @@ module API.Types.ProviderPlatform.Management.Endpoints.VehicleDetails where
 import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
+import qualified Domain.Types.FleetOwnership
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Types
 import qualified Kernel.Prelude
@@ -19,9 +20,9 @@ data VehicleMakeModelsItem = VehicleMakeModelsItem {make :: Kernel.Prelude.Text,
 
 type API = ("vehicleDetails" :> GetVehicleDetailsVehicleModels)
 
-type GetVehicleDetailsVehicleModels = ("vehicleModels" :> Get '[JSON] [VehicleMakeModelsItem])
+type GetVehicleDetailsVehicleModels = ("vehicleModels" :> QueryParam "vehicleType" Domain.Types.FleetOwnership.VehicleType :> Get '[JSON] [VehicleMakeModelsItem])
 
-newtype VehicleDetailsAPIs = VehicleDetailsAPIs {getVehicleDetailsVehicleModels :: EulerHS.Types.EulerClient [VehicleMakeModelsItem]}
+newtype VehicleDetailsAPIs = VehicleDetailsAPIs {getVehicleDetailsVehicleModels :: (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType -> EulerHS.Types.EulerClient [VehicleMakeModelsItem])}
 
 mkVehicleDetailsAPIs :: (Client EulerHS.Types.EulerClient API -> VehicleDetailsAPIs)
 mkVehicleDetailsAPIs vehicleDetailsClient = (VehicleDetailsAPIs {..})

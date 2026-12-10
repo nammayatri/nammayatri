@@ -10,6 +10,7 @@ where
 import qualified API.Types.ProviderPlatform.Management.VehicleDetails
 import qualified Control.Lens
 import qualified Domain.Action.Dashboard.Management.VehicleDetails
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
@@ -35,10 +36,10 @@ type GetVehicleDetailsVehicleModels =
 handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getVehicleDetailsVehicleModels merchantId city
 
-getVehicleDetailsVehicleModels :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.VehicleDetails.VehicleMakeModelsItem])
-getVehicleDetailsVehicleModels a3 a2 a1 =
+getVehicleDetailsVehicleModels :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.VehicleDetails.VehicleMakeModelsItem])
+getVehicleDetailsVehicleModels a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a1 a3 a2
-        Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.Dashboard.Management.VehicleDetails.getVehicleDetailsVehicleModels a3 a2
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
+        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.VehicleDetails.getVehicleDetailsVehicleModels a4 a3 a1
     )
