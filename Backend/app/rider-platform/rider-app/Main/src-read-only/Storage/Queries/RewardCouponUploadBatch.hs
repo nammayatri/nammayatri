@@ -15,21 +15,22 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.RewardCouponUploadBatch as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch] -> m ()
 createMany = traverse_ create
 
-findByCampaign :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.RewardCampaign.RewardCampaign -> m ([Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch]))
+findByCampaign :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.RewardCampaign.RewardCampaign -> m [Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch]
 findByCampaign campaignId = do findAllWithKV [Se.Is Beam.campaignId $ Se.Eq (Kernel.Types.Id.getId campaignId)]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch -> m (Maybe Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch))
+  Kernel.Types.Id.Id Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch ->
+  m (Maybe Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch -> m ()
 updateByPrimaryKey (Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -37,12 +38,12 @@ updateByPrimaryKey (Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch
       Se.Set Beam.cohortId (Kernel.Types.Id.getId cohortId),
       Se.Set Beam.s3Key s3Key,
       Se.Set Beam.totalCodesUploaded totalCodesUploaded,
+      Se.Set Beam.updatedAt _now,
       Se.Set Beam.uploadBatchId uploadBatchId,
       Se.Set Beam.uploadedAt uploadedAt,
       Se.Set Beam.uploadedBy uploadedBy,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId),
-      Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId <$> merchantOperatingCityId),
-      Se.Set Beam.updatedAt _now
+      Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId <$> merchantOperatingCityId)
     ]
     [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
@@ -57,12 +58,12 @@ instance FromTType' Beam.RewardCouponUploadBatch Domain.Types.RewardCouponUpload
             id = Kernel.Types.Id.Id id,
             s3Key = s3Key,
             totalCodesUploaded = totalCodesUploaded,
+            updatedAt = updatedAt,
             uploadBatchId = uploadBatchId,
             uploadedAt = uploadedAt,
             uploadedBy = uploadedBy,
             merchantId = Kernel.Types.Id.Id <$> merchantId,
-            merchantOperatingCityId = Kernel.Types.Id.Id <$> merchantOperatingCityId,
-            updatedAt = updatedAt
+            merchantOperatingCityId = Kernel.Types.Id.Id <$> merchantOperatingCityId
           }
 
 instance ToTType' Beam.RewardCouponUploadBatch Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch where
@@ -74,10 +75,10 @@ instance ToTType' Beam.RewardCouponUploadBatch Domain.Types.RewardCouponUploadBa
         Beam.id = Kernel.Types.Id.getId id,
         Beam.s3Key = s3Key,
         Beam.totalCodesUploaded = totalCodesUploaded,
+        Beam.updatedAt = updatedAt,
         Beam.uploadBatchId = uploadBatchId,
         Beam.uploadedAt = uploadedAt,
         Beam.uploadedBy = uploadedBy,
         Beam.merchantId = Kernel.Types.Id.getId <$> merchantId,
-        Beam.merchantOperatingCityId = Kernel.Types.Id.getId <$> merchantOperatingCityId,
-        Beam.updatedAt = updatedAt
+        Beam.merchantOperatingCityId = Kernel.Types.Id.getId <$> merchantOperatingCityId
       }

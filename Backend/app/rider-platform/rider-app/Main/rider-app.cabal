@@ -934,7 +934,6 @@ library
       Storage.Queries.RegistrationTokenExtra
       Storage.Queries.RewardCampaignExtra
       Storage.Queries.RewardCohortExtra
-      Storage.Queries.RewardCouponUploadBatchExtra
       Storage.Queries.RewardUnlockExtra
       Storage.Queries.RideExtra
       Storage.Queries.RiderPreferencesExtra
@@ -1851,7 +1850,6 @@ library
       Storage.Queries.OrphanInstances.RegistrationToken
       Storage.Queries.OrphanInstances.RewardCampaign
       Storage.Queries.OrphanInstances.RewardCohort
-      Storage.Queries.OrphanInstances.RewardCouponUploadBatch
       Storage.Queries.OrphanInstances.RewardUnlock
       Storage.Queries.OrphanInstances.Ride
       Storage.Queries.OrphanInstances.RiderPreferences
