@@ -541,6 +541,7 @@ postMerchantConfigCommonUpdate merchantShortId opCity req = do
                      minLeadTime = maybe config.scheduledRideConfig.minLeadTime (.value) req.scheduledRideMinLeadTime,
                      maxLeadTime = maybe config.scheduledRideConfig.maxLeadTime (.value) req.scheduledRideMaxLeadTime,
                      enableScheduledRideActivationChecks = config.scheduledRideConfig.enableScheduledRideActivationChecks,
+                     activationCheckTripCategories = config.scheduledRideConfig.activationCheckTripCategories,
                      driverActivationWindow = config.scheduledRideConfig.driverActivationWindow,
                      scheduledRideVisibilityStages = visibilityStages,
                      enableScheduledRidePenaltyOrReward = config.scheduledRideConfig.enableScheduledRidePenaltyOrReward,
