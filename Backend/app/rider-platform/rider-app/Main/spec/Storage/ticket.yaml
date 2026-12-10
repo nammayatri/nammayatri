@@ -202,6 +202,7 @@ TicketService:
     lat: Maybe Double # parking: the zone's own location
     lon: Maybe Double
     geomGeoJson: Maybe Text
+    vendorId: Maybe Text # the parking vendor whose own site books this zone; null when booked in the app
   types:
     BookingMode:
       enum: "DayVisit,TimeWindow"

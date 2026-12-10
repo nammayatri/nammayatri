@@ -8,7 +8,8 @@
 -}
 
 -- | Booking webhook of an external parking vendor. The rider books and pays on the vendor's site and the vendor's server reports
--- each payment here; it is accepted only from the IPs listed for that vendor in the city's @rider_config.parkingConfig.vendors@.
+-- each payment here; it is accepted only from the IPs listed for that vendor in the app config's @parkingVendors@, and only for a
+-- zone whose @vendorId@ is that vendor. The zone gives the city.
 -- An accepted event becomes a Booked parking booking with its ticket, at the vendor's amount and times.
 module Domain.Action.UI.ParkingVendorWebhook
   ( VendorEvent (..),
@@ -110,10 +111,9 @@ data WebhookResp = WebhookResp
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-postWebhook :: Id DMOC.MerchantOperatingCity -> Text -> Maybe Text -> RawByteString -> Flow WebhookResp
-postWebhook cityId vendorId mbForwardedFor (RawByteString rawBody) = withLogTag ("ParkingVendorWebhook:" <> vendorId) $ do
-  riderConfig :: DRC.RiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist cityId.getId)
-  checkVendorIp riderConfig vendorId mbForwardedFor
+postWebhook :: Text -> Maybe Text -> RawByteString -> Flow WebhookResp
+postWebhook vendorId mbForwardedFor (RawByteString rawBody) = withLogTag ("ParkingVendorWebhook:" <> vendorId) $ do
+  checkVendorIp vendorId mbForwardedFor
   event :: VendorEvent <- A.eitherDecode rawBody & fromEitherM (\err -> InvalidRequest $ "Webhook body is not a booking event: " <> T.pack err)
   -- the lock makes a retry racing the first delivery see it as a duplicate
   Redis.withWaitAndLockRedis ("ParkingVendorWebhook:Lock:" <> vendorId <> ":" <> event.booking.bookingId) 10 5000 $ do
@@ -121,15 +121,16 @@ postWebhook cityId vendorId mbForwardedFor (RawByteString rawBody) = withLogTag 
     -- a failed payment may be followed by a successful one for the same vendor booking
     let seen b = b.status == DTTBE.Booked || (b.status == DTTBE.Failed && event.payment.status == FAILED)
     if not (any seen previous)
-      then record riderConfig vendorId event
+      then record vendorId event
       else do
         logInfo $ "Duplicate event for vendor booking " <> event.booking.bookingId <> ", ignored"
         pure $ WebhookResp "duplicate" Nothing
 
-checkVendorIp :: DRC.RiderConfig -> Text -> Maybe Text -> Flow ()
-checkVendorIp riderConfig vendorId mbForwardedFor = do
+checkVendorIp :: Text -> Maybe Text -> Flow ()
+checkVendorIp vendorId mbForwardedFor = do
   position <- liftIO lookupClientIpPositionFromRight
-  let allowedIps = maybe [] (.allowedIps) $ DL.find ((== vendorId) . (.vendorId)) =<< (riderConfig.parkingConfig >>= (.vendors))
+  vendors <- asks (.parkingVendors)
+  let allowedIps = maybe [] (.allowedIps) $ DL.find ((== vendorId) . (.vendorId)) vendors
       mbCallerIp = clientIpFromXff position [] =<< mbForwardedFor
   unless (any (\ip -> any (ipMatchesEntry ip) allowedIps) mbCallerIp) $ do
     logWarning $ "Webhook call refused, x-forwarded-for: " <> fromMaybe "(none)" mbForwardedFor
@@ -169,6 +170,7 @@ stayOf booking = do
 data Target = Target
   { person :: DP.Person,
     city :: DMOC.MerchantOperatingCity,
+    riderConfig :: DRC.RiderConfig,
     place :: DTP.TicketPlace,
     zone :: DTS.TicketService,
     businessHour :: DBH.BusinessHour,
@@ -178,22 +180,22 @@ data Target = Target
     parentService :: Maybe (Id DTBS.TicketBookingService)
   }
 
-record :: DRC.RiderConfig -> Text -> VendorEvent -> Flow WebhookResp
-record riderConfig vendorId event =
-  resolve riderConfig vendorId event >>= \case
+record :: Text -> VendorEvent -> Flow WebhookResp
+record vendorId event =
+  resolve vendorId event >>= \case
     Left problem -> do
       let msg = "Vendor booking " <> event.booking.bookingId <> " not recorded: " <> problem
       -- a paid one needs a person to look at it, since the rider has already paid the vendor
       if paid then logError msg else logWarning msg
       throwError $ InvalidRequest problem
     Right target -> do
-      ticketShortId <- createBooking riderConfig vendorId event target
+      ticketShortId <- createBooking vendorId event target
       pure $ WebhookResp "saved" (if paid then Just ticketShortId else Nothing)
   where
     paid = event.payment.status == SUCCESS
 
-resolve :: DRC.RiderConfig -> Text -> VendorEvent -> Flow (Either Text Target)
-resolve riderConfig vendorId event = runExceptT $ do
+resolve :: Text -> VendorEvent -> Flow (Either Text Target)
+resolve vendorId event = runExceptT $ do
   let b = event.booking
       p = event.payment
   currency <- maybe (throwE $ "unknown currency " <> p.currency) pure (readMaybe (T.unpack p.currency))
@@ -203,10 +205,12 @@ resolve riderConfig vendorId event = runExceptT $ do
   unless (b.endTime > b.startTime) $ throwE "endTime is not after startTime"
   vehicleNumber <- maybe (throwE "no vehicle number") (pure . T.toUpper . T.filter (/= ' ')) ((.vehicleNumber) =<< b.vehicle)
   vehicleType <- maybe (throwE "no vehicle type") pure ((.vehicleType) =<< b.vehicle)
-  city <- lift (QMOC.findById riderConfig.merchantOperatingCityId) >>= maybe (throwE "unknown city") pure
+  (place, zone) <- lift (findZone b.zoneId) >>= maybe (throwE $ "unknown parking zone " <> b.zoneId) pure
+  unless (zone.vendorId == Just vendorId) $ throwE ("zone " <> b.zoneId <> " is not booked through vendor " <> vendorId)
+  city <- lift (QMOC.findById place.merchantOperatingCityId) >>= maybe (throwE "unknown city") pure
+  riderConfig <- lift $ getConfig (RiderConfigDimensions {merchantOperatingCityId = city.id.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist city.id.getId)
   person <- lift (QP.findById (Id event.userId)) >>= maybe (throwE $ "unknown user " <> event.userId) pure
   unless (person.merchantId == city.merchantId) $ throwE ("user " <> event.userId <> " is not of this city's merchant")
-  (place, zone) <- lift (findZone city b.zoneId) >>= maybe (throwE $ "unknown parking zone " <> b.zoneId) pure
   (businessHour, category) <- lift (findCategory zone vehicleType) >>= maybe (throwE $ "zone " <> b.zoneId <> " has no vehicle type " <> vehicleType) pure
   parentService <- forM b.parentBookingId $ \parentId -> do
     parents <- filter (\pb -> pb.personId == person.id && pb.status == DTTBE.Booked) <$> lift (vendorBookings vendorId parentId)
@@ -217,13 +221,13 @@ resolve riderConfig vendorId event = runExceptT $ do
     pure $ fromMaybe parentRow.id parentRow.parentBookingServiceId
   pure Target {price = mkPrice (Just currency) amount, ..}
 
--- | The city's parking zone (a time-window service of a parking place) with this id.
-findZone :: DMOC.MerchantOperatingCity -> Text -> Flow (Maybe (DTP.TicketPlace, DTS.TicketService))
-findZone city zoneId = runMaybeT $ do
+-- | The parking zone (a time-window service of a parking place) with this id.
+findZone :: Text -> Flow (Maybe (DTP.TicketPlace, DTS.TicketService))
+findZone zoneId = runMaybeT $ do
   zone <- MaybeT $ QTS.findById (Id zoneId)
   guard (zone.bookingMode == DTS.TimeWindow)
   place <- MaybeT $ QTP.findById (Id zone.placesId)
-  guard (place.placeType == DTP.Parking && place.merchantOperatingCityId == city.id)
+  guard (place.placeType == DTP.Parking)
   pure (place, zone)
 
 findCategory :: DTS.TicketService -> Text -> Flow (Maybe (DBH.BusinessHour, DSC.ServiceCategory))
@@ -234,8 +238,8 @@ findCategory zone vehicleType = do
   pure $ DL.find ((== vehicleType) . (.name) . snd) pairs
 
 -- | The booking, its zone booking (the ticket), the vehicle type and one unit: Booked/Confirmed when paid, else Failed.
-createBooking :: DRC.RiderConfig -> Text -> VendorEvent -> Target -> Flow Text
-createBooking riderConfig vendorId event Target {..} = do
+createBooking :: Text -> VendorEvent -> Target -> Flow Text
+createBooking vendorId event Target {..} = do
   now <- getCurrentTime
   bookingId <- generateGUID
   bookingShortId <- generateShortId

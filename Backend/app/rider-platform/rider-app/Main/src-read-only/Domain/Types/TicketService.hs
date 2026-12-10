@@ -38,6 +38,7 @@ data TicketService = TicketService
     serviceDetails :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     shortDesc :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     subPlaceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace),
+    vendorId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
     createdAt :: Kernel.Prelude.UTCTime,
@@ -45,7 +46,10 @@ data TicketService = TicketService
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data BookingMode = DayVisit | TimeWindow deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data BookingMode
+  = DayVisit
+  | TimeWindow
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data ExpiryType
   = InstantExpiry Kernel.Prelude.Int

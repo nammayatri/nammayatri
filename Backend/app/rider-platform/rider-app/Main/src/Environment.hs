@@ -22,6 +22,7 @@ module Environment
     AppEnv (..),
     BAPs (..),
     SFTPConfig (..),
+    ParkingVendorCfg (..),
     buildAppEnv,
     releaseAppEnv,
     cacheRegistryKey,
@@ -265,7 +266,15 @@ data AppCfg = AppCfg
     sftpConfig :: SFTPConfig,
     masterCloudProxyConfig :: MCF.MasterCloudProxyConfig,
     bapHostRedirectMap :: BapHostRedirectMap,
-    useCachedActiveRidesList :: Bool
+    useCachedActiveRidesList :: Bool,
+    parkingVendors :: [ParkingVendorCfg]
+  }
+  deriving (Generic, FromDhall)
+
+-- | An external parking vendor allowed to call @/parking/vendor/{vendorId}/webhook@, and the IPs or CIDR ranges its calls come from.
+data ParkingVendorCfg = ParkingVendorCfg
+  { vendorId :: Text,
+    allowedIps :: [Text]
   }
   deriving (Generic, FromDhall)
 
@@ -435,6 +444,7 @@ data AppEnv = AppEnv
     masterCloudProxyConfig :: MCF.MasterCloudProxyConfig,
     bapHostRedirectMap :: BapHostRedirectMap,
     useCachedActiveRidesList :: Bool,
+    parkingVendors :: [ParkingVendorCfg],
     actorInfo :: Finance.ActorInfo
   }
   deriving (Generic)

@@ -206,7 +206,8 @@ getTicketPlaceDashboardDetails placeId _requestorId _requestorRole = do
           lat = svc.lat,
           lon = svc.lon,
           geomGeoJson = svc.geomGeoJson,
-          isClosed = Just svc.isClosed
+          isClosed = Just svc.isClosed,
+          vendorId = svc.vendorId
         }
 
     toBusinessHourDetails :: DBusinessHour.BusinessHour -> BusinessHourDetails
@@ -367,7 +368,8 @@ updateTicketService existingService serviceDetails = do
       DTicketService.lat = serviceDetails.lat <|> existingService.lat,
       DTicketService.lon = serviceDetails.lon <|> existingService.lon,
       DTicketService.geomGeoJson = serviceDetails.geomGeoJson <|> existingService.geomGeoJson,
-      DTicketService.isClosed = fromMaybe existingService.isClosed serviceDetails.isClosed
+      DTicketService.isClosed = fromMaybe existingService.isClosed serviceDetails.isClosed,
+      DTicketService.vendorId = serviceDetails.vendorId <|> existingService.vendorId
     }
 
 createTicketService :: (Id Merchant.Merchant, Id MOCity.MerchantOperatingCity) -> TicketServiceDetails -> Id DTicketPlace.TicketPlace -> Flow DTicketService.TicketService
@@ -401,7 +403,8 @@ createTicketService (merchantId, merchantOpCityId) serviceDetails placeId = do
         DTicketService.maxDurationMinutes = serviceDetails.maxDurationMinutes,
         DTicketService.lat = serviceDetails.lat,
         DTicketService.lon = serviceDetails.lon,
-        DTicketService.geomGeoJson = serviceDetails.geomGeoJson
+        DTicketService.geomGeoJson = serviceDetails.geomGeoJson,
+        DTicketService.vendorId = serviceDetails.vendorId
       }
 
 updateBusinessHour :: DBusinessHour.BusinessHour -> BusinessHourDetails -> DBusinessHour.BusinessHour
