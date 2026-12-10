@@ -6,6 +6,8 @@ module Storage.Queries.Person.GetNearestDrivers
     buildDriverResult,
     isTierEligibleForDriver,
     scheduledTierEligibleForDriver,
+    isTripCategoryBlocked,
+    throwErrorIfTripCategoryBlocked,
     isDriverModeEligibleHelper,
     isWalletMinBalanceEligible,
     SortedLTSCandidate (..),
@@ -19,6 +21,7 @@ import qualified Data.Aeson as A
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.List as DL
 import qualified Data.Map.Strict as Map
+import qualified Data.Text as T
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Database.Redis as Hedis
 import Domain.Types
@@ -107,6 +110,7 @@ data NearestDriversReq = NearestDriversReq
     isRental :: Bool,
     isInterCity :: Bool,
     isScheduled :: Bool,
+    tripCategory :: TripCategory,
     scheduledOpenToAll :: Bool,
     scheduledPickupTime :: Maybe UTCTime,
     currentRideTripCategoryValidForForwardBatching :: [Text],
@@ -310,6 +314,7 @@ buildDriverResult NearestDriversReq {..} isPrepaidEnabled poolDataMap cityServic
   guard $ isWalletMinBalanceEligible walletMinBalanceEnforced fleetPaysSubscription now cityServiceTiers dpd
   guard $ isDriverModeEligibleHelper dpd.mode dpd.active
   guard $ isTripTypeEligibleHelper isRental isInterCity dpd
+  guard $ not (isTripCategoryBlocked now dpd.driverTag isScheduled tripCategory)
   when isAirportRequest $ guard $ dpd.enableForAirport == Just DI.ENABLED
   guard $ not (shouldCheckCashWallet paymentInstrument) || fromMaybe True dpd.enableCashRide
   when dpd.onRide $ do
@@ -446,6 +451,39 @@ isTripTypeEligibleHelper isRental isInterCity dpd
   | isRental = dpd.canSwitchToRental
   | isInterCity = dpd.canSwitchToInterCity
   | otherwise = dpd.canSwitchToIntraCity
+
+isTripCategoryBlocked :: UTCTime -> Maybe [LYT.TagNameValueExpiry] -> Bool -> TripCategory -> Bool
+isTripCategoryBlocked now driverTag isScheduled tripCategory =
+  any (tripBlockEntryMatches isScheduled tripCategory) (tripBlockEntries now driverTag)
+
+throwErrorIfTripCategoryBlocked :: MonadFlow m => Maybe [LYT.TagNameValueExpiry] -> Bool -> TripCategory -> m ()
+throwErrorIfTripCategoryBlocked driverTag isScheduled tripCategory = do
+  now <- getCurrentTime
+  when (isTripCategoryBlocked now driverTag isScheduled tripCategory) $ throwError TripCategoryBlocked
+
+tripBlockEntries :: UTCTime -> Maybe [LYT.TagNameValueExpiry] -> [Text]
+tripBlockEntries now driverTag =
+  [ T.strip entry
+    | tag <- Yudhishthira.filterExpiredTags' now (fromMaybe [] driverTag),
+      let (tagName, tagValue) = T.breakOn "#" (LYT.getTagNameValue (Yudhishthira.removeTagExpiry tag)),
+      tagName == "TripBlock" || "TripBlock_" `T.isPrefixOf` tagName,
+      entry <- T.splitOn "&" (T.drop 1 tagValue)
+  ]
+
+tripBlockEntryMatches :: Bool -> TripCategory -> Text -> Bool
+tripBlockEntryMatches isScheduled tripCategory entry = case T.splitOn ":" entry of
+  [tripType] -> tripTypeMatches tripType
+  [tripType, "Scheduled"] -> isScheduled && tripTypeMatches tripType
+  [tripType, "OnDemand"] -> not isScheduled && tripTypeMatches tripType
+  _ -> False
+  where
+    (kind, mode) = case T.splitOn "_" (show tripCategory) of
+      kind' : mode' : _ -> (kind', mode')
+      _ -> (show tripCategory, "")
+    tripTypeMatches tripType =
+      tripType == kind
+        || tripType == kind <> "_" <> mode
+        || (tripType == "RideOtp" && mode `elem` ["RideOtp", "OneWayRideOtp"])
 
 filterByWalletBalance ::
   (BeamFlow m r, MonadFlow m, CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r) =>

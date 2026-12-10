@@ -690,6 +690,7 @@ nearbyDriversForBooking isScheduledBooking booking mbLimit mbMaxCancellationRate
               && booking.vehicleServiceTier `elem` pd.selectedServiceTiers
               && tierEligible tags
               && all (`elem` tags) requiredTags
+              && not (GND.isTripCategoryBlocked now pd.driverTag booking.isScheduled booking.tripCategory)
           eligible =
             [ (locn, pd)
               | locn <- driverLocations,

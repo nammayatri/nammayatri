@@ -318,6 +318,7 @@ import qualified Storage.Queries.FleetRouteAssociation as QFRA
 import qualified Storage.Queries.Image as QImage
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.Person as QPerson
+import Storage.Queries.Person.GetNearestDrivers (throwErrorIfTripCategoryBlocked)
 import qualified Storage.Queries.PersonExtra as QPersonExtra
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Quote as QQuote
@@ -5167,6 +5168,8 @@ postDriverFleetScheduledBookingReassign merchantShortId _opCity fleetOwnerId Com
 
   -- 5. Cancel old ride using cancelRideTransaction
   now <- getCurrentTime
+  let newIsScheduled = oldBooking.isScheduled && transporterConfig.scheduleRideBufferTime `addUTCTime` now < searchReq.startTime
+  throwErrorIfTripCategoryBlocked newDriver.driverTag newIsScheduled oldBooking.tripCategory
   let bookingCReason =
         SBCR.BookingCancellationReason
           { driverId = Just oldRide.driverId,
@@ -5191,8 +5194,7 @@ postDriverFleetScheduledBookingReassign merchantShortId _opCity fleetOwnerId Com
   newQuoteId <- generateGUID
   newFareParamsId <- generateGUID
   searchRequestExpirationSeconds <- asks (.searchRequestExpirationSeconds)
-  let newIsScheduled = oldBooking.isScheduled && transporterConfig.scheduleRideBufferTime `addUTCTime` now < searchReq.startTime
-      newFareParams = quote.fareParams{DFareParams.id = newFareParamsId, DFareParams.updatedAt = now}
+  let newFareParams = quote.fareParams{DFareParams.id = newFareParamsId, DFareParams.updatedAt = now}
       newQuote = quote{DQuote.id = Id newQuoteId, DQuote.fareParams = newFareParams, DQuote.validTill = searchRequestExpirationSeconds `addUTCTime` now, DQuote.isScheduled = newIsScheduled}
       newBooking = oldBooking{SRB.id = newBookingId, SRB.quoteId = newQuoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = max now oldBooking.startTime, SRB.createdAt = now, SRB.updatedAt = now}
 
