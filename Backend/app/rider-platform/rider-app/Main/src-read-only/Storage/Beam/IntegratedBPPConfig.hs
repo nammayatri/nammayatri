@@ -16,6 +16,7 @@ import Tools.Beam.UtilsTH
 data IntegratedBPPConfigT f = IntegratedBPPConfigT
   { agencyKey :: B.C f Kernel.Prelude.Text,
     autoEnforceFRFSPass :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    dashboardOverrideConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     domain :: B.C f Kernel.Prelude.Text,
     feedKey :: B.C f Kernel.Prelude.Text,
     id :: B.C f Kernel.Prelude.Text,

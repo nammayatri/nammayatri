@@ -58,7 +58,8 @@ data BusLegRequestUpdateData = BusLegRequestUpdateData
 
 data BusLegRequestCancelData = BusLegRequestCancelData
   { searchId :: Id FRFSSearch.FRFSSearch,
-    cancellationType :: Spec.CancellationType
+    cancellationType :: Spec.CancellationType,
+    isDashboard :: Bool
   }
 
 data BusLegRequestGetInfoData = BusLegRequestGetInfoData
