@@ -17,6 +17,7 @@ module SharedLogic.Finance.InvoiceDocument
     generateAndStoreInvoicePdf,
     getInvoiceDocumentUrl,
     getStoredInvoiceDocumentUrl,
+    presignStoredInvoicePdf,
     getInvoicePdfPresignedUrl,
     interactivePresignTtl,
     mkInvoiceQrDataUri,
@@ -230,11 +231,23 @@ getInvoiceDocumentUrl booking = case booking.financeInvoiceId of
 getStoredInvoiceDocumentUrl :: DRB.Booking -> Flow (Maybe Text)
 getStoredInvoiceDocumentUrl booking = case booking.financeInvoiceId of
   Nothing -> pure Nothing
-  Just invIdText ->
-    neverThrow "getStoredInvoiceDocumentUrl" invIdText $ do
-      mbInv <- QFInvoice.findById (Id invIdText)
-      forM (mbInv >>= (.pdfS3Path)) $ \path ->
-        S3.generateDownloadUrl (T.unpack path) ondcDocumentPresignTtl
+  Just invIdText -> neverThrow "getStoredInvoiceDocumentUrl" invIdText $ presignStoredInvoicePdf (Id invIdText)
+
+-- | Presign a stored invoice PDF. Nothing when the row or 'pdfS3Path' is missing.
+--   Does not render. Polymorphic so the invoice PDF job can attach the URL to on_status.
+presignStoredInvoicePdf ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    HasField "s3Env" r (S3.S3Env m)
+  ) =>
+  Id FinanceInvoice.Invoice ->
+  m (Maybe Text)
+presignStoredInvoicePdf invoiceId = do
+  mbInv <- QFInvoice.findById invoiceId
+  forM (mbInv >>= (.pdfS3Path)) $ \path ->
+    S3.generateDownloadUrl (T.unpack path) ondcDocumentPresignTtl
 
 neverThrow :: Text -> Text -> Flow (Maybe Text) -> Flow (Maybe Text)
 neverThrow tag invIdText action = do
