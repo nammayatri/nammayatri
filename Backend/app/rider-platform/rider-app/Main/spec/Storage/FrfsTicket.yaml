@@ -1486,3 +1486,84 @@ FRFSTicketBookingFeedback:
       params: [isFareAccepted, feedbackDetails, driverRating, fleetRating, updatedAt]
       where:
         and: [bookingId]
+
+FRFSOnboardTicket:
+  tableName: frfs_onboard_ticket
+  fields:
+    id: Id FRFSOnboardTicket
+    # Set only when the sale went through the payment chain (UPI); cash sales have no booking.
+    bookingId: Maybe (Id FRFSTicketBooking)
+    clientTxnId: Text
+    receiptNo: Text
+    deviceId: Text
+    conductorId: Text
+    driverId: Maybe Text
+    driverName: Maybe Text
+    tripId: Text
+    waybillNo: Maybe Text
+    depotNo: Maybe Text
+    routeCode: Text
+    vehicleNumber: Maybe Text
+    serviceTier: Maybe ServiceTierType
+    fromStopCode: Text
+    fromStopName: Maybe Text
+    toStopCode: Text
+    toStopName: Maybe Text
+    quantity: Int
+    deviceFare: HighPrecMoney
+    serverFare: Maybe HighPrecMoney
+    fareMismatch: Bool
+    packVersion: Maybe Text
+    fromSource: Maybe Text
+    issuedAt: UTCTime
+    syncedAt: UTCTime
+    status: OnboardTicketStatus
+    paymentMode: OnboardPaymentMode
+    # Gateway order id for UPI sales; empty for cash.
+    paymentReference: Maybe Text
+    # Placeholder person that owns the UPI payment order; empty for cash.
+    payerPersonId: Maybe (Id Person)
+    # False when no duty-pack download recorded this conductor on this trip; flagged, never rejected.
+    tripVerified: Bool
+    voidedAt: Maybe UTCTime
+    voidFlagged: Maybe Bool
+    voidReason: Maybe Text
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+  types:
+    OnboardTicketStatus:
+      enum: "ISSUED, VOIDED, PAYMENT_PENDING, PAYMENT_FAILED"
+    OnboardPaymentMode:
+      enum: "CASH, UPI"
+  constraints:
+    id: PrimaryKey
+    clientTxnId: SecondaryKey
+    paymentReference: SecondaryKey
+  queries:
+    findByClientTxnId:
+      kvFunction: findOneWithKV
+      where:
+        and: [clientTxnId]
+    findByPaymentReference:
+      kvFunction: findOneWithKV
+      where:
+        and: [paymentReference]
+    updatePaymentStatus:
+      kvFunction: updateOneWithKV
+      params: [status, updatedAt]
+      where:
+        and: [id]
+    markVoided:
+      kvFunction: updateOneWithKV
+      params: [status, voidedAt, voidFlagged, voidReason, updatedAt]
+      where:
+        and: [clientTxnId]
+  extraIndexes:
+    - columns: [clientTxnId]
+      unique: true
+    - columns: [tripId]
+    - columns: [paymentReference]
+  extraOperations:
+    - GENERATE_INDEXES

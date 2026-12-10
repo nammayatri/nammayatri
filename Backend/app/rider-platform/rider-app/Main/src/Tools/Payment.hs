@@ -300,6 +300,7 @@ runWithServiceConfigAndServiceName func merchantId merchantOperatingCityId mbPla
       BBPS -> pure $ DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> pure $ DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> pure $ DMSC.BusPaymentService Payment.Juspay
+      FRFSOnboardTicket -> pure $ DMSC.BusPaymentService Payment.Juspay
       FRFSMultiModalBooking -> pure $ DMSC.MultiModalPaymentService Payment.Juspay
       FRFSPassPurchase -> pure $ DMSC.PassPaymentService Payment.Juspay
       ParkingBooking -> pure $ DMSC.ParkingPaymentService Payment.Juspay
@@ -658,6 +659,7 @@ getIsSplitEnabled merchantId merchantOperatingCityId mbPlaceId paymentServiceTyp
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
+      FRFSOnboardTicket -> DMSC.BusPaymentService Payment.Juspay
       FRFSMultiModalBooking -> DMSC.MultiModalPaymentService Payment.Juspay
       FRFSPassPurchase -> DMSC.PassPaymentService Payment.Juspay
       ParkingBooking -> DMSC.ParkingPaymentService Payment.Juspay
@@ -699,6 +701,7 @@ useDomainOffers merchantId merchantOperatingCityId mbPlaceId paymentServiceType 
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
+      FRFSOnboardTicket -> DMSC.BusPaymentService Payment.Juspay
       FRFSMultiModalBooking -> DMSC.MultiModalPaymentService Payment.Juspay
       FRFSPassPurchase -> DMSC.PassPaymentService Payment.Juspay
       ParkingBooking -> DMSC.ParkingPaymentService Payment.Juspay
@@ -740,6 +743,7 @@ getIsPercentageSplit merchantId merchantOperatingCityId mbPlaceId paymentService
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
+      FRFSOnboardTicket -> DMSC.BusPaymentService Payment.Juspay
       FRFSMultiModalBooking -> DMSC.MultiModalPaymentService Payment.Juspay
       FRFSPassPurchase -> DMSC.PassPaymentService Payment.Juspay
       ParkingBooking -> DMSC.ParkingPaymentService Payment.Juspay
@@ -781,6 +785,7 @@ getIsRefundSplitEnabled merchantId merchantOperatingCityId mbPlaceId paymentServ
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
+      FRFSOnboardTicket -> DMSC.BusPaymentService Payment.Juspay
       FRFSMultiModalBooking -> DMSC.MultiModalPaymentService Payment.Juspay
       FRFSPassPurchase -> DMSC.PassPaymentService Payment.Juspay
       ParkingBooking -> DMSC.ParkingPaymentService Payment.Juspay
@@ -827,6 +832,7 @@ getPaymentOrderValidity merchantId merchantOperatingCityId mbPlaceId paymentServ
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
+      FRFSOnboardTicket -> DMSC.BusPaymentService Payment.Juspay
       FRFSMultiModalBooking -> DMSC.MultiModalPaymentService Payment.Juspay
       FRFSPassPurchase -> DMSC.PassPaymentService Payment.Juspay
       ParkingBooking -> DMSC.ParkingPaymentService Payment.Juspay
@@ -873,6 +879,7 @@ fetchGatewayReferenceId merchantId merchantOperatingCityId mbPlaceId paymentServ
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
+      FRFSOnboardTicket -> DMSC.BusPaymentService Payment.Juspay
       FRFSMultiModalBooking -> DMSC.MultiModalPaymentService Payment.Juspay
       FRFSPassPurchase -> DMSC.PassPaymentService Payment.Juspay
       ParkingBooking -> DMSC.ParkingPaymentService Payment.Juspay
@@ -915,6 +922,7 @@ fetchOfferSKUConfig merchantId merchantOperatingCityId mbPlaceId paymentServiceT
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
+      FRFSOnboardTicket -> DMSC.BusPaymentService Payment.Juspay
       FRFSMultiModalBooking -> DMSC.MultiModalPaymentService Payment.Juspay
       FRFSPassPurchase -> DMSC.PassPaymentService Payment.Juspay
       ParkingBooking -> DMSC.ParkingPaymentService Payment.Juspay

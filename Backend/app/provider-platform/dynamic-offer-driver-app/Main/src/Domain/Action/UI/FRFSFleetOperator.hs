@@ -11,6 +11,11 @@ module Domain.Action.UI.FRFSFleetOperator
     postFrfsFleetOperatorSubmitInspection,
     postFrfsFleetOperatorMarkAttendance,
     postFrfsFleetOperatorAttendanceHistory,
+    postFrfsFleetOperatorIssueOnboardTickets,
+    postFrfsFleetOperatorVoidOnboardTickets,
+    postFrfsFleetOperatorOnboardDutyPack,
+    postFrfsFleetOperatorCreateOnboardUpiSale,
+    postFrfsFleetOperatorOnboardUpiSaleStatus,
   )
 where
 
@@ -49,7 +54,7 @@ import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.APISuccess (APISuccess (..))
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Common (Meters (..), Minutes (..), Seconds (..))
-import Kernel.Types.Error (AuthError (AccessDenied), PersonError (..))
+import Kernel.Types.Error (AuthError (AccessDenied), MerchantError (MerchantOperatingCityNotFound), PersonError (..))
 import Kernel.Types.Id (Id (..), cast, getId)
 import Kernel.Types.TimeBound (TimeBound (..))
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
@@ -61,8 +66,9 @@ import qualified Lib.GtfsDataServer.Domain.Types.RouteStopMapping as Fields
 import qualified Lib.GtfsDataServer.Flow as NandiFlow
 import Lib.GtfsDataServer.Types
 import SharedLogic.CallBAPInternal (getFrfsTripManifest, notifyFrfsTripEnded, notifyFrfsTripStarted)
-import qualified SharedLogic.CallBAPInternal as Fields
+import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import SharedLogic.IntegratedBPPConfig (findFirstIbppConfigByCityAndVehicle, findIntegratedBPPConfig, findMaybeIntegratedBPPConfig, getGimsBaseUrl)
+import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -1148,3 +1154,116 @@ incidentReportTitle = \case
   Accident -> "Accident reported"
   BreakDown -> "Breakdown reported"
   Others -> "Incident reported"
+
+-- | Cash sales saved offline on a conductor's phone. The sale's conductor and driver are replaced
+-- with the caller's own badge, so a phone can't upload sales as another conductor.
+postFrfsFleetOperatorIssueOnboardTickets ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    IssueOnboardTicketsReq ->
+    Flow IssueOnboardTicketsResp
+  )
+postFrfsFleetOperatorIssueOnboardTickets (mbPersonId, _merchantId, merchantOpCityId) req = do
+  target <- resolveOnboardConductor mbPersonId merchantOpCityId
+  let driverName = T.unwords $ catMaybes [Just target.person.firstName, target.person.middleName, target.person.lastName]
+      stamped = req.sales <&> \sale -> sale {conductorId = target.badge, driverName = Just driverName}
+  CallBAPInternal.postFrfsOnboardIssueTickets target.apiKey target.bapUrl target.merchantShortId target.city (IssueOnboardTicketsReq {sales = stamped})
+
+-- | Voids for sales this conductor issued. The conductor is stamped from the caller, and rider-app
+-- refuses a void on a sale issued by someone else.
+postFrfsFleetOperatorVoidOnboardTickets ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    VoidOnboardTicketsReq ->
+    Flow VoidOnboardTicketsResp
+  )
+postFrfsFleetOperatorVoidOnboardTickets (mbPersonId, _merchantId, merchantOpCityId) req = do
+  target <- resolveOnboardConductor mbPersonId merchantOpCityId
+  let stamped = req.voids <&> \v -> OnboardVoidReq {clientTxnId = v.clientTxnId, conductorId = target.badge, voidedAt = v.voidedAt, reason = v.reason}
+  CallBAPInternal.postFrfsOnboardVoidTickets target.apiKey target.bapUrl target.merchantShortId target.city (VoidOnboardTicketsReq {voids = stamped})
+
+-- | The duty pack for the caller's current trip. The trip is looked up in GIMS for the caller's own badge,
+-- never taken from the phone, so rider-app only records a conductor as authorised for a trip GIMS gave them.
+postFrfsFleetOperatorOnboardDutyPack ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    OnboardDutyPackReq ->
+    Flow OnboardDutyPackResp
+  )
+postFrfsFleetOperatorOnboardDutyPack (mbPersonId, _merchantId, merchantOpCityId) req = do
+  target <- resolveOnboardConductor mbPersonId merchantOpCityId
+  anchor <- resolveEmployeeGimsAnchor mbPersonId >>= fromMaybeM AccessDenied
+  integratedBPPConfig <- findFirstIbppConfigByCityAndVehicle merchantOpCityId (show BUS)
+  baseUrl <- getGimsBaseUrl integratedBPPConfig
+  activeTrip <- NandiFlow.gimsActiveTrip baseUrl (DIBC.feedKey integratedBPPConfig) anchor >>= fromMaybeM (InvalidRequest "No active trip for this conductor")
+  tripNumber <- activeTrip.active_trip_number & fromMaybeM (InvalidRequest "No active trip for this conductor")
+  routeId <- activeTrip.route_id & fromMaybeM (InvalidRequest "Active trip has no route")
+  CallBAPInternal.postFrfsOnboardDutyPack
+    target.apiKey
+    target.bapUrl
+    target.merchantShortId
+    target.city
+    OnboardDutyPackBridgeReq
+      { conductorId = target.badge,
+        tripId = makeTripIdFromWaybillNoAndTripNo activeTrip.waybill_no tripNumber,
+        routeId = routeId,
+        vehicleNumber = req.vehicleNumber
+      }
+
+-- | A UPI sale, online only: the caller's badge is stamped as for cash, and rider-app charges its own fare.
+postFrfsFleetOperatorCreateOnboardUpiSale ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    OnboardSaleReq ->
+    Flow UpiSaleResp
+  )
+postFrfsFleetOperatorCreateOnboardUpiSale (mbPersonId, _merchantId, merchantOpCityId) sale = do
+  target <- resolveOnboardConductor mbPersonId merchantOpCityId
+  let driverName = T.unwords $ catMaybes [Just target.person.firstName, target.person.middleName, target.person.lastName]
+  CallBAPInternal.postFrfsOnboardCreateUpiSale target.apiKey target.bapUrl target.merchantShortId target.city sale {conductorId = target.badge, driverName = Just driverName}
+
+postFrfsFleetOperatorOnboardUpiSaleStatus ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    OnboardUpiStatusReq ->
+    Flow UpiSaleResp
+  )
+postFrfsFleetOperatorOnboardUpiSaleStatus (mbPersonId, _merchantId, merchantOpCityId) req = do
+  target <- resolveOnboardConductor mbPersonId merchantOpCityId
+  CallBAPInternal.postFrfsOnboardUpiSaleStatus target.apiKey target.bapUrl target.merchantShortId target.city UpiSaleStatusReq {clientTxnId = req.clientTxnId, conductorId = target.badge}
+
+-- Who the caller is and which rider-app merchant and city their on-board calls go to.
+data OnboardTarget = OnboardTarget
+  { badge :: Text,
+    person :: Domain.Types.Person.Person,
+    merchantShortId :: Text,
+    city :: Kernel.Types.Beckn.Context.City,
+    apiKey :: Text,
+    bapUrl :: BaseUrl
+  }
+
+resolveOnboardConductor :: Maybe (Id Domain.Types.Person.Person) -> Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Flow OnboardTarget
+resolveOnboardConductor mbPersonId merchantOpCityId = do
+  anchor <- resolveEmployeeGimsAnchor mbPersonId >>= fromMaybeM AccessDenied
+  badge <- anchor.gimsConductorId & fromMaybeM AccessDenied
+  personId <- mbPersonId & fromMaybeM AccessDenied
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  moc <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
+  transporterConfig <-
+    getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
+      >>= fromMaybeM (InternalError $ "TransporterConfig not found for " <> merchantOpCityId.getId)
+  merchantShortId <-
+    transporterConfig.peerBapMerchantShortId
+      & fromMaybeM (InvalidRequest $ "peerBapMerchantShortId not configured for city " <> merchantOpCityId.getId)
+  bapInternal <- asks (.appBackendBapInternal)
+  pure OnboardTarget {badge = badge, person = person, merchantShortId = merchantShortId, city = moc.city, apiKey = bapInternal.apiKey, bapUrl = bapInternal.url}

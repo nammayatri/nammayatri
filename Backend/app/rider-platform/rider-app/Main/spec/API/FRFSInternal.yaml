@@ -4,6 +4,7 @@ imports:
   MultimodalTicketVerifyResp: API.Types.UI.MultimodalConfirm
   APISuccess: Kernel.Types.APISuccess
   City: Kernel.Types.Beckn.Context
+  ServiceTierType: BecknV2.FRFS.Enums
 
 module: FRFSInternal
 
@@ -16,6 +17,95 @@ types:
     distanceMeters: Double
     thresholdType: Text
     crossedStopId: Maybe Text
+
+  OnboardSaleReq:
+    clientTxnId: "!Text"
+    receiptNo: "!Text"
+    deviceId: "!Text"
+    conductorId: "!Text"
+    driverId: "Maybe !Text"
+    driverName: "Maybe !Text"
+    tripId: "!Text"
+    depotNo: "Maybe !Text"
+    routeCode: "!Text"
+    vehicleNumber: "Maybe !Text"
+    serviceTier: Maybe ServiceTierType
+    fromStopCode: "!Text"
+    fromStopName: "Maybe !Text"
+    toStopCode: "!Text"
+    toStopName: "Maybe !Text"
+    quantity: Int
+    deviceFare: HighPrecMoney
+    packVersion: "Maybe !Text"
+    fromSource: "Maybe !Text"
+    issuedAt: UTCTime
+
+  IssueOnboardTicketsReq:
+    sales: [OnboardSaleReq]
+
+  OnboardSaleResult:
+    clientTxnId: "!Text"
+    result: "!Text"
+    ticketId: "Maybe !Text"
+    reason: "Maybe !Text"
+
+  IssueOnboardTicketsResp:
+    results: [OnboardSaleResult]
+
+  OnboardVoidReq:
+    clientTxnId: "!Text"
+    conductorId: "!Text"
+    voidedAt: UTCTime
+    reason: "Maybe !Text"
+
+  VoidOnboardTicketsReq:
+    voids: [OnboardVoidReq]
+
+  OnboardVoidResult:
+    clientTxnId: "!Text"
+    result: "!Text"
+
+  VoidOnboardTicketsResp:
+    results: [OnboardVoidResult]
+
+  OnboardDutyPackReq:
+    conductorId: "!Text"
+    tripId: "!Text"
+    routeId: "!Text"
+    vehicleNumber: "!Text"
+
+  OnboardPackStop:
+    stopCode: "!Text"
+    stopName: "Maybe !Text"
+    stage: Maybe Int
+
+  OnboardPackFare:
+    fromIndex: Int
+    toIndex: Int
+    fare: HighPrecMoney
+
+  OnboardDutyPackResp:
+    packVersion: "!Text"
+    serverTime: UTCTime
+    voidWindowSeconds: Int
+    tripId: "!Text"
+    routeId: "!Text"
+    serviceTier: ServiceTierType
+    stops: [OnboardPackStop]
+    fares: [OnboardPackFare]
+
+  UpiSaleResp:
+    clientTxnId: "!Text"
+    ticketId: "!Text"
+    status: "!Text"
+    amount: HighPrecMoney
+    paymentOrderId: "Maybe !Text"
+    upiDeepLink: "Maybe !Text"
+    paymentWebLink: "Maybe !Text"
+
+  UpiSaleStatusReq:
+    clientTxnId: "!Text"
+    conductorId: "!Text"
 
 apis:
   - GET:
@@ -70,3 +160,63 @@ apis:
         type: "API.Types.UI.MultimodalConfirm.MultimodalTicketVerifyReq"
       response:
         type: "API.Types.UI.MultimodalConfirm.MultimodalTicketVerifyResp"
+  - POST:
+      endpoint: /frfs/onboard/issueTickets
+      auth: NoAuth
+      headers:
+        token: Text
+      mandatoryQuery:
+        merchantId: Text
+        city: City
+      request:
+        type: IssueOnboardTicketsReq
+      response:
+        type: IssueOnboardTicketsResp
+  - POST:
+      endpoint: /frfs/onboard/voidTickets
+      auth: NoAuth
+      headers:
+        token: Text
+      mandatoryQuery:
+        merchantId: Text
+        city: City
+      request:
+        type: VoidOnboardTicketsReq
+      response:
+        type: VoidOnboardTicketsResp
+  - POST:
+      endpoint: /frfs/onboard/dutyPack
+      auth: NoAuth
+      headers:
+        token: Text
+      mandatoryQuery:
+        merchantId: Text
+        city: City
+      request:
+        type: OnboardDutyPackReq
+      response:
+        type: OnboardDutyPackResp
+  - POST:
+      endpoint: /frfs/onboard/createUpiSale
+      auth: NoAuth
+      headers:
+        token: Text
+      mandatoryQuery:
+        merchantId: Text
+        city: City
+      request:
+        type: OnboardSaleReq
+      response:
+        type: UpiSaleResp
+  - POST:
+      endpoint: /frfs/onboard/upiSaleStatus
+      auth: NoAuth
+      headers:
+        token: Text
+      mandatoryQuery:
+        merchantId: Text
+        city: City
+      request:
+        type: UpiSaleStatusReq
+      response:
+        type: UpiSaleResp

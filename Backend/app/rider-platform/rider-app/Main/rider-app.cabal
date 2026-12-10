@@ -629,6 +629,7 @@ library
       SharedLogic.FRFSConfirm
       SharedLogic.FRFSFareCalculator
       SharedLogic.FRFSLiveTrip
+      SharedLogic.FRFSOnboardTicket
       SharedLogic.FRFSPassConfirm
       SharedLogic.FRFSPassInstantBook
       SharedLogic.FRFSPassOverride
@@ -1368,6 +1369,7 @@ library
       Domain.Types.FRFSConfig
       Domain.Types.FRFSFarePolicy
       Domain.Types.FRFSGtfsStageFare
+      Domain.Types.FRFSOnboardTicket
       Domain.Types.FRFSPassTicketStatistics
       Domain.Types.FRFSQuote
       Domain.Types.FRFSQuoteBreakup
@@ -1549,6 +1551,7 @@ library
       Storage.Beam.FRFSConfig
       Storage.Beam.FRFSFarePolicy
       Storage.Beam.FRFSGtfsStageFare
+      Storage.Beam.FRFSOnboardTicket
       Storage.Beam.FRFSPassTicketStatistics
       Storage.Beam.FRFSQuote
       Storage.Beam.FRFSQuoteBreakup
@@ -1735,6 +1738,7 @@ library
       Storage.Queries.FRFSConfig
       Storage.Queries.FRFSFarePolicy
       Storage.Queries.FRFSGtfsStageFare
+      Storage.Queries.FRFSOnboardTicket
       Storage.Queries.FRFSPassTicketStatistics
       Storage.Queries.FRFSQuote
       Storage.Queries.FRFSQuoteBreakup

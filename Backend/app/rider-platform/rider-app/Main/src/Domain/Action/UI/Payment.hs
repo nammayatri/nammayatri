@@ -120,6 +120,7 @@ import Servant (BasicAuthData)
 import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
+import qualified SharedLogic.FRFSOnboardTicket as OnboardTicket
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.Finance.Rails as FinanceRails
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
@@ -1014,6 +1015,7 @@ fetchPaymentServiceConfig merchantShortId mbCity mbServiceType mbPlaceId service
       Just Payment.BBPS -> DMSC.BbpsPaymentService service
       Just Payment.FRFSBooking -> DMSC.MetroPaymentService service
       Just Payment.FRFSBusBooking -> DMSC.BusPaymentService service
+      Just Payment.FRFSOnboardTicket -> DMSC.BusPaymentService service
       Just Payment.FRFSMultiModalBooking -> DMSC.MultiModalPaymentService service
       Just Payment.FRFSPassPurchase -> DMSC.PassPaymentService service
       Just Payment.ParkingBooking -> DMSC.ParkingPaymentService service
@@ -1145,6 +1147,7 @@ mkFulfillmentHandler paymentServiceType merchantId orderId paymentStatusResp = c
     pure (paymentFulfillStatus, Nothing, Nothing)
   DOrder.RideBooking -> rideBookingOrderStatusHandler orderId merchantId paymentStatusResp
   DOrder.BookingDeposit -> bookingDepositOrderStatusHandler False orderId merchantId paymentStatusResp
+  DOrder.FRFSOnboardTicket -> OnboardTicket.onboardUpiOrderStatusHandler orderId paymentStatusResp
   DOrder.Normal -> ticketBookingOrderStatusHandler orderId merchantId paymentStatusResp
   _ -> SPayment.fallbackOrderStatusHandler paymentStatusResp
 

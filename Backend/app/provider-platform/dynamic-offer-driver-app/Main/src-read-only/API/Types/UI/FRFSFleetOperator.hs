@@ -155,6 +155,84 @@ data FleetOperatorTripActionResp = FleetOperatorTripActionResp {currentTripNumbe
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data IssueOnboardTicketsReq = IssueOnboardTicketsReq {sales :: [OnboardSaleReq]}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data IssueOnboardTicketsResp = IssueOnboardTicketsResp {results :: [OnboardSaleResult]}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardDutyPackBridgeReq = OnboardDutyPackBridgeReq {conductorId :: Data.Text.Text, routeId :: Data.Text.Text, tripId :: Data.Text.Text, vehicleNumber :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardDutyPackReq = OnboardDutyPackReq {vehicleNumber :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardDutyPackResp = OnboardDutyPackResp
+  { fares :: [OnboardPackFare],
+    packVersion :: Data.Text.Text,
+    routeId :: Data.Text.Text,
+    serverTime :: Kernel.Prelude.UTCTime,
+    serviceTier :: BecknV2.FRFS.Enums.ServiceTierType,
+    stops :: [OnboardPackStop],
+    tripId :: Data.Text.Text,
+    voidWindowSeconds :: Kernel.Prelude.Int
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardPackFare = OnboardPackFare {fare :: Kernel.Types.Common.HighPrecMoney, fromIndex :: Kernel.Prelude.Int, toIndex :: Kernel.Prelude.Int}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardPackStop = OnboardPackStop {stage :: Kernel.Prelude.Maybe Kernel.Prelude.Int, stopCode :: Data.Text.Text, stopName :: Kernel.Prelude.Maybe Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardSaleReq = OnboardSaleReq
+  { clientTxnId :: Data.Text.Text,
+    conductorId :: Data.Text.Text,
+    depotNo :: Kernel.Prelude.Maybe Data.Text.Text,
+    deviceFare :: Kernel.Types.Common.HighPrecMoney,
+    deviceId :: Data.Text.Text,
+    driverId :: Kernel.Prelude.Maybe Data.Text.Text,
+    driverName :: Kernel.Prelude.Maybe Data.Text.Text,
+    fromSource :: Kernel.Prelude.Maybe Data.Text.Text,
+    fromStopCode :: Data.Text.Text,
+    fromStopName :: Kernel.Prelude.Maybe Data.Text.Text,
+    issuedAt :: Kernel.Prelude.UTCTime,
+    packVersion :: Kernel.Prelude.Maybe Data.Text.Text,
+    quantity :: Kernel.Prelude.Int,
+    receiptNo :: Data.Text.Text,
+    routeCode :: Data.Text.Text,
+    serviceTier :: Kernel.Prelude.Maybe BecknV2.FRFS.Enums.ServiceTierType,
+    toStopCode :: Data.Text.Text,
+    toStopName :: Kernel.Prelude.Maybe Data.Text.Text,
+    tripId :: Data.Text.Text,
+    vehicleNumber :: Kernel.Prelude.Maybe Data.Text.Text
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardSaleResult = OnboardSaleResult {clientTxnId :: Data.Text.Text, reason :: Kernel.Prelude.Maybe Data.Text.Text, result :: Data.Text.Text, ticketId :: Kernel.Prelude.Maybe Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardUpiStatusReq = OnboardUpiStatusReq {clientTxnId :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardVoidReq = OnboardVoidReq {clientTxnId :: Data.Text.Text, conductorId :: Data.Text.Text, reason :: Kernel.Prelude.Maybe Data.Text.Text, voidedAt :: Kernel.Prelude.UTCTime}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardVoidResult = OnboardVoidResult {clientTxnId :: Data.Text.Text, result :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data OperatorTripInfo = OperatorTripInfo
   { dutyDate :: Kernel.Prelude.Maybe Data.Text.Text,
     endTime :: Kernel.Prelude.Maybe Data.Text.Text,
@@ -195,5 +273,29 @@ data SubmitVehicleInspectionReq = SubmitVehicleInspectionReq
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data SubmitVehicleInspectionResp = SubmitVehicleInspectionResp {hasIssues :: Kernel.Prelude.Bool, id :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data UpiSaleResp = UpiSaleResp
+  { amount :: Kernel.Types.Common.HighPrecMoney,
+    clientTxnId :: Data.Text.Text,
+    paymentOrderId :: Kernel.Prelude.Maybe Data.Text.Text,
+    paymentWebLink :: Kernel.Prelude.Maybe Data.Text.Text,
+    status :: Data.Text.Text,
+    ticketId :: Data.Text.Text,
+    upiDeepLink :: Kernel.Prelude.Maybe Data.Text.Text
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data UpiSaleStatusReq = UpiSaleStatusReq {clientTxnId :: Data.Text.Text, conductorId :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data VoidOnboardTicketsReq = VoidOnboardTicketsReq {voids :: [OnboardVoidReq]}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data VoidOnboardTicketsResp = VoidOnboardTicketsResp {results :: [OnboardVoidResult]}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

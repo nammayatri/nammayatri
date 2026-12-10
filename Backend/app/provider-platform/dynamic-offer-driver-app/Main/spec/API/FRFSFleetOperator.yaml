@@ -206,6 +206,122 @@ types:
     schedules: "[FleetBusTripSchedule]"
     derive: "Show"
 
+  # On-board cash sales saved offline on the conductor's phone and uploaded later.
+  # Same JSON shape as rider-app's FRFSInternal, which this endpoint forwards to.
+  OnboardSaleReq:
+    clientTxnId: "!Text"
+    receiptNo: "!Text"
+    deviceId: "!Text"
+    conductorId: "!Text"
+    driverId: "Maybe !Text"
+    driverName: "Maybe !Text"
+    tripId: "!Text"
+    depotNo: "Maybe !Text"
+    routeCode: "!Text"
+    vehicleNumber: "Maybe !Text"
+    serviceTier: Maybe ServiceTierType
+    fromStopCode: "!Text"
+    fromStopName: "Maybe !Text"
+    toStopCode: "!Text"
+    toStopName: "Maybe !Text"
+    quantity: Int
+    deviceFare: HighPrecMoney
+    packVersion: "Maybe !Text"
+    fromSource: "Maybe !Text"
+    issuedAt: UTCTime
+    derive: "Show"
+
+  IssueOnboardTicketsReq:
+    sales: [OnboardSaleReq]
+    derive: "Show"
+
+  OnboardSaleResult:
+    clientTxnId: "!Text"
+    result: "!Text"
+    ticketId: "Maybe !Text"
+    reason: "Maybe !Text"
+    derive: "Show"
+
+  IssueOnboardTicketsResp:
+    results: [OnboardSaleResult]
+    derive: "Show"
+
+  OnboardVoidReq:
+    clientTxnId: "!Text"
+    conductorId: "!Text"
+    voidedAt: UTCTime
+    reason: "Maybe !Text"
+    derive: "Show"
+
+  VoidOnboardTicketsReq:
+    voids: [OnboardVoidReq]
+    derive: "Show"
+
+  OnboardVoidResult:
+    clientTxnId: "!Text"
+    result: "!Text"
+    derive: "Show"
+
+  VoidOnboardTicketsResp:
+    results: [OnboardVoidResult]
+    derive: "Show"
+
+  # The duty pack: stops and a stop-pair fare table so the phone can price with no network.
+  # The phone sends only the vehicle; the trip comes from GIMS for the caller's own badge.
+  OnboardDutyPackReq:
+    vehicleNumber: "!Text"
+    derive: "Show"
+
+  OnboardDutyPackBridgeReq:
+    conductorId: "!Text"
+    tripId: "!Text"
+    routeId: "!Text"
+    vehicleNumber: "!Text"
+    derive: "Show"
+
+  OnboardPackStop:
+    stopCode: "!Text"
+    stopName: "Maybe !Text"
+    stage: Maybe Int
+    derive: "Show"
+
+  OnboardPackFare:
+    fromIndex: Int
+    toIndex: Int
+    fare: HighPrecMoney
+    derive: "Show"
+
+  OnboardDutyPackResp:
+    packVersion: "!Text"
+    serverTime: UTCTime
+    voidWindowSeconds: Int
+    tripId: "!Text"
+    routeId: "!Text"
+    serviceTier: ServiceTierType
+    stops: [OnboardPackStop]
+    fares: [OnboardPackFare]
+    derive: "Show"
+
+  # UPI on board: online only, the server's fare is charged and the ticket prints once paid.
+  OnboardUpiStatusReq:
+    clientTxnId: "!Text"
+    derive: "Show"
+
+  UpiSaleResp:
+    clientTxnId: "!Text"
+    ticketId: "!Text"
+    status: "!Text"
+    amount: HighPrecMoney
+    paymentOrderId: "Maybe !Text"
+    upiDeepLink: "Maybe !Text"
+    paymentWebLink: "Maybe !Text"
+    derive: "Show"
+
+  UpiSaleStatusReq:
+    clientTxnId: "!Text"
+    conductorId: "!Text"
+    derive: "Show"
+
 apis:
   - GET:
       endpoint: /v2/frfs/route/{routeCode}
@@ -296,3 +412,43 @@ apis:
         tripNumber: Int
       response:
         type: BusTripScheduleResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/issueOnboardTickets
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: IssueOnboardTicketsReq
+      response:
+        type: IssueOnboardTicketsResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/voidOnboardTickets
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: VoidOnboardTicketsReq
+      response:
+        type: VoidOnboardTicketsResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/onboardDutyPack
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: OnboardDutyPackReq
+      response:
+        type: OnboardDutyPackResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/createOnboardUpiSale
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: OnboardSaleReq
+      response:
+        type: UpiSaleResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/onboardUpiSaleStatus
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: OnboardUpiStatusReq
+      response:
+        type: UpiSaleResp

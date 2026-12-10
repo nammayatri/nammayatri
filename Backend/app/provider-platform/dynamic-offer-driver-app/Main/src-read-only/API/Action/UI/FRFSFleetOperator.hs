@@ -181,28 +181,108 @@ type API =
                                                                                         )
                                                                                  )
                                                                           )
-                                                                            :<|> ( TokenAuth
-                                                                                     :> ( "v2"
-                                                                                            :> ( "frfs"
-                                                                                                   :> ( "busTripSchedule"
-                                                                                                          :> ( Capture
-                                                                                                                 "routeId"
-                                                                                                                 Data.Text.Text
-                                                                                                                 :> ( MandatoryQueryParam
-                                                                                                                        "tripNumber"
-                                                                                                                        Kernel.Prelude.Int
-                                                                                                                        :> ( MandatoryQueryParam
-                                                                                                                               "waybillNo"
-                                                                                                                               Data.Text.Text
-                                                                                                                               :> Get
-                                                                                                                                    ('[JSON])
-                                                                                                                                    API.Types.UI.FRFSFleetOperator.BusTripScheduleResp
-                                                                                                                           )
-                                                                                                                    )
-                                                                                                             )
-                                                                                                      )
-                                                                                               )
-                                                                                        )
+                                                                            :<|> ( ( TokenAuth
+                                                                                       :> ( "v2"
+                                                                                              :> ( "frfs"
+                                                                                                     :> ( "busTripSchedule"
+                                                                                                            :> ( Capture
+                                                                                                                   "routeId"
+                                                                                                                   Data.Text.Text
+                                                                                                                   :> ( MandatoryQueryParam
+                                                                                                                          "tripNumber"
+                                                                                                                          Kernel.Prelude.Int
+                                                                                                                          :> ( MandatoryQueryParam
+                                                                                                                                 "waybillNo"
+                                                                                                                                 Data.Text.Text
+                                                                                                                                 :> Get
+                                                                                                                                      ('[JSON])
+                                                                                                                                      API.Types.UI.FRFSFleetOperator.BusTripScheduleResp
+                                                                                                                             )
+                                                                                                                      )
+                                                                                                               )
+                                                                                                        )
+                                                                                                 )
+                                                                                          )
+                                                                                   )
+                                                                                     :<|> ( ( TokenAuth
+                                                                                                :> ( "frfs"
+                                                                                                       :> ( "fleetOperator"
+                                                                                                              :> ( "issueOnboardTickets"
+                                                                                                                     :> ( ReqBody
+                                                                                                                            ('[JSON])
+                                                                                                                            API.Types.UI.FRFSFleetOperator.IssueOnboardTicketsReq
+                                                                                                                            :> Post
+                                                                                                                                 ('[JSON])
+                                                                                                                                 API.Types.UI.FRFSFleetOperator.IssueOnboardTicketsResp
+                                                                                                                        )
+                                                                                                                 )
+                                                                                                          )
+                                                                                                   )
+                                                                                            )
+                                                                                              :<|> ( ( TokenAuth
+                                                                                                         :> ( "frfs"
+                                                                                                                :> ( "fleetOperator"
+                                                                                                                       :> ( "voidOnboardTickets"
+                                                                                                                              :> ( ReqBody
+                                                                                                                                     ('[JSON])
+                                                                                                                                     API.Types.UI.FRFSFleetOperator.VoidOnboardTicketsReq
+                                                                                                                                     :> Post
+                                                                                                                                          ('[JSON])
+                                                                                                                                          API.Types.UI.FRFSFleetOperator.VoidOnboardTicketsResp
+                                                                                                                                 )
+                                                                                                                          )
+                                                                                                                   )
+                                                                                                            )
+                                                                                                     )
+                                                                                                       :<|> ( ( TokenAuth
+                                                                                                                  :> ( "frfs"
+                                                                                                                         :> ( "fleetOperator"
+                                                                                                                                :> ( "onboardDutyPack"
+                                                                                                                                       :> ( ReqBody
+                                                                                                                                              ('[JSON])
+                                                                                                                                              API.Types.UI.FRFSFleetOperator.OnboardDutyPackReq
+                                                                                                                                              :> Post
+                                                                                                                                                   ('[JSON])
+                                                                                                                                                   API.Types.UI.FRFSFleetOperator.OnboardDutyPackResp
+                                                                                                                                          )
+                                                                                                                                   )
+                                                                                                                            )
+                                                                                                                     )
+                                                                                                              )
+                                                                                                                :<|> ( ( TokenAuth
+                                                                                                                           :> ( "frfs"
+                                                                                                                                  :> ( "fleetOperator"
+                                                                                                                                         :> ( "createOnboardUpiSale"
+                                                                                                                                                :> ( ReqBody
+                                                                                                                                                       ('[JSON])
+                                                                                                                                                       API.Types.UI.FRFSFleetOperator.OnboardSaleReq
+                                                                                                                                                       :> Post
+                                                                                                                                                            ('[JSON])
+                                                                                                                                                            API.Types.UI.FRFSFleetOperator.UpiSaleResp
+                                                                                                                                                   )
+                                                                                                                                            )
+                                                                                                                                     )
+                                                                                                                              )
+                                                                                                                       )
+                                                                                                                         :<|> ( TokenAuth
+                                                                                                                                  :> ( "frfs"
+                                                                                                                                         :> ( "fleetOperator"
+                                                                                                                                                :> ( "onboardUpiSaleStatus"
+                                                                                                                                                       :> ( ReqBody
+                                                                                                                                                              ('[JSON])
+                                                                                                                                                              API.Types.UI.FRFSFleetOperator.OnboardUpiStatusReq
+                                                                                                                                                              :> Post
+                                                                                                                                                                   ('[JSON])
+                                                                                                                                                                   API.Types.UI.FRFSFleetOperator.UpiSaleResp
+                                                                                                                                                          )
+                                                                                                                                                   )
+                                                                                                                                            )
+                                                                                                                                     )
+                                                                                                                              )
+                                                                                                                     )
+                                                                                                            )
+                                                                                                   )
+                                                                                          )
                                                                                  )
                                                                         )
                                                                )
@@ -214,7 +294,7 @@ type API =
          )
 
 handler :: Environment.FlowServer API
-handler = getV2FrfsRoute :<|> getV2FrfsTripRouteManifest :<|> postFrfsFleetOperatorTripAction :<|> postFrfsFleetOperatorCurrentOperation :<|> postFrfsFleetOperatorActiveManifest :<|> postFrfsFleetOperatorReportIncident :<|> postFrfsFleetOperatorSubmitInspection :<|> postFrfsFleetOperatorMarkAttendance :<|> postFrfsFleetOperatorAttendanceHistory :<|> getV2FrfsBusTripSchedule
+handler = getV2FrfsRoute :<|> getV2FrfsTripRouteManifest :<|> postFrfsFleetOperatorTripAction :<|> postFrfsFleetOperatorCurrentOperation :<|> postFrfsFleetOperatorActiveManifest :<|> postFrfsFleetOperatorReportIncident :<|> postFrfsFleetOperatorSubmitInspection :<|> postFrfsFleetOperatorMarkAttendance :<|> postFrfsFleetOperatorAttendanceHistory :<|> getV2FrfsBusTripSchedule :<|> postFrfsFleetOperatorIssueOnboardTickets :<|> postFrfsFleetOperatorVoidOnboardTickets :<|> postFrfsFleetOperatorOnboardDutyPack :<|> postFrfsFleetOperatorCreateOnboardUpiSale :<|> postFrfsFleetOperatorOnboardUpiSaleStatus
 
 getV2FrfsRoute ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -295,3 +375,43 @@ getV2FrfsBusTripSchedule ::
   ) ->
   (Data.Text.Text -> (Kernel.Prelude.Int -> (Data.Text.Text -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.BusTripScheduleResp)))
 getV2FrfsBusTripSchedule a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.FRFSFleetOperator.getV2FrfsBusTripSchedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+
+postFrfsFleetOperatorIssueOnboardTickets ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  (API.Types.UI.FRFSFleetOperator.IssueOnboardTicketsReq -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.IssueOnboardTicketsResp)
+postFrfsFleetOperatorIssueOnboardTickets a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorIssueOnboardTickets (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+
+postFrfsFleetOperatorVoidOnboardTickets ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  (API.Types.UI.FRFSFleetOperator.VoidOnboardTicketsReq -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.VoidOnboardTicketsResp)
+postFrfsFleetOperatorVoidOnboardTickets a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorVoidOnboardTickets (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+
+postFrfsFleetOperatorOnboardDutyPack ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  (API.Types.UI.FRFSFleetOperator.OnboardDutyPackReq -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.OnboardDutyPackResp)
+postFrfsFleetOperatorOnboardDutyPack a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorOnboardDutyPack (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+
+postFrfsFleetOperatorCreateOnboardUpiSale ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  (API.Types.UI.FRFSFleetOperator.OnboardSaleReq -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.UpiSaleResp)
+postFrfsFleetOperatorCreateOnboardUpiSale a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorCreateOnboardUpiSale (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+
+postFrfsFleetOperatorOnboardUpiSaleStatus ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  (API.Types.UI.FRFSFleetOperator.OnboardUpiStatusReq -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.UpiSaleResp)
+postFrfsFleetOperatorOnboardUpiSaleStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorOnboardUpiSaleStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

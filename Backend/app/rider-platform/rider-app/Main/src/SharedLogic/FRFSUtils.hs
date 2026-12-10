@@ -616,6 +616,15 @@ logStageFareRouteTagFallbacks vehicleType merchantOperatingCityId stage routeCod
             <> show untaggedTiers
             <> ", fell back to the untagged fare"
 
+-- | The stage count a stage fare is looked up by. Ending on a stage stop costs one stage less.
+-- Shared by the search fare and the on-board duty pack so the two can never price differently.
+fareStageBetween :: Int -> Int -> Maybe Bool -> Int
+fareStageBetween startStage endStage endIsStageStop = case endIsStageStop of
+  Just True -> stage - 1
+  _ -> stage
+  where
+    stage = abs (endStage - startStage)
+
 getFareThroughGTFS :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, ServiceFlow m r, HasShortDurationRetryCfg r c) => Id DP.Person -> Spec.VehicleCategory -> Maybe Spec.ServiceTierType -> IntegratedBPPConfig -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Text -> Text -> m [FRFSFare]
 getFareThroughGTFS _riderId vehicleType serviceTier integratedBPPConfig _merchantId merchantOperatingCityId routeCode startStopCode endStopCode = do
   tripDetails <- OTPRest.getExampleTrip integratedBPPConfig routeCode
@@ -635,11 +644,8 @@ getFareThroughGTFS _riderId vehicleType serviceTier integratedBPPConfig _merchan
               endIsStageStop = OTPRest.extractIsStageStopFromTripStop endTripStop
           case (startStage, endStage) of
             (Just startStageNum, Just endStageNum) -> do
-              let stage = abs (endStageNum - startStageNum)
               logDebug $ "isStageStop flags: startStop=" <> show startIsStageStop <> " endStop=" <> show endIsStageStop
-              let adjustedStage = case endIsStageStop of
-                    Just True -> stage - 1 -- Reduce stage by 1 if found, but ensure minimum is 1
-                    _ -> stage -- Use original stage if not found or Nothing
+              let adjustedStage = fareStageBetween startStageNum endStageNum endIsStageStop
               allStageFares <- QFRFSGtfsStageFare.findAllByVehicleTypeAndStageAndMerchantOperatingCityId vehicleType (max 0 adjustedStage) merchantOperatingCityId
               candidateStageFares <- case serviceTier of
                 Just serviceTier' -> do

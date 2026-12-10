@@ -826,3 +826,178 @@ postMultimodalTicketVerify apiKey internalUrl merchantShortId city body = do
             let bodyText = TE.decodeUtf8With TE.lenientDecode (LBS.toStrict bodyLBS)
              in throwError $ BapProxyResponseError httpCode "BAP_INTERNAL_API_ERROR" (Just bodyText) A.Null
       _ -> throwM e
+
+-- POST /internal/frfs/onboard/issueTickets - Save conductor cash sales uploaded from the phone
+type FrfsOnboardIssueTicketsAPI =
+  "internal"
+    :> "frfs"
+    :> "onboard"
+    :> "issueTickets"
+    :> Header "token" Text
+    :> QueryParam' '[Required, Strict] "merchantId" Text
+    :> QueryParam' '[Required, Strict] "city" Context.City
+    :> ReqBody '[JSON] FRFSFleetOperatorAPI.IssueOnboardTicketsReq
+    :> Post '[JSON] FRFSFleetOperatorAPI.IssueOnboardTicketsResp
+
+frfsOnboardIssueTicketsClient :: Maybe Text -> Text -> Context.City -> FRFSFleetOperatorAPI.IssueOnboardTicketsReq -> EulerClient FRFSFleetOperatorAPI.IssueOnboardTicketsResp
+frfsOnboardIssueTicketsClient = client (Proxy @FrfsOnboardIssueTicketsAPI)
+
+frfsOnboardIssueTicketsAPI :: Proxy FrfsOnboardIssueTicketsAPI
+frfsOnboardIssueTicketsAPI = Proxy
+
+postFrfsOnboardIssueTickets ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Context.City ->
+  FRFSFleetOperatorAPI.IssueOnboardTicketsReq ->
+  m FRFSFleetOperatorAPI.IssueOnboardTicketsResp
+postFrfsOnboardIssueTickets apiKey internalUrl merchantShortId city body = do
+  logInfo $ "CallBAPInternal: Issuing " <> show (length body.sales) <> " on-board tickets for merchantShortId=" <> merchantShortId
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (frfsOnboardIssueTicketsClient (Just apiKey) merchantShortId city body) "FrfsOnboardIssueTickets" frfsOnboardIssueTicketsAPI
+
+-- POST /internal/frfs/onboard/voidTickets - Void conductor cash sales
+type FrfsOnboardVoidTicketsAPI =
+  "internal"
+    :> "frfs"
+    :> "onboard"
+    :> "voidTickets"
+    :> Header "token" Text
+    :> QueryParam' '[Required, Strict] "merchantId" Text
+    :> QueryParam' '[Required, Strict] "city" Context.City
+    :> ReqBody '[JSON] FRFSFleetOperatorAPI.VoidOnboardTicketsReq
+    :> Post '[JSON] FRFSFleetOperatorAPI.VoidOnboardTicketsResp
+
+frfsOnboardVoidTicketsClient :: Maybe Text -> Text -> Context.City -> FRFSFleetOperatorAPI.VoidOnboardTicketsReq -> EulerClient FRFSFleetOperatorAPI.VoidOnboardTicketsResp
+frfsOnboardVoidTicketsClient = client (Proxy @FrfsOnboardVoidTicketsAPI)
+
+frfsOnboardVoidTicketsAPI :: Proxy FrfsOnboardVoidTicketsAPI
+frfsOnboardVoidTicketsAPI = Proxy
+
+postFrfsOnboardVoidTickets ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Context.City ->
+  FRFSFleetOperatorAPI.VoidOnboardTicketsReq ->
+  m FRFSFleetOperatorAPI.VoidOnboardTicketsResp
+postFrfsOnboardVoidTickets apiKey internalUrl merchantShortId city body = do
+  logInfo $ "CallBAPInternal: Voiding " <> show (length body.voids) <> " on-board tickets for merchantShortId=" <> merchantShortId
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (frfsOnboardVoidTicketsClient (Just apiKey) merchantShortId city body) "FrfsOnboardVoidTickets" frfsOnboardVoidTicketsAPI
+
+-- POST /internal/frfs/onboard/dutyPack - Build the duty pack and record that the conductor is on the trip
+type FrfsOnboardDutyPackAPI =
+  "internal"
+    :> "frfs"
+    :> "onboard"
+    :> "dutyPack"
+    :> Header "token" Text
+    :> QueryParam' '[Required, Strict] "merchantId" Text
+    :> QueryParam' '[Required, Strict] "city" Context.City
+    :> ReqBody '[JSON] FRFSFleetOperatorAPI.OnboardDutyPackBridgeReq
+    :> Post '[JSON] FRFSFleetOperatorAPI.OnboardDutyPackResp
+
+frfsOnboardDutyPackClient :: Maybe Text -> Text -> Context.City -> FRFSFleetOperatorAPI.OnboardDutyPackBridgeReq -> EulerClient FRFSFleetOperatorAPI.OnboardDutyPackResp
+frfsOnboardDutyPackClient = client (Proxy @FrfsOnboardDutyPackAPI)
+
+frfsOnboardDutyPackAPI :: Proxy FrfsOnboardDutyPackAPI
+frfsOnboardDutyPackAPI = Proxy
+
+postFrfsOnboardDutyPack ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Context.City ->
+  FRFSFleetOperatorAPI.OnboardDutyPackBridgeReq ->
+  m FRFSFleetOperatorAPI.OnboardDutyPackResp
+postFrfsOnboardDutyPack apiKey internalUrl merchantShortId city body = do
+  logInfo $ "CallBAPInternal: Duty pack for trip " <> body.tripId <> " merchantShortId=" <> merchantShortId
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (frfsOnboardDutyPackClient (Just apiKey) merchantShortId city body) "FrfsOnboardDutyPack" frfsOnboardDutyPackAPI
+
+-- POST /internal/frfs/onboard/createUpiSale
+type FrfsOnboardCreateUpiSaleAPI =
+  "internal"
+    :> "frfs"
+    :> "onboard"
+    :> "createUpiSale"
+    :> Header "token" Text
+    :> QueryParam' '[Required, Strict] "merchantId" Text
+    :> QueryParam' '[Required, Strict] "city" Context.City
+    :> ReqBody '[JSON] FRFSFleetOperatorAPI.OnboardSaleReq
+    :> Post '[JSON] FRFSFleetOperatorAPI.UpiSaleResp
+
+frfsOnboardCreateUpiSaleClient :: Maybe Text -> Text -> Context.City -> FRFSFleetOperatorAPI.OnboardSaleReq -> EulerClient FRFSFleetOperatorAPI.UpiSaleResp
+frfsOnboardCreateUpiSaleClient = client (Proxy @FrfsOnboardCreateUpiSaleAPI)
+
+frfsOnboardCreateUpiSaleAPI :: Proxy FrfsOnboardCreateUpiSaleAPI
+frfsOnboardCreateUpiSaleAPI = Proxy
+
+postFrfsOnboardCreateUpiSale ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Context.City ->
+  FRFSFleetOperatorAPI.OnboardSaleReq ->
+  m FRFSFleetOperatorAPI.UpiSaleResp
+postFrfsOnboardCreateUpiSale apiKey internalUrl merchantShortId city body = do
+  logInfo $ "CallBAPInternal: UPI sale " <> body.clientTxnId <> " merchantShortId=" <> merchantShortId
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (frfsOnboardCreateUpiSaleClient (Just apiKey) merchantShortId city body) "FrfsOnboardCreateUpiSale" frfsOnboardCreateUpiSaleAPI
+
+-- POST /internal/frfs/onboard/upiSaleStatus
+type FrfsOnboardUpiSaleStatusAPI =
+  "internal"
+    :> "frfs"
+    :> "onboard"
+    :> "upiSaleStatus"
+    :> Header "token" Text
+    :> QueryParam' '[Required, Strict] "merchantId" Text
+    :> QueryParam' '[Required, Strict] "city" Context.City
+    :> ReqBody '[JSON] FRFSFleetOperatorAPI.UpiSaleStatusReq
+    :> Post '[JSON] FRFSFleetOperatorAPI.UpiSaleResp
+
+frfsOnboardUpiSaleStatusClient :: Maybe Text -> Text -> Context.City -> FRFSFleetOperatorAPI.UpiSaleStatusReq -> EulerClient FRFSFleetOperatorAPI.UpiSaleResp
+frfsOnboardUpiSaleStatusClient = client (Proxy @FrfsOnboardUpiSaleStatusAPI)
+
+frfsOnboardUpiSaleStatusAPI :: Proxy FrfsOnboardUpiSaleStatusAPI
+frfsOnboardUpiSaleStatusAPI = Proxy
+
+postFrfsOnboardUpiSaleStatus ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Context.City ->
+  FRFSFleetOperatorAPI.UpiSaleStatusReq ->
+  m FRFSFleetOperatorAPI.UpiSaleResp
+postFrfsOnboardUpiSaleStatus apiKey internalUrl merchantShortId city body = do
+  logInfo $ "CallBAPInternal: UPI sale status " <> body.clientTxnId <> " merchantShortId=" <> merchantShortId
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (frfsOnboardUpiSaleStatusClient (Just apiKey) merchantShortId city body) "FrfsOnboardUpiSaleStatus" frfsOnboardUpiSaleStatusAPI
