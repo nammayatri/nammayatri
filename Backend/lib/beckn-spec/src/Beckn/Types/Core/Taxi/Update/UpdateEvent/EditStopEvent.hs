@@ -11,8 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-uni-patterns #-}
-
 module Beckn.Types.Core.Taxi.Update.UpdateEvent.EditStopEvent
   ( module Beckn.Types.Core.Taxi.Update.UpdateEvent.EditStopEvent,
     module Reexport,
@@ -25,6 +23,7 @@ import Beckn.Types.Core.Taxi.Update.UpdateEvent.UpdateEventType (UpdateEventType
 import qualified Control.Lens as L
 import Data.Aeson as A
 import Data.OpenApi hiding (Example, example, title, value)
+import Domain.Tools.JSON (ToJSONObject (..))
 import EulerHS.Prelude hiding (fromList, id)
 import GHC.Exts (fromList)
 import Kernel.Utils.Schema
@@ -38,7 +37,7 @@ data EditStopEvent = EditStopEvent
 
 instance ToJSON EditStopEvent where
   toJSON EditStopEvent {..} = do
-    let (A.Object fulfJSON) = toJSON fulfillment
+    let fulfJSON = toJSONObject fulfillment
     A.Object $
       "id" .= id
         <> "./komn/update_target" .= update_target
@@ -89,7 +88,7 @@ data FulfillmentInfo = FulfillmentInfo
   { id :: Text,
     stops :: [Location]
   }
-  deriving (Generic, Show, ToJSON, FromJSON)
+  deriving (Generic, Show, ToJSON, FromJSON, ToJSONObject)
 
 instance ToSchema FulfillmentInfo where
   declareNamedSchema = genericDeclareUnNamedSchema defaultSchemaOptions

@@ -11,8 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-uni-patterns #-}
-
 module Beckn.Types.Core.Taxi.OnUpdate.OnUpdateEvent.BookingReallocationEvent
   ( module Beckn.Types.Core.Taxi.OnUpdate.OnUpdateEvent.BookingReallocationEvent,
     module Reexport,
@@ -24,6 +22,7 @@ import Beckn.Types.Core.Taxi.OnUpdate.OnUpdateEvent.OnUpdateEventType (OnUpdateE
 import qualified Control.Lens as L
 import Data.Aeson as A
 import Data.OpenApi hiding (Example, example, name)
+import Domain.Tools.JSON (ToJSONObject (..))
 import GHC.Exts (fromList)
 import Kernel.Prelude
 import Kernel.Utils.Schema
@@ -38,7 +37,7 @@ data BookingReallocationEvent = BookingReallocationEvent
 
 instance ToJSON BookingReallocationEvent where
   toJSON BookingReallocationEvent {..} = do
-    let (A.Object fulfJSON) = toJSON fulfillment
+    let fulfJSON = toJSONObject fulfillment
     A.Object $
       "id" .= id
         <> "./komn/update_target" .= update_target
@@ -88,7 +87,7 @@ instance ToSchema BookingReallocationEvent where
 newtype FulfillmentInfo = FulfillmentInfo
   { id :: Text -- bppRideId
   }
-  deriving (Generic, Show, ToJSON, FromJSON)
+  deriving (Generic, Show, ToJSON, FromJSON, ToJSONObject)
 
 instance ToSchema FulfillmentInfo where
   declareNamedSchema = genericDeclareUnNamedSchema defaultSchemaOptions

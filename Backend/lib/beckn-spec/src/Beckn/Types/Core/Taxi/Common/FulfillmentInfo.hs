@@ -24,6 +24,7 @@ import Beckn.Types.Core.Taxi.Common.TimeTimestamp as Reexport
 import Data.Aeson (omitNothingFields)
 import Data.Aeson.Types (Options)
 import Data.OpenApi hiding (tags)
+import Domain.Tools.JSON (ToJSONObject (..), genericToJSONObject)
 import Kernel.Prelude
 import Kernel.Utils.JSON (removeNullFields, stripPrefixUnderscoreIfAny)
 import Kernel.Utils.Schema (genericDeclareUnNamedSchema)
@@ -76,6 +77,9 @@ instance FromJSON FulfillmentInfo where
 
 instance ToJSON FulfillmentInfo where
   toJSON = genericToJSON stripPrefixUnderscoreAndRemoveNullFields
+
+instance ToJSONObject FulfillmentInfo where
+  toJSONObject = genericToJSONObject stripPrefixUnderscoreAndRemoveNullFields
 
 instance ToSchema FulfillmentInfo where
   declareNamedSchema = genericDeclareUnNamedSchema $ fromAesonOptions stripPrefixUnderscoreAndRemoveNullFields

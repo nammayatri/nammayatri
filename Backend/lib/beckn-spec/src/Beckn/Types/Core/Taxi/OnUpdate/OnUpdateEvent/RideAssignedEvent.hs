@@ -11,8 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-uni-patterns #-}
-
 module Beckn.Types.Core.Taxi.OnUpdate.OnUpdateEvent.RideAssignedEvent
   ( module Beckn.Types.Core.Taxi.OnUpdate.OnUpdateEvent.RideAssignedEvent,
     module Reexport,
@@ -25,6 +23,7 @@ import Beckn.Types.Core.Taxi.OnUpdate.OnUpdateEvent.OnUpdateEventType (OnUpdateE
 import qualified Control.Lens as L
 import Data.Aeson as A
 import Data.OpenApi hiding (Example, example, name, tags)
+import Domain.Tools.JSON (ToJSONObject (..))
 import GHC.Exts (fromList)
 import Kernel.Prelude
 
@@ -38,7 +37,7 @@ data RideAssignedEvent = RideAssignedEvent
 
 instance ToJSON RideAssignedEvent where
   toJSON RideAssignedEvent {..} = do
-    let (A.Object fulfJSON) = toJSON fulfillment
+    let fulfJSON = toJSONObject fulfillment
     A.Object $
       "id" .= id
         <> "state" .= state

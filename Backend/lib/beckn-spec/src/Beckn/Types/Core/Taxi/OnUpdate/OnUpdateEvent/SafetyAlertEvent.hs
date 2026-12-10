@@ -11,8 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-uni-patterns #-}
-
 module Beckn.Types.Core.Taxi.OnUpdate.OnUpdateEvent.SafetyAlertEvent where
 
 import Beckn.Types.Core.Taxi.Common.FulfillmentInfo
@@ -20,6 +18,7 @@ import Beckn.Types.Core.Taxi.OnUpdate.OnUpdateEvent.OnUpdateEventType (OnUpdateE
 import qualified Control.Lens as L
 import Data.Aeson as A
 import Data.OpenApi hiding (Example, example)
+import Domain.Tools.JSON (ToJSONObject (..))
 import EulerHS.Prelude hiding (fromList, id)
 import GHC.Exts (fromList)
 
@@ -31,7 +30,7 @@ data SafetyAlertEvent = SafetyAlertEvent
 
 instance ToJSON SafetyAlertEvent where
   toJSON SafetyAlertEvent {..} = do
-    let (A.Object fulfJSON) = toJSON fulfillment
+    let fulfJSON = toJSONObject fulfillment
     A.Object $
       "id" .= id
         <> "fulfillment" .= (fulfJSON <> ("state" .= ("descriptor" .= (("code" .= SAFETY_ALERT <> "name" .= A.String "Safety Alert") :: A.Object) :: A.Object)))
