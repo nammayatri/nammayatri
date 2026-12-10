@@ -516,6 +516,7 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         collectedFare = Nothing,
         collectedFareAt = Nothing,
         collectedFareTollPendingConfirmation = Nothing,
+        collectedFareDiscount = Nothing,
         ..
       }
 

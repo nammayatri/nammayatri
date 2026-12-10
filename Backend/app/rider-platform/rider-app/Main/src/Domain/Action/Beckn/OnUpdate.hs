@@ -123,6 +123,7 @@ import Lib.SessionizerMetrics.Types.Event
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
 import qualified SharedLogic.BookingDeposit as BookingDeposit
+import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.JobScheduler
 import qualified SharedLogic.LocationMapping as SLM
@@ -483,7 +484,9 @@ data RideFareUpdatedReq = RideFareUpdatedReq
     -- | The toll in 'fare' still awaits the rider's confirmation and may change at ride end.
     tollPendingConfirmation :: Bool,
     -- | The lines that add up to 'fare', as the driver sees them.
-    fareBreakups :: [Common.DFareBreakup]
+    fareBreakups :: [Common.DFareBreakup],
+    -- | Offer discount on 'fare' (not taken off it). Nothing: none, or an older BPP that doesn't send it.
+    discount :: Maybe Price
   }
 
 data ValidatedRideFareUpdatedReq = ValidatedRideFareUpdatedReq
@@ -492,7 +495,8 @@ data ValidatedRideFareUpdatedReq = ValidatedRideFareUpdatedReq
     fare :: Price,
     computedAt :: UTCTime,
     tollPendingConfirmation :: Bool,
-    fareBreakups :: [Common.DFareBreakup]
+    fareBreakups :: [Common.DFareBreakup],
+    discount :: Maybe Price
   }
 
 data ReturnTripStartedReq = ReturnTripStartedReq
@@ -847,9 +851,9 @@ onUpdate' = \case
         if maybe False (>= computedAt) ride.collectedFareAt
           then logInfo $ "Ignoring stale RIDE_FARE_UPDATED for ride: " <> ride.id.getId
           else do
-            QRide.updateCollectedFare (Just fare) (Just computedAt) (Just tollPendingConfirmation) ride.id DRide.INPROGRESS
+            QRide.updateCollectedFare (Just fare) discount (Just computedAt) (Just tollPendingConfirmation) ride.id DRide.INPROGRESS
             -- One fare_breakup_info row per ride: the upsert replaces the previous snapshot's lines, so only
-            -- the latest breakup is kept. It is served as the booking's collectedFareBreakup while the ride
+            -- the latest breakup is kept. It is served as the ride's collectedFareDetails.fareBreakup while the ride
             -- is in progress; after ride end the RIDE breakup takes over and this row is left for disputes.
             SFareBreakupInfo.upsertFareBreakupInfo
               ride.id.getId
@@ -859,8 +863,9 @@ onUpdate' = \case
               (Just booking.merchantOperatingCityId)
             QPFS.clearCache booking.riderId
             -- Push is config driven (merchant PN "RIDE_FARE_UPDATED" with a {#fare#} placeholder); no config
-            -- means no push, the app still shows the new fare on its next booking refresh.
-            TN.notifyOnRideFareUpdated booking ride fare
+            -- means no push, the app still shows the new fare on its next booking refresh. {#fare#} is what the
+            -- rider pays (offer discount off, tip on), the same number the API serves as collectedFarePayable.
+            TN.notifyOnRideFareUpdated booking ride (SFareBreakdown.collectedFarePayable fare (discount <&> (.amount)) ride.tipAmount)
   OUValidatedReturnTripStartedReq ValidatedReturnTripStartedReq {..} -> do
     QRide.updateReturnStartedAt returnStartedAt ride.id
     allBookingParty <- QBPL.findAllActiveByBookingId booking.id
