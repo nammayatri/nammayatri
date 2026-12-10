@@ -9,15 +9,11 @@ import qualified Kernel.Prelude
 import Servant
 import Tools.Auth
 
-data NudgeRideCancelData = NudgeRideCancelData {reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data StartNudgeData = StartNudgeData {point :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong}
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
 data CompleteNudgeData = CompleteNudgeData {point :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data NudgeRideCancelData = NudgeRideCancelData {reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -26,4 +22,8 @@ data NudgeRideEvent
   | CompleteNudge CompleteNudgeData
   | CancelNudge NudgeRideCancelData
   deriving stock (Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StartNudgeData = StartNudgeData {point :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong}
+  deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

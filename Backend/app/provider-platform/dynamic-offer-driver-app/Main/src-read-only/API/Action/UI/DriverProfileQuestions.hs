@@ -29,33 +29,31 @@ type API =
       :> Post
            '[JSON]
            Kernel.Types.APISuccess.APISuccess
-      :<|> TokenAuth
-      :> "DriverProfileQues"
-      :> QueryParam "isImages" Kernel.Prelude.Bool
-      :> Get
-           '[JSON]
-           API.Types.UI.DriverProfileQuestions.DriverProfileQuesRes
   )
+    :<|> TokenAuth
+    :> "DriverProfileQues"
+    :> QueryParam "isImages" Kernel.Prelude.Bool
+    :> Get
+         '[JSON]
+         API.Types.UI.DriverProfileQuestions.DriverProfileQuesRes
 
 handler :: Environment.FlowServer API
 handler = postDriverProfileQues :<|> getDriverProfileQues
 
 postDriverProfileQues ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    API.Types.UI.DriverProfileQuestions.DriverProfileQuesReq ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  API.Types.UI.DriverProfileQuestions.DriverProfileQuesReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverProfileQues a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverProfileQuestions.postDriverProfileQues (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
 
 getDriverProfileQues ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-    Environment.FlowHandler API.Types.UI.DriverProfileQuestions.DriverProfileQuesRes
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Environment.FlowHandler API.Types.UI.DriverProfileQuestions.DriverProfileQuesRes
 getDriverProfileQues a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverProfileQuestions.getDriverProfileQues (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

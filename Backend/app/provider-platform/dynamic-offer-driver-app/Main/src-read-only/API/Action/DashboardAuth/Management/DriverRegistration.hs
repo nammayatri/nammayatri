@@ -31,7 +31,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "driver" :> (GetDriverRegistrationDocumentsList :<|> (GetDriverRegistrationGetDocument :<|> (PostDriverRegistrationGenerateTempAppCode :<|> (PostDriverRegistrationOnboardingLink :<|> (PostDriverRegistrationAddDrivers :<|> (PostDriverRegistrationAddVehicles :<|> (PostDriverRegistrationDocumentUpload :<|> (PostDriverRegistrationRegisterDl :<|> (PostDriverRegistrationVerifyBankAccount :<|> (GetDriverRegistrationInfoBankAccount :<|> (GetDriverRegistrationPayoutRegistration :<|> (PostDriverRegistrationDeleteBankAccount :<|> (GetDriverRegistrationPayoutOrderStatus :<|> (PostDriverRegistrationRegisterRc :<|> (PostDriverRegistrationRegisterAadhaar :<|> (PostDriverRegistrationRegisterGenerateAadhaarOtp :<|> (PostDriverRegistrationRegisterVerifyAadhaarOtp :<|> (GetDriverRegistrationUnderReviewDrivers :<|> (GetDriverRegistrationDocumentsInfo :<|> (GetDriverRegistrationVerificationStatus :<|> (GetDriverRegistrationDocumentsCommonList :<|> (PostDriverRegistrationDocumentsUpdate :<|> (PostDriverRegistrationDocumentsCommon :<|> (PostDriverRegistrationDocumentRegister :<|> (PostDriverRegistrationUnlinkDocument :<|> PostDriverRegistrationTriggerReminder)))))))))))))))))))))))))
+type API = "driver" :> (GetDriverRegistrationDocumentsList :<|> GetDriverRegistrationGetDocument :<|> PostDriverRegistrationGenerateTempAppCode :<|> PostDriverRegistrationOnboardingLink :<|> PostDriverRegistrationAddDrivers :<|> PostDriverRegistrationAddVehicles :<|> PostDriverRegistrationDocumentUpload :<|> PostDriverRegistrationRegisterDl :<|> PostDriverRegistrationVerifyBankAccount :<|> GetDriverRegistrationInfoBankAccount :<|> GetDriverRegistrationPayoutRegistration :<|> PostDriverRegistrationDeleteBankAccount :<|> GetDriverRegistrationPayoutOrderStatus :<|> PostDriverRegistrationRegisterRc :<|> PostDriverRegistrationRegisterAadhaar :<|> PostDriverRegistrationRegisterGenerateAadhaarOtp :<|> PostDriverRegistrationRegisterVerifyAadhaarOtp :<|> GetDriverRegistrationUnderReviewDrivers :<|> GetDriverRegistrationDocumentsInfo :<|> GetDriverRegistrationVerificationStatus :<|> GetDriverRegistrationDocumentsCommonList :<|> PostDriverRegistrationDocumentsUpdate :<|> PostDriverRegistrationDocumentsCommon :<|> PostDriverRegistrationDocumentRegister :<|> PostDriverRegistrationUnlinkDocument :<|> PostDriverRegistrationTriggerReminder)
 
 type GetDriverRegistrationDocumentsList =
   DashboardUserAuth
@@ -189,10 +189,10 @@ type PostDriverRegistrationTriggerReminder =
     "PROVIDER_MANAGEMENT/DRIVER_REGISTRATION/POST_DRIVER_REGISTRATION_TRIGGER_REMINDER"
     :> API.Types.ProviderPlatform.Management.DriverRegistration.PostDriverRegistrationTriggerReminder
 
-handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = getDriverRegistrationDocumentsList merchantId city :<|> getDriverRegistrationGetDocument merchantId city :<|> postDriverRegistrationGenerateTempAppCode merchantId city :<|> postDriverRegistrationOnboardingLink merchantId city :<|> postDriverRegistrationAddDrivers merchantId city :<|> postDriverRegistrationAddVehicles merchantId city :<|> postDriverRegistrationDocumentUpload merchantId city :<|> postDriverRegistrationRegisterDl merchantId city :<|> postDriverRegistrationVerifyBankAccount merchantId city :<|> getDriverRegistrationInfoBankAccount merchantId city :<|> getDriverRegistrationPayoutRegistration merchantId city :<|> postDriverRegistrationDeleteBankAccount merchantId city :<|> getDriverRegistrationPayoutOrderStatus merchantId city :<|> postDriverRegistrationRegisterRc merchantId city :<|> postDriverRegistrationRegisterAadhaar merchantId city :<|> postDriverRegistrationRegisterGenerateAadhaarOtp merchantId city :<|> postDriverRegistrationRegisterVerifyAadhaarOtp merchantId city :<|> getDriverRegistrationUnderReviewDrivers merchantId city :<|> getDriverRegistrationDocumentsInfo merchantId city :<|> getDriverRegistrationVerificationStatus merchantId city :<|> getDriverRegistrationDocumentsCommonList merchantId city :<|> postDriverRegistrationDocumentsUpdate merchantId city :<|> postDriverRegistrationDocumentsCommon merchantId city :<|> postDriverRegistrationDocumentRegister merchantId city :<|> postDriverRegistrationUnlinkDocument merchantId city :<|> postDriverRegistrationTriggerReminder merchantId city
 
-getDriverRegistrationDocumentsList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.DocumentsListResponse)))))
+getDriverRegistrationDocumentsList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.DocumentsListResponse
 getDriverRegistrationDocumentsList a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -200,7 +200,7 @@ getDriverRegistrationDocumentsList a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationDocumentsList a6 a5 a3 a2 a1
     )
 
-getDriverRegistrationGetDocument :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> (Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.EntityType -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.GetDocumentResponse)))))
+getDriverRegistrationGetDocument :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.EntityType -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.GetDocumentResponse
 getDriverRegistrationGetDocument a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -208,7 +208,7 @@ getDriverRegistrationGetDocument a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.DashboardAuth.Management.DriverRegistration.getDriverRegistrationGetDocument a6 a5 a4 a3 a2 a1
     )
 
-postDriverRegistrationGenerateTempAppCode :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.TempAppCodeRes)))
+postDriverRegistrationGenerateTempAppCode :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.TempAppCodeRes
 postDriverRegistrationGenerateTempAppCode a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -217,7 +217,7 @@ postDriverRegistrationGenerateTempAppCode a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationGenerateTempAppCode a4 a3 a1 (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2)
     )
 
-postDriverRegistrationOnboardingLink :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.OnboardingLinkRes)))
+postDriverRegistrationOnboardingLink :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.OnboardingLinkRes
 postDriverRegistrationOnboardingLink a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -226,7 +226,7 @@ postDriverRegistrationOnboardingLink a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationOnboardingLink a4 a3 a1 (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2)
     )
 
-postDriverRegistrationAddDrivers :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Dashboard.Common.Driver.OnboardingAs -> (API.Types.ProviderPlatform.Management.DriverRegistration.AddDriversReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.AddDriversResp))))
+postDriverRegistrationAddDrivers :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Dashboard.Common.Driver.OnboardingAs -> API.Types.ProviderPlatform.Management.DriverRegistration.AddDriversReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.AddDriversResp
 postDriverRegistrationAddDrivers a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -235,7 +235,7 @@ postDriverRegistrationAddDrivers a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationAddDrivers a5 a4 a2 a1
     )
 
-postDriverRegistrationAddVehicles :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.AddVehiclesReq -> Environment.FlowHandler Dashboard.Common.Merchant.APISuccessWithUnprocessedEntities))))
+postDriverRegistrationAddVehicles :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.AddVehiclesReq -> Environment.FlowHandler Dashboard.Common.Merchant.APISuccessWithUnprocessedEntities
 postDriverRegistrationAddVehicles a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -244,7 +244,7 @@ postDriverRegistrationAddVehicles a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.DashboardAuth.Management.DriverRegistration.postDriverRegistrationAddVehicles a5 a4 a3 a2 a1
     )
 
-postDriverRegistrationDocumentUpload :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.UploadDocumentReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.UploadDocumentResp))))
+postDriverRegistrationDocumentUpload :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.UploadDocumentReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.UploadDocumentResp
 postDriverRegistrationDocumentUpload a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -253,7 +253,7 @@ postDriverRegistrationDocumentUpload a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.DashboardAuth.Management.DriverRegistration.postDriverRegistrationDocumentUpload a5 a4 a3 a2 a1
     )
 
-postDriverRegistrationRegisterDl :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.RegisterDLReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
+postDriverRegistrationRegisterDl :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.RegisterDLReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverRegistrationRegisterDl a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -262,7 +262,7 @@ postDriverRegistrationRegisterDl a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationRegisterDl a5 a4 a2 a1
     )
 
-postDriverRegistrationVerifyBankAccount :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.VerifyBankAccountReq -> Environment.FlowHandler Kernel.External.Verification.Interface.Types.VerifyAsyncResp))))
+postDriverRegistrationVerifyBankAccount :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.VerifyBankAccountReq -> Environment.FlowHandler Kernel.External.Verification.Interface.Types.VerifyAsyncResp
 postDriverRegistrationVerifyBankAccount a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -271,7 +271,7 @@ postDriverRegistrationVerifyBankAccount a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationVerifyBankAccount a5 a4 a2 a1
     )
 
-getDriverRegistrationInfoBankAccount :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (Kernel.Prelude.Text -> Environment.FlowHandler Kernel.External.Verification.Types.BankAccountVerificationResponse))))
+getDriverRegistrationInfoBankAccount :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Text -> Environment.FlowHandler Kernel.External.Verification.Types.BankAccountVerificationResponse
 getDriverRegistrationInfoBankAccount a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -279,7 +279,7 @@ getDriverRegistrationInfoBankAccount a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationInfoBankAccount a5 a4 a2 a1
     )
 
-getDriverRegistrationPayoutRegistration :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.PayoutRegistrationRes)))
+getDriverRegistrationPayoutRegistration :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.PayoutRegistrationRes
 getDriverRegistrationPayoutRegistration a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -287,7 +287,7 @@ getDriverRegistrationPayoutRegistration a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationPayoutRegistration a4 a3 a1 (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2))
     )
 
-postDriverRegistrationDeleteBankAccount :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
+postDriverRegistrationDeleteBankAccount :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverRegistrationDeleteBankAccount a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -296,7 +296,7 @@ postDriverRegistrationDeleteBankAccount a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationDeleteBankAccount a4 a3 a1
     )
 
-getDriverRegistrationPayoutOrderStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (Kernel.Prelude.Text -> Environment.FlowHandler Kernel.External.Payout.Interface.Types.PayoutOrderStatusResp))))
+getDriverRegistrationPayoutOrderStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Text -> Environment.FlowHandler Kernel.External.Payout.Interface.Types.PayoutOrderStatusResp
 getDriverRegistrationPayoutOrderStatus a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -304,7 +304,7 @@ getDriverRegistrationPayoutOrderStatus a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationPayoutOrderStatus a5 a4 a2 a1
     )
 
-postDriverRegistrationRegisterRc :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.RegisterRCReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
+postDriverRegistrationRegisterRc :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.RegisterRCReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverRegistrationRegisterRc a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -313,7 +313,7 @@ postDriverRegistrationRegisterRc a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationRegisterRc a5 a4 a2 a1
     )
 
-postDriverRegistrationRegisterAadhaar :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.AadhaarCardReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
+postDriverRegistrationRegisterAadhaar :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.AadhaarCardReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverRegistrationRegisterAadhaar a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -322,7 +322,7 @@ postDriverRegistrationRegisterAadhaar a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationRegisterAadhaar a5 a4 a2 a1
     )
 
-postDriverRegistrationRegisterGenerateAadhaarOtp :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.GenerateAadhaarOtpReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.GenerateAadhaarOtpRes))))
+postDriverRegistrationRegisterGenerateAadhaarOtp :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.GenerateAadhaarOtpReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.GenerateAadhaarOtpRes
 postDriverRegistrationRegisterGenerateAadhaarOtp a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -331,7 +331,7 @@ postDriverRegistrationRegisterGenerateAadhaarOtp a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationRegisterGenerateAadhaarOtp a5 a4 a2 a1
     )
 
-postDriverRegistrationRegisterVerifyAadhaarOtp :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.VerifyAadhaarOtpReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.VerifyAadhaarOtpRes))))
+postDriverRegistrationRegisterVerifyAadhaarOtp :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.VerifyAadhaarOtpReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.VerifyAadhaarOtpRes
 postDriverRegistrationRegisterVerifyAadhaarOtp a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -340,7 +340,7 @@ postDriverRegistrationRegisterVerifyAadhaarOtp a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationRegisterVerifyAadhaarOtp a5 a4 a2 a1
     )
 
-getDriverRegistrationUnderReviewDrivers :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.UnderReviewDriversListResponse))))
+getDriverRegistrationUnderReviewDrivers :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.UnderReviewDriversListResponse
 getDriverRegistrationUnderReviewDrivers a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -348,7 +348,7 @@ getDriverRegistrationUnderReviewDrivers a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationUnderReviewDrivers a5 a4 a2 a1
     )
 
-getDriverRegistrationDocumentsInfo :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.StatusRes)))
+getDriverRegistrationDocumentsInfo :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.StatusRes
 getDriverRegistrationDocumentsInfo a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -356,7 +356,7 @@ getDriverRegistrationDocumentsInfo a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationDocumentsInfo a4 a3 a1
     )
 
-getDriverRegistrationVerificationStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (Kernel.Prelude.UTCTime -> (Kernel.Prelude.UTCTime -> (Kernel.Prelude.Int -> (Kernel.Prelude.Int -> (API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> (API.Types.ProviderPlatform.Management.DriverRegistration.ServiceType -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.VerificationStatusListResponse)))))))))
+getDriverRegistrationVerificationStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.UTCTime -> Kernel.Prelude.UTCTime -> Kernel.Prelude.Int -> Kernel.Prelude.Int -> API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> API.Types.ProviderPlatform.Management.DriverRegistration.ServiceType -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.VerificationStatusListResponse
 getDriverRegistrationVerificationStatus a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -364,7 +364,7 @@ getDriverRegistrationVerificationStatus a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a8 $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationVerificationStatus a10 a9 a7 a6 a5 a4 a3 a2 a1
     )
 
-getDriverRegistrationDocumentsCommonList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe [API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType] -> (Kernel.Prelude.Maybe [Dashboard.Common.VerificationStatus] -> (Kernel.Prelude.Maybe [Kernel.Types.Id.Id Dashboard.Common.Driver] -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.CommonDocumentsListRes)))))))))))
+getDriverRegistrationDocumentsCommonList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe [API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType] -> Kernel.Prelude.Maybe [Dashboard.Common.VerificationStatus] -> Kernel.Prelude.Maybe [Kernel.Types.Id.Id Dashboard.Common.Driver] -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.CommonDocumentsListRes
 getDriverRegistrationDocumentsCommonList a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -372,7 +372,7 @@ getDriverRegistrationDocumentsCommonList a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 
         Tools.ActorInfo.withDashboardUserActorInfo a10 $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationDocumentsCommonList a12 a11 a9 a8 a7 a6 a5 a4 a3 a2 a1
     )
 
-postDriverRegistrationDocumentsUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.ProviderPlatform.Management.DriverRegistration.UpdateDocumentRequest -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.UpdateDocumentResp)))
+postDriverRegistrationDocumentsUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.DriverRegistration.UpdateDocumentRequest -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.UpdateDocumentResp
 postDriverRegistrationDocumentsUpdate a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -381,7 +381,7 @@ postDriverRegistrationDocumentsUpdate a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.DashboardAuth.Management.DriverRegistration.postDriverRegistrationDocumentsUpdate a4 a3 a2 a1
     )
 
-postDriverRegistrationDocumentsCommon :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.CommonDocumentCreateReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.CommonDocumentCreateRes))))
+postDriverRegistrationDocumentsCommon :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.CommonDocumentCreateReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.CommonDocumentCreateRes
 postDriverRegistrationDocumentsCommon a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -390,7 +390,7 @@ postDriverRegistrationDocumentsCommon a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationDocumentsCommon a5 a4 a2 a1
     )
 
-postDriverRegistrationDocumentRegister :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (API.Types.ProviderPlatform.Management.DriverRegistration.DocumentRegisterReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))))
+postDriverRegistrationDocumentRegister :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> API.Types.ProviderPlatform.Management.DriverRegistration.DocumentRegisterReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverRegistrationDocumentRegister a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -399,7 +399,7 @@ postDriverRegistrationDocumentRegister a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.DashboardAuth.Management.DriverRegistration.postDriverRegistrationDocumentRegister a6 a5 a4 a3 a2 a1
     )
 
-postDriverRegistrationUnlinkDocument :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
+postDriverRegistrationUnlinkDocument :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverRegistrationUnlinkDocument a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -408,7 +408,7 @@ postDriverRegistrationUnlinkDocument a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.DashboardAuth.Management.DriverRegistration.postDriverRegistrationUnlinkDocument a5 a4 a3 a2 a1
     )
 
-postDriverRegistrationTriggerReminder :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Driver -> (API.Types.ProviderPlatform.Management.DriverRegistration.TriggerReminderReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
+postDriverRegistrationTriggerReminder :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.TriggerReminderReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverRegistrationTriggerReminder a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+
 -- | Self-service "forgot password" for Control Centre users, by email link.
 --
 -- 1. 'forgotPassword' (no login): for an eligible account, issue a random one-time token and email

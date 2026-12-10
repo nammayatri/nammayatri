@@ -23,17 +23,16 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = (TokenAuth :> "driver" :> "tag" :> "update" :> ReqBody '[JSON] API.Types.UI.DriverTag.DriverTagUpdateReq :> Post '[JSON] API.Types.UI.DriverTag.DriverTagRes)
+type API = TokenAuth :> "driver" :> "tag" :> "update" :> ReqBody '[JSON] API.Types.UI.DriverTag.DriverTagUpdateReq :> Post '[JSON] API.Types.UI.DriverTag.DriverTagRes
 
 handler :: Environment.FlowServer API
 handler = postDriverTagUpdate
 
 postDriverTagUpdate ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    API.Types.UI.DriverTag.DriverTagUpdateReq ->
-    Environment.FlowHandler API.Types.UI.DriverTag.DriverTagRes
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  API.Types.UI.DriverTag.DriverTagUpdateReq ->
+  Environment.FlowHandler API.Types.UI.DriverTag.DriverTagRes
 postDriverTagUpdate a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverTag.postDriverTagUpdate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

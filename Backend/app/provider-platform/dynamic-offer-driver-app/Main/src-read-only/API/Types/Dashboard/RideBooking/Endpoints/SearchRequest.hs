@@ -10,14 +10,12 @@ import qualified "this" Domain.Types.Person
 import qualified Domain.Types.SearchRequest
 import qualified Domain.Types.SearchRequestForDriver
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data SearchReqInfoRes = SearchReqInfoRes {acceptedCount :: Kernel.Prelude.Int, emptyCount :: Kernel.Prelude.Int, pulledCount :: Kernel.Prelude.Int, rejectedCount :: Kernel.Prelude.Int, totalCount :: Kernel.Prelude.Int}
   deriving stock (Generic)
@@ -53,43 +51,30 @@ data SearchRequestsRes = SearchRequestsRes {searchrequests :: [SearchRequestOfDr
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("searchRequest" :> (PostSearchRequestSearchrequests :<|> GetSearchRequestList :<|> GetSearchRequestInfo))
-
-type PostSearchRequestSearchrequests = ("searchrequests" :> ReqBody '[JSON] SearchRequestsReq :> Post '[JSON] SearchRequestsRes)
+type PostSearchRequestSearchrequests = "searchrequests" :> ReqBody '[JSON] SearchRequestsReq :> Post '[JSON] SearchRequestsRes
 
 type GetSearchRequestList =
-  ( "list" :> MandatoryQueryParam "driverId" (Kernel.Types.Id.Id Domain.Types.Person.Person)
-      :> MandatoryQueryParam
-           "fromDate"
-           Kernel.Prelude.UTCTime
-      :> MandatoryQueryParam "toDate" Kernel.Prelude.UTCTime
-      :> MandatoryQueryParam "limit" Kernel.Prelude.Int
-      :> MandatoryQueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> Get
-           '[JSON]
-           SearchRequestsRes
-  )
+  "list" :> MandatoryQueryParam "driverId" (Kernel.Types.Id.Id Domain.Types.Person.Person)
+    :> MandatoryQueryParam
+         "fromDate"
+         Kernel.Prelude.UTCTime
+    :> MandatoryQueryParam "toDate" Kernel.Prelude.UTCTime
+    :> MandatoryQueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> MandatoryQueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> Get
+         '[JSON]
+         SearchRequestsRes
 
 type GetSearchRequestInfo =
-  ( "info" :> MandatoryQueryParam "fromDate" Kernel.Prelude.UTCTime :> MandatoryQueryParam "toDate" Kernel.Prelude.UTCTime
-      :> MandatoryQueryParam
-           "driverId"
-           (Kernel.Types.Id.Id Domain.Types.Person.Person)
-      :> Get '[JSON] SearchReqInfoRes
-  )
-
-data SearchRequestAPIs = SearchRequestAPIs
-  { postSearchRequestSearchrequests :: SearchRequestsReq -> EulerHS.Types.EulerClient SearchRequestsRes,
-    getSearchRequestList :: Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.Prelude.UTCTime -> Kernel.Prelude.UTCTime -> Kernel.Prelude.Int -> Kernel.Prelude.Int -> EulerHS.Types.EulerClient SearchRequestsRes,
-    getSearchRequestInfo :: Kernel.Prelude.UTCTime -> Kernel.Prelude.UTCTime -> Kernel.Types.Id.Id Domain.Types.Person.Person -> EulerHS.Types.EulerClient SearchReqInfoRes
-  }
-
-mkSearchRequestAPIs :: (Client EulerHS.Types.EulerClient API -> SearchRequestAPIs)
-mkSearchRequestAPIs searchRequestClient = (SearchRequestAPIs {..})
-  where
-    postSearchRequestSearchrequests :<|> getSearchRequestList :<|> getSearchRequestInfo = searchRequestClient
+  "info" :> MandatoryQueryParam "fromDate" Kernel.Prelude.UTCTime :> MandatoryQueryParam "toDate" Kernel.Prelude.UTCTime
+    :> MandatoryQueryParam
+         "driverId"
+         (Kernel.Types.Id.Id Domain.Types.Person.Person)
+    :> Get '[JSON] SearchReqInfoRes
 
 data SearchRequestUserActionType
   = POST_SEARCH_REQUEST_SEARCHREQUESTS

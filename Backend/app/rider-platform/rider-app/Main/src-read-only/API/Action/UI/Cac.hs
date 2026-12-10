@@ -22,10 +22,10 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = TokenAuth :> ("getUiConfigs" :> (ReqBody ('[JSON]) Data.Aeson.Object :> Post ('[JSON]) Data.Aeson.Object))
+type API = TokenAuth :> "getUiConfigs" :> ReqBody '[JSON] Data.Aeson.Object :> Post '[JSON] Data.Aeson.Object
 
 handler :: Environment.FlowServer API
 handler = postGetUiConfigs
 
-postGetUiConfigs :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> (Data.Aeson.Object -> Environment.FlowHandler Data.Aeson.Object)
+postGetUiConfigs :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Data.Aeson.Object -> Environment.FlowHandler Data.Aeson.Object
 postGetUiConfigs a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Cac.postGetUiConfigs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

@@ -29,7 +29,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "permit" :> (GetPermitApplicationList :<|> (GetPermitApplication :<|> (GetPermitApplicationDocument :<|> (PostPermitApplicationDecision :<|> (PostPermitApplicationDcDecision :<|> (PostPermitPassVerify :<|> PostPermitPassReject))))))
+type API = "permit" :> (GetPermitApplicationList :<|> GetPermitApplication :<|> GetPermitApplicationDocument :<|> PostPermitApplicationDecision :<|> PostPermitApplicationDcDecision :<|> PostPermitPassVerify :<|> PostPermitPassReject)
 
 type GetPermitApplicationList =
   DashboardUserAuth
@@ -61,10 +61,10 @@ type PostPermitPassVerify = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROV
 
 type PostPermitPassReject = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_PERMIT/PERMIT/POST_PERMIT_PASS_REJECT" :> API.Types.ProviderPlatform.Permit.Permit.PostPermitPassReject
 
-handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = getPermitApplicationList merchantId city :<|> getPermitApplication merchantId city :<|> getPermitApplicationDocument merchantId city :<|> postPermitApplicationDecision merchantId city :<|> postPermitApplicationDcDecision merchantId city :<|> postPermitPassVerify merchantId city :<|> postPermitPassReject merchantId city
 
-getPermitApplicationList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Lib.Permit.Domain.Types.PermitApplication.PermitStatus -> (Kernel.Prelude.Maybe Data.Time.Day -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Lib.Permit.Types.PermitType -> Environment.FlowHandler Lib.Permit.Api.Types.PermitApplicationListRes)))))))
+getPermitApplicationList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Lib.Permit.Domain.Types.PermitApplication.PermitStatus -> Kernel.Prelude.Maybe Data.Time.Day -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Lib.Permit.Types.PermitType -> Environment.FlowHandler Lib.Permit.Api.Types.PermitApplicationListRes
 getPermitApplicationList a8 a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -72,7 +72,7 @@ getPermitApplicationList a8 a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a6 $ Domain.Action.Dashboard.Permit.Permit.getPermitApplicationList a8 a7 a5 a4 a3 a2 a1
     )
 
-getPermitApplication :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Environment.FlowHandler Lib.Permit.Api.Types.PermitApplicationDetailsRes)))
+getPermitApplication :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Environment.FlowHandler Lib.Permit.Api.Types.PermitApplicationDetailsRes
 getPermitApplication a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -80,7 +80,7 @@ getPermitApplication a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Permit.Permit.getPermitApplication a4 a3 a1 (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2) (Tools.Auth.DashboardUserAuth.dashboardRequestorName a2)
     )
 
-getPermitApplicationDocument :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType -> Environment.FlowHandler Lib.Permit.Api.Types.PermitDocumentRes))))
+getPermitApplicationDocument :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType -> Environment.FlowHandler Lib.Permit.Api.Types.PermitDocumentRes
 getPermitApplicationDocument a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -88,7 +88,7 @@ getPermitApplicationDocument a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Permit.Permit.getPermitApplicationDocument a5 a4 a2 a1 (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorName a3)
     )
 
-postPermitApplicationDecision :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Lib.Permit.Api.Types.PermitDecisionReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
+postPermitApplicationDecision :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Lib.Permit.Api.Types.PermitDecisionReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postPermitApplicationDecision a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -97,7 +97,7 @@ postPermitApplicationDecision a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Permit.Permit.postPermitApplicationDecision a5 a4 a2 (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorName a3) a1
     )
 
-postPermitApplicationDcDecision :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Lib.Permit.Api.Types.PermitDecisionReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
+postPermitApplicationDcDecision :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Lib.Permit.Api.Types.PermitDecisionReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postPermitApplicationDcDecision a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -106,7 +106,7 @@ postPermitApplicationDcDecision a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Permit.Permit.postPermitApplicationDcDecision a5 a4 a2 (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorName a3) a1
     )
 
-postPermitPassVerify :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Lib.Permit.Api.Types.PermitVerifyPassReq -> Environment.FlowHandler Lib.Permit.Api.Types.PermitVerifyPassRes)))
+postPermitPassVerify :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Lib.Permit.Api.Types.PermitVerifyPassReq -> Environment.FlowHandler Lib.Permit.Api.Types.PermitVerifyPassRes
 postPermitPassVerify a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -115,7 +115,7 @@ postPermitPassVerify a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Permit.Permit.postPermitPassVerify a4 a3 (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2) (Tools.Auth.DashboardUserAuth.dashboardRequestorName a2) a1
     )
 
-postPermitPassReject :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Lib.Permit.Api.Types.PermitRejectPassReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
+postPermitPassReject :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Lib.Permit.Api.Types.PermitRejectPassReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postPermitPassReject a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

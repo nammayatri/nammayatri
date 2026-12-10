@@ -8,7 +8,6 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types.PaymentMode
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Payout.Interface.Types
 import qualified Kernel.External.Verification.Interface.Types
 import qualified Kernel.External.Verification.Types
@@ -16,7 +15,6 @@ import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Servant
-import Servant.Client
 
 data PayoutAccountReq = PayoutAccountReq
   { accountType :: PayoutAccountType,
@@ -65,30 +63,9 @@ data PayoutAccountType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("fleet" :> (PostPayoutAccountPayoutAccountHelper :<|> PostPayoutAccountPayoutAccountStatusHelper))
+type PostPayoutAccount = "payout" :> "account" :> ReqBody '[JSON] PayoutAccountReq :> Post '[JSON] PayoutAccountResp
 
-type PostPayoutAccount = ("payout" :> "account" :> ReqBody '[JSON] PayoutAccountReq :> Post '[JSON] PayoutAccountResp)
-
-type PostPayoutAccountPayoutAccountHelper = ("payout" :> "account" :> Capture "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] PayoutAccountReq :> Post '[JSON] PayoutAccountResp)
-
-type PostPayoutAccountStatus = ("payout" :> "account" :> "status" :> ReqBody '[JSON] PayoutAccountStatusReq :> Post '[JSON] PayoutAccountStatusResp)
-
-type PostPayoutAccountPayoutAccountStatusHelper =
-  ( "payout" :> "account" :> "status" :> Capture "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] PayoutAccountStatusReq
-      :> Post
-           '[JSON]
-           PayoutAccountStatusResp
-  )
-
-data PayoutAccountAPIs = PayoutAccountAPIs
-  { postPayoutAccount :: Kernel.Prelude.Text -> PayoutAccountReq -> EulerHS.Types.EulerClient PayoutAccountResp,
-    postPayoutAccountStatus :: Kernel.Prelude.Text -> PayoutAccountStatusReq -> EulerHS.Types.EulerClient PayoutAccountStatusResp
-  }
-
-mkPayoutAccountAPIs :: (Client EulerHS.Types.EulerClient API -> PayoutAccountAPIs)
-mkPayoutAccountAPIs payoutAccountClient = (PayoutAccountAPIs {..})
-  where
-    postPayoutAccount :<|> postPayoutAccountStatus = payoutAccountClient
+type PostPayoutAccountStatus = "payout" :> "account" :> "status" :> ReqBody '[JSON] PayoutAccountStatusReq :> Post '[JSON] PayoutAccountStatusResp
 
 data PayoutAccountUserActionType
   = POST_PAYOUT_ACCOUNT

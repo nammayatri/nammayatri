@@ -37,10 +37,10 @@ type PostDriverOnlineTimeDriverOnlineTimeSingle =
     "PROVIDER_MANAGEMENT/DRIVER_ONLINE_TIME/POST_DRIVER_ONLINE_TIME_DRIVER_ONLINE_TIME_SINGLE"
     :> API.Types.ProviderPlatform.Management.DriverOnlineTime.PostDriverOnlineTimeDriverOnlineTimeSingle
 
-handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = postDriverOnlineTimeDriverOnlineTime merchantId city :<|> postDriverOnlineTimeDriverOnlineTimeSingle merchantId city
 
-postDriverOnlineTimeDriverOnlineTime :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeResp)))
+postDriverOnlineTimeDriverOnlineTime :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeResp
 postDriverOnlineTimeDriverOnlineTime a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -49,7 +49,7 @@ postDriverOnlineTimeDriverOnlineTime a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.DriverOnlineTime.postDriverOnlineTimeDriverOnlineTime a4 a3 a1
     )
 
-postDriverOnlineTimeDriverOnlineTimeSingle :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeSingleReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeItem)))
+postDriverOnlineTimeDriverOnlineTimeSingle :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeSingleReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeItem
 postDriverOnlineTimeDriverOnlineTimeSingle a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

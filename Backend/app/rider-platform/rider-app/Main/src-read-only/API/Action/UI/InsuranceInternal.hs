@@ -18,10 +18,10 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = ("insurance" :> Capture "bppRideId" Kernel.Prelude.Text :> Header "token" Kernel.Prelude.Text :> Get '[JSON] API.Types.UI.Insurance.InsuranceAPIEntity)
+type API = "insurance" :> Capture "bppRideId" Kernel.Prelude.Text :> Header "token" Kernel.Prelude.Text :> Get '[JSON] API.Types.UI.Insurance.InsuranceAPIEntity
 
 handler :: Environment.FlowServer API
 handler = getInsurance
 
-getInsurance :: (Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.UI.Insurance.InsuranceAPIEntity)
+getInsurance :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.UI.Insurance.InsuranceAPIEntity
 getInsurance a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.InsuranceInternal.getInsurance a2 a1

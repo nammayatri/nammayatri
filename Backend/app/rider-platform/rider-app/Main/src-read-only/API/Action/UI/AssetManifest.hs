@@ -23,16 +23,15 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = (TokenAuth :> "assetManifest" :> QueryParam "assetTypes" [Domain.Types.AssetRelease.AssetType] :> Get '[JSON] API.Types.UI.AssetManifest.AssetManifestResp)
+type API = TokenAuth :> "assetManifest" :> QueryParam "assetTypes" [Domain.Types.AssetRelease.AssetType] :> Get '[JSON] API.Types.UI.AssetManifest.AssetManifestResp
 
 handler :: Environment.FlowServer API
 handler = getAssetManifest
 
 getAssetManifest ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Prelude.Maybe [Domain.Types.AssetRelease.AssetType] ->
-    Environment.FlowHandler API.Types.UI.AssetManifest.AssetManifestResp
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Prelude.Maybe [Domain.Types.AssetRelease.AssetType] ->
+  Environment.FlowHandler API.Types.UI.AssetManifest.AssetManifestResp
 getAssetManifest a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.AssetManifest.getAssetManifest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

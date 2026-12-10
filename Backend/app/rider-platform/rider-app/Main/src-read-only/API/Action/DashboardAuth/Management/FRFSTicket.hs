@@ -27,7 +27,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "fRFSTicket" :> (GetFRFSTicketFrfsRoutes :<|> (GetFRFSTicketFrfsRouteFareList :<|> (PutFRFSTicketFrfsRouteFareUpsert :<|> (GetFRFSTicketFrfsStageFareList :<|> (PutFRFSTicketFrfsStageFareUpsert :<|> (GetFRFSTicketFrfsRouteStations :<|> (GetFRFSTicketFrfsGtfs :<|> (PostFRFSTicketFrfsStatusUpdate :<|> (GetFRFSTicketFrfsTripCancelPreview :<|> (PostFRFSTicketFrfsTripCancel :<|> (GetFRFSTicketFrfsTripCancellations :<|> GetFRFSTicketFrfsTripCancelStatus)))))))))))
+type API = "fRFSTicket" :> (GetFRFSTicketFrfsRoutes :<|> GetFRFSTicketFrfsRouteFareList :<|> PutFRFSTicketFrfsRouteFareUpsert :<|> GetFRFSTicketFrfsStageFareList :<|> PutFRFSTicketFrfsStageFareUpsert :<|> GetFRFSTicketFrfsRouteStations :<|> GetFRFSTicketFrfsGtfs :<|> PostFRFSTicketFrfsStatusUpdate :<|> GetFRFSTicketFrfsTripCancelPreview :<|> PostFRFSTicketFrfsTripCancel :<|> GetFRFSTicketFrfsTripCancellations :<|> GetFRFSTicketFrfsTripCancelStatus)
 
 type GetFRFSTicketFrfsRoutes =
   DashboardUserAuth
@@ -97,10 +97,10 @@ type GetFRFSTicketFrfsTripCancelStatus =
     "RIDER_MANAGEMENT/FRFS_TICKET/GET_FRFS_TICKET_FRFS_TRIP_CANCEL_STATUS"
     :> API.Types.RiderPlatform.Management.FRFSTicket.GetFRFSTicketFrfsTripCancelStatus
 
-handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = getFRFSTicketFrfsRoutes merchantId city :<|> getFRFSTicketFrfsRouteFareList merchantId city :<|> putFRFSTicketFrfsRouteFareUpsert merchantId city :<|> getFRFSTicketFrfsStageFareList merchantId city :<|> putFRFSTicketFrfsStageFareUpsert merchantId city :<|> getFRFSTicketFrfsRouteStations merchantId city :<|> getFRFSTicketFrfsGtfs merchantId city :<|> postFRFSTicketFrfsStatusUpdate merchantId city :<|> getFRFSTicketFrfsTripCancelPreview merchantId city :<|> postFRFSTicketFrfsTripCancel merchantId city :<|> getFRFSTicketFrfsTripCancellations merchantId city :<|> getFRFSTicketFrfsTripCancelStatus merchantId city
 
-getFRFSTicketFrfsRoutes :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Prelude.Int -> (Kernel.Prelude.Int -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler [API.Types.RiderPlatform.Management.FRFSTicket.FRFSDashboardRouteAPI]))))))
+getFRFSTicketFrfsRoutes :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Int -> Kernel.Prelude.Int -> BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler [API.Types.RiderPlatform.Management.FRFSTicket.FRFSDashboardRouteAPI]
 getFRFSTicketFrfsRoutes a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -108,7 +108,7 @@ getFRFSTicketFrfsRoutes a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.FRFSTicket.getFRFSTicketFrfsRoutes a7 a6 a4 a3 a2 a1
     )
 
-getFRFSTicketFrfsRouteFareList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.FRFSRouteFareAPI)))))
+getFRFSTicketFrfsRouteFareList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig -> BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.FRFSRouteFareAPI
 getFRFSTicketFrfsRouteFareList a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -116,7 +116,7 @@ getFRFSTicketFrfsRouteFareList a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.FRFSTicket.getFRFSTicketFrfsRouteFareList a6 a5 a3 a2 a1
     )
 
-putFRFSTicketFrfsRouteFareUpsert :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig -> (BecknV2.FRFS.Enums.VehicleCategory -> (API.Types.RiderPlatform.Management.FRFSTicket.UpsertRouteFareReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.UpsertRouteFareResp))))))
+putFRFSTicketFrfsRouteFareUpsert :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig -> BecknV2.FRFS.Enums.VehicleCategory -> API.Types.RiderPlatform.Management.FRFSTicket.UpsertRouteFareReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.UpsertRouteFareResp
 putFRFSTicketFrfsRouteFareUpsert a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -125,7 +125,7 @@ putFRFSTicketFrfsRouteFareUpsert a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.FRFSTicket.putFRFSTicketFrfsRouteFareUpsert a7 a6 a4 a3 a2 a1
     )
 
-getFRFSTicketFrfsStageFareList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler [API.Types.RiderPlatform.Management.FRFSTicket.FRFSStageFareAPI])))
+getFRFSTicketFrfsStageFareList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler [API.Types.RiderPlatform.Management.FRFSTicket.FRFSStageFareAPI]
 getFRFSTicketFrfsStageFareList a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -133,7 +133,7 @@ getFRFSTicketFrfsStageFareList a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.FRFSTicket.getFRFSTicketFrfsStageFareList a4 a3 a1
     )
 
-putFRFSTicketFrfsStageFareUpsert :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig -> (BecknV2.FRFS.Enums.VehicleCategory -> (API.Types.RiderPlatform.Management.FRFSTicket.UpsertStageFareReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.UpsertStageFareResp)))))
+putFRFSTicketFrfsStageFareUpsert :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig -> BecknV2.FRFS.Enums.VehicleCategory -> API.Types.RiderPlatform.Management.FRFSTicket.UpsertStageFareReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.UpsertStageFareResp
 putFRFSTicketFrfsStageFareUpsert a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -142,7 +142,7 @@ putFRFSTicketFrfsStageFareUpsert a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.FRFSTicket.putFRFSTicketFrfsStageFareUpsert a6 a5 a3 a2 a1
     )
 
-getFRFSTicketFrfsRouteStations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Prelude.Int -> (Kernel.Prelude.Int -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler [API.Types.RiderPlatform.Management.FRFSTicket.FRFSStationAPI]))))))
+getFRFSTicketFrfsRouteStations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Int -> Kernel.Prelude.Int -> BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler [API.Types.RiderPlatform.Management.FRFSTicket.FRFSStationAPI]
 getFRFSTicketFrfsRouteStations a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -150,7 +150,7 @@ getFRFSTicketFrfsRouteStations a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.FRFSTicket.getFRFSTicketFrfsRouteStations a7 a6 a4 a3 a2 a1
     )
 
-getFRFSTicketFrfsGtfs :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig) -> (Kernel.Prelude.Maybe Dashboard.Common.PlatformType -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.FRFSGtfsRes)))))
+getFRFSTicketFrfsGtfs :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig) -> Kernel.Prelude.Maybe Dashboard.Common.PlatformType -> BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.FRFSGtfsRes
 getFRFSTicketFrfsGtfs a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -158,7 +158,7 @@ getFRFSTicketFrfsGtfs a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.FRFSTicket.getFRFSTicketFrfsGtfs a6 a5 a3 a2 a1
     )
 
-postFRFSTicketFrfsStatusUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.RiderPlatform.Management.FRFSTicket.FRFSStatusUpdateReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
+postFRFSTicketFrfsStatusUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.RiderPlatform.Management.FRFSTicket.FRFSStatusUpdateReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postFRFSTicketFrfsStatusUpdate a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -167,7 +167,7 @@ postFRFSTicketFrfsStatusUpdate a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.FRFSTicket.postFRFSTicketFrfsStatusUpdate a4 a3 (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2)) a1
     )
 
-getFRFSTicketFrfsTripCancelPreview :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> (Kernel.Prelude.Maybe Data.Text.Text -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.TripCancelPreviewResp))))
+getFRFSTicketFrfsTripCancelPreview :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Kernel.Prelude.Maybe Data.Text.Text -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.TripCancelPreviewResp
 getFRFSTicketFrfsTripCancelPreview a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -175,7 +175,7 @@ getFRFSTicketFrfsTripCancelPreview a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.FRFSTicket.getFRFSTicketFrfsTripCancelPreview a5 a4 a2 a1
     )
 
-postFRFSTicketFrfsTripCancel :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> (API.Types.RiderPlatform.Management.FRFSTicket.TripCancelReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.TripCancelResp))))
+postFRFSTicketFrfsTripCancel :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> API.Types.RiderPlatform.Management.FRFSTicket.TripCancelReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.TripCancelResp
 postFRFSTicketFrfsTripCancel a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -184,7 +184,7 @@ postFRFSTicketFrfsTripCancel a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.FRFSTicket.postFRFSTicketFrfsTripCancel a5 a4 a2 (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3)) a1
     )
 
-getFRFSTicketFrfsTripCancellations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.UTCTime -> (Kernel.Prelude.UTCTime -> Environment.FlowHandler [API.Types.RiderPlatform.Management.FRFSTicket.TripCancelOperation]))))))
+getFRFSTicketFrfsTripCancellations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.UTCTime -> Kernel.Prelude.UTCTime -> Environment.FlowHandler [API.Types.RiderPlatform.Management.FRFSTicket.TripCancelOperation]
 getFRFSTicketFrfsTripCancellations a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -192,7 +192,7 @@ getFRFSTicketFrfsTripCancellations a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.FRFSTicket.getFRFSTicketFrfsTripCancellations a7 a6 a4 a3 a2 a1
     )
 
-getFRFSTicketFrfsTripCancelStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.TripCancelStatusResp)))
+getFRFSTicketFrfsTripCancelStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Environment.FlowHandler API.Types.RiderPlatform.Management.FRFSTicket.TripCancelStatusResp
 getFRFSTicketFrfsTripCancelStatus a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

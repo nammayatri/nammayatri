@@ -7,12 +7,10 @@ import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Servant
-import Servant.Client
 
 data RecentSearchTriesReq = RecentSearchTriesReq {phoneNumbers :: [Kernel.Prelude.Text], limit :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
   deriving stock (Generic)
@@ -43,16 +41,7 @@ data RecentSearchTryItem = RecentSearchTryItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("searchTry" :> PostSearchTryRecentSearchTries)
-
-type PostSearchTryRecentSearchTries = ("recentSearchTries" :> ReqBody '[JSON] RecentSearchTriesReq :> Post '[JSON] RecentSearchTriesRes)
-
-newtype SearchTryAPIs = SearchTryAPIs {postSearchTryRecentSearchTries :: RecentSearchTriesReq -> EulerHS.Types.EulerClient RecentSearchTriesRes}
-
-mkSearchTryAPIs :: (Client EulerHS.Types.EulerClient API -> SearchTryAPIs)
-mkSearchTryAPIs searchTryClient = (SearchTryAPIs {..})
-  where
-    postSearchTryRecentSearchTries = searchTryClient
+type PostSearchTryRecentSearchTries = "recentSearchTries" :> ReqBody '[JSON] RecentSearchTriesReq :> Post '[JSON] RecentSearchTriesRes
 
 data SearchTryUserActionType
   = POST_SEARCH_TRY_RECENT_SEARCH_TRIES

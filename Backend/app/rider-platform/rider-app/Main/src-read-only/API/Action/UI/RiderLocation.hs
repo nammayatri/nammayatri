@@ -22,16 +22,15 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = (TokenAuth :> "identifyNearByBus" :> ReqBody '[JSON] API.Types.UI.RiderLocation.RiderLocationRequest :> Post '[JSON] API.Types.UI.RiderLocation.RiderLocationResponse)
+type API = TokenAuth :> "identifyNearByBus" :> ReqBody '[JSON] API.Types.UI.RiderLocation.RiderLocationRequest :> Post '[JSON] API.Types.UI.RiderLocation.RiderLocationResponse
 
 handler :: Environment.FlowServer API
 handler = postIdentifyNearByBus
 
 postIdentifyNearByBus ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    API.Types.UI.RiderLocation.RiderLocationRequest ->
-    Environment.FlowHandler API.Types.UI.RiderLocation.RiderLocationResponse
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  API.Types.UI.RiderLocation.RiderLocationRequest ->
+  Environment.FlowHandler API.Types.UI.RiderLocation.RiderLocationResponse
 postIdentifyNearByBus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.RiderLocation.postIdentifyNearByBus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

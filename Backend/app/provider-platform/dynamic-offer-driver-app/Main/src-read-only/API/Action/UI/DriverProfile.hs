@@ -29,38 +29,36 @@ type API =
       :> Post
            '[JSON]
            Kernel.Types.APISuccess.APISuccess
-      :<|> TokenAuth
-      :> "driver"
-      :> "profile"
-      :> "updateAuthData"
-      :> "verifyOTP"
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.DriverProfile.VerifyUpdateAuthOTPReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
   )
+    :<|> TokenAuth
+    :> "driver"
+    :> "profile"
+    :> "updateAuthData"
+    :> "verifyOTP"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.DriverProfile.VerifyUpdateAuthOTPReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
 handler = postDriverProfileUpdateAuthDataTriggerOTP :<|> postDriverProfileUpdateAuthDataVerifyOTP
 
 postDriverProfileUpdateAuthDataTriggerOTP ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    API.Types.UI.DriverProfile.TriggerUpdateAuthOTPReq ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  API.Types.UI.DriverProfile.TriggerUpdateAuthOTPReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverProfileUpdateAuthDataTriggerOTP a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverProfile.postDriverProfileUpdateAuthDataTriggerOTP (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
 
 postDriverProfileUpdateAuthDataVerifyOTP ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    API.Types.UI.DriverProfile.VerifyUpdateAuthOTPReq ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  API.Types.UI.DriverProfile.VerifyUpdateAuthOTPReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postDriverProfileUpdateAuthDataVerifyOTP a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverProfile.postDriverProfileUpdateAuthDataVerifyOTP (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
