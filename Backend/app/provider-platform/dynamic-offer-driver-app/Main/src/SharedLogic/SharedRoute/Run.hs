@@ -56,6 +56,7 @@ import qualified Kernel.External.Maps as Maps
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.ClickhouseV2 as CH
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -130,9 +131,24 @@ ensureRunFromInit merchant moc origin spec = do
 ensureRun :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DFareProduct.FareProduct -> RunOrigin -> SharedRunSpec -> Maybe (Id DP.Person) -> m (DRB.Booking, Bool)
 ensureRun merchant moc fareProduct origin spec mbDedicatedDriver = do
   let key = sharedRunKey spec.routeCode spec.tripId spec.serviceDate
-  QRB.findById (Id key) >>= \case
-    Just booking -> pure (booking, False)
-    Nothing -> (,True) <$> createRun merchant moc fareProduct origin spec mbDedicatedDriver key
+      lockKey = "SharedRun:Ensure:" <> key
+  -- every seat's init on the run arrives at once: without this lock several see no run and each makes it, each adding a
+  -- set of the run's stops to its booking (the driver's card then lists every stop as many times)
+  waitForLock lockKey (100 :: Int)
+  result <- withTryCatch "sharedRun:ensureRun" (findOrMake key)
+  Redis.unlockRedis lockKey
+  either throwM pure result
+  where
+    waitForLock lockKey triesLeft = do
+      locked <- Redis.tryLockRedis lockKey 60
+      unless locked $
+        if triesLeft <= 0
+          then throwError (InternalError $ "shared run " <> lockKey <> ": still being made by another seat's init")
+          else threadDelayMilliSec 100 >> waitForLock lockKey (triesLeft - 1)
+    findOrMake key =
+      QRB.findById (Id key) >>= \case
+        Just booking -> pure (booking, False)
+        Nothing -> (,True) <$> createRun merchant moc fareProduct origin spec mbDedicatedDriver key
 
 createRun :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DFareProduct.FareProduct -> RunOrigin -> SharedRunSpec -> Maybe (Id DP.Person) -> Text -> m DRB.Booking
 createRun merchant moc fareProduct origin spec mbDedicatedDriver key = do
