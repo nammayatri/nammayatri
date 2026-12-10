@@ -87,7 +87,7 @@ getSubscriptionInvoices ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Data.Time.UTCTime ->
   Environment.FlowHandler API.Types.UI.FinanceInvoice.FinanceInvoiceListRes
-getSubscriptionInvoices a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.FinanceInvoice.getSubscriptionInvoices (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getSubscriptionInvoices auth fromDate invoiceType limit offset toDate = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FinanceInvoice.getSubscriptionInvoices (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fromDate invoiceType limit offset toDate
 
 getFinanceInvoicePdf ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -101,7 +101,7 @@ getFinanceInvoicePdf ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe Lib.Finance.Invoice.PdfService.DateOrTime ->
   Environment.FlowHandler API.Types.UI.FinanceInvoice.FinanceInvoicePdfResp
-getFinanceInvoicePdf a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a7) $ Domain.Action.UI.FinanceInvoice.getFinanceInvoicePdf (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a7) a6 a5 a4 a3 a2 a1
+getFinanceInvoicePdf auth from invoiceType limit offset referenceId to = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FinanceInvoice.getFinanceInvoicePdf (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) from invoiceType limit offset referenceId to
 
 getFinanceInvoicePdfUrl ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -110,4 +110,4 @@ getFinanceInvoicePdfUrl ::
   ) ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.FinanceInvoice.FinanceInvoicePdfUrlResp
-getFinanceInvoicePdfUrl a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FinanceInvoice.getFinanceInvoicePdfUrl (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getFinanceInvoicePdfUrl auth invoiceId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FinanceInvoice.getFinanceInvoicePdfUrl (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) invoiceId

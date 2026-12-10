@@ -53,7 +53,7 @@ getDriverCommunicationList ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.FlowHandler API.Types.UI.DriverCommunication.DriverCommunicationListRes
-getDriverCommunicationList a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.DriverCommunication.getDriverCommunicationList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getDriverCommunicationList auth limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverCommunication.getDriverCommunicationList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset
 
 postDriverCommunicationRead ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -62,4 +62,4 @@ postDriverCommunicationRead ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Communication.Communication ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverCommunicationRead a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverCommunication.postDriverCommunicationRead (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverCommunicationRead auth communicationId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverCommunication.postDriverCommunicationRead (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) communicationId

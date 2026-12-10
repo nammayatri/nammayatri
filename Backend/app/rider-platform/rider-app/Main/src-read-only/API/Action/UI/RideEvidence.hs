@@ -50,7 +50,7 @@ getRideEvidence ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.FlowHandler [API.Types.UI.RideEvidence.RideEvidenceItem]
-getRideEvidence a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.RideEvidence.getRideEvidence (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getRideEvidence auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RideEvidence.getRideEvidence (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 getRideEvidenceFile ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -59,4 +59,4 @@ getRideEvidenceFile ::
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler Kernel.Prelude.Text
-getRideEvidenceFile a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.RideEvidence.getRideEvidenceFile (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getRideEvidenceFile auth rideId evidenceId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RideEvidence.getRideEvidenceFile (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId evidenceId

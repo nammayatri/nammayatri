@@ -15,7 +15,7 @@ import qualified Domain.Action.DashboardAuth.Management.ZoneLiveBookings
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortBy, sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
@@ -73,57 +73,57 @@ handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Type
 handler merchantId city = getZoneLiveBookingsMyZones merchantId city :<|> getZoneLiveBookingsBookings merchantId city :<|> getZoneLiveBookingsNeedsAction merchantId city :<|> getZoneLiveBookingsCancellations merchantId city :<|> getZoneLiveBookingsRequests merchantId city :<|> getZoneLiveBookingsInfo merchantId city :<|> getZoneLiveBookingsNearbyDrivers merchantId city
 
 getZoneLiveBookingsMyZones :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneListRes
-getZoneLiveBookingsMyZones a3 a2 a1 =
+getZoneLiveBookingsMyZones merchantShortId opCity dashboardUser =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a1 a3 a2
-        Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsMyZones a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsMyZones merchantShortId opCity dashboardUser
     )
 
 getZoneLiveBookingsBookings :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.ScheduledBooking.AssignmentStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneBookingsRes
-getZoneLiveBookingsBookings a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
+getZoneLiveBookingsBookings merchantShortId opCity dashboardUser specialLocationId gateId tripCategory assignmentStatus from to limit offset =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a9 a11 a10
-        Tools.ActorInfo.withDashboardUserActorInfo a9 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsBookings a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsBookings merchantShortId opCity dashboardUser specialLocationId gateId tripCategory assignmentStatus from to limit offset
     )
 
 getZoneLiveBookingsNeedsAction :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneNeedsActionRes
-getZoneLiveBookingsNeedsAction a7 a6 a5 a4 a3 a2 a1 =
+getZoneLiveBookingsNeedsAction merchantShortId opCity dashboardUser specialLocationId gateId tripCategory waitLimitMin =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a5 a7 a6
-        Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsNeedsAction a7 a6 a5 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsNeedsAction merchantShortId opCity dashboardUser specialLocationId gateId tripCategory waitLimitMin
     )
 
 getZoneLiveBookingsCancellations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneCancellationsRes
-getZoneLiveBookingsCancellations a9 a8 a7 a6 a5 a4 a3 a2 a1 =
+getZoneLiveBookingsCancellations merchantShortId opCity dashboardUser specialLocationId gateId from to limit offset =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a7 a9 a8
-        Tools.ActorInfo.withDashboardUserActorInfo a7 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsCancellations a9 a8 a7 a6 a5 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsCancellations merchantShortId opCity dashboardUser specialLocationId gateId from to limit offset
     )
 
 getZoneLiveBookingsRequests :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneRequestsRes
-getZoneLiveBookingsRequests a8 a7 a6 a5 a4 a3 a2 a1 =
+getZoneLiveBookingsRequests merchantShortId opCity dashboardUser specialLocationId gateId windowMin limit offset =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a6 a8 a7
-        Tools.ActorInfo.withDashboardUserActorInfo a6 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsRequests a8 a7 a6 a5 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsRequests merchantShortId opCity dashboardUser specialLocationId gateId windowMin limit offset
     )
 
 getZoneLiveBookingsInfo :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneBookingInfoRes
-getZoneLiveBookingsInfo a4 a3 a2 a1 =
+getZoneLiveBookingsInfo merchantShortId opCity dashboardUser transactionId =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsInfo a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsInfo merchantShortId opCity dashboardUser transactionId
     )
 
 getZoneLiveBookingsNearbyDrivers :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Double -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Double -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.ScheduledBooking.NearbyDriverSortBy -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ScheduledBooking.NearbyDriversRes
-getZoneLiveBookingsNearbyDrivers a13 a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
+getZoneLiveBookingsNearbyDrivers merchantShortId opCity dashboardUser transactionId radiusKm limit offset tags onlyFavourites minRating maxCancellationRatePercent minCompletedRides sortBy =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a11 a13 a12
-        Tools.ActorInfo.withDashboardUserActorInfo a11 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsNearbyDrivers a13 a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsNearbyDrivers merchantShortId opCity dashboardUser transactionId radiusKm limit offset tags onlyFavourites minRating maxCancellationRatePercent minCompletedRides sortBy
     )

@@ -129,7 +129,7 @@ postNyRegularSubscriptionsCreate ::
   Kernel.Prelude.Maybe Data.Text.Text ->
   API.Types.UI.NyRegularSubscription.CreateSubscriptionReq ->
   Environment.FlowHandler API.Types.UI.NyRegularSubscription.CreateSubscriptionRes
-postNyRegularSubscriptionsCreate a9 a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a9) $ Domain.Action.UI.NyRegularSubscription.postNyRegularSubscriptionsCreate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a9) a8 a7 a6 a5 a4 a3 a2 a1
+postNyRegularSubscriptionsCreate auth clientId isDashboardRequest xBundleVersion xClientVersion xConfigVersion xDevice xRnVersion req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NyRegularSubscription.postNyRegularSubscriptionsCreate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) clientId isDashboardRequest xBundleVersion xClientVersion xConfigVersion xDevice xRnVersion req
 
 getNyRegularSubscriptionsEstimate ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -137,7 +137,7 @@ getNyRegularSubscriptionsEstimate ::
   ) ->
   Data.Text.Text ->
   Environment.FlowHandler Domain.Action.UI.Quote.GetQuotesRes
-getNyRegularSubscriptionsEstimate a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.NyRegularSubscription.getNyRegularSubscriptionsEstimate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getNyRegularSubscriptionsEstimate auth searchRequestId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NyRegularSubscription.getNyRegularSubscriptionsEstimate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) searchRequestId
 
 postNyRegularSubscriptionsConfirm ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -145,7 +145,7 @@ postNyRegularSubscriptionsConfirm ::
   ) ->
   API.Types.UI.NyRegularSubscription.ConfirmSubscriptionReq ->
   Environment.FlowHandler API.Types.UI.NyRegularSubscription.NyRegularSubscriptionApiEntity
-postNyRegularSubscriptionsConfirm a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.NyRegularSubscription.postNyRegularSubscriptionsConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postNyRegularSubscriptionsConfirm auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NyRegularSubscription.postNyRegularSubscriptionsConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postNyRegularSubscriptionsUpdate ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -153,7 +153,7 @@ postNyRegularSubscriptionsUpdate ::
   ) ->
   API.Types.UI.NyRegularSubscription.UpdateSubscriptionReq ->
   Environment.FlowHandler API.Types.UI.NyRegularSubscription.NyRegularSubscriptionApiEntity
-postNyRegularSubscriptionsUpdate a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.NyRegularSubscription.postNyRegularSubscriptionsUpdate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postNyRegularSubscriptionsUpdate auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NyRegularSubscription.postNyRegularSubscriptionsUpdate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getNyRegularSubscriptions ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -163,7 +163,7 @@ getNyRegularSubscriptions ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.FlowHandler [API.Types.UI.NyRegularSubscription.NyRegularSubscriptionApiEntity]
-getNyRegularSubscriptions a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.NyRegularSubscription.getNyRegularSubscriptions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getNyRegularSubscriptions auth status limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NyRegularSubscription.getNyRegularSubscriptions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) status limit offset
 
 getNyRegularSubscriptionDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -171,7 +171,7 @@ getNyRegularSubscriptionDetails ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.NyRegularSubscription.NyRegularSubscription ->
   Environment.FlowHandler API.Types.UI.NyRegularSubscription.NyRegularSubscriptionApiEntity
-getNyRegularSubscriptionDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.NyRegularSubscription.getNyRegularSubscriptionDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getNyRegularSubscriptionDetails auth subscriptionId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NyRegularSubscription.getNyRegularSubscriptionDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) subscriptionId
 
 postNyRegularSubscriptionsCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -179,4 +179,4 @@ postNyRegularSubscriptionsCancel ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.NyRegularSubscription.NyRegularSubscription ->
   Environment.FlowHandler API.Types.UI.NyRegularSubscription.NyRegularSubscriptionApiEntity
-postNyRegularSubscriptionsCancel a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.NyRegularSubscription.postNyRegularSubscriptionsCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postNyRegularSubscriptionsCancel auth subscriptionId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NyRegularSubscription.postNyRegularSubscriptionsCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) subscriptionId

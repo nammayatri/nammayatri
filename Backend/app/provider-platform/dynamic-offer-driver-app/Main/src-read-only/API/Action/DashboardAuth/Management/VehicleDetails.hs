@@ -36,9 +36,9 @@ handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Type
 handler merchantId city = getVehicleDetailsVehicleModels merchantId city
 
 getVehicleDetailsVehicleModels :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.VehicleDetails.VehicleMakeModelsItem]
-getVehicleDetailsVehicleModels a4 a3 a2 a1 =
+getVehicleDetailsVehicleModels merchantShortId opCity dashboardUser vehicleType =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.VehicleDetails.getVehicleDetailsVehicleModels a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.VehicleDetails.getVehicleDetailsVehicleModels merchantShortId opCity vehicleType
     )

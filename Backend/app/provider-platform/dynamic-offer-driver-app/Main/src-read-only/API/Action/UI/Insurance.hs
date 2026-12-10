@@ -35,4 +35,4 @@ getInsurance ::
   ) ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler SharedLogic.CallBAPInternal.InsuranceAPIEntity
-getInsurance a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Insurance.getInsurance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getInsurance auth referenceId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Insurance.getInsurance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) referenceId

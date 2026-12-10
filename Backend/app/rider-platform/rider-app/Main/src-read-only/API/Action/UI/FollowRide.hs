@@ -55,7 +55,7 @@ handler :: Environment.FlowServer API
 handler = getFollowRide :<|> postShareRide :<|> getFollowRideECStatus :<|> getFollowRideCustomerDetails
 
 getFollowRide :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [API.Types.UI.FollowRide.Followers]
-getFollowRide a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.FollowRide.getFollowRide (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getFollowRide auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FollowRide.getFollowRide (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postShareRide ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -63,7 +63,7 @@ postShareRide ::
   ) ->
   API.Types.UI.FollowRide.ShareRideReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postShareRide a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FollowRide.postShareRide (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postShareRide auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FollowRide.postShareRide (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getFollowRideECStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -71,7 +71,7 @@ getFollowRideECStatus ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.FlowHandler API.Types.UI.FollowRide.EmergencyContactsStatusRes
-getFollowRideECStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FollowRide.getFollowRideECStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getFollowRideECStatus auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FollowRide.getFollowRideECStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 getFollowRideCustomerDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -79,4 +79,4 @@ getFollowRideCustomerDetails ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.FlowHandler API.Types.UI.FollowRide.FollowRideCustomerDetailsRes
-getFollowRideCustomerDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FollowRide.getFollowRideCustomerDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getFollowRideCustomerDetails auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FollowRide.getFollowRideCustomerDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId

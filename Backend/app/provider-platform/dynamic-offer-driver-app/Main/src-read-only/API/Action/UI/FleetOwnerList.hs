@@ -76,4 +76,4 @@ getFleetOwnerList ::
   Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.FlowHandler [API.Types.UI.FleetOwnerList.FleetOwnerListItem]
-getFleetOwnerList a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a12) $ Domain.Action.UI.FleetOwnerList.getFleetOwnerList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a12) a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1
+getFleetOwnerList auth approvalStatus blocked enabled fleetType fromDate limit mbSearchString offset onlyEnabled toDate verified = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FleetOwnerList.getFleetOwnerList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) approvalStatus blocked enabled fleetType fromDate limit mbSearchString offset onlyEnabled toDate verified

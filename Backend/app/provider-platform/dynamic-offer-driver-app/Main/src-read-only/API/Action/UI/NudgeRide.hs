@@ -43,4 +43,4 @@ postNudgeRideNudgeRideIdNudgeEvent ::
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   API.Types.UI.NudgeRide.NudgeRideEvent ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postNudgeRideNudgeRideIdNudgeEvent a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.NudgeRide.postNudgeRideNudgeRideIdNudgeEvent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postNudgeRideNudgeRideIdNudgeEvent auth nudgeRideId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NudgeRide.postNudgeRideNudgeRideIdNudgeEvent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) nudgeRideId req

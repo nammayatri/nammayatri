@@ -14,7 +14,7 @@ import qualified Domain.Action.Dashboard.Management.RideFeedback
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortBy, sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
@@ -48,25 +48,25 @@ handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Type
 handler merchantId city = getRideFeedbackInspectPreview merchantId city :<|> getRideFeedbackInspectResponses merchantId city :<|> getRideFeedbackMeta merchantId city
 
 getRideFeedbackInspectPreview :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackPreviewRes
-getRideFeedbackInspectPreview a4 a3 a2 a1 =
+getRideFeedbackInspectPreview merchantShortId opCity dashboardUser rideOrBookingId =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.RideFeedback.getRideFeedbackInspectPreview a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.RideFeedback.getRideFeedbackInspectPreview merchantShortId opCity rideOrBookingId
     )
 
 getRideFeedbackInspectResponses :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackResponseItem]
-getRideFeedbackInspectResponses a4 a3 a2 a1 =
+getRideFeedbackInspectResponses merchantShortId opCity dashboardUser rideOrBookingId =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.RideFeedback.getRideFeedbackInspectResponses a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.RideFeedback.getRideFeedbackInspectResponses merchantShortId opCity rideOrBookingId
     )
 
 getRideFeedbackMeta :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackMetaRes
-getRideFeedbackMeta a3 a2 a1 =
+getRideFeedbackMeta merchantShortId opCity dashboardUser =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a1 a3 a2
-        Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.Dashboard.Management.RideFeedback.getRideFeedbackMeta a3 a2
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.RideFeedback.getRideFeedbackMeta merchantShortId opCity
     )

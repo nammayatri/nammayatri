@@ -74,7 +74,7 @@ postNearbyBusBooking ::
   ) ->
   API.Types.UI.NearbyBuses.NearbyBusesRequest ->
   Environment.FlowHandler API.Types.UI.NearbyBuses.NearbyBusesResponse
-postNearbyBusBooking a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.NearbyBuses.postNearbyBusBooking (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postNearbyBusBooking auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NearbyBuses.postNearbyBusBooking (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getNextVehicleDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -84,7 +84,7 @@ getNextVehicleDetails ::
   Data.Text.Text ->
   Kernel.Prelude.Maybe BecknV2.FRFS.Enums.VehicleCategory ->
   Environment.FlowHandler Lib.JourneyModule.Utils.UpcomingTripInfo
-getNextVehicleDetails a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.NearbyBuses.getNextVehicleDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getNextVehicleDetails auth routeCode stopCode vehicleType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NearbyBuses.getNextVehicleDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) routeCode stopCode vehicleType
 
 getTimetableStop ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -96,4 +96,4 @@ getTimetableStop ::
   Kernel.Prelude.Maybe Data.Text.Text ->
   Kernel.Prelude.Maybe BecknV2.FRFS.Enums.VehicleCategory ->
   Environment.FlowHandler API.Types.UI.NearbyBuses.TimetableResponse
-getTimetableStop a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.NearbyBuses.getTimetableStop (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getTimetableStop auth routeCode stopCode filterServiceTier toCode vehicleType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NearbyBuses.getTimetableStop (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) routeCode stopCode filterServiceTier toCode vehicleType

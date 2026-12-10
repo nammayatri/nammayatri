@@ -87,7 +87,7 @@ getGetOrganizations ::
   ) ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler [API.Types.UI.PassDetails.GetOrganizationResp]
-getGetOrganizations a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PassDetails.getGetOrganizations (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getGetOrganizations auth passEnum = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PassDetails.getGetOrganizations (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) passEnum
 
 postPassDetailsUpdate ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -96,7 +96,7 @@ postPassDetailsUpdate ::
   Kernel.Prelude.Text ->
   API.Types.UI.PassDetails.PassDetailsUpdateReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPassDetailsUpdate a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.PassDetails.postPassDetailsUpdate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postPassDetailsUpdate auth passEnum req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PassDetails.postPassDetailsUpdate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) passEnum req
 
 getPassDetailsData ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -104,7 +104,7 @@ getPassDetailsData ::
   ) ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.PassDetails.PassDetailsDataResp
-getPassDetailsData a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PassDetails.getPassDetailsData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getPassDetailsData auth passEnum = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PassDetails.getPassDetailsData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) passEnum
 
 getPassDetailsVerificationStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -112,7 +112,7 @@ getPassDetailsVerificationStatus ::
   ) ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.PassDetails.PassStatusResp
-getPassDetailsVerificationStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PassDetails.getPassDetailsVerificationStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getPassDetailsVerificationStatus auth passEnum = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PassDetails.getPassDetailsVerificationStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) passEnum
 
 postPassDetailsUploadDocument ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -120,7 +120,7 @@ postPassDetailsUploadDocument ::
   ) ->
   API.Types.UI.PassDetails.UploadDocumentReq ->
   Environment.FlowHandler API.Types.UI.PassDetails.UploadDocumentResp
-postPassDetailsUploadDocument a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PassDetails.postPassDetailsUploadDocument (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postPassDetailsUploadDocument auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PassDetails.postPassDetailsUploadDocument (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getPassDetailsDocument ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -128,4 +128,4 @@ getPassDetailsDocument ::
   ) ->
   Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile ->
   Environment.FlowHandler Kernel.Prelude.Text
-getPassDetailsDocument a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PassDetails.getPassDetailsDocument (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getPassDetailsDocument auth documentId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PassDetails.getPassDetailsDocument (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) documentId

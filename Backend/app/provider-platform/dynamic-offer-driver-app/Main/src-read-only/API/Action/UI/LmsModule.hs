@@ -131,7 +131,7 @@ getLmsListAllModules ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Domain.Types.VehicleVariant.VehicleVariant ->
   Environment.FlowHandler API.Types.UI.LmsModule.LmsGetModuleRes
-getLmsListAllModules a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.LmsModule.getLmsListAllModules (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getLmsListAllModules auth language limit moduleSection offset variant = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.getLmsListAllModules (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) language limit moduleSection offset variant
 
 getLmsListAllVideos ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -141,7 +141,7 @@ getLmsListAllVideos ::
   Kernel.Types.Id.Id Domain.Types.LmsModule.LmsModule ->
   Kernel.Prelude.Maybe Kernel.External.Types.Language ->
   Environment.FlowHandler API.Types.UI.LmsModule.LmsGetVideosRes
-getLmsListAllVideos a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.LmsModule.getLmsListAllVideos (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getLmsListAllVideos auth moduleId language = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.getLmsListAllVideos (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) moduleId language
 
 getLmsListAllQuiz ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -151,7 +151,7 @@ getLmsListAllQuiz ::
   Kernel.Types.Id.Id Domain.Types.LmsModule.LmsModule ->
   Kernel.Prelude.Maybe Kernel.External.Types.Language ->
   Environment.FlowHandler API.Types.UI.LmsModule.LmsGetQuizRes
-getLmsListAllQuiz a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.LmsModule.getLmsListAllQuiz (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getLmsListAllQuiz auth moduleId language = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.getLmsListAllQuiz (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) moduleId language
 
 getLmsGetCertificate ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -160,7 +160,7 @@ getLmsGetCertificate ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.LmsModule.LmsModule ->
   Environment.FlowHandler API.Types.UI.LmsModule.LmsCertificateRes
-getLmsGetCertificate a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.LmsModule.getLmsGetCertificate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getLmsGetCertificate auth moduleId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.getLmsGetCertificate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) moduleId
 
 getLmsGetAllCertificates ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -168,7 +168,7 @@ getLmsGetAllCertificates ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler [API.Types.UI.LmsModule.CertificateInfo]
-getLmsGetAllCertificates a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.LmsModule.getLmsGetAllCertificates (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getLmsGetAllCertificates auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.getLmsGetAllCertificates (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getLmsGetBonusCoins ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -177,7 +177,7 @@ getLmsGetBonusCoins ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.LmsModule.LmsModule ->
   Environment.FlowHandler API.Types.UI.LmsModule.BonusRes
-getLmsGetBonusCoins a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.LmsModule.getLmsGetBonusCoins (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getLmsGetBonusCoins auth moduleId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.getLmsGetBonusCoins (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) moduleId
 
 postLmsMarkVideoAsStarted ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -186,7 +186,7 @@ postLmsMarkVideoAsStarted ::
   ) ->
   API.Types.UI.LmsModule.VideoUpdateAPIReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postLmsMarkVideoAsStarted a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.LmsModule.postLmsMarkVideoAsStarted (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postLmsMarkVideoAsStarted auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.postLmsMarkVideoAsStarted (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postLmsMarkVideoAsCompleted ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -195,7 +195,7 @@ postLmsMarkVideoAsCompleted ::
   ) ->
   API.Types.UI.LmsModule.VideoUpdateAPIReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postLmsMarkVideoAsCompleted a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.LmsModule.postLmsMarkVideoAsCompleted (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postLmsMarkVideoAsCompleted auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.postLmsMarkVideoAsCompleted (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postLmsQuestionConfirm ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -204,4 +204,4 @@ postLmsQuestionConfirm ::
   ) ->
   API.Types.UI.LmsModule.QuestionConfirmReq ->
   Environment.FlowHandler API.Types.UI.LmsModule.QuestionConfirmRes
-postLmsQuestionConfirm a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.LmsModule.postLmsQuestionConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postLmsQuestionConfirm auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.LmsModule.postLmsQuestionConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

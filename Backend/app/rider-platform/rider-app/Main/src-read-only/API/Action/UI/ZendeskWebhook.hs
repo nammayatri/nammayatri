@@ -29,4 +29,4 @@ handler :: Environment.FlowServer API
 handler = postZendeskWebhook
 
 postZendeskWebhook :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.ZendeskWebhook.ZendeskWebhookPayload -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postZendeskWebhook a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.ZendeskWebhook.postZendeskWebhook a2 a1
+postZendeskWebhook authorization req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.ZendeskWebhook.postZendeskWebhook authorization req

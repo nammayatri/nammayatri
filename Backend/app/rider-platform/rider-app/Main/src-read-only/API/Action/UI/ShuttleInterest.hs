@@ -177,10 +177,10 @@ postShuttleInterest ::
   ) ->
   API.Types.UI.ShuttleInterest.ShuttleInterestReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postShuttleInterest a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ShuttleInterest.postShuttleInterest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postShuttleInterest auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.postShuttleInterest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getShuttleInterest :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleInterestResp
-getShuttleInterest a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleInterest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getShuttleInterest auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleInterest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postShuttleInterestPause ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -188,20 +188,20 @@ postShuttleInterestPause ::
   ) ->
   API.Types.UI.ShuttleInterest.ShuttlePauseReq ->
   Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttlePauseResp
-postShuttleInterestPause a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ShuttleInterest.postShuttleInterestPause (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postShuttleInterestPause auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.postShuttleInterestPause (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postShuttleInterestResume :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postShuttleInterestResume a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.postShuttleInterestResume (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postShuttleInterestResume auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.postShuttleInterestResume (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getShuttleBanner :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleBannerResp
-getShuttleBanner a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleBanner (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getShuttleBanner auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleBanner (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getShuttleEligibility ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleEligibilityResp
-getShuttleEligibility a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleEligibility (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getShuttleEligibility auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleEligibility (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postShuttleTripCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -209,7 +209,7 @@ postShuttleTripCancel ::
   ) ->
   API.Types.UI.ShuttleInterest.ShuttleTripCancelReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postShuttleTripCancel a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ShuttleInterest.postShuttleTripCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postShuttleTripCancel auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.postShuttleTripCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getShuttleTrip ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -218,14 +218,14 @@ getShuttleTrip ::
   Data.Time.Day ->
   Domain.Types.ShuttleTrip.ShuttleSession ->
   Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleTripResp
-getShuttleTrip a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.ShuttleInterest.getShuttleTrip (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getShuttleTrip auth serviceDate session = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleTrip (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) serviceDate session
 
 getShuttleTripsUpcoming ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleUpcomingTripsResp
-getShuttleTripsUpcoming a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleTripsUpcoming (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getShuttleTripsUpcoming auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleTripsUpcoming (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getShuttleTripRescheduleOptions ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -234,7 +234,7 @@ getShuttleTripRescheduleOptions ::
   Data.Time.Day ->
   Domain.Types.ShuttleTrip.ShuttleSession ->
   Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleRescheduleOptionsResp
-getShuttleTripRescheduleOptions a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.ShuttleInterest.getShuttleTripRescheduleOptions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getShuttleTripRescheduleOptions auth serviceDate session = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleTripRescheduleOptions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) serviceDate session
 
 postShuttleTripReschedule ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -242,10 +242,10 @@ postShuttleTripReschedule ::
   ) ->
   API.Types.UI.ShuttleInterest.ShuttleTripRescheduleReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postShuttleTripReschedule a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ShuttleInterest.postShuttleTripReschedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postShuttleTripReschedule auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.postShuttleTripReschedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getShuttleStops :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleStopsResp
-getShuttleStops a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleStops (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getShuttleStops auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleStops (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getShuttleStopsNearby ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -254,10 +254,10 @@ getShuttleStopsNearby ::
   Kernel.Prelude.Double ->
   Kernel.Prelude.Double ->
   Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleNearbyStopsResp
-getShuttleStopsNearby a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.ShuttleInterest.getShuttleStopsNearby (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getShuttleStopsNearby auth lat lon = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleStopsNearby (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) lat lon
 
 getShuttleCommute :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleCommute
-getShuttleCommute a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleCommute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getShuttleCommute auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleCommute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postShuttleCommute ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -265,7 +265,7 @@ postShuttleCommute ::
   ) ->
   API.Types.UI.ShuttleInterest.ShuttleCommute ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postShuttleCommute a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ShuttleInterest.postShuttleCommute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postShuttleCommute auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.postShuttleCommute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postShuttleSubscribe ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -273,11 +273,11 @@ postShuttleSubscribe ::
   ) ->
   API.Types.UI.ShuttleInterest.ShuttleSubscribeReq ->
   Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleSubscriptionResp
-postShuttleSubscribe a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ShuttleInterest.postShuttleSubscribe (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postShuttleSubscribe auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.postShuttleSubscribe (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getShuttleSubscription ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleSubscriptionResp
-getShuttleSubscription a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleSubscription (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getShuttleSubscription auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ShuttleInterest.getShuttleSubscription (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

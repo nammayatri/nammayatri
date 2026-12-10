@@ -14,7 +14,7 @@ import qualified Domain.Action.Dashboard.AppManagement.Penalty
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortBy, sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
@@ -37,10 +37,10 @@ handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Type
 handler merchantId city = postPenaltyTriggerJobCancellationPenaltyServiceName merchantId city
 
 postPenaltyTriggerJobCancellationPenaltyServiceName :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Dashboard.Common.ServiceNames -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPenaltyTriggerJobCancellationPenaltyServiceName a4 a3 a2 a1 =
+postPenaltyTriggerJobCancellationPenaltyServiceName merchantShortId opCity dashboardUser serviceName =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_APP_MANAGEMENT/PENALTY/POST_PENALTY_TRIGGER_JOB_CANCELLATION_PENALTY_SERVICE_NAME" a2 (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppManagement.Penalty.postPenaltyTriggerJobCancellationPenaltyServiceName a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_APP_MANAGEMENT/PENALTY/POST_PENALTY_TRIGGER_JOB_CANCELLATION_PENALTY_SERVICE_NAME" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Penalty.postPenaltyTriggerJobCancellationPenaltyServiceName merchantShortId opCity serviceName
     )

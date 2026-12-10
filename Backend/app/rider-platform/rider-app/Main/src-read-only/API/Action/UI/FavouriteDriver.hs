@@ -36,7 +36,7 @@ handler :: Environment.FlowServer API
 handler = getDriverFavorites :<|> postFavoritesRemove
 
 getDriverFavorites :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [API.Types.UI.FavouriteDriver.FavouriteDriverResp]
-getDriverFavorites a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.FavouriteDriver.getDriverFavorites (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getDriverFavorites auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FavouriteDriver.getDriverFavorites (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postFavoritesRemove ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -44,4 +44,4 @@ postFavoritesRemove ::
   ) ->
   Data.Text.Text ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postFavoritesRemove a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FavouriteDriver.postFavoritesRemove (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFavoritesRemove auth driverId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FavouriteDriver.postFavoritesRemove (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) driverId

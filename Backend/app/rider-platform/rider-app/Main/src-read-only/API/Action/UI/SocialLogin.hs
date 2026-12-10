@@ -100,7 +100,7 @@ handler :: Environment.FlowServer API
 handler = postSocialLogin :<|> postSocialUpdateProfile :<|> postSocialLoginV2 :<|> postAuthEmailV2 :<|> postAuthEmailVerifyV2 :<|> postSocialLink :<|> postSocialUnlink :<|> getSocialLinkedAccounts
 
 postSocialLogin :: API.Types.UI.SocialLogin.SocialLoginReq -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginRes
-postSocialLogin a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postSocialLogin a1
+postSocialLogin req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postSocialLogin req
 
 postSocialUpdateProfile ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -108,16 +108,16 @@ postSocialUpdateProfile ::
   ) ->
   API.Types.UI.SocialLogin.SocialUpdateProfileReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSocialUpdateProfile a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SocialLogin.postSocialUpdateProfile (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSocialUpdateProfile auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SocialLogin.postSocialUpdateProfile (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postSocialLoginV2 :: API.Types.UI.SocialLogin.SocialLoginV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginV2Res
-postSocialLoginV2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postSocialLoginV2 a1
+postSocialLoginV2 req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postSocialLoginV2 req
 
 postAuthEmailV2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SocialLogin.EmailAuthV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.EmailAuthV2Res
-postAuthEmailV2 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postAuthEmailV2 a2 a1
+postAuthEmailV2 xForwardedFor req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postAuthEmailV2 xForwardedFor req
 
 postAuthEmailVerifyV2 :: Kernel.Prelude.Text -> API.Types.UI.SocialLogin.EmailAuthVerifyV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginV2Res
-postAuthEmailVerifyV2 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postAuthEmailVerifyV2 a2 a1
+postAuthEmailVerifyV2 authId req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postAuthEmailVerifyV2 authId req
 
 postSocialLink ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -125,7 +125,7 @@ postSocialLink ::
   ) ->
   API.Types.UI.SocialLogin.SocialLinkReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSocialLink a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SocialLogin.postSocialLink (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSocialLink auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SocialLogin.postSocialLink (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postSocialUnlink ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -133,11 +133,11 @@ postSocialUnlink ::
   ) ->
   API.Types.UI.SocialLogin.SocialUnlinkReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSocialUnlink a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SocialLogin.postSocialUnlink (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSocialUnlink auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SocialLogin.postSocialUnlink (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getSocialLinkedAccounts ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.SocialLogin.LinkedSocialAccountsRes
-getSocialLinkedAccounts a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.SocialLogin.getSocialLinkedAccounts (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getSocialLinkedAccounts auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SocialLogin.getSocialLinkedAccounts (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

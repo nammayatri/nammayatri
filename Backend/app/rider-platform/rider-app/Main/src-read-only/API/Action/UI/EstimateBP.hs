@@ -49,7 +49,7 @@ getRideEstimateBreakup ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.FlowHandler API.Types.UI.EstimateBP.EstimateDetailsRes
-getRideEstimateBreakup a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.EstimateBP.getRideEstimateBreakup (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getRideEstimateBreakup auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.EstimateBP.getRideEstimateBreakup (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 getRideBookingEstimateBreakup ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -57,4 +57,4 @@ getRideBookingEstimateBreakup ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
   Environment.FlowHandler API.Types.UI.EstimateBP.EstimateDetailsRes
-getRideBookingEstimateBreakup a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.EstimateBP.getRideBookingEstimateBreakup (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getRideBookingEstimateBreakup auth bookingId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.EstimateBP.getRideBookingEstimateBreakup (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingId

@@ -63,7 +63,7 @@ postSubmitApplication ::
   ) ->
   API.Types.UI.StclMembership.MembershipApplicationReq ->
   Environment.FlowHandler Kernel.External.Payment.Interface.Types.CreateOrderResp
-postSubmitApplication a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.StclMembership.postSubmitApplication (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSubmitApplication auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.StclMembership.postSubmitApplication (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postBuyAdditionalShares ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -72,7 +72,7 @@ postBuyAdditionalShares ::
   ) ->
   API.Types.UI.StclMembership.TopUpSharesReq ->
   Environment.FlowHandler Kernel.External.Payment.Interface.Types.CreateOrderResp
-postBuyAdditionalShares a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.StclMembership.postBuyAdditionalShares (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postBuyAdditionalShares auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.StclMembership.postBuyAdditionalShares (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 putUpdateApplication ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -81,7 +81,7 @@ putUpdateApplication ::
   ) ->
   API.Types.UI.StclMembership.UpdateMembershipApplicationReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-putUpdateApplication a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.StclMembership.putUpdateApplication (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+putUpdateApplication auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.StclMembership.putUpdateApplication (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getMembership ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -89,4 +89,4 @@ getMembership ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.StclMembership.MembershipDetailsResp
-getMembership a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.StclMembership.getMembership (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getMembership auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.StclMembership.getMembership (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

@@ -56,7 +56,7 @@ getDriverAreaPreferenceGetInfo ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.DriverAreaPreference.AreaPreferenceInfoRes
-getDriverAreaPreferenceGetInfo a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverAreaPreference.getDriverAreaPreferenceGetInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getDriverAreaPreferenceGetInfo auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverAreaPreference.getDriverAreaPreferenceGetInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postDriverAreaPreferenceUpdateInfo ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -65,7 +65,7 @@ postDriverAreaPreferenceUpdateInfo ::
   ) ->
   API.Types.UI.DriverAreaPreference.AreaPreferenceUpdateReq ->
   Environment.FlowHandler API.Types.UI.DriverAreaPreference.AreaPreferenceInfoRes
-postDriverAreaPreferenceUpdateInfo a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverAreaPreference.postDriverAreaPreferenceUpdateInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverAreaPreferenceUpdateInfo auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverAreaPreference.postDriverAreaPreferenceUpdateInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getDriverAreaPreferenceList ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -73,4 +73,4 @@ getDriverAreaPreferenceList ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler [API.Types.UI.DriverAreaPreference.GeohashAreaItem]
-getDriverAreaPreferenceList a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverAreaPreference.getDriverAreaPreferenceList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getDriverAreaPreferenceList auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverAreaPreference.getDriverAreaPreferenceList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

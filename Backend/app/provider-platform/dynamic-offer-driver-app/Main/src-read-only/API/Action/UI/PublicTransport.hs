@@ -54,7 +54,7 @@ postPublicTransportVehicleDataBlock ::
   Data.Text.Text ->
   Kernel.Prelude.Bool ->
   Environment.FlowHandler API.Types.UI.PublicTransport.BlockedVehiclesResp
-postPublicTransportVehicleDataBlock a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.PublicTransport.postPublicTransportVehicleDataBlock (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postPublicTransportVehicleDataBlock auth vehicleNumber isBlock = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PublicTransport.postPublicTransportVehicleDataBlock (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vehicleNumber isBlock
 
 getPublicTransportBlockedVehicles ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -62,7 +62,7 @@ getPublicTransportBlockedVehicles ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.PublicTransport.BlockedVehiclesResp
-getPublicTransportBlockedVehicles a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.PublicTransport.getPublicTransportBlockedVehicles (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getPublicTransportBlockedVehicles auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PublicTransport.getPublicTransportBlockedVehicles (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getPublicTransportData ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -70,4 +70,4 @@ getPublicTransportData ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.PublicTransport.PublicTransportDataResp
-getPublicTransportData a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.PublicTransport.getPublicTransportData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getPublicTransportData auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PublicTransport.getPublicTransportData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

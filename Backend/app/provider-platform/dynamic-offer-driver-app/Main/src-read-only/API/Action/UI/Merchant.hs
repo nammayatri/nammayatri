@@ -34,4 +34,4 @@ getCityConfigs ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.Merchant.CityConfigs
-getCityConfigs a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.Merchant.getCityConfigs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getCityConfigs auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Merchant.getCityConfigs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

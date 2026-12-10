@@ -88,7 +88,7 @@ getPayoutReferralEarnings ::
   Data.Time.Calendar.Day ->
   Data.Time.Calendar.Day ->
   Environment.FlowHandler API.Types.UI.ReferralPayout.ReferralEarningsRes
-getPayoutReferralEarnings a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.ReferralPayout.getPayoutReferralEarnings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getPayoutReferralEarnings auth fromDate toDate = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ReferralPayout.getPayoutReferralEarnings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fromDate toDate
 
 postPayoutDeleteVpa ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -96,7 +96,7 @@ postPayoutDeleteVpa ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPayoutDeleteVpa a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ReferralPayout.postPayoutDeleteVpa (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postPayoutDeleteVpa auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ReferralPayout.postPayoutDeleteVpa (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postPayoutUpdateVpa ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -105,7 +105,7 @@ postPayoutUpdateVpa ::
   ) ->
   API.Types.UI.ReferralPayout.UpdatePayoutVpaReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPayoutUpdateVpa a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ReferralPayout.postPayoutUpdateVpa (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postPayoutUpdateVpa auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ReferralPayout.postPayoutUpdateVpa (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getPayoutRegistration ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -113,7 +113,7 @@ getPayoutRegistration ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Domain.Action.UI.Driver.ClearDuesRes
-getPayoutRegistration a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ReferralPayout.getPayoutRegistration (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getPayoutRegistration auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ReferralPayout.getPayoutRegistration (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postPayoutCreateOrder ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -122,7 +122,7 @@ postPayoutCreateOrder ::
   ) ->
   API.Types.UI.ReferralPayout.CreatePayoutOrderReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPayoutCreateOrder a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ReferralPayout.postPayoutCreateOrder (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postPayoutCreateOrder auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ReferralPayout.postPayoutCreateOrder (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getPayoutOrderStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -131,4 +131,4 @@ getPayoutOrderStatus ::
   ) ->
   Data.Text.Text ->
   Environment.FlowHandler Kernel.External.Payout.Interface.Types.PayoutOrderStatusResp
-getPayoutOrderStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.ReferralPayout.getPayoutOrderStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getPayoutOrderStatus auth orderId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ReferralPayout.getPayoutOrderStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) orderId

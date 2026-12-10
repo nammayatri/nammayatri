@@ -28,4 +28,4 @@ handler :: Environment.FlowServer API
 handler = postInternalLegalPublish
 
 postInternalLegalPublish :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.LegalPublishInternal.LegalPublishReq -> Environment.FlowHandler API.Types.UI.LegalPublishInternal.LegalPublishResp
-postInternalLegalPublish a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.LegalPublishInternal.postInternalLegalPublish a2 a1
+postInternalLegalPublish xInternalApiKey req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.LegalPublishInternal.postInternalLegalPublish xInternalApiKey req

@@ -24,4 +24,4 @@ handler :: Environment.FlowServer API
 handler = getInsurance
 
 getInsurance :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.UI.Insurance.InsuranceAPIEntity
-getInsurance a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.InsuranceInternal.getInsurance a2 a1
+getInsurance bppRideId token = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.InsuranceInternal.getInsurance bppRideId token

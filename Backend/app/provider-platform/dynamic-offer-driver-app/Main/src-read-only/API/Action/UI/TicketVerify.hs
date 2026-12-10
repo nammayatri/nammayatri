@@ -43,4 +43,4 @@ postMultimodalTicketVerify ::
   Kernel.Types.Beckn.Context.City ->
   API.Types.UI.TicketVerify.MultimodalTicketVerifyReq ->
   Environment.FlowHandler Domain.Types.MultimodalTicketVerify.MultimodalTicketVerifyResp
-postMultimodalTicketVerify a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.TicketVerify.postMultimodalTicketVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalTicketVerify auth city req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketVerify.postMultimodalTicketVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) city req

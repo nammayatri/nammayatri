@@ -70,7 +70,7 @@ getCustomerRefferalCount ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.CustomerReferral.ReferredCustomers
-getCustomerRefferalCount a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.CustomerReferral.getCustomerRefferalCount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getCustomerRefferalCount auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CustomerReferral.getCustomerRefferalCount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postPersonApplyReferral ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -78,7 +78,7 @@ postPersonApplyReferral ::
   ) ->
   API.Types.UI.CustomerReferral.ApplyCodeReq ->
   Environment.FlowHandler API.Types.UI.CustomerReferral.ReferrerInfo
-postPersonApplyReferral a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.CustomerReferral.postPersonApplyReferral (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postPersonApplyReferral auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CustomerReferral.postPersonApplyReferral (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getReferralVerifyVpa ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -86,7 +86,7 @@ getReferralVerifyVpa ::
   ) ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.CustomerReferral.VpaResp
-getReferralVerifyVpa a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.CustomerReferral.getReferralVerifyVpa (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getReferralVerifyVpa auth vpa = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CustomerReferral.getReferralVerifyVpa (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vpa
 
 getReferralPayoutHistory ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -95,7 +95,7 @@ getReferralPayoutHistory ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.FlowHandler API.Types.UI.CustomerReferral.PayoutHistory
-getReferralPayoutHistory a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.CustomerReferral.getReferralPayoutHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getReferralPayoutHistory auth limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CustomerReferral.getReferralPayoutHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset
 
 postPayoutVpaUpsert ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -103,4 +103,4 @@ postPayoutVpaUpsert ::
   ) ->
   API.Types.UI.CustomerReferral.UpdatePayoutVpaReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPayoutVpaUpsert a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.CustomerReferral.postPayoutVpaUpsert (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postPayoutVpaUpsert auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CustomerReferral.postPayoutVpaUpsert (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

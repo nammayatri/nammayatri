@@ -47,7 +47,7 @@ getCoinsIncentiveConfig ::
   ) ->
   Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler (Headers '[Header "ETag" Data.Text.Text] [API.Types.UI.DriverIncentiveCoins.DriverIncentiveCoinConfigItem])
-getCoinsIncentiveConfig a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverIncentiveCoins.getCoinsIncentiveConfig (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getCoinsIncentiveConfig auth ifNoneMatch = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverIncentiveCoins.getCoinsIncentiveConfig (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) ifNoneMatch
 
 getCoinsIncentiveRideCount ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -55,4 +55,4 @@ getCoinsIncentiveRideCount ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.DriverIncentiveCoins.DriverIncentiveRideCountRes
-getCoinsIncentiveRideCount a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverIncentiveCoins.getCoinsIncentiveRideCount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getCoinsIncentiveRideCount auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverIncentiveCoins.getCoinsIncentiveRideCount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

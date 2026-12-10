@@ -66,7 +66,7 @@ postPickupinstructions ::
   ) ->
   API.Types.UI.PickupInstructions.PickupInstructionsReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPickupinstructions a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PickupInstructions.postPickupinstructions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postPickupinstructions auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PickupInstructions.postPickupinstructions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getPickupinstructionsClosest ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -75,7 +75,7 @@ getPickupinstructionsClosest ::
   Kernel.Prelude.Maybe Kernel.Prelude.Double ->
   Kernel.Prelude.Maybe Kernel.Prelude.Double ->
   Environment.FlowHandler API.Types.UI.PickupInstructions.ClosestPickupInstructionResp
-getPickupinstructionsClosest a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.PickupInstructions.getPickupinstructionsClosest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getPickupinstructionsClosest auth lat lon = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PickupInstructions.getPickupinstructionsClosest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) lat lon
 
 deletePickupinstructions ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -85,4 +85,4 @@ deletePickupinstructions ::
   Kernel.Prelude.Maybe Kernel.Prelude.Double ->
   Kernel.Prelude.Maybe API.Types.UI.PickupInstructions.DeleteTarget ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-deletePickupinstructions a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.PickupInstructions.deletePickupinstructions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+deletePickupinstructions auth lat lon target = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PickupInstructions.deletePickupinstructions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) lat lon target

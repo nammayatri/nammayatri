@@ -36,4 +36,4 @@ postDriverCallFeedback ::
   ) ->
   API.Types.UI.CallFeedback.CallFeedbackReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverCallFeedback a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.CallFeedback.postDriverCallFeedback (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverCallFeedback auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CallFeedback.postDriverCallFeedback (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

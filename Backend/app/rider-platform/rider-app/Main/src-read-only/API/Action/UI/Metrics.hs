@@ -34,4 +34,4 @@ postMetricsIncrement ::
   ) ->
   API.Types.UI.Metrics.MetricCounterReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMetricsIncrement a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Metrics.postMetricsIncrement (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMetricsIncrement auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Metrics.postMetricsIncrement (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

@@ -69,7 +69,7 @@ postRiderPreference ::
   ) ->
   API.Types.UI.RiderPreferences.RiderPreferenceReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postRiderPreference a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.RiderPreferences.postRiderPreference (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postRiderPreference auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RiderPreferences.postRiderPreference (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getRiderPreference ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -78,21 +78,21 @@ getRiderPreference ::
   Kernel.Prelude.Maybe Kernel.Prelude.Double ->
   Kernel.Prelude.Maybe Kernel.Prelude.Double ->
   Environment.FlowHandler API.Types.UI.RiderPreferences.RiderPreferencesResp
-getRiderPreference a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.RiderPreferences.getRiderPreference (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getRiderPreference auth sourceLat sourceLon = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RiderPreferences.getRiderPreference (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sourceLat sourceLon
 
 getRiderPreferenceAll ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.RiderPreferences.AllRiderPreferencesResp
-getRiderPreferenceAll a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.RiderPreferences.getRiderPreferenceAll (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getRiderPreferenceAll auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RiderPreferences.getRiderPreferenceAll (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getRiderPreferenceNotification ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.RiderPreferences.NotificationPreferenceOnlyResp
-getRiderPreferenceNotification a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.RiderPreferences.getRiderPreferenceNotification (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getRiderPreferenceNotification auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RiderPreferences.getRiderPreferenceNotification (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 deleteRiderPreference ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -100,4 +100,4 @@ deleteRiderPreference ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.RiderPreferences.RiderPreferences ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-deleteRiderPreference a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.RiderPreferences.deleteRiderPreference (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+deleteRiderPreference auth preferenceId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RiderPreferences.deleteRiderPreference (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) preferenceId

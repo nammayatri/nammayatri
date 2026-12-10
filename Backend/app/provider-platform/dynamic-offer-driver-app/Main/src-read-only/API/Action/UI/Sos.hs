@@ -70,7 +70,7 @@ getSosGetDetails ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.FlowHandler API.Types.UI.Sos.SosDetailsRes
-getSosGetDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.getSosGetDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getSosGetDetails auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.getSosGetDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 postSosCreate ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -79,7 +79,7 @@ postSosCreate ::
   ) ->
   API.Types.UI.Sos.SosReq ->
   Environment.FlowHandler API.Types.UI.Sos.SosRes
-postSosCreate a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.postSosCreate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSosCreate auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosCreate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postSosMarkRideAsSafe ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -89,7 +89,7 @@ postSosMarkRideAsSafe ::
   Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
   API.Types.UI.Sos.MarkAsSafeReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSosMarkRideAsSafe a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Sos.postSosMarkRideAsSafe (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postSosMarkRideAsSafe auth sosId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosMarkRideAsSafe (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosId req
 
 getSosRideDetails :: Kernel.Types.Id.ShortId Domain.Types.Ride.Ride -> Environment.FlowHandler API.Types.UI.Sos.RideDetailsForDriverRes
-getSosRideDetails a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosRideDetails a1
+getSosRideDetails rideShortId = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosRideDetails rideShortId

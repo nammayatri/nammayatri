@@ -58,7 +58,7 @@ postDriverDocumentRegister ::
   ) ->
   API.Types.ProviderPlatform.Management.DriverRegistration.DocumentRegisterReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverDocumentRegister a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverDocument.postDriverDocumentRegister (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverDocumentRegister auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverDocument.postDriverDocumentRegister (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getDriverDocumentGet ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -69,4 +69,4 @@ getDriverDocumentGet ::
   Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentType ->
   Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.EntityType ->
   Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.GetDocumentResponse
-getDriverDocumentGet a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.DriverDocument.getDriverDocumentGet (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getDriverDocumentGet auth entityId docType entityType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverDocument.getDriverDocumentGet (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) entityId docType entityType

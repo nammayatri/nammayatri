@@ -58,4 +58,4 @@ getFinanceInvoicePdf ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe Lib.Finance.Invoice.PdfService.DateOrTime ->
   Environment.FlowHandler API.Types.UI.FinanceInvoice.FinanceInvoicePdfResp
-getFinanceInvoicePdf a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a8) $ Domain.Action.UI.FinanceInvoice.getFinanceInvoicePdf (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a8) a7 a6 a5 a4 a3 a2 a1
+getFinanceInvoicePdf auth from invoiceId invoiceType limit offset referenceId to = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FinanceInvoice.getFinanceInvoicePdf (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) from invoiceId invoiceType limit offset referenceId to

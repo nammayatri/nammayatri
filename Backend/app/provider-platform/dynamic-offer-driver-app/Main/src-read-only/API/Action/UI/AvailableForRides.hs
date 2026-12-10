@@ -34,4 +34,4 @@ postDriverAvailableForRidesActivate ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.AvailableForRides.AvailableForRidesRes
-postDriverAvailableForRidesActivate a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.AvailableForRides.postDriverAvailableForRidesActivate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postDriverAvailableForRidesActivate auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.AvailableForRides.postDriverAvailableForRidesActivate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

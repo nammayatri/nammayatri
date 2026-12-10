@@ -246,7 +246,7 @@ getMultimodalPassAvailablePasses ::
   ) ->
   Kernel.Prelude.Maybe Kernel.External.Types.Language ->
   Environment.FlowHandler [API.Types.UI.Pass.PassInfoAPIEntity]
-getMultimodalPassAvailablePasses a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Pass.getMultimodalPassAvailablePasses (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getMultimodalPassAvailablePasses auth language = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.getMultimodalPassAvailablePasses (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) language
 
 postMultimodalPassSelect ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -260,7 +260,7 @@ postMultimodalPassSelect ::
   Kernel.Prelude.Maybe Data.Text.Text ->
   Kernel.Prelude.Maybe Data.Time.Day ->
   Environment.FlowHandler API.Types.UI.Pass.PassSelectionAPIEntity
-postMultimodalPassSelect a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a8) $ Domain.Action.UI.Pass.postMultimodalPassSelect (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a8) a7 a6 a5 a4 a3 a2 a1
+postMultimodalPassSelect auth passId deviceId imeiNumber isMockPayment passPhotoMediaId profilePicture startDate = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassSelect (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) passId deviceId imeiNumber isMockPayment passPhotoMediaId profilePicture startDate
 
 postMultimodalPassCalculateFare ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -269,7 +269,7 @@ postMultimodalPassCalculateFare ::
   Kernel.Types.Id.Id Domain.Types.Pass.Pass ->
   API.Types.UI.Pass.PassCalculateFareReq ->
   Environment.FlowHandler API.Types.UI.Pass.PassCalculateFareResp
-postMultimodalPassCalculateFare a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Pass.postMultimodalPassCalculateFare (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalPassCalculateFare auth passId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassCalculateFare (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) passId req
 
 postMultimodalPassV2Select ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -279,7 +279,7 @@ postMultimodalPassV2Select ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   API.Types.UI.Pass.PassSelectReq ->
   Environment.FlowHandler API.Types.UI.Pass.PassSelectionAPIEntity
-postMultimodalPassV2Select a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.Pass.postMultimodalPassV2Select (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+postMultimodalPassV2Select auth passId isMockPayment req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassV2Select (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) passId isMockPayment req
 
 getMultimodalPassList ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -292,7 +292,7 @@ getMultimodalPassList ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Domain.Types.PurchasedPass.StatusType ->
   Environment.FlowHandler [API.Types.UI.Pass.PurchasedPassAPIEntity]
-getMultimodalPassList a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a7) $ Domain.Action.UI.Pass.getMultimodalPassList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a7) a6 a5 a4 a3 a2 a1
+getMultimodalPassList auth deviceId imeiNumber language limit offset status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.getMultimodalPassList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) deviceId imeiNumber language limit offset status
 
 postMultimodalPassVerify ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -301,7 +301,7 @@ postMultimodalPassVerify ::
   Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass ->
   API.Types.UI.Pass.PassVerifyReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalPassVerify a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Pass.postMultimodalPassVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalPassVerify auth purchasedPassId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassId req
 
 postMultimodalPassSwitchDeviceId ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -309,7 +309,7 @@ postMultimodalPassSwitchDeviceId ::
   ) ->
   API.Types.UI.Pass.PassSwitchDeviceIdReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalPassSwitchDeviceId a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Pass.postMultimodalPassSwitchDeviceId (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalPassSwitchDeviceId auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassSwitchDeviceId (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getMultimodalPassTransactions ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -319,7 +319,7 @@ getMultimodalPassTransactions ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler [API.Types.UI.Pass.PurchasedPassTransactionAPIEntity]
-getMultimodalPassTransactions a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.Pass.getMultimodalPassTransactions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getMultimodalPassTransactions auth limit offset status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.getMultimodalPassTransactions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset status
 
 getMultimodalPassFrfsStatistics ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -327,7 +327,7 @@ getMultimodalPassFrfsStatistics ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment ->
   Environment.FlowHandler API.Types.UI.Pass.FRFSPassTicketStatisticsResp
-getMultimodalPassFrfsStatistics a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Pass.getMultimodalPassFrfsStatistics (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getMultimodalPassFrfsStatistics auth purchasedPassPaymentId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.getMultimodalPassFrfsStatistics (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassPaymentId
 
 postMultimodalPassActivateToday ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -336,7 +336,7 @@ postMultimodalPassActivateToday ::
   Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Data.Time.Day ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalPassActivateToday a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Pass.postMultimodalPassActivateToday (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalPassActivateToday auth passNumber date = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassActivateToday (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) passNumber date
 
 postMultimodalPassUploadProfilePicture ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -347,7 +347,7 @@ postMultimodalPassUploadProfilePicture ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   IssueManagement.Common.UI.Issue.IssueMediaUploadReq ->
   Environment.FlowHandler IssueManagement.Common.UI.Issue.IssueMediaUploadRes
-postMultimodalPassUploadProfilePicture a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.Pass.postMultimodalPassUploadProfilePicture (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+postMultimodalPassUploadProfilePicture auth purchasedPassId imeiNumber reupload req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassUploadProfilePicture (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassId imeiNumber reupload req
 
 postMultimodalPassUploadProfilePictureV1 ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -355,7 +355,7 @@ postMultimodalPassUploadProfilePictureV1 ::
   ) ->
   API.Types.UI.Pass.PassUploadProfilePictureReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalPassUploadProfilePictureV1 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Pass.postMultimodalPassUploadProfilePictureV1 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalPassUploadProfilePictureV1 auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassUploadProfilePictureV1 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getMultimodalPassPhoto ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -363,7 +363,7 @@ getMultimodalPassPhoto ::
   ) ->
   Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile ->
   Environment.FlowHandler Data.Text.Text
-getMultimodalPassPhoto a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Pass.getMultimodalPassPhoto (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getMultimodalPassPhoto auth mediaId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.getMultimodalPassPhoto (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) mediaId
 
 postMultimodalPassSetPrefSrcAndDest ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -372,4 +372,4 @@ postMultimodalPassSetPrefSrcAndDest ::
   Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass ->
   API.Types.UI.Pass.SetPassPrefSrcAndDestReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalPassSetPrefSrcAndDest a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Pass.postMultimodalPassSetPrefSrcAndDest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalPassSetPrefSrcAndDest auth purchasedPassId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassSetPrefSrcAndDest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassId req

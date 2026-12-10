@@ -127,7 +127,7 @@ getWalletBalance ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.DriverWallet.WalletBalanceResponse
-getWalletBalance a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverWallet.getWalletBalance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getWalletBalance auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletBalance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getWalletTransactions ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -139,7 +139,7 @@ getWalletTransactions ::
   Kernel.Prelude.Maybe API.Types.UI.DriverWallet.AggregationLevel ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.FlowHandler API.Types.UI.DriverWallet.WalletSummaryResponse
-getWalletTransactions a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.DriverWallet.getWalletTransactions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getWalletTransactions auth fromDate toDate aggBy fetchEarnings = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletTransactions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fromDate toDate aggBy fetchEarnings
 
 postWalletPayout ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -147,7 +147,7 @@ postWalletPayout ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postWalletPayout a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverWallet.postWalletPayout (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postWalletPayout auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.postWalletPayout (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postWalletTopup ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -156,7 +156,7 @@ postWalletTopup ::
   ) ->
   API.Types.UI.DriverWallet.TopUpRequest ->
   Environment.FlowHandler Domain.Action.UI.Plan.PlanSubscribeRes
-postWalletTopup a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverWallet.postWalletTopup (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postWalletTopup auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.postWalletTopup (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getWalletPayoutHistory ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -169,7 +169,7 @@ getWalletPayoutHistory ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.FlowHandler API.Types.UI.DriverWallet.PayoutHistoryResponse
-getWalletPayoutHistory a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.DriverWallet.getWalletPayoutHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getWalletPayoutHistory auth from to status limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletPayoutHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) from to status limit offset
 
 getWalletTransactionHistory ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -181,7 +181,7 @@ getWalletTransactionHistory ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.FlowHandler API.Types.UI.DriverWallet.WalletTransactionHistoryResponse
-getWalletTransactionHistory a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.DriverWallet.getWalletTransactionHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getWalletTransactionHistory auth fromDate toDate limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletTransactionHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fromDate toDate limit offset
 
 getWalletLedgerHistory ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -194,4 +194,4 @@ getWalletLedgerHistory ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.DriverWallet.WalletLedgerEntriesResponse
-getWalletLedgerHistory a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.DriverWallet.getWalletLedgerHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getWalletLedgerHistory auth fromDate toDate limit offset entityId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletLedgerHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fromDate toDate limit offset entityId

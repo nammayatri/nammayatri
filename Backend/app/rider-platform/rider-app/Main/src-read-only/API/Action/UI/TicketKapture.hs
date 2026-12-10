@@ -67,7 +67,7 @@ postKaptureCustomerLogin ::
   ) ->
   Kernel.External.Ticket.Interface.Types.TicketType ->
   Environment.FlowHandler API.Types.UI.TicketKapture.TicketKaptureResp
-postKaptureCustomerLogin a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketKapture.postKaptureCustomerLogin (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postKaptureCustomerLogin auth ticketType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketKapture.postKaptureCustomerLogin (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) ticketType
 
 postKaptureCloseTicket ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -75,17 +75,17 @@ postKaptureCloseTicket ::
   ) ->
   Data.Text.Text ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postKaptureCloseTicket a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketKapture.postKaptureCloseTicket (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postKaptureCloseTicket auth ticketId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketKapture.postKaptureCloseTicket (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) ticketId
 
 getGetAllActiveTickets ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.TicketKapture.GetAllActiveTicketsRes
-getGetAllActiveTickets a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.TicketKapture.getGetAllActiveTickets (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getGetAllActiveTickets auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketKapture.getGetAllActiveTickets (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getGetClosedTicketIds :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.TicketKapture.GetClosedTicketIdsRes
-getGetClosedTicketIds a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.TicketKapture.getGetClosedTicketIds (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getGetClosedTicketIds auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketKapture.getGetClosedTicketIds (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getGetClosedTicketDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -93,4 +93,4 @@ getGetClosedTicketDetails ::
   ) ->
   Data.Text.Text ->
   Environment.FlowHandler API.Types.UI.TicketKapture.GetClosedTicketDetailsRes
-getGetClosedTicketDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketKapture.getGetClosedTicketDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getGetClosedTicketDetails auth ticketId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketKapture.getGetClosedTicketDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) ticketId

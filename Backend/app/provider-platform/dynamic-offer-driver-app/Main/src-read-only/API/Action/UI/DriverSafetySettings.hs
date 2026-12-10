@@ -50,7 +50,7 @@ getDriverGetSafetySettings ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
   Environment.FlowHandler API.Types.UI.DriverSafetySettings.GetDriverSafetySettingsRes
-getDriverGetSafetySettings a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverSafetySettings.getDriverGetSafetySettings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getDriverGetSafetySettings auth personId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverSafetySettings.getDriverGetSafetySettings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) personId
 
 putDriverUpdateSafetySettings ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -59,4 +59,4 @@ putDriverUpdateSafetySettings ::
   ) ->
   API.Types.UI.DriverSafetySettings.UpdateDriverSafetySettingsReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-putDriverUpdateSafetySettings a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverSafetySettings.putDriverUpdateSafetySettings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+putDriverUpdateSafetySettings auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverSafetySettings.putDriverUpdateSafetySettings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

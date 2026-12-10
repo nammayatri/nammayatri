@@ -665,7 +665,7 @@ postMultimodalRouteServiceability ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   API.Types.UI.MultimodalConfirm.RouteServiceabilityReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.RouteServiceabilityResp
-postMultimodalRouteServiceability a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalRouteServiceability (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalRouteServiceability auth allPassingRoutes req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalRouteServiceability (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) allPassingRoutes req
 
 postMultimodalInitiate ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -677,7 +677,7 @@ postMultimodalInitiate ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType] ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-postMultimodalInitiate a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.MultimodalConfirm.postMultimodalInitiate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+postMultimodalInitiate auth journeyId enforceFrfsPass filterServiceAndJrnyType hasPasses newServiceTiers = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalInitiate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId enforceFrfsPass filterServiceAndJrnyType hasPasses newServiceTiers
 
 postMultimodalConfirm ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -689,7 +689,7 @@ postMultimodalConfirm ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   API.Types.UI.MultimodalConfirm.JourneyConfirmReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyConfirmResp
-postMultimodalConfirm a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.MultimodalConfirm.postMultimodalConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+postMultimodalConfirm auth journeyId forceBookLegOrder isMockPayment skipCreateOrderCall req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId forceBookLegOrder isMockPayment skipCreateOrderCall req
 
 getMultimodalBookingInfo ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -697,7 +697,7 @@ getMultimodalBookingInfo ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-getMultimodalBookingInfo a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.getMultimodalBookingInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getMultimodalBookingInfo auth journeyId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalBookingInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId
 
 getMultimodalBookingList ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -709,7 +709,7 @@ getMultimodalBookingList ::
   Kernel.Prelude.Maybe API.Types.UI.MultimodalConfirm.TicketListScope ->
   Kernel.Prelude.Maybe EulerHS.Prelude.Integer ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.MultimodalBookingListRes
-getMultimodalBookingList a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.MultimodalConfirm.getMultimodalBookingList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getMultimodalBookingList auth cursor fromDate limit scope toDate = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalBookingList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) cursor fromDate limit scope toDate
 
 getMultimodalBookingPaymentStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -717,7 +717,7 @@ getMultimodalBookingPaymentStatus ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyBookingPaymentStatus
-getMultimodalBookingPaymentStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.getMultimodalBookingPaymentStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getMultimodalBookingPaymentStatus auth journeyId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalBookingPaymentStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId
 
 postMultimodalPaymentUpdateOrder ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -726,7 +726,7 @@ postMultimodalPaymentUpdateOrder ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   API.Types.UI.MultimodalConfirm.UpdatePaymentOrderReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.UpdatePaymentOrderResp
-postMultimodalPaymentUpdateOrder a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalPaymentUpdateOrder (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalPaymentUpdateOrder auth journeyId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalPaymentUpdateOrder (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId req
 
 postMultimodalSwitch ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -737,7 +737,7 @@ postMultimodalSwitch ::
   Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType] ->
   API.Types.UI.MultimodalConfirm.SwitchLegReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-postMultimodalSwitch a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.MultimodalConfirm.postMultimodalSwitch (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+postMultimodalSwitch auth journeyId filterServiceAndJrnyType newServiceTiers req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalSwitch (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId filterServiceAndJrnyType newServiceTiers req
 
 postMultimodalJourneyLegSkip ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -746,7 +746,7 @@ postMultimodalJourneyLegSkip ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Kernel.Prelude.Int ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalJourneyLegSkip a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalJourneyLegSkip (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalJourneyLegSkip auth journeyId legOrder = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalJourneyLegSkip (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder
 
 postMultimodalJourneyLegAddSkippedLeg ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -755,7 +755,7 @@ postMultimodalJourneyLegAddSkippedLeg ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Kernel.Prelude.Int ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalJourneyLegAddSkippedLeg a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalJourneyLegAddSkippedLeg (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalJourneyLegAddSkippedLeg auth journeyId legOrder = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalJourneyLegAddSkippedLeg (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder
 
 postMultimodalExtendLeg ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -764,7 +764,7 @@ postMultimodalExtendLeg ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   API.Types.UI.MultimodalConfirm.ExtendLegReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalExtendLeg a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalExtendLeg (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalExtendLeg auth journeyId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalExtendLeg (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId req
 
 postMultimodalExtendLegGetfare ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -773,7 +773,7 @@ postMultimodalExtendLegGetfare ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   API.Types.UI.MultimodalConfirm.ExtendLegGetFareReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.ExtendLegGetFareResp
-postMultimodalExtendLegGetfare a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalExtendLegGetfare (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalExtendLegGetfare auth journeyId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalExtendLegGetfare (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId req
 
 getMultimodalJourneyStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -781,7 +781,7 @@ getMultimodalJourneyStatus ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyStatusResp
-getMultimodalJourneyStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.getMultimodalJourneyStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getMultimodalJourneyStatus auth journeyId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalJourneyStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId
 
 postMultimodalJourneyCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -789,7 +789,7 @@ postMultimodalJourneyCancel ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalJourneyCancel a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.postMultimodalJourneyCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalJourneyCancel auth journeyId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalJourneyCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId
 
 postMultimodalRiderLocation ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -799,7 +799,7 @@ postMultimodalRiderLocation ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   API.Types.UI.MultimodalConfirm.RiderLocationReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyStatusResp
-postMultimodalRiderLocation a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.MultimodalConfirm.postMultimodalRiderLocation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+postMultimodalRiderLocation auth journeyId fleetNo req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalRiderLocation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId fleetNo req
 
 postMultimodalOrderSwitchTaxi ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -809,7 +809,7 @@ postMultimodalOrderSwitchTaxi ::
   Kernel.Prelude.Int ->
   API.Types.UI.MultimodalConfirm.SwitchTaxiReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-postMultimodalOrderSwitchTaxi a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSwitchTaxi (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+postMultimodalOrderSwitchTaxi auth journeyId legOrder req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSwitchTaxi (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder req
 
 postMultimodalOrderSwitchFRFSTier ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -819,7 +819,7 @@ postMultimodalOrderSwitchFRFSTier ::
   Kernel.Prelude.Int ->
   API.Types.UI.MultimodalConfirm.SwitchFRFSTierReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-postMultimodalOrderSwitchFRFSTier a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSwitchFRFSTier (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+postMultimodalOrderSwitchFRFSTier auth journeyId legOrder req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSwitchFRFSTier (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder req
 
 getMultimodalOrderSimilarJourneyLegs ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -828,7 +828,7 @@ getMultimodalOrderSimilarJourneyLegs ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Kernel.Prelude.Int ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.SimilarJourneyLegsResp
-getMultimodalOrderSimilarJourneyLegs a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.getMultimodalOrderSimilarJourneyLegs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getMultimodalOrderSimilarJourneyLegs auth journeyId legOrder = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalOrderSimilarJourneyLegs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder
 
 postMultimodalOrderSwitchJourneyLeg ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -838,7 +838,7 @@ postMultimodalOrderSwitchJourneyLeg ::
   Kernel.Prelude.Int ->
   API.Types.UI.MultimodalConfirm.SwitchJourneyLegReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-postMultimodalOrderSwitchJourneyLeg a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSwitchJourneyLeg (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+postMultimodalOrderSwitchJourneyLeg auth journeyId legOrder req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSwitchJourneyLeg (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder req
 
 postMultimodalJourneyFeedback ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -847,7 +847,7 @@ postMultimodalJourneyFeedback ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   API.Types.UI.MultimodalConfirm.JourneyFeedBackForm ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalJourneyFeedback a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalJourneyFeedback (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalJourneyFeedback auth journeyId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalJourneyFeedback (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId req
 
 getMultimodalFeedback ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -855,14 +855,14 @@ getMultimodalFeedback ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Environment.FlowHandler (Kernel.Prelude.Maybe API.Types.UI.MultimodalConfirm.JourneyFeedBackForm)
-getMultimodalFeedback a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.getMultimodalFeedback (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getMultimodalFeedback auth journeyId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalFeedback (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId
 
 getMultimodalUserPreferences ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.MultimodalUserPreferences
-getMultimodalUserPreferences a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.MultimodalConfirm.getMultimodalUserPreferences (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getMultimodalUserPreferences auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalUserPreferences (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postMultimodalUserPreferences ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -870,7 +870,7 @@ postMultimodalUserPreferences ::
   ) ->
   API.Types.UI.MultimodalConfirm.MultimodalUserPreferences ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalUserPreferences a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.postMultimodalUserPreferences (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalUserPreferences auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalUserPreferences (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postMultimodalTransitOptionsLite ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -878,7 +878,7 @@ postMultimodalTransitOptionsLite ::
   ) ->
   API.Types.UI.MultimodalConfirm.MultimodalTransitOptionsReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.MultimodalTransitOptionsResp
-postMultimodalTransitOptionsLite a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.postMultimodalTransitOptionsLite (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalTransitOptionsLite auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalTransitOptionsLite (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getPublicTransportData ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -891,7 +891,7 @@ getPublicTransportData ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe BecknV2.FRFS.Enums.VehicleCategory ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.PublicTransportData
-getPublicTransportData a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a7) $ Domain.Action.UI.MultimodalConfirm.getPublicTransportData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a7) a6 a5 a4 a3 a2 a1
+getPublicTransportData auth city enableSwitchRoute newServiceTiers publicTransportConfigVersion vehicleNumber vehicleType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getPublicTransportData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) city enableSwitchRoute newServiceTiers publicTransportConfigVersion vehicleNumber vehicleType
 
 getPublicTransportVehicleData ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -901,7 +901,7 @@ getPublicTransportVehicleData ::
   Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType] ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.PublicTransportData
-getPublicTransportVehicleData a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.MultimodalConfirm.getPublicTransportVehicleData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getPublicTransportVehicleData auth vehicleType vehicleNumber newServiceTiers = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getPublicTransportVehicleData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vehicleType vehicleNumber newServiceTiers
 
 postPublicTransportVehicleDataBlock ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -910,14 +910,14 @@ postPublicTransportVehicleDataBlock ::
   Kernel.Prelude.Text ->
   Kernel.Prelude.Bool ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.BlockedVehiclesResp
-postPublicTransportVehicleDataBlock a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postPublicTransportVehicleDataBlock (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postPublicTransportVehicleDataBlock auth vehicleNumber isBlock = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postPublicTransportVehicleDataBlock (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vehicleNumber isBlock
 
 getPublicTransportBlockedVehicles ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.BlockedVehiclesResp
-getPublicTransportBlockedVehicles a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.MultimodalConfirm.getPublicTransportBlockedVehicles (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getPublicTransportBlockedVehicles auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getPublicTransportBlockedVehicles (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getMultimodalOrderGetLegTierOptions ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -927,7 +927,7 @@ getMultimodalOrderGetLegTierOptions ::
   Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.LegServiceTierOptionsResp
-getMultimodalOrderGetLegTierOptions a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.MultimodalConfirm.getMultimodalOrderGetLegTierOptions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getMultimodalOrderGetLegTierOptions auth journeyId legOrder enableSuburbanRoundTrip = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalOrderGetLegTierOptions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder enableSuburbanRoundTrip
 
 postMultimodalOrderSublegSetOnboardedVehicleDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -938,7 +938,7 @@ postMultimodalOrderSublegSetOnboardedVehicleDetails ::
   Kernel.Prelude.Int ->
   API.Types.UI.MultimodalConfirm.OnboardedVehicleDetailsReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-postMultimodalOrderSublegSetOnboardedVehicleDetails a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSublegSetOnboardedVehicleDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+postMultimodalOrderSublegSetOnboardedVehicleDetails auth journeyId legOrder subLegOrder req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSublegSetOnboardedVehicleDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder subLegOrder req
 
 postMultimodalOrderSublegSetStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -949,7 +949,7 @@ postMultimodalOrderSublegSetStatus ::
   Kernel.Prelude.Int ->
   Lib.JourneyLeg.Types.JourneyLegStatus ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyStatusResp
-postMultimodalOrderSublegSetStatus a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSublegSetStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+postMultimodalOrderSublegSetStatus auth journeyId legOrder subLegOrder status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSublegSetStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder subLegOrder status
 
 postMultimodalOrderSublegSetTrackingStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -961,7 +961,7 @@ postMultimodalOrderSublegSetTrackingStatus ::
   Lib.JourneyModule.State.Types.TrackingStatus ->
   Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyStatusResp
-postMultimodalOrderSublegSetTrackingStatus a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSublegSetTrackingStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+postMultimodalOrderSublegSetTrackingStatus auth journeyId legOrder subLegOrder trackingStatus trackingStatusLastUpdatedAt = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSublegSetTrackingStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder subLegOrder trackingStatus trackingStatusLastUpdatedAt
 
 postMultimodalComplete ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -969,7 +969,7 @@ postMultimodalComplete ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyStatusResp
-postMultimodalComplete a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.postMultimodalComplete (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalComplete auth journeyId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalComplete (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId
 
 postMultimodalTicketVerify ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -978,7 +978,7 @@ postMultimodalTicketVerify ::
   Kernel.Types.Beckn.Context.City ->
   API.Types.UI.MultimodalConfirm.MultimodalTicketVerifyReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.MultimodalTicketVerifyResp
-postMultimodalTicketVerify a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalTicketVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalTicketVerify auth city req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalTicketVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) city req
 
 postMultimodalOrderSoftCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -987,7 +987,7 @@ postMultimodalOrderSoftCancel ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Kernel.Prelude.Int ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalOrderSoftCancel a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSoftCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalOrderSoftCancel auth journeyId legOrder = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderSoftCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder
 
 getMultimodalOrderCancelStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -996,7 +996,7 @@ getMultimodalOrderCancelStatus ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Kernel.Prelude.Int ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.MultimodalCancelStatusResp
-getMultimodalOrderCancelStatus a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.getMultimodalOrderCancelStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getMultimodalOrderCancelStatus auth journeyId legOrder = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalOrderCancelStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder
 
 postMultimodalOrderCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1005,7 +1005,7 @@ postMultimodalOrderCancel ::
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
   Kernel.Prelude.Int ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalOrderCancel a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalOrderCancel auth journeyId legOrder = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder
 
 postMultimodalOrderChangeStops ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1015,7 +1015,7 @@ postMultimodalOrderChangeStops ::
   Kernel.Prelude.Int ->
   API.Types.UI.MultimodalConfirm.ChangeStopsReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.ChangeStopsResp
-postMultimodalOrderChangeStops a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderChangeStops (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+postMultimodalOrderChangeStops auth journeyId legOrder req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderChangeStops (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder req
 
 postMultimodalOrderReschedule ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1025,7 +1025,7 @@ postMultimodalOrderReschedule ::
   Kernel.Prelude.Int ->
   API.Types.UI.FRFSTicketService.FRFSRescheduleReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalOrderReschedule a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderReschedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+postMultimodalOrderReschedule auth journeyId legOrder req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalOrderReschedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) journeyId legOrder req
 
 postMultimodalRouteAvailability ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1033,7 +1033,7 @@ postMultimodalRouteAvailability ::
   ) ->
   API.Types.UI.MultimodalConfirm.RouteAvailabilityReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.RouteAvailabilityResp
-postMultimodalRouteAvailability a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.postMultimodalRouteAvailability (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalRouteAvailability auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalRouteAvailability (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postMultimodalSwitchRoute ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1041,7 +1041,7 @@ postMultimodalSwitchRoute ::
   ) ->
   API.Types.UI.MultimodalConfirm.SwitchRouteReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-postMultimodalSwitchRoute a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.postMultimodalSwitchRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalSwitchRoute auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalSwitchRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postMultimodalSetRouteName ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1049,7 +1049,7 @@ postMultimodalSetRouteName ::
   ) ->
   API.Types.UI.MultimodalConfirm.SetRouteNameReq ->
   Environment.FlowHandler API.Types.UI.MultimodalConfirm.JourneyInfoResp
-postMultimodalSetRouteName a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.postMultimodalSetRouteName (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postMultimodalSetRouteName auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalSetRouteName (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postMultimodalUpdateBusLocation ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1058,7 +1058,7 @@ postMultimodalUpdateBusLocation ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   API.Types.UI.MultimodalConfirm.UpdateBusLocationReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMultimodalUpdateBusLocation a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MultimodalConfirm.postMultimodalUpdateBusLocation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMultimodalUpdateBusLocation auth busOtp req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postMultimodalUpdateBusLocation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) busOtp req
 
 postStoreTowerInfo ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1066,7 +1066,7 @@ postStoreTowerInfo ::
   ) ->
   API.Types.UI.MultimodalConfirm.TowerInfoReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postStoreTowerInfo a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.MultimodalConfirm.postStoreTowerInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postStoreTowerInfo auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.postStoreTowerInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getMultimodalTrackStopRoutes ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -1077,4 +1077,4 @@ getMultimodalTrackStopRoutes ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe BecknV2.FRFS.Enums.ServiceTierType ->
   Environment.FlowHandler [API.Types.UI.MultimodalConfirm.PassingRoutes]
-getMultimodalTrackStopRoutes a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.MultimodalConfirm.getMultimodalTrackStopRoutes (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getMultimodalTrackStopRoutes auth stopCode allowClusters routeCodes serviceTier = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MultimodalConfirm.getMultimodalTrackStopRoutes (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) stopCode allowClusters routeCodes serviceTier

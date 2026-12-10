@@ -41,4 +41,4 @@ getReelsGetAllReelVideos ::
   Kernel.Prelude.Maybe Kernel.External.Types.Language ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.Reels.ReelsResp
-getReelsGetAllReelVideos a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Reels.getReelsGetAllReelVideos (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getReelsGetAllReelVideos auth language reelsKey = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Reels.getReelsGetAllReelVideos (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) language reelsKey

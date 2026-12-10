@@ -28,4 +28,4 @@ handler :: Environment.FlowServer API
 handler = getSharedCabRidePassengers
 
 getSharedCabRidePassengers :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler [API.Types.UI.SharedCabInternal.SharedRunPassenger]
-getSharedCabRidePassengers a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.getSharedCabRidePassengers a2 a1
+getSharedCabRidePassengers rideId token = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.getSharedCabRidePassengers rideId token

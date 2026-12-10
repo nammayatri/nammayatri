@@ -34,4 +34,4 @@ postOperatorConsent ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postOperatorConsent a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.Operator.postOperatorConsent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postOperatorConsent auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Operator.postOperatorConsent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

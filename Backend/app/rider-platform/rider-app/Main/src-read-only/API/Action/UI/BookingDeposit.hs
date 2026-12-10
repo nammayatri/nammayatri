@@ -60,7 +60,7 @@ getBookingDepositStatus ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
   Environment.FlowHandler API.Types.UI.BookingDeposit.BookingDepositStatusResp
-getBookingDepositStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.BookingDeposit.getBookingDepositStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getBookingDepositStatus auth bookingId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.BookingDeposit.getBookingDepositStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingId
 
 postBookingDepositPaymentIntent ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -69,7 +69,7 @@ postBookingDepositPaymentIntent ::
   Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.FlowHandler API.Types.UI.BookingDeposit.BookingDepositPaymentResp
-postBookingDepositPaymentIntent a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.BookingDeposit.postBookingDepositPaymentIntent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postBookingDepositPaymentIntent auth bookingId isMockPayment = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.BookingDeposit.postBookingDepositPaymentIntent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingId isMockPayment
 
 postBookingDepositRefund ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -77,4 +77,4 @@ postBookingDepositRefund ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
   Environment.FlowHandler API.Types.UI.BookingDeposit.BookingDepositStatusResp
-postBookingDepositRefund a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.BookingDeposit.postBookingDepositRefund (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postBookingDepositRefund auth bookingId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.BookingDeposit.postBookingDepositRefund (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingId

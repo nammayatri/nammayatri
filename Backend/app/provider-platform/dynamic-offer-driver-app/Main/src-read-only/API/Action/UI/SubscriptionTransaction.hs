@@ -61,4 +61,4 @@ getSubscriptionTransactions ::
   Kernel.Prelude.Maybe Lib.Finance.Domain.Types.LedgerEntry.EntryStatus ->
   Kernel.Prelude.Maybe Data.Time.UTCTime ->
   Environment.FlowHandler API.Types.UI.SubscriptionTransaction.SubscriptionTransactionResponse
-getSubscriptionTransactions a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a8) $ Domain.Action.UI.SubscriptionTransaction.getSubscriptionTransactions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a8) a7 a6 a5 a4 a3 a2 a1
+getSubscriptionTransactions auth fromDate limit maxAmount minAmount offset status toDate = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SubscriptionTransaction.getSubscriptionTransactions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fromDate limit maxAmount minAmount offset status toDate

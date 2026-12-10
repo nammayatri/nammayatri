@@ -32,4 +32,4 @@ getVehicleServiceTiers ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Environment.FlowHandler [API.Types.UI.VehicleServiceTier.VehicleServiceTierAPIEntity]
-getVehicleServiceTiers a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.VehicleServiceTier.getVehicleServiceTiers (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getVehicleServiceTiers auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.VehicleServiceTier.getVehicleServiceTiers (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
