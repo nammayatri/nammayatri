@@ -19,11 +19,11 @@ data RewardCouponUploadBatch = RewardCouponUploadBatch
     id :: Kernel.Types.Id.Id Domain.Types.RewardCouponUploadBatch.RewardCouponUploadBatch,
     s3Key :: Kernel.Prelude.Text,
     totalCodesUploaded :: Kernel.Prelude.Int,
+    updatedAt :: Kernel.Prelude.UTCTime,
     uploadBatchId :: Kernel.Prelude.Text,
     uploadedAt :: Kernel.Prelude.UTCTime,
     uploadedBy :: Kernel.Prelude.Text,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
-    merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
-    updatedAt :: Kernel.Prelude.UTCTime
+    merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity)
   }
-  deriving (Generic, (Show), (Eq))
+  deriving (Generic, Show, Eq)
