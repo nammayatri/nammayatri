@@ -267,17 +267,24 @@ fetchLiveBusTimings routeCodes stopCode currentTime currentTimeIST integratedBpp
   (liveRouteStopTimes, fallbackRouteCodes) <-
     if useLiveBusData
       then do
-        allRouteWithBuses <- MultiModalBus.getBusesForRoutes routeCodes integratedBppConfig
+        -- The buses due at this stop, per route. gps-processor's per-stop index answers this
+        -- with one small hash per platform; without it, read every route through the stop and
+        -- keep each bus's ETA at the stop (about 5 KB per bus, 50-289 routes at a big stop).
+        useStopIndex <- MultiModalBus.isStopArrivalIndexReady integratedBppConfig
+        busesAtStop <-
+          if useStopIndex
+            then busesFromStopIndex equivalentStopCodes
+            else busesFromRouteHashes equivalentStopCodes
 
         -- Enrich vehicles for all routes concurrently
-        enrichedRoutes <- mapConcurrently (enrichRoute equivalentStopCodes) allRouteWithBuses
+        enrichedRoutes <- mapConcurrently enrichRoute busesAtStop
 
         -- Build entries (pure) and determine fallback routes
         let liveStopTimes = concatMap (buildLiveEntries frfsServiceTierMap) enrichedRoutes
             liveRouteCodes = nub $ map (.routeCode) liveStopTimes
             routesWithoutLiveTimings = filter (`notElem` liveRouteCodes) routeCodes
 
-        logDebug $ "allRouteWithBuses: " <> show (length allRouteWithBuses) <> " flattenedLiveRouteStopTimes count: " <> show (length liveStopTimes) <> " routes with live data: " <> show liveRouteCodes
+        logDebug $ "busesAtStop: " <> show (length busesAtStop) <> " fromStopIndex: " <> show useStopIndex <> " flattenedLiveRouteStopTimes count: " <> show (length liveStopTimes) <> " routes with live data: " <> show liveRouteCodes
         return (liveStopTimes, routesWithoutLiveTimings)
       else return ([], routeCodes)
 
@@ -288,16 +295,30 @@ fetchLiveBusTimings routeCodes stopCode currentTime currentTimeIST integratedBpp
 
   return $ liveRouteStopTimes ++ staticRouteStopTimes
   where
-    -- Filters buses at the target stop and enriches each with its service tier type
-    enrichRoute equivalentStopCodes routeWithBuses = do
-      let filteredBuses =
+    -- Route hashes: every bus on each route, filtered to its ETA at the target stop.
+    busesFromRouteHashes equivalentStopCodes = do
+      allRouteWithBuses <- MultiModalBus.getBusesForRoutes routeCodes integratedBppConfig
+      return
+        [ ( routeWithBuses.routeId,
             [ (bus.vehicleNumber, eta)
               | bus <- routeWithBuses.buses,
                 eta <- fromMaybe [] bus.busData.eta_data,
                 eta.stopCode `elem` equivalentStopCodes
             ]
-      enrichedBuses <- mapConcurrently getVehicleServiceType filteredBuses
-      return (routeWithBuses.routeId, catMaybes enrichedBuses)
+          )
+          | routeWithBuses <- allRouteWithBuses
+        ]
+
+    -- Per-stop index: the same (vehicle, ETA at the stop) pairs, grouped in routeCodes order.
+    busesFromStopIndex equivalentStopCodes = do
+      arrivals <- MultiModalBus.getStopArrivals equivalentStopCodes integratedBppConfig
+      let byRoute = M.fromListWith (flip (<>)) [(a.routeId, [(a.vehicleNumber, a.eta)]) | a <- arrivals]
+      return [(routeCode, M.findWithDefault [] routeCode byRoute) | routeCode <- routeCodes]
+
+    -- Enriches each bus at the target stop with its service tier type
+    enrichRoute (rid, busesWithEta) = do
+      enrichedBuses <- mapConcurrently getVehicleServiceType busesWithEta
+      return (rid, catMaybes enrichedBuses)
 
     buildLiveEntries frfsServiceTierMap (routeId, validBuses) =
       [ createRouteStopTimeTable routeId vno eta serviceTierType frfsServiceTierName LIVE
