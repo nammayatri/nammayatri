@@ -35,7 +35,7 @@ instance ConfigDimensions DocumentVerificationConfigDimensions where
   getConfigType _ = DocumentVerificationConfig
   configDBFetch a = Just (QDVC.findAllByMerchantOpCityId Nothing Nothing (Id a.merchantOperatingCityId))
   getConfigList a =
-    LCP.resolveConfigList
+    LCP.resolveCityWideConfigList
       a
       (LYT.DRIVER_CONFIG DocumentVerificationConfig)
       (Id a.merchantOperatingCityId)
