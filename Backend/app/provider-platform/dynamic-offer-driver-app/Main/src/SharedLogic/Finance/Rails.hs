@@ -245,7 +245,6 @@ createTopupOrder (driverId, merchantId, mocId) amount mbExistingOrderId = do
       False
       createOrderReq
       createOrderCall
-      Nothing
       False
       Nothing
       False -- skipCreateOrderCall
@@ -269,7 +268,6 @@ createTopupOrder (driverId, merchantId, mocId) amount mbExistingOrderId = do
           False
           retryReq
           createOrderCall
-          Nothing
           False
           Nothing
           False -- skipCreateOrderCall

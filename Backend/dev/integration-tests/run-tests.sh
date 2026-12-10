@@ -51,7 +51,6 @@ BUS_DIR="$SCRIPT_DIR/collections/BusTicketBookingFlow"
 METRO_DIR="$SCRIPT_DIR/collections/MetroTicketBookingFlow"
 SUBWAY_DIR="$SCRIPT_DIR/collections/SubwayTicketBookingFlow"
 SCHEDULER_DIR="$SCRIPT_DIR/collections/SchedulerFlow"
-LOYALTY_DIR="$SCRIPT_DIR/collections/LoyaltyWalletFlow"
 # EasyBookingRideFlow had no command, so CI couldn't run it; added `easy`.
 EASY_BOOKING_DIR="$SCRIPT_DIR/collections/EasyBookingRideFlow"
 NUDGE_DIR="$SCRIPT_DIR/collections/NudgeRideFlow"
@@ -753,7 +752,6 @@ run_scheduler() {
     [ "$failed" -eq 0 ]
 }
 
-run_loyalty() { run_frfs "$LOYALTY_DIR" "LOYALTY WALLET" "${1:-}" "${2:-}"; }
 run_easy_booking() { run_frfs "$EASY_BOOKING_DIR" "EASY BOOKING RIDE" "${1:-}" "${2:-}"; }
 run_nudge() { run_frfs "$NUDGE_DIR" "NUDGE RIDE" "${1:-}" "${2:-}"; }
 run_stcl() { run_frfs "$STCL_DIR" "STCL MEMBERSHIP" "${1:-}" "${2:-}"; }
@@ -924,7 +922,6 @@ show_help() {
     echo "  international       Run international (Helsinki) ride booking suites"
     echo "  offline-offers      Run offline ride cashback offer suites"
     echo "  scheduler           Run scheduler job integration tests"
-    echo "  loyalty             Run loyalty wallet topup/burn suites"
     echo "  easy                Run easy booking ride suites"
     echo "  nudge               Run nudge ride E2E (seeds demand hotspot via 100 BAP searches, driver payout)"
     echo "  stcl                Run STCL membership share-purchase suites (partial + full)"
@@ -977,9 +974,6 @@ show_help() {
     echo "  ./run-tests.sh online                             # Online (Stripe) ride suites"
     echo "  ./run-tests.sh online-offers                      # Online discount offer suites"
     echo "  ./run-tests.sh offline-offers                     # Offline cashback offer suites"
-    echo "  ./run-tests.sh loyalty                            # All loyalty wallet suites"
-    echo "  ./run-tests.sh loyalty FRFS_Chennai               # Loyalty suites for Chennai"
-    echo "  ./run-tests.sh loyalty FRFS_Chennai 01-WalletRechargeTopup  # Specific suite"
     echo "  ./run-tests.sh stcl                               # All STCL membership suites"
     echo "  ./run-tests.sh stcl NY_Bangalore                  # STCL suites for Bangalore"
     echo "  ./run-tests.sh stcl NY_Bangalore 01-StclMembershipPartialPurchaseFlow  # Specific suite"
@@ -1122,9 +1116,6 @@ case "${1:-}" in
         ;;
     scheduler)
         run_scheduler "${2:-}" "${3:-}"
-        ;;
-    loyalty|wallet)
-        run_loyalty "${2:-}" "${3:-}"
         ;;
     easy|easy-booking)
         run_easy_booking "${2:-}" "${3:-}"

@@ -99,7 +99,6 @@ import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notifications
 import qualified Tools.Payment as Payment
 import qualified Tools.SMS as Sms
-import qualified Tools.Wallet as Wallet
 
 --import Control.Monad.Extra (mapMaybeM)
 
@@ -434,8 +433,7 @@ bookTicketPlaceWithBooking (mbPersonId, merchantId) placeId req = do
       commonPersonId = Kernel.Types.Id.cast @DP.Person @DPayment.Person personId_
       createOrderCall = Payment.createOrder merchantId merchantOpCity.id (Just placeId) Payment.Normal (Just person.id.getId) person.clientSdkVersion Nothing
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  let createWalletCall = Wallet.createWallet merchantId merchantOpCity.id
-  mCreateOrderRes <- DPayment.createOrderService commonMerchantId (Just $ Kernel.Types.Id.cast merchantOpCity.id) commonPersonId Nothing Nothing Payment.Normal isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False
+  mCreateOrderRes <- DPayment.createOrderService commonMerchantId (Just $ Kernel.Types.Id.cast merchantOpCity.id) commonPersonId Nothing Nothing Payment.Normal isMetroTestTransaction createOrderReq createOrderCall False Nothing False
   case mCreateOrderRes of
     Just createOrderRes -> return (createOrderRes, ticketBooking)
     Nothing -> do

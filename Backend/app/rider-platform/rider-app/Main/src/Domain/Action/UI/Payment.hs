@@ -32,13 +32,10 @@ module Domain.Action.UI.Payment
     bookingDepositOrderStatusHandler,
     reconcileDepositPayment,
     stripeWebhookHandler,
-    postWalletRecharge,
-    getWalletBalance,
     stripeTestWebhookHandler,
   )
 where
 
-import qualified API.Types.UI.Payment as PaymentAPI
 import qualified Beckn.ACL.Cancel as CancelACL
 import qualified Beckn.ACL.Confirm as ACL
 import qualified BecknV2.OnDemand.FareBreakup.Core as FB
@@ -89,7 +86,6 @@ import qualified Kernel.External.Payment.Interface.Types as Payment
 import qualified Kernel.External.Payment.Stripe.Types.Common as Stripe
 import qualified Kernel.External.Payment.Types as Payment
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
-import qualified Kernel.External.Wallet as Wallet
 import Kernel.Prelude hiding (head)
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Esqueleto as Esq hiding (Value)
@@ -111,10 +107,8 @@ import qualified Lib.JourneyModule.Utils as JMU
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
-import qualified Lib.Payment.Domain.Types.PersonWallet as DPersonWallet
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
-import qualified Lib.Payment.Storage.Queries.PersonWallet as QPersonWallet
 import qualified Lib.Types.SpecialLocation as SL
 import Servant (BasicAuthData)
 import qualified SharedLogic.BookingDeposit as BookingDeposit
@@ -143,7 +137,6 @@ import qualified Storage.Queries.TicketBooking as QTB
 import Tools.Error
 import Tools.Metrics
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as TWallet
 import qualified UrlShortner.Common as UrlShortner
 
 -- create order -----------------------------------------------------
@@ -205,8 +198,7 @@ createOrder (personId, merchantId) rideId = do
       commonPersonId = cast @DP.Person @DPayment.Person personId
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
   let createOrderCall = Payment.createOrder merchantId person.merchantOperatingCityId Nothing Payment.Normal (Just person.id.getId) person.clientSdkVersion (Just False)
-      createWalletCall = TWallet.createWallet merchantId person.merchantOperatingCityId
-  DPayment.createOrderService commonMerchantId (Just $ cast person.merchantOperatingCityId) commonPersonId Nothing Nothing Payment.Normal isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False >>= fromMaybeM (InternalError "Order expired please try again")
+  DPayment.createOrderService commonMerchantId (Just $ cast person.merchantOperatingCityId) commonPersonId Nothing Nothing Payment.Normal isMetroTestTransaction createOrderReq createOrderCall False Nothing False >>= fromMaybeM (InternalError "Order expired please try again")
 
 -- | Create a RideBooking payment order (payment-before-confirm flow). Sets domainEntityId = bookingId on the order.
 createRideBookingPaymentOrder :: DRB.Booking -> Flow (Maybe Payment.CreateOrderResp)
@@ -298,8 +290,7 @@ createRideBookingPaymentOrder booking = do
       commonPersonId = cast @DP.Person @DPayment.Person person.id
       createOrderCall = Payment.createOrder booking.merchantId merchantOperatingCityId Nothing DOrder.RideBooking (Just person.id.getId) person.clientSdkVersion Nothing
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  let createWalletCall = TWallet.createWallet booking.merchantId merchantOperatingCityId
-  mbOrderResp <- DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId Nothing Nothing DOrder.RideBooking isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False
+  mbOrderResp <- DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId Nothing Nothing DOrder.RideBooking isMetroTestTransaction createOrderReq createOrderCall False Nothing False
   whenJust mbOrderResp $ \resp -> do
     void $ QOrder.updatePaymentFulfillmentStatus (Id paymentOrderId) (Just DPayment.FulfillmentPending) (Just booking.id.getId) Nothing
     -- Store paytmTid in PaymentOrder for audit trail (plain text)
@@ -541,8 +532,7 @@ createBookingDepositPaymentOrder booking isMockPayment = do
           createOrderCall = Payment.createOrder booking.merchantId merchantOperatingCityId Nothing DOrder.BookingDeposit (Just person.id.getId) person.clientSdkVersion (Just isMockPayment)
       let depositOrderValidity = Just . Seconds $ (BookingDeposit.depositOrderExpiryMinutes + 30) * 60
       isMetroTestTransaction <- asks (.isMetroTestTransaction)
-      let createWalletCall = TWallet.createWallet booking.merchantId merchantOperatingCityId
-      DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId depositOrderValidity Nothing DOrder.BookingDeposit isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) isMockPayment Nothing False
+      DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId depositOrderValidity Nothing DOrder.BookingDeposit isMetroTestTransaction createOrderReq createOrderCall isMockPayment Nothing False
 
 -- | Payment succeeded for a booking fee: credit, hold, then resume the withheld Beckn confirm.
 bookingDepositOrderStatusHandler ::
@@ -1006,7 +996,6 @@ fetchPaymentServiceConfig merchantShortId mbCity mbServiceType mbPlaceId service
     Just (DMSC.PassPaymentServiceConfig vsc) -> pure vsc
     Just (DMSC.ParkingPaymentServiceConfig vsc) -> pure vsc
     Just (DMSC.DepositPaymentServiceConfig vsc) -> pure vsc
-    Just (DMSC.JuspayWalletServiceConfig vsc) -> pure vsc
     _ -> throwError $ InternalError "Unknown Service Config"
   where
     getPaymentServiceByType = \case
@@ -1018,7 +1007,6 @@ fetchPaymentServiceConfig merchantShortId mbCity mbServiceType mbPlaceId service
       Just Payment.FRFSPassPurchase -> DMSC.PassPaymentService service
       Just Payment.ParkingBooking -> DMSC.ParkingPaymentService service
       Just DOrder.BookingDeposit -> DMSC.DepositPaymentService service
-      Just DOrder.Wallet -> DMSC.JuspayWalletService service
       Just DOrder.RideBooking -> DMSC.PaymentService service
       _ -> DMSC.PaymentService service
 
@@ -1291,85 +1279,3 @@ withRideIdFromOrderObj :: DOrder.PaymentOrder -> (Text -> Flow ()) -> Flow ()
 withRideIdFromOrderObj order action =
   whenJust order.domainEntityId $ \rideId ->
     unless (Data.Text.null rideId) $ action rideId
-
------------------------------------------ wallet apis -----------------------------------------------------
-
-postWalletRecharge ::
-  (Id DP.Person, Id DM.Merchant) ->
-  PaymentAPI.WalletRechargeReq ->
-  Flow Payment.CreateOrderResp
-postWalletRecharge (personId, merchantId) req = do
-  person <- QP.findById personId >>= fromMaybeM (PersonNotFound "personId")
-  paymentOrderId <- generateGUID
-  operationId <- generateShortId
-  personEmail <- mapM decrypt person.email
-  personPhone <- person.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
-  nwAddress <- asks (.nwAddress)
-  let paymentRules =
-        Payment.PaymentRules
-          { paymentFlows =
-              Payment.PaymentFlows
-                { loyaltyOsTopup =
-                    Payment.PaymentFlowStatus
-                      { status = "REQUIRED",
-                        info = Payment.PaymentFlowInfo {programId = req.programId}
-                      }
-                }
-          }
-  udf1 <- SLUtils.getPersonUdf1 person
-  offerBasket <- Payment.mkOfferBasket merchantId person.merchantOperatingCityId Nothing DOrder.Wallet (fromIntegral req.pointsAmount) 1
-  let createOrderReq =
-        Payment.CreateOrderReq
-          { orderId = paymentOrderId,
-            orderShortId = operationId.getShortId,
-            amount = fromIntegral req.pointsAmount,
-            customerId = person.id.getId,
-            customerEmail = fromMaybe "growth@nammayatri.in" personEmail,
-            customerPhone = personPhone,
-            customerFirstName = person.firstName,
-            customerLastName = person.lastName,
-            createMandate = Nothing,
-            mandateMaxAmount = Nothing,
-            mandateFrequency = Nothing,
-            mandateEndDate = Nothing,
-            mandateStartDate = Nothing,
-            optionsGetUpiDeepLinks = Nothing,
-            metadataExpiryInMins = Nothing,
-            metadataGatewayReferenceId = Nothing,
-            webhookUrl = Just nwAddress,
-            splitSettlementDetails = Nothing,
-            basket = offerBasket,
-            paymentRules = Just paymentRules,
-            autoRefundPostSuccess = Nothing,
-            paymentFilter = Nothing,
-            udf1 = udf1,
-            udf2 = Nothing,
-            udf3 = Nothing
-          }
-
-  let commonMerchantId = cast @DM.Merchant @DPayment.Merchant merchantId
-      commonPersonId = cast @DP.Person @DPayment.Person personId
-      commonMerchantOperatingCityId = cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity person.merchantOperatingCityId
-      createOrderCall = Payment.createOrder merchantId person.merchantOperatingCityId Nothing DOrder.Wallet (Just person.id.getId) person.clientSdkVersion Nothing
-  mbPaymentOrderValidTill <- Payment.getPaymentOrderValidity merchantId person.merchantOperatingCityId Nothing DOrder.Wallet
-  isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  mbOrderResp <- DPayment.createOrderService commonMerchantId (Just commonMerchantOperatingCityId) commonPersonId mbPaymentOrderValidTill Nothing DOrder.Wallet isMetroTestTransaction createOrderReq createOrderCall Nothing False Nothing False
-  orderResp <- mbOrderResp & fromMaybeM (InternalError "Failed to create payment order")
-  pure orderResp
-
-getWalletBalance ::
-  (Id DP.Person, Id DM.Merchant) ->
-  Flow Wallet.WalletBalanceData
-getWalletBalance (personId, merchantId) = do
-  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  personWallet <- QPersonWallet.findByPersonId personId.getId >>= fromMaybeM (InternalError $ "Person wallet not found for personId: " <> show personId.getId)
-  let merchantOperatingCityId = person.merchantOperatingCityId
-  let walletBalanceReq = Wallet.WalletBalanceReq {customerId = personWallet.personId, requireHistory = Just True}
-      walletBalanceCall = TWallet.walletBalance merchantId merchantOperatingCityId
-  walletBalanceResp <- DPayment.walletBalanceService walletBalanceReq walletBalanceCall
-  case walletBalanceResp.success of
-    True -> do
-      now <- getCurrentTime
-      QPersonWallet.updateByPrimaryKey personWallet {DPersonWallet.pointsAmount = walletBalanceResp.walletData.pointsAmount, DPersonWallet.cashAmount = walletBalanceResp.walletData.cashAmount, DPersonWallet.expiredBalance = walletBalanceResp.walletData.expiredBalance, DPersonWallet.cashFromPointsRedemption = walletBalanceResp.walletData.cashFromPointsRedemption, DPersonWallet.usablePointsAmount = walletBalanceResp.walletData.usablePointsAmount, DPersonWallet.usableCashAmount = walletBalanceResp.walletData.usableCashAmount, DPersonWallet.updatedAt = now}
-      return walletBalanceResp.walletData
-    False -> throwError (InternalError $ "Failed to get wallet balance for personId: " <> show personId.getId)
