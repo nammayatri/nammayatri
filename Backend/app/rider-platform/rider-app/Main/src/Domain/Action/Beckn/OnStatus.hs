@@ -28,6 +28,7 @@ where
 
 import qualified Data.HashMap.Strict as HM
 import qualified Domain.Action.Beckn.Common as DCommon
+import qualified Domain.Action.Beckn.OnUpdate as OnUpdate
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.BookingStatus as DB
@@ -51,6 +52,7 @@ import Lib.SessionizerMetrics.Types.Event
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import SharedLogic.Payment as SPayment
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QB
 import qualified Storage.Queries.BookingCancellationReason as QBCR
@@ -179,7 +181,34 @@ onStatus req = withDynamicLogLevel "rider-onstatus-domain" $ do
   logDebug $ "RIDER_ONSTATUS_DOMAIN_DEBUG: Processing on_status domain logic for bppBookingId: " <> req.bppBookingId.getId
   booking <- QB.findByBPPBookingId req.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId: " <> req.bppBookingId.getId)
   logDebug $ "RIDER_ONSTATUS_DOMAIN_DEBUG: Found booking: " <> booking.id.getId <> " with status: " <> show booking.status
-  case req.validatedRideDetails of
+  if Seats.isSeat booking
+    then onSeatStatus booking req.validatedRideDetails
+    else onBookingStatus booking req.validatedRideDetails
+
+-- | A shared-route run's on_status (the driver platform sends a ride's start, and may send its driver's arrival, as
+-- on_status). Its BPP booking is the run's, which every seat names, so the booking found for it is any one of the seats:
+-- the event is the run's, applied to the seats it concerns exactly as the same event sent as on_update is
+-- ('OnUpdate.onUpdate': the seats at the run's first stop board on its start, and so on). The events on_update has no
+-- seat dispatch for are not applied to the one seat found.
+onSeatStatus :: DB.Booking -> ValidatedRideDetails -> Flow ()
+onSeatStatus booking details = case asRunUpdate details of
+  Just runUpdate -> OnUpdate.onUpdate runUpdate
+  Nothing -> logInfo $ "shared-route run " <> Seats.runKey booking <> ": on_status event not applied to its seats"
+  where
+    asRunUpdate = \case
+      ValidatedRideAssignedDetails request -> Just (OnUpdate.OUValidatedRideAssignedReq request)
+      ValidatedDriverArrivedDetails request -> Just (OnUpdate.OUValidatedDriverArrivedReq request)
+      ValidatedRideStartedDetails request -> Just (OnUpdate.OUValidatedRideStartedReq request)
+      ValidatedRideCompletedDetails request -> Just (OnUpdate.OUValidatedRideCompletedReq request)
+      ValidatedFarePaidDetails request -> Just (OnUpdate.OUValidatedFarePaidReq request)
+      ValidatedBookingCancelledDetails request -> Just (OnUpdate.OUValidatedBookingCancelledReq request)
+      ValidatedNewBookingDetails -> Nothing
+      ValidatedRideEnroutePickupDetails -> Nothing
+      ValidatedBookingReallocationDetails _ -> Nothing
+
+onBookingStatus :: DB.Booking -> ValidatedRideDetails -> Flow ()
+onBookingStatus booking validatedRideDetails =
+  case validatedRideDetails of
     ValidatedNewBookingDetails -> do
       logDebug $ "RIDER_ONSTATUS_DOMAIN_DEBUG: Processing ValidatedNewBookingDetails for booking: " <> booking.id.getId
       mbExistingRide <- B.runInReplica $ QRide.findActiveByRBId booking.id
