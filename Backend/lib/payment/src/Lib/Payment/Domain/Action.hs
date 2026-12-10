@@ -54,11 +54,6 @@ module Lib.Payment.Domain.Action
     listDomainOffers,
     listDomainOffersWithBasket,
     splitOfferRespByProduct,
-    createWalletService,
-    walletPostingService,
-    walletBalanceService,
-    walletReversalService,
-    walletVerifyTxnService,
     -- Unified payment service (replaces createPaymentIntentService + createOrderService for new callers)
     CreatePaymentServiceReq (..),
     CreatePaymentServiceResp (..),
@@ -108,9 +103,6 @@ import qualified Kernel.External.Payout.Interface.Types as Payout
 import qualified Kernel.External.Payout.Juspay.Types as Juspay
 import qualified Kernel.External.Payout.Juspay.Types.Payout as JuspayPayout
 import qualified Kernel.External.Payout.Types as Payout
-import qualified Kernel.External.Wallet as Wallet
--- import qualified Tools.Wallet as TWallet
-
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto as Esq hiding (Value, isNothing)
 import qualified Kernel.Storage.Hedis as Redis
@@ -135,7 +127,6 @@ import qualified Lib.Payment.Domain.Types.PayoutTransaction as PT
 import qualified Lib.Payment.Domain.Types.PersonDailyOfferStats as DPersonDailyOfferStats
 import Lib.Payment.Domain.Types.Refunds (Refunds (..))
 import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, paymentSupportReferences)
-import qualified Lib.Payment.Domain.Types.WalletRewardPosting as DWalletRewardPosting
 import qualified Lib.Payment.Offer.Counters as Counters
 import Lib.Payment.PGFee (PGFeeConfig (..), PGFeeResult (..), PGFeeType (..), recordPGFeeLedgerEntries)
 import qualified Lib.Payment.Payout.RequestStatus as RequestStatus
@@ -179,7 +170,6 @@ data PaymentStatusResp
         domainEntityId :: Maybe Text,
         amount :: HighPrecMoney,
         validTill :: Maybe UTCTime,
-        orderLoyaltyInfo :: Maybe Payment.LoyaltyInfo,
         supportReferences :: Maybe SupportReferences
       }
   | MandatePaymentStatus
@@ -204,10 +194,6 @@ data PaymentStatusResp
         responseCode :: Maybe Text,
         responseMessage :: Maybe Text,
         notificationId :: Text
-      }
-  | WalletPaymentStatusResp
-      { walletStatus :: Maybe DWalletRewardPosting.WalletPostingStatus,
-        walletPostingId :: Maybe (Id DWalletRewardPosting.WalletRewardPosting)
       }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -862,12 +848,11 @@ createOrderService ::
   Bool ->
   Payment.CreateOrderReq ->
   (Payment.CreateOrderReq -> m Payment.CreateOrderResp) ->
-  Maybe (Wallet.CreateWalletReq -> m Wallet.CreateWalletResp) ->
   Bool ->
   Maybe Text ->
   Bool ->
   m (Maybe Payment.CreateOrderResp)
-createOrderService merchantId mbMerchantOpCityId personId mbPaymentOrderValidity mbEntityName paymentServiceType isTestTransaction createOrderRequest createOrderCall _mbCreateWalletCall _isMockPayment mbGroupId skipCreateOrderCall = do
+createOrderService merchantId mbMerchantOpCityId personId mbPaymentOrderValidity mbEntityName paymentServiceType isTestTransaction createOrderRequest createOrderCall _isMockPayment mbGroupId skipCreateOrderCall = do
   logInfo $ "CreateOrderService: skipCreateOrderCall-" <> show skipCreateOrderCall
   let updatedOrderShortId = updateShortId (Just paymentServiceType) isTestTransaction createOrderRequest.orderShortId
       createOrderReq = createOrderRequest {CreateOrderReq.orderShortId = updatedOrderShortId}
@@ -2022,7 +2007,6 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
             validTill = order.validTill,
             paymentFulfillmentStatus = order.paymentFulfillmentStatus,
             domainEntityId = order.domainEntityId, -- To be filled by Domain
-            orderLoyaltyInfo = loyaltyInfo,
             supportReferences = Just $ paymentSupportReferences order.shortId gatewayOrderId bankReferenceId,
             ..
           }
@@ -3098,60 +3082,3 @@ getTransactionStatus :: MonadFlow m => PaymentStatusResp -> m Payment.Transactio
 getTransactionStatus paymentStatusResp = case paymentStatusResp of
   PaymentStatus {..} -> pure status
   _ -> throwError $ InternalError "Transaction Status not found in response."
-
----------------------  Wallet APIs ---------------------
-
-createWalletService :: PaymentBeamFlow.BeamFlow m r => Wallet.CreateWalletReq -> (Wallet.CreateWalletReq -> m Wallet.CreateWalletResp) -> m Wallet.CreateWalletResp
-createWalletService createWalletReq createWalletCall = do
-  mbCreateWalletResp <- withTryCatch "createWalletService" (createWalletCall createWalletReq)
-  case mbCreateWalletResp of
-    Right createWalletResp -> do
-      case createWalletResp.success of
-        True -> do
-          return createWalletResp
-        False -> throwError $ InternalError $ "createWalletService failed with error: " <> show createWalletResp
-    Left err -> throwError $ InternalError $ "createWalletService failed with error: " <> show err
-
-walletPostingService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletPostingReq -> (Wallet.WalletPostingReq -> m Wallet.WalletPostingResp) -> m Wallet.WalletPostingResp
-walletPostingService walletPostingReq walletPostingCall = do
-  mbWalletPostingResp <- withTryCatch "walletPostingService" (walletPostingCall walletPostingReq)
-  case mbWalletPostingResp of
-    Right walletPostingResp -> do
-      case walletPostingResp.success of
-        True -> do
-          return walletPostingResp
-        False -> throwError $ InternalError $ "walletPostingService failed with error: " <> show walletPostingResp
-    Left err -> throwError $ InternalError $ "walletPostingService failed with error: " <> show err
-
-walletBalanceService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletBalanceReq -> (Wallet.WalletBalanceReq -> m Wallet.WalletBalanceResp) -> m Wallet.WalletBalanceResp
-walletBalanceService walletBalanceReq walletBalanceCall = do
-  mbWalletBalanceResp <- withTryCatch "walletBalanceService" (walletBalanceCall walletBalanceReq)
-  case mbWalletBalanceResp of
-    Right walletBalanceResp -> do
-      case walletBalanceResp.success of
-        True -> do
-          return walletBalanceResp
-        False -> throwError $ InternalError $ "walletBalanceService failed with error: " <> show walletBalanceResp
-    Left err -> throwError $ InternalError $ "walletBalanceService failed with error: " <> show err
-
-walletReversalService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletReversalReq -> (Wallet.WalletReversalReq -> m Wallet.WalletReversalResp) -> m Wallet.WalletReversalResp
-walletReversalService walletReversalReq walletReversalCall = do
-  mbWalletReversalResp <- withTryCatch "walletReversalService" (walletReversalCall walletReversalReq)
-  case mbWalletReversalResp of
-    Right walletReversalResp -> do
-      case walletReversalResp.success of
-        True -> do
-          return walletReversalResp
-        False -> throwError $ InternalError $ "walletReversalService failed with error: " <> show walletReversalResp
-    Left err -> throwError $ InternalError $ "walletReversalService failed with error: " <> show err
-
-walletVerifyTxnService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletVerifyTxnReq -> (Wallet.WalletVerifyTxnReq -> m Wallet.WalletVerifyTxnResp) -> m Wallet.WalletVerifyTxnResp
-walletVerifyTxnService walletVerifyTxnReq walletVerifyTxnCall = do
-  mbWalletVerifyTxnResp <- withTryCatch "walletVerifyTxnService" (walletVerifyTxnCall walletVerifyTxnReq)
-  case mbWalletVerifyTxnResp of
-    Right walletVerifyTxnResp -> do
-      case walletVerifyTxnResp.success of
-        True -> do
-          return walletVerifyTxnResp
-        False -> throwError $ InternalError $ "walletVerifyTxnService failed with error: " <> show walletVerifyTxnResp
-    Left err -> throwError $ InternalError $ "walletVerifyTxnService failed with error: " <> show err

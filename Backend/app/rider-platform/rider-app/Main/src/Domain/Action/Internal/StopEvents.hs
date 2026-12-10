@@ -87,7 +87,8 @@ stopEvents apiKey StopEventsReq {..} = do
     runStopEvent seat ride = do
       stops <- Seats.runStops seat
       stop <- Seats.runStopOfOrder stopOrder stops & fromMaybeM (InvalidRequest $ "Stop " <> show stopOrder <> " is not a stop of run " <> Seats.runKey seat)
-      let runRideId = cast rideId
+      -- under the run's BPP booking id, not its BPP ride id: that is the driver platform's ride, with its own stop progress
+      let runRideId = cast (Seats.runBookingId seat)
       seats <- Seats.fellowSeats seat
       case action of
         Depart -> do

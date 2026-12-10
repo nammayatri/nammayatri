@@ -572,21 +572,28 @@ rideAssignedReqHandler req = do
         _ | req.isScheduledRideActivated -> DRide.NEW
         Just merchant | (maybe True not booking.isMultimodalSearch) && diffUTCTime booking.startTime now > merchant.scheduleRideBufferTime -> DRide.UPCOMING
         _ -> DRide.NEW
-  -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own
-  mbRide <- listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
-  case mbRide of
-    Just ride -> do
-      QERIDE.updateStatus ride.id rideStatus
-      QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
-      -- a real driver is assigned: close any silent reallocation window for this rider
-      SilentRealloc.clearSilentReallocation booking.riderId
-      unless isInitiatedByCronJob $ do
-        Notify.notifyOnRideAssigned booking ride
-        when req.isDriverBirthDay $
-          Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
-      withLongRetry $ CallBPP.callTrack booking ride
-    Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
+  -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own.
+  -- A run's assignment reaches every seat once per callback, and the driver platform can send two at once (scheduled,
+  -- then activated): a seat's ride is looked up and made under a lock of the seat's own on the BPP ride, so the second
+  -- finds the first's ride and updates it instead of making another. A plain booking is handled as it always was.
+  withSeatRideLock booking bppRideId $ do
+    mbRide <- listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
+    case mbRide of
+      Just ride -> do
+        QERIDE.updateStatus ride.id rideStatus
+        QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
+        -- a real driver is assigned: close any silent reallocation window for this rider
+        SilentRealloc.clearSilentReallocation booking.riderId
+        unless isInitiatedByCronJob $ do
+          Notify.notifyOnRideAssigned booking ride
+          when req.isDriverBirthDay $
+            Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
+        withLongRetry $ CallBPP.callTrack booking ride
+      Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
   where
+    withSeatRideLock booking bppRideId' action
+      | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id bppRideId') 60 50000 action
+      | otherwise = action
     notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
       rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
       forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
@@ -2225,6 +2232,10 @@ updateAndNotifyDriverArrivalStatus booking ride newStatus =
 
 driverArrivalStatusLockKey :: Text -> Text
 driverArrivalStatusLockKey rideId = "Ride:DriverArrivalStatus:Lock:" <> rideId
+
+-- | A shared-route seat's ride on a BPP ride is looked up and made under this lock ('rideAssignedReqHandler').
+seatRideLockKey :: Id DRB.Booking -> Id DRide.BPPRide -> Text
+seatRideLockKey bookingId bppRideId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId <> ":" <> bppRideId.getId
 
 createRecentLocationForTaxi :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DRB.Booking -> m ()
 createRecentLocationForTaxi booking = do

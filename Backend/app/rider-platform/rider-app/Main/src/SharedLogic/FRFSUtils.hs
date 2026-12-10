@@ -143,7 +143,6 @@ import Tools.Maps as Maps
 import qualified Tools.Metrics as Metrics
 import Tools.Metrics.BAPMetrics.Types (HasBAPMetrics)
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as TWallet
 
 frfsGtfsCacheKey :: Text -> Text
 frfsGtfsCacheKey ibcId = "frfs:gtfs:" <> ibcId
@@ -1349,11 +1348,10 @@ createPaymentOrder bookings merchantOperatingCityId merchantId amount person pay
     let createOrderCall = Payment.createOrderWithGatewayReferenceId mbGatewayReferenceId merchantId mocId Nothing paymentType (Just person.id.getId) person.clientSdkVersion (Just isMockPayment)
     mbPaymentOrderValidTill <- Payment.getPaymentOrderValidity merchantId merchantOperatingCityId Nothing paymentType
     isMetroTestTransaction <- asks (.isMetroTestTransaction)
-    let createWalletCall = TWallet.createWallet merchantId merchantOperatingCityId
-        groupId = listToMaybe $ sort (bookings <&> (.id.getId))
+    let groupId = listToMaybe $ sort (bookings <&> (.id.getId))
     -- The rows above are created either way. All that skipCreateOrderCall changes is who opens the
     -- order on the gateway: with it set, another system opens it under this same order short id.
-    orderResp <- DPayment.createOrderService commonMerchantId (Just $ cast mocId) commonPersonId mbPaymentOrderValidTill Nothing paymentType isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) isMockPayment groupId skipCreateOrderCall
+    orderResp <- DPayment.createOrderService commonMerchantId (Just $ cast mocId) commonPersonId mbPaymentOrderValidTill Nothing paymentType isMetroTestTransaction createOrderReq createOrderCall isMockPayment groupId skipCreateOrderCall
     if skipCreateOrderCall
       then do
         -- No session, so no response to rebuild from: the row createOrderService wrote is the result.
@@ -2095,9 +2093,6 @@ getServiceTierTypeFromRouteStationsJson mbJson = do
   firstRoute <- listToMaybe routeStations
   vst <- firstRoute.vehicleServiceTier
   Just vst._type
-
-riderSpendKey :: Id DP.Person -> Text
-riderSpendKey personId = "rider:spend:" <> personId.getId
 
 -- Single place a booking's status is written, so frfs_booking_count cannot drift away from the write
 -- it is meant to count. `reason` is a fixed string per call site (bounded cardinality) naming the

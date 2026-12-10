@@ -154,7 +154,6 @@ import Tools.Metrics.BAPMetrics (HasBAPMetrics)
 import qualified Tools.Metrics.BAPMetrics as Metrics
 import qualified Tools.Payment as TPayment
 import Tools.SMS as Sms hiding (Success)
-import qualified Tools.Wallet as TWallet
 
 getMaxSwitchCount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id.Id DPassType.PassType -> m Int
 getMaxSwitchCount passTypeId = do
@@ -492,8 +491,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
             createOrderCall = TPayment.createOrder merchantId person.merchantOperatingCityId Nothing TPayment.FRFSPassPurchase (Just staticCustomerId) person.clientSdkVersion (Just isMockPayment)
         mbPaymentOrderValidity <- TPayment.getPaymentOrderValidity merchantId person.merchantOperatingCityId Nothing TPayment.FRFSPassPurchase
         isMetroTestTransaction <- asks (.isMetroTestTransaction)
-        let createWalletCall = TWallet.createWallet merchantId person.merchantOperatingCityId
-        DPayment.createOrderService commonMerchantId (Just $ Id.cast person.merchantOperatingCityId) commonPersonId mbPaymentOrderValidity Nothing TPayment.FRFSPassPurchase isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) isMockPayment (Just purchasedPassId.getId) False
+        DPayment.createOrderService commonMerchantId (Just $ Id.cast person.merchantOperatingCityId) commonPersonId mbPaymentOrderValidity Nothing TPayment.FRFSPassPurchase isMetroTestTransaction createOrderReq createOrderCall isMockPayment (Just purchasedPassId.getId) False
       else return Nothing
   QPurchasedPassPayment.create purchasedPassPayment
   Metrics.incrementFRFSPassPaymentCount

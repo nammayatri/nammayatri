@@ -71,7 +71,7 @@ at whichever host the stack runs on (`localStorage.ny.contextApiBase`).
 Path: `Backend/dev/integration-tests/collections/<Suite>/`
 
 - Postman v2.1 collection JSONs grouped by business flow (ride / bus / metro /
-  subway / scheduler / loyalty / membership / etc.).
+  subway / scheduler / membership / etc.).
 - Each suite has `Local/` + `Master/` subfolders containing environment files
   (`Local_<env>.postman_environment.json`). The dashboard's **Env Type**
   picker chooses between them; the `envType` variable inside each env file is

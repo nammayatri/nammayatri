@@ -215,7 +215,7 @@ cabal test all
 #### Integration Testing Framework
 
 Integration tests exercise full business flows (ride / bus / metro / scheduler /
-loyalty / …) end-to-end against a running backend stack. A flow is a **Postman
+membership / …) end-to-end against a running backend stack. A flow is a **Postman
 v2.1 collection** under `dev/integration-tests/collections/<Suite>/`; it is run
 either from the browser-based **local test dashboard** or headlessly via
 `run-tests.sh` (newman). The framework keeps the local environment

@@ -95,7 +95,6 @@ library
       API.Types.Dashboard.AppManagement.OrphanInstances.TicketDashboard
       API.Types.Dashboard.AppManagement.OrphanInstances.TransitOperator
       API.Types.UI.PartnerBookingStatementExtra
-      API.Types.UI.Payment
       API.UI
       API.UI.AadhaarVerification
       API.UI.Aarokya
@@ -379,7 +378,6 @@ library
       Domain.Action.UI.InvoiceGeneration
       Domain.Action.UI.LegalPublishInternal
       Domain.Action.UI.Location
-      Domain.Action.UI.Loyalty
       Domain.Action.UI.Maps
       Domain.Action.UI.MerchantPaymentMethod
       Domain.Action.UI.MetaWhatsappWebhook
@@ -1002,7 +1000,6 @@ library
       Tools.Insurance
       Tools.InvoicePDF
       Tools.JSON
-      Tools.LoyaltyWallet
       Tools.Maps
       Tools.Meta
       Tools.Metrics
@@ -1025,7 +1022,6 @@ library
       Tools.SMS
       Tools.Streaming.Kafka
       Tools.Ticket
-      Tools.Wallet
       Tools.Whatsapp
       WhatsappBot.Adapter.Backend
       WhatsappBot.Adapter.Env
@@ -1122,7 +1118,6 @@ library
       API.Action.UI.InsuranceInternal
       API.Action.UI.Invoice
       API.Action.UI.LegalPublishInternal
-      API.Action.UI.Loyalty
       API.Action.UI.MeterRideInternal
       API.Action.UI.Metrics
       API.Action.UI.Miscellaneous
@@ -1291,7 +1286,6 @@ library
       API.Types.UI.Insurance
       API.Types.UI.Invoice
       API.Types.UI.LegalPublishInternal
-      API.Types.UI.Loyalty
       API.Types.UI.MeterRideInternal
       API.Types.UI.Metrics
       API.Types.UI.Miscellaneous
