@@ -23,7 +23,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> PostTranslationUpsert))
+type API = "translation" :> (GetTranslationDomains :<|> GetTranslationKeys :<|> PostTranslationUpsert)
 
 type GetTranslationDomains =
   DashboardUserAuth
@@ -43,10 +43,10 @@ type PostTranslationUpsert =
     "PROVIDER_MANAGEMENT/TRANSLATION/POST_TRANSLATION_UPSERT"
     :> API.Types.ProviderPlatform.Management.Translation.PostTranslationUpsert
 
-handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = getTranslationDomains merchantId city :<|> getTranslationKeys merchantId city :<|> postTranslationUpsert merchantId city
 
-getTranslationDomains :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Translation.TranslationDomainsResp))
+getTranslationDomains :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Translation.TranslationDomainsResp
 getTranslationDomains a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -54,7 +54,7 @@ getTranslationDomains a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.Dashboard.Management.Translation.getTranslationDomains a3 a2
     )
 
-getTranslationKeys :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Translation.TranslationKeysResp)))
+getTranslationKeys :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Translation.TranslationKeysResp
 getTranslationKeys a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -62,7 +62,7 @@ getTranslationKeys a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.Translation.getTranslationKeys a4 a3 a1
     )
 
-postTranslationUpsert :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> (API.Types.ProviderPlatform.Management.Translation.TranslationUpsertReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Translation.TranslationUpsertRes))))
+postTranslationUpsert :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> API.Types.ProviderPlatform.Management.Translation.TranslationUpsertReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Translation.TranslationUpsertRes
 postTranslationUpsert a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

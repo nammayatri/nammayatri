@@ -25,7 +25,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "zoneLiveBookings" :> (GetZoneLiveBookingsMyZones :<|> (GetZoneLiveBookingsBookings :<|> (GetZoneLiveBookingsNeedsAction :<|> (GetZoneLiveBookingsCancellations :<|> (GetZoneLiveBookingsRequests :<|> (GetZoneLiveBookingsInfo :<|> GetZoneLiveBookingsNearbyDrivers))))))
+type API = "zoneLiveBookings" :> (GetZoneLiveBookingsMyZones :<|> GetZoneLiveBookingsBookings :<|> GetZoneLiveBookingsNeedsAction :<|> GetZoneLiveBookingsCancellations :<|> GetZoneLiveBookingsRequests :<|> GetZoneLiveBookingsInfo :<|> GetZoneLiveBookingsNearbyDrivers)
 
 type GetZoneLiveBookingsMyZones =
   DashboardUserAuth
@@ -69,10 +69,10 @@ type GetZoneLiveBookingsNearbyDrivers =
     "PROVIDER_MANAGEMENT/ZONE_LIVE_BOOKINGS/GET_ZONE_LIVE_BOOKINGS_NEARBY_DRIVERS"
     :> API.Types.ProviderPlatform.Management.ZoneLiveBookings.GetZoneLiveBookingsNearbyDrivers
 
-handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = getZoneLiveBookingsMyZones merchantId city :<|> getZoneLiveBookingsBookings merchantId city :<|> getZoneLiveBookingsNeedsAction merchantId city :<|> getZoneLiveBookingsCancellations merchantId city :<|> getZoneLiveBookingsRequests merchantId city :<|> getZoneLiveBookingsInfo merchantId city :<|> getZoneLiveBookingsNearbyDrivers merchantId city
 
-getZoneLiveBookingsMyZones :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneListRes))
+getZoneLiveBookingsMyZones :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneListRes
 getZoneLiveBookingsMyZones a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -80,7 +80,7 @@ getZoneLiveBookingsMyZones a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsMyZones a3 a2 a1
     )
 
-getZoneLiveBookingsBookings :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.ScheduledBooking.AssignmentStatus -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneBookingsRes))))))))))
+getZoneLiveBookingsBookings :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.ScheduledBooking.AssignmentStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneBookingsRes
 getZoneLiveBookingsBookings a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -88,7 +88,7 @@ getZoneLiveBookingsBookings a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a9 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsBookings a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1
     )
 
-getZoneLiveBookingsNeedsAction :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneNeedsActionRes))))))
+getZoneLiveBookingsNeedsAction :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneNeedsActionRes
 getZoneLiveBookingsNeedsAction a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -96,7 +96,7 @@ getZoneLiveBookingsNeedsAction a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsNeedsAction a7 a6 a5 a4 a3 a2 a1
     )
 
-getZoneLiveBookingsCancellations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneCancellationsRes))))))))
+getZoneLiveBookingsCancellations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneCancellationsRes
 getZoneLiveBookingsCancellations a9 a8 a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -104,7 +104,7 @@ getZoneLiveBookingsCancellations a9 a8 a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a7 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsCancellations a9 a8 a7 a6 a5 a4 a3 a2 a1
     )
 
-getZoneLiveBookingsRequests :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneRequestsRes)))))))
+getZoneLiveBookingsRequests :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneRequestsRes
 getZoneLiveBookingsRequests a8 a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -112,7 +112,7 @@ getZoneLiveBookingsRequests a8 a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a6 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsRequests a8 a7 a6 a5 a4 a3 a2 a1
     )
 
-getZoneLiveBookingsInfo :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneBookingInfoRes)))
+getZoneLiveBookingsInfo :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneBookingInfoRes
 getZoneLiveBookingsInfo a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -120,7 +120,7 @@ getZoneLiveBookingsInfo a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.DashboardAuth.Management.ZoneLiveBookings.getZoneLiveBookingsInfo a4 a3 a2 a1
     )
 
-getZoneLiveBookingsNearbyDrivers :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.ScheduledBooking.NearbyDriverSortBy -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ScheduledBooking.NearbyDriversRes))))))))))))
+getZoneLiveBookingsNearbyDrivers :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Double -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Double -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.ScheduledBooking.NearbyDriverSortBy -> Environment.FlowHandler API.Types.ProviderPlatform.Management.ScheduledBooking.NearbyDriversRes
 getZoneLiveBookingsNearbyDrivers a13 a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

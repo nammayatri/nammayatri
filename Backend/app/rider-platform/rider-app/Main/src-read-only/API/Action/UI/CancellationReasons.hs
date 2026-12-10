@@ -25,22 +25,20 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  ( TokenAuth :> "rideBooking" :> Capture "rideBookingId" (Kernel.Types.Id.Id Domain.Types.Booking.Booking) :> "cancellationReasons"
-      :> Header
-           "x-language"
-           Kernel.External.Types.Language
-      :> Get '[JSON] [API.Types.UI.CancellationReasons.CancellationReasonEntity]
-  )
+  TokenAuth :> "rideBooking" :> Capture "rideBookingId" (Kernel.Types.Id.Id Domain.Types.Booking.Booking) :> "cancellationReasons"
+    :> Header
+         "x-language"
+         Kernel.External.Types.Language
+    :> Get '[JSON] [API.Types.UI.CancellationReasons.CancellationReasonEntity]
 
 handler :: Environment.FlowServer API
 handler = getRideBookingCancellationReasons
 
 getRideBookingCancellationReasons ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
-    Kernel.Prelude.Maybe Kernel.External.Types.Language ->
-    Environment.FlowHandler [API.Types.UI.CancellationReasons.CancellationReasonEntity]
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
+  Kernel.Prelude.Maybe Kernel.External.Types.Language ->
+  Environment.FlowHandler [API.Types.UI.CancellationReasons.CancellationReasonEntity]
 getRideBookingCancellationReasons a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.CancellationReasons.getRideBookingCancellationReasons (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1

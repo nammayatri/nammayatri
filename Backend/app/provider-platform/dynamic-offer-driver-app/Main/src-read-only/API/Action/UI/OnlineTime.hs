@@ -24,18 +24,10 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  TokenAuth
-    :> ( "driver"
-           :> ( "onlineTime"
-                  :> ( "refresh"
-                         :> ( ReqBody '[JSON] API.Types.UI.OnlineTime.RefreshDriverOnlineTimeReq
-                                :> Post
-                                     '[JSON]
-                                     API.Types.UI.OnlineTime.RefreshDriverOnlineTimeResp
-                            )
-                     )
-              )
-       )
+  TokenAuth :> "driver" :> "onlineTime" :> "refresh" :> ReqBody '[JSON] API.Types.UI.OnlineTime.RefreshDriverOnlineTimeReq
+    :> Post
+         '[JSON]
+         API.Types.UI.OnlineTime.RefreshDriverOnlineTimeResp
 
 handler :: Environment.FlowServer API
 handler = postDriverOnlineTimeRefresh
@@ -45,5 +37,6 @@ postDriverOnlineTimeRefresh ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
-  (API.Types.UI.OnlineTime.RefreshDriverOnlineTimeReq -> Environment.FlowHandler API.Types.UI.OnlineTime.RefreshDriverOnlineTimeResp)
+  API.Types.UI.OnlineTime.RefreshDriverOnlineTimeReq ->
+  Environment.FlowHandler API.Types.UI.OnlineTime.RefreshDriverOnlineTimeResp
 postDriverOnlineTimeRefresh a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.OnlineTime.postDriverOnlineTimeRefresh (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

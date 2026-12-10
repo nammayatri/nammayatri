@@ -22,16 +22,15 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = (TokenAuth :> "places" :> ReqBody '[JSON] API.Types.UI.Places.PlacesRequest :> Post '[JSON] API.Types.UI.Places.PlacesResponse)
+type API = TokenAuth :> "places" :> ReqBody '[JSON] API.Types.UI.Places.PlacesRequest :> Post '[JSON] API.Types.UI.Places.PlacesResponse
 
 handler :: Environment.FlowServer API
 handler = postPlaces
 
 postPlaces ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    API.Types.UI.Places.PlacesRequest ->
-    Environment.FlowHandler API.Types.UI.Places.PlacesResponse
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  API.Types.UI.Places.PlacesRequest ->
+  Environment.FlowHandler API.Types.UI.Places.PlacesResponse
 postPlaces a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Places.postPlaces (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

@@ -30,34 +30,32 @@ type API =
       :> Post
            '[JSON]
            Data.Aeson.Value
-      :<|> TokenAuth
-      :> "support"
-      :> "bot"
-      :> "conversation"
-      :> Capture "conversationId" Data.Text.Text
-      :> "end"
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
   )
+    :<|> TokenAuth
+    :> "support"
+    :> "bot"
+    :> "conversation"
+    :> Capture "conversationId" Data.Text.Text
+    :> "end"
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
 handler = postSupportBotConversation :<|> postSupportBotConversationEnd
 
 postSupportBotConversation ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    API.Types.UI.SupportBot.SupportBotConversationReq ->
-    Environment.FlowHandler Data.Aeson.Value
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  API.Types.UI.SupportBot.SupportBotConversationReq ->
+  Environment.FlowHandler Data.Aeson.Value
 postSupportBotConversation a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SupportBot.postSupportBotConversation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
 
 postSupportBotConversationEnd ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Data.Text.Text ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Data.Text.Text ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postSupportBotConversationEnd a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SupportBot.postSupportBotConversationEnd (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1

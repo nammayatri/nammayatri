@@ -8,26 +8,15 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types.FleetOwnership
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import Servant
-import Servant.Client
 
 data VehicleMakeModelsItem = VehicleMakeModelsItem {make :: Kernel.Prelude.Text, models :: [Kernel.Prelude.Text]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("vehicleDetails" :> GetVehicleDetailsVehicleModels)
-
-type GetVehicleDetailsVehicleModels = ("vehicleModels" :> QueryParam "vehicleType" Domain.Types.FleetOwnership.VehicleType :> Get '[JSON] [VehicleMakeModelsItem])
-
-newtype VehicleDetailsAPIs = VehicleDetailsAPIs {getVehicleDetailsVehicleModels :: (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType -> EulerHS.Types.EulerClient [VehicleMakeModelsItem])}
-
-mkVehicleDetailsAPIs :: (Client EulerHS.Types.EulerClient API -> VehicleDetailsAPIs)
-mkVehicleDetailsAPIs vehicleDetailsClient = (VehicleDetailsAPIs {..})
-  where
-    getVehicleDetailsVehicleModels = vehicleDetailsClient
+type GetVehicleDetailsVehicleModels = "vehicleModels" :> QueryParam "vehicleType" Domain.Types.FleetOwnership.VehicleType :> Get '[JSON] [VehicleMakeModelsItem]
 
 data VehicleDetailsUserActionType
   = GET_VEHICLE_DETAILS_VEHICLE_MODELS

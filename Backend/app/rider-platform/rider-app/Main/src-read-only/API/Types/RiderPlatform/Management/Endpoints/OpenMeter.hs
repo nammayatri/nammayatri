@@ -9,14 +9,12 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types.OpenMeterRide
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Maps.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data OpenMeterRideInfoRes = OpenMeterRideInfoRes
   { createdAt :: Kernel.Prelude.UTCTime,
@@ -67,36 +65,23 @@ data OpenMeterRideListRes = OpenMeterRideListRes {rides :: [OpenMeterRideListIte
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("openMeter" :> (GetOpenMeterRideList :<|> GetOpenMeterRideInfo))
-
 type GetOpenMeterRideList =
-  ( "ride" :> "list" :> QueryParam "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> QueryParam "from" Kernel.Prelude.UTCTime
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam "offset" Kernel.Prelude.Int
-      :> QueryParam
-           "status"
-           Domain.Types.OpenMeterRide.OpenMeterRideStatus
-      :> QueryParam
-           "to"
-           Kernel.Prelude.UTCTime
-      :> Get
-           ('[JSON])
-           OpenMeterRideListRes
-  )
+  "ride" :> "list" :> QueryParam "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> QueryParam "from" Kernel.Prelude.UTCTime
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam "offset" Kernel.Prelude.Int
+    :> QueryParam
+         "status"
+         Domain.Types.OpenMeterRide.OpenMeterRideStatus
+    :> QueryParam
+         "to"
+         Kernel.Prelude.UTCTime
+    :> Get
+         '[JSON]
+         OpenMeterRideListRes
 
-type GetOpenMeterRideInfo = ("ride" :> Capture "rideId" (Kernel.Types.Id.Id Domain.Types.OpenMeterRide.OpenMeterRide) :> "info" :> Get ('[JSON]) OpenMeterRideInfoRes)
-
-data OpenMeterAPIs = OpenMeterAPIs
-  { getOpenMeterRideList :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Customer) -> Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Domain.Types.OpenMeterRide.OpenMeterRideStatus) -> Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> EulerHS.Types.EulerClient OpenMeterRideListRes),
-    getOpenMeterRideInfo :: (Kernel.Types.Id.Id Domain.Types.OpenMeterRide.OpenMeterRide -> EulerHS.Types.EulerClient OpenMeterRideInfoRes)
-  }
-
-mkOpenMeterAPIs :: (Client EulerHS.Types.EulerClient API -> OpenMeterAPIs)
-mkOpenMeterAPIs openMeterClient = (OpenMeterAPIs {..})
-  where
-    getOpenMeterRideList :<|> getOpenMeterRideInfo = openMeterClient
+type GetOpenMeterRideInfo = "ride" :> Capture "rideId" (Kernel.Types.Id.Id Domain.Types.OpenMeterRide.OpenMeterRide) :> "info" :> Get '[JSON] OpenMeterRideInfoRes
 
 data OpenMeterUserActionType
   = GET_OPEN_METER_RIDE_LIST
@@ -104,4 +89,4 @@ data OpenMeterUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [(''OpenMeterUserActionType)])
+$(Data.Singletons.TH.genSingletons [''OpenMeterUserActionType])

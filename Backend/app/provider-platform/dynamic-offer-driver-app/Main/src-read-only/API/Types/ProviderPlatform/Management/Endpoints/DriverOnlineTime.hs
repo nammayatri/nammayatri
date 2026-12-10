@@ -8,12 +8,10 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data DriverOnlineTimeItem = DriverOnlineTimeItem
   { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
@@ -41,21 +39,9 @@ data DriverOnlineTimeSingleReq = DriverOnlineTimeSingleReq {driverId :: Kernel.T
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = "driverOnlineTime" :> (PostDriverOnlineTimeDriverOnlineTime :<|> PostDriverOnlineTimeDriverOnlineTimeSingle)
+type PostDriverOnlineTimeDriverOnlineTime = "driver" :> "onlineTime" :> ReqBody '[JSON] DriverOnlineTimeReq :> Post '[JSON] DriverOnlineTimeResp
 
-type PostDriverOnlineTimeDriverOnlineTime = "driver" :> ("onlineTime" :> (ReqBody '[JSON] DriverOnlineTimeReq :> Post '[JSON] DriverOnlineTimeResp))
-
-type PostDriverOnlineTimeDriverOnlineTimeSingle = "driver" :> ("onlineTime" :> ("single" :> (ReqBody '[JSON] DriverOnlineTimeSingleReq :> Post '[JSON] DriverOnlineTimeItem)))
-
-data DriverOnlineTimeAPIs = DriverOnlineTimeAPIs
-  { postDriverOnlineTimeDriverOnlineTime :: DriverOnlineTimeReq -> EulerHS.Types.EulerClient DriverOnlineTimeResp,
-    postDriverOnlineTimeDriverOnlineTimeSingle :: DriverOnlineTimeSingleReq -> EulerHS.Types.EulerClient DriverOnlineTimeItem
-  }
-
-mkDriverOnlineTimeAPIs :: Client EulerHS.Types.EulerClient API -> DriverOnlineTimeAPIs
-mkDriverOnlineTimeAPIs driverOnlineTimeClient = (DriverOnlineTimeAPIs {..})
-  where
-    postDriverOnlineTimeDriverOnlineTime :<|> postDriverOnlineTimeDriverOnlineTimeSingle = driverOnlineTimeClient
+type PostDriverOnlineTimeDriverOnlineTimeSingle = "driver" :> "onlineTime" :> "single" :> ReqBody '[JSON] DriverOnlineTimeSingleReq :> Post '[JSON] DriverOnlineTimeItem
 
 data DriverOnlineTimeUserActionType
   = POST_DRIVER_ONLINE_TIME_DRIVER_ONLINE_TIME

@@ -26,11 +26,10 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  TokenAuth
-    :> "nudge-ride"
-    :> Capture "nudgeRideId" (Kernel.Types.Id.Id Domain.Types.Ride.Ride)
-    :> "nudgeEvent"
-    :> ReqBody '[JSON] API.Types.UI.NudgeRide.NudgeRideEvent
+  TokenAuth :> "nudge-ride" :> Capture "nudgeRideId" (Kernel.Types.Id.Id Domain.Types.Ride.Ride) :> "nudgeEvent"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.NudgeRide.NudgeRideEvent
     :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
@@ -42,5 +41,6 @@ postNudgeRideNudgeRideIdNudgeEvent ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
-  (API.Types.UI.NudgeRide.NudgeRideEvent -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+  API.Types.UI.NudgeRide.NudgeRideEvent ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postNudgeRideNudgeRideIdNudgeEvent a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.NudgeRide.postNudgeRideNudgeRideIdNudgeEvent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
