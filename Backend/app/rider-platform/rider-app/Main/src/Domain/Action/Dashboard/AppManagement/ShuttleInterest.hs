@@ -3067,7 +3067,7 @@ postShuttleInterestManualRuns merchantShortId opCity req = do
                   }
       )
       legs
-    Trips.sendManualTrips merchantOperatingCity date session [(manualTripId r.routeCode, r.driverMobileNumber) | r <- routes]
+    Trips.sendManualTrips merchantOperatingCity date session (Set.toList riding) [(manualTripId r.routeCode, r.driverMobileNumber) | r <- routes]
   pure
     ShuttleInterestAPI.ShuttleManualRunsResp
       { trips = [ShuttleInterestAPI.ShuttleManualTrip {routeCode = r.routeCode, tripId = manualTripId r.routeCode, driverName = r.driverName, riders = length [() | (_, lr, _, _) <- legs, lr.routeCode == r.routeCode]} | r <- routes],
