@@ -655,7 +655,7 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
   when resp.isRuleUpdated $ case req.domain of
     LYT.DRIVER_CONFIG cfgType -> do
       TDL.deleteConfigHashKey (cast merchantOpCityId) req.domain
-      invalidateConfigInMem (TC.toCacheConfigType cfgType)
+      invalidateDriverConfigType cfgType
       logDebug $ "CP Log: Cleared Cache for " <> show cfgType
     _ -> pure ()
   pure resp
@@ -751,7 +751,7 @@ postNammaTagAppDynamicLogicUpsertLogicRollout merchantShortId opCity rolloutReq 
   forM_ rolloutReq $ \rolloutObj -> case rolloutObj.domain of
     LYT.DRIVER_CONFIG cfgType -> do
       TDL.deleteConfigHashKey (cast merchantOpCityId) rolloutObj.domain
-      invalidateConfigInMem (TC.toCacheConfigType cfgType)
+      invalidateDriverConfigType cfgType
       IM.refreshInMem (CADLR.experimentRunningInMemInfix (cast merchantOpCityId) rolloutObj.domain)
       logDebug $ "CP Log: Cleared Cache for " <> show cfgType
     _ -> pure ()
@@ -1062,6 +1062,7 @@ postNammaTagConfigPilotCreateUiConfig _ _ ccr = do
   when (isJust configInfo) $ do
     throwError $ InvalidRequest "Config already exists"
   QUiConfig.create $ cfg merchantOpCityId now id'
+  invalidateConfigInMem LYT.UiDriverConfig
   return Kernel.Types.APISuccess.Success
   where
     cfg merchantOpCityId now id' =
@@ -1123,8 +1124,9 @@ postNammaTagConfigPilotActionChange _merchantShortId _opCity req = do
   case domain of
     LYT.DRIVER_CONFIG cfgType -> do
       TDL.deleteConfigHashKey (cast merchantOpCityId) domain
-      invalidateConfigInMem (TC.toCacheConfigType cfgType)
+      invalidateDriverConfigType cfgType
       logDebug $ "CP Log: Cleared Cache for " <> show cfgType
+    LYT.UI_DRIVER _ _ -> invalidateConfigInMem LYT.UiDriverConfig
     _ -> pure ()
   pure result
 
@@ -1841,3 +1843,12 @@ chakraJobControlResult :: Either Text () -> Environment.Flow Kernel.Types.APISuc
 chakraJobControlResult = \case
   Left err -> throwError (InvalidRequest err)
   Right () -> pure Kernel.Types.APISuccess.Success
+
+-- | Invalidate a driver config type's Config Pilot caches. FleetOwnerDocumentVerificationConfig
+-- falls back to the city's DocumentVerificationConfig rows (with their base patch), so a
+-- DocumentVerificationConfig change invalidates it too, first: pods that pick up an invalidation
+-- from the single force-cleanup flag see only the last one written.
+invalidateDriverConfigType :: LYT.ConfigType -> Environment.Flow ()
+invalidateDriverConfigType cfgType = do
+  when (cfgType == LYT.DocumentVerificationConfig) $ invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
+  invalidateConfigInMem (TC.toCacheConfigType cfgType)

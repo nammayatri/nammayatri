@@ -32,6 +32,7 @@ instance ConfigDimensions LeaderBoardConfigsDimensions where
   configDBFetch a = Just (QLeaderBoardConfigs.findAllByMerchantOpCityId (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG LeaderBoardConfig)
       (Id a.merchantOperatingCityId)

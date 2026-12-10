@@ -87,6 +87,7 @@ clearCache merchantOpCityId = do
     (cast merchantOpCityId)
     (LYT.DRIVER_CONFIG LYT.FleetOwnerDocumentVerificationConfig)
     Nothing
+  invalidateConfigInMem LYT.DocumentVerificationConfig
   invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
 
 update :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DocumentVerificationConfig -> m ()

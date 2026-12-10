@@ -41,6 +41,7 @@ instance ConfigDimensions IntegratedBPPConfigDimensions where
           (_, _, Nothing, Just d, Just vc, Just pt) -> SQ.findAllByPlatformAndVehicleCategory d vc pt
           _ -> pure []
      in LCP.resolveConfigList
+          LCP.ByDimensions
           a
           (LYT.RIDER_CONFIG IntegratedBPPConfig)
           (Id a.merchantOperatingCityId)

@@ -32,6 +32,7 @@ instance ConfigDimensions FRFSConfigDimensions where
   getConfigList a =
     listToMaybe
       <$> LCP.resolveConfigList
+        LCP.WholeCity
         a
         (LYT.RIDER_CONFIG FRFSConfig)
         (Id a.merchantOperatingCityId)

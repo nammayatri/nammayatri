@@ -32,6 +32,7 @@ instance ConfigDimensions TransporterConfigDimensions where
   getConfigList a =
     listToMaybe
       <$> LCP.resolveConfigList
+        LCP.WholeCity
         a
         (LYT.DRIVER_CONFIG TransporterConfig)
         (Id a.merchantOperatingCityId)

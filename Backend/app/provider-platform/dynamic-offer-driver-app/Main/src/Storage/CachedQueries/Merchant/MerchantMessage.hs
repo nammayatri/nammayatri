@@ -31,6 +31,7 @@ import Kernel.External.Types (Language (..))
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import qualified Lib.Yudhishthira.Types as LYT
 import Storage.Beam.Yudhishthira ()
 import qualified Storage.Queries.MerchantMessage as Queries
@@ -90,9 +91,11 @@ clearCache merchantOpCityId messageKey mbVehicleCategory =
     (LYT.DRIVER_CONFIG LYT.MerchantMessage)
     Nothing
 
+-- Every writer calls this one ('clearCache' also runs on the read path, for missing keys).
 clearCacheById :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> m ()
-clearCacheById merchantOpCityId =
+clearCacheById merchantOpCityId = do
   DynamicLogic.clearConfigCache
     (cast merchantOpCityId)
     (LYT.DRIVER_CONFIG LYT.MerchantMessage)
     Nothing
+  invalidateConfigInMem LYT.MerchantMessage

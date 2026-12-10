@@ -32,6 +32,7 @@ instance ConfigDimensions IssueConfigDimensions where
   getConfigList a =
     listToMaybe
       <$> LCP.resolveConfigList
+        LCP.WholeCity
         a
         (LYT.DRIVER_CONFIG IssueConfig)
         (Id a.merchantOperatingCityId)

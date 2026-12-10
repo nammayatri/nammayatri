@@ -38,6 +38,7 @@ instance ConfigDimensions InsuranceConfigDimensions where
   getConfigList a =
     listToMaybe
       <$> LCP.resolveConfigList
+        LCP.ByDimensions
         a
         (LYT.RIDER_CONFIG InsuranceConfig)
         (Id a.merchantOperatingCityId)

@@ -32,6 +32,7 @@ instance ConfigDimensions GoHomeConfigDimensions where
   getConfigList a =
     listToMaybe
       <$> LCP.resolveConfigList
+        LCP.WholeCity
         a
         (LYT.DRIVER_CONFIG GoHomeConfig)
         (Id a.merchantOperatingCityId)
