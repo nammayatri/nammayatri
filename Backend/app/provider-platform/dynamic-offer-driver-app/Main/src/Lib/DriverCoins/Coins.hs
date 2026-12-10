@@ -21,6 +21,7 @@ module Lib.DriverCoins.Coins
     getExpirationSeconds,
     incrementValidRideCount,
     incrementOTPValidRideCount,
+    incrementSpotRideCount,
     incrementScopedValidRideCount,
     incrementScopedValidRideCounts,
     getScopedValidRideCount,
@@ -242,7 +243,7 @@ driverCoinsEvent driverId mbDriver merchantId merchantOpCityId eventType entityI
                 SL.Drop slId -> mbRideDropSpecialLocationId == Just slId.getId
                 SL.PickupDrop pickupSlId dropSlId _ -> mbRidePickupSpecialLocationId == Just pickupSlId.getId && mbRideDropSpecialLocationId == Just dropSlId.getId
                 SL.Default -> False
-              DCT.SpotRideCompleted ->
+              DCT.SpotRideCompleted _ ->
                 case eventType of
                   DCT.EndRide {tripCategoryType = DCT.OTPRideTrip, isSpotDerived = True} -> True
                   _ -> False
@@ -516,10 +517,11 @@ hEndRide driverId merchantId merchantOpCityId isDisabled coinsRewardedOnGoldTier
         [ pure goldTierRide
         ]
         awardCoins
-    DCT.SpotRideCompleted -> do
-      logInfo $ "SpotRideCompleted awarding driverId=" <> driverId.getId <> " rideId=" <> show entityId <> " coins=" <> show numCoins
+    DCT.SpotRideCompleted a -> do
+      spotRideCount <- fromMaybe 0 <$> getSpotRideCountByDriverIdKey driverId
+      logInfo $ "SpotRideCompleted check driverId=" <> driverId.getId <> " rideId=" <> show entityId <> " count=" <> show spotRideCount <> " threshold=" <> show a
       runActionWhenValidConditions
-        []
+        [pure (spotRideCount == a)]
         awardCoins
     DCT.MetroRideCompleted mRideType maybeCount -> do
       metroRideCount <- fromMaybe 0 <$> getMetroRideCountByDriverIdKey driverId mRideType
@@ -887,6 +889,24 @@ incrementOTPValidRideCount driverId expirationPeriod incrementValue = do
   case otpValidRideCountKeyExists of
     Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkOTPValidRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
     Nothing -> setOTPValidRideCountByDriverIdKey driverId expirationPeriod incrementValue
+
+mkSpotRideCountByDriverIdKey :: Id DP.Person -> Text
+mkSpotRideCountByDriverIdKey driverId = "DriverSpotRideCount:DriverId:" <> driverId.getId
+
+getSpotRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> m (Maybe Int)
+getSpotRideCountByDriverIdKey driverId = Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkSpotRideCountByDriverIdKey driverId)
+
+setSpotRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+setSpotRideCountByDriverIdKey driverId expirationPeriod count = do
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkSpotRideCountByDriverIdKey driverId) (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkSpotRideCountByDriverIdKey driverId) expirationPeriod
+
+incrementSpotRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+incrementSpotRideCount driverId expirationPeriod incrementValue = do
+  spotRideCountKeyExists <- getSpotRideCountByDriverIdKey driverId
+  case spotRideCountKeyExists of
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkSpotRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
+    Nothing -> setSpotRideCountByDriverIdKey driverId expirationPeriod incrementValue
 
 incrementOTPValidRideCountInWindow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
 incrementOTPValidRideCountInWindow driverId windowKey expirationPeriod incrementValue = do

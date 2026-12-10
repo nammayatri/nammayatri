@@ -148,6 +148,8 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
           else DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.DynamicOfferTrip False) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
       when (DTC.isRideOtpTrip booking.tripCategory && validRideTaken) $ do
         DC.incrementOTPValidRideCount driverId expirationPeriod 1
+        when (fromMaybe False booking.isSpotRide) $
+          DC.incrementSpotRideCount driverId expirationPeriod 1
         let vehCategory = DTVeh.getVehicleCategoryFromVehicleVariantDefault ride.vehicleVariant
             timeBoundReferenceUtc = fromMaybe ride.createdAt ride.tripStartTime
             mbPickupSpecialLocationId = booking.area >>= SL.pickupSpecialZoneIdFromArea
