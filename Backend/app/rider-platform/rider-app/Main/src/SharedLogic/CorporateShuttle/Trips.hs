@@ -138,7 +138,24 @@ sessionRows :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSessi
 sessionRows cityId serviceDate session = do
   timeDiff <- SShuttleConfig.cityTimeDiff cityId
   let (from, to) = sessionWindow timeDiff serviceDate session
-  QSR.findAllSharedRouteByCityInWindow cityId from to >>= loadRows timeDiff
+  QSR.findAllSharedRouteByCityInWindow cityId from to >>= currentSearches from to >>= loadRows timeDiff
+
+-- | The searches as they are now. A city listing reads Postgres only (the city is not a KV secondary key), so a search
+-- changed a moment ago (a confirmed plan's route and stops, a rescheduled trip) comes back as it was until the drainer
+-- writes it: each is read again by id, from the KV store, and one whose time has left the window is dropped.
+currentSearches :: UTCTime -> UTCTime -> [DSR.SearchRequest] -> Flow [DSR.SearchRequest]
+currentSearches from to searches = do
+  fresh <- concat <$> mapM (DU.mapConcurrently (\sr -> fromMaybe sr <$> QSR.findById sr.id)) (chunksOf16 searches)
+  pure [sr | sr <- fresh, sr.startTime >= from, sr.startTime < to]
+
+-- | These riders' rows in the session, read by rider: the rider id is a KV secondary key, so a seat written a moment ago
+-- (its row not yet in Postgres) is read too, where the city read ('sessionRows') sees only what is in Postgres.
+ridersSessionRows :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> Flow [TripRow]
+ridersSessionRows cityId serviceDate session personIds = do
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
+  let (from, to) = sessionWindow timeDiff serviceDate session
+  searches <- concat . concat <$> mapM (DU.mapConcurrently (\personId -> QSR.findAllSharedRouteByRiderIdInWindow personId from to)) (chunksOf16 personIds)
+  loadRows timeDiff searches
 
 -- | The trip's rows: its search, and its current seat (quote and booking) when it has one.
 data TripRow = TripRow
@@ -617,11 +634,12 @@ sendConfirmedTrips cityId date session = do
       pure (null res.failures)
 
 -- | Manual mode (control centre): the session's manual trips sent as runs, each handed to the driver ops named (by mobile
--- number) instead of being searched for.
-sendManualTrips :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [(Text, Text)] -> Flow SentRuns
-sendManualTrips moc date session drivers = do
+-- number) instead of being searched for. The trips are read by their riders (the seats were written just before, in
+-- the same request), not by city.
+sendManualTrips :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> [(Text, Text)] -> Flow SentRuns
+sendManualTrips moc date session riders drivers = do
   let driverOf = Map.fromList drivers
-  rows <- filter (\row -> row.trip.status == DShuttleTrip.CONFIRMED && maybe False (`Map.member` driverOf) row.trip.tripId) <$> sessionRows moc.id date session
+  rows <- filter (\row -> row.trip.status == DShuttleTrip.CONFIRMED && maybe False (`Map.member` driverOf) row.trip.tripId) <$> ridersSessionRows moc.id date session riders
   res <- sendRuns moc.id date session driverOf rows
   logInfo $ "corporate shuttle " <> show date <> " " <> show session <> " (manual): " <> show (length rows) <> " trips sent, " <> show res.created <> " runs created, " <> show res.existing <> " already there, failures " <> show res.failures
   pure res
@@ -751,7 +769,8 @@ dropSessionRuns _ _ [] = pure ()
 dropSessionRuns moc date tripIds = do
   merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
   timeDiff <- SShuttleConfig.cityTimeDiff moc.id
-  rows <- QSR.findAllSharedRouteByCityInWindow moc.id (fst (sessionWindow timeDiff date DShuttleTrip.MORNING)) (snd (sessionWindow timeDiff date DShuttleTrip.EVENING)) >>= loadRows timeDiff
+  let (from, to) = (fst (sessionWindow timeDiff date DShuttleTrip.MORNING), snd (sessionWindow timeDiff date DShuttleTrip.EVENING))
+  rows <- QSR.findAllSharedRouteByCityInWindow moc.id from to >>= currentSearches from to >>= loadRows timeDiff
   let held = [seat.booking | row <- rows, maybe False (`elem` tripIds) row.trip.tripId, Just seat <- [row.seat], isJust seat.booking.bppBookingId, not (Seats.seatEnded seat.booking.status)]
       runs = Map.elems (Map.fromListWith (<>) [(Seats.runKey booking, [booking]) | booking <- held])
   results <- forM runs $ \seats ->
