@@ -311,7 +311,7 @@ walletReferencePaymentChargeTaxPaidByCustomer taxRegime = case taxRegime of
   Tax.GST -> "PaymentChargeGstPaidByCustomer"
 
 walletReferenceDriverCancellationCharges :: Text
-walletReferenceDriverCancellationCharges = "DriverCancellationCharges"
+walletReferenceDriverCancellationCharges = "CustomerCancellationBonus"
 
 walletReferenceCustomerCancellationCharges :: Text
 walletReferenceCustomerCancellationCharges = "CustomerCancellationCharges"
@@ -396,7 +396,7 @@ walletReferenceIncentiveBonus :: Text
 walletReferenceIncentiveBonus = "IncentiveBonus"
 
 walletReferenceNudgePayout :: Text
-walletReferenceNudgePayout = "NudgePayout"
+walletReferenceNudgePayout = "HotspotTravelBonus"
 
 -- Per-component refund refTypes. Same string values as the BAP side
 -- (SharedLogic.Finance.RidePayment) so cap/settlement reconcile across BAP+BPP.
