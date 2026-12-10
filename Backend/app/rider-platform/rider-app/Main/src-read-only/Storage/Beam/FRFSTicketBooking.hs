@@ -101,7 +101,6 @@ data FRFSTicketBookingT f = FRFSTicketBookingT
     seatSelectionType :: B.C f (Kernel.Prelude.Maybe Domain.Types.VehicleSeatLayoutMapping.SeatSelectionType),
     serviceTierType :: B.C f (Kernel.Prelude.Maybe BecknV2.FRFS.Enums.ServiceTierType),
     settleableAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
-    sharedCabNoShows :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     startTime :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     stationsJson :: B.C f Kernel.Prelude.Text,
     status :: B.C f Domain.Types.FRFSTicketBookingStatus.FRFSTicketBookingStatus,

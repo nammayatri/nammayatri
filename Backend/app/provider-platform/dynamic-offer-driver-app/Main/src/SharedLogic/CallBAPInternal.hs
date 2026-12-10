@@ -108,22 +108,32 @@ type StopEventsAPI =
     :> "stop"
     :> Header "token" Text
     :> ReqBody '[JSON] StopEventsReq
-    :> Post '[JSON] APISuccess
+    :> Post '[JSON] StopEventsResp
 
 data StopEventsReq = StopEventsReq
   { action :: StopAction,
     rideId :: Id DRide.Ride,
     stopOrder :: Int,
     waitingTimeStart :: UTCTime,
-    waitingTimeEnd :: Maybe UTCTime
-    -- stopId :: Id DRide.Stop
+    waitingTimeEnd :: Maybe UTCTime,
+    -- | a shared-route run leaving a stop: the seats (rider-platform booking ids) whose rider was not there
+    noShowBookingIds :: Maybe [Text]
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
 data StopAction = Depart | Arrive
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
-stopEventsClient :: Maybe Text -> StopEventsReq -> EulerClient APISuccess
+-- | The rider platform's answer to a stop event: on a shared-route run's arrival, how many seats board and alight at the
+-- stop (nothing on a plain ride, or from a rider platform that does not say).
+data StopEventsResp = StopEventsResp
+  { result :: Text,
+    boardsHere :: Maybe Int,
+    alightsHere :: Maybe Int
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+stopEventsClient :: Maybe Text -> StopEventsReq -> EulerClient StopEventsResp
 stopEventsClient = client (Proxy @StopEventsAPI)
 
 stopEventsApi :: Proxy StopEventsAPI
@@ -138,11 +148,15 @@ stopEvents ::
   Text ->
   BaseUrl ->
   StopEventsReq ->
-  m APISuccess
+  m StopEventsResp
 stopEvents apiKey internalUrl request = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (stopEventsClient (Just apiKey) request) "StopEvents" stopEventsApi
 
+-- | One seat of a shared-route run as the rider platform lists it: the rider's booking there (ticketBookingId, a
+-- ticket booking for the shared cab, a ride booking for the corporate shuttle), where they board and alight, where they
+-- stand (boarded: on the vehicle now; dropped: got off), their fare, and their number for the driver's masked call
+-- (never passed on to the driver app, see Domain.Action.UI.Ride.Common.withSharedRunPassengers).
 data SharedRunPassenger = SharedRunPassenger
   { ticketBookingId :: Text,
     firstName :: Text,
@@ -150,7 +164,10 @@ data SharedRunPassenger = SharedRunPassenger
     boardStopCode :: Text,
     dropStopCode :: Text,
     boarded :: Bool,
-    fare :: HighPrecMoney
+    dropped :: Bool,
+    fare :: HighPrecMoney,
+    mobileNumber :: Maybe Text,
+    mobileCountryCode :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

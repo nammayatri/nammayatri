@@ -49,6 +49,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance.Balance (withOwnerLockOrSkip)
 import qualified Lib.Finance.Core.Types as Finance
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPaymentCommon
@@ -372,11 +373,11 @@ notifyBulkPayoutOutcome person order kind mbFailureDetail =
     let amount = order.amount.amount
         (pushKey, defaultTitle, defaultMessage, notificationType) = case kind of
           BulkPushPaid ->
-            (DriverPush_Payout_Completed, "Payout Complete", "Your payout of Rs." <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
+            (DriverPush_Payout_Completed, "Payout Complete", "Your payout of " <> currencySymbol order.amount.currency <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
           BulkPushFailed ->
             ( maybe DriverPush_Payout_Failed (const DriverPush_Payout_FailedWithDetail) mbFailureDetail,
               "Payout Failed",
-              "Your payout of Rs." <> show amount <> " has failed" <> maybe "" (": " <>) mbFailureDetail <> ". Please retry or contact support.",
+              "Your payout of " <> currencySymbol order.amount.currency <> show amount <> " has failed" <> maybe "" (": " <>) mbFailureDetail <> ". Please retry or contact support.",
               FCM.PAYOUT_FAILED
             )
     content <- Notify.buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language pushKey [("amount", show amount), ("failureDetail", fromMaybe "" mbFailureDetail)] (defaultTitle, defaultMessage)

@@ -148,6 +148,7 @@ import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
 import qualified SharedLogic.Referral as Referral
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.Yudhishthira ()
@@ -401,7 +402,7 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
   driverAlternateNumber <- mapM encrypt bookingDetails.driverAlternatePhoneNumber
   let fromLocation = booking.fromLocation
       (toLocation, stops) = case booking.bookingDetails of
-        DRB.OneWayDetails details -> (Just details.toLocation, details.stops)
+        DRB.OneWayDetails details -> (Just details.toLocation, DRB.ownStops booking.tripCategory details.stops)
         -- The drop must be written whenever stops are: stops are read back as every non-pickup
         -- mapping except the last, so without a drop the last stop would be taken as the drop.
         DRB.RentalDetails details -> (details.stopLocation, details.stops)
@@ -571,7 +572,8 @@ rideAssignedReqHandler req = do
         _ | req.isScheduledRideActivated -> DRide.NEW
         Just merchant | (maybe True not booking.isMultimodalSearch) && diffUTCTime booking.startTime now > merchant.scheduleRideBufferTime -> DRide.UPCOMING
         _ -> DRide.NEW
-  mbRide <- QRide.findByBPPRideId bppRideId
+  -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own
+  mbRide <- listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
   case mbRide of
     Just ride -> do
       QERIDE.updateStatus ride.id rideStatus
@@ -1748,15 +1750,22 @@ validateRideAssignedReq ::
   RideAssignedReq ->
   m ValidatedRideAssignedReq
 validateRideAssignedReq RideAssignedReq {..} = do
-  bookingRaw <- QRB.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
+  -- a run's assignment names the run (its BPP booking and its own transaction, which no seat has): a seat still to be
+  -- assigned stands for it, and the run's update then assigns every seat it concerns (Domain.Action.Beckn.OnUpdate)
+  bookingRaw <-
+    QRB.findByTransactionId transactionId
+      >>= maybe (Passengers.runSeatFor bookingDetails.bppBookingId isAssignable) (pure . Just)
+      >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
   mbMerchant <- CQM.findById bookingRaw.merchantId
   isValueAddNP <- CQVAN.isValueAddNP bookingRaw.providerId
   -- Dynamic ad-hoc reallocation re-prices per driver, so the payment intent / ledger below bill the new
   -- driver's fare. Scheduled keeps the fare the rider already agreed to, and a non-value-add BPP reaches
-  -- AWAITING_REASSIGNMENT through generic ONDC reallocation, which must not re-price either.
+  -- AWAITING_REASSIGNMENT through generic ONDC reallocation, which must not re-price either. A shared-route seat keeps
+  -- its own fare too: the fare on the run's assignment is the run's, the driver's, not any seat's.
+  let repricedOnReassignment = isValueAddNP && not bookingRaw.isScheduled && not (Trip.hasSharedRouteTrip bookingRaw.tripCategory) && bookingRaw.status == DRB.AWAITING_REASSIGNMENT
   booking <- case mbUpdatedFare of
     Just updatedFare
-      | isValueAddNP && not bookingRaw.isScheduled && bookingRaw.status == DRB.AWAITING_REASSIGNMENT && updatedFare.amount /= bookingRaw.estimatedFare.amount -> do
+      | repricedOnReassignment && updatedFare.amount /= bookingRaw.estimatedFare.amount -> do
         QRB.updateEstimatedFare bookingRaw.id updatedFare.amount
         pure bookingRaw {DRB.estimatedFare = updatedFare, DRB.estimatedTotalFare = updatedFare}
     _ -> pure bookingRaw

@@ -164,7 +164,8 @@ data InvoiceListItem = InvoiceListItem
     issuedByTaxNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     recognizedRevenue :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     deferredRevenue :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
-    linkedInvoices :: [LinkedInvoices]
+    linkedInvoices :: [LinkedInvoices],
+    referenceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

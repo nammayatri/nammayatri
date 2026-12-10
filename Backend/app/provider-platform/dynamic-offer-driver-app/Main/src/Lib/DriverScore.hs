@@ -127,8 +127,9 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
     DP.incrementCancellationCount merchantOpCityId driverId
     EventsWindow.recordEventsWindow LYT.CANCELLATION_RATE_BEHAVIOR merchantOpCityId driverId.getId BTT.ACTION_COUNT
   driverInfo <- QDI.findById driverId >>= fromMaybeM DriverInfoNotFound
-  -- DEPRECATED, do not set: the old extra-fare system, a no-op unless transporter_config.issue_breach_config
-  -- is set (it must stay unset). Extra fare is now judged by the judge. To be removed after go-live.
+  -- DEPRECATED: the old extra-fare system. issueBreachMitigation is switched off (issueBreachMitigationEnabled),
+  -- so this never blocks, even where transporter_config.issue_breach_config is set. Extra fare is now judged by
+  -- the judge. To be removed in the clean-up PR.
   IBM.issueBreachMitigation EXTRA_FARE_MITIGATION merchantConfig driverInfo
   when (doCancellationRateBasedBlocking == Just True && not (driverInfo.onRide)) $ do
     -- Use behavior management framework for cancellation rate evaluation
@@ -254,9 +255,9 @@ eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
     DSQ.incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast driverId) incrementTotalEarningsBy (incrementBonusEarningsBy + overallPickupCharges) incrementLateNightTripsCountBy
 
     -- for extra fare mitigation --
-    -- DEPRECATED, do not set: the old extra-fare system, a no-op unless transporter_config.issue_breach_config
-    -- is set (it must stay unset). Extra fare is now counted in its events window and judged by the judge.
-    -- To be removed after go-live.
+    -- DEPRECATED: the old extra-fare system. Its counter still runs, but issueBreachMitigation is switched off
+    -- (issueBreachMitigationEnabled), so it never blocks, even where transporter_config.issue_breach_config is set.
+    -- Extra fare is now counted in its events window and judged by the judge. To be removed in the clean-up PR.
     mbMerchantConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
     whenJust mbMerchantConfig $ \merchantConfig -> do
       let ibConfig = IBM.getIssueBreachConfig EXTRA_FARE_MITIGATION merchantConfig
@@ -283,6 +284,7 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
             RentalDetails det -> Just det.deadKmFare
             InterCityDetails det -> Just (pickupCharge det)
             AmbulanceDetails _ -> Nothing
+            SharedRouteDetails _ -> Nothing
         )
           =<< fareParameter
       rideDuration = maybe 0 (round . uncurry diffUTCTime) $ liftA2 (,) ride.tripEndTime ride.tripStartTime

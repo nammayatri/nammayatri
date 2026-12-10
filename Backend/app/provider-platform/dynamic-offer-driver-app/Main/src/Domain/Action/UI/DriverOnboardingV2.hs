@@ -39,6 +39,7 @@ import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.DriverPanCard as DPC
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.DriverRCAssociation as Fields
 import Domain.Types.DriverSSN
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
@@ -108,6 +109,7 @@ import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAcce
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.FareCalculator
 import SharedLogic.FarePolicy
@@ -522,6 +524,7 @@ getDriverRateCard (mbPersonId, _, merchantOperatingCityId) reqDistance reqDurati
             calculateFareParameters
               CalculateFareParametersParams
                 { farePolicy = fullFarePolicy,
+                  sharing = Nothing,
                   computationPhase = FCEstimate,
                   mbCapConfig = Nothing,
                   mbEstimateFareParams = Nothing,
@@ -607,6 +610,8 @@ postDriverUpdateAirCondition ::
   )
 postDriverUpdateAirCondition (mbPersonId, _, merchantOperatingCityId) API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest {..} = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  let acUpdate = DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AirConditioned, Just isAirConditioned)]}
+  void $ DPP.enforceFleetPolicy personId merchantOperatingCityId acUpdate
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
   SDO.checkAndUpdateAirConditioned False isAirConditioned personId merchantOperatingCityId cityVehicleServiceTiers Nothing True
   now <- getCurrentTime
@@ -716,6 +721,8 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
 
   airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
+  fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
+  let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
       { tiers = tierOptions,
@@ -724,7 +731,8 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
         canSwitchToIntraCity = if canSwitchToIntraCity' then Just driverInfo.canSwitchToIntraCity else Nothing,
         enableForAirport = effectiveAirport,
         airConditioned = mbAirConditioned,
-        autoAcceptLockedByFleet = Just autoAcceptLockedByFleet
+        autoAcceptLockedByFleet = Just autoAcceptLockedByFleet,
+        preferenceControls = Just (DPP.preferenceControls fleetPolicy liveTags driverVehicleServiceTierTypes)
       }
   where
     getDriverCurrentSpecialLocationId personId' =
@@ -790,6 +798,19 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
   -- Todo: Handle oxygen,ventilator here also. For now, frontend can handle
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
+  void $
+    DPP.enforceFleetPolicy personId merchantOperatingCityId $
+      DPP.noPreferenceUpdate
+        { DPP.toggles =
+            [ (DDPP.AirConditioned, (.isWorking) <$> airConditioned),
+              (DDPP.Rental, canSwitchToRental),
+              (DDPP.InterCity, canSwitchToInterCity),
+              (DDPP.IntraCity, canSwitchToIntraCity)
+            ],
+          DPP.resolvesTripTypes = True,
+          DPP.tierUpdates =
+            [DPP.TierUpdate t.serviceTierType t.isSelected (t.autoAcceptance >>= (.isSelected)) | t <- tiers]
+        }
 
   whenJust airConditioned $ \ac -> SDO.checkAndUpdateAirConditioned False ac.isWorking personId merchantOperatingCityId cityVehicleServiceTiers Nothing False
   driverInfo <- QDI.findById personId >>= fromMaybeM DriverInfoNotFound

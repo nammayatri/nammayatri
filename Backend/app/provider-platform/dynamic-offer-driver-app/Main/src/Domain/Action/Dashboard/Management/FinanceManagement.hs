@@ -683,7 +683,8 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
             issuedByTaxNo = mbIssuedByTaxNo,
             recognizedRevenue = recognizedRevenue,
             deferredRevenue = deferredRevenue,
-            linkedInvoices = linkedInvoices
+            linkedInvoices = linkedInvoices,
+            referenceId = invoice.referenceId
           }
 
 -- Alias for generated API

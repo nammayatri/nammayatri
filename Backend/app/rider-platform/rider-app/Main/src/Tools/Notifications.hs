@@ -2838,3 +2838,110 @@ notifyShuttleBookingConfirmed personId bookingId = do
           let riderName = fromMaybe "Rider" person.firstName
           sendWhatsAppTemplateIfOptedIn person DMM.WHATSAPP_SHUTTLE_BOOKING_CONFIRMED [Just riderName, Just origin, Just destination, Just departure]
           pure True
+
+-- | What the app gets with the corporate shuttle's trip-planned push: it tells this push apart by notificationKey and
+-- opens the ride card for the date and session.
+data ShuttleTripPlannedData = ShuttleTripPlannedData
+  { notificationKey :: Text,
+    serviceDate :: Day,
+    session :: Text,
+    tripId :: Text,
+    stopName :: Text,
+    boardingTime :: UTCTime
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The corporate shuttle's daily trip details: sent to each rider once their session's plan is fixed
+-- (showRideBeforeSec before its first departure), with the stop they board at and when.
+notifyShuttleTripPlanned ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  Day ->
+  Text ->
+  Text ->
+  Text ->
+  UTCTime ->
+  m ()
+notifyShuttleTripPlanned person serviceDate session tripId stopName boardingAt = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOperatingCityId.getId)
+  let boardingTime = showLocalTime riderConfig.timeDiffFromUtc boardingAt
+      payload = ShuttleTripPlannedData {notificationKey = "SHUTTLE_TRIP_PLANNED", serviceDate, session, tripId, stopName, boardingTime = boardingAt}
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Shuttle_TripPlanned
+      [("stopName", stopName), ("boardingTime", boardingTime)]
+      ("Your shuttle is planned", unwords ["Board at", stopName, "on", boardingTime <> "."])
+  let notificationData =
+        Notification.NotificationReq
+          { category = Notification.PASS_RELATED,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product person.id.getId payload,
+            body = body,
+            title = title,
+            dynamicParams = payload,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing
+
+-- | What the app gets with the corporate shuttle's stop-review push: it tells approved (SHUTTLE_STOP_APPROVED) from
+-- rejected (SHUTTLE_STOP_REJECTED) by notificationKey and opens the shuttle preference page. stopCode and stopName: the
+-- stop asked for; none for an own location the planner has not given a stop yet.
+data ShuttleStopReviewedData = ShuttleStopReviewedData
+  { notificationKey :: Text,
+    stopCode :: Maybe Text,
+    stopName :: Maybe Text
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The corporate shuttle: ops approved or rejected the rider's stop request (a GIMS stop or their own location).
+notifyShuttleStopReviewed ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  Bool ->
+  Maybe Text ->
+  Maybe Text ->
+  m ()
+notifyShuttleStopReviewed person approved stopCode stopName = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+      payload = ShuttleStopReviewedData {notificationKey = if approved then "SHUTTLE_STOP_APPROVED" else "SHUTTLE_STOP_REJECTED", stopCode, stopName}
+      place = fromMaybe "pickup location" stopName
+  (title, body) <-
+    if approved
+      then
+        buildMerchantPNContentWithFallback
+          merchantOperatingCityId
+          person.language
+          RiderPush_Shuttle_StopApproved
+          [("stopName", place)]
+          ("Your shuttle stop is approved", unwords ["Your stop", place, "is approved."])
+      else
+        buildMerchantPNContentWithFallback
+          merchantOperatingCityId
+          person.language
+          RiderPush_Shuttle_StopRejected
+          [("stopName", place)]
+          ("Your shuttle stop request was not approved", unwords ["Your request for", place, "was not approved. Open the shuttle preference to see why and pick again."])
+  let notificationData =
+        Notification.NotificationReq
+          { category = Notification.PASS_RELATED,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product person.id.getId payload,
+            body = body,
+            title = title,
+            dynamicParams = payload,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing

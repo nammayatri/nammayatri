@@ -99,7 +99,8 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
           if fromMaybe False transporterConfig.enableOndcScheduledRideSupport
             then OSRConfirm.buildOndcScheduledRideConfirmReq reqV2 dConfirmReq'
             else dConfirmReq'
-    Redis.whenWithLockRedis (SRide.confirmLockKey dConfirmReq.bookingId) 60 $ do
+    seatKey <- DConfirm.confirmLockScope dConfirmReq transactionId
+    Redis.whenWithLockRedis (seatKey (SRide.confirmLockKey dConfirmReq.bookingId)) 60 $ do
       now <- getCurrentTime
       (transporter, eitherQuote) <- DConfirm.validateRequest subscriber transporterId dConfirmReq now transporterConfig
       -- Verifying: store the BAP's declared BAP_TERMS.STATIC_TERMS (if any)
@@ -110,7 +111,7 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
         let incomingOrderTags = reqV2.confirmReqMessage.confirmReqMessageOrder.orderTags
         OSRCommon.verifyIncomingStaticTerms (Id bapId) Domain.MOBILITY incomingOrderTags
       fork "confirm" $ do
-        Redis.whenWithLockRedis (confirmProcessingLockKey dConfirmReq.bookingId.getId) 60 $ do
+        Redis.whenWithLockRedis (confirmProcessingLockKey (seatKey dConfirmReq.bookingId.getId)) 60 $ do
           dConfirmRes <- DConfirm.handler transporter dConfirmReq eitherQuote
           fork "confirm received pushing ondc logs" do
             void $ pushLogs "confirm" (toJSON reqV2) dConfirmRes.transporter.id.getId "MOBILITY"

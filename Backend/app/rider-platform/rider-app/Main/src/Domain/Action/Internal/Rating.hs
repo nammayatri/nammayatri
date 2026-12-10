@@ -34,6 +34,7 @@ import Kernel.Types.CacheFlow
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (id)
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified Storage.CachedQueries.Merchant as QMerc
 import qualified Storage.Queries.Feedback as QFeedback
 import qualified Storage.Queries.FeedbackBadge as QFeedbackBadge
@@ -76,31 +77,34 @@ rating ::
   FeedbackReq ->
   m APISuccess
 rating apiKey FeedbackReq {..} = do
-  internalAPIKey <- asks (.internalAPIKey)
   ride <- B.runInReplica $ QRide.findByBPPRideId rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- B.runInReplica $ B.runInReplica $ QBookingLite.findByIdLite ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
-  merchant <- QMerc.findById person.merchantId >>= fromMaybeM (MerchantNotFound person.merchantId.getId)
-  _ <- validateRequest ratingValue ride.status
-  unless (Just internalAPIKey == apiKey) $
-    throwError $ AuthBlocked "Invalid BPP internal api key"
+  Passengers.unlessRun "FeedbackAPI: the driver's rating of the rider" booking Success (rateRider ride booking)
+  where
+    rateRider ride booking = do
+      internalAPIKey <- asks (.internalAPIKey)
+      person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
+      merchant <- QMerc.findById person.merchantId >>= fromMaybeM (MerchantNotFound person.merchantId.getId)
+      _ <- validateRequest ratingValue ride.status
+      unless (Just internalAPIKey == apiKey) $
+        throwError $ AuthBlocked "Invalid BPP internal api key"
 
-  ratingu <- B.runInReplica $ QRating.findRatingForRide ride.id
-  _ <- case ratingu of
-    Nothing -> do
-      logTagInfo "FeedbackAPI" $
-        "Creating a new record for " +|| ride.id ||+ " with rating " +|| ratingValue ||+ "."
-      newRating <- buildRating ride.id ride.merchantId ride.merchantOperatingCityId booking.riderId ratingValue feedbackDetails wasOfferedAssistance Nothing
-      QRating.create newRating
-    Just rideRating -> do
-      logTagInfo "FeedbackAPI" $
-        "Updating existing rating for " +|| ride.id ||+ " with new rating " +|| ratingValue ||+ "."
-      QRating.updateRating ratingValue feedbackDetails wasOfferedAssistance Nothing rideRating.id booking.riderId
-  whenJust feedbackAnswers $ \answers ->
-    unless (null answers) $
-      addDriverFeedbackAnswers ride booking.riderId (Just booking.merchantId) booking.merchantOperatingCityId (Just ratingValue) answers
-  calculateAverageRating booking.riderId merchant.minimumDriverRatesCount ratingValue person.totalRatings person.totalRatingScore
-  pure Success
+      ratingu <- B.runInReplica $ QRating.findRatingForRide ride.id
+      _ <- case ratingu of
+        Nothing -> do
+          logTagInfo "FeedbackAPI" $
+            "Creating a new record for " +|| ride.id ||+ " with rating " +|| ratingValue ||+ "."
+          newRating <- buildRating ride.id ride.merchantId ride.merchantOperatingCityId booking.riderId ratingValue feedbackDetails wasOfferedAssistance Nothing
+          QRating.create newRating
+        Just rideRating -> do
+          logTagInfo "FeedbackAPI" $
+            "Updating existing rating for " +|| ride.id ||+ " with new rating " +|| ratingValue ||+ "."
+          QRating.updateRating ratingValue feedbackDetails wasOfferedAssistance Nothing rideRating.id booking.riderId
+      whenJust feedbackAnswers $ \answers ->
+        unless (null answers) $
+          addDriverFeedbackAnswers ride booking.riderId (Just booking.merchantId) booking.merchantOperatingCityId (Just ratingValue) answers
+      calculateAverageRating booking.riderId merchant.minimumDriverRatesCount ratingValue person.totalRatings person.totalRatingScore
+      pure Success
 
 calculateAverageRating ::
   (EsqDBFlow m r, EncFlow m r, CacheFlow m r) =>

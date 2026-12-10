@@ -2,6 +2,8 @@
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
 import App
+import qualified CorporateShuttleLocalTimeTests
+import qualified CorporateShuttleTripRulesTests
 import qualified Data.Text as T
 import "rider-app" Environment
 import qualified EulerHS.Language as L
@@ -19,7 +21,6 @@ import Kernel.Utils.Common
 import Kernel.Utils.Dhall
 import Kernel.Utils.FlowLogging
 import OpenMeter.TransitionsSpec (openMeterTransitionsTests)
-import qualified StopDistanceTests
 import System.Environment (lookupEnv)
 import System.Environment as Env (setEnv)
 import Test.Tasty (defaultMain, testGroup)
@@ -41,4 +42,4 @@ main = do
 
   -- -- Let the Logs be flushed
   -- threadDelaySec (Seconds 10)
-  defaultMain $ testGroup "rider-app" [FavouriteBusCardTests.tests, FRFSSellerSigningKeyTests.tests, StopDistanceTests.tests, TimeWindowBookingTests.tests, openMeterTransitionsTests]
+  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FavouriteBusCardTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, openMeterTransitionsTests]

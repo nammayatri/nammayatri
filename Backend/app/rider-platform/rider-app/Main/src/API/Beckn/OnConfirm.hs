@@ -64,7 +64,8 @@ onConfirm authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subsc
       let bppBookingId = case onConfirmReq of
             DOnConfirm.RideAssigned rideAssignedReq -> rideAssignedReq.bppBookingId
             DOnConfirm.BookingConfirmed bookingConfirmedReq -> bookingConfirmedReq.bppBookingId
-      Redis.whenWithLockRedis (onConfirmLockKey bppBookingId.getId) 60 $ do
+      seatKey <- DOnConfirm.onConfirmLockScope bppBookingId transactionId
+      Redis.whenWithLockRedis (onConfirmLockKey seatKey) 60 $ do
         validatedReq <- DOnConfirm.validateRequest onConfirmReq transactionId isValueAddNP
         merchantOperatingCityId <- case validatedReq of
           DOnConfirm.ValidatedRideAssigned rideAssignedReq -> pure $ rideAssignedReq.booking.merchantOperatingCityId.getId
@@ -79,7 +80,7 @@ onConfirm authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subsc
               DOnConfirm.ValidatedRideAssigned rideAssignedReq -> rideAssignedReq.booking.tripCategory /= Just (OneWay MeterRide)
               _ -> True
           )
-          (Redis.whenWithLockRedis (onConfirmProcessingLockKey bppBookingId.getId) 60 $ DOnConfirm.onConfirm validatedReq)
+          (Redis.whenWithLockRedis (onConfirmProcessingLockKey seatKey) 60 $ DOnConfirm.onConfirm validatedReq)
     pure Ack
   where
     runInForkWithCheck message checkShouldFork action = do

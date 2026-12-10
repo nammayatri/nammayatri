@@ -118,6 +118,7 @@ import Domain.Types.SearchRequest
 import qualified Domain.Types.SearchTry as DSTry
 import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.VehicleServiceTier as DVST
+import Domain.Utils (mapConcurrentlyInChunks)
 import EulerHS.Prelude hiding (find, id, length)
 import Kernel.Beam.Lib.Utils (pushToKafka)
 import Kernel.External.Types
@@ -634,6 +635,9 @@ decrementSrdSentCount sentAt driverId = BTRecorder.decrementCounterOnly quoteRes
 defaultBulkDriverChunkSize :: Int
 defaultBulkDriverChunkSize = 50
 
+goHomeRouteCallConcurrency :: Int
+goHomeRouteCallConcurrency = 5
+
 chunksOfList :: Int -> [a] -> [[a]]
 chunksOfList _ [] = []
 chunksOfList n xs
@@ -897,13 +901,15 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
             return (goHomeReq, driver, Nothing)
         )
         randomDriverPool
-  let specialLocWarriorDrivers = filter (\driver -> driver.isSpecialLocWarrior) randomDriverPool -- specialLocWarriorDriversInfo <- Int.getSpecialLocWarriorDriverInfo specialLocWarriorDrivers
+  let specialLocWarriorDrivers = filter (\driver -> driver.isSpecialLocWarrior) randomDriverPool
   logDebug $ "MetroWarriorDebugging specialLocWarriorDrivers -----" <> show specialLocWarriorDrivers
   specialLocgoHomeRequests <-
-    withTimeAPI "driverPooling" "specialLocWarriorLookup" $
+    withTimeAPI "driverPooling" "specialLocWarriorLookup" $ do
+      warriorInfos <- Int.getSpecialLocWarriorDriverInfos (map (\driver -> driver.driverId.getId) specialLocWarriorDrivers)
+      let warriorInfoMap = Map.fromList $ map (\warrior -> (warrior.driverId.getId, warrior)) warriorInfos
       mapMaybeM
         ( \specialLocWarriorDriver -> runMaybeT $ do
-            driverInfo <- MaybeT $ Int.getSpecialLocWarriorDriverInfo specialLocWarriorDriver.driverId.getId
+            driverInfo <- MaybeT $ pure $ Map.lookup specialLocWarriorDriver.driverId.getId warriorInfoMap
             specialLocWarriorDriverInfo <- MaybeT $ return $ if driverInfo.isSpecialLocWarrior then Just driverInfo else Nothing
             preferredLocId <- MaybeT $ return specialLocWarriorDriverInfo.preferredPrimarySpecialLocId
             preferredLoc <- MaybeT $ TDI.getPreferredPrimarySpecialLoc (Just preferredLocId.getId)
@@ -989,7 +995,9 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
         }
 
     getRoutesForAllDrivers =
-      mapM
+      mapConcurrentlyInChunks
+        goHomeRouteCallConcurrency
+        "goHomeGetRoutes"
         ( \(ghReq, driver, mbPreferredSpecialLocId, driverGoHomePoolWithActualDistance) -> do
             routes <-
               Maps.getTripRoutes merchantId merchantOpCityId Nothing $

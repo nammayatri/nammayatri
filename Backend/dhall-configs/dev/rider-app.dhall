@@ -333,8 +333,8 @@ let RiderJobType =
       | BookingDepositExpiry
       | SilentReallocationExpiry
       | SendLegalPolicyNotification
-      | SharedCabDemandNudge
       | SendRideInvoiceEmail
+      | FinaliseShuttleSessions
       | FRFSTripCancel
       | FavouriteBusCardStart
       | FavouriteBusCardTick
@@ -344,8 +344,7 @@ let jobRetryOnExceptionMapx =
       [] : List { mapKey : RiderJobType, mapValue : Bool }
 
 let jobInfoMapx =
-      [ { mapKey = RiderJobType.SharedCabDemandNudge, mapValue = False }
-      , { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
+      [ { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
       , { mapKey = RiderJobType.ScheduledRidePopupToRider, mapValue = False }
       , { mapKey = RiderJobType.ScheduledRideNotificationsToRider
         , mapValue = True
@@ -386,6 +385,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.UpdateCRISRDSBalance, mapValue = True }
       , { mapKey = RiderJobType.FRFSSeatHoldReaper, mapValue = True }
       , { mapKey = RiderJobType.DailyPassStatusUpdate, mapValue = True }
+      , { mapKey = RiderJobType.FinaliseShuttleSessions, mapValue = True }
       , { mapKey = RiderJobType.PassExpiryReminderMaster, mapValue = True }
       , { mapKey = RiderJobType.SettlementReportIngestion, mapValue = True }
       , { mapKey = RiderJobType.ReconcileRewardInflight, mapValue = False }

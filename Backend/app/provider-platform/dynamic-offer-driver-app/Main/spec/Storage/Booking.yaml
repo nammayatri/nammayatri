@@ -329,6 +329,10 @@ Booking:
       kvFunction: updateOneWithKV
       params: [paymentStatus]
       where: id
+    updateNumberOfPassengers:
+      kvFunction: updateOneWithKV
+      params: [numberOfPassengers]
+      where: id
 
   constraints:
     id: PrimaryKey

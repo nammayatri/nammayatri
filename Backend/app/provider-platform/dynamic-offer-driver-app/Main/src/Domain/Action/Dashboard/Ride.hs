@@ -1414,6 +1414,15 @@ makeFareParam (DFP.RentalDetails DFP.FParamsRentalDetails {..}) =
         extraDistanceWithUnit = convertMetersToDistance distanceUnit extraDistance,
         ..
       }
+makeFareParam (DFP.SharedRouteDetails DFP.FParamsSharedRouteDetails {..}) =
+  Common.SharedRouteDetails
+    Common.FParamsSharedRouteDetails
+      { distanceFare = PriceAPIEntity distanceFare currency,
+        timeFare = PriceAPIEntity timeFare currency,
+        seatsFare = PriceAPIEntity seatsFare currency,
+        occupancyDiscount = PriceAPIEntity occupancyDiscount currency,
+        ..
+      }
 makeFareParam (DFP.InterCityDetails DFP.FParamsInterCityDetails {..}) =
   Common.InterCityDetails
     Common.FParamsInterCityDetails

@@ -121,6 +121,7 @@ library
       API.UI.Maps
       API.UI.ParkingBooking
       API.UI.PartnerOrganizationFRFS
+      API.UI.PartnerOrganizationOffer
       API.UI.Pass
       API.UI.Payment
       API.UI.PersonStats
@@ -241,6 +242,7 @@ library
       Domain.Action.Dashboard.AppManagement.PassOrganization
       Domain.Action.Dashboard.AppManagement.Payment
       Domain.Action.Dashboard.AppManagement.SeatLayout
+      Domain.Action.Dashboard.AppManagement.ShuttleInterest
       Domain.Action.Dashboard.AppManagement.StopRouteDetails
       Domain.Action.Dashboard.AppManagement.TicketDashboard
       Domain.Action.Dashboard.AppManagement.Tickets
@@ -395,6 +397,7 @@ library
       Domain.Action.UI.ParkingBooking
       Domain.Action.UI.PartnerBookingStatement
       Domain.Action.UI.PartnerOrganizationFRFS
+      Domain.Action.UI.PartnerOrganizationOffer
       Domain.Action.UI.Pass
       Domain.Action.UI.PassDetails
       Domain.Action.UI.Payment
@@ -424,6 +427,7 @@ library
       Domain.Action.UI.Select
       Domain.Action.UI.Serviceability
       Domain.Action.UI.SharedCabInternal
+      Domain.Action.UI.ShuttleInterest
       Domain.Action.UI.SocialLogin
       Domain.Action.UI.Sos
       Domain.Action.UI.SpecialZoneQuote
@@ -473,6 +477,7 @@ library
       Domain.Types.Extra.Ride
       Domain.Types.Extra.RiderConfig
       Domain.Types.Extra.RiderPreferences
+      Domain.Types.Extra.ShuttleInterest
       Domain.Types.Extra.TicketBooking
       Domain.Types.Extra.VendorSplitDetails
       Domain.Types.FarePolicy.FareProductType
@@ -488,6 +493,7 @@ library
       Domain.Types.RouteDetailsAPI
       Domain.Types.RouteStopMapping
       Domain.Types.RouteStopTimeTable
+      Domain.Types.ShuttleTrip
       Domain.Types.Station
       Domain.Types.TicketDashboard
       Domain.Types.TicketKapture
@@ -596,6 +602,13 @@ library
       SharedLogic.Cancel
       SharedLogic.CancellationFee
       SharedLogic.Confirm
+      SharedLogic.CorporateMembership
+      SharedLogic.CorporateShuttle.Config
+      SharedLogic.CorporateShuttle.Planning
+      SharedLogic.CorporateShuttle.PlanTrip
+      SharedLogic.CorporateShuttle.TripRules
+      SharedLogic.CorporateShuttle.Trips
+      SharedLogic.CorporateShuttle.TripStops
       SharedLogic.CreateFareForMultiModal
       SharedLogic.DisplayBookingId
       SharedLogic.DriverNumber
@@ -610,6 +623,7 @@ library
       SharedLogic.External.LocationTrackingService.Flow
       SharedLogic.External.LocationTrackingService.Types
       SharedLogic.External.Nandi.API.Nandi
+      SharedLogic.External.Nandi.FeedTrip
       SharedLogic.External.Nandi.Flow
       SharedLogic.External.Nandi.Types
       SharedLogic.FareBreakdown
@@ -703,6 +717,7 @@ library
       SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
       SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
       SharedLogic.Scheduler.Jobs.FavouriteBusCard
+      SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
       SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
       SharedLogic.Scheduler.Jobs.FRFSTripCancel
       SharedLogic.Scheduler.Jobs.MetroBusinessHour
@@ -722,7 +737,6 @@ library
       SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
       SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
       SharedLogic.Scheduler.Jobs.SettlementReportIngestion
-      SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
       SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
       SharedLogic.Scheduler.Jobs.UnblockCustomer
       SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
@@ -730,18 +744,8 @@ library
       SharedLogic.Search
       SharedLogic.Serviceability
       SharedLogic.Settlement
-      SharedLogic.SharedCab.Booking
-      SharedLogic.SharedCab.Config
-      SharedLogic.SharedCab.Demand
-      SharedLogic.SharedCab.DemandNudge
-      SharedLogic.SharedCab.Interest
-      SharedLogic.SharedCab.LegState
-      SharedLogic.SharedCab.Lts
-      SharedLogic.SharedCab.Schedule
-      SharedLogic.SharedCab.WalkUp
-      SharedLogic.SharedRoute.Knobs
-      SharedLogic.SharedRoute.Manifest
-      SharedLogic.SharedRoute.Passenger
+      SharedLogic.SharedRoute.Passengers
+      SharedLogic.SharedRoute.Seats
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
@@ -1042,6 +1046,7 @@ library
       API.Action.DashboardAuth.AppManagement.PassOrganization
       API.Action.DashboardAuth.AppManagement.Payment
       API.Action.DashboardAuth.AppManagement.SeatLayout
+      API.Action.DashboardAuth.AppManagement.ShuttleInterest
       API.Action.DashboardAuth.AppManagement.StopRouteDetails
       API.Action.DashboardAuth.AppManagement.TicketDashboard
       API.Action.DashboardAuth.AppManagement.Tickets
@@ -1143,6 +1148,7 @@ library
       API.Action.UI.RiderLocation
       API.Action.UI.RiderPreferences
       API.Action.UI.SharedCabInternal
+      API.Action.UI.ShuttleInterest
       API.Action.UI.SocialLogin
       API.Action.UI.Sos
       API.Action.UI.SupportBot
@@ -1166,6 +1172,7 @@ library
       API.Types.Dashboard.AppManagement.Endpoints.PassOrganization
       API.Types.Dashboard.AppManagement.Endpoints.Payment
       API.Types.Dashboard.AppManagement.Endpoints.SeatLayout
+      API.Types.Dashboard.AppManagement.Endpoints.ShuttleInterest
       API.Types.Dashboard.AppManagement.Endpoints.StopRouteDetails
       API.Types.Dashboard.AppManagement.Endpoints.TicketDashboard
       API.Types.Dashboard.AppManagement.Endpoints.Tickets
@@ -1179,6 +1186,7 @@ library
       API.Types.Dashboard.AppManagement.PassOrganization
       API.Types.Dashboard.AppManagement.Payment
       API.Types.Dashboard.AppManagement.SeatLayout
+      API.Types.Dashboard.AppManagement.ShuttleInterest
       API.Types.Dashboard.AppManagement.StopRouteDetails
       API.Types.Dashboard.AppManagement.TicketDashboard
       API.Types.Dashboard.AppManagement.Tickets
@@ -1308,6 +1316,7 @@ library
       API.Types.UI.RiderLocation
       API.Types.UI.RiderPreferences
       API.Types.UI.SharedCabInternal
+      API.Types.UI.ShuttleInterest
       API.Types.UI.SocialLogin
       API.Types.UI.Sos
       API.Types.UI.SupportBot
@@ -1421,6 +1430,7 @@ library
       Domain.Types.ParcelDetails
       Domain.Types.ParkingTransaction
       Domain.Types.PartnerInvoiceDataLog
+      Domain.Types.PartnerOfferEnrollment
       Domain.Types.PartnerOrganization
       Domain.Types.PartnerOrgConfig
       Domain.Types.PartnerOrgStation
@@ -1475,6 +1485,7 @@ library
       Domain.Types.SeatManagement
       Domain.Types.ServiceCategory
       Domain.Types.ServicePeopleCategory
+      Domain.Types.ShuttleInterest
       Domain.Types.SpecialOccasion
       Domain.Types.SpecialZoneQuote
       Domain.Types.StationsExtraInformation
@@ -1602,6 +1613,7 @@ library
       Storage.Beam.ParcelDetails
       Storage.Beam.ParkingTransaction
       Storage.Beam.PartnerInvoiceDataLog
+      Storage.Beam.PartnerOfferEnrollment
       Storage.Beam.PartnerOrganization
       Storage.Beam.PartnerOrgConfig
       Storage.Beam.PartnerOrgStation
@@ -1655,6 +1667,7 @@ library
       Storage.Beam.SeatManagement
       Storage.Beam.ServiceCategory
       Storage.Beam.ServicePeopleCategory
+      Storage.Beam.ShuttleInterest
       Storage.Beam.SpecialOccasion
       Storage.Beam.SpecialZoneQuote
       Storage.Beam.StationsExtraInformation
@@ -1867,6 +1880,7 @@ library
       Storage.Queries.ParcelDetails
       Storage.Queries.ParkingTransaction
       Storage.Queries.PartnerInvoiceDataLog
+      Storage.Queries.PartnerOfferEnrollment
       Storage.Queries.PartnerOrganization
       Storage.Queries.PartnerOrgConfig
       Storage.Queries.PartnerOrgStation
@@ -1920,6 +1934,7 @@ library
       Storage.Queries.SeatManagement
       Storage.Queries.ServiceCategory
       Storage.Queries.ServicePeopleCategory
+      Storage.Queries.ShuttleInterest
       Storage.Queries.SpecialOccasion
       Storage.Queries.SpecialZoneQuote
       Storage.Queries.StationsExtraInformation
@@ -2064,6 +2079,7 @@ library
     , servant-xml
     , sessionizer-metrics
     , shared-services
+    , shuttle-route-planner
     , singletons
     , singletons-th
     , special-zone-a
@@ -2089,6 +2105,7 @@ library
     , xml-conduit
     , xmlbf
     , yudhishthira
+    , zip-archive
     , zlib
   default-language: Haskell2010
   if flag(Local)
@@ -2234,6 +2251,7 @@ executable rider-app-exe
     , xml-conduit
     , xmlbf
     , yudhishthira
+    , zip-archive
     , zlib
   default-language: Haskell2010
   if flag(Local)
@@ -2245,6 +2263,8 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      CorporateShuttleLocalTimeTests
+      CorporateShuttleTripRulesTests
       FavouriteBusCardTests
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
@@ -2365,6 +2385,7 @@ test-suite rider-app-test
     , servant-openapi3
     , servant-server
     , servant-xml
+    , shuttle-route-planner
     , singletons
     , singletons-th
     , split
@@ -2391,5 +2412,6 @@ test-suite rider-app-test
     , xml-conduit
     , xmlbf
     , yudhishthira
+    , zip-archive
     , zlib
   default-language: Haskell2010

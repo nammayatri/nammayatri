@@ -435,6 +435,8 @@ fetchDynamicPickupMetrics driverPoolConfig searchReq pool =
           logWarning $ "Display pickup distance/duration fetch failed for searchReq " <> searchReq.id.getId <> ", falling back to the pooling provider's values: " <> show err
           pure M.empty
 
+-- The fare a driver is offered. A shared-route run is offered at its floor (sharing = Nothing: no seats counted, so
+-- minSeats are charged); its fare is settled on the seats that rode at ride end (Domain.Action.UI.Ride.EndRide).
 getBaseFare ::
   ( MonadFlow m,
     Redis.HedisFlow m r,
@@ -464,6 +466,7 @@ getBaseFare searchTry searchReq farePolicy vehicleAge tripQuoteDetail transporte
     Fare.calculateFareParameters
       Fare.CalculateFareParametersParams
         { farePolicy = farePolicy',
+          sharing = Nothing,
           computationPhase = Fare.FCEstimate,
           mbCapConfig = Nothing,
           mbEstimateFareParams = Nothing,

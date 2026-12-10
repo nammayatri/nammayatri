@@ -61,6 +61,8 @@ type BackendBasedCallAPI =
            :> "call"
            :> ( "customer"
                   :> TokenAuth
+                  -- a shared-route run: the seat (rider-platform booking id) whose rider to call
+                  :> QueryParam "bookingId" Text
                   :> Post '[JSON] DCall.CallRes
                   :<|> Capture "callId" (Id SCS.CallStatus)
                     :> "status"
@@ -153,8 +155,8 @@ addCampaignDataHandler :: FlowServer OzonetelCampaignAPI
 addCampaignDataHandler = addCampaignData
 
 -- | Try to initiate a call driver -> customer
-initiateCallToCustomer :: Id SRide.Ride -> (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> FlowHandler DCall.CallRes
-initiateCallToCustomer rideId (personId, _, merchantOpCityId) = withFlowHandlerAPI . withPersonIdLogTag personId $ DCall.initiateCallToCustomer rideId merchantOpCityId
+initiateCallToCustomer :: Id SRide.Ride -> (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> FlowHandler DCall.CallRes
+initiateCallToCustomer rideId (personId, _, merchantOpCityId) mbSeatBookingId = withFlowHandlerAPI . withPersonIdLogTag personId $ DCall.initiateCallToCustomer rideId merchantOpCityId mbSeatBookingId
 
 callStatusCallback :: DCall.CallCallbackReq -> FlowHandler DCall.CallCallbackRes
 callStatusCallback = withFlowHandlerAPI . DCall.callStatusCallback

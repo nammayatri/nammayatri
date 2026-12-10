@@ -402,7 +402,7 @@ getBaseVariantFarePolicy transporterConfig mbFromLocation mbToLocation merchantO
   mbBaseVariantFarePolicy <- join <$> traverse (\fareProduct -> getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId Nothing Nothing mbAppDynamicLogicVersion mbSpecialLocName mbSpecialZoneId fareProduct configsInExperimentVersions dpInputsList (Just transporterConfig) Nothing) mbBaseVariantCarFareProduct
   case mbBaseVariantFarePolicy of
     Just baseVariantFullFarePolicy -> do
-      parameters <- calculateFareParametersForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId
+      parameters <- calculateFareParametersForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId Nothing
       let estimatedFare = SFC.fareSum parameters (Just [])
       -- estimatedFare <- calculateFareForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId
       return $ Just estimatedFare
@@ -521,7 +521,7 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
               let addtionalFarePerKm = toRational $ fromMaybe 0 vehicleServiceTierItem.fareAdditionPerKmOverBaseServiceTier
               let mbAdditionalFare = mbDistance <&> \distance -> toHighPrecMoney ((fromIntegral distance.getMeters / 1000 :: Rational) * addtionalFarePerKm)
               let fareWithAddition = fromMaybe 0.0 mbBaseVaraintCarPrice + fromMaybe 0.0 mbAdditionalFare
-              parameters <- withTimeAPI "farePolicy" "fullFarePolicy.baseVariantFareParameters" $ calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration fareProduct.merchantOperatingCityId
+              parameters <- withTimeAPI "farePolicy" "fullFarePolicy.baseVariantFareParameters" $ calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration fareProduct.merchantOperatingCityId Nothing
               let estimatedFare = SFC.fareSum parameters (Just [])
               if fareWithAddition > estimatedFare
                 then do
@@ -545,14 +545,15 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
 updateCongestionChargeMultiplier :: FarePolicyD.FarePolicy -> Maybe FarePolicyD.CongestionChargeMultiplier -> Maybe DDriverExtraFeeBounds.DriverExtraFeeBounds -> FarePolicyD.FarePolicy
 updateCongestionChargeMultiplier FarePolicyD.FarePolicy {..} congestionMultiplier driverExtraFeeBounds' = FarePolicyD.FarePolicy {congestionChargeMultiplier = congestionMultiplier, driverExtraFeeBounds = maybe driverExtraFeeBounds (NE.nonEmpty . pure) driverExtraFeeBounds', ..}
 
-calculateFareParametersForFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r) => FarePolicyD.FullFarePolicy -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> m DFareParameters.FareParameters
-calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration merchantOperatingCityId = do
+calculateFareParametersForFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r) => FarePolicyD.FullFarePolicy -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> Maybe SFC.SharingParams -> m DFareParameters.FareParameters
+calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration merchantOperatingCityId mbSharing = do
   currency <- SMerchant.getCurrencyByMerchantOpCity merchantOperatingCityId
   distanceUnit <- SMerchant.getDistanceUnitByMerchantOpCity merchantOperatingCityId
   now <- getCurrentTime
   let params =
         SFC.CalculateFareParametersParams
           { farePolicy = fullFarePolicy,
+            sharing = mbSharing,
             computationPhase = SFC.FCEstimate,
             mbCapConfig = Nothing,
             mbEstimateFareParams = Nothing,
@@ -790,6 +791,17 @@ mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTol
       FarePolicyD.RentalDetails det -> mkAdditionalRentalBreakups det
       FarePolicyD.InterCityDetails det -> mkAdditionalInterCityBreakups det
       FarePolicyD.AmbulanceDetails det -> mkAdditionalAmbulanceBreakups det
+      FarePolicyD.SharedRouteDetails det -> mkAdditionalSharedRouteBreakups det
+    -- the run's rate card: its base, per km and per minute; the seat side is told in each seat's on_init
+    mkAdditionalSharedRouteBreakups det = do
+      let minFareItem = mkBreakupItem (show Tags.MIN_FARE) . mkValue $ show det.baseFare
+          perKmRateItem = mkBreakupItem (show Tags.PLANNED_PER_KM_CHARGE) . mkValue $ show det.perKmRate
+          mbPerMinRateItem = det.perMinRate <&> \rate -> mkBreakupItem (show Tags.PER_MINUTE_CHARGE) (mkValue $ show rate)
+      [minFareItem, perKmRateItem] <> maybeToList mbPerMinRateItem
+        <> (waitingChargeBreakups det.waitingChargeInfo)
+        <> (oldNightShiftChargeBreakups det.nightShiftCharge)
+        <> (newNightShiftChargeBreakups det.nightShiftCharge)
+
     mkAdditionalRentalBreakups det = do
       let minFareCaption = show Tags.MIN_FARE
           minFareItem = mkBreakupItem minFareCaption . mkValue $ show det.baseFare

@@ -48,8 +48,10 @@ import Servant hiding (throwError)
 import qualified SharedLogic.Booking as SBooking
 import SharedLogic.Cancel
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.SharedRoute.Run as Run
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
+import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -103,11 +105,14 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
         then OSRInit.buildOndcScheduledRideInitReq transactionId reqV2 dInitReq
         else pure dInitReq
 
+    -- a seat on a shared-route run names the run it is on; the run (its search request, quote and booking, all keyed by
+    -- the run) is made on the first seat's init, so the quote every seat's init is validated against exists
+    whenJust dInitReq'.sharedRun $ \runSpec -> do
+      transporter <- QM.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
+      runMoc <- CQMOC.findByMerchantIdAndCity transporterId dInitReq'.bapCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantId: " <> transporterId.getId <> " city: " <> show dInitReq'.bapCity)
+      void $ Run.ensureRunFromInit transporter runMoc (Run.RunOrigin {bapId = dInitReq'.bapId, bapUri = dInitReq'.bapUri}) runSpec
     let txnId = Just transactionId
-        initFulfillmentId =
-          case dInitReq'.fulfillmentId of
-            DInit.DriverQuoteId (Id fId) -> fId
-            DInit.QuoteId (Id fId) -> fId
+        initFulfillmentId = DInit.initLockScope dInitReq' transactionId
     Redis.whenWithLockRedis (initLockKey initFulfillmentId) 60 $ do
       mbProcessed :: Maybe Text <- Redis.withMasterRedis $ Redis.get (initProcessedKey initFulfillmentId)
       unless (isJust mbProcessed) $ do

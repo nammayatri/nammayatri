@@ -290,7 +290,7 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
   now <- getCurrentTime
   let fromLocation = booking.fromLocation
       (toLocation, stops) = case booking.bookingDetails of
-        DB.OneWayDetails details -> (Just details.toLocation, details.stops)
+        DB.OneWayDetails details -> (Just details.toLocation, DB.ownStops booking.tripCategory details.stops)
         DB.RentalDetails details -> (details.stopLocation, details.stops)
         -- EasyBooking is destination-less: no toLocation, no stops.
         DB.EasyBookingDetails _ -> (Nothing, [])

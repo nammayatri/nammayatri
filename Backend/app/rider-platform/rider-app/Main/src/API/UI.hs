@@ -48,6 +48,7 @@ import qualified API.Action.UI.RideFeedback as RideFeedback
 import qualified API.Action.UI.RidePayment as RidePayment
 import qualified API.Action.UI.RiderLocation as RiderLocation
 import qualified API.Action.UI.RiderPreferences as RiderPreferences
+import qualified API.Action.UI.ShuttleInterest as ShuttleInterest
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.Sos as SosApi
 import qualified API.Action.UI.SupportBot as SupportBot
@@ -82,6 +83,7 @@ import qualified API.UI.Issue as Issue
 import qualified API.UI.Maps as MapsProxy
 import qualified API.UI.ParkingBooking as ParkingBooking
 import qualified API.UI.PartnerOrganizationFRFS as PartnerOrgFRFS
+import qualified API.UI.PartnerOrganizationOffer as PartnerOrgOffer
 import qualified API.UI.Pass as Pass
 import qualified API.UI.Payment as Payment
 import qualified API.UI.PersonStats as PersonStats
@@ -184,6 +186,7 @@ type API =
            :<|> BlackListDriver.API
            :<|> PartnerOrgFRFS.API
            :<|> FleetSync.API
+           :<|> PartnerOrgOffer.API
            :<|> TriggerFCM.API
            :<|> MultimodalConfirm.API
            :<|> AssetManifest.API
@@ -215,6 +218,7 @@ type API =
            :<|> Dispatcher.API
            :<|> PartnerBookingStatement.API
            :<|> PassDetails.API
+           :<|> ShuttleInterest.API
            :<|> ChangeServiceTier.API
            :<|> AddBaggage.API
            :<|> ZendeskSdkToken.API
@@ -329,6 +333,7 @@ handler =
     :<|> BlackListDriver.handler
     :<|> PartnerOrgFRFS.handler
     :<|> FleetSync.handler
+    :<|> PartnerOrgOffer.handler
     :<|> TriggerFCM.handler
     :<|> MultimodalConfirm.handler
     :<|> AssetManifest.handler
@@ -360,6 +365,7 @@ handler =
     :<|> Dispatcher.handler
     :<|> PartnerBookingStatement.handler
     :<|> PassDetails.handler
+    :<|> ShuttleInterest.handler
     :<|> ChangeServiceTier.handler
     :<|> AddBaggage.handler
     :<|> ZendeskSdkToken.handler

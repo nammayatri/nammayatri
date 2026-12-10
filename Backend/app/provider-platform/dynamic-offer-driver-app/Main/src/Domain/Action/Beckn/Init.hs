@@ -17,6 +17,7 @@ module Domain.Action.Beckn.Init where
 import BecknV2.OnDemand.Settlement (PaymentChargeDetails)
 import qualified BecknV2.OnDemand.Types as Spec
 -- import qualified Domain.Action.UI.DemandHotspots as DemandHotspots
+import Data.List (findIndex)
 import Domain.Types
 import qualified Domain.Types.AddOnConfig as DAddOnConfig
 import qualified Domain.Types.Booking as DRB
@@ -35,10 +36,13 @@ import qualified Domain.Types.Quote as DQ
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchTry as DST
+import Domain.Types.SharedRoute (SharedRunSpec, perSeatKey)
 import qualified Domain.Types.Trip as DTrip
 import qualified Domain.Types.VehicleServiceTier as Fields
 import qualified Domain.Types.VehicleVariant as Veh
 import Kernel.Beam.Functions
+import qualified Kernel.External.Maps as Maps
+import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Randomizer (getRandomElement)
@@ -47,8 +51,10 @@ import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Common
 import Kernel.Types.Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.SessionizerMetrics.Types.Event
@@ -85,6 +91,7 @@ import Tools.Error
 import Tools.Event
 import qualified Tools.Fields as Fields
 -- import qualified Tools.Maps as Maps
+import qualified Tools.Maps as TMaps
 import qualified Tools.Metrics.ARDUBPPMetrics as BPPMetrics
 
 data FulfillmentId = QuoteId (Id DQ.Quote) | DriverQuoteId (Id DDQ.DriverQuote)
@@ -120,12 +127,21 @@ data InitReq = InitReq
     -- | The group's counts, sent at confirm for quotes, which have no select step.
     numberOfPassengers :: Maybe Int,
     numberOfCheckInBags :: Maybe Int,
-    numberOfCabinBags :: Maybe Int
+    numberOfCabinBags :: Maybe Int,
+    -- | A seat on a shared-route run: the run the seat is on (tag group SHARED_RUN_INFO). The run is made from the
+    -- first seat's init (API.Beckn.Init, SharedLogic.SharedRoute.Run.ensureRunFromInit); its quote is the item.
+    sharedRun :: Maybe SharedRunSpec,
+    -- | The fulfillment's start and end as the BAP sent them: a seat's own pickup and drop, which price the seat
+    -- (the run's fare policy priced for one seat, Domain.Action.Beckn.Init.handler); the quote's pickup and drop otherwise
+    pickupPoint :: Maybe LatLong,
+    dropPoint :: Maybe LatLong
   }
 
 data InitReqDetails = InitReqDeliveryDetails DTDD.DeliveryDetails
 
-data ValidatedInitQuote = ValidatedQuote DQ.Quote | ValidatedEstimate DDQ.DriverQuote DST.SearchTry
+-- | What an init was validated against: a driver's quote (dynamic offer), a static quote, or a shared-route run's quote
+-- with the run's one booking, which every seat's init binds to.
+data ValidatedInitQuote = ValidatedQuote DQ.Quote | ValidatedEstimate DDQ.DriverQuote DST.SearchTry | ValidatedSharedRun DQ.Quote DRB.Booking
 
 data ValidatedInitReq = ValidatedInitReq
   { searchRequest :: DSR.SearchRequest,
@@ -148,6 +164,15 @@ data InitRes = InitRes
     riderGender :: Maybe Text
   }
 
+-- | What an init is locked on: its fulfillment, since a quote serves one search. A shared-route run's one quote is inited
+-- by every seat on the run, each with its own transaction, so a seat's lock is its own.
+initLockScope :: InitReq -> Text -> Text
+initLockScope req transactionId = perSeatKey (isJust req.sharedRun) fulfillmentId transactionId
+  where
+    fulfillmentId = case req.fulfillmentId of
+      DriverQuoteId (Id fId) -> fId
+      QuoteId (Id fId) -> fId
+
 handler ::
   ( ServiceFlow m r,
     CacheFlow m r,
@@ -161,7 +186,8 @@ handler ::
     HasRequestId r,
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     Redis.HedisLTSFlowEnv r,
-    HasField "gateNotifiedKeyShards" r Int
+    HasField "gateNotifiedKeyShards" r Int,
+    BeamFlow m r
   ) =>
   Id DM.Merchant ->
   InitReq ->
@@ -198,6 +224,20 @@ handler merchantId req validatedReq = do
         QST.updateStatus DST.COMPLETED (searchTry.id)
         QST.markReallocationOutcome searchTry
         return (booking, Just driverQuote.driverName, Just driverQuote.driverId.getId)
+      ValidatedSharedRun _ runBooking -> do
+        -- the run's booking stands for the seat; the fare the rider platform is told is the seat's own: the run's fare
+        -- policy priced for one seat (SharingParams SeatFare), the rider's stop to their drop, at the run's occupancy
+        case (req.pickupPoint, req.dropPoint) of
+          (Just pickupPoint, Just dropPoint) -> do
+            fullFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback runBooking.quoteId >>= fromMaybeM (InternalError $ "shared run " <> runBooking.id.getId <> " has no fare policy")
+            legDistance <- (.distance) <$> TMaps.getDistance merchantId runBooking.merchantOperatingCityId (Just runBooking.id.getId) Maps.GetDistanceReq {origin = pickupPoint, destination = dropPoint, travelMode = Just Maps.CAR, distanceUnit = runBooking.distanceUnit, sourceDestinationMapping = Nothing}
+            let runStops = searchRequest.fromLocation : searchRequest.stops <> maybeToList searchRequest.toLocation
+                stopIndex point = findIndex (\stop -> getHighPrecMeters (distanceBetweenInMeters point (LatLong stop.lat stop.lon)) <= 30) runStops
+                stopsPassed = mfilter (> 0) ((-) <$> stopIndex dropPoint <*> stopIndex pickupPoint)
+                sharing = FC.SharingParams {pricedFor = FC.SeatFare, seatsSold = fromMaybe 0 runBooking.numberOfPassengers, seatCapacity = runBooking.vehicleServiceTierSeatingCapacity, seatLegDistance = Just legDistance, seatStopsPassed = stopsPassed}
+            seatFareParams <- SFP.calculateFareParametersForFarePolicy fullFarePolicy (Just legDistance) Nothing runBooking.merchantOperatingCityId (Just sharing)
+            return (runBooking {DRB.estimatedFare = FC.fareSum seatFareParams Nothing, DRB.fareParams = seatFareParams}, Nothing, Nothing)
+          _ -> return (runBooking, Nothing, Nothing)
       ValidatedQuote validatedQuote -> do
         (searchRequestWithLuggage, quote) <- applyPassengerLuggageToQuote req searchRequest validatedQuote
         booking <- buildBooking (mkBuildBookingReq DRB.NEW (Just riderDetails.id) req.mbRiderName) searchRequestWithLuggage quote SLT.PERSONAL quote.id.getId quote.tripCategory now mbPaymentMethod paymentUrl Nothing req.initReqDetails searchRequest.configInExperimentVersions Nothing Nothing Nothing Nothing Nothing Nothing Nothing quote.addOnData
@@ -605,7 +645,13 @@ validateRequest _merchantId req isOndcScheduledRideSupportEnabled = do
       -- Pilot-gated, like every other add-on touchpoint.
       when isOndcScheduledRideSupportEnabled $
         SAddOn.verifyAddOnEcho quote.addOnData searchRequest.merchantOperatingCityId (Just quote.vehicleServiceTier) req.addOns
-      return $ ValidatedInitReq {searchRequest, quote = ValidatedQuote quote}
+      quoteKind <-
+        if DTrip.isSharedRouteTrip quote.tripCategory
+          then -- a shared-route run's quote: the run's one booking stands for every seat (the rider platform keeps a booking
+          -- per rider); made with the quote from the first seat's init (API.Beckn.Init), its id the quote's
+            ValidatedSharedRun quote <$> (QRB.findById (Id quote.id.getId) >>= fromMaybeM (BookingDoesNotExist $ "shared run " <> quote.id.getId))
+          else pure (ValidatedQuote quote)
+      return $ ValidatedInitReq {searchRequest, quote = quoteKind}
   where
     callWithErrorHandling transactionId action = do
       exep <- withTryCatch "init:validateRequest:callWithErrorHandling" action

@@ -71,6 +71,7 @@ data RiderConfig = RiderConfig
     cancellationRateThresholdMonthly :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cancellationRateThresholdWeekly :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cancellationRateWindow :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    corporateShuttleConfig :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.CorporateShuttleConfig,
     csAlertTriggerDelay :: Kernel.Prelude.NominalDiffTime,
     cxAgentDetails :: Kernel.Prelude.Maybe [IssueManagement.Common.CxAgentDetails],
     dailyConditionCooldownTimeHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -235,7 +236,6 @@ data RiderConfig = RiderConfig
     sensitiveWordsForExactMatch :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     serviceTierRelationshipCfg :: Kernel.Prelude.Maybe [Domain.Types.RiderConfig.ServiceTierRelationshipCfg],
     settleCancellationFeeBeforeNextRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    sharedCabConfig :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.SharedCabConfig,
     silentReallocationWindowSeconds :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     singleModeWalkSpeed :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     smsOtpAllowedCountryCodes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
@@ -298,6 +298,23 @@ data BusTrackingConfig = BusTrackingConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
+data CorporateShuttleConfig = CorporateShuttleConfig
+  { allowNewStops :: Kernel.Prelude.Bool,
+    bannerCompanyIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    bannerEnabled :: Kernel.Prelude.Bool,
+    bannerForUnverifiedRiders :: Kernel.Prelude.Bool,
+    changeWindowSec :: Kernel.Prelude.Int,
+    confirmBeforeSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    driverDetailsBeforeSec :: Kernel.Prelude.Int,
+    nearestStopsCount :: Kernel.Prelude.Int,
+    planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
+    requireSubscription :: Kernel.Prelude.Bool,
+    seatsPerShuttle :: Kernel.Prelude.Int,
+    showRideBeforeSec :: Kernel.Prelude.Int,
+    stopSnapMeters :: Kernel.Prelude.Int
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+
 data ExternalSOSConfig = ExternalSOSConfig
   { flow :: Domain.Types.RiderConfig.ExternalSOSFlow,
     latLonRequired :: Kernel.Prelude.Bool,
@@ -337,22 +354,21 @@ data ServiceTierSource
   | QUOTES
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data SharedCabConfig = SharedCabConfig
-  { demandNudgeEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    enabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    ltsMaxAgeSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    maxNearbyDemandStands :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nearbyDemandRadiusM :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeIdleRadiusM :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeIntervalSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeMaxIdleDriversPerRoute :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeMaxLookupsPerCity :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeMaxOptionsPerDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeMergeRadiusM :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeMinRequestsPerRider :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeMinRiders :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeSessionSeenSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    nudgeWindowSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+data ShuttlePlannerConfig = ShuttlePlannerConfig
+  { autoSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    bufferMaxMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    bufferWarnMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    defaultPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    isolatedMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxPickupShiftMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxRideMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersPerAuto :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersPerShuttle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersToRun :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    testMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 

@@ -42,6 +42,7 @@ import qualified Storage.Queries.FarePolicy.FarePolicyAmbulanceDetailsSlab as Qu
 import qualified Storage.Queries.FarePolicy.FarePolicyInterCityDetails as QueriesFPICD
 import qualified Storage.Queries.FarePolicy.FarePolicyProgressiveDetails as QueriesFPPD
 import qualified Storage.Queries.FarePolicy.FarePolicyRentalDetails as QueriesFPRD
+import qualified Storage.Queries.FarePolicy.FarePolicySharedRouteDetails as QueriesFPSRD
 import qualified Storage.Queries.FarePolicy.FarePolicySlabsDetails.FarePolicySlabsDetailsSlab as QueriesFPSDS
 
 findById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id FarePolicy -> m (Maybe FarePolicy)
@@ -100,6 +101,7 @@ update' farePolicy = do
     RentalDetails _ -> pure ()
     InterCityDetails _ -> pure ()
     AmbulanceDetails _ -> pure ()
+    SharedRouteDetails _ -> pure ()
 
 create :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => FarePolicy -> m ()
 create farePolicy = do
@@ -116,6 +118,8 @@ create farePolicy = do
       QueriesFPRD.create (farePolicy.id, fPRD)
     InterCityDetails fPICD ->
       QueriesFPICD.create (farePolicy.id, fPICD)
+    SharedRouteDetails fPSRD ->
+      QueriesFPSRD.create (farePolicy.id, fPSRD)
   createWithKV farePolicy
 
 delete :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id FarePolicy -> m ()
@@ -124,6 +128,7 @@ delete farePolicyId = do
   QueriesFPPD.delete farePolicyId
   QueriesFPRD.delete farePolicyId
   QueriesFPICD.delete farePolicyId
+  QueriesFPSRD.delete farePolicyId
   QueriesFPSDS.deleteAll' farePolicyId
   QueriesFPAD.delete farePolicyId
   deleteWithKV [Se.Is BeamFP.id $ Se.Eq (getId farePolicyId)]
@@ -179,6 +184,7 @@ data FarePolicyHandler m = FarePolicyHandler
     findAllSlabDetailsSlabs :: m [BeamFPSS.FullFarePolicySlabsDetailsSlab],
     findRentalDetails :: m (Maybe Domain.FullFarePolicyRentalDetails),
     findInterCityDetails :: m (Maybe Domain.FullFarePolicyInterCityDetails),
+    findSharedRouteDetails :: m (Maybe Domain.FullFarePolicySharedRouteDetails),
     findAllAmbulanceDetailsSlabs :: m [BeamFPAD.FullFarePolicyAmbulanceDetailsSlab],
     findAllAdditionalCharges :: m [DTAC.ConditionalCharges]
   }
@@ -194,6 +200,7 @@ mkBeamFarePolicyHandler BeamFP.FarePolicyT {..} =
       findAllSlabDetailsSlabs = QueriesFPSDS.findAll' (Id id),
       findRentalDetails = QueriesFPRD.findById' (Id id),
       findInterCityDetails = QueriesFPICD.findById' (Id id),
+      findSharedRouteDetails = QueriesFPSRD.findById' (Id id),
       findAllAmbulanceDetailsSlabs = QueriesFPAD.findById' (Id id),
       findAllAdditionalCharges = QueriesAdditionalCharges.findAllByFp id
     }
@@ -234,6 +241,11 @@ fromTTypeFarePolicy handler BeamFP.FarePolicyT {commissionChargeConfig = beamCom
         let slabs = snd <$> fullAmbulanceSlabs
         case nonEmpty slabs of
           Just nESlabs -> return $ Just (AmbulanceDetails (FPAmbulanceDetails nESlabs))
+          Nothing -> return Nothing
+      SharedRoute -> do
+        mFPSRD <- handler.findSharedRouteDetails
+        case mFPSRD of
+          Just (_, fPSRD) -> return $ Just (SharedRouteDetails fPSRD)
           Nothing -> return Nothing
   conditionalCharges <- handler.findAllAdditionalCharges
   case mFarePolicyDetails of

@@ -32,6 +32,7 @@ module Domain.Action.UI.DriverWallet
     counterpartyFromRole,
     mkDriverWalletFinanceCtx,
     referenceTypeToItemName,
+    isVatMerchant,
   )
 where
 
@@ -501,6 +502,7 @@ walletNonEarningRefs =
   [ walletReferencePayout,
     walletReferencePGPayoutCharges,
     walletReferenceTopup,
+    WalletSubscription.walletReferenceAutopayRecharge,
     walletReferenceAirportCashRecharge,
     walletReferenceAirportCashWithdrawal
   ]
@@ -516,7 +518,7 @@ fetchWalletLedgerEntries ::
   UTCTime ->
   m [FLedgerEntry.LedgerEntry]
 fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate = do
-  let allRefs = walletCreditRefs ++ [walletReferenceAirportCashWithdrawal, walletReferenceGateDriverFee, walletReferencePayout]
+  let allRefs = walletSummaryRefs
   entries <-
     QLedgerEntry.findByAccountsWithConcernedIndividual
       accountIds
@@ -546,9 +548,25 @@ fetchWalletRowsFromCH ::
   UTCTime ->
   UTCTime ->
   m [CHLE.WalletEntryRow]
-fetchWalletRowsFromCH accountIds mbConcernedIndividualId fromDate toDate = do
-  let allRefs = walletCreditRefs ++ [walletReferenceAirportCashWithdrawal, walletReferenceGateDriverFee, walletReferencePayout]
-  CHLE.findWalletEntries accountIds mbConcernedIndividualId fromDate toDate allRefs
+fetchWalletRowsFromCH accountIds mbConcernedIndividualId fromDate toDate =
+  CHLE.findWalletEntries accountIds mbConcernedIndividualId fromDate toDate walletSummaryRefs
+
+walletSummaryRefs :: [Text]
+walletSummaryRefs =
+  walletCreditRefs
+    <> [walletReferenceAirportCashWithdrawal, walletReferenceGateDriverFee, walletReferencePayout]
+    <> [ WalletSubscription.walletReferenceSubscriptionFee,
+         WalletSubscription.walletReferenceSubscriptionPenalty,
+         WalletSubscription.walletReferenceMigratedDues,
+         WalletSubscription.walletReferenceMigratedDuesPenalty,
+         WalletSubscription.walletReferenceBehaviourPenalty,
+         WalletSubscription.walletReferenceLatePaymentCredit,
+         WalletSubscription.walletReferenceAutopayRecharge
+       ]
+    <> [ taxRef regime
+         | taxRef <- [WalletSubscription.walletReferenceSubscriptionTax, WalletSubscription.walletReferenceMigratedDuesTax],
+           regime <- [Tax.GST, Tax.VAT]
+       ]
 
 -- | Per-reference additions/deductions groups and the net earnings for the window.
 --   Items still carry the payout-cutoff split, but the response's own
@@ -1759,7 +1777,7 @@ recordAirportCashRecharge (driverId, merchantId, mocId) amount referenceId mbRea
                 referenceId = Nothing,
                 lineItems = [InvoiceLineItem {description = "Airport Cash Recharge", descriptionType = Just AirportCashRecharge, quantity = 1, unitPrice = amount, lineTotal = amount, isExternalCharge = False, groupId = Just "g-airport", itemType = Just Fare}],
                 gstBreakdown = Nothing,
-                isVat = False,
+                isVat = isVatMerchant transporterConfig,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,
                 paymentMode = Just "CASH",

@@ -31,6 +31,7 @@ where
 
 import Data.Aeson as DA
 import Data.Text as Text
+import qualified Data.Text as T
 import Data.Time (Day)
 import qualified Domain.Action.UI.Ride as DRide
 import qualified Domain.Action.UI.Ride.CancelRide as RideCancel
@@ -185,6 +186,9 @@ type API =
                     :> "departed"
                     :> Capture "stopId" (Id DL.Location)
                     :> "stop"
+                    -- a shared-route run: the seats (rider-platform booking ids, comma-separated) whose rider was not at
+                    -- this stop; everyone else waiting there boards as the run leaves
+                    :> QueryParam "noShowBookingIds" Text
                     :> ReqBody '[JSON] LatLong
                     :> Post '[JSON] APISuccess
                     :<|> TokenAuth
@@ -373,10 +377,13 @@ arrivedAtStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingC
 arrivedAtStop (_, _, _) rideId req = withFlowHandlerAPI . withStopLock rideId $ DRide.arrivedAtStop rideId req
 
 arrivedStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Id DL.Location -> LatLong -> FlowHandler APISuccess
-arrivedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.ARRIVE
+arrivedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.ARRIVE Nothing
 
-departedStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Id DL.Location -> LatLong -> FlowHandler APISuccess
-departedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.DEPART
+departedStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Id DL.Location -> Maybe Text -> LatLong -> FlowHandler APISuccess
+departedStop (_, _, _) rideId stopId mbNoShowBookingIds req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.DEPART (noShowIds <$> mbNoShowBookingIds)
+  where
+    -- the header's comma-separated booking ids, trimmed, blanks dropped
+    noShowIds ids = [trimmed | raw <- T.splitOn "," ids, let trimmed = T.strip raw, not (T.null trimmed)]
 
 -- One stop update per ride at a time: concurrent taps would otherwise both see a stop as unreached and record it twice.
 withStopLock :: Id Ride.Ride -> Flow APISuccess -> Flow APISuccess

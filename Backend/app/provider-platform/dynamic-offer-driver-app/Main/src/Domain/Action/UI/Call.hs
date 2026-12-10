@@ -34,6 +34,7 @@ module Domain.Action.UI.Call
     getCallTwillioConnectedEntityTwiml,
     addCampaignData,
     handleCallStatus,
+    getDriverPhone,
   )
 where
 
@@ -50,10 +51,12 @@ import Data.Time.Clock.POSIX (POSIXTime, utcTimeToPOSIXSeconds)
 import Data.Time.Format (defaultTimeLocale, parseTimeM)
 import Domain.Action.External.LiveEKD as LiveEKD
 import qualified Domain.Action.UI.CallEvent as DCE
+import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Types.Booking as DB
 import Domain.Types.CallStatus as CallStatus
 import Domain.Types.CallStatus as DCallStatus
 import qualified Domain.Types.CallStatus as SCS
+import qualified Domain.Types.Common as DTC
 import qualified Domain.Types.DeliveryPersonDetails as Fields
 import qualified Domain.Types.DriverRCAssociation as Fields
 import Domain.Types.EmptyDynamicParam
@@ -96,6 +99,7 @@ import Lib.SessionizerMetrics.Prometheus.Internal
 import Lib.SessionizerMetrics.Types.Event
 import Servant (FromHttpApiData (..))
 import qualified SharedLogic.CallBAP as CallBAP
+import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified Storage.CachedQueries.Exophone as CQExophone
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -185,21 +189,23 @@ type GetDriverMobileNumberResp = Text
 type GetCallStatusRes = CallStatusAPIEntity
 
 -- | Try to initiate a call driver -> customer
-initiateCallToCustomer ::
-  ( EncFlow m r,
-    EsqDBFlow m r,
-    EsqDBReplicaFlow m r,
-    CacheFlow m r,
-    HasFlowEnv m r '["selfUIUrl" ::: BaseUrl],
-    CallBAPConstraints m r c
-  ) =>
-  Id SRide.Ride ->
-  Id DMOC.MerchantOperatingCity ->
-  m CallRes
-initiateCallToCustomer rideId merchantOpCityId = do
+-- | A driver's call to the rider of their ride; on a shared-route run, to the rider of one seat (the rider platform
+-- lists the run's passengers with their numbers, Domain.Action.UI.Ride.Common.fetchSharedRunPassengers).
+initiateCallToCustomer :: Id SRide.Ride -> Id DMOC.MerchantOperatingCity -> Maybe Text -> Flow CallRes
+initiateCallToCustomer rideId merchantOpCityId mbSeatBookingId = do
   ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  (customerPhone, providerPhone) <- getCustomerAndDriverPhones ride booking
+  (customerPhone, providerPhone) <- case mbSeatBookingId of
+    Just seatBookingId -> do
+      unless (DTC.isSharedRouteTrip booking.tripCategory) $ throwError (InvalidRequest "Only a shared-route run has seats")
+      when (ride.status `notElem` [SRide.NEW, SRide.INPROGRESS]) $ throwError (RideInvalidStatus ("The run is not active: " <> show ride.status))
+      passengers <- RideCommon.fetchSharedRunPassengers ride.id
+      passenger <- find ((== seatBookingId) . CallBAPInternal.ticketBookingId) passengers & fromMaybeM (InvalidRequest $ "Booking " <> seatBookingId <> " is not a seat of this run")
+      when (CallBAPInternal.dropped passenger) $ throwError (InvalidRequest "This rider has left the run")
+      mobileNumber <- passenger.mobileNumber & fromMaybeM (InvalidRequest "The rider platform gave no number for this seat")
+      driverPhone <- getDriverPhone ride
+      pure (fromMaybe "+91" passenger.mobileCountryCode <> mobileNumber, driverPhone)
+    Nothing -> getCustomerAndDriverPhones ride booking
   callStatusId <- generateGUID
   exotelResponse <- initiateCall booking.providerId merchantOpCityId (driverCallReq providerPhone customerPhone callStatusId rideId.getId)
   logTagInfo ("RideId: " <> getId rideId) "Call initiated from driver to customer."

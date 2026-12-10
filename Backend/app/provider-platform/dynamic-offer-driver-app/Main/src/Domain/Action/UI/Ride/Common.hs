@@ -14,7 +14,8 @@ module Domain.Action.UI.Ride.Common
     computeRideAmounts,
     mkDriverRideRes,
     translatedTierName,
-    withSharedRunPassengers,
+    runPassengersFor,
+    fetchSharedRunPassengers,
     CallingNumberType (..),
     CallingNumberAPIEntity (..),
     ResolvedCalling (..),
@@ -824,8 +825,9 @@ mkDriverRideRes ::
   ResolvedCalling ->
   Maybe Bool ->
   Maybe Bool ->
+  Maybe [CallBAPInternal.SharedRunPassenger] ->
   m DriverRideRes
-mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival = do
+mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers = do
   let estimatedFareParams = booking.fareParams
       (customerBearsCharge, driverBearsCharge) = paymentChargeBearers ride.paymentChargeBearer
       chargeInAppFee = customerBearsCharge || driverBearsCharge
@@ -1035,7 +1037,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         showRoutePerRequest,
         enableManualArrival,
         routeCode = ride.routeCode,
-        sharedRunPassengers = Nothing,
+        sharedRunPassengers = mbSharedRunPassengers,
         invoiceId = mbInvoiceId
       }
 
@@ -1044,6 +1046,7 @@ getWaitingChargeInfo mbEstimatedDistance mbVehicleAge fp = case fp.farePolicyDet
   FarePolicyD.ProgressiveDetails d -> d.waitingChargeInfo
   FarePolicyD.RentalDetails d -> d.waitingChargeInfo
   FarePolicyD.InterCityDetails d -> d.waitingChargeInfo
+  FarePolicyD.SharedRouteDetails d -> d.waitingChargeInfo
   FarePolicyD.SlabsDetails d -> (.waitingChargeInfo) $ pickSlabBy (.startDistance) (fromMaybe 0 mbEstimatedDistance) d.slabs
   FarePolicyD.AmbulanceDetails d -> (.waitingChargeInfo) $ pickSlabBy (.vehicleAge) (fromMaybe 0 mbVehicleAge) d.slabs
 
@@ -1054,12 +1057,16 @@ pickSlabBy threshold value slabs = do
     slab : _ -> slab
     [] -> NE.head sorted
 
-withSharedRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
-withSharedRunPassengers fetch ride booking res
-  | fetch && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
-    passengers <- fetchSharedRunPassengers ride.id
-    pure res {sharedRunPassengers = Just passengers}
-  | otherwise = pure res
+-- | The run's passengers for the driver's ride response: those of a shared-route run assigned or under way, when the
+-- caller wants them (the active rides, not the history list). The riders' numbers stay on this side, for the driver's
+-- masked call (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
+runPassengersFor :: Bool -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
+runPassengersFor wanted ride booking
+  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = Just . map withoutNumber <$> fetchSharedRunPassengers ride.id
+  | otherwise = pure Nothing
+  where
+    -- rebuilt rather than updated: the field names are shared with OneShotDriverDetails
+    withoutNumber CallBAPInternal.SharedRunPassenger {..} = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
 
 fetchSharedRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.SharedRunPassenger]
 fetchSharedRunPassengers runRideId = do

@@ -589,6 +589,7 @@ types:
     - recognizedRevenue: Maybe HighPrecMoney
     - deferredRevenue: Maybe HighPrecMoney
     - linkedInvoices: "[LinkedInvoices]"
+    - referenceId: "Maybe !Text"
 
   LinkedInvoices:
     - invoiceType: InvoiceType

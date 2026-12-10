@@ -156,8 +156,10 @@ toBookingDetailsAndFromLocation ::
   Maybe Bool ->
   Maybe DParcelType.ParcelType ->
   Maybe Int ->
+  -- | the booking's item id: for a shared-route seat the run's key, which its stops are mapped under
+  Maybe Text ->
   m (DL.Location, BookingDetails)
-toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings distance fareProductType mbTripCategory toLocationId fromLocationId stopLocationId otpCode isUpgradedToCab distanceUnit distanceValue hasStops parcelType parcelQuantity = do
+toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings distance fareProductType mbTripCategory toLocationId fromLocationId stopLocationId otpCode isUpgradedToCab distanceUnit distanceValue hasStops parcelType parcelQuantity mbRunKey = do
   logTagDebug ("bookingId:-" <> id) $ "Location Mappings:-" <> show mappings
   if null mappings
     then do
@@ -179,7 +181,7 @@ toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings d
             Ambulance _ -> DRB.AmbulanceDetails <$> buildAmbulanceDetails toLocationId
             Delivery _ -> DRB.DeliveryDetails <$> buildDeliveryDetails toLocationId
             OneWay OneWayOnDemandStaticOffer -> DRB.OneWayDetails <$> buildOneWayDetails toLocationId []
-            SharedRoute _ -> throwError $ InternalError $ "SharedRoute has no rider booking; passengers are FRFS tickets. bookingId:-" <> id
+            SharedRoute _ -> DRB.OneWayDetails <$> (runStops >>= buildOneWayDetails toLocationId)
             _ -> DRB.DriverOfferDetails <$> buildOneWayDetails toLocationId []
         Nothing ->
           case fareProductType of
@@ -225,7 +227,7 @@ toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings d
             Ambulance _ -> DRB.AmbulanceDetails <$> buildAmbulanceDetails toLocId
             Delivery _ -> DRB.DeliveryDetails <$> buildDeliveryDetails toLocId
             OneWay OneWayOnDemandStaticOffer -> DRB.OneWayDetails <$> buildOneWayDetails toLocId stops
-            SharedRoute _ -> throwError $ InternalError $ "SharedRoute has no rider booking; passengers are FRFS tickets. bookingId:-" <> id
+            SharedRoute _ -> DRB.OneWayDetails <$> (runStops >>= buildOneWayDetails toLocId)
             _ -> DRB.DriverOfferDetails <$> buildOneWayDetails toLocId stops
         Nothing ->
           case fareProductType of
@@ -250,6 +252,12 @@ toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings d
             ..
           }
 
+    -- a seat on a shared-route run is a one-way leg whose stops are the run's, kept once per run under the run's key
+    -- (never mapped under the seat)
+    runStops = do
+      runKey <- mbRunKey & fromMaybeM (InternalError $ "run key (fulfillmentId) is null for shared route bookingId:-" <> id)
+      runStopMappings <- QLM.getLatestStopsByEntityId' runKey
+      forM runStopMappings $ \mapping -> QL.findById mapping.locationId >>= fromMaybeM (StopsLocationNotFound mapping.locationId.getId)
     buildOneWayMeterRideDetails mbToLocId = do
       mbToLocation <- maybe (pure Nothing) (QL.findById . Id) mbToLocId
       pure $ DRB.MeterRideBookingDetails {distanceCovered = Nothing, toLocation = mbToLocation}

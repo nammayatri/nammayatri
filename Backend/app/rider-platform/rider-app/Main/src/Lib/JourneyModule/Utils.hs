@@ -73,7 +73,6 @@ import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import SharedLogic.SharedCab.LegState (isSharedCabAgency, waybillMovesBooking)
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.FRFSVehicleServiceTier as CQFRFSVehicleServiceTier
@@ -107,9 +106,7 @@ mapWithIndex f = go 0
       ys <- go (idx + 1) xs'
       return (y : ys)
 
--- The shared-cab agency is published in GTFS as a BUS route; the travel mode says what the leg really is.
 convertMultiModalModeToTripMode :: MultiModal.GeneralVehicleType -> Maybe Text -> Meters -> Meters -> DTrip.MultimodalTravelMode
-convertMultiModalModeToTripMode MultiModal.Bus (Just agencyGtfsId) _ _ | isSharedCabAgency agencyGtfsId = DTrip.SharedCab
 convertMultiModalModeToTripMode input _ straightLineDistance maximumWalkDistance = case input of
   MultiModal.MetroRail -> DTrip.Metro
   MultiModal.Subway -> DTrip.Subway
@@ -2258,7 +2255,7 @@ applyWaybillMetadataToTicket booking mbJourneyLeg meta = do
             <> fetchedBus
       when (busChanged || variantChanged) $
         QJourneyLeg.updateFinalBoardedBusById effectiveBus effectiveBusTag effectiveBusVariant journeyLeg.id
-      when (busChanged && waybillMovesBooking journeyLeg.mode) $
+      when busChanged $
         QFRFSTicketBooking.updateFRFSTicketBookingVehicleNumberById effectiveBus booking.id
       pure (effectiveBus, effectiveBusTag, busChanged)
   pure

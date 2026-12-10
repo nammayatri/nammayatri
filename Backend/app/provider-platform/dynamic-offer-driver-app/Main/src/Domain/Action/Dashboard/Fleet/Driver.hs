@@ -250,6 +250,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as SVehicleDocs
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.Finance.Wallet as FWallet
@@ -5383,8 +5384,6 @@ getDriverVehicleInfo merchantShortId opCity mbDashboardLanguage mbVehicleNo mbRc
                   }
       }
 
----------------------------------------------------------------------
-
 defaultAutoAssignConfig :: DFC.AutoAssignConfig
 defaultAutoAssignConfig = DFC.AutoAssignConfig {defaultOn = False, allowDriverToToggle = True, disableDriverAreaAndDistancePreference = False}
 
@@ -5414,7 +5413,8 @@ getDriverFleetConfig merchantShortId opCity requestorId mbFleetOwnerId = do
         allowDriverToToggleAutoAssign = autoAssign.allowDriverToToggle,
         allowCancellationByDriver = maybe True (.allowCancellationByDriver) mbFleetConfig,
         ignoreDriverAreaAndDistancePreference = autoAssign.disableDriverAreaAndDistancePreference,
-        fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority)
+        fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority),
+        preferencePolicy = Just $ DPP.addDefaultCashRideLock (mbFleetConfig >>= (.preferencePolicy))
       }
 
 postDriverFleetConfigUpdate ::
@@ -5428,47 +5428,47 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
   whenJust req.fleetPoolingPriority $ validatePoolingPrioritySpecialLocations merchantOpCityId
   mbExisting <- QFC.findByPrimaryKey fleetOwner.id
-  let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
-      autoAssign =
-        DFC.AutoAssignConfig
-          { defaultOn = fromMaybe current.defaultOn req.autoAssignDefaultOn,
-            allowDriverToToggle = fromMaybe current.allowDriverToToggle req.allowDriverToToggleAutoAssign,
-            disableDriverAreaAndDistancePreference = fromMaybe current.disableDriverAreaAndDistancePreference req.ignoreDriverAreaAndDistancePreference
-          }
-      nonEmptyPriority (FleetPoolingPriority priorities) = if Map.null priorities then Nothing else Just (FleetPoolingPriority priorities)
-      poolingPriority stored = maybe stored nonEmptyPriority req.fleetPoolingPriority
-  case mbExisting of
-    Just existing ->
-      QFC.updateByPrimaryKey
-        existing
-          { DFC.autoAssign = Just autoAssign,
-            DFC.allowCancellationByDriver = fromMaybe existing.allowCancellationByDriver req.allowCancellationByDriver,
-            DFC.fleetPoolingPriority = poolingPriority existing.fleetPoolingPriority,
-            DFC.merchantId = existing.merchantId <|> Just merchant.id,
-            DFC.merchantOperatingCityId = existing.merchantOperatingCityId <|> Just merchantOpCityId
-          }
-    Nothing -> do
-      now <- getCurrentTime
-      QFC.create
-        DFC.FleetConfig
-          { allowAutomaticRoundTripAssignment = False,
-            allowEndingMidRoute = False,
-            allowStartRideFromQR = False,
-            blacklistCoinEvents = Nothing,
-            directlyStartFirstTripAssignment = True,
-            endRideDistanceThreshold = 100,
-            fleetOwnerId = fleetOwner.id,
-            rideEndApproval = False,
-            unlinkDriverAndVehicleOnTripTermination = True,
-            autoAssign = Just autoAssign,
-            allowCancellationByDriver = fromMaybe True req.allowCancellationByDriver,
-            fleetPoolingPriority = poolingPriority Nothing,
-            merchantId = Just merchant.id,
-            merchantOperatingCityId = Just merchantOpCityId,
-            createdAt = now,
-            updatedAt = now
-          }
-  -- ConfigPilot caches each city's fleet configs (in-memory and Redis); a direct write must clear them.
+  DPP.saveFleetPolicy merchant.id merchantOpCityId fleetOwner.id req.preferencePolicy $ do
+    let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
+        autoAssign =
+          DFC.AutoAssignConfig
+            { defaultOn = fromMaybe current.defaultOn req.autoAssignDefaultOn,
+              allowDriverToToggle = fromMaybe current.allowDriverToToggle req.allowDriverToToggleAutoAssign,
+              disableDriverAreaAndDistancePreference = fromMaybe current.disableDriverAreaAndDistancePreference req.ignoreDriverAreaAndDistancePreference
+            }
+        nonEmptyPriority (FleetPoolingPriority priorities) = if Map.null priorities then Nothing else Just (FleetPoolingPriority priorities)
+        poolingPriority stored = maybe stored nonEmptyPriority req.fleetPoolingPriority
+    case mbExisting of
+      Just existing -> do
+        QFC.updateDriverControls
+          (Just autoAssign)
+          (fromMaybe existing.allowCancellationByDriver req.allowCancellationByDriver)
+          (poolingPriority existing.fleetPoolingPriority)
+          (existing.merchantId <|> Just merchant.id)
+          (existing.merchantOperatingCityId <|> Just merchantOpCityId)
+          fleetOwner.id
+      Nothing -> do
+        now <- getCurrentTime
+        QFC.create
+          DFC.FleetConfig
+            { allowAutomaticRoundTripAssignment = False,
+              allowEndingMidRoute = False,
+              allowStartRideFromQR = False,
+              blacklistCoinEvents = Nothing,
+              directlyStartFirstTripAssignment = True,
+              endRideDistanceThreshold = 100,
+              fleetOwnerId = fleetOwner.id,
+              rideEndApproval = False,
+              unlinkDriverAndVehicleOnTripTermination = True,
+              autoAssign = Just autoAssign,
+              allowCancellationByDriver = fromMaybe True req.allowCancellationByDriver,
+              fleetPoolingPriority = poolingPriority Nothing,
+              preferencePolicy = Nothing,
+              merchantId = Just merchant.id,
+              merchantOperatingCityId = Just merchantOpCityId,
+              createdAt = now,
+              updatedAt = now
+            }
   invalidateConfigInMem LYT.FleetConfig
   pure Success
 
@@ -5485,7 +5485,6 @@ validatePoolingPrioritySpecialLocations merchantOpCityId priority = do
     areaSpecialLocationId area = SL.pickupSpecialZoneIdFromArea area <|> SL.dropSpecialZoneIdFromArea area
     inCity = maybe False (\loc -> ((.getId) <$> loc.merchantOperatingCityId) == Just merchantOpCityId.getId)
 
--- | The fleet's driver and their vehicle; per-driver auto-assign needs the vehicle, since it applies to that vehicle's tiers.
 getFleetAutoAssignDriver :: ShortId DM.Merchant -> Context.City -> Text -> Id Common.Driver -> Maybe Text -> Flow (Id DMOC.MerchantOperatingCity, DP.Person, DP.Person, [DVST.VehicleServiceTier])
 getFleetAutoAssignDriver merchantShortId opCity requestorId driverId mbFleetOwnerId = do
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId

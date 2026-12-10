@@ -361,10 +361,11 @@ let AllocatorJobType =
       | ProcessEndRideFinance
       | WalletIntegrityCheck
       | ChargeWalletPenalty
-      | MaterialiseSharedRuns
       | JudgeBehaviour
       | CancelUnassignedScheduledBooking
       | CompleteStaleNudgeRide
+      | CoinAutoWithdraw
+      | ApplyPreferencePolicy
       >
 
 let jobRetryOnExceptionMapx =
@@ -385,6 +386,7 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.ProcessEndRideFinance, mapValue = True }
       , { mapKey = AllocatorJobType.WalletIntegrityCheck, mapValue = True }
       , { mapKey = AllocatorJobType.ChargeWalletPenalty, mapValue = True }
+      , { mapKey = AllocatorJobType.ApplyPreferencePolicy, mapValue = True }
       , { mapKey = AllocatorJobType.SendScheduledSearchRequestToDriver
         , mapValue = True
         }
@@ -482,7 +484,6 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.CheckBetterDriverSearchProximity
         , mapValue = True
         }
-      , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
       , { mapKey = AllocatorJobType.CancelUnassignedScheduledBooking
         , mapValue = True
         }

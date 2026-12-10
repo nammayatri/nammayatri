@@ -1,11 +1,15 @@
 module Storage.Queries.SearchRequestExtra where
 
 import Control.Applicative ((<|>))
+import Data.List (nubBy)
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
+import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
+import qualified Domain.Types.RiderPreferredOption as DRPO
 import Domain.Types.SearchRequest
+import Domain.Utils (runConcurrentlyInChunks)
 import EulerHS.Prelude (whenNothingM_)
 import Kernel.Beam.Functions
 import qualified Kernel.External.Payment.Interface as Payment
@@ -36,13 +40,23 @@ createStopsLocation :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [DL.Locati
 createStopsLocation = QL.createMany
 
 createDSReq :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => SearchRequest -> m ()
-createDSReq searchRequest = do
-  createStopsLocation searchRequest.stops
+createDSReq = createDSReqWith (\location -> whenNothingM_ (QL.findById location.id) $ QL.create location)
+
+createDSReqWithNewLocations :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => SearchRequest -> m ()
+createDSReqWithNewLocations = createDSReqWith QL.create
+
+createDSReqWith :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => (DL.Location -> m ()) -> SearchRequest -> m ()
+createDSReqWith createEndpoint searchRequest = do
   mappings <-
     SLM.buildFreshLocationMappings searchRequest.id.getId DLM.SEARCH_REQUEST (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId) $
       [searchRequest.fromLocation.id] <> map (.id) searchRequest.stops <> maybeToList ((.id) <$> searchRequest.toLocation)
-  QLM.createMany mappings
-  create searchRequest
+  let stopIds = map (.id) searchRequest.stops
+      endpoints = nubBy (\a b -> a.id == b.id) $ filter (\location -> location.id `notElem` stopIds) (searchRequest.fromLocation : maybeToList searchRequest.toLocation)
+  runConcurrentlyInChunks 5 "createSearchRequestLocations" $
+    map QL.create searchRequest.stops
+      <> map QLM.create mappings
+      <> map createEndpoint endpoints
+  createDSReq' searchRequest
 
 findById :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id SearchRequest -> m (Maybe SearchRequest)
 findById (Id searchRequestId) = findOneWithKV [Se.Is BeamSR.id $ Se.Eq searchRequestId]
@@ -58,11 +72,14 @@ updateHasBetterPointSuggestion (Id searchRequestId) =
     [Se.Set BeamSR.hasBetterPointSuggestion (Just True)]
     [Se.Is BeamSR.id (Se.Eq searchRequestId)]
 
+-- | The rider's latest ride search. A corporate shuttle seat is a search request too (SharedLogic.CorporateShuttle.Trips),
+-- made ahead by a job and never one the rider typed, so it is left out by its preferred option.
 findLatestSearchRequest :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe SearchRequest)
-findLatestSearchRequest (Id riderId) = findAllWithOptionsKV [Se.Is BeamSR.riderId $ Se.Eq riderId] (Se.Desc BeamSR.createdAt) (Just 1) Nothing <&> listToMaybe
+findLatestSearchRequest (Id riderId) = findAllWithOptionsKV [Se.And [Se.Is BeamSR.riderId $ Se.Eq riderId, Se.Or [Se.Is BeamSR.riderPreferredOption $ Se.Eq Nothing, Se.Is BeamSR.riderPreferredOption $ Se.Not $ Se.Eq (Just DRPO.SharedRoute)]]] (Se.Desc BeamSR.createdAt) (Just 1) Nothing <&> listToMaybe
 
+-- | The rider's last ride search in KV; a corporate shuttle trip is not one (see 'findLatestSearchRequest').
 findLastSearchRequestInKV :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe SearchRequest)
-findLastSearchRequestInKV (Id riderId) = findAllFromKvRedis [Se.Is BeamSR.riderId $ Se.Eq riderId] (Just $ Se.Desc BeamSR.createdAt) <&> listToMaybe
+findLastSearchRequestInKV (Id riderId) = findAllFromKvRedis [Se.And [Se.Is BeamSR.riderId $ Se.Eq riderId, Se.Or [Se.Is BeamSR.riderPreferredOption $ Se.Eq Nothing, Se.Is BeamSR.riderPreferredOption $ Se.Not $ Se.Eq (Just DRPO.SharedRoute)]]] (Just $ Se.Desc BeamSR.createdAt) <&> listToMaybe
 
 updateCustomerExtraFeeAndPaymentMethod :: (MonadFlow m, EsqDBFlow m r) => Id SearchRequest -> Maybe Price -> Maybe Price -> Maybe Payment.PaymentMethodId -> Maybe DMPM.PaymentInstrument -> m ()
 updateCustomerExtraFeeAndPaymentMethod (Id searchReqId) customerExtraFee negativeFareAdjustment paymentMethodId paymentInstrument =
@@ -99,6 +116,32 @@ updateDisability (Id searchRequestId) disability = do
   updateOneWithKV
     [Se.Set BeamSR.disabilityTag disability]
     [Se.Is BeamSR.id (Se.Eq searchRequestId)]
+
+-- | A rider's shared-route searches (a seat on a corporate shuttle run each) whose start time falls in the window.
+findAllSharedRouteByRiderIdInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> UTCTime -> UTCTime -> m [SearchRequest]
+findAllSharedRouteByRiderIdInWindow (Id personId) from to =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is BeamSR.riderId $ Se.Eq personId,
+          Se.Is BeamSR.riderPreferredOption $ Se.Eq (Just DRPO.SharedRoute),
+          Se.Is BeamSR.startTime $ Se.GreaterThanOrEq from,
+          Se.Is BeamSR.startTime $ Se.LessThan to
+        ]
+    ]
+
+-- | A city's shared-route searches whose start time falls in the window: the seats of one shuttle session. Read from
+-- the KV store and the database both, so a seat written a moment ago (its row not yet in Postgres) is listed too.
+findAllSharedRouteByCityInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> UTCTime -> UTCTime -> m [SearchRequest]
+findAllSharedRouteByCityInWindow (Id cityId) from to =
+  findAllWithKVAndConditionalDB
+    [ Se.And
+        [ Se.Is BeamSR.merchantOperatingCityId $ Se.Eq (Just cityId),
+          Se.Is BeamSR.riderPreferredOption $ Se.Eq (Just DRPO.SharedRoute),
+          Se.Is BeamSR.startTime $ Se.GreaterThanOrEq from,
+          Se.Is BeamSR.startTime $ Se.LessThan to
+        ]
+    ]
+    Nothing
 
 findAllById :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [Text] -> m [SearchRequest]
 findAllById srids = findAllWithKV [Se.Is BeamSR.id $ Se.In srids]

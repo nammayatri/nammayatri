@@ -261,6 +261,17 @@ data FParamsRentalDetails = FParamsRentalDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data FParamsSharedRouteDetails = FParamsSharedRouteDetails
+  { distanceFare :: Kernel.Types.Common.PriceAPIEntity,
+    timeFare :: Kernel.Types.Common.PriceAPIEntity,
+    seatsFare :: Kernel.Types.Common.PriceAPIEntity,
+    seatsCharged :: Kernel.Prelude.Int,
+    occupancyDiscount :: Kernel.Types.Common.PriceAPIEntity,
+    pricedForSeat :: Kernel.Prelude.Bool
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data FParamsSlabDetails = FParamsSlabDetails
   { platformFee :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     sgst :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
@@ -322,6 +333,7 @@ data FareParametersDetails
   | RentalDetails FParamsRentalDetails
   | InterCityDetails FParamsInterCityDetails
   | AmbulanceDetails FParamsAmbulanceDetails
+  | SharedRouteDetails FParamsSharedRouteDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

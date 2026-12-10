@@ -193,6 +193,8 @@ mkSummary policy =
       base Common.Slabs (Just (NE.head d.slabs).baseFare) Nothing Nothing ((NE.head d.slabs).nightShiftCharge)
     FarePolicyD.RentalDetails d ->
       base Common.Rental (Just d.baseFare) (Just d.plannedPerKmRate) Nothing (d.nightShiftCharge)
+    FarePolicyD.SharedRouteDetails d ->
+      base Common.SharedRoute (Just d.baseFare) (Just d.perKmRate) d.perMinRate (d.nightShiftCharge)
     FarePolicyD.InterCityDetails d ->
       base Common.InterCity (Just d.baseFare) (Just d.perKmRateOneWay) Nothing (d.nightShiftCharge)
     FarePolicyD.AmbulanceDetails d ->
@@ -419,6 +421,7 @@ postFarePolicyV2Preview merchantShortId opCity req = do
     let params =
           SFC.CalculateFareParametersParams
             { farePolicy = fullFarePolicy,
+              sharing = Nothing,
               computationPhase = SFC.FCEstimate,
               mbCapConfig = Nothing,
               mbEstimateFareParams = Nothing,
@@ -550,6 +553,7 @@ postFarePolicyV2ProductCreate merchantShortId opCity req = do
         InterCity _ _ -> [FarePolicyD.InterCity, FarePolicyD.Progressive, FarePolicyD.Slabs]
         CrossCity _ _ -> [FarePolicyD.InterCity, FarePolicyD.Progressive, FarePolicyD.Slabs]
         Ambulance _ -> [FarePolicyD.Ambulance]
+        SharedRoute _ -> [FarePolicyD.SharedRoute]
         _ -> [FarePolicyD.Progressive, FarePolicyD.Slabs]
       variant = FarePolicyD.getFarePolicyType newPolicy
   unless (variant `elem` allowedVariants) $
@@ -974,6 +978,23 @@ validatePolicy transporterConfig p =
             sortedUnique "farePolicyDetails.slabs" "vehicleAge" (map (.vehicleAge) d.slabs),
             concatMap (\s -> minBaseFareIssue s.baseFare) d.slabs
           ]
+      -- mirrors the toDomain checks (minSeats, discount percentages) so a bad policy is reported, not thrown
+      Common.FPV2SharedRoute d ->
+        concat
+          [ nonNegativeMaybe "farePolicyDetails.baseFare" (Just d.baseFare),
+            nonNegativeMaybe "farePolicyDetails.perKmRate" (Just d.perKmRate),
+            nonNegativeMaybe "farePolicyDetails.perMinRate" d.perMinRate,
+            nonNegativeMaybe "farePolicyDetails.perSeatCharge" (Just d.perSeatCharge),
+            if d.minSeats < 0 then issue "farePolicyDetails.minSeats" "must not be negative" else [],
+            nonNegativeMaybe "farePolicyDetails.seatBaseFare" (Just d.seatBaseFare),
+            nonNegativeMaybe "farePolicyDetails.perKmSeatRate" d.perKmSeatRate,
+            nonNegativeMaybe "farePolicyDetails.perStopSeatRate" d.perStopSeatRate,
+            nonNegativeMaybe "farePolicyDetails.maxSeatFare" d.maxSeatFare,
+            sortedUnique "farePolicyDetails.seatOccupancyDiscounts" "minSeatsSold" (map (.minSeatsSold) d.seatOccupancyDiscounts),
+            concatMap (\o -> if o.minSeatsSold < 0 then issue "farePolicyDetails.seatOccupancyDiscounts" "minSeatsSold must not be negative" else []) d.seatOccupancyDiscounts,
+            concatMap (percentageIssue "farePolicyDetails.seatOccupancyDiscounts" . Just . (.discountPercentage)) d.seatOccupancyDiscounts,
+            minBaseFareIssue d.baseFare
+          ]
 
 --------------------------------------------------------------------------------
 -- diff (flattened JSON compare of the API representation)
@@ -1114,6 +1135,22 @@ toApiDetails = \case
                     }
               )
               (NE.toList d.slabs)
+        }
+  FarePolicyD.SharedRouteDetails d ->
+    Common.FPV2SharedRoute
+      Common.FPV2SharedRouteDetails
+        { baseFare = d.baseFare,
+          perKmRate = d.perKmRate,
+          perMinRate = d.perMinRate,
+          perSeatCharge = d.perSeatCharge,
+          minSeats = d.minSeats,
+          seatBaseFare = d.seatBaseFare,
+          perKmSeatRate = d.perKmSeatRate,
+          perStopSeatRate = d.perStopSeatRate,
+          maxSeatFare = d.maxSeatFare,
+          seatOccupancyDiscounts = map (\o -> Common.FPV2SharedRouteOccupancyDiscount {minSeatsSold = o.minSeatsSold, discountPercentage = o.discountPercentage}) d.seatOccupancyDiscounts,
+          waitingChargeInfo = toApiWaitingChargeInfo <$> d.waitingChargeInfo,
+          nightShiftCharge = toApiNightShiftCharge <$> d.nightShiftCharge
         }
   FarePolicyD.RentalDetails d ->
     Common.FPV2Rental
@@ -1293,6 +1330,24 @@ fromApiDetails currency distanceUnit = \case
                       }
                 )
                 slabs
+          }
+  Common.FPV2SharedRoute d ->
+    pure $
+      FarePolicyD.SharedRouteDetails
+        FarePolicyD.FPSharedRouteDetails
+          { baseFare = d.baseFare,
+            perKmRate = d.perKmRate,
+            perMinRate = d.perMinRate,
+            perSeatCharge = d.perSeatCharge,
+            minSeats = d.minSeats,
+            seatBaseFare = d.seatBaseFare,
+            perKmSeatRate = d.perKmSeatRate,
+            perStopSeatRate = d.perStopSeatRate,
+            maxSeatFare = d.maxSeatFare,
+            seatOccupancyDiscounts = map (\o -> FarePolicyD.FPSharedRouteOccupancyDiscount {minSeatsSold = o.minSeatsSold, discountPercentage = o.discountPercentage}) d.seatOccupancyDiscounts,
+            currency,
+            nightShiftCharge = fromApiNightShiftCharge <$> d.nightShiftCharge,
+            waitingChargeInfo = fromApiWaitingChargeInfo <$> d.waitingChargeInfo
           }
   Common.FPV2Rental d -> do
     buffers <- fromMaybeM (InvalidRequest "distanceBuffers must not be empty") (NE.nonEmpty d.distanceBuffers)
@@ -1544,6 +1599,8 @@ toApiChargeComponent = \case
   FarePolicyD.RideDurationFareComponent -> Common.RideDurationFareComponent
   FarePolicyD.TimeBasedFareComponent -> Common.TimeBasedFareComponent
   FarePolicyD.DistBasedFareComponent -> Common.DistBasedFareComponent
+  FarePolicyD.SeatChargeComponent -> Common.SeatChargeComponent
+  FarePolicyD.OccupancyDiscountComponent -> Common.OccupancyDiscountComponent
   FarePolicyD.TimeFareComponent -> Common.TimeFareComponent
   FarePolicyD.DistanceFareComponent -> Common.DistanceFareComponent
   FarePolicyD.PickupChargeComponent -> Common.PickupChargeComponent
@@ -1599,6 +1656,8 @@ fromApiChargeComponent = \case
   Common.RideDurationFareComponent -> FarePolicyD.RideDurationFareComponent
   Common.TimeBasedFareComponent -> FarePolicyD.TimeBasedFareComponent
   Common.DistBasedFareComponent -> FarePolicyD.DistBasedFareComponent
+  Common.SeatChargeComponent -> FarePolicyD.SeatChargeComponent
+  Common.OccupancyDiscountComponent -> FarePolicyD.OccupancyDiscountComponent
   Common.TimeFareComponent -> FarePolicyD.TimeFareComponent
   Common.DistanceFareComponent -> FarePolicyD.DistanceFareComponent
   Common.PickupChargeComponent -> FarePolicyD.PickupChargeComponent

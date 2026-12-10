@@ -64,6 +64,7 @@ dependencies:
   - amazonka-ses
   - base >= 4.7 && < 5
   - base64-bytestring
+  - zip-archive
   - bytestring
   - crypton
   - zlib
@@ -195,6 +196,7 @@ library:
     - external
     - communication-engine
     - gtfs-data-server
+    - shuttle-route-planner
 
 executables:
   rider-app-exe:
@@ -237,6 +239,7 @@ tests:
       - rider-app
       - mobility-core
       - beckn-spec
+      - shuttle-route-planner
       - tasty
       - tasty-hunit
       - tasty-quickcheck
