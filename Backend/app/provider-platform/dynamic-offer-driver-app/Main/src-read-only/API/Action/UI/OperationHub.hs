@@ -74,7 +74,7 @@ getOperationGetAllHubs ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler [Domain.Types.OperationHub.OperationHub]
-getOperationGetAllHubs a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.OperationHub.getOperationGetAllHubs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getOperationGetAllHubs auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OperationHub.getOperationGetAllHubs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postOperationCreateRequest ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -83,7 +83,7 @@ postOperationCreateRequest ::
   ) ->
   API.Types.UI.OperationHub.DriverOperationHubRequest ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postOperationCreateRequest a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.OperationHub.postOperationCreateRequest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postOperationCreateRequest auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OperationHub.postOperationCreateRequest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getOperationGetRequests ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -99,4 +99,4 @@ getOperationGetRequests ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) ->
   Environment.FlowHandler API.Types.UI.OperationHub.OperationHubRequestsResp
-getOperationGetRequests a9 a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a9) $ Domain.Action.UI.OperationHub.getOperationGetRequests (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a9) a8 a7 a6 a5 a4 a3 a2 a1
+getOperationGetRequests auth mbFrom mbTo mbLimit mbOffset mbStatus mbReqType mbRcNo mbDriverId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OperationHub.getOperationGetRequests (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) mbFrom mbTo mbLimit mbOffset mbStatus mbReqType mbRcNo mbDriverId

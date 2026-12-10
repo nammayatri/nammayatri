@@ -67,7 +67,7 @@ postCrisGetSDKData ::
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig) ->
   API.Types.UI.CRIS.GetSDKDataRequest ->
   Environment.FlowHandler API.Types.UI.CRIS.GetSDKDataResponse
-postCrisGetSDKData a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.CRIS.postCrisGetSDKData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postCrisGetSDKData auth integratedBppConfigId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CRIS.postCrisGetSDKData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) integratedBppConfigId req
 
 getCrisOtpGeneration ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -75,7 +75,7 @@ getCrisOtpGeneration ::
   ) ->
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig) ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-getCrisOtpGeneration a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.CRIS.getCrisOtpGeneration (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getCrisOtpGeneration auth integratedBppConfigId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CRIS.getCrisOtpGeneration (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) integratedBppConfigId
 
 postCrisChangeDevice ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -84,4 +84,4 @@ postCrisChangeDevice ::
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig) ->
   API.Types.UI.CRIS.CrisChangeDeviceRequest ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postCrisChangeDevice a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.CRIS.postCrisChangeDevice (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postCrisChangeDevice auth integratedBppConfigId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CRIS.postCrisChangeDevice (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) integratedBppConfigId req

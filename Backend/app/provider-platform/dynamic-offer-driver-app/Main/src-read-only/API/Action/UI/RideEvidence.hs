@@ -51,7 +51,7 @@ postRideEvidence ::
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   API.Types.UI.RideEvidence.AddRideEvidenceReq ->
   Environment.FlowHandler API.Types.UI.RideEvidence.RideEvidenceItem
-postRideEvidence a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.RideEvidence.postRideEvidence (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postRideEvidence auth rideId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RideEvidence.postRideEvidence (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId req
 
 getRideEvidence ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -60,4 +60,4 @@ getRideEvidence ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.FlowHandler [API.Types.UI.RideEvidence.RideEvidenceItem]
-getRideEvidence a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.RideEvidence.getRideEvidence (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getRideEvidence auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RideEvidence.getRideEvidence (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId

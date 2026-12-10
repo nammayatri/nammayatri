@@ -70,7 +70,7 @@ getVehicleMakes ::
   ) ->
   Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType ->
   Environment.FlowHandler API.Types.UI.VehicleDetails.VehicleMakesResp
-getVehicleMakes a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.VehicleDetails.getVehicleMakes (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getVehicleMakes auth vehicleType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.VehicleDetails.getVehicleMakes (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vehicleType
 
 postVehicleModels ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -80,7 +80,7 @@ postVehicleModels ::
   Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType ->
   API.Types.UI.VehicleDetails.VehicleModelsReq ->
   Environment.FlowHandler API.Types.UI.VehicleDetails.VehicleModelsResp
-postVehicleModels a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.VehicleDetails.postVehicleModels (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postVehicleModels auth vehicleType req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.VehicleDetails.postVehicleModels (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vehicleType req
 
 getVehicleModelsV2 ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -89,7 +89,7 @@ getVehicleModelsV2 ::
   ) ->
   Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType ->
   Environment.FlowHandler [API.Types.UI.VehicleDetails.VehicleMakeModelsItem]
-getVehicleModelsV2 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.VehicleDetails.getVehicleModelsV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getVehicleModelsV2 auth vehicleType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.VehicleDetails.getVehicleModelsV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vehicleType
 
 postVehicleDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -99,4 +99,4 @@ postVehicleDetails ::
   Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType ->
   API.Types.UI.VehicleDetails.VehicleDetailsReq ->
   Environment.FlowHandler Domain.Types.VehicleDetails.VehicleDetails
-postVehicleDetails a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.VehicleDetails.postVehicleDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postVehicleDetails auth vehicleType req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.VehicleDetails.postVehicleDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vehicleType req

@@ -184,7 +184,7 @@ getWmbFleetBadges ::
   Kernel.Prelude.Int ->
   Kernel.Prelude.Int ->
   Environment.FlowHandler [API.Types.UI.WMB.AvailableBadge]
-getWmbFleetBadges a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.WMB.getWmbFleetBadges (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getWmbFleetBadges auth mbSearchString mbBadgeType limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.getWmbFleetBadges (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) mbSearchString mbBadgeType limit offset
 
 postWmbAvailableRoutes ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -193,7 +193,7 @@ postWmbAvailableRoutes ::
   ) ->
   API.Types.UI.WMB.AvailableRouteReq ->
   Environment.FlowHandler [API.Types.UI.WMB.AvailableRoute]
-postWmbAvailableRoutes a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.WMB.postWmbAvailableRoutes (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postWmbAvailableRoutes auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.postWmbAvailableRoutes (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postWmbQrStart ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -202,7 +202,7 @@ postWmbQrStart ::
   ) ->
   API.Types.UI.WMB.TripQrStartReq ->
   Environment.FlowHandler API.Types.UI.WMB.TripTransactionDetails
-postWmbQrStart a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.WMB.postWmbQrStart (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postWmbQrStart auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.postWmbQrStart (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getWmbTripActive ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -210,7 +210,7 @@ getWmbTripActive ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.WMB.ActiveTripTransaction
-getWmbTripActive a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.WMB.getWmbTripActive (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getWmbTripActive auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.getWmbTripActive (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getWmbRouteDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -219,7 +219,7 @@ getWmbRouteDetails ::
   ) ->
   Data.Text.Text ->
   Environment.FlowHandler API.Types.ProviderPlatform.Fleet.Endpoints.Driver.RouteDetails
-getWmbRouteDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.WMB.getWmbRouteDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getWmbRouteDetails auth routeCode = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.getWmbRouteDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) routeCode
 
 getWmbTripList ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -230,7 +230,7 @@ getWmbTripList ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Domain.Types.TripTransaction.TripStatus ->
   Environment.FlowHandler [API.Types.UI.WMB.TripTransactionDetails]
-getWmbTripList a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.WMB.getWmbTripList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getWmbTripList auth limit offset status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.getWmbTripList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset status
 
 postWmbTripStart ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -240,7 +240,7 @@ postWmbTripStart ::
   Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction ->
   API.Types.UI.WMB.TripStartReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postWmbTripStart a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.WMB.postWmbTripStart (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postWmbTripStart auth tripTransactionId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.postWmbTripStart (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) tripTransactionId req
 
 postWmbTripEnd ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -250,7 +250,7 @@ postWmbTripEnd ::
   Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction ->
   API.Types.UI.WMB.TripEndReq ->
   Environment.FlowHandler API.Types.UI.WMB.TripEndResp
-postWmbTripEnd a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.WMB.postWmbTripEnd (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postWmbTripEnd auth tripTransactionId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.postWmbTripEnd (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) tripTransactionId req
 
 postWmbTripRequest ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -260,7 +260,7 @@ postWmbTripRequest ::
   Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction ->
   API.Types.UI.WMB.RequestDetails ->
   Environment.FlowHandler API.Types.UI.WMB.AlertReqResp
-postWmbTripRequest a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.WMB.postWmbTripRequest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postWmbTripRequest auth tripTransactionId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.postWmbTripRequest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) tripTransactionId req
 
 getWmbRequestsStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -269,7 +269,7 @@ getWmbRequestsStatus ::
   ) ->
   Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert ->
   Environment.FlowHandler API.Types.UI.WMB.AlertRequestResp
-getWmbRequestsStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.WMB.getWmbRequestsStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getWmbRequestsStatus auth approvalRequestId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.getWmbRequestsStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) approvalRequestId
 
 postWmbRequestsCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -278,7 +278,7 @@ postWmbRequestsCancel ::
   ) ->
   Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postWmbRequestsCancel a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.WMB.postWmbRequestsCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postWmbRequestsCancel auth approvalRequestId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.postWmbRequestsCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) approvalRequestId
 
 postFleetConsent ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -286,7 +286,7 @@ postFleetConsent ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postFleetConsent a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.WMB.postFleetConsent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postFleetConsent auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.postFleetConsent (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postFleetConsentDecline ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -294,7 +294,7 @@ postFleetConsentDecline ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postFleetConsentDecline a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.WMB.postFleetConsentDecline (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postFleetConsentDecline auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.postFleetConsentDecline (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getFleetConfig ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -302,4 +302,4 @@ getFleetConfig ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Domain.Types.FleetConfig.FleetConfig
-getFleetConfig a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.WMB.getFleetConfig (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getFleetConfig auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WMB.getFleetConfig (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

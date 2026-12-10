@@ -53,7 +53,7 @@ getOffersList ::
   ) ->
   Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
   Environment.FlowHandler [SharedLogic.Offer.OfferRespAPIEntity]
-getOffersList a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Offers.getOffersList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getOffersList auth amount = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Offers.getOffersList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) amount
 
 getOffersListV2 ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -61,7 +61,7 @@ getOffersListV2 ::
   ) ->
   Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
   Environment.FlowHandler SharedLogic.Offer.CumulativeOfferResp
-getOffersListV2 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Offers.getOffersListV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getOffersListV2 auth amount = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Offers.getOffersListV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) amount
 
 getOffersApplied :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [SharedLogic.Offer.UsedOfferAPIEntity]
-getOffersApplied a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.Offers.getOffersApplied (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getOffersApplied auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Offers.getOffersApplied (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

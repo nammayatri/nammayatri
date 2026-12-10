@@ -50,7 +50,7 @@ postFilesUpload ::
   ) ->
   FileManagement.Common.UI.File.FileUploadReq ->
   Environment.FlowHandler FileManagement.Common.UI.File.FileUploadRes
-postFilesUpload a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.File.postFilesUpload (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFilesUpload auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.File.postFilesUpload (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getFilesMedia ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -59,4 +59,4 @@ getFilesMedia ::
   ) ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler Kernel.Prelude.Text
-getFilesMedia a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.File.getFilesMedia (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getFilesMedia auth filePath = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.File.getFilesMedia (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) filePath

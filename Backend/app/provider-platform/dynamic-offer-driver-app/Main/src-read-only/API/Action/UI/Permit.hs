@@ -180,40 +180,40 @@ handler :: Environment.FlowServer API
 handler = postPermitAuthOtp :<|> postPermitAuthVerify :<|> postPermitAuthLogout :<|> getPermitLimits :<|> getPermitApplicationList :<|> postPermitApplication :<|> putPermitApplication :<|> getPermitApplication :<|> postPermitApplicationDocument :<|> postPermitApplicationUndertakingOtp :<|> postPermitApplicationSubmit :<|> postPermitApplicationWithdraw :<|> getPermitApplicationPass
 
 postPermitAuthOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Lib.Permit.Api.Types.PermitAuthOtpReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPermitAuthOtp a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitAuthOtp a2 a1
+postPermitAuthOtp xForwardedFor req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitAuthOtp xForwardedFor req
 
 postPermitAuthVerify :: Lib.Permit.Api.Types.PermitAuthVerifyReq -> Environment.FlowHandler Lib.Permit.Api.Types.PermitAuthVerifyRes
-postPermitAuthVerify a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitAuthVerify a1
+postPermitAuthVerify req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitAuthVerify req
 
 postPermitAuthLogout :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPermitAuthLogout a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitAuthLogout a1
+postPermitAuthLogout xPermitToken = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitAuthLogout xPermitToken
 
 getPermitLimits :: Kernel.Prelude.Maybe Data.Time.Day -> Lib.Permit.Types.PermitType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler Lib.Permit.Api.Types.PermitLimitsRes
-getPermitLimits a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.getPermitLimits a3 a2 a1
+getPermitLimits travelDate permitType xPermitToken = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.getPermitLimits travelDate permitType xPermitToken
 
 getPermitApplicationList :: Lib.Permit.Types.PermitType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler Lib.Permit.Api.Types.PermitApplicationListRes
-getPermitApplicationList a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.getPermitApplicationList a2 a1
+getPermitApplicationList permitType xPermitToken = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.getPermitApplicationList permitType xPermitToken
 
 postPermitApplication :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Lib.Permit.Api.Types.PermitCreateApplicationReq -> Environment.FlowHandler Lib.Permit.Api.Types.PermitCreateApplicationRes
-postPermitApplication a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplication a2 a1
+postPermitApplication xPermitToken req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplication xPermitToken req
 
 putPermitApplication :: Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Lib.Permit.Api.Types.PermitUpdateApplicationReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-putPermitApplication a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.putPermitApplication a3 a2 a1
+putPermitApplication applicationId xPermitToken req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.putPermitApplication applicationId xPermitToken req
 
 getPermitApplication :: Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler Lib.Permit.Api.Types.PermitMyApplicationRes
-getPermitApplication a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.getPermitApplication a2 a1
+getPermitApplication applicationId xPermitToken = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.getPermitApplication applicationId xPermitToken
 
 postPermitApplicationDocument :: Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Lib.Permit.Api.Types.PermitDocumentUploadReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPermitApplicationDocument a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplicationDocument a3 a2 a1
+postPermitApplicationDocument applicationId xPermitToken req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplicationDocument applicationId xPermitToken req
 
 postPermitApplicationUndertakingOtp :: Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler Lib.Permit.Api.Types.PermitUndertakingOtpRes
-postPermitApplicationUndertakingOtp a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplicationUndertakingOtp a2 a1
+postPermitApplicationUndertakingOtp applicationId xPermitToken = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplicationUndertakingOtp applicationId xPermitToken
 
 postPermitApplicationSubmit :: Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Lib.Permit.Api.Types.PermitSubmitReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPermitApplicationSubmit a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplicationSubmit a3 a2 a1
+postPermitApplicationSubmit applicationId xPermitToken req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplicationSubmit applicationId xPermitToken req
 
 postPermitApplicationWithdraw :: Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPermitApplicationWithdraw a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplicationWithdraw a2 a1
+postPermitApplicationWithdraw applicationId xPermitToken = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.postPermitApplicationWithdraw applicationId xPermitToken
 
 getPermitApplicationPass :: Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler Lib.Permit.Api.Types.PermitPassRes
-getPermitApplicationPass a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.getPermitApplicationPass a2 a1
+getPermitApplicationPass applicationId xPermitToken = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Permit.getPermitApplicationPass applicationId xPermitToken

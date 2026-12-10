@@ -56,7 +56,7 @@ getBookingFeedbackQuestions ::
   Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
   Kernel.Prelude.Maybe Kernel.External.Types.Language ->
   Environment.FlowHandler API.Types.UI.RideFeedback.RideFeedbackQuestionsRes
-getBookingFeedbackQuestions a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.RideFeedback.getBookingFeedbackQuestions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getBookingFeedbackQuestions auth bookingId xLanguage = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RideFeedback.getBookingFeedbackQuestions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingId xLanguage
 
 postBookingFeedback ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -65,4 +65,4 @@ postBookingFeedback ::
   Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
   API.Types.UI.RideFeedback.SubmitRideFeedbackReq ->
   Environment.FlowHandler API.Types.UI.RideFeedback.SubmitRideFeedbackRes
-postBookingFeedback a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.RideFeedback.postBookingFeedback (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postBookingFeedback auth bookingId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RideFeedback.postBookingFeedback (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingId req

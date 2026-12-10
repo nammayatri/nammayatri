@@ -56,7 +56,7 @@ postEditResult ::
   Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
   API.Types.UI.EditBooking.EditBookingRespondAPIReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postEditResult a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.EditBooking.postEditResult (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postEditResult auth bookingUpdateRequestId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.EditBooking.postEditResult (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingUpdateRequestId req
 
 getEditDestination ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -65,4 +65,4 @@ getEditDestination ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
   Environment.FlowHandler Tools.Notifications.EditDestinationPayload
-getEditDestination a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.EditBooking.getEditDestination (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getEditDestination auth bookingUpdateRequestId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.EditBooking.getEditDestination (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingUpdateRequestId

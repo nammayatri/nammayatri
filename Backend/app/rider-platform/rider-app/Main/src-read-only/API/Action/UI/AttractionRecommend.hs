@@ -37,4 +37,4 @@ postAttractionsRecommend ::
   ) ->
   API.Types.UI.AttractionRecommend.AttractionRecommendReq ->
   Environment.FlowHandler API.Types.UI.AttractionRecommend.AttractionRecommendResp
-postAttractionsRecommend a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.AttractionRecommend.postAttractionsRecommend (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postAttractionsRecommend auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.AttractionRecommend.postAttractionsRecommend (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

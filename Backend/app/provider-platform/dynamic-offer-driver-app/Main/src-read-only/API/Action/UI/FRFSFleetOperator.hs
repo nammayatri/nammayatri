@@ -156,7 +156,7 @@ getV2FrfsRoute ::
   Kernel.Types.Beckn.Context.City ->
   BecknV2.FRFS.Enums.VehicleCategory ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.FRFSRouteAPI
-getV2FrfsRoute a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.FRFSFleetOperator.getV2FrfsRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getV2FrfsRoute auth routeCode integratedBppConfigId platformType city vehicleType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.getV2FrfsRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) routeCode integratedBppConfigId platformType city vehicleType
 
 getV2FrfsTripRouteManifest ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -166,7 +166,7 @@ getV2FrfsTripRouteManifest ::
   Data.Text.Text ->
   Data.Text.Text ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.FRFSTripPassengerManifestResp
-getV2FrfsTripRouteManifest a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.FRFSFleetOperator.getV2FrfsTripRouteManifest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getV2FrfsTripRouteManifest auth tripId routeId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.getV2FrfsTripRouteManifest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) tripId routeId
 
 postFrfsFleetOperatorTripAction ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -175,7 +175,7 @@ postFrfsFleetOperatorTripAction ::
   ) ->
   API.Types.UI.FRFSFleetOperator.FleetOperatorTripActionReq ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.FleetOperatorTripActionResp
-postFrfsFleetOperatorTripAction a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorTripAction (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFrfsFleetOperatorTripAction auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorTripAction (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postFrfsFleetOperatorCurrentOperation ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -184,7 +184,7 @@ postFrfsFleetOperatorCurrentOperation ::
   ) ->
   API.Types.UI.FRFSFleetOperator.FleetOperatorCurrentOperationReq ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.FleetOperatorCurrentOperationResp
-postFrfsFleetOperatorCurrentOperation a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorCurrentOperation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFrfsFleetOperatorCurrentOperation auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorCurrentOperation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postFrfsFleetOperatorActiveManifest ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -193,7 +193,7 @@ postFrfsFleetOperatorActiveManifest ::
   ) ->
   API.Types.UI.FRFSFleetOperator.FRFSActiveManifestReq ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.FRFSActiveManifestResp
-postFrfsFleetOperatorActiveManifest a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorActiveManifest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFrfsFleetOperatorActiveManifest auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorActiveManifest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postFrfsFleetOperatorReportIncident ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -202,7 +202,7 @@ postFrfsFleetOperatorReportIncident ::
   ) ->
   API.Types.UI.FRFSFleetOperator.FleetOperatorIncidentReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postFrfsFleetOperatorReportIncident a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorReportIncident (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFrfsFleetOperatorReportIncident auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorReportIncident (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postFrfsFleetOperatorSubmitInspection ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -211,7 +211,7 @@ postFrfsFleetOperatorSubmitInspection ::
   ) ->
   API.Types.UI.FRFSFleetOperator.SubmitVehicleInspectionReq ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.SubmitVehicleInspectionResp
-postFrfsFleetOperatorSubmitInspection a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorSubmitInspection (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFrfsFleetOperatorSubmitInspection auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorSubmitInspection (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postFrfsFleetOperatorMarkAttendance ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -220,7 +220,7 @@ postFrfsFleetOperatorMarkAttendance ::
   ) ->
   API.Types.UI.FRFSFleetOperator.AttendanceMarkReq ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.AttendanceMarkResp
-postFrfsFleetOperatorMarkAttendance a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorMarkAttendance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFrfsFleetOperatorMarkAttendance auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorMarkAttendance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postFrfsFleetOperatorAttendanceHistory ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -229,7 +229,7 @@ postFrfsFleetOperatorAttendanceHistory ::
   ) ->
   API.Types.UI.FRFSFleetOperator.AttendanceHistoryReq ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.AttendanceHistoryResp
-postFrfsFleetOperatorAttendanceHistory a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorAttendanceHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postFrfsFleetOperatorAttendanceHistory auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorAttendanceHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getV2FrfsBusTripSchedule ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -240,4 +240,4 @@ getV2FrfsBusTripSchedule ::
   Kernel.Prelude.Int ->
   Data.Text.Text ->
   Environment.FlowHandler API.Types.UI.FRFSFleetOperator.BusTripScheduleResp
-getV2FrfsBusTripSchedule a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.FRFSFleetOperator.getV2FrfsBusTripSchedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getV2FrfsBusTripSchedule auth routeId tripNumber waybillNo = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FRFSFleetOperator.getV2FrfsBusTripSchedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) routeId tripNumber waybillNo

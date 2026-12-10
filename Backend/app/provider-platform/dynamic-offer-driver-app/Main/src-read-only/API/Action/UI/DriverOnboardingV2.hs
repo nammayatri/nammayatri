@@ -338,7 +338,7 @@ getOnboardingConfigs ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigList
-getOnboardingConfigs a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.DriverOnboardingV2.getOnboardingConfigs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getOnboardingConfigs auth makeSelfieAadhaarPanMandatory onlyVehicle = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getOnboardingConfigs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) makeSelfieAadhaarPanMandatory onlyVehicle
 
 getOnboardingFlows ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -346,7 +346,7 @@ getOnboardingFlows ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler [API.Types.UI.DriverOnboardingV2.OnboardingFlowAPIEntity]
-getOnboardingFlows a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverOnboardingV2.getOnboardingFlows (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getOnboardingFlows auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getOnboardingFlows (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getDriverRateCard ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -358,7 +358,7 @@ getDriverRateCard ::
   Kernel.Prelude.Maybe Domain.Types.Common.TripCategory ->
   Kernel.Prelude.Maybe Domain.Types.Common.ServiceTierType ->
   Environment.FlowHandler [API.Types.UI.DriverOnboardingV2.RateCardResp]
-getDriverRateCard a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.DriverOnboardingV2.getDriverRateCard (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getDriverRateCard auth distance durationInMin tripCategory vehicleServiceTier = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverRateCard (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) distance durationInMin tripCategory vehicleServiceTier
 
 getDriverVehiclePhotos ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -367,7 +367,7 @@ getDriverVehiclePhotos ::
   ) ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.VehiclePhotosResp
-getDriverVehiclePhotos a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.getDriverVehiclePhotos (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getDriverVehiclePhotos auth rcNo = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverVehiclePhotos (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rcNo
 
 getDriverVehiclePhotosB64 ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -384,7 +384,7 @@ getDriverVehiclePhotosB64 ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.VehiclePhotosResp
-getDriverVehiclePhotosB64 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a10) $ Domain.Action.UI.DriverOnboardingV2.getDriverVehiclePhotosB64 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a10) a9 a8 a7 a6 a5 a4 a3 a2 a1
+getDriverVehiclePhotosB64 auth back backInterior front frontInterior left odometer onlyLatest right rcNo = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverVehiclePhotosB64 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) back backInterior front frontInterior left odometer onlyLatest right rcNo
 
 postDriverRcTakeoverVerifyPhoto ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -393,7 +393,7 @@ postDriverRcTakeoverVerifyPhoto ::
   ) ->
   API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoReq ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoResp
-postDriverRcTakeoverVerifyPhoto a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverRcTakeoverVerifyPhoto (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverRcTakeoverVerifyPhoto auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverRcTakeoverVerifyPhoto (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postDriverUpdateAirCondition ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -402,7 +402,7 @@ postDriverUpdateAirCondition ::
   ) ->
   API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverUpdateAirCondition a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverUpdateAirCondition (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverUpdateAirCondition auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverUpdateAirCondition (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getDriverVehicleServiceTiers ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -410,7 +410,7 @@ getDriverVehicleServiceTiers ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
-getDriverVehicleServiceTiers a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverOnboardingV2.getDriverVehicleServiceTiers (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getDriverVehicleServiceTiers auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverVehicleServiceTiers (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postDriverUpdateServiceTiers ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -419,7 +419,7 @@ postDriverUpdateServiceTiers ::
   ) ->
   API.Types.UI.DriverOnboardingV2.UpdateServiceTiersReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverUpdateServiceTiers a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverUpdateServiceTiers (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverUpdateServiceTiers auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverUpdateServiceTiers (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postDriverRegisterSsn ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -428,7 +428,7 @@ postDriverRegisterSsn ::
   ) ->
   API.Types.UI.DriverOnboardingV2.SSNReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverRegisterSsn a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterSsn (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverRegisterSsn auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterSsn (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postDriverVerifyBankAccount ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -437,7 +437,7 @@ postDriverVerifyBankAccount ::
   ) ->
   API.Types.UI.DriverOnboardingV2.VerifyBankAccReq ->
   Environment.FlowHandler Kernel.External.Verification.Interface.Types.VerifyAsyncResp
-postDriverVerifyBankAccount a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverVerifyBankAccount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverVerifyBankAccount auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverVerifyBankAccount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getInfoBankAccount ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -447,7 +447,7 @@ getInfoBankAccount ::
   Kernel.Prelude.Text ->
   Kernel.Types.Id.Id Domain.Types.Person.Driver ->
   Environment.FlowHandler Kernel.External.Verification.Types.BankAccountVerificationResponse
-getInfoBankAccount a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.DriverOnboardingV2.getInfoBankAccount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getInfoBankAccount auth requestId driverId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getInfoBankAccount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) requestId driverId
 
 postDriverDeleteBankAccount ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -455,7 +455,7 @@ postDriverDeleteBankAccount ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverDeleteBankAccount a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverOnboardingV2.postDriverDeleteBankAccount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postDriverDeleteBankAccount auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverDeleteBankAccount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postDriverBackgroundVerification ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -463,7 +463,7 @@ postDriverBackgroundVerification ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverBackgroundVerification a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverOnboardingV2.postDriverBackgroundVerification (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postDriverBackgroundVerification auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverBackgroundVerification (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postDriverRegisterPancard ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -472,7 +472,7 @@ postDriverRegisterPancard ::
   ) ->
   API.Types.UI.DriverOnboardingV2.DriverPanReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverRegisterPancard a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterPancard (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverRegisterPancard auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterPancard (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getDriverRegisterBankAccountLink ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -483,7 +483,7 @@ getDriverRegisterBankAccountLink ::
   Kernel.Prelude.Maybe Domain.Types.Extra.MerchantPaymentMethod.PaymentMode ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.BankAccountLinkResp
-getDriverRegisterBankAccountLink a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.DriverOnboardingV2.getDriverRegisterBankAccountLink (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getDriverRegisterBankAccountLink auth initiatedBy paymentMode returnUrlHost = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverRegisterBankAccountLink (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) initiatedBy paymentMode returnUrlHost
 
 getDriverRegisterBankAccountStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -492,7 +492,7 @@ getDriverRegisterBankAccountStatus ::
   ) ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.BankAccountResp
-getDriverRegisterBankAccountStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.getDriverRegisterBankAccountStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getDriverRegisterBankAccountStatus auth forceRefresh = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverRegisterBankAccountStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) forceRefresh
 
 getDriverRegisterGetLiveSelfie ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -501,7 +501,7 @@ getDriverRegisterGetLiveSelfie ::
   ) ->
   Domain.Types.Image.SelfieFetchStatus ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.GetLiveSelfieResp
-getDriverRegisterGetLiveSelfie a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.getDriverRegisterGetLiveSelfie (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getDriverRegisterGetLiveSelfie auth status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverRegisterGetLiveSelfie (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) status
 
 postDriverRegisterAadhaarCard ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -510,7 +510,7 @@ postDriverRegisterAadhaarCard ::
   ) ->
   API.Types.UI.DriverOnboardingV2.AadhaarCardReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverRegisterAadhaarCard a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterAadhaarCard (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverRegisterAadhaarCard auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterAadhaarCard (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postDriverRegisterLogHvSdkCall ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -519,7 +519,7 @@ postDriverRegisterLogHvSdkCall ::
   ) ->
   API.Types.UI.DriverOnboardingV2.HVSdkCallLogReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverRegisterLogHvSdkCall a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterLogHvSdkCall (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverRegisterLogHvSdkCall auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterLogHvSdkCall (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postDriverRegisterCommonDocument ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -528,7 +528,7 @@ postDriverRegisterCommonDocument ::
   ) ->
   API.Types.UI.DriverOnboardingV2.CommonDocumentReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverRegisterCommonDocument a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterCommonDocument (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverRegisterCommonDocument auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverRegisterCommonDocument (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getDriverFleetRcs ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -539,7 +539,7 @@ getDriverFleetRcs ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.FleetRCListRes
-getDriverFleetRcs a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.DriverOnboardingV2.getDriverFleetRcs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getDriverFleetRcs auth limit offset searchString = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverFleetRcs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset searchString
 
 postDriverLinkToFleet ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -548,7 +548,7 @@ postDriverLinkToFleet ::
   ) ->
   API.Types.UI.DriverOnboardingV2.LinkToFleetReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverLinkToFleet a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverLinkToFleet (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverLinkToFleet auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverLinkToFleet (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postDriverOnboardingShareLink ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -556,7 +556,7 @@ postDriverOnboardingShareLink ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.ShareLinkRes
-postDriverOnboardingShareLink a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverOnboardingV2.postDriverOnboardingShareLink (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+postDriverOnboardingShareLink auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverOnboardingShareLink (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getDriverRegisterVehicleStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -566,7 +566,7 @@ getDriverRegisterVehicleStatus ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.RcVerifyStatusResp
-getDriverRegisterVehicleStatus a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.DriverOnboardingV2.getDriverRegisterVehicleStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getDriverRegisterVehicleStatus auth registrationNo rcId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.getDriverRegisterVehicleStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) registrationNo rcId
 
 postDriverDigilockerInitiate ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -575,7 +575,7 @@ postDriverDigilockerInitiate ::
   ) ->
   API.Types.UI.DriverOnboardingV2.DigiLockerInitiateReq ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.DigiLockerInitiateResp
-postDriverDigilockerInitiate a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverDigilockerInitiate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverDigilockerInitiate auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverDigilockerInitiate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postDriverDigilockerPullDocuments ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -584,4 +584,4 @@ postDriverDigilockerPullDocuments ::
   ) ->
   API.Types.UI.DriverOnboardingV2.PullDocumentReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postDriverDigilockerPullDocuments a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverOnboardingV2.postDriverDigilockerPullDocuments (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverDigilockerPullDocuments auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverDigilockerPullDocuments (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

@@ -53,7 +53,7 @@ handler :: Environment.FlowServer API
 handler = postInternalFrfsBookingRating :<|> getInternalFrfsBookingRating
 
 postInternalFrfsBookingRating :: Kernel.Prelude.Maybe Data.Text.Text -> API.Types.UI.FRFSBookingRatingInternal.FRFSBookingRatingReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postInternalFrfsBookingRating a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.FRFSBookingRatingInternal.postInternalFrfsBookingRating a2 a1
+postInternalFrfsBookingRating token req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.FRFSBookingRatingInternal.postInternalFrfsBookingRating token req
 
 getInternalFrfsBookingRating :: Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Maybe Data.Text.Text -> Environment.FlowHandler API.Types.UI.FRFSBookingRatingInternal.FRFSBookingRatingAggRes
-getInternalFrfsBookingRating a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.FRFSBookingRatingInternal.getInternalFrfsBookingRating a5 a4 a3 a2 a1
+getInternalFrfsBookingRating merchantId driverBadgeToken fleetNumber gtfsId token = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.FRFSBookingRatingInternal.getInternalFrfsBookingRating merchantId driverBadgeToken fleetNumber gtfsId token

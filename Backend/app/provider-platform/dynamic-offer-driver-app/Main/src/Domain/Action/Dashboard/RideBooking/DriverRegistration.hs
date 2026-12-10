@@ -37,8 +37,10 @@ import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.RideExtra as QRideExtra
 import Tools.Error
 
-postDriverRegistrationAuth, auth :: ShortId DM.Merchant -> Context.City -> Common.AuthReq -> Flow Common.AuthRes
+postDriverRegistrationAuth :: ShortId DM.Merchant -> Context.City -> Common.AuthReq -> Flow Common.AuthRes
 postDriverRegistrationAuth = auth
+
+auth :: ShortId DM.Merchant -> Context.City -> Common.AuthReq -> Flow Common.AuthRes
 auth merchantShortId opCity req = do
   merchant <- findMerchantByShortId merchantShortId
   res <-

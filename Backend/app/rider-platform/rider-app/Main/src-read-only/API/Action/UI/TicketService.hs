@@ -305,7 +305,7 @@ handler :: Environment.FlowServer API
 handler = getTicketPlaces :<|> getTicketPlacesServices :<|> postTicketPlacesBook :<|> getTicketBookings :<|> getTicketBookingsV2 :<|> getTicketBookingsDetails :<|> postTicketBookingsVerifyV2 :<|> postTicketBookingsVerify :<|> getTicketBookingsStatus :<|> postTicketBookingsCashCollect :<|> postTicketBookingCancel :<|> postTicketBookingsUpdateSeats :<|> postTicketServiceCancel :<|> getTicketPlaceAvailability :<|> getTicketPlacesV2 :<|> getTicketPlace :<|> getTicketFleetVehicles :<|> getTicketFleetVehiclesV2 :<|> getTicketPlaceBookings
 
 getTicketPlaces :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [Domain.Types.TicketPlace.TicketPlace]
-getTicketPlaces a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.TicketService.getTicketPlaces (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getTicketPlaces auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketPlaces (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getTicketPlacesServices ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -317,7 +317,7 @@ getTicketPlacesServices ::
   Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace) ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketServiceResp]
-getTicketPlacesServices a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.TicketService.getTicketPlacesServices (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getTicketPlacesServices auth placeId date durationMinutes startTime subPlaceId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketPlacesServices (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) placeId date durationMinutes startTime subPlaceId
 
 postTicketPlacesBook ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -326,7 +326,7 @@ postTicketPlacesBook ::
   Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
   API.Types.UI.TicketService.TicketBookingReq ->
   Environment.FlowHandler Kernel.External.Payment.Interface.Types.CreateOrderResp
-postTicketPlacesBook a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.TicketService.postTicketPlacesBook (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postTicketPlacesBook auth placeId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.postTicketPlacesBook (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) placeId req
 
 getTicketBookings ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -336,7 +336,7 @@ getTicketBookings ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Domain.Types.TicketBooking.BookingStatus ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketBookingAPIEntity]
-getTicketBookings a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.TicketService.getTicketBookings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getTicketBookings auth limit offset status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketBookings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset status
 
 getTicketBookingsV2 ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -346,7 +346,7 @@ getTicketBookingsV2 ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Domain.Types.TicketBooking.BookingStatus ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
-getTicketBookingsV2 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.TicketService.getTicketBookingsV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getTicketBookingsV2 auth limit offset status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketBookingsV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset status
 
 getTicketBookingsDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -354,7 +354,7 @@ getTicketBookingsDetails ::
   ) ->
   Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking ->
   Environment.FlowHandler API.Types.UI.TicketService.TicketBookingDetails
-getTicketBookingsDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketService.getTicketBookingsDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getTicketBookingsDetails auth ticketBookingShortId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketBookingsDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) ticketBookingShortId
 
 postTicketBookingsVerifyV2 ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -364,7 +364,7 @@ postTicketBookingsVerifyV2 ::
   Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService ->
   API.Types.UI.TicketService.TicketServiceVerificationReq ->
   Environment.FlowHandler API.Types.UI.TicketService.TicketServiceVerificationResp
-postTicketBookingsVerifyV2 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.TicketService.postTicketBookingsVerifyV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+postTicketBookingsVerifyV2 auth personServiceId ticketServiceShortId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.postTicketBookingsVerifyV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) personServiceId ticketServiceShortId req
 
 postTicketBookingsVerify ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -375,7 +375,7 @@ postTicketBookingsVerify ::
   Kernel.Prelude.Maybe Data.Text.Text ->
   Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler API.Types.UI.TicketService.TicketServiceVerificationResp
-postTicketBookingsVerify a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.TicketService.postTicketBookingsVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+postTicketBookingsVerify auth personServiceId ticketServiceShortId fleetOwnerId vehicleNo = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.postTicketBookingsVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) personServiceId ticketServiceShortId fleetOwnerId vehicleNo
 
 getTicketBookingsStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -383,7 +383,7 @@ getTicketBookingsStatus ::
   ) ->
   Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking ->
   Environment.FlowHandler Domain.Types.TicketBooking.BookingStatus
-getTicketBookingsStatus a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketService.getTicketBookingsStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getTicketBookingsStatus auth ticketBookingShortId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketBookingsStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) ticketBookingShortId
 
 postTicketBookingsCashCollect ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -391,7 +391,7 @@ postTicketBookingsCashCollect ::
   ) ->
   Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postTicketBookingsCashCollect a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketService.postTicketBookingsCashCollect (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postTicketBookingsCashCollect auth ticketBookingShortId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.postTicketBookingsCashCollect (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) ticketBookingShortId
 
 postTicketBookingCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -399,7 +399,7 @@ postTicketBookingCancel ::
   ) ->
   API.Types.UI.TicketService.TicketBookingCancelReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postTicketBookingCancel a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketService.postTicketBookingCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postTicketBookingCancel auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.postTicketBookingCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postTicketBookingsUpdateSeats ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -407,7 +407,7 @@ postTicketBookingsUpdateSeats ::
   ) ->
   API.Types.UI.TicketService.TicketBookingUpdateSeatsReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postTicketBookingsUpdateSeats a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketService.postTicketBookingsUpdateSeats (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postTicketBookingsUpdateSeats auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.postTicketBookingsUpdateSeats (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postTicketServiceCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -415,7 +415,7 @@ postTicketServiceCancel ::
   ) ->
   API.Types.UI.TicketService.TicketServiceCancelReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postTicketServiceCancel a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketService.postTicketServiceCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postTicketServiceCancel auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.postTicketServiceCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 getTicketPlaceAvailability ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -425,7 +425,7 @@ getTicketPlaceAvailability ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketPlaceAvailability]
-getTicketPlaceAvailability a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.TicketService.getTicketPlaceAvailability (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getTicketPlaceAvailability auth placeId forceFresh isClosed = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketPlaceAvailability (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) placeId forceFresh isClosed
 
 getTicketPlacesV2 ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -436,7 +436,7 @@ getTicketPlacesV2 ::
   Kernel.Prelude.Maybe Domain.Types.TicketPlace.PlaceType ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketPlaceResp]
-getTicketPlacesV2 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.TicketService.getTicketPlacesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getTicketPlacesV2 auth lat lon placeType radiusMeters = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketPlacesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) lat lon placeType radiusMeters
 
 getTicketPlace ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -444,7 +444,7 @@ getTicketPlace ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
   Environment.FlowHandler API.Types.UI.TicketService.TicketPlaceResp
-getTicketPlace a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TicketService.getTicketPlace (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getTicketPlace auth placeId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketPlace (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) placeId
 
 getTicketFleetVehicles ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -455,7 +455,7 @@ getTicketFleetVehicles ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketFleetVehicleResp]
-getTicketFleetVehicles a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.TicketService.getTicketFleetVehicles (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getTicketFleetVehicles auth placeId limit offset searchString = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketFleetVehicles (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) placeId limit offset searchString
 
 getTicketFleetVehiclesV2 ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -466,7 +466,7 @@ getTicketFleetVehiclesV2 ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketFleetVehicleResp]
-getTicketFleetVehiclesV2 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.TicketService.getTicketFleetVehiclesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getTicketFleetVehiclesV2 auth placeId limit offset searchString = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketFleetVehiclesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) placeId limit offset searchString
 
 getTicketPlaceBookings ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -477,4 +477,4 @@ getTicketPlaceBookings ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Domain.Types.TicketBooking.BookingStatus ->
   Environment.FlowHandler API.Types.UI.TicketService.TicketPlaceBookingList
-getTicketPlaceBookings a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.TicketService.getTicketPlaceBookings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getTicketPlaceBookings auth placeId limit offset status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketPlaceBookings (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) placeId limit offset status

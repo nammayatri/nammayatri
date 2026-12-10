@@ -39,4 +39,4 @@ postDriverOnlineTimeRefresh ::
   ) ->
   API.Types.UI.OnlineTime.RefreshDriverOnlineTimeReq ->
   Environment.FlowHandler API.Types.UI.OnlineTime.RefreshDriverOnlineTimeResp
-postDriverOnlineTimeRefresh a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.OnlineTime.postDriverOnlineTimeRefresh (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postDriverOnlineTimeRefresh auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OnlineTime.postDriverOnlineTimeRefresh (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

@@ -48,7 +48,7 @@ getPolicyLatest ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.PolicyDocument.PolicyLatestResp
-getPolicyLatest a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.PolicyDocument.getPolicyLatest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getPolicyLatest auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PolicyDocument.getPolicyLatest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getPolicyList ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -56,7 +56,7 @@ getPolicyList ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.PolicyDocument.PolicyListResp
-getPolicyList a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.PolicyDocument.getPolicyList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getPolicyList auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PolicyDocument.getPolicyList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postPolicyAccept ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -65,4 +65,4 @@ postPolicyAccept ::
   ) ->
   API.Types.UI.PolicyDocument.PolicyAcceptReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postPolicyAccept a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PolicyDocument.postPolicyAccept (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postPolicyAccept auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PolicyDocument.postPolicyAccept (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

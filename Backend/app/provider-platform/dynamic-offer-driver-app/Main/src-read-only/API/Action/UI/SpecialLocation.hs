@@ -41,4 +41,4 @@ getSpecialLocationList ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler (Headers '[Header "ETag" Data.Text.Text] [Lib.Queries.SpecialLocation.SpecialLocationFull])
-getSpecialLocationList a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.SpecialLocation.getSpecialLocationList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getSpecialLocationList auth isOrigin ifNoneMatch = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SpecialLocation.getSpecialLocationList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) isOrigin ifNoneMatch

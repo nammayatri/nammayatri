@@ -23,4 +23,4 @@ handler :: Environment.FlowServer API
 handler = postProfileZendeskSdkToken
 
 postProfileZendeskSdkToken :: API.Types.UI.ZendeskSdkToken.ZendeskJwtReq -> Environment.FlowHandler API.Types.UI.ZendeskSdkToken.ZendeskJwtResp
-postProfileZendeskSdkToken a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.ZendeskSdkToken.postProfileZendeskSdkToken a1
+postProfileZendeskSdkToken req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.ZendeskSdkToken.postProfileZendeskSdkToken req

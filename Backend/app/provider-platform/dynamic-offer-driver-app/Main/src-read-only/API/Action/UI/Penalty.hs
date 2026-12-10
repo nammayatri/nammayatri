@@ -35,4 +35,4 @@ postPenaltyCheck ::
   ) ->
   API.Types.UI.Penalty.PenaltyCheckReq ->
   Environment.FlowHandler API.Types.UI.Penalty.PenaltyCheckRes
-postPenaltyCheck a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Penalty.postPenaltyCheck (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postPenaltyCheck auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Penalty.postPenaltyCheck (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

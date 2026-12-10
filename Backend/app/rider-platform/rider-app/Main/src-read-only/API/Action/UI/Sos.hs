@@ -186,13 +186,13 @@ getSosGetDetails ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.FlowHandler API.Types.UI.Sos.SosDetailsRes
-getSosGetDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.getSosGetDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getSosGetDetails auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.getSosGetDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 getSosIvrOutcome :: Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Maybe Data.Text.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-getSosIvrOutcome a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosIvrOutcome a4 a3 a2 a1
+getSosIvrOutcome callFrom callSid callStatus digits = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosIvrOutcome callFrom callSid callStatus digits
 
 postSosCreate :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> API.Types.UI.Sos.SosReq -> Environment.FlowHandler API.Types.UI.Sos.SosRes
-postSosCreate a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.postSosCreate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSosCreate auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosCreate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postSosStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -201,7 +201,7 @@ postSosStatus ::
   Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
   API.Types.UI.Sos.SosUpdateReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSosStatus a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Sos.postSosStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postSosStatus auth sosId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosStatus (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosId req
 
 postSosMarkRideAsSafe ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -210,7 +210,7 @@ postSosMarkRideAsSafe ::
   Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
   API.Types.UI.Sos.MarkAsSafeReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSosMarkRideAsSafe a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Sos.postSosMarkRideAsSafe (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postSosMarkRideAsSafe auth sosId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosMarkRideAsSafe (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosId req
 
 postSosCreateMockSos ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -218,7 +218,7 @@ postSosCreateMockSos ::
   ) ->
   API.Types.UI.Sos.MockSosReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSosCreateMockSos a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.postSosCreateMockSos (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSosCreateMockSos auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosCreateMockSos (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postSosCallPolice ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -226,7 +226,7 @@ postSosCallPolice ::
   ) ->
   API.Types.UI.Sos.CallPoliceAPI ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSosCallPolice a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.postSosCallPolice (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSosCallPolice auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosCallPolice (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postSosUpdateLocation ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -235,10 +235,10 @@ postSosUpdateLocation ::
   Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
   API.Types.UI.Sos.SosLocationUpdateReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSosUpdateLocation a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Sos.postSosUpdateLocation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postSosUpdateLocation auth sosId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosUpdateLocation (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosId req
 
 getSosTracking :: Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> Environment.FlowHandler API.Types.UI.Sos.SosTrackingRes
-getSosTracking a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosTracking a1
+getSosTracking sosId = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosTracking sosId
 
 postSosStartTracking ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -246,7 +246,7 @@ postSosStartTracking ::
   ) ->
   API.Types.UI.Sos.StartTrackingReq ->
   Environment.FlowHandler API.Types.UI.Sos.StartTrackingRes
-postSosStartTracking a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.postSosStartTracking (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postSosStartTracking auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosStartTracking (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postSosUpdateState ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -255,7 +255,7 @@ postSosUpdateState ::
   Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
   API.Types.UI.Sos.UpdateStateReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSosUpdateState a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Sos.postSosUpdateState (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postSosUpdateState auth sosId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosUpdateState (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosId req
 
 getSosTrackingDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -263,7 +263,7 @@ getSosTrackingDetails ::
   ) ->
   Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
   Environment.FlowHandler API.Types.UI.Sos.SosTrackingDetailsRes
-getSosTrackingDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.getSosTrackingDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getSosTrackingDetails auth sosId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.getSosTrackingDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosId
 
 postSosUpdateToRide ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -272,7 +272,7 @@ postSosUpdateToRide ::
   Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
   API.Types.UI.Sos.UpdateToRideReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postSosUpdateToRide a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Sos.postSosUpdateToRide (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postSosUpdateToRide auth sosId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosUpdateToRide (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosId req
 
 getSosGetDetailsByPerson ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -280,7 +280,7 @@ getSosGetDetailsByPerson ::
   ) ->
   Safety.Domain.Types.Sos.SosStatus ->
   Environment.FlowHandler API.Types.UI.Sos.SosDetailsRes
-getSosGetDetailsByPerson a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.getSosGetDetailsByPerson (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getSosGetDetailsByPerson auth sosStatus = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.getSosGetDetailsByPerson (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosStatus
 
 postSosErssStatusUpdate :: API.Types.UI.Sos.ErssStatusUpdateReq -> Environment.FlowHandler API.Types.UI.Sos.ErssStatusUpdateRes
-postSosErssStatusUpdate a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.postSosErssStatusUpdate a1
+postSosErssStatusUpdate req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.postSosErssStatusUpdate req

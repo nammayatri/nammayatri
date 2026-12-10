@@ -59,7 +59,7 @@ getInvoice ::
   Kernel.Prelude.UTCTime ->
   Kernel.Prelude.UTCTime ->
   Environment.FlowHandler [API.Types.UI.Invoice.InvoiceRes]
-getInvoice a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Invoice.getInvoice (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getInvoice auth from to = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Invoice.getInvoice (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) from to
 
 getInvoiceList ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -70,4 +70,4 @@ getInvoiceList ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler API.Types.UI.Invoice.FinanceInvoiceListRes
-getInvoiceList a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.Invoice.getInvoiceList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
+getInvoiceList auth invoiceType limit offset referenceId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Invoice.getInvoiceList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) invoiceType limit offset referenceId

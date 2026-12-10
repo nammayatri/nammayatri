@@ -99,7 +99,7 @@ postOpenMeterRideStart ::
   ) ->
   API.Types.UI.OpenMeter.OpenMeterRideStartReq ->
   Environment.FlowHandler API.Types.UI.OpenMeter.OpenMeterRideRes
-postOpenMeterRideStart a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.OpenMeter.postOpenMeterRideStart (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postOpenMeterRideStart auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OpenMeter.postOpenMeterRideStart (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postOpenMeterRideHeartbeat ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -108,7 +108,7 @@ postOpenMeterRideHeartbeat ::
   Kernel.Types.Id.Id Domain.Types.OpenMeterRide.OpenMeterRide ->
   API.Types.UI.OpenMeter.OpenMeterRideHeartbeatReq ->
   Environment.FlowHandler API.Types.UI.OpenMeter.OpenMeterRideRes
-postOpenMeterRideHeartbeat a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.OpenMeter.postOpenMeterRideHeartbeat (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postOpenMeterRideHeartbeat auth rideId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OpenMeter.postOpenMeterRideHeartbeat (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId req
 
 postOpenMeterRideEnd ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -117,7 +117,7 @@ postOpenMeterRideEnd ::
   Kernel.Types.Id.Id Domain.Types.OpenMeterRide.OpenMeterRide ->
   API.Types.UI.OpenMeter.OpenMeterRideEndReq ->
   Environment.FlowHandler API.Types.UI.OpenMeter.OpenMeterRideRes
-postOpenMeterRideEnd a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.OpenMeter.postOpenMeterRideEnd (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postOpenMeterRideEnd auth rideId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OpenMeter.postOpenMeterRideEnd (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId req
 
 postOpenMeterRideCancel ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -125,7 +125,7 @@ postOpenMeterRideCancel ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.OpenMeterRide.OpenMeterRide ->
   Environment.FlowHandler API.Types.UI.OpenMeter.OpenMeterRideRes
-postOpenMeterRideCancel a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.OpenMeter.postOpenMeterRideCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+postOpenMeterRideCancel auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OpenMeter.postOpenMeterRideCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 getOpenMeterRide ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -133,7 +133,7 @@ getOpenMeterRide ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.OpenMeterRide.OpenMeterRide ->
   Environment.FlowHandler API.Types.UI.OpenMeter.OpenMeterRideRes
-getOpenMeterRide a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.OpenMeter.getOpenMeterRide (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getOpenMeterRide auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OpenMeter.getOpenMeterRide (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 getOpenMeterRides ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -143,4 +143,4 @@ getOpenMeterRides ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Domain.Types.OpenMeterRide.OpenMeterRideStatus ->
   Environment.FlowHandler [API.Types.UI.OpenMeter.OpenMeterRideRes]
-getOpenMeterRides a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.OpenMeter.getOpenMeterRides (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+getOpenMeterRides auth limit offset status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OpenMeter.getOpenMeterRides (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset status

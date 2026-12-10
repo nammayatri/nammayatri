@@ -41,4 +41,4 @@ getRideBookingCancellationReasons ::
   Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
   Kernel.Prelude.Maybe Kernel.External.Types.Language ->
   Environment.FlowHandler [API.Types.UI.CancellationReasons.CancellationReasonEntity]
-getRideBookingCancellationReasons a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.CancellationReasons.getRideBookingCancellationReasons (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+getRideBookingCancellationReasons auth rideBookingId xLanguage = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.CancellationReasons.getRideBookingCancellationReasons (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideBookingId xLanguage

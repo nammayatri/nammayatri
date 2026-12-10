@@ -42,4 +42,4 @@ postSearchRoute ::
   Kernel.Types.Id.Id Domain.Types.SearchTry.SearchTry ->
   Kernel.External.Maps.GetRoutesReq ->
   Environment.FlowHandler API.Types.UI.SearchRoute.SearchRouteResp
-postSearchRoute a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.SearchRoute.postSearchRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postSearchRoute auth searchTryId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SearchRoute.postSearchRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) searchTryId req

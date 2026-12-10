@@ -58,7 +58,7 @@ postMeterRideAddDestination ::
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   API.Types.UI.MeterRide.MeterRideAddDestinationReq ->
   Environment.FlowHandler API.Types.UI.MeterRide.MeterRideAddDestinationResp
-postMeterRideAddDestination a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MeterRide.postMeterRideAddDestination (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMeterRideAddDestination auth rideId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MeterRide.postMeterRideAddDestination (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId req
 
 postMeterRideShareReceipt ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -68,4 +68,4 @@ postMeterRideShareReceipt ::
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   API.Types.UI.MeterRide.SendRecietRequest ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postMeterRideShareReceipt a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MeterRide.postMeterRideShareReceipt (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMeterRideShareReceipt auth rideId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MeterRide.postMeterRideShareReceipt (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId req

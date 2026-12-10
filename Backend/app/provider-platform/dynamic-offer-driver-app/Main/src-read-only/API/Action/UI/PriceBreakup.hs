@@ -54,7 +54,7 @@ postMeterRidePrice ::
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   API.Types.UI.PriceBreakup.MeterRidePriceReq ->
   Environment.FlowHandler API.Types.UI.PriceBreakup.MeterRidePriceRes
-postMeterRidePrice a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.PriceBreakup.postMeterRidePrice (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+postMeterRidePrice auth rideId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PriceBreakup.postMeterRidePrice (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId req
 
 getPriceBreakup ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -63,4 +63,4 @@ getPriceBreakup ::
   ) ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.FlowHandler [API.Types.UI.DriverOnboardingV2.RateCardItem]
-getPriceBreakup a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PriceBreakup.getPriceBreakup (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+getPriceBreakup auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PriceBreakup.getPriceBreakup (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
