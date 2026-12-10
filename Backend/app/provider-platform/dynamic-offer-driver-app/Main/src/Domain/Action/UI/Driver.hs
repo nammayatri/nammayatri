@@ -1481,6 +1481,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
   vehicleMB <- QVehicle.findById person.id
   mbVehicleDims <- mapM vehicleDims vehicleMB
   DriverSpecificSubscriptionData {mbDriverPlan = driverPlan, ..} <- getDriverSpecificSubscriptionDataWithSubsConfig (person.id, transporterConfig.merchantId, merchantOpCityId) transporterConfig driverInfo vehicleMB serviceName
+  fleetPaysSubscription <- if serviceName == Plan.YATRI_SUBSCRIPTION then DAPlan.isFleetPayingSubscription person.id transporterConfig else pure False
   now <- getCurrentTime
   decMobNum <- mapM decrypt person.mobileNumber
   decaltMobNum <- mapM decrypt person.alternateMobileNumber
@@ -1602,7 +1603,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         payoutVpa = driverInfo.payoutVpa,
         payoutVpaStatus = driverInfo.payoutVpaStatus,
         payoutVpaBankAccount = driverInfo.payoutVpaBankAccount,
-        subscriptionEnabledForVehicleCategory = isEnabledForCategory,
+        subscriptionEnabledForVehicleCategory = isEnabledForCategory && not fleetPaysSubscription,
         isSpecialLocWarrior = driverInfo.isSpecialLocWarrior,
         safetyTag = mbDriverSafetyTag,
         safetyScore = mbDriverSafetyScore,
