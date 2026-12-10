@@ -120,6 +120,7 @@ import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
+import Storage.Queries.Person.GetNearestDrivers (throwErrorIfTripCategoryBlocked)
 import qualified Storage.Queries.Rating as QR
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRD
@@ -396,6 +397,7 @@ validateScheduledRideActivationAtPickup activator rideId driverLocation = do
 
 otpRideCreate :: DP.Person -> Text -> DRB.Booking -> Maybe Text -> Flow RideCommon.DriverRideRes
 otpRideCreate driver otpCode booking clientId = do
+  throwErrorIfTripCategoryBlocked driver.driverTag booking.isScheduled booking.tripCategory
   transporter <-
     QM.findById booking.providerId
       >>= fromMaybeM (MerchantNotFound booking.providerId.getId)

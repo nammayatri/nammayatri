@@ -524,6 +524,7 @@ data DriverQuoteError
   | CustomerDestinationUpdated
   | CustomerCancelled
   | ScheduledRideOverlapConflict
+  | TripCategoryBlocked
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''DriverQuoteError
@@ -546,6 +547,7 @@ instance IsBaseError DriverQuoteError where
   toMessage CustomerDestinationUpdated = Just "Customer destination updated"
   toMessage CustomerCancelled = Just "Customer cancelled the ride request"
   toMessage ScheduledRideOverlapConflict = Just "Cannot accept this scheduled ride: it conflicts with an existing ride commitment"
+  toMessage TripCategoryBlocked = Just "The driver is blocked from taking this type of ride"
 
 instance IsHTTPError DriverQuoteError where
   toErrorCode = \case
@@ -566,6 +568,7 @@ instance IsHTTPError DriverQuoteError where
     CustomerDestinationUpdated -> "CUSTOMER_DESTINATION_UPDATED"
     CustomerCancelled -> "CUSTOMER_CANCELLED"
     ScheduledRideOverlapConflict -> "SCHEDULED_RIDE_OVERLAP_CONFLICT"
+    TripCategoryBlocked -> "TRIP_CATEGORY_BLOCKED"
 
   toHttpCode = \case
     FoundActiveQuotes -> E400
@@ -585,6 +588,7 @@ instance IsHTTPError DriverQuoteError where
     CustomerDestinationUpdated -> E400
     CustomerCancelled -> E400
     ScheduledRideOverlapConflict -> E409
+    TripCategoryBlocked -> E400
 
 instance IsAPIError DriverQuoteError
 

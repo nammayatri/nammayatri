@@ -380,6 +380,7 @@ import qualified Storage.Queries.Invoice as QINV
 import qualified Storage.Queries.MetaData as QMeta
 import qualified Storage.Queries.OperationHubRequests as QOHR
 import qualified Storage.Queries.Person as QPerson
+import Storage.Queries.Person.GetNearestDrivers (isTripCategoryBlocked, throwErrorIfTripCategoryBlocked)
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.RegistrationToken as QR
@@ -2247,6 +2248,7 @@ respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion m
                   throwError RideRequestAlreadyAccepted
             merchant <- CQM.findById searchReq.providerId >>= fromMaybeM (MerchantDoesNotExist searchReq.providerId.getId)
             driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+            throwErrorIfTripCategoryBlocked driver.driverTag searchTry.isScheduled searchTry.tripCategory
             -- Saved on accept, before the ride exists, so a stop change on it sees what this app supports.
             SClientFeatures.saveClientFeatures driver mbClientFeatures
             driverInfo <- QDriverInformation.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound
@@ -3694,7 +3696,8 @@ listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset 
                 offset = fromMaybe 0 mbOffset
                 safelimit = toInteger transporterConfig.recentScheduledBookingsSafeLimit
             scheduledBookings <- getReachableScheduledBookingsInPickupOrder from cityId availableServiceTiers dLoc transporterConfig tripCategory safelimit
-            visibleBookings <- filterBookingsByVisibilityStages driver transporterConfig now driverActiveTags dLoc (catMaybes scheduledBookings)
+            let unblockedBookings = filter (\booking -> not (isTripCategoryBlocked now driver.driverTag booking.isScheduled booking.tripCategory)) (catMaybes scheduledBookings)
+            visibleBookings <- filterBookingsByVisibilityStages driver transporterConfig now driverActiveTags dLoc unblockedBookings
             stageVisibleBookings <- filterBookingsByPassengerLuggage (mbVehicle >>= (.luggageCapacity)) availableServiceTierItems visibleBookings
             -- Board feasibility: drop candidates that overlap the driver's already-committed intervals.
             feasibleBookings <-
@@ -3935,6 +3938,7 @@ acceptScheduledBookingWithPreFetched ::
   Maybe DRide.ScheduledAcceptanceMode ->
   Flow APISuccess
 acceptScheduledBookingWithPreFetched merchant transporterConfig booking driver clientId mbBooking mbForcedAcceptanceMode = do
+  throwErrorIfTripCategoryBlocked driver.driverTag booking.isScheduled booking.tripCategory
   -- overlap enforced by the shared accept guard (SBOC.ensureNoScheduledOverlap) inside acceptStaticOfferDriverRequest
   -- Prepaid credits valid today can still be swept before pickup, so mirror the dispatch-side gate
   -- on the direct-accept path. Solvency is not relaxed inside the R4 open-to-all window.
