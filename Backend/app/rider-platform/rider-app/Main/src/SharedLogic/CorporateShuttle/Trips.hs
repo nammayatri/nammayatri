@@ -125,7 +125,9 @@ import Tools.Error
 findByPersonIdAndServiceDateAndSession :: Id DP.Person -> Day -> DShuttleTrip.ShuttleSession -> Flow (Maybe DShuttleTrip.ShuttleTrip)
 findByPersonIdAndServiceDateAndSession personId serviceDate session = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  rows <- ridersSessionRows person.merchantOperatingCityId serviceDate session [personId]
+  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
+  let (from, to) = sessionWindow timeDiff serviceDate session
+  rows <- QSR.findAllSharedRouteByRiderIdInWindow personId from to >>= loadRows timeDiff
   -- one trip per employee, date and session; were there two, the one written last
   pure (listToMaybe (map (.trip) (sortOn (Down . (.trip.updatedAt)) rows)))
 
@@ -143,17 +145,12 @@ sessionRows cityId serviceDate session = do
 -- writes it: each is read again by id, from the KV store, and one whose time has left the window is dropped.
 currentSearches :: UTCTime -> UTCTime -> [DSR.SearchRequest] -> Flow [DSR.SearchRequest]
 currentSearches from to searches = do
-  fresh <- concat <$> mapM (DU.mapConcurrently (\sr -> fromMaybe sr <$> QSR.findById sr.id)) (chunksOf16 searches)
+  fresh <- zipWith fromMaybe searches <$> searchesByIds (map (.id) searches)
   pure [sr | sr <- fresh, sr.startTime >= from, sr.startTime < to]
 
--- | These riders' rows in the session, read by rider: the rider id is a KV secondary key, so a seat written a moment ago
--- (its row not yet in Postgres) is read too, where the city read ('sessionRows') sees only what is in Postgres.
-ridersSessionRows :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> Flow [TripRow]
-ridersSessionRows cityId serviceDate session personIds = do
-  timeDiff <- SShuttleConfig.cityTimeDiff cityId
-  let (from, to) = sessionWindow timeDiff serviceDate session
-  searches <- concat . concat <$> mapM (DU.mapConcurrently (\personId -> QSR.findAllSharedRouteByRiderIdInWindow personId from to)) (chunksOf16 personIds)
-  loadRows timeDiff searches
+-- | Searches by id: the primary key, read from the KV store first, so a search written a moment ago is read too.
+searchesByIds :: [Id DSR.SearchRequest] -> Flow [Maybe DSR.SearchRequest]
+searchesByIds ids = concat <$> mapM (DU.mapConcurrently QSR.findById) (chunksOf16 ids)
 
 -- | The trip's rows: its search, and its current seat (quote and booking) when it has one.
 data TripRow = TripRow
@@ -632,12 +629,14 @@ sendConfirmedTrips cityId date session = do
       pure (null res.failures)
 
 -- | Manual mode (control centre): the session's manual trips sent as runs, each handed to the driver ops named (by mobile
--- number) instead of being searched for. The trips are read by their riders (the seats were written just before, in
--- the same request), not by city.
-sendManualTrips :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> [(Text, Text)] -> Flow SentRuns
-sendManualTrips moc date session riders drivers = do
+-- number) instead of being searched for. The trips are the rows just written, in the same request, read by their ids:
+-- a city listing reads the database, which they reach only later.
+sendManualTrips :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DShuttleTrip.ShuttleTrip] -> [(Text, Text)] -> Flow SentRuns
+sendManualTrips moc date session tripIds drivers = do
   let driverOf = Map.fromList drivers
-  rows <- filter (\row -> row.trip.status == DShuttleTrip.CONFIRMED && maybe False (`Map.member` driverOf) row.trip.tripId) <$> ridersSessionRows moc.id date session riders
+  timeDiff <- SShuttleConfig.cityTimeDiff moc.id
+  searches <- catMaybes <$> searchesByIds (map cast tripIds)
+  rows <- filter (\row -> row.trip.status == DShuttleTrip.CONFIRMED && maybe False (`Map.member` driverOf) row.trip.tripId) <$> loadRows timeDiff searches
   res <- sendRuns moc.id date session driverOf rows
   logInfo $ "corporate shuttle " <> show date <> " " <> show session <> " (manual): " <> show (length rows) <> " trips sent, " <> show res.created <> " runs created, " <> show res.existing <> " already there, failures " <> show res.failures
   pure res

@@ -1150,13 +1150,17 @@ routesFinalOnceFixed = True
 -- before it is written (a list of the session's rows can miss one written a moment ago, and a second row would be made).
 -- The callers hold the session's lock.
 changeTrip :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Id.Id DPerson.Person -> (DShuttleTrip.ShuttleTrip -> Maybe DShuttleTrip.ShuttleTrip) -> Environment.Flow ()
-changeTrip merchantOperatingCity date session personId change =
+changeTrip merchantOperatingCity date session personId change = void (writeTrip merchantOperatingCity date session personId change)
+
+-- | 'changeTrip', answering the id of the row written (its search request's id), to read it back by its key.
+writeTrip :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Id.Id DPerson.Person -> (DShuttleTrip.ShuttleTrip -> Maybe DShuttleTrip.ShuttleTrip) -> Environment.Flow (Maybe (Id.Id DShuttleTrip.ShuttleTrip))
+writeTrip merchantOperatingCity date session personId change =
   Trips.findByPersonIdAndServiceDateAndSession personId date session >>= \case
-    Just t -> whenJust (change t) Trips.updateByPrimaryKey
+    Just t -> forM (change t) $ \t' -> t'.id <$ Trips.updateByPrimaryKey t'
     Nothing -> do
       rowId <- Id.Id <$> generateGUID
       now <- getCurrentTime
-      whenJust (change (newTrip rowId now)) Trips.create
+      forM (change (newTrip rowId now)) $ \t' -> t'.id <$ Trips.create t'
   where
     newTrip rowId now =
       DShuttleTrip.ShuttleTrip
@@ -1285,11 +1289,16 @@ scheduleRows config merchantOperatingCity date session =
 
 -- | inParallel for writes: all of them are tried, then the first failure is thrown (inParallel drops it).
 allInParallel :: (a -> Environment.Flow ()) -> [a] -> Environment.Flow ()
-allInParallel f xs = do
+allInParallel f xs = void (writeAllInParallel f xs)
+
+-- | 'allInParallel', answering what each write answers.
+writeAllInParallel :: (a -> Environment.Flow b) -> [a] -> Environment.Flow [b]
+writeAllInParallel f xs = do
   results <- inParallel (withTryCatch "corporateShuttle:write" . f) xs
   let failures = [show err :: Text | Left err <- results]
   whenJust (listToMaybe failures) $ \err -> throwError (InternalError ("Corporate shuttle: " <> show (length failures) <> " of " <> show (length xs) <> " rows not written: " <> err))
   unless (length results == length xs) $ throwError (InternalError "Corporate shuttle: some rows were not written")
+  pure [b | Right b <- results]
 
 -- A rider's trip once the session is fixed ---------------------------------------------------------------------------
 
@@ -3042,32 +3051,36 @@ postShuttleInterestManualRuns merchantShortId opCity req = do
     allInParallel
       (\t -> changeTrip merchantOperatingCity date session t.personId (\x -> Just (withLeg Nothing x) {DShuttleTrip.status = DShuttleTrip.CANCELLED, DShuttleTrip.chosenPlan = Just manualPlan, DShuttleTrip.bppRideId = Nothing}))
       [t | t <- rows, not (Set.member t.personId riding)]
-    allInParallel
-      ( \(pid, r, stopCode, st) -> changeTrip merchantOperatingCity date session pid $ \x ->
-          let tripId = manualTripId r.routeCode
-           in Just
-                x
-                  { DShuttleTrip.status = DShuttleTrip.CONFIRMED,
-                    DShuttleTrip.stopCode = Just stopCode,
-                    DShuttleTrip.stopName = Just st.name,
-                    DShuttleTrip.stopLat = Just st.lat,
-                    DShuttleTrip.stopLon = Just st.lon,
-                    DShuttleTrip.stopTime = Just st.time,
-                    DShuttleTrip.officeStopCode = Just "OFFICE",
-                    DShuttleTrip.officeName = Just req.officeName,
-                    DShuttleTrip.officeLat = Just req.officeLat,
-                    DShuttleTrip.officeLon = Just req.officeLon,
-                    DShuttleTrip.officeTime = Just r.officeTime,
-                    DShuttleTrip.timeSlot = Just r.officeTime,
-                    DShuttleTrip.routeId = Just r.routeCode,
-                    DShuttleTrip.tripId = Just tripId,
-                    DShuttleTrip.chosenPlan = Just manualPlan,
-                    -- the run they were on stays theirs while their trip is the same
-                    DShuttleTrip.bppRideId = if x.tripId == Just tripId then x.bppRideId else Nothing
-                  }
-      )
-      legs
-    Trips.sendManualTrips merchantOperatingCity date session (Set.toList riding) [(manualTripId r.routeCode, r.driverMobileNumber) | r <- routes]
+    -- the rows written, by id: the runs are made from them, read back by their key (seen at once, before they reach
+    -- the database)
+    seatIds <-
+      catMaybes
+        <$> writeAllInParallel
+          ( \(pid, r, stopCode, st) -> writeTrip merchantOperatingCity date session pid $ \x ->
+              let tripId = manualTripId r.routeCode
+               in Just
+                    x
+                      { DShuttleTrip.status = DShuttleTrip.CONFIRMED,
+                        DShuttleTrip.stopCode = Just stopCode,
+                        DShuttleTrip.stopName = Just st.name,
+                        DShuttleTrip.stopLat = Just st.lat,
+                        DShuttleTrip.stopLon = Just st.lon,
+                        DShuttleTrip.stopTime = Just st.time,
+                        DShuttleTrip.officeStopCode = Just "OFFICE",
+                        DShuttleTrip.officeName = Just req.officeName,
+                        DShuttleTrip.officeLat = Just req.officeLat,
+                        DShuttleTrip.officeLon = Just req.officeLon,
+                        DShuttleTrip.officeTime = Just r.officeTime,
+                        DShuttleTrip.timeSlot = Just r.officeTime,
+                        DShuttleTrip.routeId = Just r.routeCode,
+                        DShuttleTrip.tripId = Just tripId,
+                        DShuttleTrip.chosenPlan = Just manualPlan,
+                        -- the run they were on stays theirs while their trip is the same
+                        DShuttleTrip.bppRideId = if x.tripId == Just tripId then x.bppRideId else Nothing
+                      }
+          )
+          legs
+    Trips.sendManualTrips merchantOperatingCity date session seatIds [(manualTripId r.routeCode, r.driverMobileNumber) | r <- routes]
   pure
     ShuttleInterestAPI.ShuttleManualRunsResp
       { trips = [ShuttleInterestAPI.ShuttleManualTrip {routeCode = r.routeCode, tripId = manualTripId r.routeCode, driverName = r.driverName, riders = length [() | (_, lr, _, _) <- legs, lr.routeCode == r.routeCode]} | r <- routes],

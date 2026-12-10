@@ -131,8 +131,8 @@ findAllSharedRouteByRiderIdInWindow (Id personId) from to =
 
 -- | A city's shared-route searches whose start time falls in the window: the seats of one shuttle session. The city is
 -- not a KV secondary key, so this reads Postgres: a search written a moment ago is missing and one changed a moment ago
--- is as it was, until the drainer writes them (SharedLogic.CorporateShuttle.Trips re-reads each by id, and reads a
--- session's new seats by rider).
+-- is as it was, until the drainer writes them (SharedLogic.CorporateShuttle.Trips re-reads each by id, and reads the
+-- seats a request has just written by their ids).
 findAllSharedRouteByCityInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> UTCTime -> UTCTime -> m [SearchRequest]
 findAllSharedRouteByCityInWindow (Id cityId) from to =
   findAllWithKVAndConditionalDB
