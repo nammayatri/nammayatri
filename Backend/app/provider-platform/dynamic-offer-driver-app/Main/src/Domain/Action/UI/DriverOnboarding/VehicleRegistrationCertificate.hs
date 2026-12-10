@@ -57,6 +57,7 @@ import qualified Domain.Types.DocumentVerificationConfig as ODC
 import qualified Domain.Types.DriverFlowStatus as DDFS
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverRCAssociation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeVerification as Domain
 import qualified Domain.Types.IdfyVerification as Domain
 import qualified Domain.Types.Image as Image
@@ -359,9 +360,12 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
         Nothing <$ case req.vehicleDetails of
           Just vDetails@DriverVehicleDetails {..} -> do
             merchantOpCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
-            vehicleDetails <-
-              CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel vehicleModelYear
-                |<|>| CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel Nothing
+            let rcFleetOwnerId = mbFleetOwnerId <|> (if isFleetRole person.role then Just personId else Nothing)
+            onboardingType <- FDA.findVehicleOnboardingType ((.getId) <$> rcFleetOwnerId) personId
+            let vehicleType = Just (DFO.onboardingVehicleType onboardingType)
+            makeModelRows <- CQVD.findAllByMakeAndModelForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel
+            let rowFor year rowVehicleType = DL.find (\row -> row.year == year && row.vehicleType == rowVehicleType) makeModelRows
+                vehicleDetails = rowFor vehicleModelYear vehicleType <|> rowFor Nothing vehicleType <|> rowFor vehicleModelYear Nothing <|> rowFor Nothing Nothing
             let mbVehicleVariant =
                   (vehicleDetails <&> (.vehicleVariant)) <|> transporterConfig.missingMappingFallbackVariant
             void $ onVerifyRCHandler person (buildRCVerificationResponse vehicleDetails vehicleColour vehicleManufacturer vehicleModel req.vehicleCategory req.vehicleClass) req.vehicleCategory mbAirConditioned req.imageId req.imageId2 mbVehicleVariant vehicleDoors vehicleSeatBelts req.dateOfRegistration vDetails.vehicleModelYear mbOxygen mbVentilator Nothing (Just imageExtractionValidation) (Just encryptedRC) req.imageId Nothing Nothing (not autoApproved)
