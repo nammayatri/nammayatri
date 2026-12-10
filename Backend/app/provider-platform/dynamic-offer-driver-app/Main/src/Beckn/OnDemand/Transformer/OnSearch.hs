@@ -89,7 +89,16 @@ tfProviderFulfillments res pricing = do
       -- duration so the BAP knows this is a scheduled fulfillment with a pickup window.
       isScheduled = res.startTime > res.now
       mbScheduledPickupDuration = if isScheduled then Just (BUtils.formatTimeDifference res.transporterConfig.scheduleRideBufferTime) else Nothing
-      fulfillmentStops_ = Beckn.OnDemand.Utils.Common.mkStops res.fromLocation res.toLocation res.stops res.startTime mbScheduledPickupDuration
+      -- A one-sided special location does not build a drop location, so on_select still has no END stop.
+      -- on_search keeps the old coordinates-only END stop from the drop point in that case.
+      addressedStops = Beckn.OnDemand.Utils.Common.mkStops' res.originAddress res.destinationAddress res.stopAddresses Nothing Nothing (Just res.startTime) mbScheduledPickupDuration
+      gpsEndStop =
+        Beckn.OnDemand.Utils.Common.mkStops res.fromLocation res.toLocation res.stops res.startTime mbScheduledPickupDuration
+          >>= Data.List.find (\stop -> stop.stopType == Just "END")
+      fulfillmentStops_ =
+        if isJust res.destinationAddress
+          then addressedStops
+          else (<> maybe [] (: []) gpsEndStop) <$> addressedStops
       fulfillmentTags_ = Beckn.OnDemand.Utils.Common.mkVehicleTags pricing.vehicleServiceTierAirConditioned pricing.isAirConditioned (pricing.fareParams >>= (.driverCancellationNotAllowed)) (pricing.farePolicy >>= (.luggageFitEnabled))
       fulfillmentType_ = Just pricing.fulfillmentType
       fulfillmentVehicle_ = tfVehicle pricing
