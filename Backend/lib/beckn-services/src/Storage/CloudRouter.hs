@@ -16,11 +16,10 @@ buildCloudAwareEnv ::
   CloudType ->
   Bool ->
   Bool ->
-  Bool ->
   S3Env m ->
   Maybe (S3Env m) ->
   S3Env m
-buildCloudAwareEnv cloudType dualWriteEnabled recacheEnabled gcsOnlyWriteEnabled awsEnv mbGcsEnv =
+buildCloudAwareEnv cloudType dualWriteEnabled recacheEnabled awsEnv mbGcsEnv =
   S3Env
     { pathPrefix = awsEnv.pathPrefix,
       getH = cloudAwareGet,
@@ -103,29 +102,11 @@ buildCloudAwareEnv cloudType dualWriteEnabled recacheEnabled gcsOnlyWriteEnabled
         action awsEnv
         dualWriteToGcs label path action
 
-    uploadObject :: Text -> String -> (S3Env m -> m ()) -> m ()
-    uploadObject label path action = case mbGcsEnv of
-      Just gcsEnv | gcsOnlyWriteEnabled && preferGcs -> action gcsEnv
-      _ -> writeBothClouds label path action
+    cloudAwarePut path content = writeBothClouds "put" path (\env -> putH env path content)
 
-    cloudAwarePut path content = uploadObject "put" path (\env -> putH env path content)
+    cloudAwarePutRaw path bs contentType_ = writeBothClouds "putRaw" path (\env -> putRawH env path bs contentType_)
 
-    cloudAwarePutRaw path bs contentType_ = uploadObject "putRaw" path (\env -> putRawH env path bs contentType_)
-
-    cloudAwareDelete path = case mbGcsEnv of
-      Just gcsEnv | gcsOnlyWriteEnabled && preferGcs -> deleteFromBoth gcsEnv path
-      _ -> writeBothClouds "delete" path (\env -> deleteH env path)
-
-    deleteFromBoth gcsEnv path = do
-      gcsResult <- withTryCatch "cloudRouter:gcsWrite:delete" (deleteH gcsEnv path)
-      awsResult <- withTryCatch "cloudRouter:awsWrite:delete" (deleteH awsEnv path)
-      case (gcsResult, awsResult) of
-        (Left gcsErr, _) | not (isGcsNotFound gcsErr) -> throwM gcsErr
-        (Left _, Left awsErr) -> throwM awsErr
-        (Right (), Left awsErr) -> logWarning $ "[CloudStorage] S3 delete failed for " <> T.pack path <> ", GCS succeeded: " <> show awsErr
-        _ -> pure ()
-
-    isGcsNotFound err = "[GCS] HTTP error 404" `T.isInfixOf` show err
+    cloudAwareDelete path = writeBothClouds "delete" path (\env -> deleteH env path)
 
     cloudAwareHeadRequest path = case (preferGcs, mbGcsEnv) of
       (True, Just gcsEnv) -> do
@@ -147,14 +128,8 @@ buildCloudAwareEnv cloudType dualWriteEnabled recacheEnabled gcsOnlyWriteEnabled
               Right url -> pure url
               Left err -> do
                 logWarning $ "[CloudStorage] GCS signed URL generation failed for " <> T.pack path <> ", generating S3 download URL instead: " <> show err
-                s3FallbackUrl path expires err
+                generateDownloadUrlH awsEnv path expires
           Left err -> do
             logWarning $ "[CloudStorage] Object not found in GCS for " <> T.pack path <> ", generating S3 download URL instead: " <> show err
-            s3FallbackUrl path expires err
+            generateDownloadUrlH awsEnv path expires
       _ -> generateDownloadUrlH awsEnv path expires
-
-    s3FallbackUrl path expires gcsErr = do
-      when gcsOnlyWriteEnabled $ do
-        s3Head <- withTryCatch "cloudRouter:s3HeadForUrl" (headRequestH awsEnv path)
-        either (const $ throwM gcsErr) (const $ pure ()) s3Head
-      generateDownloadUrlH awsEnv path expires

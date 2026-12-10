@@ -85,15 +85,12 @@ buildStorageEnvIO loggerEnv cfg = runLoggerIO loggerEnv $ do
       pure $ Just (mkGcsStorageEnv client g)
   dualWriteEnabled <- lookupEnvFlag "ENABLE_GCS_DUAL_WRITE"
   recacheEnabled <- lookupEnvFlag "ENABLE_GCS_RECACHE_ON_FALLBACK"
-  gcsOnlyWriteEnabled <- lookupEnvFlag "ENABLE_GCS_ONLY_WRITE"
   logInfo $
     "[Storage] cloudType=" <> show cloudType
       <> " dualWrite="
       <> show dualWriteEnabled
       <> " recache="
       <> show recacheEnabled
-      <> " gcsOnlyWrite="
-      <> show gcsOnlyWriteEnabled
       <> " gcsConfigured="
       <> show (isJust mbGcsEnv)
-  pure $ CloudRouter.buildCloudAwareEnv cloudType dualWriteEnabled recacheEnabled gcsOnlyWriteEnabled awsEnv mbGcsEnv
+  pure $ CloudRouter.buildCloudAwareEnv cloudType dualWriteEnabled recacheEnabled awsEnv mbGcsEnv
