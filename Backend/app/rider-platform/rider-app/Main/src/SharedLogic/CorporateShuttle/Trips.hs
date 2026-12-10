@@ -125,9 +125,7 @@ import Tools.Error
 findByPersonIdAndServiceDateAndSession :: Id DP.Person -> Day -> DShuttleTrip.ShuttleSession -> Flow (Maybe DShuttleTrip.ShuttleTrip)
 findByPersonIdAndServiceDateAndSession personId serviceDate session = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
-  let (from, to) = sessionWindow timeDiff serviceDate session
-  rows <- QSR.findAllSharedRouteByRiderIdInWindow personId from to >>= loadRows timeDiff
+  rows <- ridersSessionRows person.merchantOperatingCityId serviceDate session [personId]
   -- one trip per employee, date and session; were there two, the one written last
   pure (listToMaybe (map (.trip) (sortOn (Down . (.trip.updatedAt)) rows)))
 
