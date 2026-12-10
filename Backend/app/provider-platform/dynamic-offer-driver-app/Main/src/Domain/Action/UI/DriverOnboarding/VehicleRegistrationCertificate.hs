@@ -1033,8 +1033,7 @@ removeVehicle isTaxiBoothRequest driverId = do
 -- | Put the driver OFFLINE when the linked vehicle/variant changes so they cannot
 -- keep taking rides on a plan that no longer matches. Throws RCVehicleOnRide if
 -- they currently have an active ride. No-ops if already offline.
--- Uses 'processingChangeOnline' so a closed ONLINE session still counts campaign OnlineMinutes
--- (same as DriverMode offline) and emits session analytics.
+-- Uses 'processingChangeOnline' (same as DriverMode offline) and emits session analytics.
 forceDriverOffline ::
   ( MonadFlow m,
     EsqDBFlow m r,

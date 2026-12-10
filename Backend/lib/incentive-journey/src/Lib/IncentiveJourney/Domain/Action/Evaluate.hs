@@ -622,22 +622,28 @@ upsertJsonLogicStats ijHandle personId merchantId merchantOpCityId journey cjm p
           Evaluation.maxMergeCurrentMetrics
             currentMetrics
             (mbExisting >>= (.currentMetrics))
-        -- Settle / refresh ping SoT can lower or re-split onlineMinutes; max-merge alone
-        -- would keep inflated toggle values or an outdated inside/outside split. Prefer the
-        -- incoming split when a concrete metrics payload was provided.
+        -- Apply the incoming onlineMinutes split raise-only against the locked stored row's own
+        -- split (not the per-key max-merge, which mixes Inside/Outside from two snapshots and can
+        -- exceed both totals), then copy those three keys over the merged metrics.
         incomingInside = maybe 0 round (Evaluation.lookupNumber currentMetrics (Evaluation.metricInsideKey BM.varOnlineMinutes))
         incomingOutside = maybe 0 round (Evaluation.lookupNumber currentMetrics (Evaluation.metricOutsideKey BM.varOnlineMinutes))
         mergedInside = maybe 0 round (Evaluation.lookupNumber mergedCounts0 (Evaluation.metricInsideKey BM.varOnlineMinutes))
         mergedOutside = maybe 0 round (Evaluation.lookupNumber mergedCounts0 (Evaluation.metricOutsideKey BM.varOnlineMinutes))
+        -- The split total must not fall below the merged flat count (raise-only).
+        mergedFlat = maybe 0 round (Evaluation.lookupNumber mergedCounts0 BM.varOnlineMinutes)
         mergedCounts =
           case currentMetrics of
             Just _
               | incomingInside /= mergedInside || incomingOutside /= mergedOutside ->
-                Evaluation.setMetricCountSplitInCurrentMetrics
+                Evaluation.copyMetricCountSplit
+                  ( Evaluation.setMetricCountSplitInCurrentMetrics
+                      (mbExisting >>= (.currentMetrics))
+                      BM.varOnlineMinutes
+                      incomingInside
+                      (max incomingOutside (mergedFlat - incomingInside))
+                  )
                   mergedCounts0
                   BM.varOnlineMinutes
-                  incomingInside
-                  incomingOutside
             _ -> mergedCounts0
         meta = RM.parseMilestoneRewardMeta milestone.rewardMetadata
         pct = Deferred.resolvePayoutPercent milestone.timeBounds meta mergedCounts
@@ -1008,14 +1014,21 @@ settleDeferredMilestonesForPeriod ijHandle personId merchantId merchantOpCityId 
                         let (ins, out) = Window.onlineMinutesInsideOutsideIntervals milestone.timeBounds ivals
                          in Just (max 0 ins, max 0 out)
                       Nothing -> Nothing
+                    -- Raise-only against this milestone's own stored row: baseMerged0 also carries the
+                    -- campaign-wide ij:bm count as an Inside floor (first milestone's window), which
+                    -- must not leak into a milestone with other timeBounds.
                     baseMetrics =
                       case mbPingSplit of
                         Just (ins, out) ->
-                          Evaluation.setMetricCountSplitInCurrentMetrics
+                          Evaluation.copyMetricCountSplit
+                            ( Evaluation.setMetricCountSplitInCurrentMetrics
+                                (mbExisting >>= (.currentMetrics))
+                                BM.varOnlineMinutes
+                                ins
+                                out
+                            )
                             baseMerged0
                             BM.varOnlineMinutes
-                            ins
-                            out
                         Nothing -> baseMerged0
                     -- Condition/JsonLogic bag: keep includeMetricsAllDay scope; refresh online from ping SoT.
                     metrics =

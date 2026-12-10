@@ -28,3 +28,4 @@ types:
     - pingCount: Int
     - firstPingAt: Maybe UTCTime
     - lastPingAt: Maybe UTCTime
+    - lastUpdatedAt: Maybe UTCTime
