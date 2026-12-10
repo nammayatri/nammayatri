@@ -6,6 +6,7 @@ imports:
   DocumentCategory: Domain.Types.DocumentVerificationConfig
   DocumentApplicableType: Domain.Types.DocumentVerificationConfig
   OnboardingType: Domain.Types.FleetOwnership
+  VehicleType: Domain.Types.FleetOwnership
   DocumentFlowGrouping: Domain.Types.DocumentVerificationConfig
   DocumentOnboardingStage: Domain.Types.DocumentOnboardingStage
   FieldType: Domain.Types.DocumentVerificationConfig
@@ -120,6 +121,7 @@ types:
   OnboardingFlowAPIEntity:
     vehicleCategory: VehicleCategory
     onboardingType: OnboardingType
+    vehicleType: VehicleType
     title: TranslatedText
     content: TranslatedText
     iconUrl: "Maybe !Text"
