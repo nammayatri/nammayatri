@@ -240,7 +240,7 @@ emitInvoice merchant moc sellerName sellerAddress info recipientId recipientType
         -- a period already invoiced the old way (no deduction type) is not invoiced again
         if any (isNothing . (.referenceId)) periodInvoices
           then pure []
-          else filter (maybe True (`notElem` mapMaybe (.referenceId) periodInvoices) . fst) <$> fetchLedgerDeductionInvoices isVat merchant.id recipientId recipientType pStart pEnd batchSize
+          else filter (maybe True (`notElem` mapMaybe (.referenceId) periodInvoices) . fst) <$> fetchLedgerDeductionInvoices isVat (fromMaybe False (mbInvoiceConfig >>= (.enablePostpaidFeeInvoice))) merchant.id recipientId recipientType pStart pEnd batchSize
       else do
         commissions <- fetchAllCommissionsInRange moc.id.getId pStart pEnd (Just recipientId) batchSize
         pure [(Nothing, concatMap flattenInvoice commissions) | not (null commissions)]
@@ -352,6 +352,7 @@ fetchAllInBatches batchSize fetchPage = go 0 []
 fetchLedgerDeductionInvoices ::
   (BeamFlow m r) =>
   Bool -> -- isVat
+  Bool -> -- postpaidFeeInvoiceOn
   Id DM.Merchant ->
   Text -> -- recipientId
   BeckInvoice.IssuedToType ->
@@ -359,13 +360,13 @@ fetchLedgerDeductionInvoices ::
   UTCTime -> -- to
   Int -> -- batchSize
   m [(Maybe Text, [InvoiceI.InvoiceLineItem])]
-fetchLedgerDeductionInvoices isVat merchantId recipientId recipientType from to batchSize = do
+fetchLedgerDeductionInvoices isVat postpaidFeeInvoiceOn merchantId recipientId recipientType from to batchSize = do
   let ownerType = if recipientType == BeckInvoice.FLEET_OWNER then FAccount.FLEET_OWNER else FAccount.DRIVER
   getWalletAccountByOwner ownerType recipientId >>= \case
     Nothing -> pure []
     Just wallet -> do
       platformAccounts <- catMaybes <$> mapM (FAccountSvc.findAccountsByCounterparty (Just FAccount.SELLER) (Just merchantId.getId)) [FAccount.Revenue, FAccount.Liability]
-      let accounts = DeductionAccounts {ownerWallet = wallet.id, platformAccounts = (.id) <$> platformAccounts}
+      let accounts = DeductionAccounts {ownerWallet = wallet.id, platformAccounts = (.id) <$> platformAccounts, postpaidFeeInvoiceOn}
       entries <-
         fetchAllInBatches batchSize $ \offset ->
           -- up to the end of the period's last second, so an entry at 23:59:59.4 is not lost between periods

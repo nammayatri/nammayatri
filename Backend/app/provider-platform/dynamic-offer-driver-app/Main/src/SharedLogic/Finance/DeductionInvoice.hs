@@ -14,8 +14,8 @@
 
 -- | Monthly deduction invoices of a driver / fleet owner, read from the finance ledger.
 --   A deduction is an entry from the owner's wallet to a Bridge account, so a new kind of charge needs
---   no change here. Credits that undo a deduction (refunds) are matched by type, as the accounts can't
---   tell them from other entries.
+--   no change here. Matched by type instead: credits that undo a deduction (refunds), as the accounts
+--   can't tell them from other entries, and the subscription fee's tax, which is paid to the government.
 module SharedLogic.Finance.DeductionInvoice
   ( DeductionAccounts (..),
     buildDeductionInvoices,
@@ -39,15 +39,22 @@ import qualified Lib.Finance.Invoice.Interface as InvoiceI
 import SharedLogic.Finance.Wallet
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
 
--- | The accounts that decide whether an entry is a deduction.
+-- | What decides whether an entry is a deduction.
 data DeductionAccounts = DeductionAccounts
   { ownerWallet :: Id Account,
-    platformAccounts :: [Id Account] -- Bridge's revenue and liability accounts
+    platformAccounts :: [Id Account], -- Bridge's revenue and liability accounts
+    postpaidFeeInvoiceOn :: Bool -- the city invoices each subscription fee payment (invoiceConfig.enablePostpaidFeeInvoice)
   }
 
--- | Bridge charges already invoiced when they are debited (the postpaid fee invoice).
-invoicedElsewhere :: [Text]
-invoicedElsewhere = [WalletSubscription.walletReferenceSubscriptionFee, WalletSubscription.walletReferenceMigratedDues]
+-- | Bridge charges already invoiced when they are debited: migrated dues, and the subscription fee where
+--   the city issues the postpaid fee invoice. Elsewhere the subscription fee is a deduction like the others.
+invoicedElsewhere :: DeductionAccounts -> [Text]
+invoicedElsewhere accounts =
+  WalletSubscription.walletReferenceMigratedDues : [WalletSubscription.walletReferenceSubscriptionFee | accounts.postpaidFeeInvoiceOn]
+
+-- | The subscription fee's tax, which goes from the wallet to the government's account, not Bridge's.
+subscriptionFeeTaxes :: [Text]
+subscriptionFeeTaxes = map WalletSubscription.walletReferenceSubscriptionTax [Tax.VAT, Tax.GST]
 
 -- | Credits that undo a deduction, with the charge each one is netted into (its tax into the charge's tax).
 creditCharges :: [(Text, Text)]
@@ -70,6 +77,7 @@ deductionInvoiceOf kind = if kind == walletReferenceCancellationCommission then 
 taxBaseReferenceType :: Text -> Maybe Text
 taxBaseReferenceType ref
   | ref `elem` map walletReferencePaymentChargeTaxPaidByCustomer [Tax.VAT, Tax.GST] = Just walletReferencePaymentChargePaidByCustomer
+  | ref `elem` subscriptionFeeTaxes = Just WalletSubscription.walletReferenceSubscriptionFee
   | otherwise = T.stripSuffix "VAT" ref <|> T.stripSuffix "GST" ref
 
 -- | Prefix of a ledger row's groupId (+ its kind); tells the renderer the row came from the ledger.
@@ -84,7 +92,8 @@ ledgerGroupReferenceType mbGroupId = mbGroupId >>= T.stripPrefix ledgerGroupPref
 deductionAmount :: DeductionAccounts -> LE.LedgerEntry -> Maybe HighPrecMoney
 deductionAmount accounts entry
   | entry.status == LE.VOIDED || isJust entry.reversalOf || isJust entry.reversedBy = Nothing
-  | fromWallet && entry.toAccountId `elem` accounts.platformAccounts && ref `notElem` invoicedElsewhere = Just entry.amount
+  | fromWallet && entry.toAccountId `elem` accounts.platformAccounts && ref `notElem` invoicedElsewhere accounts = Just entry.amount
+  | fromWallet && ref `elem` subscriptionFeeTaxes && WalletSubscription.walletReferenceSubscriptionFee `notElem` invoicedElsewhere accounts = Just entry.amount
   | entry.toAccountId == accounts.ownerWallet && isJust (creditCharge ref) = Just (negate entry.amount)
   | otherwise = Nothing
   where
