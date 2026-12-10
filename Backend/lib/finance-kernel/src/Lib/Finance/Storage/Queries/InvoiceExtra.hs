@@ -180,12 +180,13 @@ findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbIssuedToType = d
 
 findLinkedInvoices :: (BeamFlow.BeamFlow m r) => DInvoice.Invoice -> m [(DInvoiceSpec.InvoiceType, [DInvoice.Invoice])]
 findLinkedInvoices invoice = case invoice.referenceId of
-  Nothing -> pure []
-  Just referenceId -> do
+  -- a deduction invoice's referenceId is its deduction type, shared by many invoices: it links nothing
+  Just referenceId | invoice.invoiceType /= DInvoiceSpec.AggregatedCommission -> do
     linked <-
       filter (\linkedInvoice -> linkedInvoice.id /= invoice.id && linkedInvoice.issuedToId == invoice.issuedToId)
         <$> findByReferenceIdWithOptions referenceId Nothing (Just invoice.issuedToType) [DInvoice.Paid, DInvoice.Issued, DInvoice.Draft] Nothing Nothing
     pure [(invoiceType, filter ((== invoiceType) . (.invoiceType)) linked) | invoiceType <- nub (map (.invoiceType) linked)]
+  _ -> pure []
 
 -- | Commission and CommissionRefund invoices in date range (Issued/Draft only). ASC by issuedAt.
 -- Type filtering (FLEET_OWNER vs DRIVER) done in Haskell, not SQL — when
@@ -256,18 +257,10 @@ findLatestAggregatedCommissionByCreatedAt now = do
     Nothing
     <&> listToMaybe
 
--- | The referenceIds (deduction types) of a city's invoices of one type in a date range, each once,
---   optionally for one party and recipient types. Read from the database: KV has no DISTINCT.
-findDistinctReferenceIds ::
-  (BeamFlow.BeamFlow m r) =>
-  Kernel.Prelude.Text ->
-  DInvoiceSpec.InvoiceType ->
-  Kernel.Prelude.Maybe UTCTime ->
-  Kernel.Prelude.Maybe UTCTime ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text -> -- issuedToId or supplierId
-  [DInvoiceSpec.IssuedToType] -> -- empty list means no filter
-  m [Kernel.Prelude.Text]
-findDistinctReferenceIds merchantOpCityId invoiceType mbFrom mbTo mbPartyId issuedToTypeIn = do
+-- | The referenceIds (deduction types) of a city's invoices of one type, each once. Read from the
+--   database: KV has no DISTINCT.
+findDistinctReferenceIds :: (BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> DInvoiceSpec.InvoiceType -> m [Kernel.Prelude.Text]
+findDistinctReferenceIds merchantOpCityId invoiceType = do
   dbConf <- getReplicaBeamConfig
   res <-
     L.runDB dbConf $
@@ -275,20 +268,11 @@ findDistinctReferenceIds merchantOpCityId invoiceType mbFrom mbTo mbPartyId issu
         B.select $
           B.nub_ $
             fmap Beam.referenceId $
-              B.filter_' matches $
+              B.filter_ (\i -> Beam.merchantOperatingCityId i B.==. B.val_ merchantOpCityId B.&&. Beam.invoiceType i B.==. B.val_ invoiceType) $
                 B.all_ (invoices invoiceDB)
   case res of
     Left err -> throwError $ InternalError ("Invoice referenceIds failed: " <> show err)
     Right referenceIds -> pure (catMaybes referenceIds)
-  where
-    always = B.sqlBool_ (B.val_ True)
-    matches i =
-      B.sqlBool_ (Beam.merchantOperatingCityId i B.==. B.val_ merchantOpCityId)
-        B.&&?. B.sqlBool_ (Beam.invoiceType i B.==. B.val_ invoiceType)
-        B.&&?. maybe always (\from -> B.sqlBool_ (Beam.issuedAt i B.>=. B.val_ from)) mbFrom
-        B.&&?. maybe always (\to -> B.sqlBool_ (Beam.issuedAt i B.<=. B.val_ to)) mbTo
-        B.&&?. (if null issuedToTypeIn then always else B.sqlBool_ (Beam.issuedToType i `B.in_` map B.val_ issuedToTypeIn))
-        B.&&?. maybe always (\partyId -> B.sqlBool_ (Beam.issuedToId i B.==. B.val_ partyId) B.||?. (Beam.supplierId i B.==?. B.val_ (Just partyId))) mbPartyId
 
 -- A one-table database for 'findDistinctReferenceIds', which runs as a plain beam query.
 newtype InvoiceDB f = InvoiceDB {invoices :: f (B.TableEntity Beam.InvoiceT)}

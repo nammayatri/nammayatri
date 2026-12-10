@@ -512,32 +512,31 @@ fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceI
           && (null issuedToTypeList || i.issuedToType `Kernel.Prelude.elem` issuedToTypeList)
           && (null statusIn || i.status `Kernel.Prelude.elem` statusIn)
       applyFilters = take limit . drop offset . filter matchesFilters
-      invoicesInRange mbRangeReferenceId =
-        QFinanceInvoiceExtra.findByMerchantOpCityIdDateRangeAndReference
-          merchantOpCityId.getId
-          mbFrom
-          mbTo
-          mbInvoiceType
-          mbRangeReferenceId
-          mbStatus
-          mbFleetOwnerOrDriverId
-          mbSingleIssuedToType
-          issuedToTypeList
-          statusIn
-          (Just limit)
-          (Just offset)
   case (mbInvoiceId, mbInvoiceNumber, mbReferenceId) of
     (Just invoiceId, _, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findById (Id invoiceId)
     (_, Just invoiceNumber, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findByNumber invoiceNumber
-    -- a deduction invoice's referenceId is its deduction type, shared by many invoices: read it a page at a time
-    (_, _, Just referenceId) | mbInvoiceType == Just AggregatedCommission -> invoicesInRange (Just referenceId)
-    (_, _, Just referenceId) ->
-      applyFilters
-        <$> maybe
-          (QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbSingleIssuedToType)
-          (\status -> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId mbInvoiceType mbSingleIssuedToType [status] Nothing Nothing)
-          mbStatus
-    _ -> invoicesInRange Nothing
+    -- a deduction invoice's referenceId is its deduction type, shared by many invoices: read below, a page at a time
+    (_, _, Just referenceId)
+      | mbInvoiceType /= Just AggregatedCommission ->
+        applyFilters
+          <$> maybe
+            (QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbSingleIssuedToType)
+            (\status -> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId mbInvoiceType mbSingleIssuedToType [status] Nothing Nothing)
+            mbStatus
+    _ ->
+      QFinanceInvoiceExtra.findByMerchantOpCityIdDateRangeAndReference
+        merchantOpCityId.getId
+        mbFrom
+        mbTo
+        mbInvoiceType
+        mbReferenceId
+        mbStatus
+        mbFleetOwnerOrDriverId
+        mbSingleIssuedToType
+        issuedToTypeList
+        statusIn
+        (Just limit)
+        (Just offset)
 
 -- | Get invoice list with filters
 getFinanceManagementInvoiceList ::
@@ -563,16 +562,12 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
 
-  -- every deduction type these filters can show (not only this page's), for the dashboard's type filter;
-  -- read alongside the page so it adds no wait
+  -- the city's deduction types (not only this page's), for the dashboard's type filter; read alongside the page
   deductionTypesFork <-
     awaitableFork "invoiceList->deductionTypes" $
       if mbInvoiceType == Just AggregatedCommission
         then do
-          let recipientTypes = case fromMaybe [] mbIssuedToTypes of
-                [] -> maybeToList mbIssuedToType
-                types -> types
-          referenceIds <- QFinanceInvoiceExtra.findDistinctReferenceIds merchantOpCityId.getId AggregatedCommission mbFrom mbTo mbFleetOwnerOrDriverId recipientTypes
+          referenceIds <- QFinanceInvoiceExtra.findDistinctReferenceIds merchantOpCityId.getId AggregatedCommission
           nameOf <- DDriverWallet.walletItemNamer merchantOpCityId ENGLISH referenceIds
           pure [API.DeductionTypeOption {referenceId, name = nameOf referenceId (DDriverWallet.referenceTypeToItemName (isJust merchant.vatNumber) referenceId)} | referenceId <- referenceIds]
         else pure []
