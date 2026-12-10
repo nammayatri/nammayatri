@@ -1,5 +1,6 @@
 imports:
   PayoutRequest: Lib.Payment.Domain.Types.PayoutRequest
+  PayoutRequestStatus: Lib.Payment.Domain.Types.PayoutRequest
   PayoutRequestResp: Lib.Payment.API.Payout.Types
   PayoutCancelReq: Lib.Payment.API.Payout.Types
   PayoutCashUpdateReq: Lib.Payment.API.Payout.Types
@@ -101,6 +102,22 @@ apis:
         capability: finance.payout.read
     # Must stay before /payout/{payoutRequestId}, which would otherwise match this path.
 
+  # Payouts of the offer amounts of cash fixed-price rides in any of the given statuses, oldest first.
+  - GET:
+      endpoint: /payout/offerPayouts
+      auth: ApiAuthV2
+      mandatoryQuery:
+        status: "[PayoutRequestStatus]"
+      # The payee's phone number, with or without +91 or 91.
+      query:
+        limit: Int
+        offset: Int
+        phoneNumber: Text
+      response:
+        type: OfferPayoutListRes
+      migrate:
+        capability: finance.payout.read
+
   - GET:
       endpoint: /payout/{payoutRequestId}
       auth: ApiAuthV2
@@ -116,6 +133,17 @@ apis:
         payoutRequestId: Id PayoutRequest
       response:
         type: PayoutSuccess
+
+  # Sends a payout waiting for approval: its amount, fee waived, to the wallet owner.
+  - POST:
+      endpoint: /payout/{payoutRequestId}/approve
+      auth: ApiAuthV2
+      params:
+        payoutRequestId: Id PayoutRequest
+      response:
+        type: APISuccess
+      migrate:
+        capability: finance.payout.write
 
   - POST:
       endpoint: /payout/{payoutRequestId}/cancel
@@ -495,6 +523,17 @@ types:
     - canResolve: Bool
     - createdAt: UTCTime
     - updatedAt: UTCTime
+  OfferPayoutListRes:
+    - items: [OfferPayoutItem]
+  OfferPayoutItem:
+    - payoutRequestId: "!Text"
+    - beneficiaryId: "!Text"
+    - beneficiaryName: "Maybe !Text"
+    - amount: "Maybe HighPrecMoney"
+    - bookingId: "Maybe !Text"
+    - rideId: "Maybe !Text"
+    - rideShortId: "Maybe !Text"
+    - createdAt: UTCTime
   TransferResolveAction:
     - enum: "RECHECK, MARK_SUCCEEDED, MARK_FAILED"
   TransferResolveReq:
