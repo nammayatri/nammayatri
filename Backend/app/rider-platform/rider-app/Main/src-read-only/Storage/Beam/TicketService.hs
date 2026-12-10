@@ -38,6 +38,7 @@ data TicketServiceT f = TicketServiceT
     serviceDetails :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     shortDesc :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     subPlaceId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    vendorId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     createdAt :: B.C f Kernel.Prelude.UTCTime,

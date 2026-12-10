@@ -10,18 +10,15 @@
 module API.ParkingVendorWebhook (API, handler) where
 
 import qualified Domain.Action.UI.ParkingVendorWebhook as Domain
-import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Environment
 import EulerHS.Prelude
 import Kernel.External.Meta.Webhook (RawByteString, RawJson)
-import Kernel.Types.Id
 import Kernel.Utils.Common
 import Servant
 
 type API =
   "parking"
     :> "vendor"
-    :> Capture "merchantOperatingCityId" (Id DMOC.MerchantOperatingCity)
     :> Capture "vendorId" Text
     :> "webhook"
     :> Header "x-forwarded-for" Text
@@ -29,5 +26,5 @@ type API =
     :> Post '[JSON] Domain.WebhookResp
 
 handler :: FlowServer API
-handler cityId vendorId mbForwardedFor rawBody =
-  withFlowHandlerAPI $ Domain.postWebhook cityId vendorId mbForwardedFor rawBody
+handler vendorId mbForwardedFor rawBody =
+  withFlowHandlerAPI $ Domain.postWebhook vendorId mbForwardedFor rawBody
