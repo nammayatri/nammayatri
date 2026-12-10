@@ -109,6 +109,7 @@ import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAcce
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.FareCalculator
@@ -1661,6 +1662,9 @@ postDriverRegisterCommonDocument (mbDriverId, merchantId, merchantOperatingCityI
   mbVehicleRcId <- forM registrationNo $ \rcNo -> do
     rc <- RCQuery.findLastVehicleRCWrapper rcNo >>= fromMaybeM (InvalidRequest $ "RC not found for registrationNo: " <> rcNo)
     pure rc.id
+
+  SUniqueFields.claimUniqueFieldValues True merchantId merchantOperatingCityId (Just driverId) mbVehicleRcId documentType documentData
+    >>= SUniqueFields.throwIfUniqueFieldConflicts documentType
 
   -- Create the common document entry
   documentEntry <- buildCommonDocument driverId mbVehicleRcId

@@ -233,6 +233,7 @@ instance YTH.GenericDefaults DDVC.FieldInfo where
           DDVC.dropdownValues = Just ["defaultText"],
           DDVC.fields = Nothing,
           DDVC.isMandatory = True,
+          DDVC.isUnique = Just False,
           DDVC.name = "defaultText",
           DDVC.placeholder = Just "defaultText",
           DDVC.regexValidation = Just "defaultText",

@@ -1564,6 +1564,7 @@ data DriverOnboardingError
   | DriverBankAccountNotFound Text
   | DriverChargesDisabled Text
   | DocumentAlreadyLinkedToAnotherDriver Text
+  | UniqueDocumentFieldsAlreadyLinked Text [(Text, Text, Text)]
   | UnsyncedImageNotFound
   | DocumentAlreadyInSync
   | NotValidatedUisngFrontendSDK
@@ -1683,6 +1684,7 @@ instance IsBaseError DriverOnboardingError where
     DriverBankAccountNotFound _ -> Just $ "Driver Bank Account not found."
     DriverChargesDisabled _ -> Just $ "Bank account is not verified."
     DocumentAlreadyLinkedToAnotherDriver docName -> Just $ "Document Already linked to another driver " <> docName
+    UniqueDocumentFieldsAlreadyLinked docName fields -> Just $ "Document Already linked to another driver " <> docName <> ": " <> T.intercalate ", " (map (\(_, fieldName, heldBy) -> fieldName <> " (held by " <> heldBy <> ")") fields)
     UnsyncedImageNotFound -> Just "Unsynced image not found"
     DocumentAlreadyInSync -> Just "Document already in sync"
     NotValidatedUisngFrontendSDK -> Just "Document not validated using frontend SDK"
@@ -1795,6 +1797,7 @@ instance IsHTTPError DriverOnboardingError where
     DriverBankAccountNotFound _ -> "DRIVER_BANK_ACCOUNT_NOT_FOUND"
     DriverChargesDisabled _ -> "DRIVER_CHARGES_DISABLED"
     DocumentAlreadyLinkedToAnotherDriver _ -> "DOCUMENT_ALREADY_LINKED_TO_ANOTHER_DRIVER"
+    UniqueDocumentFieldsAlreadyLinked _ _ -> "DOCUMENT_ALREADY_LINKED_TO_ANOTHER_DRIVER"
     UnsyncedImageNotFound -> "UNSYNCED_IMAGE_NOT_FOUND"
     DocumentAlreadyInSync -> "DOCUMENT_ALREADY_IN_SYNC"
     NotValidatedUisngFrontendSDK -> "DOCUMENT_NOT_VALIDATED_USING_FRONTEND_SDK"
@@ -1903,6 +1906,7 @@ instance IsHTTPError DriverOnboardingError where
     DriverBankAccountNotFound _ -> E400
     DriverChargesDisabled _ -> E400
     DocumentAlreadyLinkedToAnotherDriver _ -> E400
+    UniqueDocumentFieldsAlreadyLinked _ _ -> E400
     UnsyncedImageNotFound -> E400
     DocumentAlreadyInSync -> E400
     NotValidatedUisngFrontendSDK -> E400
@@ -1936,6 +1940,7 @@ instance IsHTTPError DriverOnboardingError where
 
 instance IsAPIError DriverOnboardingError where
   toPayload err@(RCTakeoverPhotoHitsLimit retryAfterSec) = object ["reasonCode" .= rcActivationReasonCode err, "retryAfterSec" .= retryAfterSec]
+  toPayload (UniqueDocumentFieldsAlreadyLinked docName fields) = object ["documentType" .= docName, "fields" .= map (\(requestKey, fieldName, heldBy) -> object ["requestKey" .= requestKey, "fieldName" .= fieldName, "heldBy" .= heldBy]) fields]
   toPayload err = maybe Null (\reasonCode -> object ["reasonCode" .= reasonCode]) (rcActivationReasonCode err)
 
 -- | Specific reason for an RC activation rejection, sent alongside the backward-compatible errorCode.
