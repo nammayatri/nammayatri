@@ -76,7 +76,7 @@ import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr, getPaymentModeAndVehicleCategoryKey, getStartTimeAndEndTimeRange, mkCachedKeyTotalRidesByDriverId, roundToHalf)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidBalanceByOwner, handleSubscriptionExpiry)
 import qualified SharedLogic.Finance.SubscriptionPurchase as SubscriptionPurchaseSvc
-import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
 import qualified SharedLogic.Merchant as SMerchant
 import SharedLogic.Payment
 import qualified SharedLogic.Payment as SPayment
@@ -93,6 +93,8 @@ import Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.DriverInformation as DI
 import qualified Storage.Queries.DriverPlan as QDPlan
 import qualified Storage.Queries.DriverStats as QDS
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
+import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Invoice as QINV
 import qualified Storage.Queries.Mandate as QM
 import qualified Storage.Queries.Person as QP
@@ -926,6 +928,10 @@ mkSyntheticDriverPlanFromPurchase purchase =
 -- setting up Autopay (subscribe is the way to join with Autopay).
 planSwitchGeneric :: ServiceNames -> Id Plan -> (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Flow APISuccess
 planSwitchGeneric serviceName planId (driverId, merchantId, merchantOpCityId) = do
+  when (serviceName == YATRI_SUBSCRIPTION) $ do
+    transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+    fleetPaysSubscription <- isFleetPayingSubscription driverId transporterConfig
+    when fleetPaysSubscription $ throwError (InvalidRequest "Your fleet owner pays your subscription, so you cannot select a plan yourself.")
   mbDriverPlan <- B.runInReplica $ QDPlan.findByDriverIdWithServiceName driverId serviceName
   (autoPayStatus, _) <- getSubcriptionStatusWithPlan serviceName driverId
   plan <- QPD.findByIdAndPaymentModeWithServiceName planId (getDriverPaymentMode autoPayStatus) serviceName >>= fromMaybeM (PlanNotFound planId.getId)
@@ -953,6 +959,14 @@ planSwitchGeneric serviceName planId (driverId, merchantId, merchantOpCityId) = 
       Just DI.CANCELLED_PSP -> MANUAL
       _ -> MANUAL
     calculateDues driverFees = sum $ map (\dueInvoice -> roundToHalf dueInvoice.currency (dueInvoice.govtCharges + dueInvoice.platformFee.fee + dueInvoice.platformFee.cgst + dueInvoice.platformFee.sgst)) driverFees
+
+isFleetPayingSubscription :: (BeamFlow m r, EsqDBFlow m r, CacheFlow m r) => Id SP.Person -> TransporterConfig -> m Bool
+isFleetPayingSubscription driverId transporterConfig = do
+  fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+  mbFleetOwnerId <- if fleetPays then QFDA.findFinanceFleetOwnerIdByDriverId driverId else pure Nothing
+  case mbFleetOwnerId of
+    Nothing -> pure False
+    Just fleetOwnerId -> maybe True (.isEligibleForSubscription) <$> QFOI.findByPrimaryKey (Id fleetOwnerId)
 
 -- This API is to make Mandate Inactive and switch to Manual plan type from Autopay.
 planSuspendGeneric :: ServiceNames -> Bool -> (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Flow APISuccess
