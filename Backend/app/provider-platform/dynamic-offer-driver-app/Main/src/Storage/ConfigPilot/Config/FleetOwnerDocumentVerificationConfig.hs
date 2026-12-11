@@ -1,15 +1,21 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
-module Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..)) where
+module Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig
+  ( FleetOwnerDocumentVerificationConfigDimensions (..),
+    cityHasFleetRowsInDVC,
+  )
+where
 
 import Data.List (nub, nubBy, sortOn)
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as DT
 import qualified Domain.Types.FleetOwnership as DFO
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import Kernel.Prelude
 import Kernel.Types.Id
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Lib.ConfigPilot.Interface.Getter as LCP
 import Lib.ConfigPilot.Interface.Types
 import qualified Lib.Yudhishthira.Types as LYT
@@ -39,11 +45,9 @@ instance ConfigDimensions FleetOwnerDocumentVerificationConfigDimensions where
   configDBFetch a =
     Just $ do
       let cityId = Id a.merchantOperatingCityId
-      fleetCfgs <- QFODVC.findAllByMerchantOpCityId Nothing Nothing cityId
-      -- Same fleet-rows-else-project-driver-rows shape as 'getConfigList'.
-      if null fleetCfgs
-        then projectDriverConfigs <$> QDVC.findAllByMerchantOpCityId Nothing Nothing cityId
-        else pure fleetCfgs
+      dvcRows <- QDVC.findAllByMerchantOpCityId Nothing Nothing cityId
+      fodvcRows <- QFODVC.findAllByMerchantOpCityId Nothing Nothing cityId
+      pure $ resolveFleetConfigs dvcRows fodvcRows
   getConfigList a =
     LCP.resolveConfigList
       a
@@ -57,28 +61,46 @@ instance ConfigDimensions FleetOwnerDocumentVerificationConfigDimensions where
     where
       fetch = do
         let cityId = Id a.merchantOperatingCityId
-        fleetCfgs <- SQ.findAllByMerchantOpCityId cityId (Just [])
-        if null fleetCfgs
-          then projectDriverConfigs <$> SQDVC.findAllByMerchantOpCityId cityId (Just [])
-          else pure fleetCfgs
+        dvcRows <- SQDVC.findAllByMerchantOpCityId cityId (Just [])
+        fodvcRows <- SQ.findAllByMerchantOpCityId cityId (Just [])
+        pure $ resolveFleetConfigs dvcRows fodvcRows
   configFallback a =
     Just $ do
       let cityId = Id a.merchantOperatingCityId
-      fleetCfgs <- SQ.findByDimensions cityId Nothing
-      fmap (filter matchesDims) $
-        if null fleetCfgs
-          then projectDriverConfigs <$> QDVC.findByDimensions cityId Nothing Nothing Nothing
-          else pure fleetCfgs
+      dvcRows <- QDVC.findByDimensions cityId Nothing Nothing Nothing Nothing
+      fodvcRows <- SQ.findByDimensions cityId Nothing
+      pure $ filter matchesDims (resolveFleetConfigs dvcRows fodvcRows)
     where
       matchesDims cfg =
         maybe True (== cfg.documentType) a.documentType
           && maybe True (`rolesOverlap` cfg.role) a.role
 
+resolveFleetConfigs :: [DVC.DocumentVerificationConfig] -> [DT.FleetOwnerDocumentVerificationConfig] -> [DT.FleetOwnerDocumentVerificationConfig]
+resolveFleetConfigs dvcRows fodvcRows
+  | not (null dvcFleetRows) = dvcFleetRows
+  | not (null fodvcRows) = fodvcRows
+  | otherwise = projectDriverConfigs dvcRows
+  where
+    dvcFleetRows = map dvcRowToFleetConfig (filter isFleetRow dvcRows)
+
+isFleetRow :: DVC.DocumentVerificationConfig -> Bool
+isFleetRow config = config.role /= DP.DRIVER
+
+dvcRowToFleetConfig :: DVC.DocumentVerificationConfig -> DT.FleetOwnerDocumentVerificationConfig
+dvcRowToFleetConfig DVC.DocumentVerificationConfig {..} =
+  DT.FleetOwnerDocumentVerificationConfig {role = [role], fleetType = fleetTypeOf onboardingType, ..}
+  where
+    fleetTypeOf (DFO.FleetOnboarding fleetOnboardingType) = fleetOnboardingType
+    fleetTypeOf _ = DFO.AnyFleet
+
+cityHasFleetRowsInDVC :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> m Bool
+cityHasFleetRowsInDVC cityId = any isFleetRow <$> QDVC.findAllByMerchantOpCityId Nothing Nothing cityId
+
 rolesOverlap :: [DP.Role] -> [DP.Role] -> Bool
 rolesOverlap asked have = any (`elem` have) asked
 
 projectDriverConfigs :: [DVC.DocumentVerificationConfig] -> [DT.FleetOwnerDocumentVerificationConfig]
-projectDriverConfigs = map mkFleetConfig . collapse . filter (\c -> c.documentCategory == Just DVC.Fleet && c.onboardingType `elem` [DFO.individualBaseOnboardingType, DFO.FleetOnboarding DFO.AnyFleet])
+projectDriverConfigs = map mkFleetConfig . collapse . filter (\c -> c.role == DP.DRIVER && c.documentCategory == Just DVC.Fleet && c.onboardingType `elem` [DFO.individualBaseOnboardingType, DFO.FleetOnboarding DFO.AnyFleet])
   where
     -- DVC is keyed by vehicleCategory and FVC is not, so several rows can share a documentType.
     -- Keep one per documentType, lowest `order` first -- getOneConfig throws if two survive.

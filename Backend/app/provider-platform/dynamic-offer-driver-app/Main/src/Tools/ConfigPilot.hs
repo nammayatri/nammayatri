@@ -32,7 +32,7 @@ import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificati
 import Storage.ConfigPilot.Config.DocumentVerificationStagesConfig (DocumentVerificationStagesConfigDimensions (..))
 import Storage.ConfigPilot.Config.DriverPoolConfig (DriverPoolConfigDimensions (..))
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
-import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
+import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..), cityHasFleetRowsInDVC)
 import Storage.ConfigPilot.Config.GoHomeConfig (GoHomeConfigDimensions (..))
 import Storage.ConfigPilot.Config.IssueConfig (IssueConfigDimensions (..))
 import Storage.ConfigPilot.Config.LeaderBoardConfigs (LeaderBoardConfigsDimensions (..))
@@ -96,7 +96,7 @@ returnConfigs logicDomain merchantOpCityId merchantId opCity = do
       msuc <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       return LYT.TableDataResp {configs = map A.toJSON (maybeToList msuc)}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationConfig -> do
-      dvCfg <- getConfigList (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing})
+      dvCfg <- getConfigList (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing, role = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON dvCfg}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationStagesConfig -> do
       dvsCfg <- getConfigList (DocumentVerificationStagesConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, applicableTo = Nothing, documentCategory = Nothing})
@@ -178,7 +178,7 @@ returnDBConfigs logicDomain merchantOpCityId merchantId opCity = do
       msuc <- getConfigFromDB (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
       return LYT.TableDataResp {configs = map A.toJSON (maybeToList msuc)}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationConfig -> do
-      dvCfg <- getConfigFromDB (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing})
+      dvCfg <- getConfigFromDB (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing, role = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON dvCfg}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationStagesConfig -> do
       dvsCfg <- getConfigFromDB (DocumentVerificationStagesConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, applicableTo = Nothing, documentCategory = Nothing})
@@ -260,6 +260,8 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
     LYT.DRIVER_CONFIG LYT.TagActionNotificationConfig -> do
       handleConfigUpdateViaJson (\mocId' -> SQTANC.findAllByMerchantOperatingCityId (cast mocId')) (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.TagActionNotificationConfig)) SQTANC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.DRIVER_CONFIG LYT.FleetOwnerDocumentVerificationConfig -> do
+      whenM (cityHasFleetRowsInDVC (cast merchantOpCityId)) $
+        throwError $ InvalidRequest "Fleet document configs of this city are in DocumentVerificationConfig; conclude the change there."
       handleConfigUpdateViaJson (\mocId' -> SQFODVC.findAllByMerchantOpCityId Nothing Nothing mocId') (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.FleetOwnerDocumentVerificationConfig)) SQFODVC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       handleConfigUpdateViaJson SQRMC.findAllByMerchantOpCityId (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.ReminderConfig)) SQRMC.updateByPrimaryKey (cast merchantOpCityId)
@@ -415,3 +417,8 @@ toCacheConfigType cfgType = case cfgType of
   LYT.MerchantServiceUsageConfig -> LYT.MerchantServiceUsageConfigDriver
   LYT.MerchantServiceConfig -> LYT.MerchantServiceConfigDriver
   other -> other
+
+cacheConfigTypesToInvalidate :: LYT.ConfigType -> [LYT.ConfigType]
+cacheConfigTypesToInvalidate cfgType = case toCacheConfigType cfgType of
+  LYT.DocumentVerificationConfig -> [LYT.DocumentVerificationConfig, LYT.FleetOwnerDocumentVerificationConfig]
+  other -> [other]

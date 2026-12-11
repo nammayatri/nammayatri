@@ -8,6 +8,7 @@ import qualified Data.Text
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.Person
 import qualified Domain.Types.VehicleCategory
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
@@ -36,13 +37,14 @@ findAllByMerchantOpCityId limit offset merchantOperatingCityId = do findAllWithO
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.DocumentVerificationConfig.DocumentType ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Domain.Types.FleetOwnership.OnboardingType -> (Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig))))
-findByPrimaryKey documentType merchantOperatingCityId onboardingType vehicleCategory = do
+  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Domain.Types.FleetOwnership.OnboardingType -> (Domain.Types.Person.Role -> (Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig)))))
+findByPrimaryKey documentType merchantOperatingCityId onboardingType role vehicleCategory = do
   findOneWithKV
     [ Se.And
         [ Se.Is Beam.documentType $ Se.Eq documentType,
           Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
           Se.Is Beam.onboardingType $ Se.Eq onboardingType,
+          Se.Is Beam.role $ Se.Eq role,
           Se.Is Beam.vehicleCategory $ Se.Eq vehicleCategory
         ]
     ]
@@ -96,6 +98,7 @@ updateByPrimaryKey (Domain.Types.DocumentVerificationConfig.DocumentVerification
         [ Se.Is Beam.documentType $ Se.Eq documentType,
           Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
           Se.Is Beam.onboardingType $ Se.Eq onboardingType,
+          Se.Is Beam.role $ Se.Eq role,
           Se.Is Beam.vehicleCategory $ Se.Eq vehicleCategory
         ]
     ]

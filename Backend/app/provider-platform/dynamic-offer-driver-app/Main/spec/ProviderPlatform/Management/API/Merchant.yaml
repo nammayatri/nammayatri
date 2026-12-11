@@ -177,6 +177,7 @@ apis:
       query:
         - documentType: DocumentType
         - vehicleCategory: VehicleCategory
+        - role: Text
       auth: ApiAuthV2
       response:
         type: DocumentVerificationConfigRes
@@ -186,6 +187,8 @@ apis:
       mandatoryQuery:
         - documentType: DocumentType
         - category: VehicleCategory
+      query:
+        - role: Text
       request:
         type: DocumentVerificationConfigUpdateReq
       response:
@@ -196,6 +199,8 @@ apis:
       mandatoryQuery:
         - documentType: DocumentType
         - category: VehicleCategory
+      query:
+        - role: Text
       request:
         type: DocumentVerificationConfigCreateReq
       response:
@@ -361,6 +366,8 @@ apis:
   - POST: # UpdateOnboardingVehicleVariantMappingAPI
       endpoint: /updateOnboardingVehicleVariantMapping
       auth: ApiAuthV2
+      query:
+        - role: Text
       multipart:
         type: UpdateOnboardingVehicleVariantMappingReq
       response:
