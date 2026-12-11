@@ -25,6 +25,7 @@ data ConfigType
   | WALLET_CLASS_NAME
   | WALLET_QR_TYPE
   | ACCOUNT_LINK
+  | API_ACCESS
   deriving (Generic, Eq, Ord, Read, Show, ToSchema, ToParamSchema, ToJSON, FromJSON)
   deriving (PrettyShow) via Showable ConfigType
 
@@ -38,6 +39,7 @@ data PartnerOrganizationConfig
   | WalletClassName WalletClassNameConfig
   | WalletQRType WalletQRTypeConfig
   | AccountLink AccountLinkConfig
+  | ApiAccess ApiAccessConfig
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
 data RegistrationConfig = RegistrationConfig
@@ -100,6 +102,18 @@ data AccountLinkConfig = AccountLinkConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
+-- | Groups of rider APIs a partner may call with an account-link token
+-- (SharedLogic.PartnerApiAccess lists the paths in each).
+data PartnerApiGroup = RIDE_BOOKING | RIDE_HISTORY
+  deriving (Generic, Eq, Show, Read, ToJSON, FromJSON, ToSchema)
+
+-- | The most a partner may ask a rider for. The rider grants RIDE_BOOKING always, and
+-- RIDE_HISTORY only by ticking it on the consent page, and only if it is listed here.
+newtype ApiAccessConfig = ApiAccessConfig
+  { allowedGroups :: [PartnerApiGroup]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
 newtype BPPStatusCallConfig = BPPStatusCallConfig
   { intervalInSec :: Int
   }
@@ -113,6 +127,7 @@ getConfigType (BPPStatusCall _) = BPP_STATUS_CALL
 getConfigType (WalletClassName _) = WALLET_CLASS_NAME
 getConfigType (WalletQRType _) = WALLET_QR_TYPE
 getConfigType (AccountLink _) = ACCOUNT_LINK
+getConfigType (ApiAccess _) = API_ACCESS
 
 getConfigJSON :: PartnerOrganizationConfig -> A.Value
 getConfigJSON (Registration cfg) = A.toJSON cfg
@@ -122,6 +137,7 @@ getConfigJSON (BPPStatusCall cfg) = A.toJSON cfg
 getConfigJSON (WalletClassName cfg) = A.toJSON cfg
 getConfigJSON (WalletQRType cfg) = A.toJSON cfg
 getConfigJSON (AccountLink cfg) = A.toJSON cfg
+getConfigJSON (ApiAccess cfg) = A.toJSON cfg
 
 getRegistrationConfig :: (MonadFlow m) => PartnerOrganizationConfig -> m RegistrationConfig
 getRegistrationConfig (Registration cfg) = pure cfg
@@ -153,3 +169,7 @@ unknownConfigType cfgType cfg = "Unknown Partner Org Config type, expected:" +||
 getAccountLinkConfig :: (MonadFlow m) => PartnerOrganizationConfig -> m AccountLinkConfig
 getAccountLinkConfig (AccountLink cfg) = pure cfg
 getAccountLinkConfig cfg = throwError . InternalError $ unknownConfigType ACCOUNT_LINK cfg
+
+getApiAccessConfig :: (MonadFlow m) => PartnerOrganizationConfig -> m ApiAccessConfig
+getApiAccessConfig (ApiAccess cfg) = pure cfg
+getApiAccessConfig cfg = throwError . InternalError $ unknownConfigType API_ACCESS cfg

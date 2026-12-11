@@ -73,6 +73,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import Servant hiding (throwError)
 import qualified SharedLogic.MerchantConfig as SMC
 import qualified SharedLogic.OTP as SOTP
+import SharedLogic.PartnerApiAccess (mkPartnerAccountLinkToken, partnerAllowedGroups)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.PartnerOrgConfig as CQPOC
@@ -99,7 +100,10 @@ data LinkState = LinkState
     otp :: Maybe Text,
     otpSends :: Int,
     wrongAttempts :: Int,
-    expiresAt :: UTCTime
+    expiresAt :: UTCTime,
+    -- | The rider's consent-page choice, taken with the right OTP (a new rider then signs
+    -- up with it still in force). Maybe, so links started before this field still read.
+    shareHistory :: Maybe Bool
   }
   deriving (Generic, Show, FromJSON, ToJSON)
 
@@ -149,7 +153,8 @@ postPartnerOrgAccountLink req = do
           otp = Nothing,
           otpSends = 0,
           wrongAttempts = 0,
-          expiresAt = addUTCTime (fromIntegral cfg.linkExpiryInSec) now
+          expiresAt = addUTCTime (fromIntegral cfg.linkExpiryInSec) now,
+          shareHistory = Nothing
         }
   Redis.setExp (linkKey linkSecret) st cfg.linkExpiryInSec
   pure API.InitLinkRes {weblink = cfg.pageBaseUrl <> "/partnerOrg/accountLink/page/" <> linkSecret, request_id = requestId}
@@ -199,10 +204,11 @@ postPartnerOrgAccountLinkPageVerifyOtp linkSecret mbXForwardedFor req = withLink
       else do
         putState linkSecret (st :: LinkState) {wrongAttempts = wrong}
         throwError InvalidAuthData
-  mbPerson <- findPerson st
+  let stChosen = (st :: LinkState) {shareHistory = req.shareHistory}
+  mbPerson <- findPerson stChosen
   st' <- case mbPerson of
-    Just person -> linkPerson cfg st mbClientIP person
-    Nothing -> pure (st :: LinkState) {step = API.SIGNUP, otp = Nothing}
+    Just person -> linkPerson cfg stChosen mbClientIP person
+    Nothing -> pure (stChosen :: LinkState) {step = API.SIGNUP, otp = Nothing}
   putState linkSecret st'
   toPageInfo st'
 
@@ -267,7 +273,12 @@ linkPerson cfg st mbClientIP person = do
 buildPartnerToken :: LinkState -> DPOC.AccountLinkConfig -> SP.Person -> Flow SR.RegistrationToken
 buildPartnerToken st cfg person = do
   rtId <- generateGUID
-  token <- generateGUID
+  -- What the token may call is written into it (SharedLogic.PartnerApiAccess): booking
+  -- always; history only if the rider ticked it and the partner may offer it.
+  partnerGroups <- partnerAllowedGroups st.partnerOrgId
+  let historyGranted = st.shareHistory == Just True && DPOC.RIDE_HISTORY `elem` partnerGroups
+      groups = DPOC.RIDE_BOOKING : [DPOC.RIDE_HISTORY | historyGranted]
+  token <- mkPartnerAccountLinkToken groups <$> generateGUID
   now <- getCurrentTime
   smsCfg <- asks (.smsCfg)
   pure
@@ -366,7 +377,14 @@ sendOtpFor cfg st = do
 toPageInfo :: LinkState -> Flow API.LinkPageInfo
 toPageInfo st = do
   cfg <- getAccountLinkConfig st.partnerOrgId
-  pure API.LinkPageInfo {step = st.step, partnerName = cfg.partnerDisplayName, maskedMobileNumber = maskMobileNumber st.mobileNumber}
+  partnerGroups <- partnerAllowedGroups st.partnerOrgId
+  pure
+    API.LinkPageInfo
+      { step = st.step,
+        partnerName = cfg.partnerDisplayName,
+        maskedMobileNumber = maskMobileNumber st.mobileNumber,
+        canShareHistory = DPOC.RIDE_HISTORY `elem` partnerGroups
+      }
 
 getAccountLinkConfig :: Id PartnerOrganization -> Flow DPOC.AccountLinkConfig
 getAccountLinkConfig orgId = do

@@ -56,6 +56,7 @@ import Network.Wai.Handler.Warp
     setInstallShutdownHandler,
     setPort,
   )
+import qualified SharedLogic.PartnerApiAccess as PartnerApiAccess
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBecknConfig
 import qualified Storage.CachedQueries.Merchant as QMerchant
@@ -161,4 +162,7 @@ runRiderApp' appCfg = do
             refreshSeconds = 10,
             clientIpPositionFromRight = rateLimitXffPosition
           }
-    runSettings settings $ timeoutMiddleware (rateLimitMiddleware (App.run proxyManager (App.EnvR flowRt' appEnv)))
+    -- Partner account-link tokens may call only the APIs their partner and rider allowed;
+    -- every other token passes through untouched (SharedLogic.PartnerApiAccess).
+    let partnerAccess = PartnerApiAccess.partnerApiAccessMiddleware (runFlowR flowRt' appEnv)
+    runSettings settings $ timeoutMiddleware (rateLimitMiddleware (partnerAccess (App.run proxyManager (App.EnvR flowRt' appEnv))))

@@ -658,6 +658,7 @@ library
       SharedLogic.OfferTypes
       SharedLogic.OpenMeter
       SharedLogic.OTP
+      SharedLogic.PartnerApiAccess
       SharedLogic.Pass.Eligibility
       SharedLogic.PassengerLuggage
       SharedLogic.PassExpiryReminder

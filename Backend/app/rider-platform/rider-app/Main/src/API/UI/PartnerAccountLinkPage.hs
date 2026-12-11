@@ -67,11 +67,14 @@ pageHtml =
   \button:disabled{opacity:.5}\
   \.err{color:#b00020;min-height:1.4em}\
   \.hide{display:none}\
+  \.share{display:flex;gap:10px;align-items:center;margin:12px 0;line-height:1.4}\
+  \.share input{width:20px;height:20px;margin:0;flex:none}\
   \</style></head><body><div class='c'>\
   \<h1>Link your Namma Yatri account</h1>\
   \<div id='s-load'><p id='load-msg'>Loading…</p><button id='retry' class='hide'>Try again</button></div>\
   \<div id='s-otp' class='hide'>\
   \<p><b class='partner'></b> wants to book and manage Namma Yatri rides for you. Rides it books show in your Namma Yatri app, and you can cancel them there.</p>\
+  \<label id='share-wrap' class='hide share'><input type='checkbox' id='share'> Also let <b class='partner'></b> see your past Namma Yatri rides</label>\
   \<p>Enter the OTP sent to <b id='mobile'></b>.</p>\
   \<input id='otp' inputmode='numeric' autocomplete='one-time-code' maxlength='4' placeholder='4-digit OTP'>\
   \<button id='verify'>Verify</button>\
@@ -93,14 +96,14 @@ pageHtml =
   \function show(s){['s-load','s-otp','s-signup','s-done','s-dead'].forEach(function(x){$(x).classList.toggle('hide',x!==s)})}\
   \function err(m){$('err').textContent=m||''}\
   \function call(path,body){return fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){if(!r.ok){throw j}return j})})}\
-  \function render(i){document.querySelectorAll('.partner').forEach(function(e){e.textContent=i.partnerName});$('mobile').textContent=i.maskedMobileNumber;err('');show(screens[i.step]);if(i.step==='ENTER_OTP'){$('otp').focus()}}\
+  \function render(i){document.querySelectorAll('.partner').forEach(function(e){e.textContent=i.partnerName});$('mobile').textContent=i.maskedMobileNumber;$('share-wrap').classList.toggle('hide',!i.canShareHistory);err('');show(screens[i.step]);if(i.step==='ENTER_OTP'){$('otp').focus()}}\
   \function fail(e){var code=e&&e.errorCode;var msg=(e&&e.errorMessage)||'Something went wrong. Try again.';\
   \if(code==='ACCOUNT_LINK_NOT_FOUND'||code==='ACCOUNT_LINK_OTP_ATTEMPTS_EXCEEDED'||code==='ACCOUNT_LINK_PERSON_BLOCKED'){$('dead-msg').textContent=msg;show('s-dead');err('')}else{err(msg)}}\
   \function run(btn,p){$(btn).disabled=true;err('');p.then(function(r){if(r&&r.step){render(r)}}).catch(fail).then(function(){$(btn).disabled=false})}\
   \function load(){err('');$('retry').classList.add('hide');$('load-msg').textContent='Loading…';\
   \call('/info').then(render).catch(function(e){fail(e);if(!$('s-load').classList.contains('hide')){$('load-msg').textContent='Could not load this page.';$('retry').classList.remove('hide')}})}\
   \load();$('retry').onclick=load;\
-  \$('verify').onclick=function(){run('verify',call('/verifyOtp',{otp:$('otp').value.trim()}))};\
+  \$('verify').onclick=function(){run('verify',call('/verifyOtp',{otp:$('otp').value.trim(),shareHistory:$('share').checked}))};\
   \$('resend').onclick=function(){run('resend',call('/resendOtp',{}).then(function(){err('OTP sent again.')}))};\
   \$('create').onclick=function(){run('create',call('/signup',{firstName:$('first').value.trim(),lastName:$('last').value.trim()||null}))};\
   \</script></body></html>"

@@ -26,9 +26,13 @@ types:
     step: PageStep
     partnerName: Text
     maskedMobileNumber: Text
+    # Show the "also share my past rides" box: the partner may offer RIDE_HISTORY.
+    canShareHistory: Bool
 
   VerifyOtpReq:
     otp: Text
+    # The rider's choice on the consent page. Booking is always granted.
+    shareHistory: Maybe Bool
 
   SignupReq:
     firstName: Text
