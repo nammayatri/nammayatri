@@ -220,7 +220,9 @@ data BookingAPIEntity = BookingAPIEntity
     fareUpdateInfo :: Maybe FareUpdate.FareUpdateInfo,
     -- | A seat on a shared-route run that has its ride: the other riders on the run (every seat ride on the run's BPP
     -- ride but this one). Nothing for any other booking.
-    sharedRunPassengers :: Maybe [SharedCabAPI.SharedRunPassenger]
+    sharedRunPassengers :: Maybe [SharedCabAPI.SharedRunPassenger],
+    -- | Name of the dashboard agent who booked it; filled only by the dashboard booking lookups.
+    dashboardAgentName :: Maybe Text
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -577,7 +579,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
           maxPendingRentalStops = snd <$> mbRentalStops,
           stopsVersion = mbStopsVersion,
           fareUpdateInfo = Nothing,
-          sharedRunPassengers
+          sharedRunPassengers,
+          dashboardAgentName = Nothing
         }
 
   mbFareUpdateInfo <- case (booking.status, zip allRides rides) of
