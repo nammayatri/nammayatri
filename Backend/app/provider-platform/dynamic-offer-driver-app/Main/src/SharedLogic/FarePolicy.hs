@@ -1414,7 +1414,7 @@ getCongestionChargeMultiplierFromModel' mbDpInputs mbDropQARConfig timeDiffFromU
   -- signals (mirroring how mbDpVersion pins the json-logic rule version).
   -- Activating or rolling back a config therefore only affects NEW searches.
   mbPinnedVersion <- case mbPricingContextId of
-    Just ctxId -> Hedis.withCrossAppRedis (Hedis.safeGet (surgePinKey ctxId))
+    Just ctxId -> Hedis.withCrossAppRedis (Hedis.safeGet (surgePinKey ctxId serviceTier))
     Nothing -> pure Nothing
   mbPinnedConfig <- case mbPinnedVersion of
     Nothing -> pure Nothing
@@ -1512,7 +1512,7 @@ getCongestionChargeMultiplierFromModel' mbDpInputs mbDropQARConfig timeDiffFromU
           -- pin this transaction to the version that priced it (initial pricing only)
           whenJust mbPricingContextId $ \ctxId ->
             when (isNothing mbPinnedVersion && not isRepricing) $
-              Hedis.withCrossAppRedis $ Hedis.setExp (surgePinKey ctxId) activeCfg.version surgePinTtlSeconds
+              Hedis.withCrossAppRedis $ Hedis.setExp (surgePinKey ctxId serviceTier) activeCfg.version surgePinTtlSeconds
           let mbOutcome = SSC.evaluateSurgeConfig activeCfg surgeSignals
           logInfo $ "SURGE_ACTIVE_EVAL: city " <> merchantOperatingCityId.getId <> " tier " <> show serviceTier <> " v" <> show activeCfg.version <> " signals " <> show surgeSignals <> " outcome " <> show mbOutcome
           return $
@@ -1550,8 +1550,10 @@ getCongestionChargeMultiplierFromModel' mbDpInputs mbDropQARConfig timeDiffFromU
           mbCongestionCityPast = Nothing
         }
 
-surgePinKey :: Text -> Text
-surgePinKey ctxId = "driver-offer:SurgeConfig:Pin:" <> ctxId
+-- | Version numbers are counted per service tier, so the pin is keyed by tier:
+-- a tier must only ever replay a version that it priced itself.
+surgePinKey :: Text -> ServiceTierType -> Text
+surgePinKey ctxId serviceTier = "driver-offer:SurgeConfig:Pin:" <> ctxId <> ":" <> show serviceTier
 
 -- | Must outlive the longest search -> end-ride span (scheduled bookings can be
 -- placed days ahead); expiry means end-ride recompute silently falls back to
