@@ -5427,7 +5427,7 @@ getDriverFleetConfig merchantShortId opCity requestorId mbFleetOwnerId = do
         allowCancellationByDriver = maybe True (.allowCancellationByDriver) mbFleetConfig,
         ignoreDriverAreaAndDistancePreference = autoAssign.disableDriverAreaAndDistancePreference,
         fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority),
-        preferencePolicy = (.policy) <$> mbLockRow
+        preferencePolicy = Just (DPLocks.fleetDriverPolicy mbLockRow)
       }
 
 postDriverFleetConfigUpdate ::
