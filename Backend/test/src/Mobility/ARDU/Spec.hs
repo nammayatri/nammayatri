@@ -17,6 +17,7 @@ module Mobility.ARDU.Spec where
 import EulerHS.Prelude
 import qualified Mobility.ARDU.CancelFlow as DC
 import Mobility.ARDU.DriverAcceptsNonrelevantQuote as NQ
+import qualified Mobility.ARDU.DriverConcurrentAccept as DCA
 import qualified Mobility.ARDU.DriverOffersTwice as OF
 import qualified Mobility.ARDU.HealthCheck as HC
 import qualified Mobility.ARDU.MapsConfig as MapsConfig
@@ -32,6 +33,7 @@ mkTestTree = do
   mapsCfgSpec <- testSpec "MapsConfig" MapsConfig.spec
   sfSpec <- testSpec "SuccessFlow" SF.spec
   nqSpec <- testSpec "SecondDriver" NQ.spec
+  dcaSpec <- testSpec "DriverConcurrentAccept" DCA.spec
   otSpec <- testSpec "OffersTwice" OF.spec
   dcSpec <- testSpec "CancelFlow" DC.spec
   ndSpec <- testSpec "NearestDrivers" ND.spec
@@ -50,6 +52,7 @@ mkTestTree = do
             "APIs"
             [ ndSpec,
               nqSpec,
+              dcaSpec,
               otSpec,
               dcSpec,
               sfSpec,

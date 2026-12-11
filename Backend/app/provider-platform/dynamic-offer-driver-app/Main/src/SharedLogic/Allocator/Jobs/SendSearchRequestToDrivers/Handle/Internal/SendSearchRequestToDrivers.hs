@@ -109,11 +109,13 @@ import Storage.ConfigPilot.Config.FleetConfig (fleetForbidsDriverCancellation, g
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.BookingExtra as QBE
 import qualified Storage.Queries.Coins.CoinsConfig as SQCC
+import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverPlan as QDP
 import qualified Storage.Queries.DriverQuote as QDrQt
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.Person as QPerson
 import Storage.Queries.Person.GetNearestDrivers (isDriverModeEligibleHelper, isWalletMinBalanceEligible)
+import qualified Storage.Queries.Ride as QRide
 import Storage.Queries.RiderDriverCorrelation
 import qualified Storage.Queries.SearchRequest as QSR
 import qualified Storage.Queries.SearchRequestForDriver as QSRD
@@ -734,12 +736,15 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             -- driverQuoteExpirationSeconds, so the lock alone does NOT rule out a live quote or a
             -- confirmed booking -- re-run the two DB guards respondQuote's Accept branch enforces.
             driverUnlockDelay <- asks (.driverUnlockDelay)
-            activeQuotes <- QDrQt.findActiveQuotesByDriverId driverId driverUnlockDelay
+            activeQuotes <- runInMasterDbAndRedis $ QDrQt.findActiveQuotesByDriverId driverId driverUnlockDelay
+            isNotOnRide <- runInMasterDbAndRedis $ QRide.notOnRide driverId
+            mbDriverInfo <- runInMasterDbAndRedis $ QDI.findById (cast driverId)
+            let dbOnRide = maybe True (.onRide) mbDriverInfo || not isNotOnRide
             mbActiveBooking <-
               if DTC.isDynamicOfferTrip searchTry.tripCategory
                 then runInMasterRedis $ QBE.findByTransactionIdAndStatuses searchReq.transactionId [DRB.NEW, DRB.TRIP_ASSIGNED]
                 else pure Nothing
-            if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
+            if onRide || dbOnRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
               then pure False
               else do
                 sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs True driverPoolCfg.autoAssignMaxPickupDistance Nothing dp

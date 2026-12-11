@@ -40,6 +40,7 @@ import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
 import Domain.Types.VehicleVariant (castServiceTierToVehicleCategory)
 import Domain.Utils
 import Environment
+import Kernel.Beam.Functions (runInMasterDbAndRedis)
 import Kernel.External.Encryption (decrypt)
 import Kernel.External.Maps (LatLong (..))
 import qualified Kernel.External.Maps.Types as Maps
@@ -132,111 +133,129 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
   let merchantId = merchant.id
       isPrepaidSubscriptionAndWalletEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
-  mbSearchTryId <- fmap ((.getId) . (.searchTryId)) <$> QDQ.findById (Id booking.quoteId)
-  when isPrepaidSubscriptionAndWalletEnabled $ do
-    let (counterpartyType, ownerId) = case mFleetOwnerId of
-          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
-          Nothing -> (counterpartyDriver, driver.id.getId)
-        vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled
-        mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just (castServiceTierToVehicleCategory booking.vehicleServiceTier) else Nothing
-    mbAccount <- getPrepaidAccountByOwner counterpartyType ownerId mbVehicleCategory
-    -- if prepaid wallet isolation is enabled and there is no account, throw an error. It will prevent the ride from being created.
-    when (isPrepaidSubscriptionAndWalletEnabled && isNothing mbAccount) $ do
-      logError $
-        "Prepaid scoped RideCredit account missing at accept"
-          <> " | counterpartyType="
-          <> show counterpartyType
-          <> " | ownerId="
-          <> ownerId
-          <> " | vehicleCategory="
-          <> show mbVehicleCategory
-          <> " | bookingId="
-          <> booking.id.getId
-      throwError $
-        InvalidRequest "Prepaid ride credits are not available for this vehicle category. Purchase a subscription plan for this category."
-    whenJust mbAccount $ \account -> do
-      Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ownerId) 10 10 50000 $ do
-        mbAvailableBalance <- getPrepaidAvailableBalanceByOwner counterpartyType ownerId mbVehicleCategory
-        otherPrepaidOfferHolds <- getPrepaidOfferHoldTotalExcluding ownerId mbSearchTryId
-        existingBookingHold <- maybe 0 (.amount) <$> findPendingPrepaidHoldByReference account.id prepaidRideDebitReferenceType booking.id.getId
-        let rideFare = FC.netRideFare booking.fareParams booking.estimatedFare
-            threshold = fromMaybe 0 $ case mFleetOwnerId of
-              Just _ -> transporterConfig.subscriptionConfig.fleetPrepaidSubscriptionThreshold
-              Nothing -> transporterConfig.subscriptionConfig.prepaidSubscriptionThreshold
-            balance = fromMaybe 0 mbAvailableBalance
-            fareSumTotal = FC.fareSum booking.fareParams Nothing
-            fareScale = case booking.fareParams.bufferedFare of
-              Just bf | fareSumTotal > 0 -> bf.getHighPrecMoney / fareSumTotal.getHighPrecMoney
-              _ -> 1
-            bufferedRideFare = HighPrecMoney (rideFare.getHighPrecMoney * fareScale)
-        when (balance + existingBookingHold - otherPrepaidOfferHolds < bufferedRideFare + threshold) $ throwError (InvalidRequest "Low balance.")
-        _ <-
-          createPrepaidHold
-            counterpartyType
-            ownerId
-            bufferedRideFare
-            booking.currency
-            booking.providerId.getId
-            booking.merchantOperatingCityId.getId
-            booking.id.getId
-            Nothing
-            mbVehicleCategory
-            >>= fromEitherM (\err -> InternalError ("Failed to create prepaid hold: " <> show err))
-        whenJust mbSearchTryId $ removePrepaidOfferHold ownerId
-  reserveWalletForCashRide transporterConfig driver booking ((.getId) <$> mFleetOwnerId) mbSearchTryId
-  otpCode <-
-    case mbOtpCode of
-      Just otp -> pure otp
-      Nothing -> do
-        riderId <- booking.riderId & fromMaybeM (BookingFieldNotPresent "riderId")
-        riderDetails <- QRiderD.findById riderId >>= fromMaybeM (RiderDetailsNotFound riderId.getId)
-        case riderDetails.otpCode of
-          Nothing -> do
-            otpCode <- generateOTPCode
-            QRiderD.updateOtpCode (Just otpCode) riderDetails.id
-            pure otpCode
-          Just otp -> pure otp
-  ghrId <- CQDGR.setDriverGoHomeIsOnRideStatus driver.id booking.merchantOperatingCityId True
-  previousRideInprogress <- bool (QDI.findByPrimaryKey driver.id) (pure Nothing) (booking.isScheduled)
-  let isDriverOnRide = bool (Just False) (previousRideInprogress >>= Just . isJust <$> (.driverTripEndLocation)) (isJust previousRideInprogress)
-  now <- getCurrentTime
-  vehicle <- QVeh.findById driver.id >>= fromMaybeM (VehicleNotFound driver.id.getId)
-  mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
-  commission <- FC.calculateCommission booking.fareParams mbFarePolicy
-  cancellationCommission <- FC.calculateCancellationCommission booking.fareParams mbFarePolicy
-  let (mbPaymentCharge, mbPaymentChargeBearer) = (booking.paymentCharge, booking.paymentChargeBearer)
-      -- A dashboard/fleet assignment always wins regardless of timing; only a genuine
-      -- driver self-accept falls back to the broadcast-window timing check. A driver
-      -- accepting from the last-minute broadcast is treated as a normal request, using the
-      -- same open-to-all threshold that already governs pool eligibility.
-      mbScheduledAcceptanceMode
-        | not booking.isScheduled = Nothing
-        | isJust mbForcedScheduledAcceptanceMode = mbForcedScheduledAcceptanceMode
-        | DP.isScheduledOpenToAll transporterConfig.scheduledRideOpenToAllThresholdMinutes booking.startTime now = Just DRide.AcceptedFromBroadcast
-        | otherwise = Just DRide.AcceptedAsScheduled
-  ride <- buildRide driver booking ghrId otpCode enableFrequentLocationUpdates mbClientId previousRideInprogress now vehicle merchant.onlinePayment enableOtpLessRide mFleetOwnerId commission cancellationCommission mbPaymentCharge mbPaymentChargeBearer mbScheduledAcceptanceMode
-  rideDetails <- buildRideDetails booking ride driver vehicle
-  unless bookingPreAssigned $ QRB.updateStatus booking.id DBooking.TRIP_ASSIGNED
-  QRide.createRide ride
-  cityLabel <- SML.getCityLabel booking.merchantOperatingCityId
-  let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
-  Metrics.incrementRideCreatedCount merchant.shortId.getShortId cityLabel (show booking.vehicleServiceTier) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
-  -- The assignment-time value lives on the booking (copied from the accepted driver
-  -- quote); ride.distanceToPickup is only filled in once the pickup leg is measured at
-  -- ride start, so reading it here would leave the pre_ride stage permanently empty.
-  fork "BPP pre_ride pickup-distance histogram" $
-    whenJust booking.distanceToPickup $ \pickupDistanceVal ->
-      Metrics.observePickupDistanceMeters merchant.shortId.getShortId cityLabel (show booking.vehicleServiceTier) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) "pre_ride" (realToFrac pickupDistanceVal)
-  QRideD.create rideDetails
-  whenJust booking.riderId (QRiderD.updateTotalBookingsCount . getId)
-  Redis.withWaitAndLockRedisWithTimeout (isOnRideWithAdvRideConditionKey driver.id.getId) 4 4 50000 $ do
-    when (not booking.isScheduled) $ do
-      whenJust (booking.toLocation) $ \toLoc -> do
-        QDI.updateTripCategoryAndTripEndLocationByDriverId (cast driver.id) (Just ride.tripCategory) (Just (Maps.LatLong toLoc.lat toLoc.lon))
-      QDI.updateOnRide True (cast driver.id)
-    Redis.unlockRedis (offerQuoteLockKeyWithCoolDown ride.driverId)
-    when (isDriverOnRide == Just True) $ QDI.updateHasAdvancedRide (cast ride.driverId) True
-    Redis.unlockRedis (editDestinationLockKey ride.driverId)
+  mbDriverQuote <- QDQ.findById (Id booking.quoteId)
+  let mbSearchTryId = (.getId) . (.searchTryId) <$> mbDriverQuote
+  isForwardRequest <- maybe (pure False) (fmap (maybe False (.isForwardRequest)) . QSRD.findById) (mbDriverQuote >>= (.searchRequestForDriverId))
+  let assignRideCriticalSection = do
+        when isPrepaidSubscriptionAndWalletEnabled $ do
+          let (counterpartyType, ownerId) = case mFleetOwnerId of
+                Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
+                Nothing -> (counterpartyDriver, driver.id.getId)
+              vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled
+              mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just (castServiceTierToVehicleCategory booking.vehicleServiceTier) else Nothing
+          mbAccount <- getPrepaidAccountByOwner counterpartyType ownerId mbVehicleCategory
+          -- if prepaid wallet isolation is enabled and there is no account, throw an error. It will prevent the ride from being created.
+          when (isPrepaidSubscriptionAndWalletEnabled && isNothing mbAccount) $ do
+            logError $
+              "Prepaid scoped RideCredit account missing at accept"
+                <> " | counterpartyType="
+                <> show counterpartyType
+                <> " | ownerId="
+                <> ownerId
+                <> " | vehicleCategory="
+                <> show mbVehicleCategory
+                <> " | bookingId="
+                <> booking.id.getId
+            throwError $
+              InvalidRequest "Prepaid ride credits are not available for this vehicle category. Purchase a subscription plan for this category."
+          whenJust mbAccount $ \account -> do
+            Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ownerId) 10 10 50000 $ do
+              mbAvailableBalance <- getPrepaidAvailableBalanceByOwner counterpartyType ownerId mbVehicleCategory
+              otherPrepaidOfferHolds <- getPrepaidOfferHoldTotalExcluding ownerId mbSearchTryId
+              existingBookingHold <- maybe 0 (.amount) <$> findPendingPrepaidHoldByReference account.id prepaidRideDebitReferenceType booking.id.getId
+              let rideFare = FC.netRideFare booking.fareParams booking.estimatedFare
+                  threshold = fromMaybe 0 $ case mFleetOwnerId of
+                    Just _ -> transporterConfig.subscriptionConfig.fleetPrepaidSubscriptionThreshold
+                    Nothing -> transporterConfig.subscriptionConfig.prepaidSubscriptionThreshold
+                  balance = fromMaybe 0 mbAvailableBalance
+                  fareSumTotal = FC.fareSum booking.fareParams Nothing
+                  fareScale = case booking.fareParams.bufferedFare of
+                    Just bf | fareSumTotal > 0 -> bf.getHighPrecMoney / fareSumTotal.getHighPrecMoney
+                    _ -> 1
+                  bufferedRideFare = HighPrecMoney (rideFare.getHighPrecMoney * fareScale)
+              when (balance + existingBookingHold - otherPrepaidOfferHolds < bufferedRideFare + threshold) $ throwError (InvalidRequest "Low balance.")
+              _ <-
+                createPrepaidHold
+                  counterpartyType
+                  ownerId
+                  bufferedRideFare
+                  booking.currency
+                  booking.providerId.getId
+                  booking.merchantOperatingCityId.getId
+                  booking.id.getId
+                  Nothing
+                  mbVehicleCategory
+                  >>= fromEitherM (\err -> InternalError ("Failed to create prepaid hold: " <> show err))
+              whenJust mbSearchTryId $ removePrepaidOfferHold ownerId
+        reserveWalletForCashRide transporterConfig driver booking ((.getId) <$> mFleetOwnerId) mbSearchTryId
+        otpCode <-
+          case mbOtpCode of
+            Just otp -> pure otp
+            Nothing -> do
+              riderId <- booking.riderId & fromMaybeM (BookingFieldNotPresent "riderId")
+              riderDetails <- QRiderD.findById riderId >>= fromMaybeM (RiderDetailsNotFound riderId.getId)
+              case riderDetails.otpCode of
+                Nothing -> do
+                  otpCode <- generateOTPCode
+                  QRiderD.updateOtpCode (Just otpCode) riderDetails.id
+                  pure otpCode
+                Just otp -> pure otp
+        ghrId <- CQDGR.setDriverGoHomeIsOnRideStatus driver.id booking.merchantOperatingCityId True
+        let allowAdvanceRide = not booking.isScheduled && transporterConfig.includeDriverCurrentlyOnRide && isForwardRequest
+        previousRideInprogress <- bool (pure Nothing) (runInMasterDbAndRedis $ QDI.findByPrimaryKey driver.id) allowAdvanceRide
+        let isDriverOnRide = bool (Just False) (previousRideInprogress >>= Just . isJust <$> (.driverTripEndLocation)) (isJust previousRideInprogress)
+        now <- getCurrentTime
+        vehicle <- QVeh.findById driver.id >>= fromMaybeM (VehicleNotFound driver.id.getId)
+        mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
+        commission <- FC.calculateCommission booking.fareParams mbFarePolicy
+        cancellationCommission <- FC.calculateCancellationCommission booking.fareParams mbFarePolicy
+        let (mbPaymentCharge, mbPaymentChargeBearer) = (booking.paymentCharge, booking.paymentChargeBearer)
+            -- A dashboard/fleet assignment always wins regardless of timing; only a genuine
+            -- driver self-accept falls back to the broadcast-window timing check. A driver
+            -- accepting from the last-minute broadcast is treated as a normal request, using the
+            -- same open-to-all threshold that already governs pool eligibility.
+            mbScheduledAcceptanceMode
+              | not booking.isScheduled = Nothing
+              | isJust mbForcedScheduledAcceptanceMode = mbForcedScheduledAcceptanceMode
+              | DP.isScheduledOpenToAll transporterConfig.scheduledRideOpenToAllThresholdMinutes booking.startTime now = Just DRide.AcceptedFromBroadcast
+              | otherwise = Just DRide.AcceptedAsScheduled
+        ride <- buildRide driver booking ghrId otpCode enableFrequentLocationUpdates mbClientId previousRideInprogress now vehicle merchant.onlinePayment enableOtpLessRide mFleetOwnerId commission cancellationCommission mbPaymentCharge mbPaymentChargeBearer mbScheduledAcceptanceMode
+        rideDetails <- buildRideDetails booking ride driver vehicle
+        unless bookingPreAssigned $ QRB.updateStatus booking.id DBooking.TRIP_ASSIGNED
+        QRide.createRide ride
+        cityLabel <- SML.getCityLabel booking.merchantOperatingCityId
+        let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
+        Metrics.incrementRideCreatedCount merchant.shortId.getShortId cityLabel (show booking.vehicleServiceTier) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
+        -- The assignment-time value lives on the booking (copied from the accepted driver
+        -- quote); ride.distanceToPickup is only filled in once the pickup leg is measured at
+        -- ride start, so reading it here would leave the pre_ride stage permanently empty.
+        fork "BPP pre_ride pickup-distance histogram" $
+          whenJust booking.distanceToPickup $ \pickupDistanceVal ->
+            Metrics.observePickupDistanceMeters merchant.shortId.getShortId cityLabel (show booking.vehicleServiceTier) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) "pre_ride" (realToFrac pickupDistanceVal)
+        QRideD.create rideDetails
+        whenJust booking.riderId (QRiderD.updateTotalBookingsCount . getId)
+        Redis.withWaitAndLockRedisWithTimeout (isOnRideWithAdvRideConditionKey driver.id.getId) 4 4 50000 $ do
+          when (not booking.isScheduled) $ do
+            whenJust (booking.toLocation) $ \toLoc -> do
+              QDI.updateTripCategoryAndTripEndLocationByDriverId (cast driver.id) (Just ride.tripCategory) (Just (Maps.LatLong toLoc.lat toLoc.lon))
+            QDI.updateOnRide True (cast driver.id)
+          when (isDriverOnRide == Just True) $ QDI.updateHasAdvancedRide (cast ride.driverId) True
+          Redis.unlockRedis (editDestinationLockKey ride.driverId)
+        pure (ride, rideDetails, vehicle)
+  (ride, rideDetails, vehicle) <-
+    if booking.isScheduled
+      then assignRideCriticalSection
+      else
+        withDriverRideAssignmentGuard
+          (Redis.tryLockRedis (driverRideAssignLockKey driver.id) 30)
+          (Redis.unlockRedis (driverRideAssignLockKey driver.id))
+          ( do
+              driverInfo <- runInMasterDbAndRedis $ QDI.findById (cast driver.id) >>= fromMaybeM DriverInfoNotFound
+              isNotOnRide <- runInMasterDbAndRedis $ QRide.notOnRide driver.id
+              validateDriverAvailabilityForRide transporterConfig.includeDriverCurrentlyOnRide isForwardRequest driverInfo isNotOnRide
+          )
+          assignRideCriticalSection
+          driver.id
   -- Start this ride's pickup leg from a clean slate: the leg is only finalized (and its
   -- buffers cleared) when a ride starts, so an earlier assignment that was cancelled or
   -- reallocated before start would otherwise leave waypoints and a cumulative distance
@@ -810,6 +829,42 @@ editDestinationUpdatedLocGeohashKey driverId = "Driver:EditDes:GeoHash:DId-" <> 
 
 offerQuoteLockKeyWithCoolDown :: Id Person -> Text
 offerQuoteLockKeyWithCoolDown driverId = "Driver:OffQuote:CD:DId-" <> driverId.getId
+
+driverRideAssignLockKey :: Id Person -> Text
+driverRideAssignLockKey driverId = "Driver:RideAssign:DId-" <> driverId.getId
+
+-- | Serializes non-scheduled ride assignment per driver and checks availability atomically under the lock.
+withDriverRideAssignmentGuard ::
+  (MonadCatch m, MonadThrow m) =>
+  m Bool ->
+  m () ->
+  m () ->
+  m a ->
+  Id Person ->
+  m a
+withDriverRideAssignmentGuard acquireLock releaseLock checkAvailability action driverId = do
+  locked <- acquireLock
+  unless locked $ throwError $ DriverTransactionTryAgain (Just driverId.getId)
+  finally
+    (checkAvailability >> action)
+    releaseLock
+
+-- | Pure eligibility check: allows at most one active ride unless an advance/forward ride is explicitly permitted.
+isDriverAvailabilityEligible :: Bool -> Bool -> Bool -> Bool -> Bool -> Bool
+isDriverAvailabilityEligible includeDriverCurrentlyOnRide isForwardRequest onRide hasAdvanceBooking isNotOnRide =
+  let checkOnRide = if includeDriverCurrentlyOnRide && isForwardRequest then hasAdvanceBooking else onRide
+   in not checkOnRide && ((includeDriverCurrentlyOnRide && isForwardRequest) || isNotOnRide)
+
+-- | Pure eligibility check over 'DriverInformation': allows at most one active ride unless an advance/forward ride is explicitly permitted.
+isDriverAvailableForRide :: Bool -> Bool -> DDI.DriverInformation -> Bool -> Bool
+isDriverAvailableForRide includeDriverCurrentlyOnRide isForwardRequest driverInfo =
+  isDriverAvailabilityEligible includeDriverCurrentlyOnRide isForwardRequest driverInfo.onRide driverInfo.hasAdvanceBooking
+
+-- | Validates driver availability and throws 'DriverOnRide' when ineligible.
+validateDriverAvailabilityForRide :: (MonadThrow m) => Bool -> Bool -> DDI.DriverInformation -> Bool -> m ()
+validateDriverAvailabilityForRide includeDriverCurrentlyOnRide isForwardRequest driverInfo isNotOnRide =
+  unless (isDriverAvailableForRide includeDriverCurrentlyOnRide isForwardRequest driverInfo isNotOnRide) $
+    throwError DriverOnRide
 
 updateOnRideStatusWithAdvancedRideCheck :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Id Person -> Maybe DRide.Ride -> m ()
 updateOnRideStatusWithAdvancedRideCheck personId mbRide = do

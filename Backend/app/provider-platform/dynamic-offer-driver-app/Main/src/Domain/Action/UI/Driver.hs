@@ -2074,81 +2074,82 @@ respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion m
       quoteRespondCoolDown <- asks (.quoteRespondCoolDown)
       lockRespondQuote <- Redis.tryLockRedis (offerQuoteLockKeyWithCoolDown driverId) quoteRespondCoolDown
       lockEditDestination <- Redis.tryLockRedis (editDestinationLockKey driverId) 10
-      callWithErrorHandling $
-        if lockRespondQuote && lockEditDestination
-          then do
-            let reqOfferedValue = (req.offeredFareWithCurrency <&> (.amount)) <|> (toHighPrecMoney <$> req.offeredFare)
-            SMerchant.checkCurrencies searchTry.currency [req.offeredFareWithCurrency]
-            now <- getCurrentTime
-            when (searchTry.validTill < now) $ throwError SearchRequestExpired
-            when (sReqFD.isForwardRequest) $ do
-              mbGeohash <- Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get (editDestinationUpdatedLocGeohashKey driverId)
-              when (maybe False (sReqFD.previousDropGeoHash /=) mbGeohash) $ throwError CustomerDestinationUpdated
-            -- grace window so a last-second accept doesn't fail on API latency
-            unless (QSRD.isRespondableAt now sReqFD) $ throwError (InvalidRequest "Quote can't be responded. SearchReqForDriver is expired")
-            searchReq <- QSR.findById searchTry.requestId >>= fromMaybeM (SearchRequestNotFound searchTry.requestId.getId)
-            -- fetch if any booking exist with same transaction id and status in activeBookingStatus
-            when (DTC.isDynamicOfferTrip searchTry.tripCategory) $ do
-              mbActiveBooking <- runInMasterRedis $ QBE.findByTransactionIdAndStatuses searchReq.transactionId [DRB.NEW, DRB.TRIP_ASSIGNED]
-              -- Under BPP single-booking reallocation the reused booking (id == searchTry.messageId) is
-              -- intentionally kept NEW to re-assign onto; that's not a double-accept. Any OTHER booking is.
-              whenJust mbActiveBooking $ \activeBooking ->
-                when (activeBooking.id.getId /= searchTry.messageId) $
-                  throwError RideRequestAlreadyAccepted
-            merchant <- CQM.findById searchReq.providerId >>= fromMaybeM (MerchantDoesNotExist searchReq.providerId.getId)
-            driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-            driverInfo <- QDriverInformation.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound
-            throwErrorOnRide transporterConfig.includeDriverCurrentlyOnRide driverInfo sReqFD.isForwardRequest
-            when (sReqFD.response == Just Reject) $ do
-              throwError QuoteAlreadyRejected
-            whenM thereAreActiveQuotes (throwError FoundActiveQuotes)
-            (driverFCMPulledList, mbRideRes) <- case DTC.tripCategoryToPricingPolicy searchTry.tripCategory of
-              DTC.EstimateBased _ -> do
-                let oneShotAssignAction driverQuote =
-                      OneShot.oneShotAssign
-                        OneShot.OneShotAssignReq
-                          { merchant = merchant,
-                            searchReq = searchReq,
-                            searchTry = searchTry,
-                            driverQuote = driverQuote,
-                            driver = driver,
-                            driverStats = driverStats,
-                            clientId = clientId,
-                            transporterConfig = transporterConfig
-                          }
-                    betterDriverSwapAction driverQuote =
-                      BetterDriverSwap.betterDriverSwapAssign
-                        BetterDriverSwap.BetterDriverSwapReq
-                          { merchant = merchant,
-                            searchReq = searchReq,
-                            searchTry = searchTry,
-                            driverQuote = driverQuote,
-                            driver = driver,
-                            driverStats = driverStats,
-                            driverInfo = driverInfo,
-                            clientId = clientId,
-                            transporterConfig = transporterConfig
-                          }
-                acceptDynamicOfferDriverRequest (Just (assignReusedBookingForDynamicReallocation merchant searchTry sReqFD driver transporterConfig)) clientId merchantId merchantOpCityId merchant searchTry searchReq driver sReqFD mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice reqOfferedValue driverStats transporterConfig (Just oneShotAssignAction) (Just betterDriverSwapAction)
-              -- Static-offer: the booking already exists (created at confirm) and the ride is
-              -- initialized inside the accept, so it returns the assigned-ride payload too.
-              DTC.QuoteBased _ -> acceptStaticOfferDriverRequest (Just searchTry) driver (fromMaybe searchTry.estimateId sReqFD.estimateId) reqOfferedValue merchant clientId transporterConfig Nothing Nothing
-            Analytics.recordFleetOperatorAnalytics transporterConfig (Analytics.OfferAccepted driverId searchTry.id.getId)
-            QSRD.updateDriverResponse (Just Accept) Inactive req.notificationSource req.renderedAt req.respondedAt sReqFD.id
-            when (sReqFD.hasAvailableForRidesTag == Just True) $ AvailableForRides.resetRejectionStreak driverId
-            cityLabel <- SML.getCityLabel merchantOpCityId
-            Metrics.incrementDriverResponseCounter merchant.shortId.getShortId cityLabel (show sReqFD.vehicleServiceTier) (show sReqFD.batchNumber) (show req.response) (SML.driverSearchReqFunnelLabels metricsDistanceBucketEdges sReqFD)
-            DP.recordQuoteResponseCounters merchantOpCityId driverId Accept
-            -- accept counting happens in driverScoreEventHandler's Accept case (bt: QUOTE_RESPONSE_ACCEPT)
-            DS.driverScoreEventHandler merchantOpCityId $ buildDriverRespondEventPayload searchTry.id searchTry.requestId driverFCMPulledList
-            unless (sReqFD.isForwardRequest) $ Redis.unlockRedis (editDestinationLockKey driverId)
-            pure mbRideRes
-          else do
-            if not lockEditDestination
-              then throwError $ DriverTransactionTryAgain Nothing
-              else do
-                void $ Redis.unlockRedis (editDestinationLockKey driverId)
-                pure Nothing
+      if lockRespondQuote && lockEditDestination
+        then callWithErrorHandling $ do
+          let reqOfferedValue = (req.offeredFareWithCurrency <&> (.amount)) <|> (toHighPrecMoney <$> req.offeredFare)
+          SMerchant.checkCurrencies searchTry.currency [req.offeredFareWithCurrency]
+          now <- getCurrentTime
+          when (searchTry.validTill < now) $ throwError SearchRequestExpired
+          when (sReqFD.isForwardRequest) $ do
+            mbGeohash <- Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get (editDestinationUpdatedLocGeohashKey driverId)
+            when (maybe False (sReqFD.previousDropGeoHash /=) mbGeohash) $ throwError CustomerDestinationUpdated
+          -- grace window so a last-second accept doesn't fail on API latency
+          unless (QSRD.isRespondableAt now sReqFD) $ throwError (InvalidRequest "Quote can't be responded. SearchReqForDriver is expired")
+          searchReq <- QSR.findById searchTry.requestId >>= fromMaybeM (SearchRequestNotFound searchTry.requestId.getId)
+          -- fetch if any booking exist with same transaction id and status in activeBookingStatus
+          when (DTC.isDynamicOfferTrip searchTry.tripCategory) $ do
+            mbActiveBooking <- runInMasterRedis $ QBE.findByTransactionIdAndStatuses searchReq.transactionId [DRB.NEW, DRB.TRIP_ASSIGNED]
+            -- Under BPP single-booking reallocation the reused booking (id == searchTry.messageId) is
+            -- intentionally kept NEW to re-assign onto; that's not a double-accept. Any OTHER booking is.
+            whenJust mbActiveBooking $ \activeBooking ->
+              when (activeBooking.id.getId /= searchTry.messageId) $
+                throwError RideRequestAlreadyAccepted
+          merchant <- CQM.findById searchReq.providerId >>= fromMaybeM (MerchantDoesNotExist searchReq.providerId.getId)
+          driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+          driverInfo <- runInMasterDbAndRedis $ QDriverInformation.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound
+          throwErrorOnRide transporterConfig.includeDriverCurrentlyOnRide driverInfo sReqFD.isForwardRequest
+          unless (transporterConfig.includeDriverCurrentlyOnRide && sReqFD.isForwardRequest) $ do
+            isNotOnRide <- runInMasterDbAndRedis $ Ride.notOnRide driverId
+            unless isNotOnRide $ throwError DriverOnRide
+          when (sReqFD.response == Just Reject) $ do
+            throwError QuoteAlreadyRejected
+          whenM thereAreActiveQuotes (throwError FoundActiveQuotes)
+          (driverFCMPulledList, mbRideRes) <- case DTC.tripCategoryToPricingPolicy searchTry.tripCategory of
+            DTC.EstimateBased _ -> do
+              let oneShotAssignAction driverQuote =
+                    OneShot.oneShotAssign
+                      OneShot.OneShotAssignReq
+                        { merchant = merchant,
+                          searchReq = searchReq,
+                          searchTry = searchTry,
+                          driverQuote = driverQuote,
+                          driver = driver,
+                          driverStats = driverStats,
+                          clientId = clientId,
+                          transporterConfig = transporterConfig
+                        }
+                  betterDriverSwapAction driverQuote =
+                    BetterDriverSwap.betterDriverSwapAssign
+                      BetterDriverSwap.BetterDriverSwapReq
+                        { merchant = merchant,
+                          searchReq = searchReq,
+                          searchTry = searchTry,
+                          driverQuote = driverQuote,
+                          driver = driver,
+                          driverStats = driverStats,
+                          driverInfo = driverInfo,
+                          clientId = clientId,
+                          transporterConfig = transporterConfig
+                        }
+              acceptDynamicOfferDriverRequest (Just (assignReusedBookingForDynamicReallocation merchant searchTry sReqFD driver transporterConfig)) clientId merchantId merchantOpCityId merchant searchTry searchReq driver sReqFD mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice reqOfferedValue driverStats transporterConfig (Just oneShotAssignAction) (Just betterDriverSwapAction)
+            -- Static-offer: the booking already exists (created at confirm) and the ride is
+            -- initialized inside the accept, so it returns the assigned-ride payload too.
+            DTC.QuoteBased _ -> acceptStaticOfferDriverRequest (Just searchTry) driver (fromMaybe searchTry.estimateId sReqFD.estimateId) reqOfferedValue merchant clientId transporterConfig Nothing Nothing
+          Analytics.recordFleetOperatorAnalytics transporterConfig (Analytics.OfferAccepted driverId searchTry.id.getId)
+          QSRD.updateDriverResponse (Just Accept) Inactive req.notificationSource req.renderedAt req.respondedAt sReqFD.id
+          when (sReqFD.hasAvailableForRidesTag == Just True) $ AvailableForRides.resetRejectionStreak driverId
+          cityLabel <- SML.getCityLabel merchantOpCityId
+          Metrics.incrementDriverResponseCounter merchant.shortId.getShortId cityLabel (show sReqFD.vehicleServiceTier) (show sReqFD.batchNumber) (show req.response) (SML.driverSearchReqFunnelLabels metricsDistanceBucketEdges sReqFD)
+          DP.recordQuoteResponseCounters merchantOpCityId driverId Accept
+          -- accept counting happens in driverScoreEventHandler's Accept case (bt: QUOTE_RESPONSE_ACCEPT)
+          DS.driverScoreEventHandler merchantOpCityId $ buildDriverRespondEventPayload searchTry.id searchTry.requestId driverFCMPulledList
+          unless (sReqFD.isForwardRequest) $ Redis.unlockRedis (editDestinationLockKey driverId)
+          Redis.unlockRedis (offerQuoteLockKeyWithCoolDown driverId)
+          pure mbRideRes
+        else do
+          when lockRespondQuote $ Redis.unlockRedis (offerQuoteLockKeyWithCoolDown driverId)
+          when lockEditDestination $ Redis.unlockRedis (editDestinationLockKey driverId)
+          throwError $ DriverTransactionTryAgain (Just driverId.getId)
     Reject -> do
       Analytics.recordFleetOperatorAnalytics transporterConfig (Analytics.OfferRejected driverId searchTry.id.getId)
       QSRD.updateDriverResponse (Just Reject) Inactive req.notificationSource req.renderedAt req.respondedAt sReqFD.id
@@ -2309,7 +2310,7 @@ respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion m
 
     thereAreActiveQuotes = do
       driverUnlockDelay <- asks (.driverUnlockDelay)
-      activeQuotes <- QDrQt.findActiveQuotesByDriverId driverId driverUnlockDelay
+      activeQuotes <- runInMasterDbAndRedis $ QDrQt.findActiveQuotesByDriverId driverId driverUnlockDelay
       logDebug $ "active quotes for driverId = " <> driverId.getId <> show activeQuotes
       pure $ not $ null activeQuotes
 

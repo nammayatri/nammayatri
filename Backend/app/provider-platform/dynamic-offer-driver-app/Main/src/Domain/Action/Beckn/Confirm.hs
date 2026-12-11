@@ -33,6 +33,7 @@ import qualified Domain.Types.TransporterConfig as DTMT
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.VehicleVariant as DV
 import Environment
+import Kernel.Beam.Functions (runInMasterDbAndRedis)
 import Kernel.External.Encryption
 import qualified Kernel.External.Maps as Maps
 import Kernel.Prelude
@@ -59,8 +60,9 @@ import SharedLogic.SearchTry
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
-import Storage.Queries.Booking as QRB
+import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BusinessEvent as QBE
+import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverQuote as QDQ
 import Storage.Queries.DriverReferral as QDR
 import qualified Storage.Queries.DriverStats as QDriverStats
@@ -69,9 +71,12 @@ import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Quote as QQuote
+import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RiderDetails as QRD
 import Storage.Queries.RiderDriverCorrelation as SQR
 import qualified Storage.Queries.SearchRequest as QSR
+import qualified Storage.Queries.SearchRequestForDriver as QSRD
+import Tools.Error (DriverInformationError (DriverInfoNotFound), DriverQuoteError (DriverOnRide, DriverTransactionTryAgain))
 import qualified Tools.Metrics as Metrics
 import TransactionLogs.Types
 
@@ -146,7 +151,7 @@ handler merchant req validatedQuote = do
       updateBookingDetails isNewRider booking riderDetails
       uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       mFleetOwnerId <- QFDA.findByDriverId driver.id True
-      (ride, _, vehicle) <- initializeRide merchant driver uBooking Nothing (Just req.enableFrequentLocationUpdates) driverQuote.clientId (Just req.enableOtpLessRide) (mFleetOwnerId <&> (.fleetOwnerId) <&> Id) True False Nothing
+      (ride, _, vehicle) <- assignRideOrCancel uBooking $ initializeRide merchant driver uBooking Nothing (Just req.enableFrequentLocationUpdates) driverQuote.clientId (Just req.enableOtpLessRide) (mFleetOwnerId <&> (.fleetOwnerId) <&> Id) True False Nothing
       void $ deactivateExistingQuotes booking.merchantOperatingCityId merchant.id driver.id driverQuote.searchTryId (mkPrice (Just driverQuote.currency) driverQuote.estimatedFare) Nothing
       uBooking2 <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       -- Booking confirmed: decrement demand at this pickup gate AND complete any
@@ -180,11 +185,27 @@ handler merchant req validatedQuote = do
           Just dr -> pure dr.dynamicReferralCode
       uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       mFleetOwnerId <- QFDA.findByDriverId driver.id True
-      (ride, _, vehicle) <- initializeRide merchant driver uBooking dynamicReferralCode (Just req.enableFrequentLocationUpdates) Nothing (Just req.enableOtpLessRide) (mFleetOwnerId <&> (.fleetOwnerId) <&> Id) False False Nothing
+      (ride, _, vehicle) <- assignRideOrCancel uBooking $ initializeRide merchant driver uBooking dynamicReferralCode (Just req.enableFrequentLocationUpdates) Nothing (Just req.enableOtpLessRide) (mFleetOwnerId <&> (.fleetOwnerId) <&> Id) False False Nothing
       uBooking2 <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       fork "specialZoneCompletePickupZoneOnMeterConfirm" $
         SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driver.id uBooking2.id.getId uBooking2.pickupGateId (show $ DV.castServiceTierToVariant uBooking2.vehicleServiceTier)
       mkDConfirmResp (Just $ RideInfo {ride, driver, vehicle}) uBooking2 riderDetails Nothing
+
+    assignRideOrCancel uBooking action = do
+      res <- withTryCatch "confirm:initializeRide" action
+      case res of
+        Right r -> pure r
+        Left exc
+          | Just err <- fromException @DriverQuoteError exc,
+            isDriverUnavailableError err -> do
+              -- Pass Nothing for mbDriver so cancelling an unassignable second booking does not clear onRide for the active first ride.
+              SBooking.cancelBooking uBooking Nothing merchant
+              throwM exc
+          | otherwise -> throwM exc
+
+    isDriverUnavailableError DriverOnRide = True
+    isDriverUnavailableError (DriverTransactionTryAgain _) = True
+    isDriverUnavailableError _ = False
 
     -- A scheduled booking also claims its OTP's lookup entry; losing it means a confirm racing this one drew the same OTP.
     generateRideOtp booking otpTtl cnt = do
@@ -390,6 +411,9 @@ validateRequest subscriber transporterId req now transporterConfig = do
       unless (driverQuote.validTill > now || driverQuote.status == DDQ.Active) $ do
         SBooking.cancelBooking booking (Just driver) transporter
         throwError $ QuoteExpired driverQuote.id.getId
+      unless booking.isScheduled $ do
+        isForwardRequest <- maybe (pure False) (fmap (maybe False (.isForwardRequest)) . QSRD.findById) driverQuote.searchRequestForDriverId
+        ensureDriverAvailableForBooking booking transporter driver.id isForwardRequest
       return (transporter, DriverQuote driver driverQuote)
 
     getRideOtpQuoteDetails booking transporter = do
@@ -405,7 +429,16 @@ validateRequest subscriber transporterId req now transporterConfig = do
       searchReq <- QSRLite.findByIdLite quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
       driverIdForSearch <- searchReq.driverIdForSearch & fromMaybeM (InvalidRequest $ "Driver Id for search not found for meter ride searchId: " <> quote.searchRequestId.getId)
       driver <- QPerson.findById driverIdForSearch >>= fromMaybeM (PersonNotFound driverIdForSearch.getId)
+      unless booking.isScheduled $
+        ensureDriverAvailableForBooking booking transporter driver.id False
       return (transporter, MeterRideQuote driver quote)
+
+    ensureDriverAvailableForBooking booking transporter driverId isForwardRequest = do
+      driverInfo <- runInMasterDbAndRedis $ QDI.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound
+      isNotOnRide <- runInMasterDbAndRedis $ QRide.notOnRide driverId
+      unless (isDriverAvailableForRide transporterConfig.includeDriverCurrentlyOnRide isForwardRequest driverInfo isNotOnRide) $ do
+        SBooking.cancelBooking booking Nothing transporter
+        throwError DriverOnRide
 
     getQuote booking transporter = do
       quote <- QQuote.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
