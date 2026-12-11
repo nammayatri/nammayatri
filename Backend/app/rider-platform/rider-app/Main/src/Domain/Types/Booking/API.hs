@@ -232,7 +232,9 @@ data BookingAPIEntity = BookingAPIEntity
     -- | A seat on a shared-route run (a rider's recurring trip on one date): its stop, trip and times, what the rider may
     -- still do with it, and the other riders on the run once it has a ride. Filled by the booking status and list
     -- actions (Domain.Action.UI.Booking.withSharedRun); Nothing for any other booking.
-    sharedRun :: Maybe SharedRunAPIEntity
+    sharedRun :: Maybe SharedRunAPIEntity,
+    -- | Name of the dashboard agent who booked it; filled only by the dashboard booking lookups.
+    dashboardAgentName :: Maybe Text
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -645,7 +647,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
             stopsVersion = mbStopsVersion,
             fareUpdateInfo = Nothing,
             sharedRun = Nothing,
-            selectedOffers = bookingSelectedOffers
+            selectedOffers = bookingSelectedOffers,
+            dashboardAgentName = Nothing
           }
 
     mbFareUpdateInfo <- case (booking.status, zip allRides rides) of
