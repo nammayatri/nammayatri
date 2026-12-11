@@ -1,0 +1,85 @@
+imports:
+  APISuccess: Kernel.Types.APISuccess
+  City: Kernel.Types.Beckn.Context
+
+module: PartnerOrganization
+
+types:
+  PartnerOrganizationListRes:
+    - list: "[PartnerOrganizationItem]"
+  PartnerOrganizationItem:
+    - orgId: "!Text"
+    - name: "!Text"
+    - configTypes: "[!Text]"
+  OfferEnrollmentConfigRes:
+    - partnerOrgId: "!Text"
+    - config: Maybe OfferEnrollmentConfigItem
+    - storedConfig: Maybe OfferEnrollmentStoredConfig
+  OfferEnrollmentConfigItem:
+    - enabled: Bool
+    - allCities: Bool
+    - allowedCities: "[City]"
+    - allowedOfferCodes: "[!Text]"
+    - allowedCountryCodes: "[!Text]"
+    - tagName: "!Text"
+    - defaultValidityHours: Int
+    - maxValidityHours: Int
+    - maxBatchSize: Int
+    - allowAutoApply: Bool
+    - allowCreate: Bool
+  OfferEnrollmentStoredConfig:
+    - enabled: Bool
+    - allCities: Maybe Bool
+    - allowedCities: Maybe [City]
+    - allowedOfferCodes: "[!Text]"
+    - allowedCountryCodes: "Maybe [!Text]"
+    - tagName: "Maybe !Text"
+    - defaultValidityHours: Maybe Int
+    - maxValidityHours: Maybe Int
+    - maxBatchSize: Maybe Int
+    - allowAutoApply: Maybe Bool
+    - allowCreate: Maybe Bool
+  UpsertOfferEnrollmentConfigReq:
+    - enabled: Bool
+    - allCities: Maybe Bool
+    - allowedCities: Maybe [City]
+    - allowedOfferCodes: "[Text]"
+    - allowedCountryCodes: Maybe [Text]
+    - tagName: Maybe Text
+    - defaultValidityHours: Maybe Int
+    - maxValidityHours: Maybe Int
+    - maxBatchSize: Maybe Int
+    - allowAutoApply: Maybe Bool
+    - allowCreate: Maybe Bool
+    - derive: "'HideSecrets"
+
+apis:
+  - GET: # GetPartnerOrganizationListAPI
+      endpoint: /list
+      auth: ApiAuthV2
+      response:
+        type: PartnerOrganizationListRes
+      migrate:
+        capability: system-config.merchant.read
+
+  - GET: # GetPartnerOrganizationOfferEnrollmentConfigAPI
+      endpoint: /{partnerOrgId}/offerEnrollmentConfig
+      auth: ApiAuthV2
+      params:
+        partnerOrgId: Text
+      response:
+        type: OfferEnrollmentConfigRes
+      migrate:
+        capability: system-config.merchant.read
+
+  - POST: # PostPartnerOrganizationOfferEnrollmentConfigAPI
+      endpoint: /{partnerOrgId}/offerEnrollmentConfig
+      auth: ApiAuthV2
+      params:
+        partnerOrgId: Text
+      request:
+        type: UpsertOfferEnrollmentConfigReq
+      response:
+        type: OfferEnrollmentConfigRes
+      migrate:
+        capability: system-config.merchant.write
