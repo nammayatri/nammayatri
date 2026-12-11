@@ -292,6 +292,9 @@ resolveFleetOwner verb personId = do
         pure FleetCtx {fcId = personId, fcInfo = info, fcRcAssociations = rcAssociations, fcDriverAssociations = driverAssociations, fcOperatorAssociations = operatorAssociations}
       else pure FleetCtx {fcId = personId, fcInfo = info, fcRcAssociations = False, fcDriverAssociations = False, fcOperatorAssociations = False}
 
+fleetExitVerbs :: [ActionVerb]
+fleetExitVerbs = [UnlinkFromFleet, DeactivateFromFleet]
+
 -- | Only the teardown verbs care, so the ride lookups stay off every other path.
 liveRideVerbs :: [ActionVerb]
 liveRideVerbs =
@@ -453,7 +456,7 @@ onboardingFlow = do
   check Delete AnyActor FleetTarget fleetDeletable -- fleet strands no association
   ask >>= \ctx -> check SetOnboardingAs FleetActor DriverTarget (driverOnboardingSettableByFleet (allowsFleetToLinkIndividual ctx.gcConfig)) -- a fleet takes a self-employed driver only by config, never a live one
   whenConfig blocksDriverOwnRc $ checkM LinkVehicle AnyActor FleetVehicleTarget rcNotActiveWithAnotherDriver -- RC taken into a fleet is not driven by someone else
-  unified $ check AnyVerb FleetActor AnyTarget actingFleetOwnerFit -- acting fleet owner is live
+  unified $ checkV AnyVerb FleetActor AnyTarget actingFleetOwnerFit -- acting fleet owner is live
   unified $ check LinkVehicle DriverActor AnyTarget actingDriverFit -- acting driver is live
   unified $ check ActivateVehicle DriverActor AnyTarget actingDriverFit -- acting driver is live
   unified $ check Enable AnyActor DriverTarget driverEnableable -- only a driver who is down comes up
@@ -549,8 +552,9 @@ onboardingFlow = do
       whenJust mbActiveDriverAssoc $ \_ -> throwError RCActiveOnOtherAccount
       linkedDriverAssocs <- DRAQuery.findAllActiveAssociationByRCId rcId
       forM_ linkedDriverAssocs $ \assoc -> DRAQuery.endAssociationForRC assoc.driverId rcId
-    actingFleetOwnerFit :: ActorFleetCtx -> TargetCtx -> Either GuardViolation ()
-    actingFleetOwnerFit actorFleet targetCtx = case (targetCtx.tcEntity, actorFleet.afInfo) of
+    actingFleetOwnerFit :: ActionVerb -> ActorFleetCtx -> TargetCtx -> Either GuardViolation ()
+    actingFleetOwnerFit verb actorFleet targetCtx = case (targetCtx.tcEntity, actorFleet.afInfo) of
+      _ | verb `elem` fleetExitVerbs -> ok
       (EFleet _, _) -> ok
       (_, Nothing) -> ok
       (_, Just fleetInfo) -> do

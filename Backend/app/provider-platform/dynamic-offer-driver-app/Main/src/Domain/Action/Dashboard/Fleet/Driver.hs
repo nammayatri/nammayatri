@@ -1299,7 +1299,6 @@ postDriverFleetRemoveDriver merchantShortId opCity requestorId driverId mbFleetO
   case (mbEntityRole, mbEntityId) of
     (Just DP.FLEET_OWNER, Just entityId) -> do
       when (merchant.overwriteAssociation == Just True && isNothing operatorCode) $ throwError (InvalidRequest "operatorCode is required")
-      DCommon.checkFleetOwnerVerification entityId merchant.fleetOwnerEnabledCheck
       mbNewOperator <- forM operatorCode $ SA.resolveOperatorByCode merchantOpCityId
 
       Redis.withWaitAndLockRedis (driverAssociationC personId) 10 50000 $ do

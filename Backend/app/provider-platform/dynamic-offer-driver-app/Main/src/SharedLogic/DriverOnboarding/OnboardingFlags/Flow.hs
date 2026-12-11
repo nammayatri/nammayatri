@@ -373,12 +373,18 @@ recomputeFleetFlagsArm person allDocVerificationConfigs driverDocuments vehicleC
       verifiedToWrite = if holdEnabledWithoutDocsVerifiedEnabledOrApproved then fleetOwnerInfo.verified else allFleetMandatoryDocsValid
       approvedToWrite = if holdEnabledWithoutDocsVerifiedEnabledOrApproved then fleetOwnerInfo.approved else newApproved
       approvedGateOk = approvedToWrite == Just True
-      newEnabled = if holdEnabledWithoutDocsVerifiedEnabledOrApproved then fleetOwnerInfo.enabled else allFleetEnablingDocsValid && approvedGateOk
+      forceEnableEndsOnDisable = isJust fleetOwnerInfo.disabledReasonFlag && transporterConfig.forceEnabledBypassingDocsUponDisableTakesToOnboarding == Just True
+      effectiveEnabledReasonFlag = if forceEnableEndsOnDisable then Nothing else fleetOwnerInfo.enabledReasonFlag
+      bypassDocGates = effectiveEnabledReasonFlag == Just DI.AdminEnabled
+      docsDerivedEnable = allFleetEnablingDocsValid && approvedGateOk
+      newEnabled = bypassDocGates || (if holdEnabledWithoutDocsVerifiedEnabledOrApproved then fleetOwnerInfo.enabled else docsDerivedEnable)
       approvedAfterWrites = if botFlow && fleetOwnerInfo.enabled && not newEnabled then Just False else approvedToWrite
   when (verifiedToWrite /= fleetOwnerInfo.verified || approvedAfterWrites /= fleetOwnerInfo.approved) $
     QFOI.updateFleetOwnerVerifiedAndApprovedStatus verifiedToWrite approvedAfterWrites person.id
   when (approvalSupported && fleetOwnerInfo.approved /= Just True && approvedAfterWrites == Just True) $
     ApprovalComms.notifyPersonApproved person.merchantOperatingCityId person
+  when (isJust fleetOwnerInfo.enabledReasonFlag && (isNothing effectiveEnabledReasonFlag || docsDerivedEnable)) $
+    QFOI.updateFleetOwnerEnabledReasonFlag Nothing person.id
   when (newEnabled /= fleetOwnerInfo.enabled) $
     QFOI.updateFleetOwnerEnabledStatus newEnabled person.id
   when (useUnifiedOnboardingFlagsRecompute && fleetOwnerInfo.isNew /= Just False) $ QFOI.updateIsNew (Just False) person.id
@@ -730,7 +736,9 @@ markEnableDisableReasonFlags unified person change = case change of
         DIQuery.updateDisabledReasonFlag (Just reason) (cast person.id)
   AdminEnable ->
     if SDO.isFleetRole person.role
-      then QFOI.updateFleetOwnerDisabledReasonFlag Nothing person.id
+      then do
+        when unified $ QFOI.updateFleetOwnerEnabledReasonFlag (Just DI.AdminEnabled) person.id
+        QFOI.updateFleetOwnerDisabledReasonFlag Nothing person.id
       else do
         when unified $ DIQueryExtra.updateEnabledReasonFlag (Just DI.AdminEnabled) (cast person.id)
         DIQuery.updateDisabledReasonFlag Nothing (cast person.id)

@@ -471,18 +471,19 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
                   subItems = rowSubItems
                 }
           else Nothing
-      rateOf mbCfg = (\cfg -> let (whole, tenth) = (round (cfg.tax * 10) :: Int) `divMod` 10 in pack (show whole) <> (if tenth == 0 then "" else "." <> pack (show tenth))) <$> mfilter (\cfg -> cfg.tax > 0) (mbCfg :: Maybe Tax.TaxConfig)
+      rateText (cfg :: Tax.TaxConfig) = let (whole, tenth) = (round (cfg.tax * 10) :: Int) `divMod` 10 in pack (show whole) <> (if tenth == 0 then "" else "." <> pack (show tenth))
+      rateOf mbCfg = rateText <$> mfilter (\cfg -> cfg.tax > 0) mbCfg
       paymentChargeTax = mbTaxRates >>= \r -> r.riderPayable.paymentCharge <|> r.driverDeductible.paymentCharge
       commissionTax = mbTaxRates >>= \r -> r.driverDeductible.commission
       placeholderRates =
-        [ ("rideFareTaxRate", rateOf (mbTaxRates >>= \r -> r.riderPayable.rideFare)),
-          ("tollTaxRate", rateOf (mbTaxRates >>= \r -> r.riderPayable.toll)),
-          ("parkingTaxRate", rateOf (mbTaxRates >>= \r -> r.riderPayable.parking)),
-          ("cancellationTaxRate", rateOf (mbTaxRates >>= \r -> r.riderPayable.cancellationFee)),
-          ("paymentChargeTaxRate", rateOf paymentChargeTax),
-          ("commissionTaxRate", rateOf commissionTax)
+        [ ("rideFareTaxRate", mbTaxRates >>= \r -> r.riderPayable.rideFare),
+          ("tollTaxRate", mbTaxRates >>= \r -> r.riderPayable.toll),
+          ("parkingTaxRate", mbTaxRates >>= \r -> r.riderPayable.parking),
+          ("cancellationTaxRate", mbTaxRates >>= \r -> r.riderPayable.cancellationFee),
+          ("paymentChargeTaxRate", paymentChargeTax),
+          ("commissionTaxRate", commissionTax)
         ]
-      fillTaxRates label = foldr (\(name, mbRate) acc -> maybe acc (\rate -> T.replace ("{#" <> name <> "#}") rate acc) mbRate) label placeholderRates
+      fillTaxRates label = foldr (\(name, mbCfg) acc -> T.replace ("{#" <> name <> "#}") (maybe "0" rateText mbCfg) acc) label placeholderRates
       taxInclusiveLabel key fallback mbCfg =
         if isJust (rateOf mbCfg)
           then (<|> fallback) <$> resolveLabel inputs.inputCityId lang key
