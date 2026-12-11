@@ -1,0 +1,48 @@
+imports:
+  HighPrecMoney: Kernel.Types.Common
+  Meters: Kernel.Types.Common
+  Seconds: Kernel.Types.Common
+  LatLong: Kernel.External.Maps.Types
+  TripCategory: Dashboard.Common
+  ServiceTierType: Dashboard.Common
+
+module: FareCalculation
+
+# Dashboard-authenticated fare calculator for ops/business scripts.
+# Mirrors the pricing surface of the rider-facing /calculateFare but without a
+# driver token: callers authenticate via ApiAuthV2 + capability, so a saved
+# dashboard session is enough to run bulk fare scrapes.
+#
+# The handler reuses Domain.Action.UI.FareCalculator.calculateFareUtil and
+# automatically augments the candidate trip-category list with CrossCity /
+# InterCity for cross-city or cross-state drops, so a single call returns
+# every priced option for the pickup→drop pair.
+apis:
+  - POST:
+      endpoint: /calculateFare
+      auth: ApiAuthV2
+      request:
+        type: FareCalculationReq
+      response:
+        type: FareCalculationRes
+      migrate:
+        capability: ops.fare.calculate.read
+
+types:
+  FareCalculationReq:
+    - pickupLatLong: LatLong
+    - dropLatLong: Maybe LatLong
+    - distance: Maybe Meters
+    - duration: Maybe Seconds
+    - tripCategory: Maybe TripCategory
+    - derive: "'HideSecrets"
+  FareCalculationEstimate:
+    - vehicleServiceTier: ServiceTierType
+    - vehicleServiceTierName: "Maybe !Text"
+    - tripCategory: TripCategory
+    - minFare: HighPrecMoney
+    - maxFare: HighPrecMoney
+    - estimatedDistance: Maybe Meters
+    - tollNames: "Maybe [!Text]"
+  FareCalculationRes:
+    - fares: "[FareCalculationEstimate]"
