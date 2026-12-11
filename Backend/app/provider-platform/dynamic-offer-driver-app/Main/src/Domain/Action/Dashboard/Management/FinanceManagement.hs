@@ -562,12 +562,20 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
 
-  -- the city's deduction types (not only this page's), for the dashboard's type filter; read alongside the page
+  -- the city's deduction types (not only this page's), for the dashboard's type filter; read alongside the page.
+  -- New types only come with the monthly invoices, so the list is cached for an hour instead of read per call.
   deductionTypesFork <-
     awaitableFork "invoiceList->deductionTypes" $
       if mbInvoiceType == Just AggregatedCommission
         then do
-          referenceIds <- QFinanceInvoiceExtra.findDistinctReferenceIds merchantOpCityId.getId AggregatedCommission
+          let typesKey = "FinanceInvoice:DeductionTypes:" <> merchantOpCityId.getId
+          referenceIds <-
+            Redis.safeGet typesKey >>= \case
+              Just cached -> pure cached
+              Nothing -> do
+                found <- QFinanceInvoiceExtra.findDistinctReferenceIds merchantOpCityId.getId AggregatedCommission
+                Redis.setExp typesKey found 3600
+                pure found
           nameOf <- DDriverWallet.walletItemNamer merchantOpCityId ENGLISH referenceIds
           pure [API.DeductionTypeOption {referenceId, name = nameOf referenceId (DDriverWallet.referenceTypeToItemName (isJust merchant.vatNumber) referenceId)} | referenceId <- referenceIds]
         else pure []
