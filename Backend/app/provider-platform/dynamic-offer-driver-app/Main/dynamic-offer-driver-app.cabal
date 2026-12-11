@@ -431,6 +431,7 @@ library
       Domain.Action.UI.DriverProfileQuestions
       Domain.Action.UI.DriverProfileSummary
       Domain.Action.UI.DriverReferral
+      Domain.Action.UI.DriverRideRequestStats
       Domain.Action.UI.DriverSafetySettings
       Domain.Action.UI.DriverTag
       Domain.Action.UI.DriverWallet
@@ -1413,6 +1414,7 @@ library
       API.Action.UI.DriverOnboardingV2
       API.Action.UI.DriverProfile
       API.Action.UI.DriverProfileQuestions
+      API.Action.UI.DriverRideRequestStats
       API.Action.UI.DriverSafetySettings
       API.Action.UI.DriverTag
       API.Action.UI.DriverWallet
@@ -1621,6 +1623,7 @@ library
       API.Types.UI.DriverOnboardingV2
       API.Types.UI.DriverProfile
       API.Types.UI.DriverProfileQuestions
+      API.Types.UI.DriverRideRequestStats
       API.Types.UI.DriverSafetySettings
       API.Types.UI.DriverTag
       API.Types.UI.DriverWallet

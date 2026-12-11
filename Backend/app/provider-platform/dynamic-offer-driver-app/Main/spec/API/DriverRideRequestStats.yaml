@@ -1,0 +1,29 @@
+imports:
+  Day: Data.Time
+
+module: DriverRideRequestStats
+
+# Driver-app endpoint: how many ride requests THIS driver (from the token) accepted,
+# rejected or ignored on one merchant-local DATE. The date defaults to today and must not be
+# more than 7 days old. Counts come from the ClickHouse copy of search_request_for_driver;
+# requests from the last 10 minutes are not counted yet.
+apis:
+  - GET:
+      endpoint: /driver/stats/rideRequests
+      auth: TokenAuth PROVIDER_TYPE
+      query:
+        - date: Day
+      response:
+        type: DriverRideRequestStatsResp
+
+types:
+  DriverRideRequestStatsResp:
+    - date: Day
+    # accepted + rejected + ignored
+    - totalRequests: Int
+    - acceptedCount: Int
+    - rejectedCount: Int
+    # No tap before the request timed out, or withdrawn (pulled) because another driver took it or the customer cancelled.
+    - ignoredCount: Int
+    # Percentage 0-100, one decimal; Nothing when there were no requests.
+    - acceptanceRate: Maybe Double
