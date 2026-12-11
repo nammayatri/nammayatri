@@ -12,7 +12,9 @@ import qualified Domain.Types as DVST
 import qualified Domain.Types.Estimate
 import qualified Domain.Types.FarePolicy as DFP
 import Domain.Types.Merchant
+import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person
 import qualified Environment
 import EulerHS.Prelude hiding (id, map)
@@ -60,21 +62,36 @@ data CalculateFareReq = CalculateFareReq
 
 calculateFare :: Id Merchant -> Context.City -> Maybe Text -> CalculateFareReq -> Environment.Flow API.Types.UI.FareCalculator.FareResponse
 calculateFare merchantId merchantCity apiKey CalculateFareReq {..} = do
-  let baseTripCategory = fromMaybe (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) mbTripCategory
   merchant <- QM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   unless (Just merchant.internalApiKey == apiKey) $
     throwError $ AuthBlocked "Invalid BPP internal api key"
   merchantOperatingCity <- CQMM.findByMerchantIdAndCity merchantId merchantCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show merchantCity)
+  runFareCalculation merchant merchantOperatingCity pickupLatLong dropLatLong mbDistance mbDuration mbTripCategory
+
+-- | Shared fare-calculation entry point: resolves cross-city / inter-city candidate trip categories
+-- from the pickup/drop pair and invokes 'calculateFareUtil' per category, concatenating the estimates.
+-- Keeps the UI, internal and dashboard variants in sync on the augmentation + state-entry-permit logic.
+runFareCalculation ::
+  DM.Merchant ->
+  DMOC.MerchantOperatingCity ->
+  Kernel.External.Maps.Types.LatLong ->
+  Maybe Kernel.External.Maps.Types.LatLong ->
+  Maybe Meters ->
+  Maybe Seconds ->
+  Maybe DTC.TripCategory ->
+  Environment.Flow API.Types.UI.FareCalculator.FareResponse
+runFareCalculation merchant merchantOperatingCity pickupLatLong mbDropLatLong mbDistance mbDuration mbTripCategory = do
+  let baseTripCategory = fromMaybe (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) mbTripCategory
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCity.id.getId)
   DBS.NearestOperatingAndSourceCity {sourceCity} <- DBS.getNearestOperatingAndSourceCity merchant pickupLatLong
-  (isInterCity, isCrossCity, destinationTravelCityName, mbInterStateDestination) <- DBS.checkForIntercityOrCrossCity transporterConfig dropLatLong [] Nothing sourceCity merchant
+  (isInterCity, isCrossCity, destinationTravelCityName, mbInterStateDestination) <- DBS.checkForIntercityOrCrossCity transporterConfig mbDropLatLong [] Nothing sourceCity merchant
   let candidateCategories =
         nub $
           baseTripCategory :
           ( [DTC.CrossCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName | isCrossCity]
               <> [DTC.InterCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName | isInterCity && not isCrossCity]
           )
-  responses <- mapM (\tc -> calculateFareUtil merchantId merchantOperatingCity.id dropLatLong pickupLatLong mbDistance mbDuration Nothing tc Nothing [] mbInterStateDestination) candidateCategories
+  responses <- mapM (\tc -> calculateFareUtil merchant.id merchantOperatingCity.id mbDropLatLong pickupLatLong mbDistance mbDuration Nothing tc Nothing [] mbInterStateDestination) candidateCategories
   pure $ API.Types.UI.FareCalculator.FareResponse {estimatedFares = [est | r <- responses, est <- r.estimatedFares]}
 
 calculateFareUtil ::

@@ -266,6 +266,7 @@ library
       Domain.Action.Dashboard.Management.DriverRegistration
       Domain.Action.Dashboard.Management.DriverVehicleQuality
       Domain.Action.Dashboard.Management.EntityInfo
+      Domain.Action.Dashboard.Management.FareCalculation
       Domain.Action.Dashboard.Management.FarePolicyV2
       Domain.Action.Dashboard.Management.FeedbackForm
       Domain.Action.Dashboard.Management.FinanceManagement
@@ -1352,6 +1353,7 @@ library
       API.Action.DashboardAuth.Management.DriverRegistration
       API.Action.DashboardAuth.Management.DriverVehicleQuality
       API.Action.DashboardAuth.Management.EntityInfo
+      API.Action.DashboardAuth.Management.FareCalculation
       API.Action.DashboardAuth.Management.FarePolicyV2
       API.Action.DashboardAuth.Management.FeedbackForm
       API.Action.DashboardAuth.Management.FinanceManagement
@@ -1535,6 +1537,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration
       API.Types.ProviderPlatform.Management.Endpoints.DriverVehicleQuality
       API.Types.ProviderPlatform.Management.Endpoints.EntityInfo
+      API.Types.ProviderPlatform.Management.Endpoints.FareCalculation
       API.Types.ProviderPlatform.Management.Endpoints.FarePolicyV2
       API.Types.ProviderPlatform.Management.Endpoints.FeedbackForm
       API.Types.ProviderPlatform.Management.Endpoints.FinanceManagement
@@ -1569,6 +1572,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.Volunteer
       API.Types.ProviderPlatform.Management.Endpoints.ZoneLiveBookings
       API.Types.ProviderPlatform.Management.EntityInfo
+      API.Types.ProviderPlatform.Management.FareCalculation
       API.Types.ProviderPlatform.Management.FarePolicyV2
       API.Types.ProviderPlatform.Management.FeedbackForm
       API.Types.ProviderPlatform.Management.FinanceManagement
