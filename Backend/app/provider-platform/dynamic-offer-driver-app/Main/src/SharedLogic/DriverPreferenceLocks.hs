@@ -9,6 +9,7 @@ module SharedLogic.DriverPreferenceLocks
     LockedDriver (..),
     CityLocks (..),
     getDriverPreferenceLocks,
+    fleetDriverPolicy,
     applyPreferenceLocks,
     withPreferenceLocks,
     findWithPreferenceLocks,
@@ -133,6 +134,10 @@ getDriverPreferenceLocks driver cityId = do
         campaignMember = campaigns.isMember,
         window = campaigns.window
       }
+
+-- | What a fleet's drivers are held to: its lock row's policy plus the cash-ride lock every fleet driver has.
+fleetDriverPolicy :: Maybe DPL.DriverPreferenceLock -> PreferencePolicy
+fleetDriverPolicy = mergeLocksByPriority True . maybeToList
 
 -- | For each preference the highest-priority row's rule wins. A fleet driver always keeps the implicit cash-ride lock
 -- (dispatch reads cash ride from the fleet association, so a campaign can never govern it).
