@@ -4793,11 +4793,15 @@ postDriverFleetDriverUpdate merchantShortId opCity driverId requestorId req = do
       case driver.role of
         DP.DRIVER -> do
           driverInfo <- QDriverInfo.findById personId >>= fromMaybeM DriverInfoNotFound
-          let dob = fmap (\d -> UTCTime d 0) req.dob <|> driverInfo.driverDob
           Redis.withWaitAndLockRedis (DIInfo.driverIdentityInfoLockKey personId) 10 50000 $ do
             mbExisting <- QDII.findByDriverId personId
             void $ DIInfo.upsertDriverIdentityInfo mbExisting personId driver.merchantId driver.merchantOperatingCityId driverInfo req.nomineeName req.nomineeRel req.nomineeDob req.address (DDriver.castFromCommon <$> req.addressDocumentType) req.addressState
-          QDriverInfo.updateDriverDobAndAddress dob Nothing Nothing personId
+          QDriverInfo.updateDriverAddress Nothing Nothing personId
+          whenJust req.dob $ \reqDob ->
+            withDocumentOperationLock "DL" personId.getId $ do
+              let dob = Just $ UTCTime reqDob 0
+              QDriverInfo.updateDriverDob dob personId
+              QDriverLicense.updateDriverDobByDriverId dob personId
         role | DCommon.checkFleetOwnerRole role -> do
           fleetOwnerInfo <- B.runInReplica (FOI.findByPrimaryKey personId) >>= fromMaybeM (InvalidRequest "Fleet owner information does not exist")
           reqStripeIdNumber <- forM req.stripeIdNumber encrypt
