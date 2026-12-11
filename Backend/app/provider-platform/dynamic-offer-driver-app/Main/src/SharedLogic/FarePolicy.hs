@@ -17,6 +17,7 @@ import Control.Applicative ((<|>))
 import qualified Control.Concurrent
 import Data.Aeson as A
 import Data.Coerce (coerce)
+import Data.Either (lefts, rights)
 import qualified Data.Geohash as Geohash
 import qualified Data.HashMap.Strict as HM
 import qualified Data.List as List
@@ -56,6 +57,7 @@ import Kernel.Storage.Esqueleto.Config
 import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import qualified Kernel.Types.Beckn.Context as Context
+import Kernel.Types.Forkable (Forkable)
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
@@ -270,9 +272,9 @@ getFarePolicy mbPricingTime mbFromlocaton mbToLocation mbFromLocGeohash mbToLocG
             if dynamicPricingExcluded
               then rawTransporterConfig {isDynamicPricingQARCalEnabled = Just False, isMLBasedDynamicPricingEnabled = False}
               else rawTransporterConfig
-      baseVariantFareAmountCar <- getBaseVariantFarePolicy transporterConfig mbFromlocaton mbFromlocaton merchantOpCityId mbBaseVariantCarFareProduct mbTransactionId mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbAppDynamicLogicVersion configsInExperimentVersions mbSpecialLocName (SL.pickupSpecialZoneIdFromArea areaName) []
+      baseVariantFareAmountCar <- getBaseVariantFarePolicy transporterConfig mbFromlocaton mbFromlocaton merchantOpCityId mbBaseVariantCarFareProduct mbTransactionId mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbAppDynamicLogicVersion configsInExperimentVersions mbSpecialLocName (SL.pickupSpecialZoneIdFromArea areaName) [] Nothing
       logInfo $ "Dynamic Pricing debugging getFarePolicyWithArea txnId: " <> show mbTransactionId <> " and baseVariantFareAmountCar : " <> show baseVariantFareAmountCar
-      fp <- getFullFarePolicy mbFromlocaton mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId mbBookingStartTime baseVariantFareAmountCar mbAppDynamicLogicVersion mbSpecialLocName (SL.pickupSpecialZoneIdFromArea areaName) fareProduct configsInExperimentVersions [] (Just transporterConfig) (Just mbVehicleServiceTierItem) >>= fromMaybeM NoFarePolicy
+      fp <- getFullFarePolicy mbFromlocaton mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId mbBookingStartTime baseVariantFareAmountCar mbAppDynamicLogicVersion mbSpecialLocName (SL.pickupSpecialZoneIdFromArea areaName) fareProduct configsInExperimentVersions [] (Just transporterConfig) (Just mbVehicleServiceTierItem) Nothing >>= fromMaybeM NoFarePolicy
       logInfo $ "Dynamic Pricing debugging getFarePolicyWithArea txnId: " <> show mbTransactionId <> " and getFullFarePolicy : " <> show fp
       return fp
 
@@ -331,8 +333,9 @@ getAllFarePoliciesProduct mbPricingTime merchantId merchantOpCityId isDashboard 
                 logWarning $ "dynamic_pricing: no published inputs for parent " <> parentTxnId <> "; pricing shadow on its own"
                 build
       _ -> pure []
-  baseVariantFareAmountCar <- withTimeAPI "farePolicy" "getBaseVariantFarePolicy" $ getBaseVariantFarePolicy transporterConfig (Just fromlocaton) mbToLocation merchantOpCityId mbBaseVariantCarFareProduct mbTransactionId mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbAppDynamicLogicVersion configsInExperimentVersions allFareProducts.specialLocationName mbResolvedSpecialZoneId dpInputsList
-  farePolicies <- withTimeAPI "farePolicy" "getFullFarePolicies" $ catMaybes <$> mapConcurrently (\(fareProduct, mbVehicleServiceTierItem) -> getFullFarePolicy (Just fromlocaton) mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId Nothing baseVariantFareAmountCar mbAppDynamicLogicVersion allFareProducts.specialLocationName mbResolvedSpecialZoneId fareProduct configsInExperimentVersions dpInputsList (Just transporterConfig) (Just mbVehicleServiceTierItem)) resolvedFareProducts
+  searchCtx <- withTimeAPI "farePolicy" "mkSearchPricingContext" $ mkSearchPricingContext transporterConfig merchantOpCityId tripCategory mbTransactionId mbDistance mbDuration mbAppDynamicLogicVersion
+  baseVariantFareAmountCar <- withTimeAPI "farePolicy" "getBaseVariantFarePolicy" $ getBaseVariantFarePolicy transporterConfig (Just fromlocaton) mbToLocation merchantOpCityId mbBaseVariantCarFareProduct mbTransactionId mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbAppDynamicLogicVersion configsInExperimentVersions allFareProducts.specialLocationName mbResolvedSpecialZoneId dpInputsList (Just searchCtx)
+  farePolicies <- withTimeAPI "farePolicy" "getFullFarePolicies" $ catMaybes <$> mapConcurrently (\(fareProduct, mbVehicleServiceTierItem) -> getFullFarePolicy (Just fromlocaton) mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId Nothing baseVariantFareAmountCar mbAppDynamicLogicVersion allFareProducts.specialLocationName mbResolvedSpecialZoneId fareProduct configsInExperimentVersions dpInputsList (Just transporterConfig) (Just mbVehicleServiceTierItem) (Just searchCtx)) resolvedFareProducts
   let vehicleServiceTierMap = HM.fromList [(vst.serviceTierType, vst) | (_, Just vst) <- resolvedFareProducts]
   return $
     FarePoliciesProduct
@@ -397,9 +400,9 @@ setStateEntryPermitCharges permitCharge = \case
   FarePolicyD.InterCityDetails det -> FarePolicyD.InterCityDetails det {FarePolicyD.stateEntryPermitCharges = permitCharge det}
   details -> details
 
-getBaseVariantFarePolicy :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => TransporterConfig -> Maybe LatLong -> Maybe LatLong -> Id DMOC.MerchantOperatingCity -> Maybe FareProduct.FareProduct -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Maybe Int -> [LYT.ConfigVersionMap] -> Maybe Text -> Maybe Text -> [(Maybe DVC.VehicleCategory, DynamicPricingInputs)] -> m (Maybe HighPrecMoney)
-getBaseVariantFarePolicy transporterConfig mbFromLocation mbToLocation merchantOpCityId mbBaseVariantCarFareProduct mbTransactionId mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbAppDynamicLogicVersion configsInExperimentVersions mbSpecialLocName mbSpecialZoneId dpInputsList = do
-  mbBaseVariantFarePolicy <- join <$> traverse (\fareProduct -> getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId Nothing Nothing mbAppDynamicLogicVersion mbSpecialLocName mbSpecialZoneId fareProduct configsInExperimentVersions dpInputsList (Just transporterConfig) Nothing) mbBaseVariantCarFareProduct
+getBaseVariantFarePolicy :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => TransporterConfig -> Maybe LatLong -> Maybe LatLong -> Id DMOC.MerchantOperatingCity -> Maybe FareProduct.FareProduct -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Maybe Int -> [LYT.ConfigVersionMap] -> Maybe Text -> Maybe Text -> [(Maybe DVC.VehicleCategory, DynamicPricingInputs)] -> Maybe SearchPricingContext -> m (Maybe HighPrecMoney)
+getBaseVariantFarePolicy transporterConfig mbFromLocation mbToLocation merchantOpCityId mbBaseVariantCarFareProduct mbTransactionId mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbAppDynamicLogicVersion configsInExperimentVersions mbSpecialLocName mbSpecialZoneId dpInputsList mbSearchCtx = do
+  mbBaseVariantFarePolicy <- join <$> traverse (\fareProduct -> getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId Nothing Nothing mbAppDynamicLogicVersion mbSpecialLocName mbSpecialZoneId fareProduct configsInExperimentVersions dpInputsList (Just transporterConfig) Nothing mbSearchCtx) mbBaseVariantCarFareProduct
   case mbBaseVariantFarePolicy of
     Just baseVariantFullFarePolicy -> do
       parameters <- calculateFareParametersForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId Nothing
@@ -427,8 +430,8 @@ getSpecialZoneFareFlags (Just specialZoneId) = do
 getFareSettlementTypeForSpecialZone :: (Transactionable m, EsqDBReplicaFlow m r) => Maybe Text -> m (Maybe SL.FareSettlementType)
 getFareSettlementTypeForSpecialZone = fmap fst . getSpecialZoneFareFlags
 
-getFullFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Maybe Text -> Maybe UTCTime -> Maybe HighPrecMoney -> Maybe Int -> Maybe Text -> Maybe Text -> FareProduct.FareProduct -> [LYT.ConfigVersionMap] -> [(Maybe DVC.VehicleCategory, DynamicPricingInputs)] -> Maybe TransporterConfig -> Maybe (Maybe DVST.VehicleServiceTier) -> m (Maybe FarePolicyD.FullFarePolicy)
-getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId mbBookingStartTime mbBaseVaraintCarPrice mbAppDynamicLogicVersion mbSpecialLocName mbSpecialZoneId fareProduct _configsInExperimentVersions dpInputsList mbTransporterConfig mbPreResolvedVSTItem = do
+getFullFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Maybe Text -> Maybe UTCTime -> Maybe HighPrecMoney -> Maybe Int -> Maybe Text -> Maybe Text -> FareProduct.FareProduct -> [LYT.ConfigVersionMap] -> [(Maybe DVC.VehicleCategory, DynamicPricingInputs)] -> Maybe TransporterConfig -> Maybe (Maybe DVST.VehicleServiceTier) -> Maybe SearchPricingContext -> m (Maybe FarePolicyD.FullFarePolicy)
+getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId mbBookingStartTime mbBaseVaraintCarPrice mbAppDynamicLogicVersion mbSpecialLocName mbSpecialZoneId fareProduct _configsInExperimentVersions dpInputsList mbTransporterConfig mbPreResolvedVSTItem mbSearchCtx = do
   transporterConfig <- withTimeAPI "farePolicy" "fullFarePolicy.resolveTransporterConfig" $ case mbTransporterConfig of
     Just alreadyResolved -> pure alreadyResolved
     Nothing -> do
@@ -449,7 +452,7 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
   -- and pinned at search time (Beckn.Search); here the pin is replayed against
   -- THIS fare product's scope. Later evaluations of the same transaction find
   -- the same pin, so activation/abort only ever affect new searches.
-  pinnedAdjustments <- withTimeAPI "farePolicy" "fullFarePolicy.resolvePinnedFareAdjustments" $ SFA.resolvePinnedFareAdjustments mbTransactionId
+  pinnedAdjustments <- withTimeAPI "farePolicy" "fullFarePolicy.resolvePinnedFareAdjustments" $ maybe (SFA.resolvePinnedFareAdjustments mbTransactionId) (pure . (.searchPinnedFareAdjustments)) mbSearchCtx
   mbFareAdjustment <- withTimeAPI "farePolicy" "fullFarePolicy.resolveMatchingAdjustment" $ SFA.resolveMatchingAdjustment fareProduct.merchantOperatingCityId pinnedAdjustments fareProduct.vehicleServiceTier fareProduct.tripCategory fareProduct.area
   -- a treatment adjustment that targets congestion REPLACES the surge/static
   -- outcome (settled decision), so the congestion model must not run at all;
@@ -539,7 +542,7 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
           logInfo $ "Calling DynamicPricing 1" <> show localTimeZoneSeconds <> show fromLocGeohash <> show mbToLocGeohash <> show fareProduct.vehicleServiceTier <> show mbDistance <> show mbDuration <> show transporterConfig.isDynamicPricingQARCalEnabled <> show transporterConfig.qarCalRadiusInKm <> show mbAppDynamicLogicVersion <> show fareProduct.merchantOperatingCityId
           let vehicleCategory = maybe Nothing (.vehicleCategory) mbVehicleServiceTierItem
               mbDpInputs = lookup vehicleCategory dpInputsList
-          getCongestionChargeMultiplierFromModel' mbDpInputs (mkDropQARConfig transporterConfig mbToLocation) localTimeZoneSeconds (Just fromLocation) (Just fromLocGeohash) mbToLocGeohash fareProduct.vehicleServiceTier vehicleCategory mbDistance mbDuration transporterConfig.isDynamicPricingQARCalEnabled transporterConfig.qarCalRadiusInKm mbSpecialLocName mbAppDynamicLogicVersion fareProduct.merchantOperatingCityId mbDuration Nothing (Just fareProduct.tripCategory) mbTransactionId (Just fareProduct.area) transporterConfig.useSurgeConfigPricing
+          getCongestionChargeMultiplierFromModel' mbDpInputs (mkDropQARConfig transporterConfig mbToLocation) localTimeZoneSeconds (Just fromLocation) (Just fromLocGeohash) mbToLocGeohash fareProduct.vehicleServiceTier vehicleCategory mbDistance mbDuration transporterConfig.isDynamicPricingQARCalEnabled transporterConfig.qarCalRadiusInKm mbSpecialLocName mbAppDynamicLogicVersion fareProduct.merchantOperatingCityId mbDuration Nothing (Just fareProduct.tripCategory) mbTransactionId (Just fareProduct.area) transporterConfig.useSurgeConfigPricing mbSearchCtx
         else return Nothing
 
 updateCongestionChargeMultiplier :: FarePolicyD.FarePolicy -> Maybe FarePolicyD.CongestionChargeMultiplier -> Maybe DDriverExtraFeeBounds.DriverExtraFeeBounds -> FarePolicyD.FarePolicy
@@ -1188,35 +1191,37 @@ localTimeToDayOfWeekAndHour localTime =
       hourOfDay = todHour $ localTimeOfDay localTime
    in (dayWeek, hourOfDay)
 
--- | First-Just short-circuit over a list of monadic lookups: runs each action
--- in order and stops as soon as one yields 'Just', skipping the remaining IO.
-firstJustIO :: Monad m => [m (Maybe a)] -> m (Maybe a)
-firstJustIO [] = pure Nothing
-firstJustIO (x : xs) = x >>= maybe (firstJustIO xs) (pure . Just)
-
 -- | Congestion multipliers are pre-aggregated averages written by the
--- CongestionChargeAvg allocator job. Read them most-specific-first and stop at
--- the first level that has a value: geohash+distanceBin -> geohash -> city.
-getCongestionMultiplier ::
+-- CongestionChargeAvg allocator job. Each of current and past resolves to the
+-- most specific level that has a value: geohash+distanceBin -> geohash -> city.
+-- All six keys plus the rain key are read in one multi-key round trip
+-- ('Hedis.mGetClusterWithKeys' pipelines one MGET per cluster slot) and the
+-- first present value is then picked in that same order.
+getCongestionAndRain ::
   (MonadFlow m, CacheFlow m r) =>
   Text ->
   Text ->
   Text ->
-  m (Maybe Double, Maybe Double)
-getCongestionMultiplier geohash distanceBin cityId = do
-  (congestionMultiplier :: Maybe Double) <-
-    firstJustIO
-      [ Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohashAndDistanceBin geohash distanceBin,
-        Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohash geohash,
-        Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithCity cityId
-      ]
-  (congestionMultiplierPast :: Maybe Double) <-
-    firstJustIO
-      [ Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohashAndDistanceBinPast geohash distanceBin,
-        Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohashPast geohash,
-        Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithCityPast cityId
-      ]
-  return (congestionMultiplier, congestionMultiplierPast)
+  m (Maybe Double, Maybe Double, Maybe Text)
+getCongestionAndRain geohash distanceBin cityId = do
+  let currentKeys =
+        [ mkCongestionKeyWithGeohashAndDistanceBin geohash distanceBin,
+          mkCongestionKeyWithGeohash geohash,
+          mkCongestionKeyWithCity cityId
+        ]
+      pastKeys =
+        [ mkCongestionKeyWithGeohashAndDistanceBinPast geohash distanceBin,
+          mkCongestionKeyWithGeohashPast geohash,
+          mkCongestionKeyWithCityPast cityId
+        ]
+      rainKey = mkRainStatusKey geohash
+  -- The congestion and rain values have different types, so read them as raw JSON
+  -- values and decode each by its own type below.
+  found <- Map.fromList <$> Hedis.withCrossAppRedis (Hedis.mGetClusterWithKeys @A.Value (currentKeys <> pastKeys <> [rainKey]))
+  let pick :: FromJSON a => [Text] -> Maybe a
+      pick keys = listToMaybe $ mapMaybe (\k -> Map.lookup k found >>= resultToMaybe . A.fromJSON) keys
+      resultToMaybe = \case A.Success v -> Just v; A.Error _ -> Nothing
+  pure (pick currentKeys, pick pastKeys, pick [rainKey])
 
 -- | All Redis-derived inputs (plus the random toss) that the dynamic-pricing
 -- logic consumes. congestion / rain / toss are independent of vehicleCategory;
@@ -1280,8 +1285,7 @@ fetchSharedDynamicPricingInputs ::
   Text ->
   m (Maybe Double, Maybe Double, Maybe Text, Int)
 fetchSharedDynamicPricingInputs geohash distanceBin cityId = do
-  (congestionMultiplier, congestionMultiplierPast) <- getCongestionMultiplier geohash distanceBin cityId
-  mbRainStatus <- Hedis.withCrossAppRedis $ Hedis.get $ mkRainStatusKey geohash
+  (congestionMultiplier, congestionMultiplierPast, mbRainStatus) <- getCongestionAndRain geohash distanceBin cityId
   toss <- getRandomInRange (1, 100 :: Int)
   pure (congestionMultiplier, congestionMultiplierPast, mbRainStatus, toss)
 
@@ -1315,8 +1319,12 @@ fetchCategoryDynamicPricingInputs now location radius mbDropQARConfig geohash mb
   (actualQAR, actualQARPast) <- getActualQAR now vehicleCategory location radius distance (Just cityId)
   (actualQARToLoc, actualQARToLocPast) <-
     maybe (pure (Nothing, Nothing)) (\cfg -> getActualQAR now vehicleCategory cfg.dropLocation cfg.dropRadius distance Nothing) mbDropQARConfig
-  mbSupplyDemandRatioFromLoc <- Hedis.withCrossAppRedis $ Hedis.get $ mkSupplyDemandRatioKeyWithGeohash geohash vehicleCategory
-  mbSupplyDemandRatioToLoc <- join <$> traverse (\g -> Hedis.withCrossAppRedis $ Hedis.get $ mkSupplyDemandRatioKeyWithGeohash g vehicleCategory) mbToLocGeohash
+  -- Both supply-demand ratios in one multi-key read.
+  let fromKey = mkSupplyDemandRatioKeyWithGeohash geohash vehicleCategory
+      toKey = (\g -> mkSupplyDemandRatioKeyWithGeohash g vehicleCategory) <$> mbToLocGeohash
+  supplyDemand <- Map.fromList <$> Hedis.withCrossAppRedis (Hedis.mGetClusterWithKeys @Double (fromKey : maybeToList toKey))
+  let mbSupplyDemandRatioFromLoc = Map.lookup fromKey supplyDemand
+      mbSupplyDemandRatioToLoc = toKey >>= (`Map.lookup` supplyDemand)
   pure (actualQAR, actualQARPast, actualQARToLoc, actualQARToLocPast, mbSupplyDemandRatioFromLoc, mbSupplyDemandRatioToLoc)
 
 mkDynamicPricingInputs ::
@@ -1366,7 +1374,7 @@ waitForPublishedDpInputs parentTxnId attemptsLeft
         waitForPublishedDpInputs parentTxnId (attemptsLeft - 1)
 
 buildDynamicPricingInputs ::
-  (MonadFlow m, CacheFlow m r) =>
+  (MonadFlow m, Forkable m, CacheFlow m r) =>
   UTCTime ->
   LatLong ->
   Double ->
@@ -1378,10 +1386,19 @@ buildDynamicPricingInputs ::
   [Maybe DVC.VehicleCategory] ->
   m [(Maybe DVC.VehicleCategory, DynamicPricingInputs)]
 buildDynamicPricingInputs now location radius mbDropQARConfig geohash mbToLocGeohash distance cityId vehicleCategories = do
-  shared <- fetchSharedDynamicPricingInputs geohash (getDistanceBin distance) cityId
-  forM (List.nub vehicleCategories) $ \vehicleCategory -> do
-    categoryInputs <- fetchCategoryDynamicPricingInputs now location radius mbDropQARConfig geohash mbToLocGeohash distance cityId vehicleCategory
-    pure (vehicleCategory, mkDynamicPricingInputs shared categoryInputs)
+  -- The shared part and every category's part are independent Redis reads: run them
+  -- together. 'mapConcurrently' silently drops a branch that threw, so a short result is
+  -- turned back into an error rather than priced on partial inputs.
+  let categories = List.nub vehicleCategories
+      fetchPart = \case
+        Nothing -> Left <$> fetchSharedDynamicPricingInputs geohash (getDistanceBin distance) cityId
+        Just vehicleCategory -> Right . (vehicleCategory,) <$> fetchCategoryDynamicPricingInputs now location radius mbDropQARConfig geohash mbToLocGeohash distance cityId vehicleCategory
+  parts <- mapConcurrently fetchPart (Nothing : map Just categories)
+  let shareds = lefts parts
+      categoryInputs = rights parts
+  case shareds of
+    [shared] | List.length categoryInputs == List.length categories -> pure $ map (\(vehicleCategory, categoryInput) -> (vehicleCategory, mkDynamicPricingInputs shared categoryInput)) categoryInputs
+    _ -> throwError $ InternalError "buildDynamicPricingInputs: a dynamic pricing input fetch failed"
 
 -- | Phase-4 surge entrypoint (docs/backend/design/fare-policy-revamp-plan.md): an ACTIVE
 -- typed SurgeConfig for (city, tier) replaces the json-logic path entirely; a
@@ -1417,8 +1434,9 @@ getCongestionChargeMultiplierFromModel' ::
   Maybe Text ->
   Maybe SL.Area ->
   Maybe Bool ->
+  Maybe SearchPricingContext ->
   m (Maybe CongestionChargeDetailsModel)
-getCongestionChargeMultiplierFromModel' mbDpInputs mbDropQARConfig timeDiffFromUtc mbFromLocation mbFromLocGeohash toLocGeohash serviceTier vehicleCategory mbDistance mbDuration dpQarEnabled radius' mbSpecialLocName mbDynamicPricingLogicVersion merchantOperatingCityId mbEstimatedDuration mbActualDuration mbTripCategory mbPricingContextId mbArea mbUseSurgeConfigPricing = do
+getCongestionChargeMultiplierFromModel' mbDpInputs mbDropQARConfig timeDiffFromUtc mbFromLocation mbFromLocGeohash toLocGeohash serviceTier vehicleCategory mbDistance mbDuration dpQarEnabled radius' mbSpecialLocName mbDynamicPricingLogicVersion merchantOperatingCityId mbEstimatedDuration mbActualDuration mbTripCategory mbPricingContextId mbArea mbUseSurgeConfigPricing mbSearchCtx = do
   localTime <- getLocalCurrentTime timeDiffFromUtc
   surgeConfigs <- SSC.findConfigsForPricing merchantOperatingCityId serviceTier localTime
   -- Per-transaction version pin: once a transaction is priced by surge version
@@ -1426,9 +1444,9 @@ getCongestionChargeMultiplierFromModel' mbDpInputs mbDropQARConfig timeDiffFromU
   -- re-resolution at select, end-ride recompute — replays version N with fresh
   -- signals (mirroring how mbDpVersion pins the json-logic rule version).
   -- Activating or rolling back a config therefore only affects NEW searches.
-  mbPinnedVersion <- case mbPricingContextId of
-    Just ctxId -> Hedis.withCrossAppRedis (Hedis.safeGet (surgePinKey ctxId))
-    Nothing -> pure Nothing
+  mbPinnedVersion <- case mbSearchCtx of
+    Just searchCtx -> pure searchCtx.searchSurgePinVersion
+    Nothing -> readSurgePin mbPricingContextId
   mbPinnedConfig <- case mbPinnedVersion of
     Nothing -> pure Nothing
     Just (pinnedVersion :: Int) ->
@@ -1548,7 +1566,7 @@ getCongestionChargeMultiplierFromModel' mbDpInputs mbDropQARConfig timeDiffFromU
                   shadowSurgeVersion = shadowVersion
                 }
   where
-    runWorker inputs = runDynamicPricingLogic' inputs mbDropQARConfig timeDiffFromUtc mbFromLocation mbFromLocGeohash toLocGeohash serviceTier vehicleCategory mbDistance mbDuration dpQarEnabled radius' mbSpecialLocName mbDynamicPricingLogicVersion merchantOperatingCityId mbEstimatedDuration mbActualDuration mbTripCategory
+    runWorker inputs = runDynamicPricingLogic' inputs mbDropQARConfig timeDiffFromUtc mbFromLocation mbFromLocGeohash toLocGeohash serviceTier vehicleCategory mbDistance mbDuration dpQarEnabled radius' mbSpecialLocName mbDynamicPricingLogicVersion merchantOperatingCityId mbEstimatedDuration mbActualDuration mbTripCategory mbSearchCtx
     mkCongestionChargeData mbInputs =
       FarePolicyD.CongestionChargeData
         { mbActualQARFromLocGeohashPast = mbInputs >>= (.actualQARPast),
@@ -1565,6 +1583,47 @@ getCongestionChargeMultiplierFromModel' mbDpInputs mbDropQARConfig timeDiffFromU
 
 surgePinKey :: Text -> Text
 surgePinKey ctxId = "driver-offer:SurgeConfig:Pin:" <> ctxId
+
+readSurgePin :: (CacheFlow m r) => Maybe Text -> m (Maybe Int)
+readSurgePin = maybe (pure Nothing) (\ctxId -> Hedis.withCrossAppRedis (Hedis.safeGet (surgePinKey ctxId)))
+
+-- | What every service tier of ONE search reads identically: the fare-adjustment pin, the
+-- surge-version pin and the dynamic-pricing rules. They are keyed by the search's transaction
+-- id and logic version, never by tier, so they are read once per search here instead of once
+-- per tier (16 tiers meant 16 reads of each, the rules alone about 229 KB a read).
+-- Paths that price a single tier (select, end-ride) pass 'Nothing' and read for themselves.
+data SearchPricingContext = SearchPricingContext
+  { searchPinnedFareAdjustments :: [SFA.PinnedFareAdjustment],
+    searchSurgePinVersion :: Maybe Int,
+    -- Only read when some tier can reach the json-logic path (surge engine off) and the
+    -- search has the version, distance and duration that path needs; 'Nothing' otherwise.
+    searchDynamicLogics :: Maybe ([A.Value], Maybe Int)
+  }
+
+mkSearchPricingContext ::
+  (MonadFlow m, CacheFlow m r, BeamFlow m r) =>
+  TransporterConfig ->
+  Id DMOC.MerchantOperatingCity ->
+  DTC.TripCategory ->
+  Maybe Text ->
+  Maybe Meters ->
+  Maybe Seconds ->
+  Maybe Int ->
+  m SearchPricingContext
+mkSearchPricingContext transporterConfig merchantOpCityId tripCategory mbTransactionId mbDistance mbDuration mbDynamicPricingLogicVersion = do
+  searchPinnedFareAdjustments <- SFA.resolvePinnedFareAdjustments mbTransactionId
+  searchSurgePinVersion <- readSurgePin mbTransactionId
+  searchDynamicLogics <- case mbDynamicPricingLogicVersion of
+    Just version
+      | transporterConfig.isDynamicPricingQARCalEnabled == Just True,
+        transporterConfig.useSurgeConfigPricing /= Just True,
+        isDynamicPricingTripCategory tripCategory,
+        isJust mbDistance,
+        isJust mbDuration -> do
+        localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
+        Just <$> getAppDynamicLogic (cast merchantOpCityId) LYT.DYNAMIC_PRICING_UNIFIED localTime (Just version) Nothing
+    _ -> pure Nothing
+  pure SearchPricingContext {..}
 
 -- | Must outlive the longest search -> end-ride span (scheduled bookings can be
 -- placed days ahead); expiry means end-ride recompute silently falls back to
@@ -1598,8 +1657,9 @@ runDynamicPricingLogic' ::
   Maybe Seconds ->
   Maybe Seconds ->
   Maybe DTC.TripCategory ->
+  Maybe SearchPricingContext ->
   m (Maybe CongestionChargeDetailsModel)
-runDynamicPricingLogic' mbDpInputs mbDropQARConfig timeDiffFromUtc (Just _fromLocation) (Just fromLocGeohash) toLocGeohash serviceTier vehicleCategory (Just (Meters distance)) (Just (Seconds duration)) (Just True) _radius' mbSpecialLocName (Just dynamicPricingLogicVersion) merchantOperatingCityId mbEstimatedDuration mbActualDuration mbTripCategory = do
+runDynamicPricingLogic' mbDpInputs mbDropQARConfig timeDiffFromUtc (Just _fromLocation) (Just fromLocGeohash) toLocGeohash serviceTier vehicleCategory (Just (Meters distance)) (Just (Seconds duration)) (Just True) _radius' mbSpecialLocName (Just dynamicPricingLogicVersion) merchantOperatingCityId mbEstimatedDuration mbActualDuration mbTripCategory mbSearchCtx = do
   localTime <- getLocalCurrentTime timeDiffFromUtc
   logInfo $ "Calling DynamicPricing" <> show fromLocGeohash
   now <- getCurrentTime
@@ -1635,7 +1695,8 @@ runDynamicPricingLogic' mbDpInputs mbDropQARConfig timeDiffFromUtc (Just _fromLo
       shadowSurgeMultiplier = Nothing
       shadowSurgeVersion = Nothing
 
-  (allLogics, mbVersion) <- getAppDynamicLogic (cast merchantOperatingCityId) LYT.DYNAMIC_PRICING_UNIFIED localTime (Just dynamicPricingLogicVersion) Nothing
+  -- the rules and version are the same for every tier of a search: use the ones read once for it
+  (allLogics, mbVersion) <- maybe (getAppDynamicLogic (cast merchantOperatingCityId) LYT.DYNAMIC_PRICING_UNIFIED localTime (Just dynamicPricingLogicVersion) Nothing) pure (mbSearchCtx >>= (.searchDynamicLogics))
   let estimatedDurationInS = fmap (\(Seconds s) -> s) mbEstimatedDuration
       actualDurationInS = fmap (\(Seconds s) -> s) mbActualDuration
       dynamicPricingData = DynamicPricingData {serviceTier, speedKmh, distanceInKm, supplyDemandRatioFromLoc = fromMaybe 0.0 mbSupplyDemandRatioFromLoc, supplyDemandRatioToLoc = fromMaybe 0.0 mbSupplyDemandRatioToLoc, toss, actualQAR = actualQAR, actualQARPast = actualQARPast, actualQARToLoc = actualQARToLoc, actualQARToLocPast = actualQARToLocPast, congestionMultiplier = congestionMultiplier, congestionMultiplierPast = congestionMultiplierPast, tripCategory = T.pack . show <$> mbTripCategory, rainStatus = mbRainStatus, mbSpecialLocName = mbSpecialLocName, estimatedDurationInS = estimatedDurationInS, actualDurationInS = actualDurationInS}
@@ -1724,7 +1785,12 @@ runDynamicPricingLogic' mbDpInputs mbDropQARConfig timeDiffFromUtc (Just _fromLo
                       driverExtraFeeBounds = Nothing,
                       ..
                     }
-runDynamicPricingLogic' _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = return Nothing
+-- The json-logic path needs a pickup, its geohash, distance, duration, the QAR flag and a logic
+-- version. Without any of them there is nothing to evaluate: say so at debug level instead of
+-- returning a silent 'Nothing' that is indistinguishable from "the rules declined to charge".
+runDynamicPricingLogic' _ _ _ _ _ _ serviceTier _ _ _ _ _ _ _ merchantOperatingCityId _ _ _ _ = do
+  logDebug $ "runDynamicPricingLogic': a required input is missing (pickup, geohash, distance, duration, QAR flag or logic version) for city " <> show merchantOperatingCityId <> " tier " <> show serviceTier <> "; no congestion charge from the rules"
+  return Nothing
 
 data CongestionChargeDetailsModel = CongestionChargeDetailsModel
   { dpVersion :: Maybe Text,

@@ -258,7 +258,7 @@ buildEndRideHandle merchantId merchantOpCityId rideId allowSnapshotVehicleFallba
           -- the json-logic rule version for this recompute
           -- trailing Nothing: the engine flag only affects initial pricing;
           -- this recompute path replays the pin or the json-logic version
-          FarePolicy.getCongestionChargeMultiplierFromModel' Nothing mbDropQARConfig timeDiff mbFromLoc mbFromGeohash mbToGeohash svcTier Nothing mbDist mbDur (Just True) mbRadius mbSpecialLoc mbDpVersion mocId mbEstDur mbActDur mbTripCategory mbTxnId mbArea Nothing,
+          FarePolicy.getCongestionChargeMultiplierFromModel' Nothing mbDropQARConfig timeDiff mbFromLoc mbFromGeohash mbToGeohash svcTier Nothing mbDist mbDur (Just True) mbRadius mbSpecialLoc mbDpVersion mocId mbEstDur mbActDur mbTripCategory mbTxnId mbArea Nothing Nothing,
         droppedPointsThreshold
       }
 
