@@ -579,7 +579,15 @@ fetchDriverPersons dispatchPool
       then pure found
       else do
         logWarning $ "Batch person read missed " <> show (length missing) <> " of " <> show (length driverIds) <> " drivers, reading them one by one: " <> show (map (.getId) missing)
-        extra <- catMaybes <$> mapM (QPerson.findById . cast) missing
+        -- One failing read must not drop the others: that driver stays out of the map (and gets the
+        -- default service config), the rest of the batch and its rows carry on.
+        extra <-
+          fmap catMaybes . forM missing $ \driverId ->
+            withTryCatch "fetchDriverPersons:findById" (QPerson.findById (cast driverId)) >>= \case
+              Right mbPerson -> pure mbPerson
+              Left err -> do
+                logError $ "Could not read person of driver " <> driverId.getId <> ", dispatching without it: " <> show err
+                pure Nothing
         pure $ found <> M.fromList (map (\p -> (p.id.getId, p)) extra)
 
 -- | Extracted from sendSearchRequestToDrivers' where-clause so DriverPoolUnified's priority-assign path can reuse it too.
