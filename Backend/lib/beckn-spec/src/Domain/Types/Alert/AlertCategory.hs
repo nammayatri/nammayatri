@@ -10,6 +10,7 @@ data AlertCategory
   | ONBOARDING_UPDATE
   | FLEET_UPDATE
   | CONFIG_CHANGE
+  | PARKING_VIOLATION
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(mkBeamInstancesForEnum ''AlertCategory)
