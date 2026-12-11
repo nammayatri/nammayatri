@@ -9,6 +9,7 @@ imports:
   MerchantPaymentMethod: Domain.Types.MerchantPaymentMethod
   Person: Domain.Types.Person
   Client: Domain.Types.Client
+  PartnerOrganization: Domain.Types.PartnerOrganization
   Location: Domain.Types.Location
   Language: Kernel.External.Maps
   Currency: Kernel.Utils.Common
@@ -94,6 +95,10 @@ SearchRequest:
     # runSearch), so it can be traced/counted at the source. Set once here, copied onto
     # Booking at confirm time (SharedLogic/Confirm.hs), same pattern as isDashboardRequest.
     isWhatsappRequest: Maybe Bool
+    # The partner whose account-link token made this search (PartnerAccountLink), so partner
+    # traffic can be counted. Set by the rideSearch handler (API/UI/Search.hs), copied onto
+    # Booking at confirm time (SharedLogic/Confirm.hs), same pattern as isWhatsappRequest.
+    partnerOrgId: Maybe (Id PartnerOrganization)
     availablePaymentMethods: "[Id MerchantPaymentMethod]"
     placeNameSource:  Maybe Text
     initiatedBy: Maybe TripParty
@@ -287,6 +292,11 @@ SearchRequest:
     updateRiderId:
       kvFunction: updateOneWithKV
       params: [riderId]
+      where: id
+
+    updatePartnerOrgId:
+      kvFunction: updateOneWithKV
+      params: [partnerOrgId]
       where: id
 
     updateAllJourneysLoaded:

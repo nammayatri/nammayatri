@@ -122,11 +122,14 @@ import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
+import qualified Domain.Types.RegistrationToken as DRT
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Estimate as QEstimate
 import qualified Storage.Queries.Person as Person
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSearchRequestLite
 import qualified Storage.Queries.Ride as QR
+import qualified Storage.Queries.RegistrationToken as RegistrationToken
+import SharedLogic.PartnerApiAccess (isPartnerAccountLinkToken)
 import qualified Storage.Queries.SearchRequest as QSearchRequest
 import Tools.Auth
 import Tools.Error
@@ -213,6 +216,7 @@ type SearchAPI =
     :> Header "client-id" (Id DC.Client)
     :> Header "x-device" Text
     :> Header "is-dashboard-request" Bool
+    :> Header "token" Text
     :> QueryParam "filterServiceAndJrnyType" Bool
     :> QueryParam "newServiceTiers" [Spec.ServiceTierType]
     :> QueryParam "enableSyncSearch" Bool
@@ -283,8 +287,24 @@ getDoMultimodalSearch = \case
   -- EasyBooking has no multimodal search concept (destination-less, single-tier only).
   DSearch.EasyBookingSearch DSearch.EasyBookingSearchReq {} -> Nothing
 
-search :: (Id Person.Person, Id Merchant.Merchant) -> DSearch.SearchReq -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe (Id DC.Client) -> Maybe Text -> Maybe Bool -> Maybe Bool -> Maybe [Spec.ServiceTierType] -> Maybe Bool -> Maybe Bool -> Maybe Bool -> FlowHandler SearchResp
-search (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice mbIsDashboardRequest mbFilterServiceAndJrnyType mbNewServiceTiers mbEnableSyncSearch mbHasPasses mbEnforceFRFSPass = withFlowHandlerAPIPersonId personId $ search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice mbIsDashboardRequest mbFilterServiceAndJrnyType mbNewServiceTiers mbEnableSyncSearch Nothing mbHasPasses mbEnforceFRFSPass
+search :: (Id Person.Person, Id Merchant.Merchant) -> DSearch.SearchReq -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe (Id DC.Client) -> Maybe Text -> Maybe Bool -> Maybe Text -> Maybe Bool -> Maybe [Spec.ServiceTierType] -> Maybe Bool -> Maybe Bool -> Maybe Bool -> FlowHandler SearchResp
+search (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice mbIsDashboardRequest mbToken mbFilterServiceAndJrnyType mbNewServiceTiers mbEnableSyncSearch mbHasPasses mbEnforceFRFSPass = withFlowHandlerAPIPersonId personId $ do
+  res <- search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice mbIsDashboardRequest mbFilterServiceAndJrnyType mbNewServiceTiers mbEnableSyncSearch Nothing mbHasPasses mbEnforceFRFSPass
+  tagPartnerSearch mbToken res.searchId
+  pure res
+
+-- | A search made with a partner's account-link token is tagged with that partner, so
+-- partner traffic can be counted; confirm copies it onto the booking. Only account-link
+-- tokens are looked up, so app searches do no extra work. Tagged before the response goes
+-- out, so it is in place before the rider can confirm. A failure here is logged and never
+-- fails the search: the search just goes untagged.
+tagPartnerSearch :: Maybe Text -> Id SearchRequest.SearchRequest -> Flow ()
+tagPartnerSearch mbToken searchId =
+  whenJust mbToken $ \token ->
+    when (isPartnerAccountLinkToken token) . void . withTryCatch "tagPartnerSearch" $ do
+      mbRegToken :: Maybe DRT.RegistrationToken <- RegistrationToken.findByToken token
+      whenJust (mbRegToken >>= (.createdViaPartnerOrgId)) $ \orgId ->
+        QSearchRequest.updatePartnerOrgId (Just orgId) searchId
 
 -- mbIsWhatsappRequest is not a client-facing API param (this handler is the HTTP route);
 -- it's only ever True when the WhatsApp bot calls search' directly, in-process

@@ -57,6 +57,7 @@ import Network.Wai.Handler.Warp
     setPort,
   )
 import SharedLogic.FRFSSeller.Common (sellerAuthManagers)
+import qualified SharedLogic.PartnerApiAccess as PartnerApiAccess
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBecknConfig
 import qualified Storage.CachedQueries.Merchant as QMerchant
@@ -173,4 +174,7 @@ runRiderApp' appCfg = do
       runFlowR flowRt' appEnv $ logInfo "CROSS_CLOUD_FORWARD_SECRET is not set: logins are served on this cloud, not routed"
     logForwardFailure <- CCP.throttledLogger (runFlowR flowRt' appEnv . logError)
     let forwardedClientIp = CCP.forwardedClientIpMiddleware forwardSigning logForwardFailure
-    runSettings settings $ timeoutMiddleware (forwardedClientIp (rateLimitMiddleware (App.run proxyManager forwardSigning (App.EnvR flowRt' appEnv))))
+    -- Partner account-link tokens may call only the APIs their partner and rider allowed;
+    -- every other token passes through untouched (SharedLogic.PartnerApiAccess).
+    let partnerAccess = PartnerApiAccess.partnerApiAccessMiddleware (runFlowR flowRt' appEnv)
+    runSettings settings $ timeoutMiddleware (forwardedClientIp (rateLimitMiddleware (partnerAccess (App.run proxyManager forwardSigning (App.EnvR flowRt' appEnv)))))

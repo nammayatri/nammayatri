@@ -31,6 +31,8 @@ module SharedLogic.MerchantConfig
     isIPBlocked,
     updateCustomerAuthCountersByPhone,
     checkAuthLimitExceededByPhone,
+    checkPersonAuthNotBlocked,
+    trackAuthAttemptByIP,
   )
 where
 
@@ -58,6 +60,7 @@ import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsa
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.RegistrationToken as RT
 import Tools.Auth (authTokenCacheKey)
+import Tools.Error (CustomAuthError (..))
 
 data Factors = MoreCancelling | MoreSearching | MoreCancelledByDriver | TotalRides | TotalRidesInWindow
 
@@ -291,3 +294,30 @@ checkAuthLimitExceededByPhone merchantConfigs phoneNumberHash = Redis.withNonCri
               pure $ Just (fromIntegral window.period * fromIntegral (SWC.convertPeriodTypeToSeconds window.periodType) :: Int)
             else pure Nothing
         _ -> pure Nothing
+
+-- | App login's rider check, shared with the partner account link page: a rider whose
+-- auth block is still running is refused.
+checkPersonAuthNotBlocked :: MonadFlow m => UTCTime -> Person.Person -> m ()
+checkPersonAuthNotBlocked now person =
+  when (fromMaybe False person.authBlocked && maybe False (now <) person.blockedUntil) $ throwError IpHitsLimitExceeded
+
+-- | App login's background bookkeeping, shared with the partner account link page: lift
+-- a rider block that has run out, count this IP towards the fraud threshold, and block
+-- the IP once it crosses it.
+trackAuthAttemptByIP ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, ClickhouseFlow m r) =>
+  UTCTime ->
+  Person.Person ->
+  Maybe Text ->
+  [DMC.MerchantConfig] ->
+  Maybe Minutes ->
+  m ()
+trackAuthAttemptByIP now person mbClientIP merchantConfigs blockedUntilInMins =
+  fork "Fraud Auth Check Processing" $ do
+    when (fromMaybe False person.authBlocked || maybe False (now >) person.blockedUntil) $ QP.updatingAuthEnabledAndBlockedState person.id Nothing (Just False) Nothing
+    whenJust mbClientIP $ \clientIP -> do
+      updateCustomerAuthCountersByIP clientIP merchantConfigs
+      (isFraudDetected, mbMerchantConfigId) <- checkAuthFraudByIP merchantConfigs clientIP
+      when isFraudDetected $
+        whenJust mbMerchantConfigId $ \mcId ->
+          blockCustomerByIP clientIP (Just mcId) blockedUntilInMins
