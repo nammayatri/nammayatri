@@ -179,14 +179,17 @@ withDriverCachedFlag ::
   m [(SearchRequestForDriver, Bool)]
 withDriverCachedFlag _ [] = pure []
 withDriverCachedFlag persons srfds = do
-  -- A driver whose person can't be found does not stop the rest of the batch: his row is
-  -- reported as not cached (so it is still saved) and the failure is logged.
+  -- A driver whose person can't be found does not stop the rest of the batch: the failure is
+  -- logged and his row is still saved. His device is unknown, so the row is reported as cached
+  -- (indexed in the Redis set, and removed from it on retract): 'findByDriver' reads only that set
+  -- for a cached device, so a row left out of it would be hidden once the person read recovers.
+  -- For a device that is not cached the set is never read and the entry just expires.
   devices <-
     forM srfds $ \srfd ->
       withTryCatch "driverMobileType" (maybe (getDriverMobileType (Domain.driverId srfd)) (pure . driverMobileType) (M.lookup (getId $ Domain.driverId srfd) persons)) >>= \case
         Right device -> pure (Just device)
         Left err -> do
-          logWarning $ "Could not resolve device of driver " <> getId (Domain.driverId srfd) <> ", not caching his search request: " <> show err
+          logWarning $ "Could not resolve device of driver " <> getId (Domain.driverId srfd) <> ", indexing his search request in case his device is cached: " <> show err
           pure Nothing
   cachedOSByCity <-
     fmap M.fromList . forM (nub $ map (getId . snd) $ catMaybes devices) $ \cityId -> do
@@ -194,7 +197,7 @@ withDriverCachedFlag persons srfds = do
       pure (cityId, mbConfig <&> TC.cachedDevicesOSForSearchRequest)
   forM (zip srfds devices) $ \(srfd, mbDevice) -> do
     isDriverValid <- case mbDevice of
-      Nothing -> pure False
+      Nothing -> pure True
       Just (personOS, cityId) -> isDriverValidToCache (join $ M.lookup cityId.getId cachedOSByCity) personOS
     pure (srfd, isDriverValid)
 
