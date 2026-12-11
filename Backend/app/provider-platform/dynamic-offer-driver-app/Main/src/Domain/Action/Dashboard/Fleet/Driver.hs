@@ -3743,7 +3743,7 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
 
   pure $ Common.AddDriversResp {processedDrivers, unprocessedEntities}
   where
-    processDriverByFleetOwner :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> DP.Person -> DriverDetails -> Flow (Id DP.Person) -- TODO: create single query to update all later
+    processDriverByFleetOwner :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> DP.Person -> DriverDetails -> Flow (Id DP.Person, Maybe Common.DriverFleetLinkOutcome) -- TODO: create single query to update all later
     processDriverByFleetOwner merchant moc transporterConfig fleetOwner req_ = do
       validateDriverName req_.driverName transporterConfig.isDriverNameMandatoryInBulkUpload transporterConfig.isStrongNameCheckRequired
       let driverCountryCode = fromMaybe (P.getCountryMobileCode moc.country) req_.driverPhoneCountryCode
@@ -3760,7 +3760,7 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
           throwError AccessDenied
       linkDriverToFleetOwner merchant moc transporterConfig (SGuard.ActorFleet fleetOwner.id) fleetOwner Nothing req_
 
-    processDriverByOperator :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> DP.Person -> DriverDetails -> Flow (Id DP.Person) -- TODO: create single query to update all later
+    processDriverByOperator :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> DP.Person -> DriverDetails -> Flow (Id DP.Person, Maybe Common.DriverFleetLinkOutcome) -- TODO: create single query to update all later
     processDriverByOperator merchant moc transporterConfig operator req_ = do
       validateDriverName req_.driverName transporterConfig.isDriverNameMandatoryInBulkUpload transporterConfig.isStrongNameCheckRequired
       let driverCountryCode = fromMaybe (P.getCountryMobileCode moc.country) req_.driverPhoneCountryCode
@@ -3786,7 +3786,7 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
               throwError (InvalidRequest "FleetOperatorAssociation expired")
           linkDriverToFleetOwner merchant moc transporterConfig (SGuard.ActorFleet fleetOwner.id) fleetOwner (Just operator.id) req_
 
-    processDriverByAdmin :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> DriverDetails -> Flow (Id DP.Person)
+    processDriverByAdmin :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> DriverDetails -> Flow (Id DP.Person, Maybe Common.DriverFleetLinkOutcome)
     processDriverByAdmin merchant moc transporterConfig req_ = do
       validateDriverName req_.driverName transporterConfig.isDriverNameMandatoryInBulkUpload transporterConfig.isStrongNameCheckRequired
       let driverCountryCode = fromMaybe (P.getCountryMobileCode moc.country) req_.driverPhoneCountryCode
@@ -3813,14 +3813,17 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
           DCommon.checkFleetOwnerVerification fleetOwner.id.getId merchant.fleetOwnerEnabledCheck
           linkDriverToFleetOwner merchant moc transporterConfig SGuard.None fleetOwner Nothing req_
 
-    linkDriverToFleetOwner :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> SGuard.Actor -> DP.Person -> Maybe (Id DP.Person) -> DriverDetails -> Flow (Id DP.Person) -- TODO: create single query to update all later
+    linkDriverToFleetOwner :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> SGuard.Actor -> DP.Person -> Maybe (Id DP.Person) -> DriverDetails -> Flow (Id DP.Person, Maybe Common.DriverFleetLinkOutcome) -- TODO: create single query to update all later
     linkDriverToFleetOwner merchant moc transporterConfig requestorActor fleetOwner mbOperatorId req_ = do
       (person, isNew) <- fetchOrCreatePerson moc req_
       mbLink <- if isNew then pure Nothing else QFDV.findByDriverIdAndFleetOwnerIdWithStatus person.id fleetOwner.id.getId
       checkAndUpdateAddDriverLimit moc.id transporterConfig person.id
+      -- The driver asked to join this fleet and is still waiting: adding them accepts that request.
+      let isPendingDriverRequest :: DFDA.FleetDriverAssociation -> Bool
+          isPendingDriverRequest fda = not fda.isActive && QFDV.fleetLinkRequestedBy fda == DFDA.Driver && isNothing fda.consentGiven
       case mbLink of
         Just fda
-          | not fda.isActive && QFDV.fleetLinkRequestedBy fda == DFDA.Driver && isNothing fda.consentGiven ->
+          | isPendingDriverRequest fda ->
             acceptDriverRequest merchant moc.id transporterConfig person fda Nothing
         _ -> unless (maybe False (.isActive) mbLink) $ do
           SOnboardingComms.guardFleetMovesDriver transporterConfig requestorActor person
@@ -3831,9 +3834,17 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
             whenJust req_.badgeType $ createOrUpdateFleetBadge merchant moc person req_ fleetOwner
             fork "Sending onboarding link SMS to Driver" $
               SOnbCommon.sendOnboardingLinkSms moc transporterConfig person (Just fleetOwner)
-      pure person.id
+      -- What adding the row did to the driver's link with this fleet. A fleet's own invite still waiting for
+      -- the driver is sent again above, as resending consent relies on.
+      let fleetLink = case mbLink of
+            Just fda
+              | fda.isActive -> Common.ALREADY_IN_FLEET
+              | isPendingDriverRequest fda -> Common.REQUEST_ACCEPTED
+              | QFDV.fleetLinkRequestedBy fda == DFDA.Fleet && isNothing fda.consentGiven -> Common.INVITE_RESENT
+            _ -> Common.INVITED
+      pure (person.id, Just fleetLink)
 
-    linkDriverToOperator :: DM.Merchant -> DMOC.MerchantOperatingCity -> DP.Person -> DriverDetails -> Flow (Id DP.Person) -- TODO: create single query to update all later
+    linkDriverToOperator :: DM.Merchant -> DMOC.MerchantOperatingCity -> DP.Person -> DriverDetails -> Flow (Id DP.Person, Maybe Common.DriverFleetLinkOutcome) -- TODO: create single query to update all later
     linkDriverToOperator merchant moc operator req_ = do
       (person, isNew) <- fetchOrCreatePerson moc req_
       transporterConfigForOperator <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = moc.id.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound moc.id.getId)
@@ -3844,7 +3855,7 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
             SOnboardingComms.setOnboardingAs transporterConfigForOperator SGuard.None person DI.INDIVIDUAL
             SGuard.withOnboardingAction transporterConfigForOperator (SGuard.ActorFleetAndDriver operator.id person.id) SGuard.LinkToOperator (SGuard.TargetDriver person.id) $
               SA.associateDriverWithOperator merchant moc person operator isNew req_.driverPhoneNumber req_.driverOnboardingVehicleCategory
-      pure person.id
+      pure (person.id, Nothing)
 
 ---------------------------------------------------------------------
 postDriverDashboardFleetTrackDriver :: ShortId DM.Merchant -> Context.City -> Text -> Common.TrackDriverLocationsReq -> Flow Common.TrackDriverLocationsRes
