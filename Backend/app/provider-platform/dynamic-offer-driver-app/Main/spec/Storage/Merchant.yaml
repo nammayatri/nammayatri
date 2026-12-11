@@ -1097,6 +1097,7 @@ TransporterConfig:
       avgSpeedKmph: Maybe Double
       maxHoldsPerDriver: Int
       enableScheduledRideActivationChecks: Maybe Bool
+      activationCheckTripCategories: Maybe [Text]
       driverActivationWindow: Maybe Seconds
       scheduledRideVisibilityStages: Maybe [ScheduledRideVisibilityStage]
       enableScheduledRidePenaltyOrReward: Maybe Bool

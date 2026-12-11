@@ -298,6 +298,16 @@ generateTripCategoryShowInstances =
     oneWayModes = [OneWayRideOtp, OneWayOnDemandStaticOffer, OneWayOnDemandDynamicOffer]
     tripModes = [RideOtp, OnDemandStaticOffer]
 
+tripCategoryMatches :: Text -> TripCategory -> Bool
+tripCategoryMatches tripType tripCategory =
+  tripType == kind
+    || tripType == kind <> "_" <> mode
+    || (tripType == "RideOtp" && isRideOtpTrip tripCategory)
+  where
+    (kind, mode) = case T.splitOn "_" (show tripCategory) of
+      kind' : mode' : _ -> (kind', mode')
+      _ -> (show tripCategory, "")
+
 instance ToParamSchema TripCategory where
   toParamSchema _ =
     mempty
