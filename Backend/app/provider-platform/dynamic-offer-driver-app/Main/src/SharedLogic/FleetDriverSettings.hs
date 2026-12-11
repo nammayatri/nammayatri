@@ -23,6 +23,7 @@ import qualified Data.Vector as V
 import Domain.Types.Common (ServiceTierType)
 import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.FleetConfig as DFC
+import Domain.Types.Lockable (ownValue)
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
 import qualified Domain.Types.Vehicle as DV
@@ -59,7 +60,7 @@ vehicleAutoAcceptTiers cityTiers vehicle =
   [ tier.serviceTierType
     | tier <- cityTiers,
       maybe False (.enabled) tier.autoAcceptanceConfig,
-      tier.serviceTierType `elem` vehicle.selectedServiceTiers
+      tier.serviceTierType `elem` ownValue vehicle.selectedServiceTiers
   ]
 
 -- | Tiers on the driver's AutoAssign tag.
@@ -131,7 +132,7 @@ applyFleetSettingsAndPolicy onJoin forceAutoAssign cityTiers driver vehicle = do
             & disablePreferenceIf ignorePreferences AreaPref.distancePreferenceEnabledTagName
     when (newTags /= oldTags) $ QPerson.updateDriverTag (Just newTags) driver.id
     unless policyOwnsAutoAssign $
-      updateAutoAcceptTiers vehicle (DL.nub (fromMaybe [] vehicle.selectedAutoAcceptTiers <> tiers))
+      updateAutoAcceptTiers vehicle (DL.nub (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers) <> tiers))
   -- forceAutoAssign comes only from postDriverFleetDriverAutoAssign, which already holds the tier lock.
   let applyPolicy = do
         driverNow <- fromMaybe driver <$> QPerson.findById driver.id
@@ -171,7 +172,7 @@ clearAllAutoAssign driverId = do
   mbVehicle <- QVehicle.findById driverId
   mbDriver <- QPerson.findById driverId
   case (mbVehicle, mbDriver) of
-    (Just vehicle, Just driver) -> removeAutoAssign (fromMaybe [] vehicle.selectedAutoAcceptTiers) driver vehicle
+    (Just vehicle, Just driver) -> removeAutoAssign (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)) driver vehicle
     _ -> pure ()
 
 -- | After IJCampaign tag sync.
@@ -246,7 +247,7 @@ removeAutoAssign tiers driver vehicle = do
           then Yudhishthira.removeTagName (Just oldTags) (LYT.TagNameValue autoAssignTagName)
           else setTag autoAssignTagName (LYT.ArrayValue remaining) oldTags
   when (newTags /= oldTags) $ QPerson.updateDriverTag (Just newTags) driver.id
-  updateAutoAcceptTiers vehicle (filter (`notElem` tiers) (fromMaybe [] vehicle.selectedAutoAcceptTiers))
+  updateAutoAcceptTiers vehicle (filter (`notElem` tiers) (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)))
 
 setTag :: Text -> LYT.TagValue -> [LYT.TagNameValueExpiry] -> [LYT.TagNameValueExpiry]
 setTag name value tags =
@@ -259,5 +260,5 @@ updateAutoAcceptTiers ::
   m ()
 updateAutoAcceptTiers vehicle autoAcceptTiers =
   -- Only this column: the vehicle may be an older read than a concurrent service-tier update.
-  when (autoAcceptTiers /= fromMaybe [] vehicle.selectedAutoAcceptTiers) $
+  when (autoAcceptTiers /= fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)) $
     QVehicle.updateSelectedAutoAcceptTiers autoAcceptTiers vehicle.driverId

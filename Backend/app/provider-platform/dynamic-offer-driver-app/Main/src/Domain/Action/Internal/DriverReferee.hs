@@ -46,6 +46,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Kernel.Utils.Text as TU
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.Merchant as SMerchant
 import qualified Storage.CachedQueries.Merchant as QM
@@ -133,6 +134,7 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
       then pure $ Left Success
       else do
         vehicle <- QVeh.findById driver.id >>= fromMaybeM (VehicleNotFound $ "driverId:-" <> driver.id.getId)
+        mbLocked <- DPLocks.findWithPreferenceLocks driver.id
         let rating =
               liftA2 (,) driverStats.totalRatingScore driverStats.totalRatings
                 >>= \(totalRatingScore, totalRatings) ->
@@ -147,7 +149,7 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
                   totalRides = driverStats.totalRides,
                   vehicleNumber = vehicle.registrationNo,
                   vehicleVariant = show vehicle.variant,
-                  applicableServiceTiers = show <$> vehicle.selectedServiceTiers,
+                  applicableServiceTiers = show <$> maybe [] (.selectedServiceTiers) mbLocked,
                   driverImage = Nothing,
                   customerExistsAsDriver = mbCustomerExistsAsDriver
                 }
