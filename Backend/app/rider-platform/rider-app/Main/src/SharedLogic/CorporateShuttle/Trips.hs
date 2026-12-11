@@ -50,6 +50,7 @@ module SharedLogic.CorporateShuttle.Trips
     chosenPlanKey,
     manualPlan,
     dayAndSession,
+    seatFareOf,
   )
 where
 
@@ -177,6 +178,19 @@ currentSeat sr = do
   seats <- fmap catMaybes . forM quotes $ \quote -> fmap (Seat quote) <$> QRB.findByQuoteId (Just quote.id)
   let live = filter (not . Seats.seatEnded . (.booking.status)) seats
   pure (listToMaybe (sortOn (Down . (.booking.createdAt)) (if null live then seats else live)))
+
+-- | The fare of the trip's seat, as the driver platform priced it in its on_init (the seat's own leg at the run's
+-- occupancy); none before that (the seat is made at 0) or once the seat ended.
+seatFareOf :: DShuttleTrip.ShuttleTrip -> Flow (Maybe Price)
+seatFareOf trip =
+  QSR.findById (cast trip.id) >>= \case
+    Nothing -> pure Nothing
+    Just sr -> do
+      mbSeat <- currentSeat sr
+      pure $ do
+        Seat {booking} <- mbSeat
+        guard (not (Seats.seatEnded booking.status) && booking.estimatedFare.amount > 0)
+        pure booking.estimatedFare
 
 loadRows :: Seconds -> [DSR.SearchRequest] -> Flow [TripRow]
 loadRows timeDiff searches = do

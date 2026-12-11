@@ -439,6 +439,8 @@ mkTripResp serviceDate session view =
       finalised = view.viewFinalised,
       stopCode = trip >>= (.stopCode),
       stopName = ((.name) . (.legStop) <$> view.viewLeg) <|> (trip >>= (.stopName)),
+      stopLat = ((.lat) . (.legStop) <$> view.viewLeg) <|> (trip >>= (.stopLat)),
+      stopLon = ((.lon) . (.legStop) <$> view.viewLeg) <|> (trip >>= (.stopLon)),
       routeId = trip >>= (.routeId),
       tripId = trip >>= (.tripId),
       boardingTime = fst <$> view.viewTimes,
@@ -451,6 +453,7 @@ mkTripResp serviceDate session view =
       officeName = trip >>= (.officeName),
       plan = trip >>= (.chosenPlan),
       driverName = (.driverName) <$> ride,
+      fare = mkPriceAPIEntity <$> view.viewFare,
       driverMobileNumber = ride >>= (.driverMobileNumber),
       vehicleNumber = (.vehicleNumber) <$> ride,
       vehicleModel = (.vehicleModel) <$> ride

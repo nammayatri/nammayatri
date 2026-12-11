@@ -11,6 +11,7 @@ imports:
   Day: Data.Time
   UTCTime: Kernel.Prelude
   HighPrecMoney: Kernel.Types.Common
+  PriceAPIEntity: Kernel.Types.Common
 
 module: ShuttleInterest
 
@@ -47,6 +48,8 @@ types:
     finalised: Bool
     stopCode: "Maybe !Text"
     stopName: "Maybe !Text" # the rider's own stop: their pickup (morning) or drop (evening)
+    stopLat: Maybe Double # where that stop is, for the walk to it and directions
+    stopLon: Maybe Double
     routeId: "Maybe !Text"
     tripId: "Maybe !Text"
     boardingTime: Maybe UTCTime # when the shuttle is at the stop the rider boards at
@@ -62,6 +65,7 @@ types:
     driverMobileNumber: "Maybe !Text"
     vehicleNumber: "Maybe !Text"
     vehicleModel: "Maybe !Text"
+    fare: Maybe PriceAPIEntity # the seat's fare as the driver platform priced it (on_init); none until then
 
   # The rides to show on the shuttle screen, soonest first: every trip of the caller in the coming week whose cancellation
   # window is open (to cancel it or take the cancellation back), and every confirmed trip until it arrives.
