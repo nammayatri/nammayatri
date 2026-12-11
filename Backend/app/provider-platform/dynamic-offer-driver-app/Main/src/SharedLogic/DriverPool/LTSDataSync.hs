@@ -272,6 +272,7 @@ applyUpdate :: Milliseconds -> DriverPoolDataUpdate -> DPD.DriverPoolData -> DPD
 applyUpdate now u d =
   d
     { DPD.lastUpdatedAt = Just now,
+      DPD.locksOutdated = if isJust d.locksCheckedAt && touchesLockableField u then Just True else d.locksOutdated,
       DPD.active = applyField u.active d.active,
       DPD.mode = applyField u.mode d.mode,
       DPD.onRide = applyField u.onRide d.onRide,
@@ -329,6 +330,26 @@ applyUpdate now u d =
       DPD.cloudType = applyField u.cloudType d.cloudType,
       DPD.walletBalance = applyField u.walletBalance d.walletBalance
     }
+
+-- | Whether an update writes a field the preference locks may govern, or one that decides which locks apply.
+touchesLockableField :: DriverPoolDataUpdate -> Bool
+touchesLockableField u =
+  or
+    [ isSet u.selectedServiceTiers,
+      isSet u.selectedAutoAcceptTiers,
+      isSet u.canSwitchToRental,
+      isSet u.canSwitchToInterCity,
+      isSet u.canSwitchToIntraCity,
+      isSet u.airConditioned,
+      isSet u.driverTag,
+      isSet u.enableCashRide,
+      isSet u.fleetOwnerId,
+      isSet u.variant
+    ]
+  where
+    isSet :: SetField a -> Bool
+    isSet Unchanged = False
+    isSet (Set _) = True
 
 -- | Apply a single field update: Set overwrites, Unchanged keeps current.
 applyField :: SetField a -> a -> a

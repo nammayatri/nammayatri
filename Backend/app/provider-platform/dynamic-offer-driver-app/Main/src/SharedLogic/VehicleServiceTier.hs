@@ -199,6 +199,20 @@ recomputeSelectedServiceTiers ::
   Id DMOC.MerchantOperatingCity ->
   m ()
 recomputeSelectedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId = do
+  tiers <- recomputedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId
+  QVehicle.updateSelectedServiceTiers tiers personId
+
+-- | What 'recomputeSelectedServiceTiers' writes.
+recomputedServiceTiers ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Maybe DI.DriverInformation ->
+  Maybe DV.Vehicle ->
+  Maybe DDriverStats.DriverStats ->
+  Maybe [DVST.VehicleServiceTier] ->
+  Id DP.Person ->
+  Id DMOC.MerchantOperatingCity ->
+  m [DTC.ServiceTierType]
+recomputedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId = do
   driverInfo <- maybe (QDI.findById personId >>= fromMaybeM DriverInfoNotFound) pure mbDriverInfo
   vehicle <- maybe (QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)) pure mbVehicle
   driverStats <- maybe (QDriverStats.findById personId) (pure . Just) mbDriverStats
@@ -212,7 +226,7 @@ recomputeSelectedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityService
             not restricted
         ]
       eligibleRatingGated = eligibleRatingGatedTiers driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions now
-  QVehicle.updateSelectedServiceTiers (nub (keptSelected <> eligibleRatingGated)) personId
+  pure $ nub (keptSelected <> eligibleRatingGated)
 
 -- | Tiers that define a vehicleRating threshold are eligibility-driven, not
 -- opt-in: membership is decided purely by the current checks (allowed variant,

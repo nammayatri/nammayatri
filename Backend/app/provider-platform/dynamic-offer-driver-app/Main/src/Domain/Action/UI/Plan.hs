@@ -74,6 +74,7 @@ import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr, getPaymentModeAndVehicleCategoryKey, getStartTimeAndEndTimeRange, mkCachedKeyTotalRidesByDriverId, roundToHalf)
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidBalanceByOwner, handleSubscriptionExpiry)
 import qualified SharedLogic.Finance.SubscriptionPurchase as SubscriptionPurchaseSvc
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
@@ -738,10 +739,11 @@ currentPlan serviceName (driverId, _merchantId, merchantOperatingCityId) = do
     PREPAID_SUBSCRIPTION -> pure Nothing
     _ -> QDF.findLatestByFeeTypeAndStatusWithServiceName DF.RECURRING_EXECUTION_INVOICE [DF.CLEARED] driverId serviceName
   vehicleCategory <- QVehicle.findById driverId
+  mbServiceTiers <- fmap (\locked -> locked.vehicle.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
   now <- getCurrentTime
   let mbMandateSetupDate = mDriverPlan >>= (.mandateSetupDate)
   let mandateSetupDate = maybe now (\date -> if checkIFActiveStatus autoPayStatus then date else now) mbMandateSetupDate
-  currentPlanEntity <- maybe (pure Nothing) (convertPlanToPlanEntity driverId mandateSetupDate True mDriverPlan (Just subscriptionConfig) serviceName ((.selectedServiceTiers) <$> vehicleCategory) >=> (pure . Just)) mPlan
+  currentPlanEntity <- maybe (pure Nothing) (convertPlanToPlanEntity driverId mandateSetupDate True mDriverPlan (Just subscriptionConfig) serviceName mbServiceTiers >=> (pure . Just)) mPlan
   (orderId, lastPaymentType) <-
     case serviceName of
       PREPAID_SUBSCRIPTION -> do
@@ -1438,7 +1440,7 @@ createMandateInvoiceAndOrder serviceName driverId merchantId merchantOpCityId pl
 
 getDriverServiceTiersIfNeeded :: Id SP.Person -> [Plan] -> Flow (Maybe [DTC.ServiceTierType])
 getDriverServiceTiersIfNeeded driverId plans
-  | any (isJust . (.airportRideSubscriptionByTier)) plans = fmap (.selectedServiceTiers) <$> B.runInReplica (QVehicle.findById driverId)
+  | any (isJust . (.airportRideSubscriptionByTier)) plans = fmap (\locked -> locked.vehicle.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
   | otherwise = pure Nothing
 
 convertPlanToPlanEntity :: Id SP.Person -> UTCTime -> Bool -> Maybe DriverPlan -> Maybe SubscriptionConfig -> ServiceNames -> Maybe [DTC.ServiceTierType] -> Plan -> Flow PlanEntity
@@ -1939,7 +1941,8 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
     Nothing -> QPlanExtra.findById planId >>= fromMaybeM (PlanNotFound planId.getId)
   now <- getCurrentTime
   mbPerson <- QPerson.findById driverId
-  mbDriverInfo <- DI.findById (cast driverId)
+  mbLocked <- DPLocks.findWithPreferenceLocks driverId
+  mbDriverInfo <- maybe (DI.findById (cast driverId)) (\locked -> pure (Just locked.driverInfo)) mbLocked
   fareProducts <- CQFareProduct.findAllFareProductByMerchantOpCityId merchantOpCityId
   let relevantProducts =
         filter

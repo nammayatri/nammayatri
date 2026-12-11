@@ -22,7 +22,7 @@ create = createWithKV
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.TripAlertRequest.TripAlertRequest] -> m ()
 createMany = traverse_ create
 
-updateIsViolated :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.TripAlertRequest.TripAlertRequest -> m ())
+updateIsViolated :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.TripAlertRequest.TripAlertRequest -> m ()
 updateIsViolated isViolated id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.isViolated isViolated, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TripAlertRequest.TripAlertRequest -> m (Maybe Domain.Types.TripAlertRequest.TripAlertRequest)
