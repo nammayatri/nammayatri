@@ -69,7 +69,7 @@ pageHtml =
   \.hide{display:none}\
   \</style></head><body><div class='c'>\
   \<h1>Link your Namma Yatri account</h1>\
-  \<div id='s-load'><p>Loading…</p></div>\
+  \<div id='s-load'><p id='load-msg'>Loading…</p><button id='retry' class='hide'>Try again</button></div>\
   \<div id='s-otp' class='hide'>\
   \<p><b class='partner'></b> wants to book and manage Namma Yatri rides for you. Rides it books show in your Namma Yatri app, and you can cancel them there.</p>\
   \<p>Enter the OTP sent to <b id='mobile'></b>.</p>\
@@ -97,7 +97,9 @@ pageHtml =
   \function fail(e){var code=e&&e.errorCode;var msg=(e&&e.errorMessage)||'Something went wrong. Try again.';\
   \if(code==='ACCOUNT_LINK_NOT_FOUND'||code==='ACCOUNT_LINK_OTP_ATTEMPTS_EXCEEDED'||code==='ACCOUNT_LINK_PERSON_BLOCKED'){$('dead-msg').textContent=msg;show('s-dead');err('')}else{err(msg)}}\
   \function run(btn,p){$(btn).disabled=true;err('');p.then(function(r){if(r&&r.step){render(r)}}).catch(fail).then(function(){$(btn).disabled=false})}\
-  \call('/info').then(render).catch(fail);\
+  \function load(){err('');$('retry').classList.add('hide');$('load-msg').textContent='Loading…';\
+  \call('/info').then(render).catch(function(e){fail(e);if(!$('s-load').classList.contains('hide')){$('load-msg').textContent='Could not load this page.';$('retry').classList.remove('hide')}})}\
+  \load();$('retry').onclick=load;\
   \$('verify').onclick=function(){run('verify',call('/verifyOtp',{otp:$('otp').value.trim()}))};\
   \$('resend').onclick=function(){run('resend',call('/resendOtp',{}).then(function(){err('OTP sent again.')}))};\
   \$('create').onclick=function(){run('create',call('/signup',{firstName:$('first').value.trim(),lastName:$('last').value.trim()||null}))};\
