@@ -129,6 +129,11 @@ postPartnerOrgAccountLink req = do
   checkRateLimit partnerOrg.orgId
   cfg <- getAccountLinkConfig partnerOrg.orgId
   now <- getCurrentTime
+  -- App login refuses a rider whose auth block is running before any OTP goes out; so does
+  -- this. The IP checks wait for the page: this call comes from the partner's server.
+  mobileNumberHash <- getDbHash req.user_mobile
+  Person.findByRoleAndMobileNumberAndMerchantId SP.USER defaultCountryCode mobileNumberHash partnerOrg.merchantId
+    >>= flip whenJust (SMC.checkPersonAuthNotBlocked now)
   requestId <- generateGUID
   linkSecret <- generateGUID
   st <-
@@ -162,8 +167,9 @@ checkRateLimit orgId = do
 getPartnerOrgAccountLinkPageInfo :: Text -> Flow API.LinkPageInfo
 getPartnerOrgAccountLinkPageInfo linkSecret = getLiveState linkSecret >>= toPageInfo
 
-postPartnerOrgAccountLinkPageResendOtp :: Text -> Flow APISuccess
-postPartnerOrgAccountLinkPageResendOtp linkSecret = withLinkLock linkSecret $ do
+postPartnerOrgAccountLinkPageResendOtp :: Text -> Maybe Text -> Flow APISuccess
+postPartnerOrgAccountLinkPageResendOtp linkSecret mbXForwardedFor = withLinkLock linkSecret $ do
+  void $ checkClientIP mbXForwardedFor
   st <- getLiveState linkSecret
   cfg <- getAccountLinkConfig st.partnerOrgId
   unless (st.step == API.ENTER_OTP) $ throwError AccountLinkWrongStep
@@ -175,9 +181,10 @@ validateVerifyOtpReq req =
   sequenceA_ [validateField "otp" req.otp $ ExactLength 4 `And` star P.digit]
 
 -- | Existing rider: links now. New rider: moves the page to the signup form.
-postPartnerOrgAccountLinkPageVerifyOtp :: Text -> API.VerifyOtpReq -> Flow API.LinkPageInfo
-postPartnerOrgAccountLinkPageVerifyOtp linkSecret req = withLinkLock linkSecret $ do
+postPartnerOrgAccountLinkPageVerifyOtp :: Text -> Maybe Text -> API.VerifyOtpReq -> Flow API.LinkPageInfo
+postPartnerOrgAccountLinkPageVerifyOtp linkSecret mbXForwardedFor req = withLinkLock linkSecret $ do
   runRequestValidation validateVerifyOtpReq req
+  mbClientIP <- checkClientIP mbXForwardedFor
   st <- getLiveState linkSecret
   cfg <- getAccountLinkConfig st.partnerOrgId
   unless (st.step == API.ENTER_OTP) $ throwError AccountLinkWrongStep
@@ -194,7 +201,7 @@ postPartnerOrgAccountLinkPageVerifyOtp linkSecret req = withLinkLock linkSecret 
         throwError InvalidAuthData
   mbPerson <- findPerson st
   st' <- case mbPerson of
-    Just person -> linkPerson cfg st person
+    Just person -> linkPerson cfg st mbClientIP person
     Nothing -> pure (st :: LinkState) {step = API.SIGNUP, otp = Nothing}
   putState linkSecret st'
   toPageInfo st'
@@ -204,9 +211,10 @@ validateSignupReq req =
   sequenceA_ [validateField "firstName" req.firstName $ MinLength 1 `And` MaxLength 50]
 
 -- | New rider's form, reached only after the OTP proved the number.
-postPartnerOrgAccountLinkPageSignup :: Text -> API.SignupReq -> Flow API.LinkPageInfo
-postPartnerOrgAccountLinkPageSignup linkSecret req = withLinkLock linkSecret $ do
+postPartnerOrgAccountLinkPageSignup :: Text -> Maybe Text -> API.SignupReq -> Flow API.LinkPageInfo
+postPartnerOrgAccountLinkPageSignup linkSecret mbXForwardedFor req = withLinkLock linkSecret $ do
   runRequestValidation validateSignupReq req
+  mbClientIP <- checkClientIP mbXForwardedFor
   st <- getLiveState linkSecret
   cfg <- getAccountLinkConfig st.partnerOrgId
   unless (st.step == API.SIGNUP) $ throwError AccountLinkWrongStep
@@ -216,16 +224,24 @@ postPartnerOrgAccountLinkPageSignup linkSecret req = withLinkLock linkSecret $ d
   person <-
     findPerson st
       >>= maybe (DReg.createPerson (buildAuthReq merchant st req) SP.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing Nothing merchant (Just st.partnerOrgId) Nothing) pure
-  st' <- linkPerson cfg st person
+  st' <- linkPerson cfg st mbClientIP person
   putState linkSecret st'
   toPageInfo st'
 
 ---------------------------------------------------------------------------------------
 -- Linking: token + webhook
 
-linkPerson :: DPOC.AccountLinkConfig -> LinkState -> SP.Person -> Flow LinkState
-linkPerson cfg st person = do
+linkPerson :: DPOC.AccountLinkConfig -> LinkState -> Maybe Text -> SP.Person -> Flow LinkState
+linkPerson cfg st mbClientIP person = do
   when person.blocked $ throwError AccountLinkPersonBlocked
+  -- App login's rider checks, shared with it: refuse a running auth block, then count this
+  -- IP towards the fraud threshold. Here, after the OTP, which is where a token is issued.
+  now <- getCurrentTime
+  SMC.checkPersonAuthNotBlocked now person
+  let mocId = person.merchantOperatingCityId
+  merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist $ "merchantOperatingCityId:- " <> mocId.getId)
+  SMC.trackAuthAttemptByIP now person mbClientIP merchantConfigs riderConfig.blockedUntilInMins
   -- The link lock covers one link only. Two links for the same rider and partner could
   -- otherwise interleave: each creates its token, then deletes "every token but mine",
   -- and the partner is left holding a deleted token. One link per rider and partner at
@@ -385,6 +401,16 @@ withRiderPartnerLock personId orgId action = do
   acquired <- Redis.tryLockRedis key 10
   unless acquired $ throwError AccountLinkBusy
   action `finally` Redis.unlockRedis key
+
+-- | The rider's IP, read from x-forwarded-for the way app login reads it, and refused
+-- when app login would refuse it.
+checkClientIP :: Maybe Text -> Flow (Maybe Text)
+checkClientIP mbXForwardedFor = do
+  mbClientIP <- DReg.extractClientIP mbXForwardedFor
+  whenJust mbClientIP $ \clientIP -> do
+    ipBlocked <- SMC.isIPBlocked clientIP
+    when ipBlocked $ throwError IpHitsLimitExceeded
+  pure mbClientIP
 
 findPerson :: LinkState -> Flow (Maybe SP.Person)
 findPerson st = do

@@ -423,18 +423,11 @@ auth req' mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDe
     (SAttestation.SilentlyDrop, Just attestationCityId) -> silentlyDroppedAuthRes attestationCityId
     _ -> do
       person <- maybe createNewPerson return mbExistingPerson
-      when (fromMaybe False person.authBlocked && maybe False (now <) person.blockedUntil) $ throwError IpHitsLimitExceeded
+      SMC.checkPersonAuthNotBlocked now person
       let merchantOperatingCityId = person.merchantOperatingCityId
       riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist $ "merchantOperatingCityId:- " <> merchantOperatingCityId.getId)
       merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
-      fork "Fraud Auth Check Processing" $ do
-        when (fromMaybe False person.authBlocked || maybe False (now >) person.blockedUntil) $ Person.updatingAuthEnabledAndBlockedState person.id Nothing (Just False) Nothing
-        whenJust mbClientIP $ \clientIP -> do
-          SMC.updateCustomerAuthCountersByIP clientIP merchantConfigs
-          (isFraudDetected, mbMerchantConfigId) <- SMC.checkAuthFraudByIP merchantConfigs clientIP
-          when isFraudDetected $ do
-            whenJust mbMerchantConfigId $ \mcId ->
-              SMC.blockCustomerByIP clientIP (Just mcId) riderConfig.blockedUntilInMins
+      SMC.trackAuthAttemptByIP now person mbClientIP merchantConfigs riderConfig.blockedUntilInMins
 
       -- Below the IP counters, so requests rejected here still count towards the IP limit.
       when (identifierType == SP.MOBILENUMBER && otpChannel == SOTP.SMS && isNothing person.useFakeOtp) $

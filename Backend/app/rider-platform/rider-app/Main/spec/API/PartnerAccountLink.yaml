@@ -45,7 +45,8 @@ apis:
       response:
         type: InitLinkRes
 
-  # Hosted page calls. The link secret in the path is the only credential.
+  # Hosted page calls. The link secret in the path is the only credential. The POSTs
+  # read x-forwarded-for so app login's IP block and fraud counters apply here too.
   - GET:
       endpoint: /partnerOrg/accountLink/page/{linkSecret}/info
       auth: NoAuth
@@ -57,6 +58,8 @@ apis:
   - POST:
       endpoint: /partnerOrg/accountLink/page/{linkSecret}/resendOtp
       auth: NoAuth
+      headers:
+        x-forwarded-for: Text
       params:
         linkSecret: Text
       response:
@@ -65,6 +68,8 @@ apis:
   - POST:
       endpoint: /partnerOrg/accountLink/page/{linkSecret}/verifyOtp
       auth: NoAuth
+      headers:
+        x-forwarded-for: Text
       params:
         linkSecret: Text
       request:
@@ -75,6 +80,8 @@ apis:
   - POST:
       endpoint: /partnerOrg/accountLink/page/{linkSecret}/signup
       auth: NoAuth
+      headers:
+        x-forwarded-for: Text
       params:
         linkSecret: Text
       request:
