@@ -29,6 +29,7 @@ import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as QAllJ
 import SharedLogic.Allocator (AllocatorJobType (..), CompleteStaleNudgeRideJobData (..))
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import SharedLogic.GoogleMaps (Address (..), mkLocation)
 import SharedLogic.NudgeRide.Payout (NudgePayoutConfig (..), getPayoutConfigFromCohort, nudgeRideTtlSeconds, triggerNudgeRidePayout)
 import qualified SharedLogic.Ride as SLRide
@@ -203,7 +204,8 @@ createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLoc hot
             merchantOperatingCityId = Just merchantOpCityId
           }
 
-  let vehicleServiceTier = fromMaybe DTC.AUTO_RICKSHAW (listToMaybe vehicle.selectedServiceTiers)
+  mbLocked <- DPLocks.findWithPreferenceLocks driver.id
+  let vehicleServiceTier = fromMaybe DTC.AUTO_RICKSHAW (listToMaybe =<< ((.selectedServiceTiers) <$> mbLocked))
       bapId = merchant.subscriberId.getShortId
       booking =
         DBooking.Booking

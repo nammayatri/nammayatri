@@ -56,7 +56,7 @@ getDriverAreaPreferenceGetInfo (mbPersonId, _, merchantOpCityId) = do
   fleetPolicy <- DPP.getDriverPreferenceLocks person merchantOpCityId
   let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy
   mbLocked <- DPP.findWithPreferenceLocks personId
-  pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells (maybe person.driverTag (\locked -> locked.person.driverTag) mbLocked)
+  pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells (maybe person.driverTag (.driverTag) mbLocked)
 
 postDriverAreaPreferenceUpdateInfo ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),

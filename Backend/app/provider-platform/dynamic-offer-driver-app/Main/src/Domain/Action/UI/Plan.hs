@@ -739,7 +739,7 @@ currentPlan serviceName (driverId, _merchantId, merchantOperatingCityId) = do
     PREPAID_SUBSCRIPTION -> pure Nothing
     _ -> QDF.findLatestByFeeTypeAndStatusWithServiceName DF.RECURRING_EXECUTION_INVOICE [DF.CLEARED] driverId serviceName
   vehicleCategory <- QVehicle.findById driverId
-  mbServiceTiers <- fmap (\locked -> locked.vehicle.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
+  mbServiceTiers <- fmap (\locked -> locked.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
   now <- getCurrentTime
   let mbMandateSetupDate = mDriverPlan >>= (.mandateSetupDate)
   let mandateSetupDate = maybe now (\date -> if checkIFActiveStatus autoPayStatus then date else now) mbMandateSetupDate
@@ -1440,7 +1440,7 @@ createMandateInvoiceAndOrder serviceName driverId merchantId merchantOpCityId pl
 
 getDriverServiceTiersIfNeeded :: Id SP.Person -> [Plan] -> Flow (Maybe [DTC.ServiceTierType])
 getDriverServiceTiersIfNeeded driverId plans
-  | any (isJust . (.airportRideSubscriptionByTier)) plans = fmap (\locked -> locked.vehicle.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
+  | any (isJust . (.airportRideSubscriptionByTier)) plans = fmap (\locked -> locked.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
   | otherwise = pure Nothing
 
 convertPlanToPlanEntity :: Id SP.Person -> UTCTime -> Bool -> Maybe DriverPlan -> Maybe SubscriptionConfig -> ServiceNames -> Maybe [DTC.ServiceTierType] -> Plan -> Flow PlanEntity
@@ -1942,14 +1942,13 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
   now <- getCurrentTime
   mbPerson <- QPerson.findById driverId
   mbLocked <- DPLocks.findWithPreferenceLocks driverId
-  mbDriverInfo <- maybe (DI.findById (cast driverId)) (\locked -> pure (Just locked.driverInfo)) mbLocked
   fareProducts <- CQFareProduct.findAllFareProductByMerchantOpCityId merchantOpCityId
   let relevantProducts =
         filter
           (\fp -> fp.enabled && Vehicle.castVehicleVariantToVehicleCategory (Vehicle.castServiceTierToVariant fp.vehicleServiceTier) == plan.vehicleCategory)
           fareProducts
-  entries <- catMaybes <$> mapM (toFareCategory plan now mbPerson mbDriverInfo) relevantProducts
-  conditionalEntries <- conditionalChargeCategories plan now mbPerson mbDriverInfo relevantProducts
+  entries <- catMaybes <$> mapM (toFareCategory plan now mbPerson mbLocked) relevantProducts
+  conditionalEntries <- conditionalChargeCategories plan now mbPerson mbLocked relevantProducts
   pure $
     FareCategoriesRes
       { planId = planId.getId,
@@ -1957,7 +1956,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
         categories = nubBy (\a b -> a.category == b.category) (entries <> conditionalEntries)
       }
   where
-    toFareCategory plan now mbPerson mbDriverInfo fareProduct = do
+    toFareCategory plan now mbPerson mbLocked fareProduct = do
       mbCategory <- categoryOf fareProduct
       case mbCategory of
         Nothing -> pure Nothing
@@ -1976,7 +1975,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
                     FareCategoryEntity
                       { category = categoryName,
                         isWaived,
-                        isEligible = eligibilityFor categoryName now mbPerson mbDriverInfo,
+                        isEligible = eligibilityFor categoryName now mbPerson mbLocked,
                         amount = amt,
                         amountWithCurrency = PriceAPIEntity amt farePolicy.currency,
                         tiers = mbTiers
@@ -2036,7 +2035,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
     -- vehicle service tiers or trip categories, so categoryOf's fare_product scan cannot find
     -- them. They live on the vehicle category's base OneWay fare policy via conditional_charges
     -- instead -- the same mechanism SAFETY_PLUS_CHARGES already uses (see Driver.hs:1889).
-    conditionalChargeCategories plan now mbPerson mbDriverInfo relevantProducts =
+    conditionalChargeCategories plan now mbPerson mbLocked relevantProducts =
       case find isBaseOneWayProduct relevantProducts of
         Nothing -> pure []
         Just baseProduct -> do
@@ -2045,7 +2044,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
             Nothing -> pure []
             Just baseFarePolicy -> do
               charges <- QConditionalCharges.findAllByFp baseFarePolicy.id.getId
-              pure $ mapMaybe (toConditionalEntry plan now mbPerson mbDriverInfo baseFarePolicy.currency) charges
+              pure $ mapMaybe (toConditionalEntry plan now mbPerson mbLocked baseFarePolicy.currency) charges
 
     isBaseOneWayProduct fp = case fp.tripCategory of
       DTC.OneWay DTC.OneWayOnDemandDynamicOffer -> fp.area == SL.Default
@@ -2055,7 +2054,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
     -- need a schema change for a distinction this simple) -- their waived/charged rule is fixed in
     -- code instead: Purple ride is always included, Auto instant follows the plan the same way
     -- Mahila Shakti does.
-    toConditionalEntry plan now mbPerson mbDriverInfo currency chargeRow = do
+    toConditionalEntry plan now mbPerson mbLocked currency chargeRow = do
       (categoryName, isWaived) <- case chargeRow.chargeCategory of
         DCCE.PURPLE_RIDE_CHARGE -> Just ("PURPLE_RIDE", True)
         DCCE.AUTO_INSTANT_CHARGE -> Just ("AUTO_INSTANT", fromMaybe False plan.waivesSpecialRideCharges)
@@ -2064,16 +2063,16 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
         FareCategoryEntity
           { category = categoryName,
             isWaived,
-            isEligible = eligibilityFor categoryName now mbPerson mbDriverInfo,
+            isEligible = eligibilityFor categoryName now mbPerson mbLocked,
             amount = chargeRow.charge,
             amountWithCurrency = PriceAPIEntity chargeRow.charge currency,
             tiers = Nothing
           }
 
-    eligibilityFor categoryName now mbPerson mbDriverInfo = case categoryName of
+    eligibilityFor categoryName now mbPerson mbLocked = case categoryName of
       "MAHILA_SHAKTI" -> Just $ hasCohortTag DTC.MAHILA_SHAKTI now mbPerson
-      "RENTAL" -> Just $ maybe False (.canSwitchToRental) mbDriverInfo
-      "INTERCITY" -> Just $ maybe False (.canSwitchToInterCity) mbDriverInfo
+      "RENTAL" -> Just $ maybe False (\(locked :: DPLocks.LockedDriver) -> locked.canSwitchToRental) mbLocked
+      "INTERCITY" -> Just $ maybe False (\(locked :: DPLocks.LockedDriver) -> locked.canSwitchToInterCity) mbLocked
       -- Every driver can take purple rides -- there is no opt-in or cohort gating them. Note this
       -- only takes effect once purple rides are priced as their own fare product: today the concept
       -- exists solely as booking.disabilityTag (a rider attribute) and the PurpleRideCompleted coin

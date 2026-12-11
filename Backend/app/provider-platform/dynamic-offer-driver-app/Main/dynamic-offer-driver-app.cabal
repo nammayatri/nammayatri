@@ -589,6 +589,7 @@ library
       Domain.Types.Geometry
       Domain.Types.InterCityTravelCities
       Domain.Types.LmsEnumTypes
+      Domain.Types.Lockable
       Domain.Types.OnCancel
       Domain.Types.OnUpdate
       Domain.Types.Quote

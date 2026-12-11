@@ -3,6 +3,7 @@ imports:
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   Person: Domain.Types.Person
   VehicleCategory: Domain.Types.VehicleCategory
+  Lockable: Domain.Types.Lockable
 
 FleetDriverAssociation:
   tableName: fleet_driver_association
@@ -24,13 +25,22 @@ FleetDriverAssociation:
     requestReason: Maybe Text
     requestedBy: Maybe RequestedBy
     consentGiven: Maybe Bool # set when the link is accepted / rejected; Nothing on older rows -> read isActive (FleetDriverAssociationExtra.fleetConsentGiven)
-    enableCashRide: Maybe Bool
+    enableCashRide: Lockable (Maybe Bool)
     responseReason: Maybe Text
     docsVerificationStatusUpdatedAt: Maybe UTCTime # Copy of driver_information's, kept in step by its flag writers; a fleet's driver list without other filters sorts by it.
     merchantId: Maybe (Id Merchant)
     merchantOperatingCityId: Maybe (Id MerchantOperatingCity)
     createdAt: UTCTime
     updatedAt: UTCTime
+
+  beamType:
+    enableCashRide: Maybe Bool
+
+  fromTType:
+    enableCashRide: Domain.Types.Lockable.lockable|I
+
+  toTType:
+    enableCashRide: Domain.Types.Lockable.ownValue|I
 
   constraints:
     id: PrimaryKey

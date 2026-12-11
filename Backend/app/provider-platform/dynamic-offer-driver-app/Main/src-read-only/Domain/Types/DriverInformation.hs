@@ -9,6 +9,7 @@ import qualified Domain.Types.DriverFlowStatus
 import qualified Domain.Types.Extra.Plan
 import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.InitiatedBy
+import qualified Domain.Types.Lockable
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -48,9 +49,9 @@ data DriverInformationE e = DriverInformation
     canDowngradeToHatchback :: Kernel.Prelude.Bool,
     canDowngradeToSedan :: Kernel.Prelude.Bool,
     canDowngradeToTaxi :: Kernel.Prelude.Bool,
-    canSwitchToInterCity :: Kernel.Prelude.Bool,
-    canSwitchToIntraCity :: Kernel.Prelude.Bool,
-    canSwitchToRental :: Kernel.Prelude.Bool,
+    canSwitchToInterCity :: Domain.Types.Lockable.Lockable Kernel.Prelude.Bool,
+    canSwitchToIntraCity :: Domain.Types.Lockable.Lockable Kernel.Prelude.Bool,
+    canSwitchToRental :: Domain.Types.Lockable.Lockable Kernel.Prelude.Bool,
     compAadhaarImagePath :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     dailyCancellationRateBlockingCooldown :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     dailyExtraKms :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters,
@@ -63,7 +64,7 @@ data DriverInformationE e = DriverInformation
     driverId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     driverTripEndLocation :: Kernel.Prelude.Maybe Kernel.External.Maps.LatLong,
     drunkAndDriveViolationCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    enableCashRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enableCashRide :: Domain.Types.Lockable.Lockable (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableForAirport :: Domain.Types.DriverInformation.AirportRestrictionType,
     enabled :: Kernel.Prelude.Bool,
     enabledAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,

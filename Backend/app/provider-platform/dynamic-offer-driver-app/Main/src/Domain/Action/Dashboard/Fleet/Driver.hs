@@ -185,6 +185,7 @@ import qualified Domain.Types.FleetRCAssociation as Fields
 import qualified Domain.Types.FleetRouteAssociation as Fields
 import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Location as DLoc
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPushNotification as Fields
@@ -1776,7 +1777,7 @@ getDriverFleetDriverAssociation merchantShortId opCity mbIsActive mbLimit mbOffs
             Nothing -> pure False
             Just v -> do
               (_, locked) <- DPLocks.withPreferenceLocks person.merchantOperatingCityId (DPLocks.DriverRecords person info v)
-              pure $ any (\st -> show st == tierText) locked.vehicle.selectedServiceTiers
+              pure $ any (\st -> show st == tierText) locked.selectedServiceTiers
       filteredTriples <- filterM keepFunc (zip3 fdaList personList driverInfoList)
       pure $ unzip3 filteredTriples
 
@@ -1788,6 +1789,7 @@ getDriverFleetDriverAssociation merchantShortId opCity mbIsActive mbLimit mbOffs
           from = fromMaybe defaultFrom mbFrom
           to = fromMaybe now mbTo
       forM (zip driverListWithInfo fdaList) $ \((driver, driverInfo'), fda) -> do
+        mbLockedFda <- DPLocks.lockCashRide driverInfo' (Just fda)
         let fleetOwnerId = fda.fleetOwnerId
         let (fleetOwnerName, fleetName) = fromMaybe ("", Nothing) (Map.lookup fleetOwnerId fleetOwnerNameMap)
         driverRCAssociation <- QRCAssociation.findAllActiveAndInactiveAssociationsByDriverId driver.id
@@ -1939,7 +1941,7 @@ getDriverFleetDriverAssociation merchantShortId opCity mbIsActive mbLimit mbOffs
                   responseReason = responseReason,
                   driverDob = driverDob,
                   failedRules = failedRules,
-                  enableCashRide = Just (fromMaybe True fda.enableCashRide)
+                  enableCashRide = Just (fromMaybe True (mbLockedFda >>= ownValue . (.enableCashRide)))
                 }
         pure ls
     getVehicleDetails ::
@@ -2117,7 +2119,7 @@ getDriverFleetVehicleAssociation merchantShortId opCity mbLimit mbOffset mbVehic
             case (mbVehicle, mbPerson) of
               (Just vehicle, Just person) -> do
                 mbLocked <- DPLocks.findWithPreferenceLocks vehicle.driverId
-                let selectedTiers = maybe vehicle.selectedServiceTiers (\locked -> locked.vehicle.selectedServiceTiers) mbLocked
+                let selectedTiers = maybe [] (.selectedServiceTiers) mbLocked
                 let cityVehicleServiceTiers = fromMaybe [] $ Map.lookup person.merchantOperatingCityId serviceTiersByCity
                 let serviceTiers = map (\st -> maybe (show st) (.name) (find (\vst -> vst.serviceTierType == st) cityVehicleServiceTiers)) selectedTiers
                     mbServiceTier = find (\vst -> maybe False (`elem` selectedTiers) (Just vst.serviceTierType)) cityVehicleServiceTiers
@@ -5519,12 +5521,12 @@ getDriverFleetDriverAutoAssign ::
   Flow Common.DriverAutoAssignStatusRes
 getDriverFleetDriverAutoAssign merchantShortId opCity requestorId driverId mbFleetOwnerId = do
   (merchantOpCityId, fleetOwner, driver, cityTiers) <- getFleetAutoAssignDriver merchantShortId opCity requestorId driverId mbFleetOwnerId
-  vehicle <- QVehicle.findById driver.id >>= fromMaybeM (VehicleNotFound driver.id.getId)
+  locked <- DPLocks.findWithPreferenceLocks driver.id >>= fromMaybeM (VehicleNotFound driver.id.getId)
   mbAutoAssign <- QFDAExtra.getFleetAutoAssignConfig fleetOwner.id.getId merchantOpCityId
   now <- getCurrentTime
-  let tags = Yudhishthira.filterExpiredTags' now (fromMaybe [] driver.driverTag)
-      eligibleTiers = FDS.vehicleAutoAcceptTiers cityTiers vehicle
-      enabledTiers = [tier | tier <- eligibleTiers, tier `elem` fromMaybe [] vehicle.selectedAutoAcceptTiers, show tier `elem` FDS.autoAssignedTiers tags]
+  let tags = Yudhishthira.filterExpiredTags' now (fromMaybe [] locked.driverTag)
+      eligibleTiers = FDS.vehicleAutoAcceptTiers cityTiers locked.records.vehicle
+      enabledTiers = [tier | tier <- eligibleTiers, tier `elem` locked.selectedAutoAcceptTiers, show tier `elem` FDS.autoAssignedTiers tags]
   pure $
     Common.DriverAutoAssignStatusRes
       { enabled = not (null enabledTiers),

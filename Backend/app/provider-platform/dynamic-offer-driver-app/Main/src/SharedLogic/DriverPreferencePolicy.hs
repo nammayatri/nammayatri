@@ -5,9 +5,11 @@ module SharedLogic.DriverPreferencePolicy
     TierUpdate (..),
     noPreferenceUpdate,
     DriverRecords (..),
+    LockedDriver (..),
     getDriverPreferenceLocks,
     withPreferenceLocks,
     findWithPreferenceLocks,
+    hasTierSelected,
     lockCashRide,
     enforcePreferenceLocks,
     preferenceControls,
@@ -31,6 +33,7 @@ import qualified Domain.Types.DriverPreferenceLock as DPL
 import Domain.Types.DriverPreferencePolicy
 import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import Domain.Types.Lockable (lockable, ownValue)
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
@@ -119,9 +122,9 @@ enforcePreferenceLocks driver cityId update = do
   -- A change is judged against what the driver has with the locks applied: their own rows may differ.
   mbVehicle <- if hasLocks then QVehicle.findById driverId else pure Nothing
   mbEffective <- forM (DriverRecords driver <$> mbDriverInfo <*> mbVehicle) (applyPreferenceLocks fleetPolicy)
-  let mbEffectiveInfo = maybe mbDriverInfo (\records -> Just records.driverInfo) mbEffective
-      mbEffectiveVehicle = (\records -> records.vehicle) <$> mbEffective
-      effectiveDriver = maybe driver (\records -> records.person) mbEffective
+  let mbEffectiveInfo = maybe mbDriverInfo (\locked -> Just locked.records.driverInfo) mbEffective
+      mbEffectiveVehicle = (\locked -> locked.records.vehicle) <$> mbEffective
+      effectiveDriver = maybe driver (\locked -> locked.records.person) mbEffective
   toggles <-
     if update.resolvesTripTypes && sentTripType && any (isJust . lockOf) tripTypes
       then do
@@ -171,10 +174,10 @@ enforcePreferenceLocks driver cityId update = do
     sentValue p = join (lookup p update.toggles)
     cashRideManagedByFleet = InvalidRequest "Cash ride preference is managed by your fleet"
     currentValue (effectiveDriver :: Person) (mbInfo :: Maybe DI.DriverInformation) (mbVehicle :: Maybe DV.Vehicle) = \case
-      AirConditioned -> pure $ (\vehicle -> vehicle.airConditioned /= Just False) <$> mbVehicle
-      Rental -> pure $ (.canSwitchToRental) <$> mbInfo
-      InterCity -> pure $ (.canSwitchToInterCity) <$> mbInfo
-      IntraCity -> pure $ (.canSwitchToIntraCity) <$> mbInfo
+      AirConditioned -> pure $ (\vehicle -> ownValue vehicle.airConditioned /= Just False) <$> mbVehicle
+      Rental -> pure $ ownValue . (.canSwitchToRental) <$> mbInfo
+      InterCity -> pure $ ownValue . (.canSwitchToInterCity) <$> mbInfo
+      IntraCity -> pure $ ownValue . (.canSwitchToIntraCity) <$> mbInfo
       AreaPreference -> Just . AreaPref.isAreaPreferenceEnabled <$> Yudhishthira.filterExpiredTags (fromMaybe [] effectiveDriver.driverTag)
       _ -> pure Nothing
     breaksAutoAssignLock (effectiveDriver :: Person) mbInfo (mbVehicle :: Maybe DV.Vehicle) (rule :: PreferenceRule) = do
@@ -187,8 +190,8 @@ enforcePreferenceLocks driver cityId update = do
                 Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show tier.serviceTierType) liveTags
             ]
           changesProtectedTier vehicle tierUpdate =
-            let isSelectedNow = tierUpdate.tier `elem` vehicle.selectedServiceTiers
-                isAutoAcceptNow = tierUpdate.tier `elem` fromMaybe [] vehicle.selectedAutoAcceptTiers
+            let isSelectedNow = tierUpdate.tier `elem` ownValue vehicle.selectedServiceTiers
+                isAutoAcceptNow = tierUpdate.tier `elem` fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)
                 turnsOffAutoAccept = isAutoAcceptNow && tierUpdate.autoAccept == Just False
                 turnsOff = (isSelectedNow && not tierUpdate.isSelected) || turnsOffAutoAccept
                 changesAutoAccept = maybe False (/= isAutoAcceptNow) tierUpdate.autoAccept
@@ -340,7 +343,7 @@ applyFleetPolicy onJoin fleetPolicy driver = do
     driverId = driver.id
     writeAc acOn =
       QVehicle.findById driver.id >>= \case
-        Just vehicle | (vehicle.airConditioned /= Just False) /= acOn -> do
+        Just vehicle | (ownValue vehicle.airConditioned /= Just False) /= acOn -> do
           driverInfo <- QDI.findById driver.id
           cityTiers <- CQVST.findAllByMerchantOpCityId cityId Nothing
           let thresholds =
@@ -355,9 +358,9 @@ applyFleetPolicy onJoin fleetPolicy driver = do
             else do
               QRC.findLastVehicleRCWrapper vehicle.registrationNo
                 >>= mapM_ (QRC.updateAirConditioned (Just acOn) . (.id))
-              let acVehicle = vehicle {DV.airConditioned = Just acOn}
+              let acVehicle = vehicle {DV.airConditioned = lockable (Just acOn)}
               SVST.recomputeSelectedServiceTiers driverInfo (Just acVehicle) Nothing (Just cityTiers) driverId cityId
-              True <$ QVehicle.updateAirConditioned (Just acOn) Nothing driver.id
+              True <$ QVehicle.updateAirConditioned (lockable (Just acOn)) Nothing driver.id
         _ -> pure False
     addAutoAssignTiers = do
       driverInfo <- QDI.findById driver.id
@@ -378,10 +381,10 @@ applyFleetPolicy onJoin fleetPolicy driver = do
               isAutoAcceptOnly tier = fmap (.mode) tier.autoAcceptanceConfig == Just DC.AutoAcceptOnly
               autoAcceptOnly = [tier.serviceTierType | tier <- autoAcceptTiers, isAutoAcceptOnly tier]
               selectable = filter (\t -> t `elem` allowed || t `notElem` autoAcceptOnly) autoAcceptTierTypes
-              selected = DL.nub (vehicle.selectedServiceTiers <> selectable)
-              autoAcceptNow = fromMaybe [] vehicle.selectedAutoAcceptTiers
+              selected = DL.nub (ownValue vehicle.selectedServiceTiers <> selectable)
+              autoAcceptNow = fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)
               withAutoAccept = DL.nub (autoAcceptNow <> allowed)
-              tiersChanged = selected /= vehicle.selectedServiceTiers || withAutoAccept /= autoAcceptNow
+              tiersChanged = selected /= ownValue vehicle.selectedServiceTiers || withAutoAccept /= autoAcceptNow
           tags <- currentTags
           let isTagged t = Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show t) tags
               onTag = filter (not . isTagged) autoAcceptTierTypes
@@ -408,10 +411,10 @@ applyFleetPolicy onJoin fleetPolicy driver = do
           let (newRental, newInterCity, newIntraCity) =
                 SVST.resultingTripTypeSwitches info served rental interCity intraCity
               isLockedWithoutValue p = any (\rule -> rule.preference == p && isNothing rule.value) rules
-              finalRental = if isLockedWithoutValue Rental then info.canSwitchToRental else newRental
-              finalInterCity = if isLockedWithoutValue InterCity then info.canSwitchToInterCity else newInterCity
-              finalIntraCity = if isLockedWithoutValue IntraCity then info.canSwitchToIntraCity else newIntraCity
-              current = (info.canSwitchToRental, info.canSwitchToInterCity, info.canSwitchToIntraCity)
+              finalRental = if isLockedWithoutValue Rental then ownValue info.canSwitchToRental else newRental
+              finalInterCity = if isLockedWithoutValue InterCity then ownValue info.canSwitchToInterCity else newInterCity
+              finalIntraCity = if isLockedWithoutValue IntraCity then ownValue info.canSwitchToIntraCity else newIntraCity
+              current = (ownValue info.canSwitchToRental, ownValue info.canSwitchToInterCity, ownValue info.canSwitchToIntraCity)
               isChanged = (finalRental, finalInterCity, finalIntraCity) /= current
               isAllOff = not finalRental && not finalInterCity && not finalIntraCity
               shouldWrite = isChanged && not isAllOff

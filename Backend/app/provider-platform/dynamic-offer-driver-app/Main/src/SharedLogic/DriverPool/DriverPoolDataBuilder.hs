@@ -2,6 +2,7 @@ module SharedLogic.DriverPool.DriverPoolDataBuilder
   ( getOrBuildDriverPoolDataBatch,
     buildDriverPoolDataFromDB,
     rebuildDriverPoolDataIfStale,
+    refreshPreferenceLocks,
   )
 where
 
@@ -13,6 +14,7 @@ import qualified Domain.Types.DriverBankAccount as Fields
 import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import Domain.Types.Lockable (lockable, ownValue)
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person (Driver)
 import qualified Domain.Types.Person as Person
@@ -237,7 +239,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
 
   -- Where a lock governs a preference, the entry gets the locked value instead of the driver's own.
   lockedMap <- lockedDrivers storedPMap storedDiMap storedVMap fleetOwnerIdMap
-  let lockedRecords = fmap (\(_, _, records) -> records) lockedMap
+  let lockedRecords = fmap (\(_, _, locked) -> locked.records) lockedMap
       pMap = HashMap.union (fmap (\records -> records.person) lockedRecords) storedPMap
       diMap = HashMap.union (fmap (\records -> records.driverInfo) lockedRecords) storedDiMap
       vMap = HashMap.union (fmap (\records -> records.vehicle) lockedRecords) storedVMap
@@ -271,10 +273,10 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
         withTryCatch "buildDriverPoolDataFromDB:locks" (DPLocks.withPreferenceLocks records.person.merchantOperatingCityId records) >>= \case
           Right (locks, locked) -> pure $ Just (did, (checkedAt, locks, locked))
           Left err -> Nothing <$ logError ("Preference locks not applied for driver " <> did.getId <> ": " <> show err)
-    lockCashRide :: HashMap.HashMap (Id Driver) (UTCTime, DPLocks.DriverPreferenceLocks, DPLocks.DriverRecords) -> Id Driver -> DFDA.FleetDriverAssociation -> DFDA.FleetDriverAssociation
+    lockCashRide :: HashMap.HashMap (Id Driver) (UTCTime, DPLocks.DriverPreferenceLocks, DPLocks.LockedDriver) -> Id Driver -> DFDA.FleetDriverAssociation -> DFDA.FleetDriverAssociation
     lockCashRide lockedMap did association =
       case HashMap.lookup did lockedMap >>= \(_, locks, _) -> DPLocks.lockedToggle locks DDPP.CashRide of
-        Just allowed -> association {DFDA.enableCashRide = Just allowed}
+        Just allowed -> association {DFDA.enableCashRide = lockable (Just allowed)}
         Nothing -> association
     buildOne now nowUtc lockedMap diMap vMap pMap baMap faMap fleetOwnerIdMap companyOwnershipMap fleetOwnerFOIMap walletBalances did = do
       di <- HashMap.lookup did diMap
@@ -285,7 +287,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             Just fleetOwnerId -> HashMap.lookup (Id @Person.Person fleetOwnerId) baMap
             Nothing -> HashMap.lookup (cast did :: Id Person.Person) baMap
       let fleetOwnerEnableCashRide = fa >>= \assoc -> HashMap.lookup (Id @Person.Person assoc.fleetOwnerId) fleetOwnerFOIMap >>= (.enableCashRide)
-          cashRideEnabled = QFDA.effectiveEnableCashRide nowUtc di.enableCashRide fa fleetOwnerEnableCashRide
+          cashRideEnabled = QFDA.effectiveEnableCashRide nowUtc (ownValue di.enableCashRide) fa fleetOwnerEnableCashRide
       Just
         DriverPoolData
           { driverId = did,
@@ -302,16 +304,16 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             goHomeStatus = Nothing, -- populated by CachedQueries at runtime
             totalRides = Just 0, -- make nothing after first iteration
             variant = v.variant,
-            selectedServiceTiers = v.selectedServiceTiers,
-            selectedAutoAcceptTiers = v.selectedAutoAcceptTiers,
+            selectedServiceTiers = ownValue v.selectedServiceTiers,
+            selectedAutoAcceptTiers = ownValue v.selectedAutoAcceptTiers,
             enabled = di.enabled,
             blocked = di.blocked,
             isDisabledReasonFlag = Just (isJust di.disabledReasonFlag),
             subscribed = di.subscribed,
             rideBillingModel = di.rideBillingModel,
-            canSwitchToRental = di.canSwitchToRental,
-            canSwitchToInterCity = di.canSwitchToInterCity,
-            canSwitchToIntraCity = di.canSwitchToIntraCity,
+            canSwitchToRental = ownValue di.canSwitchToRental,
+            canSwitchToInterCity = ownValue di.canSwitchToInterCity,
+            canSwitchToIntraCity = ownValue di.canSwitchToIntraCity,
             enableForAirport = Just di.enableForAirport,
             forwardBatchingEnabled = di.forwardBatchingEnabled,
             isSpecialLocWarrior = di.isSpecialLocWarrior,
@@ -341,7 +343,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             driverTripEndLocation = di.driverTripEndLocation,
             hasRideStarted = di.hasRideStarted,
             airConditionScore = di.airConditionScore,
-            airConditioned = v.airConditioned,
+            airConditioned = ownValue v.airConditioned,
             luggageCapacity = v.luggageCapacity,
             vehicleRating = v.vehicleRating,
             registrationNo = v.registrationNo,

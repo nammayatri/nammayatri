@@ -91,6 +91,7 @@ import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSL
 import qualified Lib.Types.GateInfoExtra as DGI
 import qualified Lib.Types.SpecialLocation as SL
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.External.LocationTrackingService.Types (HasLocationService)
 import qualified SharedLogic.External.LocationTrackingService.Types as Fields
@@ -1175,18 +1176,14 @@ filterEligibleDrivers merchantId specialLocationId vehicleType gateId mbFilterAi
   let driverVariantMap = Map.union queueVariantMap (Map.fromList [(v.driverId, show v.variant) | v <- vehicles])
       mbTier = readMaybe (T.unpack vehicleType) :: Maybe DVST.ServiceTierType
       vehicleAirportFilterEnabled = fromMaybe False (Map.lookup vehicleType =<< mbFilterAirport)
-  let vehicleEligibleDriverIds = case mbTier of
-        Nothing -> driverIds
-        Just tier ->
-          let eligibleSet =
-                Set.fromList
-                  [ v.driverId
-                    | v <- vehicles,
-                      tier `elem` v.selectedServiceTiers,
-                      not vehicleAirportFilterEnabled
-                  ]
-           in filter (`Set.member` eligibleSet) driverIds
-      eligibleDrivers =
+  vehicleEligibleDriverIds <- case mbTier of
+    Nothing -> pure driverIds
+    Just _ | vehicleAirportFilterEnabled -> pure []
+    Just tier -> do
+      lockedDrivers <- DPLocks.findAllWithPreferenceLocks driverInfos vehicles
+      let eligibleSet = Set.fromList [locked.records.vehicle.driverId | locked <- lockedDrivers, tier `elem` locked.selectedServiceTiers]
+      pure $ filter (`Set.member` eligibleSet) driverIds
+  let eligibleDrivers =
         filter
           ( \d ->
               not (Set.member (cooldownKeyFor d) inCooldownKeys)

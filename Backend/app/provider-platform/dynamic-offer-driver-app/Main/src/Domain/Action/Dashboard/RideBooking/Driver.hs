@@ -64,6 +64,7 @@ import qualified Domain.Types.FleetOwnerInformation as DFOI
 import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Image (Image)
 import qualified Domain.Types.Invoice as INV
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
@@ -522,29 +523,22 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   driverStats <- runInReplica $ QDriverStats.findById person.id >>= fromMaybeM DriverInfoNotFound
   -- What ops see: the driver's rows with the fleet's and campaigns' locks applied.
   mbLocked <- forM vehicle $ \v -> snd <$> DPLocks.withPreferenceLocks person.merchantOperatingCityId (DPLocks.DriverRecords person info v)
-  let shownVehicle = (\locked -> locked.vehicle) <$> mbLocked
-      shownInfo = maybe info (\locked -> locked.driverInfo) mbLocked
   selectedServiceTiers <-
-    maybe
-      (pure [])
-      ( \v ->
-          v.selectedServiceTiers `forM` \serviceTierType -> do
-            let mbServiceTier = find (\vst -> vst.serviceTierType == serviceTierType) cityVehicleServiceTiers
-            return $ maybe (show serviceTierType) (.name) mbServiceTier
-      )
-      shownVehicle
+    forM (maybe [] (.selectedServiceTiers) mbLocked) $ \serviceTierType -> do
+      let mbServiceTier = find (\vst -> vst.serviceTierType == serviceTierType) cityVehicleServiceTiers
+      return $ maybe (show serviceTierType) (.name) mbServiceTier
   whenJust vehicle $ \v -> do
     transporterConfig <-
       getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
         >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
     fork "backfillSelectedServiceTiers" $
-      VST.backfillSelectedServiceTiers v.selectedServiceTiers v info transporterConfig person.merchantOperatingCityId
+      VST.backfillSelectedServiceTiers (ownValue v.selectedServiceTiers) v info transporterConfig person.merchantOperatingCityId
   let serviceTierACThresholds =
         map
           (\DVST.VehicleServiceTier {..} -> airConditionedThreshold)
           (filter (\v -> maybe False (\veh -> veh.variant `elem` v.allowedVehicleVariant) vehicle) cityVehicleServiceTiers)
   let isACAllowedForDriver = checkIfACAllowedForDriver info (catMaybes serviceTierACThresholds)
-  let isVehicleACWorking = maybe False (\v -> v.airConditioned /= Just False) shownVehicle
+  let isVehicleACWorking = maybe False (\locked -> locked.airConditioned /= Just False) mbLocked
   cancellationData <- SCR.getCancellationRateData person.merchantOperatingCityId person.id
   mbActiveFda <- B.runInReplica $ QFleetDriver.findByDriverId person.id True
   mbLockedFda <- DPLocks.lockCashRide info mbActiveFda
@@ -609,9 +603,9 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         canDowngradeToSedan = info.canDowngradeToSedan,
         canDowngradeToHatchback = info.canDowngradeToHatchback,
         canDowngradeToTaxi = info.canDowngradeToTaxi,
-        canSwitchToRental = shownInfo.canSwitchToRental,
-        canSwitchToInterCity = shownInfo.canSwitchToInterCity,
-        canSwitchToIntraCity = shownInfo.canSwitchToIntraCity,
+        canSwitchToRental = maybe (ownValue info.canSwitchToRental) (.canSwitchToRental) mbLocked,
+        canSwitchToInterCity = maybe (ownValue info.canSwitchToInterCity) (.canSwitchToInterCity) mbLocked,
+        canSwitchToIntraCity = maybe (ownValue info.canSwitchToIntraCity) (.canSwitchToIntraCity) mbLocked,
         isPetModeEnabled = Just info.isPetModeEnabled,
         tripDistanceMinThreshold = info.tripDistanceMinThreshold,
         tripDistanceMaxThreshold = info.tripDistanceMaxThreshold,
@@ -677,7 +671,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         courtRecord = courtRecord',
         approved = driverInfo.approved,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInfo.disabledReasonFlag,
-        enableCashRide = Just $ QFleetDriver.effectiveEnableCashRide now info.enableCashRide mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
+        enableCashRide = Just $ QFleetDriver.effectiveEnableCashRide now (ownValue info.enableCashRide) mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
         specialLocWarriorInfo =
           Common.SpecialLocWarriorInfo
             { isSpecialLocWarrior = driverInfo.isSpecialLocWarrior,
