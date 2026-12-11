@@ -1,5 +1,6 @@
 module Domain.Action.UI.NudgeRide
   ( postNudgeRideNudgeRideIdNudgeEvent,
+    getNudgeRideActive,
     endNudgeRide,
     endNudgeRideForAutoAssign,
     NudgeEndMode (..),
@@ -9,14 +10,17 @@ where
 import qualified API.Types.UI.NudgeRide as API
 import qualified Data.Aeson as Ae
 import Data.List.NonEmpty (nonEmpty)
+import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Types.Booking as DBooking
 import Domain.Types.Location (Location (..))
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.Person
 import qualified Domain.Types.Ride as DRide
+import Environment
 import Kernel.External.Maps as Maps
 import Kernel.External.Types (ServiceFlow)
+import qualified Kernel.External.Types as KET
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
@@ -29,12 +33,16 @@ import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LTS
 import SharedLogic.Finance.PostActions (PostActionsEnv)
+import qualified SharedLogic.NudgeRide as NudgeRide
 import qualified SharedLogic.NudgeRide.Payout as NudgePayout
 import Storage.Beam.Finance ()
 import Storage.Beam.Payment ()
+import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.Vehicle as QVeh
 import Tools.Error
 import qualified Tools.Maps as TMaps
 
@@ -127,59 +135,94 @@ endNudgeRide snapAction driverId ride booking mode = do
       NudgePayout.triggerNudgeRidePayout booking finalRide driverId
 
 postNudgeRideNudgeRideIdNudgeEvent ::
-  (EndNudgeRideConstraints m r, HasShortDurationRetryCfg r c) =>
   (Maybe (Id Person), Id Merchant, Id MerchantOperatingCity) ->
   Id DRide.Ride ->
   API.NudgeRideEvent ->
-  m APISuccess
-postNudgeRideNudgeRideIdNudgeEvent (mbPersonId, _, _) nudgeRideId event = do
+  Flow APISuccess
+postNudgeRideNudgeRideIdNudgeEvent (mbPersonId, merchantId, merchantOpCityId) nudgeRideId event = do
   driverId <- fromMaybeM (InvalidRequest "Driver not authenticated") mbPersonId
   let lockKey = "NudgeRideEvent:RID:-" <> nudgeRideId.getId
   Redis.whenWithLockRedis lockKey 60 $ handleEvent driverId
   return Success
   where
-    handleEvent driverId = do
-      ride <- QRide.findById nudgeRideId >>= fromMaybeM (RideDoesNotExist nudgeRideId.getId)
-      unless (ride.driverId == driverId) $ throwError NotAnExecutor
-      booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-      unless (booking.bookingType == DBooking.NudgeRide) $ throwError $ InvalidRequest "Not a nudge ride"
+    handleEvent driverId =
       case event of
-        API.StartNudge startData -> do
-          unless (ride.status == DRide.NEW) $ throwError $ RideInvalidStatus ("Nudge ride is not NEW, current status: " <> show ride.status)
-          let startPoint = fromMaybe (LatLong {lat = ride.fromLocation.lat, lon = ride.fromLocation.lon}) startData.point
-          QRB.updateStatus booking.id DBooking.TRIP_ASSIGNED
-          QRide.updateStatus nudgeRideId DRide.INPROGRESS
-          QRide.updateStartTimeAndLoc ride.id startPoint
-          QDI.updateOnNudgeRide (Just True) driverId
-          void $ LF.rideStart nudgeRideId startPoint.lat startPoint.lon booking.providerId (cast driverId) Nothing
-        API.CompleteNudge completeData -> do
-          unless (ride.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus ("Nudge ride is not in progress, current status: " <> show ride.status)
-          endNudgeRide (nudgeSnapAction booking ride) driverId ride booking (maybe NudgeEndWithoutPoint NudgeEndWithPoint completeData.point)
-        API.CancelNudge cancelData -> do
-          unless (ride.status == DRide.NEW) $ throwError $ RideInvalidStatus ("Nudge ride can only be cancelled when NEW, current status: " <> show ride.status)
-          let cancellationReason = fromMaybe "I do not want to get rides" cancelData.reason
-              metadata =
-                Ae.object
-                  [ "NudgeCancellation" Ae..= True,
-                    "NudgeCancellationReason" Ae..= cancellationReason
-                  ]
-          QRide.updateStatus nudgeRideId DRide.COMPLETED
-          QRide.updateNudgeRideMetadata (Just metadata) nudgeRideId
-          QRB.updateStatus booking.id DBooking.COMPLETED
-          QDI.updateOnNudgeRide (Just False) driverId
+        API.StartNudge startData -> handleStartNudge driverId startData
+        _ -> do
+          ride <- QRide.findById nudgeRideId >>= fromMaybeM (RideDoesNotExist nudgeRideId.getId)
+          unless (ride.driverId == driverId) $ throwError NotAnExecutor
+          booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+          unless (booking.bookingType == DBooking.NudgeRide) $ throwError $ InvalidRequest "Not a nudge ride"
+          case event of
+            API.CompleteNudge completeData -> do
+              unless (ride.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus ("Nudge ride is not in progress, current status: " <> show ride.status)
+              endNudgeRide (nudgeSnapAction booking ride) driverId ride booking (maybe NudgeEndWithoutPoint NudgeEndWithPoint completeData.point)
+            API.CancelNudge cancelData -> do
+              unless (ride.status == DRide.NEW) $ throwError $ RideInvalidStatus ("Nudge ride can only be cancelled when NEW, current status: " <> show ride.status)
+              let cancellationReason = fromMaybe "I do not want to get rides" cancelData.reason
+                  metadata =
+                    Ae.object
+                      [ "NudgeCancellation" Ae..= True,
+                        "NudgeCancellationReason" Ae..= cancellationReason
+                      ]
+              QRide.updateStatus nudgeRideId DRide.COMPLETED
+              QRide.updateNudgeRideMetadata (Just metadata) nudgeRideId
+              QRB.updateStatus booking.id DBooking.COMPLETED
+              QDI.updateOnNudgeRide (Just False) driverId
+    handleStartNudge driverId startData = do
+      merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+      driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+      vehicle <- QVeh.findById driverId >>= fromMaybeM (VehicleNotFound driverId.getId)
+      let driverLoc = fromMaybe startData.hotspotLoc startData.point
+      (booking, ride) <-
+        NudgeRide.createNudgeBookingAndRideInDB
+          merchant
+          driver
+          vehicle
+          merchantOpCityId
+          driverLoc
+          startData.hotspotLoc
+          nudgeRideId
+          Nothing
+      let startPoint = fromMaybe (LatLong {lat = ride.fromLocation.lat, lon = ride.fromLocation.lon}) startData.point
+      QRB.updateStatus booking.id DBooking.TRIP_ASSIGNED
+      QRide.updateStatus ride.id DRide.INPROGRESS
+      QRide.updateStartTimeAndLoc ride.id startPoint
+      QDI.updateOnNudgeRide (Just True) driverId
+      let rideInfo =
+            Just $
+              LTS.Car $
+                LTS.CarRideInfo
+                  { pickupLocation = startPoint,
+                    minDistanceBetweenTwoPoints = Nothing,
+                    rideStops = Nothing,
+                    dropLocation = Just startData.hotspotLoc,
+                    isManualArrival = Nothing
+                  }
+      void $ LF.rideStart ride.id startPoint.lat startPoint.lon booking.providerId (cast driverId) rideInfo
 
 endNudgeRideForAutoAssign ::
   (BaseNudgeRideConstraints m r, HasShortDurationRetryCfg r c) =>
   Id Person ->
   m ()
 endNudgeRideForAutoAssign driverId = do
-  mbRide <- QRide.getCurrentActiveByDriverId (cast driverId)
-  case mbRide of
-    Nothing -> logWarning $ "endNudgeRideForAutoAssign: no active ride for nudge driver " <> driverId.getId
-    Just ride -> do
-      mbBooking <- QRB.findById ride.bookingId
-      case mbBooking of
-        Just booking
-          | booking.bookingType == DBooking.NudgeRide ->
-            endNudgeRide (\_ -> pure ride) driverId ride booking NudgeEndWithoutPoint
-        _ -> logWarning $ "endNudgeRideForAutoAssign: active ride is not a nudge ride for driver " <> driverId.getId
+  rides <- QRide.getActiveNudgeRidesByDriverId (cast driverId)
+  case rides of
+    [] -> do
+      logWarning $ "endNudgeRideForAutoAssign: no active nudge ride found, clearing flag for driver " <> driverId.getId
+      QDI.updateOnNudgeRide (Just False) driverId
+    ride : _ -> do
+      booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+      endNudgeRide (\_ -> pure ride) driverId ride booking NudgeEndWithoutPoint
+
+getNudgeRideActive ::
+  (Maybe (Id Person), Id Merchant, Id MerchantOperatingCity) ->
+  Flow [RideCommon.DriverRideRes]
+getNudgeRideActive (mbPersonId, _, _) = do
+  driverId <- fromMaybeM (InvalidRequest "Driver not authenticated") mbPersonId
+  rides <- QRide.getActiveNudgeRidesByDriverId driverId
+  driverInfo <- QDI.findById driverId >>= fromMaybeM (DriverNotFound driverId.getId)
+  driverPerson <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  let driverLanguage = fromMaybe KET.ENGLISH driverPerson.language
+  ridesWithBookings <- mapM (\ride -> (ride,) <$> (QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId))) rides
+  mapM (RideCommon.buildDriverRideResItem True driverId driverInfo driverLanguage Nothing Nothing) ridesWithBookings
