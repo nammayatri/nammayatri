@@ -301,7 +301,7 @@ types:
   TicketPlaceBookingList:
     - bookings: [API.Types.UI.TicketService.TicketBookingDetails]
     - summary: Summary
-    - parkingCounts: Maybe ParkingBookingCounts # parking only: over the whole date range, whatever entryStatus filters
+    - parkingCounts: Maybe ParkingBookingCounts # parking only: over the whole date range and every filter except entryStatus
 
   ParkingBookingCounts:
     booked: Int
