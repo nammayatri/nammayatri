@@ -569,8 +569,8 @@ data UpdateDriverDataReq = UpdateDriverDataReq
   { driverName :: Kernel.Prelude.Text,
     driverGender :: Kernel.Prelude.Text,
     driverDob :: Kernel.Prelude.Text,
-    driverAadhaarNumber :: Kernel.Prelude.Text,
-    isVerified :: Kernel.Prelude.Bool
+    driverAadhaarNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    isVerified :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
