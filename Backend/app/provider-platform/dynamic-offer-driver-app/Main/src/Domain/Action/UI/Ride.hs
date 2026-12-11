@@ -51,6 +51,7 @@ import qualified Data.Text as Text
 import Data.Time (Day)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Domain.Action.Internal.ViolationDetection as VID
+import Domain.Action.UI.Ride.Common (buildDriverRideResItem, effectiveCallingOption, mayDialDirectly, resolveCallingNumber)
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.RideDetails as RD
 import qualified Domain.Action.UI.SharedCab as SharedCab
@@ -79,7 +80,6 @@ import GHC.IO.IOMode (IOMode (..))
 import qualified IssueManagement.Domain.Types.MediaFile as MediaFile
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.External.Maps (HasCoordinates (getCoordinates))
 import Kernel.External.Maps.Types
 import qualified Kernel.External.Types as L
@@ -124,10 +124,7 @@ import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
-import qualified Storage.Queries.Rating as QR
 import qualified Storage.Queries.Ride as QRide
-import qualified Storage.Queries.RideDetails as QRD
-import Storage.Queries.RiderDetails as QRID
 import qualified Storage.Queries.StopInformation as QSI
 import Storage.Queries.Vehicle as QVeh
 import qualified Text.Read as TR (read)
@@ -282,33 +279,6 @@ getDriverRideById driverId mocId rideId mbFinanceData = do
   unless (ride.driverId == driverId) $ throwError (RideDoesNotExist rideId.getId)
   booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   buildDriverRideResItem driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking)
-
-buildDriverRideResItem ::
-  (EsqDBReplicaFlow m r, EncFlow m r, EsqDBFlow m r, CacheFlow m r, Hedis.HedisLTSFlowEnv r) =>
-  Id DP.Person ->
-  DDI.DriverInformation ->
-  L.Language ->
-  Maybe RideCommon.EarningsLabels ->
-  Maybe DTC.TransporterConfig ->
-  (DRide.Ride, DRB.Booking) ->
-  m RideCommon.DriverRideRes
-buildDriverRideResItem driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking) = do
-  rideDetail <- runInReplica $ QRD.findById ride.id >>= fromMaybeM (VehicleNotFound driverId.getId)
-  rideRating <- runInReplica $ QR.findRatingForRide ride.id
-  driverNumber <- RD.getDriverNumber rideDetail
-  mbExophone <- listToMaybe <$> getConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing, exophoneType = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
-  bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id booking.bapId) Domain.MOBILITY
-  callingOption <- maybe (pure DTC.AnonymousCall) effectiveCallingOption transporterConfig
-  resolvedCalling <- resolveCallingNumber booking ride callingOption (RideCommon.mkExoPhone mbExophone booking)
-  isValueAddNP <- CQVAN.isValueAddNP booking.bapId
-  stopsInfo <- if (fromMaybe False ride.hasStops) then QSI.findAllByRideId ride.id else return []
-  let goHomeReqId = ride.driverGoHomeRequestId
-  -- arrivedAtPickup decides with the booking city's config, so the flag shown for this ride must come from there too, not the city the request came from.
-  bookingCityConfig <-
-    if ((.merchantOperatingCityId) <$> transporterConfig) == Just booking.merchantOperatingCityId
-      then pure transporterConfig
-      else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-  RideCommon.mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTC.showRoutePerRequest) (bookingCityConfig >>= DTC.enableManualArrival)
 
 arrivedAtPickup :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, HasShortDurationRetryCfg r c, HasFlowEnv m r '["nwAddress" ::: BaseUrl], HasHttpClientOptions r c, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], HasFlowEnv m r '["ondcTokenHashMap" ::: HM.HashMap KeyConfig TokenConfig], HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl], Hedis.HedisLTSFlowEnv r, Alloc.SchedulerJobFlow r) => Id DRide.Ride -> ArrivedAtPickupReq -> m APISuccess
 arrivedAtPickup rideId req = do
@@ -809,82 +779,6 @@ startReturnTrip rideId enteredOtp = do
     BP.sendReturnTripStartedUpdateToBAP booking ride (Just now)
     QRide.updateReturnStartedAt (Just now) ride.id
   pure Success
-
--- callingMode wins when it names a known option; when it is unset the older columns decide. It is plain text
--- so that a value this code does not know is read as AnonymousCall instead of failing the row, and never
--- shares a rider's number.
-effectiveCallingOption :: (Monad m, Log m) => DTC.TransporterConfig -> m DTC.CallingOption
-effectiveCallingOption transporterConfig = case transporterConfig.callingMode of
-  Nothing -> pure legacyOption
-  Just mode -> case readMaybe (T.unpack mode) of
-    Just option -> pure option
-    Nothing -> do
-      logWarning $ "Unknown calling_mode " <> mode <> ", using AnonymousCall, merchantOperatingCityId: " <> transporterConfig.merchantOperatingCityId.getId
-      pure DTC.AnonymousCall
-  where
-    legacyOption
-      | transporterConfig.forceDirectCalling == Just True = DTC.ForceDirectCall
-      | otherwise = fromMaybe DTC.AnonymousCall transporterConfig.driverCallingOption
-
-mayDialDirectly :: DTC.CallingOption -> Maybe Bool -> Maybe Bool -> Bool
-mayDialDirectly option snapshot live = case option of
-  DTC.ForceDirectCall -> True
-  DTC.DirectCall -> snapshot == Just True && live == Just True
-  DTC.DualCall -> snapshot == Just True && live == Just True
-  DTC.AnonymousCall -> False
-
-allowsDirectCalling :: DTC.CallingOption -> Bool
-allowsDirectCalling option = case option of
-  DTC.AnonymousCall -> False
-  DTC.DirectCall -> True
-  DTC.DualCall -> True
-  DTC.ForceDirectCall -> True
-
-getRiderNumbers ::
-  (EsqDBReplicaFlow m r, EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
-  DRB.Booking ->
-  DTC.CallingOption ->
-  m (Maybe (Text, Text, Bool))
-getRiderNumbers booking option
-  | not (allowsDirectCalling option) = pure Nothing
-  | otherwise =
-    case booking.riderId of
-      Nothing -> pure Nothing
-      Just riderId -> do
-        mbRider <- QRID.findById riderId
-        case mbRider of
-          Nothing -> pure Nothing
-          Just rider -> do
-            bareNumber <- decrypt rider.mobileNumber
-            when (option == DTC.ForceDirectCall && rider.consentToShareMobileNumber == Just False) $
-              logWarning $ "ForceDirectCall overriding rider opt-out, merchantOperatingCityId: " <> booking.merchantOperatingCityId.getId
-            pure $ Just (bareNumber, rider.mobileCountryCode, mayDialDirectly option booking.numberShareConsent rider.consentToShareMobileNumber)
-
-resolveCallingNumber ::
-  (EsqDBReplicaFlow m r, EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
-  DRB.Booking ->
-  DRide.Ride ->
-  DTC.CallingOption ->
-  Text ->
-  m RideCommon.ResolvedCalling
-resolveCallingNumber booking ride option exoPhone = do
-  let activeRide = ride.status `notElem` [DRide.COMPLETED, DRide.CANCELLED]
-  mbNumbers <-
-    if activeRide
-      then getRiderNumbers booking option
-      else pure Nothing
-  let anonymous = RideCommon.CallingNumberAPIEntity {number = exoPhone, countryCode = Nothing, numberType = RideCommon.ANONYMOUS}
-  pure $ case mbNumbers of
-    Nothing ->
-      RideCommon.ResolvedCalling {riderMobileNumber = Nothing, callingNumber = anonymous}
-    Just (bareNumber, riderCountryCode, dialDirectly) ->
-      RideCommon.ResolvedCalling
-        { riderMobileNumber = Just bareNumber,
-          callingNumber =
-            if dialDirectly
-              then RideCommon.CallingNumberAPIEntity {number = bareNumber, countryCode = Just riderCountryCode, numberType = RideCommon.DIRECT}
-              else anonymous
-        }
 
 setDriverGpsTurnedOff :: Id DRide.Ride -> Flow APISuccess
 setDriverGpsTurnedOff rideId = do

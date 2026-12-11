@@ -1,5 +1,6 @@
 module Domain.Action.UI.QueueRank where
 
+import qualified Data.Text as T
 import qualified Domain.Action.UI.SpecialZoneQueue as SZQ
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.Merchant as DM
@@ -10,10 +11,12 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.IncentiveJourney.CampaignTag as CampaignTag
+import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import qualified SharedLogic.External.LocationTrackingService.Types as Fields
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.FleetDriverAssociation as QFDA
+import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 
 data QueueRankResponse = QueueRankResponse
@@ -27,12 +30,19 @@ data QueueRankResponse = QueueRankResponse
 mkDriverAirportDropKey :: Text -> Text
 mkDriverAirportDropKey did = "Driver:AirportDrop:" <> did
 
--- Driver is prioritized if they have an active fleet association or completed an airport drop within the last 30 min.
+-- Driver is prioritized if they have an active IJCampaign driver tag or completed an airport drop within the last 30 min.
 checkDriverProgramMembership :: Id DP.Person -> Environment.Flow (Maybe Bool)
 checkDriverProgramMembership driverId = do
-  mbAssoc <- QFDA.findByDriverId driverId True
+  mbPerson <- QPerson.findById driverId
+  let hasIjCampaignTag = fromMaybe False $ do
+        person <- mbPerson
+        tags <- person.driverTag
+        pure $ any isIjCampaignTag tags
   mbAirportDrop <- Redis.get (mkDriverAirportDropKey driverId.getId)
-  pure $ Just $ isJust mbAssoc || (mbAirportDrop == Just True)
+  pure $ Just $ hasIjCampaignTag || (mbAirportDrop == Just True)
+  where
+    isIjCampaignTag tag =
+      CampaignTag.isIjCampaignTagName (T.takeWhile (/= '#') (LYT.getTagNameValueExpiry tag))
 
 getQueuePosition ::
   (Id DP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->

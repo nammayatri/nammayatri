@@ -1,0 +1,44 @@
+imports:
+  Ride: Domain.Types.Ride
+  APISuccess: Kernel.Types.APISuccess
+  LatLong: Kernel.External.Maps.Types
+  DriverRideRes: Domain.Action.UI.Ride.Common
+
+module: NudgeRide
+
+apis:
+  - POST:
+      endpoint: /nudge-ride/{nudgeRideId}/nudgeEvent
+      auth: TokenAuth PROVIDER_TYPE
+      params:
+        nudgeRideId: Id Ride
+      request:
+        type: NudgeRideEvent
+      response:
+        type: APISuccess
+
+  - GET:
+      endpoint: /nudge-ride/active
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: "[DriverRideRes]"
+
+types:
+  NudgeRideEvent:
+    enum: "StartNudge StartNudgeData, CompleteNudge CompleteNudgeData, CancelNudge NudgeRideCancelData"
+    derive': "Show, Generic, ToJSON, FromJSON, ToSchema"
+
+  StartNudgeData:
+    point: "Maybe LatLong"
+    hotspotLoc: LatLong
+    estimatedFare: HighPrecMoney
+    estimatedDistanceMeters: Meters
+    derive: "Show"
+
+  CompleteNudgeData:
+    point: "Maybe LatLong"
+    derive: "Show"
+
+  NudgeRideCancelData:
+    reason: "Maybe Text"
+    derive: "Show"

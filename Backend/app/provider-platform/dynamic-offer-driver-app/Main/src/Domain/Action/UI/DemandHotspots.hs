@@ -43,12 +43,10 @@ import Kernel.Utils.Logging (logDebug)
 import Kernel.Utils.Time (utcToMilliseconds)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.NudgeRide as NudgeRide
-import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.Overlay as CMP
 import qualified Storage.CachedQueries.SystemConfigs.LeanFlow as CQLF
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
-import qualified Storage.Queries.Vehicle as QVeh
 import qualified Tools.Maps as TMaps
 
 -- What it is:
@@ -393,7 +391,7 @@ postDriverDemandHotspot ::
   ) ->
   DemandNudgeReq ->
   Flow APISuccess
-postDriverDemandHotspot (mbDriverId, merchantId, merchantOpCityId) req = do
+postDriverDemandHotspot (mbDriverId, _, merchantOpCityId) req = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
   demandHotspotsExcluded <- CQLF.isFeatureExcluded DEMAND_HOTSPOTS
@@ -471,10 +469,8 @@ postDriverDemandHotspot (mbDriverId, merchantId, merchantOpCityId) req = do
                           [] -> winnerCell.centroid
                       _ -> winnerCell.centroid
                   mbOverlay <- CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory merchantOpCityId "DEMAND_NUDGE" (fromMaybe ENGLISH driver.language) Nothing Nothing Nothing
-                  whenJust mbOverlay $ \overlay -> do
-                    merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-                    vehicle <- QVeh.findById driverId >>= fromMaybeM (VehicleNotFound driverId.getId)
-                    void $ NudgeRide.createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLatLon snappedLoc overlay mbPayoutCfg
+                  whenJust mbOverlay $ \overlay ->
+                    NudgeRide.createNudgeBookingAndRide driver merchantOpCityId driverLatLon snappedLoc overlay mbRoadDist
     _ -> pure ()
   pure Success
 
