@@ -298,6 +298,9 @@ data BusTrackingConfig = BusTrackingConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
+data CitizenReportLimits = CitizenReportLimits {perDay :: Kernel.Prelude.Maybe Kernel.Prelude.Int, perHour :: Kernel.Prelude.Maybe Kernel.Prelude.Int, plateCooldownSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+
 data CorporateShuttleConfig = CorporateShuttleConfig
   { allowNewStops :: Kernel.Prelude.Bool,
     bannerCompanyIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
@@ -337,7 +340,15 @@ data ExternalSOSTriggerSource
   | DASHBOARD
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data ParkingConfig = ParkingConfig {advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int, holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+data ParkingConfig = ParkingConfig
+  { advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    citizenReportLimits :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.CitizenReportLimits,
+    holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    violationFines :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ParkingViolationFines
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+
+data ParkingViolationFines = ParkingViolationFines {clamping :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney, towing :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data PassExtraConfig = PassExtraConfig {profilePhotoRefill :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, profilePhotoRefillMaxSdkVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
