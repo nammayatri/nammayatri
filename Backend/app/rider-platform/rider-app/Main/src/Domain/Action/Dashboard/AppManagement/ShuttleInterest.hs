@@ -96,7 +96,7 @@ import Kernel.Types.APISuccess (APISuccess (Success))
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Id as Id
 import Kernel.Types.TimeBound (TimeBound (Unbounded))
-import Kernel.Utils.Common (Currency (INR), HighPrecMoney, Seconds (..), fork, fromMaybeM, generateGUID, getCurrentTime, logError, logInfo, throwError, withTryCatch)
+import Kernel.Utils.Common (Currency (INR), HighPrecMoney, Price, Seconds (..), fork, fromMaybeM, generateGUID, getCurrentTime, logError, logInfo, throwError, withTryCatch)
 import Lib.ShuttleRoutePlanner.RoutePlanner (ReplanPlan (..), SessionReplanConfig, bufferMaxOf, bufferWarnOf, dynamicLimits, dynamicSeatsOf, maxPickupShiftOf, minRidersToRunOf, parsePlan, planText, selectedPlanOf, testModeOf)
 import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
@@ -1466,7 +1466,9 @@ data RiderTripView = RiderTripView
     viewCanUndoCancel :: Bool,
     viewCanReschedule :: Bool,
     -- | the rider's own ride on the run of their trip, once a driver took it: its driver and vehicle
-    viewDriverRide :: Maybe DRide.Ride
+    viewDriverRide :: Maybe DRide.Ride,
+    -- | the fare of the rider's seat, once the driver platform priced it
+    viewFare :: Maybe Price
   }
 
 -- | The rider's boarding and alighting times by their row's HH:MM times: their stop then the office in the morning, the
@@ -1495,6 +1497,7 @@ riderTripView person date session = do
   timeDiff <- SShuttleConfig.cityTimeDiff cityId
   now <- getCurrentTime
   mbTrip <- Trips.findByPersonIdAndServiceDateAndSession person.id date session
+  fare <- maybe (pure Nothing) Trips.seatFareOf mbTrip
   let notPast = date >= TripRules.localDay timeDiff now
       status = (.status) <$> mbTrip
   cutoff :: Maybe UTCTime <- Redis.safeGet (cutoffKey cityId date session)
@@ -1523,7 +1526,8 @@ riderTripView person date session = do
             viewCanCancel = notPast && not closed && status /= Just DShuttleTrip.CANCELLED,
             viewCanUndoCancel = notPast && not closed && status == Just DShuttleTrip.CANCELLED,
             viewCanReschedule = not (null options),
-            viewDriverRide = driverRide
+            viewDriverRide = driverRide,
+            viewFare = fare
           }
     Just plan -> do
       cfg <- SShuttleConfig.getShuttleConfig cityId
@@ -1550,7 +1554,8 @@ riderTripView person date session = do
             viewCanCancel = open && status == Just DShuttleTrip.CONFIRMED,
             viewCanUndoCancel = open && status == Just DShuttleTrip.CANCELLED && seatBack,
             viewCanReschedule = not (null options),
-            viewDriverRide = driverRide
+            viewDriverRide = driverRide,
+            viewFare = fare
           }
 
 -- | The rider's trips to show as shuttle rides, soonest first: in the coming week, every trip whose cancellation window is
