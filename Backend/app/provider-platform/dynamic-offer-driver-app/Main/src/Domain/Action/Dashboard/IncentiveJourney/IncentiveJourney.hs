@@ -35,6 +35,7 @@ import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.Time (Day)
+import qualified Domain.Types.DriverPreferenceLock as DPL
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DTV
@@ -64,7 +65,6 @@ import Lib.Scheduler.JobStorageType.SchedulerType (createJobByTime)
 import SharedLogic.Allocator
   ( AllocatorJobType (..),
     BulkUserCohortMappingUploadJobData (..),
-    PolicySource (..),
   )
 import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.FleetDriverSettings as FDS
@@ -365,7 +365,13 @@ saveCampaignPolicy merchantShortId opCity controlFeatures cjmIdOf write = do
   merchant <- SMerchant.findMerchantByShortId (ShortId merchantShortId.getShortId)
   cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   mbPolicy <- DPP.validateCampaignPolicy (Mg.parseControlFeatures controlFeatures)
-  DPP.saveFleetPolicy merchant.id cityId (Campaign . (.getId) . cjmIdOf) mbPolicy write
+  -- Run the create/update/roll first (it persists the cjm row + controlFeatures), then upsert the
+  -- campaign's lock row (campaign priority beats fleet).
+  result <- write
+  DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign (cjmIdOf result).getId campaignLockPriority mbPolicy
+  pure result
+  where
+    campaignLockPriority = 100
 
 getIncentiveJourneyCohortJourneyList ::
   ShortId DM.Merchant ->

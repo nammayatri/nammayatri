@@ -124,7 +124,16 @@ data DriverPoolData = DriverPoolData
     -- cold-start builder and bumped on every LTS sync. Used to pick the freshest
     -- copy when the same driver key exists in both primary and secondary LTS.
     -- 'Nothing' means a pre-timestamp record (treated as oldest).
-    lastUpdatedAt :: Maybe Milliseconds
+    lastUpdatedAt :: Maybe Milliseconds,
+    -- | When the preference locks in this entry end. The key expires then, so the next read rebuilds
+    -- it without them. 'Nothing' = no end.
+    lockedUntil :: Maybe UTCTime,
+    -- | When preference locks were last worked out for this driver. Not 'lastUpdatedAt', which every
+    -- sync bumps: a sync during a window would hide that the window had opened.
+    locksCheckedAt :: Maybe UTCTime,
+    -- | A sync wrote the driver's own value over a field a lock may govern, so the next read must
+    -- work the locks out again.
+    locksOutdated :: Maybe Bool
   }
   deriving (Generic, Show, ToJSON)
 
@@ -265,7 +274,10 @@ defaultDriverPoolData dId =
       walletBalance = Nothing,
       schemaVersion = Nothing,
       lastUpdatedAt = Nothing,
-      lastRideEndedAt = Nothing
+      lastRideEndedAt = Nothing,
+      lockedUntil = Nothing,
+      locksCheckedAt = Nothing,
+      locksOutdated = Nothing
     }
 
 -- | Set/overwrite the full pool data for a driver in LTS Redis.
@@ -279,7 +291,19 @@ setDriverPoolData ::
   DriverPoolData ->
   m ()
 setDriverPoolData dpd = do
-  Redis.withLTSRedis $ Redis.setExp (driverPoolDataKey dpd.driverId) dpd (2592000 * 12) -- 1 year
+  expiry <- dpdExpiry dpd
+  Redis.withLTSRedis $ Redis.setExp (driverPoolDataKey dpd.driverId) dpd expiry
+
+-- | One year, or until the entry's preference locks end ('lockedUntil').
+dpdExpiry :: MonadFlow m => DriverPoolData -> m Int
+dpdExpiry dpd = do
+  let defaultExpiry = 2592000 * 12 -- 1 year
+  case dpd.lockedUntil of
+    Nothing -> pure defaultExpiry
+    Just t -> do
+      now <- getCurrentTime
+      let secs = ceiling (diffUTCTime t now) :: Int
+      pure $ if secs <= 0 then 1 else min defaultExpiry secs
 
 -- | Cloud-aware write: routes the SET to primary or secondary LTS Redis
 -- depending on whether the driver's cloudType matches the deployment's.
@@ -293,9 +317,9 @@ setDriverPoolDataByCloud ::
   DriverPoolData ->
   m ()
 setDriverPoolDataByCloud deploymentCloudType dpd = do
+  expiry <- dpdExpiry dpd
   let driverCloud = dpd.cloudType
       key = driverPoolDataKey dpd.driverId
-      expiry = 2592000 * 12 -- 1 year
   if deploymentCloudType == Just (fromMaybe GCP driverCloud)
     then Redis.withLTSRedis $ Redis.setExp key dpd expiry
     else Redis.withPeerLTSRedis (Just (fromMaybe GCP driverCloud)) $ Redis.setExp key dpd expiry

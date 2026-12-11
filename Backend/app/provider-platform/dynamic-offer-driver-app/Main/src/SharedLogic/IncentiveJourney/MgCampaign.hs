@@ -18,6 +18,7 @@ module SharedLogic.IncentiveJourney.MgCampaign
     resolveMgPerkSourceFromDriverTags,
     extractIjCampaignMemberships,
     isIjCampaignTag,
+    campaignControlsFromTags,
     mgForbidsDriverCancellation,
     mgPoolingPriorityValue,
     mgAutoAssignValue,
@@ -284,6 +285,13 @@ membershipsFromTags =
                 CampaignTag.decodeMembershipsFromTag name value
             _ -> []
       )
+
+-- | Controls of the enabled campaigns in these tags.
+campaignControlsFromTags :: BeamFlow m r => UTCTime -> [LYT.TagNameValueExpiry] -> m [CampaignControls]
+campaignControlsFromTags now tags = do
+  mbControls <- forM (membershipsFromTags (YUtils.filterExpiredTags' now tags)) $ \membership ->
+    getCampaignControls (Id membership.cjmId)
+  pure $ filter (.enabled) (catMaybes mbControls)
 
 -- | Resolve from converted driverTags JSON (allocator hot path). Merges multi-campaign tags.
 resolveMgPerkSourceFromDriverTags ::

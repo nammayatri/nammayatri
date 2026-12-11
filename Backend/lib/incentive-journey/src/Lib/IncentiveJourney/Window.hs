@@ -11,6 +11,7 @@ module Lib.IncentiveJourney.Window
     isJourneyWindowActive,
     isWithinTimeBound,
     nextPeakStart,
+    currentPeak,
     onlineMinuteCreditSegments,
     onlineMinutesInsideOutsideIntervals,
   )
@@ -61,6 +62,13 @@ nextPeakStart localTime tb =
     days = case tb of
       TB.BoundedByDay listed -> sort (nub (filter (>= today) (map fst listed)))
       _ -> [today .. addDays 7 today]
+
+-- | Start and end of the peak @localTime@ is in. A peak that crosses midnight counts as two, one on each side.
+currentPeak :: UTCTime -> TB.TimeBound -> Maybe (UTCTime, UTCTime)
+currentPeak localTime tb = do
+  (startTod, endTod) <- findActivePeak tb localTime
+  let onLocalDay = UTCTime (utctDay localTime) . timeOfDayToTime
+  pure (onLocalDay startTod, onLocalDay endTod)
 
 -- | Split a closed online session [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
 -- Unbounded / missing bounds: one segment per local calendar day (fixes midnight attribution).

@@ -641,7 +641,6 @@ library
       SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout
       SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout
       SharedLogic.Allocator.Jobs.PickupProgress.CheckDriverPickupProgress
-      SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy
       SharedLogic.Allocator.Jobs.Reconciliation.Reconciliation
       SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationScheduler
       SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationSweep
@@ -749,6 +748,7 @@ library
       SharedLogic.DriverPool.DriverPoolMigrations
       SharedLogic.DriverPool.LTSDataSync
       SharedLogic.DriverPool.Types
+      SharedLogic.DriverPreferenceLocks
       SharedLogic.DriverPreferencePolicy
       SharedLogic.DriverSupplyCounter
       SharedLogic.DriverSupplyMetrics
@@ -1122,6 +1122,7 @@ library
       Storage.Queries.DriverOperatorAssociationExtra
       Storage.Queries.DriverPanCardExtra
       Storage.Queries.DriverPlanExtra
+      Storage.Queries.DriverPreferenceLockExtra
       Storage.Queries.DriverProfileQuestionsExtra
       Storage.Queries.DriverQuote.Internal
       Storage.Queries.DriverQuoteExtra
@@ -1746,6 +1747,7 @@ library
       Domain.Types.DriverPanCard
       Domain.Types.DriverPlan
       Domain.Types.DriverPoolConfig
+      Domain.Types.DriverPreferenceLock
       Domain.Types.DriverProfileQuestions
       Domain.Types.DriverQuote
       Domain.Types.DriverRCAssociation
@@ -1968,6 +1970,7 @@ library
       Storage.Beam.DriverPanCard
       Storage.Beam.DriverPlan
       Storage.Beam.DriverPoolConfig
+      Storage.Beam.DriverPreferenceLock
       Storage.Beam.DriverProfileQuestions
       Storage.Beam.DriverQuote
       Storage.Beam.DriverRCAssociation
@@ -2196,6 +2199,7 @@ library
       Storage.Queries.DriverPanCard
       Storage.Queries.DriverPlan
       Storage.Queries.DriverPoolConfig
+      Storage.Queries.DriverPreferenceLock
       Storage.Queries.DriverProfileQuestions
       Storage.Queries.DriverQuote
       Storage.Queries.DriverRCAssociation

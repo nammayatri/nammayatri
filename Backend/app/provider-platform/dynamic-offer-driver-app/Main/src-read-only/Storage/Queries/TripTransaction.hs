@@ -31,7 +31,8 @@ findByTransactionId id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.I
 updateEndRideApprovalRequestId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert) ->
-  (Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction -> m ())
+  Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction ->
+  m ()
 updateEndRideApprovalRequestId endRideApprovalRequestId id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.endRideApprovalRequestId (Kernel.Types.Id.getId <$> endRideApprovalRequestId), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -39,7 +40,11 @@ updateEndRideApprovalRequestId endRideApprovalRequestId id = do
 updateOnEnd ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.TripTransaction.TripStatus ->
-  (Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Domain.Types.TripTransaction.ActionSource -> (Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction -> m ()))))
+  Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Domain.Types.TripTransaction.ActionSource ->
+  Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction ->
+  m ()
 updateOnEnd status endLocation tripEndTime tripTerminationSource id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -55,7 +60,13 @@ updateOnEnd status endLocation tripEndTime tripTerminationSource id = do
 updateOnStart ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Data.Text.Text ->
-  (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong -> (Domain.Types.TripTransaction.TripStatus -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Domain.Types.TripTransaction.ActionSource -> (Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction -> m ()))))))
+  Kernel.Prelude.Maybe Data.Text.Text ->
+  Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong ->
+  Domain.Types.TripTransaction.TripStatus ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Domain.Types.TripTransaction.ActionSource ->
+  Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction ->
+  m ()
 updateOnStart tripCode startedNearStopCode startLocation status tripStartTime tripStartSource id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -70,7 +81,7 @@ updateOnStart tripCode startedNearStopCode startLocation status tripStartTime tr
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.TripTransaction.TripStatus -> (Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction -> m ())
+updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.TripTransaction.TripStatus -> Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction -> m ()
 updateStatus status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TripTransaction.TripTransaction -> m (Maybe Domain.Types.TripTransaction.TripTransaction)

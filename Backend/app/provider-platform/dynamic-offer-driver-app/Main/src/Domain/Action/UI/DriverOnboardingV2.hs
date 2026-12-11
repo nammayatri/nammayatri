@@ -614,7 +614,7 @@ postDriverUpdateAirCondition (mbPersonId, _, merchantOperatingCityId) API.Types.
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   let acUpdate = DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AirConditioned, Just isAirConditioned)]}
   person <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  void $ DPP.enforceFleetPolicy person merchantOperatingCityId acUpdate
+  void $ DPP.enforcePreferenceLocks person merchantOperatingCityId acUpdate
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
   SDO.checkAndUpdateAirConditioned False isAirConditioned personId merchantOperatingCityId cityVehicleServiceTiers Nothing True
   now <- getCurrentTime
@@ -630,9 +630,11 @@ getDriverVehicleServiceTiers ::
   )
 getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-  person <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  driverInfo <- runInReplica $ QDI.findById personId >>= fromMaybeM DriverInfoNotFound
-  vehicle <- runInReplica $ QVehicle.findById personId >>= fromMaybeM (VehicleDoesNotExist personId.getId)
+  storedPerson <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  storedInfo <- runInReplica $ QDI.findById personId >>= fromMaybeM DriverInfoNotFound
+  storedVehicle <- runInReplica $ QVehicle.findById personId >>= fromMaybeM (VehicleDoesNotExist personId.getId)
+  (fleetPolicy, DPP.DriverRecords person driverInfo vehicle) <-
+    DPP.withPreferenceLocks merchantOpCityId (DPP.DriverRecords storedPerson storedInfo storedVehicle)
   baseCityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
   -- Resolve driver location only when special-zone tier names are configured;
   -- otherwise this endpoint should avoid an extra LTS call on every preferences refresh.
@@ -724,7 +726,6 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
 
   airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
-  fleetPolicy <- DPP.getFleetPolicyForDriver person merchantOpCityId
   let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
@@ -803,7 +804,7 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
   driver <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   void $
-    DPP.enforceFleetPolicy driver merchantOperatingCityId $
+    DPP.enforcePreferenceLocks driver merchantOperatingCityId $
       DPP.noPreferenceUpdate
         { DPP.toggles =
             [ (DDPP.AirConditioned, (.isWorking) <$> airConditioned),
