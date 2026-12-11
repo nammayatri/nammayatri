@@ -175,7 +175,7 @@ ownerAndHashedValues merchantOperatingCityId mbDriverId mbRcId documentType docu
     Nothing -> do
       mbRc <- maybe (pure Nothing) QRC.findById mbRcId
       onboardingType <- maybe (pure DFO.individualBaseOnboardingType) (QFDA.fleetOnboardingType . Id) (mbRc >>= (.fleetOwnerId))
-      filter (\config -> config.documentType == documentType) <$> DocConfigs.findDocConfigsOfType merchantOperatingCityId DocConfigs.All onboardingType
+      filter (\config -> config.documentType == documentType) <$> DocConfigs.findDocConfigsOfType merchantOperatingCityId DocConfigs.All onboardingType Nothing
   let fields = concatMap (fromMaybe [] . (.documentFields)) configs
       isVehicleDocument = any QDVCExtra.isVehicleSideDocConfig configs
       driverOwnerId = getId <$> mbDriverId

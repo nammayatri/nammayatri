@@ -354,7 +354,7 @@ getOnboardingConfigs' personLanguage merchantOpCityId mbRequestorPersonId makeSe
         | isFleetDriver = DocConfigs.Driver
         | otherwise = DocConfigs.All
   callerConfigs <- case mbRequestorPersonId of
-    Nothing -> DocConfigs.findDocConfigsOfType merchantOpCityId docsRequired DFO.individualBaseOnboardingType
+    Nothing -> DocConfigs.findDocConfigsOfType merchantOpCityId docsRequired DFO.individualBaseOnboardingType Nothing
     Just requestorPersonId ->
       DocConfigs.findDocConfigs
         DocConfigs.DocConfigContext

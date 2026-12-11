@@ -39,11 +39,11 @@ findDocConfigs context = do
       then QFDA.fleetOnboardingType context.requestorId
       else QFDA.findDriverOnboardingType context.requestorId
   filter (\config -> all (== config.documentType) context.documentType && all (== config.vehicleCategory) context.vehicleCategory)
-    <$> findDocConfigsOfType context.merchantOperatingCityId context.docsRequired callerOnboardingType
+    <$> findDocConfigsOfType context.merchantOperatingCityId context.docsRequired callerOnboardingType Nothing
 
-findDocConfigsOfType :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> DocsRequired -> DFO.OnboardingType -> m [DVC.DocumentVerificationConfig]
-findDocConfigsOfType merchantOperatingCityId docsRequired onboardingType = do
-  cityConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing}) Nothing
+findDocConfigsOfType :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> DocsRequired -> DFO.OnboardingType -> Maybe DP.Role -> m [DVC.DocumentVerificationConfig]
+findDocConfigsOfType merchantOperatingCityId docsRequired onboardingType mbRole = do
+  cityConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing, role = Just (fromMaybe DP.DRIVER mbRole)}) Nothing
   pure $ filter inScope (resolveDocConfigs onboardingType cityConfigs)
   where
     inScope config = case docsRequired of

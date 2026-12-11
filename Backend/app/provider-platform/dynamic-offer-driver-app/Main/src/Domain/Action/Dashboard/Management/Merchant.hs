@@ -165,6 +165,7 @@ import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.MerchantState as DMerchantState
 import qualified Domain.Types.Overlay as DMO
 import qualified Domain.Types.PayoutConfig as DPC
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as Plan
 import qualified Domain.Types.PlanTranslation as PlanTrans
 import qualified Domain.Types.RegistryMapFallback as RMF
@@ -1216,11 +1217,12 @@ postMerchantConfigDriverIntelligentPoolUpdate merchantShortId opCity req = do
   pure Success
 
 ---------------------------------------------------------------------
-getMerchantConfigOnboardingDocument :: ShortId DM.Merchant -> Context.City -> Maybe Common.DocumentType -> Maybe Common.VehicleCategory -> Flow Common.DocumentVerificationConfigRes
-getMerchantConfigOnboardingDocument merchantShortId opCity mbReqDocumentType mbCategory = do
+getMerchantConfigOnboardingDocument :: ShortId DM.Merchant -> Context.City -> Maybe Common.DocumentType -> Maybe Common.VehicleCategory -> Maybe Text -> Flow Common.DocumentVerificationConfigRes
+getMerchantConfigOnboardingDocument merchantShortId opCity mbReqDocumentType mbCategory mbReqRole = do
+  role <- castDocumentVerificationConfigRole mbReqRole
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing
+  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing
   pure $ mkDocumentVerificationConfigRes <$> configs
 
 mkDocumentVerificationConfigRes :: DVC.DocumentVerificationConfig -> Common.DocumentVerificationConfigItem
@@ -1337,16 +1339,18 @@ castDDocumentType = \case
 postMerchantConfigOnboardingDocumentUpdate ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Text ->
   Common.DocumentType ->
   Common.VehicleCategory ->
   Common.DocumentVerificationConfigUpdateReq ->
   Flow APISuccess
-postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity reqDocumentType reqCategory req = do
+postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity mbReqRole reqDocumentType reqCategory req = do
+  role <- castDocumentVerificationConfigRole mbReqRole
   -- runRequestValidation Common.validateDocumentVerificationConfigUpdateReq req
   merchant <- findMerchantByShortId merchantShortId
   let documentType = castDocumentType reqDocumentType
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
+  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
   let updConfig =
         config{DVC.checkExtraction = maybe config.checkExtraction (.value) req.checkExtraction,
                DVC.checkExpiry = maybe config.checkExpiry (.value) req.checkExpiry,
@@ -1380,6 +1384,13 @@ castVehicleClassCheckType = \case
   Common.Prefix -> DVC.Prefix
   Common.Suffix -> DVC.Suffix
   Common.Exact -> DVC.Exact
+
+castDocumentVerificationConfigRole :: (MonadThrow m, Log m) => Maybe Text -> m DP.Role
+castDocumentVerificationConfigRole = maybe (pure DP.DRIVER) (\r -> readMaybe (T.unpack r) & fromMaybeM (InvalidRequest $ "Invalid role: " <> r))
+
+roleOnboardingType :: DP.Role -> DFO.OnboardingType
+roleOnboardingType DP.DRIVER = DFO.individualBaseOnboardingType
+roleOnboardingType _ = DFO.FleetOnboarding DFO.AnyFleet
 
 castDocumentType :: Common.DocumentType -> DVC.DocumentType
 castDocumentType = \case
@@ -1459,20 +1470,22 @@ castDocumentType = \case
 postMerchantConfigOnboardingDocumentCreate ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Text ->
   Common.DocumentType ->
   Common.VehicleCategory ->
   Common.DocumentVerificationConfigCreateReq ->
   Flow APISuccess
-postMerchantConfigOnboardingDocumentCreate merchantShortId opCity reqDocumentType reqCategory req = do
+postMerchantConfigOnboardingDocumentCreate merchantShortId opCity mbReqRole reqDocumentType reqCategory req = do
+  role <- castDocumentVerificationConfigRole mbReqRole
   -- runRequestValidation Common.validateDocumentVerificationConfigCreateReq req
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let documentType = castDocumentType reqDocumentType
-  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing
+  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing
   whenJust mbConfig $ \_ -> throwError (DocumentVerificationConfigAlreadyExists merchantOpCityId.getId $ show documentType)
-  newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId documentType req
-  isBackfilled <- any ((== DFO.FleetOnboarding DFO.AnyFleet) . (.onboardingType)) <$> QDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId
-  if isBackfilled
+  newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId role documentType req
+  isBackfilled <- any (\c -> c.role == DP.DRIVER && c.onboardingType == DFO.FleetOnboarding DFO.AnyFleet) <$> QDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId
+  if role == DP.DRIVER && isBackfilled
     then do
       CQDVC.create newConfig {DVC.applicableTo = DVC.INDIVIDUAL}
       CQDVC.create newConfig {DVC.onboardingType = DFO.FleetOnboarding DFO.AnyFleet, DVC.applicableTo = DVC.FLEET}
@@ -1486,15 +1499,17 @@ buildDocumentVerificationConfig ::
   MonadTime m =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
+  DP.Role ->
   DVC.DocumentType ->
   Common.DocumentVerificationConfigCreateReq ->
   m DVC.DocumentVerificationConfig
-buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.DocumentVerificationConfigCreateReq {..} = do
+buildDocumentVerificationConfig merchantId merchantOpCityId role documentType Common.DocumentVerificationConfigCreateReq {..} = do
   now <- getCurrentTime
   pure
     DVC.DocumentVerificationConfig
       { aiImageVerificationEnabled = Nothing,
-        onboardingType = DFO.individualBaseOnboardingType,
+        onboardingType = roleOnboardingType role,
+        role = role,
         merchantId = merchantId,
         merchantOperatingCityId = merchantOpCityId,
         vehicleClassCheckType = castVehicleClassCheckType vehicleClassCheckType,
@@ -4816,15 +4831,16 @@ instance FromNamedRecord VehicleVariantMappingCSVRow where
       <*> r .: "vehicle_model"
       <*> r .: "priority"
 
-postMerchantUpdateOnboardingVehicleVariantMapping :: ShortId DM.Merchant -> Context.City -> Common.UpdateOnboardingVehicleVariantMappingReq -> Flow APISuccess
-postMerchantUpdateOnboardingVehicleVariantMapping merchantShortId opCity req = do
+postMerchantUpdateOnboardingVehicleVariantMapping :: ShortId DM.Merchant -> Context.City -> Maybe Text -> Common.UpdateOnboardingVehicleVariantMappingReq -> Flow APISuccess
+postMerchantUpdateOnboardingVehicleVariantMapping merchantShortId opCity mbReqRole req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   logTagInfo "Updating onboarding vehicle variant mapping for merchant: " (show merchant.id <> " and city: " <> show opCity)
   fetchedCategory <- validateCategory req.vehicleCategory
   configs <- readCsv req.file
   logTagInfo "Read file: " (show configs)
-  CQDVC.updateSupportedVehicleClassesJSON merchantOpCity.id (DVC.RCValidClasses configs) fetchedCategory
+  role <- castDocumentVerificationConfigRole mbReqRole
+  CQDVC.updateSupportedVehicleClassesJSON merchantOpCity.id (DVC.RCValidClasses configs) fetchedCategory role
   logTagInfo "Read file Done" ""
   CQDVC.clearCache merchantOpCity.id
   return Success

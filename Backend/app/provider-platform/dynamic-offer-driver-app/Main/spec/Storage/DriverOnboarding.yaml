@@ -866,6 +866,7 @@ DocumentVerificationConfig:
     faceMatchSourceDoc: Maybe DocumentType
     allowNonTransportVehicle: Maybe Bool
     aiImageVerificationEnabled: Maybe Bool
+    role: Role
   default:
     order: "0"
     doStrictVerifcation: "true"
@@ -875,16 +876,19 @@ DocumentVerificationConfig:
     applicableTo: "'FLEET_AND_INDIVIDUAL'"
     documentFlowGrouping: "'STANDARD'"
     onboardingType: "'Individual_Commercial_DriverOwned_NoCompany'"
+    role: "'DRIVER'"
   constraints:
     merchantOperatingCityId: PrimaryKey
     vehicleCategory: PrimaryKey
     documentType: PrimaryKey
     onboardingType: PrimaryKey
+    role: PrimaryKey
   sqlType:
     dependencyDocumentType: text[]
     supportedVehicleClassesJSON: json
     documentFieldsJSON: json
     rolesAllowedToUploadDocumentText: text[]
+    role: text
   beamFields:
     supportedVehicleClasses:
       supportedVehicleClassesJSON: Value
