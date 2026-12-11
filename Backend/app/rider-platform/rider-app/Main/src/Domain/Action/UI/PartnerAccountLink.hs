@@ -260,7 +260,7 @@ buildPartnerToken st cfg person = do
         entityType = SR.USER,
         createdAt = now,
         updatedAt = now,
-        info = Nothing,
+        info = Just RegistrationToken.partnerAccountLinkTokenInfo,
         createdViaPartnerOrgId = Just st.partnerOrgId
       }
 

@@ -15,17 +15,28 @@ import Storage.Queries.OrphanInstances.RegistrationToken ()
 
 -- Extra code goes here --
 
--- | Ends the rider's other app sessions when they log in again. Tokens a partner holds
--- (createdViaPartnerOrgId set) are left alone: the rider granted them separately, and
--- logging in to the app on a new phone must not silently disconnect a linked partner.
--- Logout ('deleteByPersonId') still ends everything.
+-- | Marks a token issued by the partner account link flow ('info' already carries such
+-- markers, e.g. "businessEmailVerification"). FRFS partner tokens share medium and
+-- createdViaPartnerOrgId with these, so only this marker tells them apart.
+partnerAccountLinkTokenInfo :: Text
+partnerAccountLinkTokenInfo = "partnerAccountLink"
+
+-- | Ends the rider's other sessions when they log in to the app again, as before, with one
+-- exception: a token the rider granted through the partner account link survives, so
+-- logging in on a new phone does not silently disconnect a linked partner. FRFS partner
+-- tokens still end here, unchanged. Logout ('deleteByPersonId') still ends everything.
 deleteByPersonIdExceptNew :: (MonadFlow m, EsqDBFlow m r) => Id Person -> Id RegistrationToken -> m ()
 deleteByPersonIdExceptNew (Id personId) (Id newRT) =
   deleteWithKV
     [ Se.And
         [ Se.Is BeamRT.entityId (Se.Eq personId),
           Se.Is BeamRT.id (Se.Not $ Se.Eq newRT),
-          Se.Is BeamRT.createdViaPartnerOrgId (Se.Eq Nothing)
+          -- Spelled out with Or: in SQL, NULL <> 'x' is not true, so a plain Not-Eq would
+          -- keep every token whose info is NULL, which is nearly all of them.
+          Se.Or
+            [ Se.Is BeamRT.info (Se.Eq Nothing),
+              Se.Is BeamRT.info (Se.Not $ Se.Eq (Just partnerAccountLinkTokenInfo))
+            ]
         ]
     ]
 

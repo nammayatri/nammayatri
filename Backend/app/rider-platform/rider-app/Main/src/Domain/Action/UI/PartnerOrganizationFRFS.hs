@@ -278,7 +278,9 @@ getRegToken :: Id SP.Person -> Id PartnerOrganization -> DPOC.RegistrationConfig
 getRegToken personId pOrgId regPOCfg mId isApiKeyAuth = do
   let entityId = personId
   RegistrationToken.findAllByPersonId entityId
-    <&> KP.listToMaybe . sortOn (.updatedAt) . filter (isJust . (.createdViaPartnerOrgId))
+    -- Only this partner's own tokens: a rider may also hold another partner's token (e.g. an
+    -- account link), and picking that one would mint a fresh token on every call.
+    <&> KP.listToMaybe . sortOn (.updatedAt) . filter ((== Just pOrgId) . (.createdViaPartnerOrgId))
     >>= validateToken pOrgId
     >>= maybe (makeSessionViaPartner regPOCfg.sessionConfig entityId.getId mId.getId regPOCfg.fakeOtp pOrgId isApiKeyAuth) return
 
