@@ -16,6 +16,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Time (defaultTimeLocale, formatTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Domain.Action.UI.DriverOnboarding.BankAccountVerification as BankAccountVerification
+import qualified Domain.Action.UI.DriverOnboarding.DLTakeover as DLTakeover
 import qualified Domain.Action.UI.DriverOnboarding.Image as Image
 import qualified Domain.Action.UI.DriverOnboarding.PullDocument as PullDocument
 import qualified Domain.Action.UI.DriverOnboarding.SyncVerificationStatus as SyncV
@@ -2231,3 +2232,13 @@ postDriverRcTakeoverVerifyPhoto (mbPersonId, merchantId, merchantOpCityId) req =
         vehicleType = outcome.vehicleType,
         reason = outcome.reason
       }
+
+postDriverDlTakeover ::
+  ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  (API.Types.UI.DriverOnboardingV2.DLTakeoverReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
+postDriverDlTakeover (mbPersonId, merchantId, merchantOpCityId) req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  DLTakeover.takeoverDL (personId, merchantId, merchantOpCityId) req

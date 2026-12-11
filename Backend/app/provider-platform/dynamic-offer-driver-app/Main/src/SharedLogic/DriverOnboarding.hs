@@ -1119,47 +1119,9 @@ recordedFaceCompare person docType docImageId selfieImageId documentImage1 docum
     Just matched -> do
       logInfo $ "Reusing recorded face compare result for image " <> docImageId.getId <> " (" <> docTag <> "): matched=" <> show matched
       pure matched
-    Nothing -> do
-      eresp <-
-        try @_ @SomeException $
-          Verification.faceCompare person.merchantId person.merchantOperatingCityId $
-            VI.FaceCompareReq {documentImage1, documentImage2, driverId = person.id.getId}
-      encDocNumber <- resolveDocNumberEnc
-      now <- getCurrentTime
-      rowId <- generateGUID
-      requestId <- generateGUID
-      let mkAuditRow status mbResp =
-            DIdfy.IdfyVerification
-              { id = rowId,
-                driverId = person.id,
-                documentImageId1 = docImageId,
-                documentImageId2 = Just selfieImageId,
-                requestId,
-                docType = docTag,
-                documentNumber = encDocNumber,
-                driverDateOfBirth = Nothing,
-                imageExtractionValidation = DIdfy.Skipped,
-                issueDateOnDoc = Nothing,
-                status,
-                idfyResponse = mbResp,
-                vehicleCategory = Nothing,
-                airConditioned = Nothing,
-                oxygen = Nothing,
-                ventilator = Nothing,
-                retryCount = Just 0,
-                nameOnCard = Nothing,
-                merchantId = Just person.merchantId,
-                merchantOperatingCityId = Just person.merchantOperatingCityId,
-                createdAt = now,
-                updatedAt = now
-              }
-      case eresp of
-        Left err -> do
-          IVQuery.create $ mkAuditRow "failed" (Just $ show err)
-          throwError $ InternalError $ "Face compare API call failed for driver " <> person.id.getId <> ": " <> show err
-        Right resp -> do
-          IVQuery.create $ mkAuditRow "completed" (Just $ encodeToText resp)
-          pure $ (resp.faceComparedData >>= (.is_a_match)) == Just True
+    Nothing ->
+      callFaceCompare person documentImage1 documentImage2
+        >>= recordFaceCompareResult person docType docImageId selfieImageId mbPlainDocNumber
   where
     reusableResult :: DIdfy.IdfyVerification -> Maybe Bool
     reusableResult row
@@ -1168,6 +1130,67 @@ recordedFaceCompare person docType docImageId selfieImageId documentImage1 docum
         respTxt <- row.idfyResponse
         (resp :: VI.FaceCompareResp) <- decodeFromText respTxt
         Just $ (resp.faceComparedData >>= (.is_a_match)) == Just True
+
+-- | The Idfy face compare call alone, recording nothing.
+callFaceCompare :: OnboardingFlow m r => Person.Person -> Text -> Text -> m (Either SomeException VI.FaceCompareResp)
+callFaceCompare person documentImage1 documentImage2 =
+  try @_ @SomeException $
+    Verification.faceCompare person.merchantId person.merchantOperatingCityId $
+      VI.FaceCompareReq {documentImage1, documentImage2, driverId = person.id.getId}
+
+faceCompareMatched :: VI.FaceCompareResp -> Bool
+faceCompareMatched resp = (resp.faceComparedData >>= (.is_a_match)) == Just True
+
+-- | Record a face compare outcome as the latest faceCompare* row for the document image, so a later
+--   recordedFaceCompare of the image reuses it: whether it matched, or an error when the call failed.
+recordFaceCompareResult ::
+  OnboardingFlow m r =>
+  Person.Person ->
+  ODC.DocumentType ->
+  Id Image.Image ->
+  Id Image.Image ->
+  Maybe Text ->
+  Either SomeException VI.FaceCompareResp ->
+  m Bool
+recordFaceCompareResult person docType docImageId selfieImageId mbPlainDocNumber eresp = do
+  docTag <- faceCompareDocTag docType & fromMaybeM (InternalError $ "Face compare not supported for docType: " <> show docType)
+  encDocNumber <- resolveDocNumberEnc
+  now <- getCurrentTime
+  rowId <- generateGUID
+  requestId <- generateGUID
+  let mkAuditRow status mbResp =
+        DIdfy.IdfyVerification
+          { id = rowId,
+            driverId = person.id,
+            documentImageId1 = docImageId,
+            documentImageId2 = Just selfieImageId,
+            requestId,
+            docType = docTag,
+            documentNumber = encDocNumber,
+            driverDateOfBirth = Nothing,
+            imageExtractionValidation = DIdfy.Skipped,
+            issueDateOnDoc = Nothing,
+            status,
+            idfyResponse = mbResp,
+            vehicleCategory = Nothing,
+            airConditioned = Nothing,
+            oxygen = Nothing,
+            ventilator = Nothing,
+            retryCount = Just 0,
+            nameOnCard = Nothing,
+            merchantId = Just person.merchantId,
+            merchantOperatingCityId = Just person.merchantOperatingCityId,
+            createdAt = now,
+            updatedAt = now
+          }
+  case eresp of
+    Left err -> do
+      IVQuery.create $ mkAuditRow "failed" (Just $ show err)
+      throwError $ InternalError $ "Face compare API call failed for driver " <> person.id.getId <> ": " <> show err
+    Right resp -> do
+      IVQuery.create $ mkAuditRow "completed" (Just $ encodeToText resp)
+      pure $ faceCompareMatched resp
+  where
     resolveDocNumberEnc = case mbPlainDocNumber of
       Just plain -> encrypt plain
       Nothing -> do
@@ -1541,8 +1564,12 @@ makeDocumentOperationLockKey :: Text -> Text -> Text
 makeDocumentOperationLockKey docType personId = "DocumentVerificationLock:" <> docType <> ":" <> personId
 
 withDocumentOperationLock :: OnboardingFlow m r => Text -> Text -> m a -> m a
-withDocumentOperationLock docType personId action =
-  Redis.whenWithLockRedisAndReturnValue (makeDocumentOperationLockKey docType personId) documentOperationLockTTLSeconds action
+withDocumentOperationLock = withDocumentOperationLockFor documentOperationLockTTLSeconds
+
+-- | The same lock, held for the given seconds at most: for a flow that makes more provider calls under it.
+withDocumentOperationLockFor :: OnboardingFlow m r => Int -> Text -> Text -> m a -> m a
+withDocumentOperationLockFor ttlSeconds docType personId action =
+  Redis.whenWithLockRedisAndReturnValue (makeDocumentOperationLockKey docType personId) ttlSeconds action
     >>= either (\() -> throwError $ DocumentVerificationInProgress docType) pure
 
 documentOperationLockTTLSeconds :: Int
