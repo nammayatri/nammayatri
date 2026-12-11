@@ -12,13 +12,13 @@ ReviewRequest:
   tableName: review_request
   types:
     RequestType:
-      enum: "BOT_REVIEW"
+      enum: "BOT_REVIEW,PERMIT_DTO_REVIEW,PERMIT_DC_REVIEW"
       derive: "HttpInstance"
     EntityType:
-      enum: "DRIVER,VEHICLE,FLEET_OWNER"
+      enum: "DRIVER,VEHICLE,FLEET_OWNER,PERMIT_APPLICATION"
       derive: "HttpInstance"
     RequestStatus:
-      enum: "IN_PROGRESS,COMPLETED,REJECTED"
+      enum: "IN_PROGRESS,COMPLETED,REJECTED,CANCELLED"
       derive: "HttpInstance"
     DocumentDetail:
       documentType: DocumentType

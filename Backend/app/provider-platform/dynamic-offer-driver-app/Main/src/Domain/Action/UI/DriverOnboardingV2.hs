@@ -1683,6 +1683,7 @@ postDriverRegisterCommonDocument (mbDriverId, merchantId, merchantOperatingCityI
             documentImageId = imageId,
             driverId = Just driverId,
             rcId = mbVehicleRcId,
+            entityId = Nothing,
             documentType = documentType,
             documentData = typedDocumentData,
             rejectReason = Nothing,

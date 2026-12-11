@@ -139,7 +139,6 @@ dependencies:
   - config-pilot
   - behavior-tracker
   - incentive-journey
-  - permit
   - behavior-engine
   - consequence-engine
   - communication-engine
@@ -227,6 +226,19 @@ executables:
       - beckn-services
 
 tests:
+  permit-test:
+    main: Main.hs
+    source-dirs: test-permit
+    ghc-options:
+      - -Wall
+      - -Werror
+      - -threaded
+    dependencies:
+      - dynamic-offer-driver-app
+      - bytestring
+      - mobility-core
+      - hspec
+      - time
   driver-app-test:
     main: Main.hs
     source-dirs: test

@@ -599,6 +599,10 @@ Image:
     deleteById:
       kvFunction: deleteWithKV
       where: id
+    deleteByIds:
+      kvFunction: deleteWithKV
+      where:
+        in: [id]
     updateMerchantIdAndCityIdByPersonId:
       kvFunction: updateWithKV
       params: [merchantId, merchantOperatingCityId]
@@ -735,10 +739,12 @@ DocumentVerificationConfig:
     SupportedVehicleClasses:
       enum: "DLValidClasses [Text],RCValidClasses [VehicleClassVariantMap]"
     DocumentType:
-      enum: "DriverLicense,VehicleRegistrationCertificate,Permissions,SubscriptionPlan,ProfilePhoto,AadhaarCard,PanCard,VehiclePermit,VehicleFitnessCertificate,VehicleInsurance,VehiclePUC,ProfileDetails,SocialSecurityNumber,VehicleInspectionForm,DriverInspectionForm,TrainingForm,UploadProfile,GSTCertificate,BackgroundVerification,VehicleFront,VehicleBack,VehicleRight,VehicleLeft,VehicleFrontInterior,VehicleBackInterior,VehicleNOC,BusinessLicense,Odometer,InspectionHub,DriverInspectionHub,KIWADriverCard,KIWATaxiPermit,KvKChamberOfCommerceRegistration,TAXDetails,BankingDetails,VehicleDetails,SchipolAirportAgreement,SchipolSmartcardProof,TXQualityMark,TaxiDriverPermit,TaxiTransportLicense,FinnishIDResidencePermit,BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLinkage,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof,BusinessAgreement"
+      enum: "DriverLicense,VehicleRegistrationCertificate,Permissions,SubscriptionPlan,ProfilePhoto,AadhaarCard,PanCard,VehiclePermit,VehicleFitnessCertificate,VehicleInsurance,VehiclePUC,ProfileDetails,SocialSecurityNumber,VehicleInspectionForm,DriverInspectionForm,TrainingForm,UploadProfile,GSTCertificate,BackgroundVerification,VehicleFront,VehicleBack,VehicleRight,VehicleLeft,VehicleFrontInterior,VehicleBackInterior,VehicleNOC,BusinessLicense,Odometer,InspectionHub,DriverInspectionHub,KIWADriverCard,KIWATaxiPermit,KvKChamberOfCommerceRegistration,TAXDetails,BankingDetails,VehicleDetails,SchipolAirportAgreement,SchipolSmartcardProof,TXQualityMark,TaxiDriverPermit,TaxiTransportLicense,FinnishIDResidencePermit,BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLinkage,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof,BusinessAgreement,RoadTax,SpeedLimiter,ChallanStatus,ApplicantAadhaar,DriverAadhaar"
       derive: "HttpInstance, Bounded, Enum"
     VehicleClassCheckType:
       enum: "Infix,Prefix,Suffix,Exact"
+    DocumentPermitType:
+      enum: "NONE,PICNIC"
     DocumentCategory:
       enum: "Driver,Vehicle,Permission,Training,Fleet,SelfDeclaration"
     DocumentFlowGrouping:
@@ -866,6 +872,7 @@ DocumentVerificationConfig:
     faceMatchSourceDoc: Maybe DocumentType
     allowNonTransportVehicle: Maybe Bool
     aiImageVerificationEnabled: Maybe Bool
+    permitType: Maybe DocumentPermitType
   default:
     order: "0"
     doStrictVerifcation: "true"
@@ -875,11 +882,13 @@ DocumentVerificationConfig:
     applicableTo: "'FLEET_AND_INDIVIDUAL'"
     documentFlowGrouping: "'STANDARD'"
     onboardingType: "'Individual_Commercial_DriverOwned_NoCompany'"
+    permitType: "'NONE'"
   constraints:
     merchantOperatingCityId: PrimaryKey
     vehicleCategory: PrimaryKey
     documentType: PrimaryKey
     onboardingType: PrimaryKey
+    permitType: PrimaryKey
   sqlType:
     dependencyDocumentType: text[]
     supportedVehicleClassesJSON: json
@@ -907,9 +916,10 @@ DocumentVerificationConfig:
     rolesAllowedToUploadDocument: rolesAllowedToUploadDocumentText >>= traverse (readMaybe . Data.Text.unpack)|E
 
   queries:
-    findAllByMerchantOpCityId:
+    findAllByMerchantOpCityIdAndPermitType:
       kvFunction: findAllWithOptionsKV
-      where: merchantOperatingCityId
+      where:
+        and: [merchantOperatingCityId, permitType]
       orderBy:
         field: order
         order: asc
@@ -1918,6 +1928,7 @@ CommonDriverOnboardingDocuments:
     documentImageId: Maybe (Id Image)
     driverId: Maybe (Id Person)
     rcId: Maybe (Id VehicleRegistrationCertificate)
+    entityId: Maybe Text
     documentType: DocumentType
     documentData: CommonDocumentData|NoRelation  # typed per-documentType payload; stored as raw text, parsed/rendered in fromTType/toTType
     rejectReason: Maybe Text
@@ -1936,6 +1947,7 @@ CommonDriverOnboardingDocuments:
     driverId: SecondaryKey
     documentImageId: SecondaryKey
     rcId: "!SecondaryKey"
+    entityId: SecondaryKey
   queries:
     findById:
       kvFunction: findOneWithKV
@@ -1954,6 +1966,21 @@ CommonDriverOnboardingDocuments:
       kvFunction: updateWithKV
       params: [verificationStatus, updatedAt]
       where: id
+    findAllByEntityId:
+      kvFunction: findAllWithKV
+      where: entityId
+    updateDocumentImageIdAndDocumentDataAndStatus:
+      kvFunction: updateOneWithKV
+      params: [documentImageId, documentData, verificationStatus, updatedAt]
+      where: id
+    updateDocumentDataAndStatus:
+      kvFunction: updateOneWithKV
+      params: [documentData, verificationStatus, updatedAt]
+      where: id
+    deleteByIds:
+      kvFunction: deleteWithKV
+      where:
+        in: [id]
   extraIndexes:
     - columns: [rcId]
   extraOperations:

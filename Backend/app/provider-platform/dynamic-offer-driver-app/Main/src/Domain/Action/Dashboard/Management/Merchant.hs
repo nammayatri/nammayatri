@@ -1332,6 +1332,11 @@ castDDocumentType = \case
   DVC.TermsAndConditions -> Common.TermsAndConditions
   DVC.LedgerAdjustmentProof -> Common.LedgerAdjustmentProof
   DVC.BusinessAgreement -> Common.BusinessAgreement
+  DVC.RoadTax -> Common.RoadTax
+  DVC.SpeedLimiter -> Common.SpeedLimiter
+  DVC.ChallanStatus -> Common.ChallanStatus
+  DVC.ApplicantAadhaar -> Common.ApplicantAadhaar
+  DVC.DriverAadhaar -> Common.DriverAadhaar
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentUpdate ::
@@ -1454,6 +1459,11 @@ castDocumentType = \case
   Common.TermsAndConditions -> DVC.TermsAndConditions
   Common.LedgerAdjustmentProof -> DVC.LedgerAdjustmentProof
   Common.BusinessAgreement -> DVC.BusinessAgreement
+  Common.RoadTax -> DVC.RoadTax
+  Common.SpeedLimiter -> DVC.SpeedLimiter
+  Common.ChallanStatus -> DVC.ChallanStatus
+  Common.ApplicantAadhaar -> DVC.ApplicantAadhaar
+  Common.DriverAadhaar -> DVC.DriverAadhaar
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentCreate ::
@@ -1533,6 +1543,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
         documentOnboardingStage = SDO.castDocumentOnboardingStageFromCommon <$> documentOnboardingStage,
         isDefaultVerifiedOnManualVerification = Nothing,
         allowNonTransportVehicle = Nothing,
+        permitType = Just DVC.NONE,
         ..
       }
   where
