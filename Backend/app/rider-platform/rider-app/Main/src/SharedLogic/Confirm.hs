@@ -603,6 +603,7 @@ buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exo
           fareSettlementType = quote.fareSettlementType,
           isDashboardRequest = searchRequest.isDashboardRequest,
           isWhatsappRequest = searchRequest.isWhatsappRequest,
+          partnerOrgId = searchRequest.partnerOrgId,
           tripCategory = quote.tripCategory,
           initiatedBy = searchRequest.initiatedBy,
           hasStops = searchRequest.hasStops,

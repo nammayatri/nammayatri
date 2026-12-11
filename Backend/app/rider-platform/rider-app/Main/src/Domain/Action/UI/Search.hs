@@ -864,6 +864,8 @@ buildSearchRequest searchRequestId mbClientId person pickup merchantOperatingCit
         totalRidesCount,
         isDashboardRequest = Just isDashboardRequest,
         isWhatsappRequest = mbIsWhatsappRequest,
+        -- Set after the search by the rideSearch handler, from the token (API/UI/Search.hs).
+        partnerOrgId = Nothing,
         placeNameSource = mbPlaceNameSource,
         initiatedBy = Nothing,
         driverIdentifier = mbDriverReferredInfo,
