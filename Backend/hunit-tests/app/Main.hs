@@ -22,6 +22,7 @@ import qualified RewardsCouponPoolTests
 import qualified RewardsCouponTemplatedTests
 import qualified RewardsEvaluatorTests
 import qualified SharedCabBlacklistTests
+import qualified StaffCreationTests
 import Test.Tasty (defaultMain, testGroup)
 import qualified TollDecisionTests
 import qualified WelcomeEmailTemplateTests
@@ -45,6 +46,10 @@ main = do
         testGroup
           "Security Unit Tests"
           [ CsvSanitizationTests.csvSanitizationTests
+          ],
+        testGroup
+          "Parking Staff Creation"
+          [ StaffCreationTests.tests
           ],
         testGroup
           "Dashboard Welcome Email"

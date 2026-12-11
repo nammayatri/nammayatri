@@ -27,6 +27,7 @@ where
 import qualified Domain.Action.Dashboard.Person as DPerson
 import qualified Domain.Types.Merchant as DMerchant
 import Kernel.Prelude
+import Kernel.Types.APISuccess (APISuccess)
 import Kernel.Types.Id
 import Kernel.Utils.Common (FlowHandlerR, FlowServerR)
 import Servant
@@ -45,6 +46,10 @@ type API =
              :> DashboardAuth 'DASHBOARD_USER
              :> ReqBody '[JSON] DPerson.BulkUpsertPersonReq
              :> Post '[JSON] DPerson.BulkUpsertPersonResp
+           :<|> "setClusters"
+             :> DashboardAuth 'DASHBOARD_USER
+             :> ReqBody '[JSON] DPerson.SetPersonClustersReq
+             :> Post '[JSON] APISuccess
            :<|> "list"
              :> DashboardAuth 'DASHBOARD_USER
              :> QueryParam "searchString" Text
@@ -57,13 +62,17 @@ type API =
        )
 
 handler :: DashboardLoginFlow r => FlowServerR r API
-handler merchantId = bulkUpsert merchantId :<|> bulkUpsert merchantId :<|> listPerson merchantId
+handler merchantId = bulkUpsert merchantId :<|> bulkUpsert merchantId :<|> setClusters merchantId :<|> listPerson merchantId
 
 -- Both route names share one handler: the upsert semantics were always what the
 -- action did, so the deprecated bulkCreate path keeps working unchanged.
 bulkUpsert :: DashboardLoginFlow r => ShortId DMerchant.Merchant -> TokenInfo -> DPerson.BulkUpsertPersonReq -> FlowHandlerR r DPerson.BulkUpsertPersonResp
 bulkUpsert merchantId tokenInfo req =
   withDashboardDbFlowHandlerAPI (DPerson.bulkUpsert tokenInfo merchantId req)
+
+setClusters :: DashboardLoginFlow r => ShortId DMerchant.Merchant -> TokenInfo -> DPerson.SetPersonClustersReq -> FlowHandlerR r APISuccess
+setClusters merchantId tokenInfo req =
+  withDashboardDbFlowHandlerAPI (DPerson.setPersonClusters tokenInfo merchantId req)
 
 listPerson :: DashboardLoginFlow r => ShortId DMerchant.Merchant -> TokenInfo -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Integer -> Maybe Integer -> FlowHandlerR r DPerson.ListPTEmployeeRes
 listPerson merchantId tokenInfo mbSearchString mbRoleName mbEntityShortId mbTokenNo mbLimit =
