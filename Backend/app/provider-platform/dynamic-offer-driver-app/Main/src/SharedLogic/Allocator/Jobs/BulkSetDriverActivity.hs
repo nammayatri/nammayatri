@@ -4,6 +4,7 @@ module SharedLogic.Allocator.Jobs.BulkSetDriverActivity (bulkSetDriverActivityJo
 
 import qualified Domain.Action.UI.Driver as DDriver
 import qualified Domain.Types.Common as DCommon
+import qualified Domain.Types.DriverInformation as DDriverInfo
 import qualified Domain.Types.Person as DP
 import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Kernel.External.Notification.FCM.Types as FCM
