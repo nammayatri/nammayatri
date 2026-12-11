@@ -9,11 +9,11 @@ DashboardAlert:
 
   types:
     RequestorType:
-      enum: "SystemGenerated, DriverGenerated"
+      enum: "SystemGenerated, DriverGenerated, StaffGenerated, CustomerGenerated"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
 
     RequesteeType:
-      enum: "FleetOwner, Driver"
+      enum: "FleetOwner, Driver, TicketPlace"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
 
   fields:
