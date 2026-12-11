@@ -2412,6 +2412,9 @@ types:
   ProcessedDriverInfo:
     - driverId: Id Driver
     - phoneNo: "!Text"
+    - fleetLink: Maybe DriverFleetLinkOutcome
+  DriverFleetLinkOutcome:
+    - enum: "INVITED, INVITE_RESENT, ALREADY_IN_FLEET, REQUEST_ACCEPTED"
   AddDriversResp:
     - processedDrivers: [ProcessedDriverInfo]
     - unprocessedEntities: "[!Text]"
