@@ -210,6 +210,11 @@ data DocumentType
   | TermsAndConditions
   | LedgerAdjustmentProof
   | BusinessAgreement
+  | RoadTax
+  | SpeedLimiter
+  | ChallanStatus
+  | ApplicantAadhaar
+  | DriverAadhaar
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 

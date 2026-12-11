@@ -1021,6 +1021,11 @@ castDocumentType = \case
   Domain.Types.DocumentVerificationConfig.TermsAndConditions -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.TermsAndConditions
   Domain.Types.DocumentVerificationConfig.LedgerAdjustmentProof -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.LedgerAdjustmentProof
   Domain.Types.DocumentVerificationConfig.BusinessAgreement -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.BusinessAgreement
+  Domain.Types.DocumentVerificationConfig.RoadTax -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.RoadTax
+  Domain.Types.DocumentVerificationConfig.SpeedLimiter -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.SpeedLimiter
+  Domain.Types.DocumentVerificationConfig.ChallanStatus -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ChallanStatus
+  Domain.Types.DocumentVerificationConfig.ApplicantAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ApplicantAadhaar
+  Domain.Types.DocumentVerificationConfig.DriverAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.DriverAadhaar
 
 -- Shared document-onboarding helpers (moved from Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate):
 -- these are used across RC, PAN, Aadhaar, DL, GST and Idfy webhook flows.

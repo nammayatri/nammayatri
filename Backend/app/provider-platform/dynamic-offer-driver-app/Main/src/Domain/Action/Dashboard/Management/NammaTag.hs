@@ -1325,7 +1325,7 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       invalidateConfigInMem LYT.MerchantServiceUsageConfigDriver
     LYT.DocumentVerificationConfig -> do
       cfg :: DDVC.DocumentVerificationConfig <- parseConfigData req.configData
-      SQDVC.create cfg
+      SQDVC.create cfg {DDVC.permitType = Just (fromMaybe DDVC.NONE cfg.permitType)}
       invalidateConfigInMem LYT.DocumentVerificationConfig
       invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
     LYT.GoHomeConfig -> do

@@ -766,6 +766,11 @@ mapDocumentType Common.LegalEntityCompanyDetails = DVC.LegalEntityCompanyDetails
 mapDocumentType Common.TermsAndConditions = DVC.TermsAndConditions
 mapDocumentType Common.LedgerAdjustmentProof = DVC.LedgerAdjustmentProof
 mapDocumentType Common.BusinessAgreement = DVC.BusinessAgreement
+mapDocumentType Common.RoadTax = DVC.RoadTax
+mapDocumentType Common.SpeedLimiter = DVC.SpeedLimiter
+mapDocumentType Common.ChallanStatus = DVC.ChallanStatus
+mapDocumentType Common.ApplicantAadhaar = DVC.ApplicantAadhaar
+mapDocumentType Common.DriverAadhaar = DVC.DriverAadhaar
 
 postDriverRegistrationDocumentUpload :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Common.UploadDocumentReq -> Flow Common.UploadDocumentResp
 postDriverRegistrationDocumentUpload merchantShortId opCity driverId_ req = do
@@ -914,6 +919,7 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
                   documentType = mapDocumentType documentType,
                   driverId = Just driverPersonId,
                   rcId = mbVehicleRcId,
+                  entityId = Nothing,
                   documentData = typedDocumentData,
                   rejectReason = Nothing,
                   verificationStatus = Documents.MANUAL_VERIFICATION_REQUIRED,
