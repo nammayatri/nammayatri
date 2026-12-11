@@ -103,6 +103,7 @@ import qualified SharedLogic.DriverIdleTime as DriverIdleTime
 import qualified SharedLogic.DriverPool as SDP
 import qualified SharedLogic.DriverPool.AvailableForRides as AvailableForRides
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
+import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FareCalculator as Fare
 import SharedLogic.FarePolicy
@@ -934,7 +935,11 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
         else do
           result :: Either SomeException Bool <- C.try $ do
             now <- getCurrentTime
-            mbFreshPoolData <- listToMaybe <$> DPD.getDriverPoolDataBatch [driverId]
+            mbFreshPoolData <-
+              listToMaybe
+                <$> ( DPD.getDriverPoolDataBatch [driverId]
+                        >>= DPDBuilder.refreshPreferenceLocks merchant.onlinePayment (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled)
+                    )
             walletMinBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
             fleetPaysSubscription <- isFleetWalletSubscriptionCity transporterConfig
             let stillHasTierSelected = maybe False ((dp.driverPoolResult.serviceTier `elem`) . (.selectedServiceTiers)) mbFreshPoolData

@@ -54,6 +54,7 @@ import qualified Domain.Types.HyperVergeVerification as DHV
 import qualified Domain.Types.IdfyVerification as DIdfy
 import qualified Domain.Types.Image as Domain
 import qualified Domain.Types.Image as Image
+import Domain.Types.Lockable (lockable)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Merchant as DTM
 import qualified Domain.Types.MerchantMessage as DMM
@@ -263,12 +264,12 @@ checkAndUpdateAirConditioned isDashboard isAirConditioned personId merchantOpCit
     when (driverInfo.acUsageRestrictionType `elem` [DI.ToggleAllowed, DI.NoRestriction]) $
       DIQuery.updateAcUsageRestrictionAndScore DI.ToggleNotAllowed (Just 0.0) personId
   mbRc <- runInReplica $ QRC.findLastVehicleRCWrapper vehicle.registrationNo
-  QVehicle.updateAirConditioned (Just isAirConditioned) downgradeReason personId
+  QVehicle.updateAirConditioned (lockable (Just isAirConditioned)) downgradeReason personId
   whenJust mbRc $ \rc -> QRC.updateAirConditioned (Just isAirConditioned) rc.id
   when shouldUpdateServiceTiers $ do
     let acRestricted = isAirConditioned && not (checkIfACAllowedForDriver driverInfo (catMaybes serviceTierACThresholds))
         driverInfo' = if acRestricted then driverInfo {DI.airConditionScore = Just 0.0} else driverInfo
-        vehicle' = vehicle {DV.airConditioned = Just isAirConditioned}
+        vehicle' = vehicle {DV.airConditioned = lockable (Just isAirConditioned)}
     recomputeSelectedServiceTiers (Just driverInfo') (Just vehicle') Nothing (Just cityVehicleServiceTiers) personId merchantOpCityId
 
 checkIfACAllowedForDriver :: DI.DriverInformation -> [Double] -> Bool
@@ -426,7 +427,7 @@ makeFullVehicleFromRC vehicleServiceTiers driverInfo driver merchantId_ certific
   addSelectedServiceTiers (DL.nub (availableServiceTiersForDriver <> ratingGatedTiers)) vehicle
   where
     addSelectedServiceTiers :: [DVST.ServiceTierType] -> Vehicle -> Vehicle
-    addSelectedServiceTiers serviceTiers Vehicle {..} = Vehicle {selectedServiceTiers = serviceTiers, ..}
+    addSelectedServiceTiers serviceTiers Vehicle {..} = Vehicle {selectedServiceTiers = lockable serviceTiers, ..}
 
 makeVehicleFromRC :: Id Person -> Id DTM.Merchant -> Text -> VehicleRegistrationCertificate -> Id DMOC.MerchantOperatingCity -> UTCTime -> Maybe [Text] -> Vehicle
 makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now vehicleTag = do
@@ -447,15 +448,15 @@ makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now 
       vehicleClass = fromMaybe "Unknown" rc.vehicleClass,
       merchantOperatingCityId = Just merchantOpCityId,
       vehicleName = Nothing,
-      airConditioned = rc.airConditioned,
+      airConditioned = lockable rc.airConditioned,
       oxygen = rc.oxygen,
       ventilator = rc.ventilator,
       luggageCapacity = rc.luggageCapacity,
       vehicleRating = rc.vehicleRating,
       vehicleRatingRemark = rc.vehicleRatingRemark,
       mYManufacturing = rc.mYManufacturing,
-      selectedServiceTiers = [],
-      selectedAutoAcceptTiers = Nothing,
+      selectedServiceTiers = lockable [],
+      selectedAutoAcceptTiers = lockable Nothing,
       downgradeReason = Nothing,
       createdAt = now,
       updatedAt = now,

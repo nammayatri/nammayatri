@@ -134,6 +134,7 @@ import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeSdkLogs as DomainHVSdkLogs
 import qualified Domain.Types.IdfyVerification as IV
 import qualified Domain.Types.Image as DImage
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantMessage (MediaChannel (..), MessageKey (..))
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -185,6 +186,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.Status (ResponseStatus (..))
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.EventTracking as SEVT
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
@@ -459,7 +461,8 @@ buildDriverListItem ::
 buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver rcById fleetOwnerById fleetOwnerInfoById now (person, driverInformation, mbVehicle) = do
   phoneNo <- mapM decrypt person.mobileNumber
   let mbFda = HM.lookup person.id fleetAssocByDriver
-      mbActiveFda = mfilter (QFDA.isActiveFleetAssociation now) mbFda
+  mbLockedFda <- DPLocks.lockCashRide driverInformation mbFda
+  let mbActiveFda = mfilter (QFDA.isActiveFleetAssociation now) mbFda
       mbFleetOwnerCashRide = mbFda >>= \fda -> HM.lookup fda.fleetOwnerId fleetOwnerInfoById >>= (.enableCashRide)
       mbOnboardingFda
         | driverInformation.onboardingAs == Just DrInfo.INDIVIDUAL = Nothing
@@ -517,7 +520,7 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
         recentFleetInfo = mbRecentFleetInfo,
         hasActiveRc = HS.member person.id driversWithActiveRc,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInformation.disabledReasonFlag,
-        enableCashRide = Just $ QFDA.effectiveEnableCashRide now driverInformation.enableCashRide mbFda mbFleetOwnerCashRide,
+        enableCashRide = Just $ QFDA.effectiveEnableCashRide now (ownValue driverInformation.enableCashRide) mbLockedFda mbFleetOwnerCashRide,
         linkedVehicleInfo
       }
   where
@@ -1966,7 +1969,7 @@ postDriverVehicleAppendSelectedServiceTiers merchantShortId opCity driverId req 
   forM_ req.selected_service_tiers $ \serviceTier ->
     CQVST.findByServiceTierTypeAndCityId serviceTier merchantOpCityId Nothing >>= fromMaybeM (VehicleServiceTierNotFound $ show serviceTier)
   vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleDoesNotExist personId.getId)
-  let currentTiers = vehicle.selectedServiceTiers
+  let currentTiers = ownValue vehicle.selectedServiceTiers
       newTiers = nub $ currentTiers ++ req.selected_service_tiers
   QVehicle.updateSelectedServiceTiers newTiers personId
   logTagInfo "dashboard -> appendSelectedServiceTiers : " (show personId <> " added tiers: " <> show req.selected_service_tiers)
@@ -1981,7 +1984,7 @@ postDriverVehicleRemoveSelectedServiceTiers merchantShortId opCity driverId req 
   driver <- B.runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   unless (merchant.id == driver.merchantId && merchantOpCityId == driver.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
   vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleDoesNotExist personId.getId)
-  let newTiers = filter (`notElem` req.selected_service_tiers) vehicle.selectedServiceTiers
+  let newTiers = filter (`notElem` req.selected_service_tiers) (ownValue vehicle.selectedServiceTiers)
   QVehicle.updateSelectedServiceTiers newTiers personId
   logTagInfo "dashboard -> removeSelectedServiceTiers : " (show personId <> " removed tiers: " <> show req.selected_service_tiers)
   pure Success
