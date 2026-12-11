@@ -451,6 +451,7 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
             skipQueue = mbExistingSpLoc >>= (.skipQueue),
             poolingMode = request.poolingMode <|> (mbExistingSpLoc >>= (.poolingMode)),
             isDriverSelectionEnabled = mbExistingSpLoc >>= (.isDriverSelectionEnabled),
+            queueGeomGeoJson = request.queueGeom <|> (mbExistingSpLoc >>= (.queueGeomGeoJson)),
             ..
           }
 
@@ -1955,7 +1956,8 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
                 boothSpecificFleet = Nothing,
                 skipQueue = Nothing,
                 poolingMode = mbPoolingMode,
-                isDriverSelectionEnabled = mbIsDriverSelectionEnabled
+                isDriverSelectionEnabled = mbIsDriverSelectionEnabled,
+                queueGeomGeoJson = Nothing
               }
           gateInfo =
             DGI.GateInfo
