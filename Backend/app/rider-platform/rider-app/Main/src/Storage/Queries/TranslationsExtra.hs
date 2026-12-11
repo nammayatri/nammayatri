@@ -11,6 +11,9 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.Translations as Beam
 import Storage.Queries.OrphanInstances.Translations ()
 
+deleteById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Domain.Types.Translations.Translations -> m ()
+deleteById translationId = deleteWithKV [Se.Is Beam.id $ Se.Eq (getId translationId)]
+
 findAllByMessageKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> m [Domain.Types.Translations.Translations]
 findAllByMessageKey messageKey = findAllWithKV [Se.Is Beam.messageKey $ Se.Eq messageKey]
 
