@@ -177,6 +177,7 @@ apis:
       query:
         - documentType: DocumentType
         - vehicleCategory: VehicleCategory
+        - role: DocumentVerificationConfigRole
       auth: ApiAuthV2
       response:
         type: DocumentVerificationConfigRes
@@ -186,6 +187,8 @@ apis:
       mandatoryQuery:
         - documentType: DocumentType
         - category: VehicleCategory
+      query:
+        - role: DocumentVerificationConfigRole
       request:
         type: DocumentVerificationConfigUpdateReq
       response:
@@ -196,6 +199,8 @@ apis:
       mandatoryQuery:
         - documentType: DocumentType
         - category: VehicleCategory
+      query:
+        - role: DocumentVerificationConfigRole
       request:
         type: DocumentVerificationConfigCreateReq
       response:
@@ -361,6 +366,8 @@ apis:
   - POST: # UpdateOnboardingVehicleVariantMappingAPI
       endpoint: /updateOnboardingVehicleVariantMapping
       auth: ApiAuthV2
+      query:
+        - role: DocumentVerificationConfigRole
       multipart:
         type: UpdateOnboardingVehicleVariantMappingReq
       response:
@@ -1510,6 +1517,9 @@ types:
     - geom: "Maybe !Text"
   MerchantDocumentRoleT:
     - enum: "Driver,FleetOwner,Operator,Rider,Admin"
+    - derive: "HttpInstance"
+  DocumentVerificationConfigRole:
+    - enum: "FLEET_OWNER,FLEET_BUSINESS"
     - derive: "HttpInstance"
   MerchantDocumentItem:
     - id: "!Text"

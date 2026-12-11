@@ -32,6 +32,7 @@ import Domain.Types.DocumentVerificationConfig as DTO
     SupportedVehicleClasses,
   )
 import Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.Person as DP
 import Domain.Types.VehicleCategory
 import qualified Domain.Types.VehicleCategory as DTV
 import Kernel.Prelude
@@ -55,23 +56,24 @@ findAllByMerchantOpCityId id mbConfigVersionMap =
     Nothing
     (Queries.findAllByMerchantOpCityId Nothing Nothing id)
 
-findByMerchantOpCityIdAndDocumentTypeAndCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> VehicleCategory -> Maybe [LYT.ConfigVersionMap] -> m (Maybe DTO.DocumentVerificationConfig)
-findByMerchantOpCityIdAndDocumentTypeAndCategory merchantOpCityId documentType category mbConfigVersionMap =
-  find (\config -> config.vehicleCategory == category && config.documentType == documentType) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
+findByMerchantOpCityIdAndDocumentTypeAndCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> VehicleCategory -> Maybe DP.Role -> Maybe [LYT.ConfigVersionMap] -> m (Maybe DTO.DocumentVerificationConfig)
+findByMerchantOpCityIdAndDocumentTypeAndCategory merchantOpCityId documentType category mbRole mbConfigVersionMap =
+  find (\config -> config.role == fromMaybe DP.DRIVER mbRole && config.vehicleCategory == category && config.documentType == documentType) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
 
-findByMerchantOpCityIdAndDocumentType :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
-findByMerchantOpCityIdAndDocumentType merchantOpCityId documentType mbConfigVersionMap =
-  filter (\config -> config.documentType == documentType) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
+findByMerchantOpCityIdAndDocumentType :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> Maybe DP.Role -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
+findByMerchantOpCityIdAndDocumentType merchantOpCityId documentType mbRole mbConfigVersionMap =
+  filter (\config -> config.role == fromMaybe DP.DRIVER mbRole && config.documentType == documentType) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
 
-findByMerchantOpCityIdAndCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> VehicleCategory -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
-findByMerchantOpCityIdAndCategory merchantOpCityId category mbConfigVersionMap =
-  filter (\config -> config.vehicleCategory == category) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
+findByMerchantOpCityIdAndCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> VehicleCategory -> Maybe DP.Role -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
+findByMerchantOpCityIdAndCategory merchantOpCityId category mbRole mbConfigVersionMap =
+  filter (\config -> config.role == fromMaybe DP.DRIVER mbRole && config.vehicleCategory == category) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
 
-findByMerchantOpCityIdAndDocumentTypeAndDefaultEnabledOnManualVerification :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> Bool -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
-findByMerchantOpCityIdAndDocumentTypeAndDefaultEnabledOnManualVerification merchantOpCityId documentType isDefaultEnabledOnManualVerification mbConfigVersionMap =
+findByMerchantOpCityIdAndDocumentTypeAndDefaultEnabledOnManualVerification :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> Bool -> Maybe DP.Role -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
+findByMerchantOpCityIdAndDocumentTypeAndDefaultEnabledOnManualVerification merchantOpCityId documentType isDefaultEnabledOnManualVerification mbRole mbConfigVersionMap =
   filter
     ( \config ->
-        config.documentType == documentType
+        config.role == fromMaybe DP.DRIVER mbRole
+          && config.documentType == documentType
           && config.isDefaultEnabledOnManualVerification == isDefaultEnabledOnManualVerification
     )
     <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
@@ -92,5 +94,5 @@ clearCache merchantOpCityId = do
 update :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DocumentVerificationConfig -> m ()
 update = Queries.update
 
-updateSupportedVehicleClassesJSON :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> SupportedVehicleClasses -> DTV.VehicleCategory -> m ()
+updateSupportedVehicleClassesJSON :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> SupportedVehicleClasses -> DTV.VehicleCategory -> DP.Role -> m ()
 updateSupportedVehicleClassesJSON = Queries.updateSupportedVehicleClassesJSON

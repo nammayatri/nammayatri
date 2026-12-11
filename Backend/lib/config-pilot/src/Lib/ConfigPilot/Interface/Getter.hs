@@ -7,6 +7,7 @@ module Lib.ConfigPilot.Interface.Getter
     ValidatedEntityKey (..),
     OwnershipCheckEnabledKey (..),
     invalidateConfigInMem,
+    invalidateConfigsInMem,
   )
 where
 
@@ -17,7 +18,7 @@ import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Storage.InMem as IM
 import Kernel.Types.Id
 import Kernel.Utils.Logging (logDebug)
-import Lib.ConfigPilot.Config.GetterInternal (OwnershipCheckEnabledKey (..), PersonIdKey (..), ValidatedEntityKey (..), configPilotInMemKey, getCodeVersion, getConfigImpl, invalidateConfigInMem, selectActiveElementVersions)
+import Lib.ConfigPilot.Config.GetterInternal (OwnershipCheckEnabledKey (..), PersonIdKey (..), ValidatedEntityKey (..), configPilotInMemKey, getCodeVersion, getConfigImpl, invalidateConfigInMem, invalidateConfigsInMem, selectActiveElementVersions)
 import Lib.ConfigPilot.Interface.Types (ConfigDimensions (..))
 import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Yudhishthira.Types as LYT
