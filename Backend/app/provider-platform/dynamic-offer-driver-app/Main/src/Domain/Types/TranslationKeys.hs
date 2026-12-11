@@ -21,6 +21,7 @@ module Domain.Types.TranslationKeys
     DummyRideSkipReason (..),
     dummyRideSkipReasonText,
     PushWord (..),
+    FareSplitText (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
     documentRejectReasonText,
@@ -97,6 +98,7 @@ data TranslationKey
   | -- A rider-feedback badge, by the key the rider platform sends with it
     FeedbackBadge_Name Text
   | OfferRedemption_Message DOffer.DriverRedemptionMethod
+  | OfferRedemption_FareSplit FareSplitText
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -143,6 +145,7 @@ instance Show TranslationKey where
     DocumentField_ImageText d f n -> dotted ["DocumentField", "ImageText", keyName d, f, n]
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
+    OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -176,7 +179,8 @@ instance IsTranslationKey TranslationKey where
         map ServiceTier_LongDescription serviceTiers,
         map OnboardingAs_Name [DI.FLEET_DRIVER, DI.INDIVIDUAL],
         map PushValue_Word [minBound .. maxBound],
-        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION]
+        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
+        map OfferRedemption_FareSplit [minBound .. maxBound]
       ]
     where
       documentTypes = [minBound .. maxBound]
@@ -228,6 +232,7 @@ instance IsTranslationKey TranslationKey where
     DocumentField_ImageText {} -> Nothing
     FeedbackBadge_Name _ -> Nothing
     OfferRedemption_Message _ -> Nothing
+    OfferRedemption_FareSplit _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =
@@ -328,6 +333,10 @@ dummyRideSkipReasonText = \case
 
 -- | The praise word in the ride-started push.
 data PushWord = OfferAdjective
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The text of the overlay that tells the driver of a fixed-price offer ride paid by hand to collect the fare from the customer and the booth.
+data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The reason shown when a vehicle registration fails a rule.
