@@ -40,6 +40,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime (..), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay)
 import qualified Data.Time as DT
+import qualified Domain.Action.UI.DriverWallet as DDriverWallet
 import Domain.Action.UI.Plan (getPlanAmount)
 import qualified Domain.Types.Image as Fields
 import "beckn-spec" Domain.Types.Invoice (InvoiceType (..), IssuedToType (..))
@@ -53,6 +54,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SubscriptionPurchase as DSP
 import Environment (Flow)
 import qualified Environment as Fields
+import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.External.Types (Language (ENGLISH))
@@ -513,18 +515,21 @@ fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceI
   case (mbInvoiceId, mbInvoiceNumber, mbReferenceId) of
     (Just invoiceId, _, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findById (Id invoiceId)
     (_, Just invoiceNumber, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findByNumber invoiceNumber
-    (_, _, Just referenceId) ->
-      applyFilters
-        <$> maybe
-          (QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbSingleIssuedToType)
-          (\status -> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId mbInvoiceType mbSingleIssuedToType [status] Nothing Nothing)
-          mbStatus
+    -- a deduction invoice's referenceId is its deduction type, shared by many invoices: read below, a page at a time
+    (_, _, Just referenceId)
+      | mbInvoiceType /= Just AggregatedCommission ->
+        applyFilters
+          <$> maybe
+            (QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbSingleIssuedToType)
+            (\status -> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId mbInvoiceType mbSingleIssuedToType [status] Nothing Nothing)
+            mbStatus
     _ ->
-      QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange
+      QFinanceInvoiceExtra.findByMerchantOpCityIdDateRangeAndReference
         merchantOpCityId.getId
         mbFrom
         mbTo
         mbInvoiceType
+        mbReferenceId
         mbStatus
         mbFleetOwnerOrDriverId
         mbSingleIssuedToType
@@ -557,6 +562,24 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
 
+  -- the city's deduction types (not only this page's), for the dashboard's type filter; read alongside the page.
+  -- New types only come with the monthly invoices, so the list is cached for an hour instead of read per call.
+  deductionTypesFork <-
+    awaitableFork "invoiceList->deductionTypes" $
+      if mbInvoiceType == Just AggregatedCommission
+        then do
+          let typesKey = "FinanceInvoice:DeductionTypes:" <> merchantOpCityId.getId
+          referenceIds <-
+            Redis.safeGet typesKey >>= \case
+              Just cached -> pure cached
+              Nothing -> do
+                found <- QFinanceInvoiceExtra.findDistinctReferenceIds merchantOpCityId.getId AggregatedCommission
+                Redis.setExp typesKey found 3600
+                pure found
+          nameOf <- DDriverWallet.walletItemNamer merchantOpCityId ENGLISH referenceIds
+          pure [API.DeductionTypeOption {referenceId, name = nameOf referenceId (DDriverWallet.referenceTypeToItemName (isJust merchant.vatNumber) referenceId)} | referenceId <- referenceIds]
+        else pure []
+
   mbResolvedReferenceId <- forM mbReferenceId $ \referenceId -> maybe referenceId (.bookingId.getId) <$> QRide.findById (Id referenceId)
   invoicesAll <- fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbResolvedReferenceId mbStatus mbTo
 
@@ -571,11 +594,18 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
   let totalItems = length items
       summary = Dashboard.Common.Summary {totalCount = totalItems, count = totalItems}
 
+  -- if the types can't be read, the list still loads; the type filter just offers no options
+  deductionTypes <-
+    L.await Nothing deductionTypesFork >>= \case
+      Right types -> pure types
+      Left err -> logError ("invoice list: deduction types failed: " <> show err) >> pure []
+
   pure $
     API.InvoiceListRes
       { totalItems,
         summary,
-        invoices = items
+        invoices = items,
+        deductionTypes
       }
   where
     buildInvoiceItem :: [(InvoiceType, [FinanceInvoice.Invoice])] -> FinanceInvoice.Invoice -> Flow API.InvoiceListItem
@@ -683,7 +713,8 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
             issuedByTaxNo = mbIssuedByTaxNo,
             recognizedRevenue = recognizedRevenue,
             deferredRevenue = deferredRevenue,
-            linkedInvoices = linkedInvoices
+            linkedInvoices = linkedInvoices,
+            referenceId = invoice.referenceId
           }
 
 -- Alias for generated API
@@ -2008,6 +2039,7 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
     Just storedPdf -> pure storedPdf
     Nothing -> do
       mbQrDataUri <- InvoiceDocument.mkInvoiceQrDataUri chosenInv
+      renderLineItems <- RIFT.lineItemsForRender (Id chosenInv.merchantOperatingCityId) pdfLang chosenInv.invoiceType chosenPdfData.parsedLineItems
       let ctx =
             FRT.buildInvoiceContext
               FRT.BuildInvoiceContextInput
@@ -2016,7 +2048,7 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
                   sellerTradeName = tmplSellerTradeName,
                   appName = tmplAppName,
                   invoice = chosenInv,
-                  lineItems = chosenPdfData.parsedLineItems,
+                  lineItems = renderLineItems,
                   mbTaxTxn = chosenPdfData.mbTaxTxn,
                   mbPaymentMode = chosenPdfData.mbPaymentMethodType,
                   mbCardBrand = chosenPdfData.mbCardBrand,

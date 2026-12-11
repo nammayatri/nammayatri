@@ -115,6 +115,7 @@ import Lib.Types.SpecialLocation hiding (Merchant, MerchantOperatingCity)
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.ActiveDriversList as ADL
 import SharedLogic.Allocator
+import qualified SharedLogic.Allocator.Jobs.AggregatedCommissionInvoiceCreation.AggregatedCommissionInvoiceCreation as AggCommSched
 import SharedLogic.CallBAPInternal (AppBackendBapInternal)
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.CancellationDues as SCD
@@ -307,6 +308,14 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
       now <- getCurrentTime
       createJobIn @_ @'WalletIntegrityCheck (Just booking.providerId) (Just booking.merchantOperatingCityId) 3600 $
         WalletIntegrityCheckJobData {merchantId = booking.providerId, merchantOperatingCityId = booking.merchantOperatingCityId, startTime = addUTCTime (-24 * 3600) now, endTime = now}
+  -- A driver whose deductions go to their own wallet gets their own monthly deduction invoices; starting
+  -- the chain at ride end also covers drivers who joined before it existed.
+  rideEndTime <- getCurrentTime
+  let ledgerInvoicesOn = AggCommSched.ledgerDeductionInvoicesEnabled thresholdConfig.invoiceConfig
+      alreadyScheduled = maybe False (>= rideEndTime) driverInfo.latestScheduledCommissionAggregationPeriodEnd
+  when (isNothing mbFinanceFleetOwnerId && ledgerInvoicesOn && not alreadyScheduled) $
+    fork ("BootstrapAggCommChain:" <> driverId.getId) $
+      AggCommSched.bootstrapAggregatedCommissionChain booking.providerId booking.merchantOperatingCityId driverId.getId BeckInvoice.DRIVER
 
   -- Driver operating-city migration on relocation is handled by kafka-consumers'
   -- RIDE_EVENTS_CONSUMER (Processor.RideEvents.Handlers.handleDriverCityMigration), off the

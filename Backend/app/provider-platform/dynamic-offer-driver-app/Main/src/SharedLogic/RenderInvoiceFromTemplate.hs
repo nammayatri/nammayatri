@@ -2,16 +2,21 @@
 
 module SharedLogic.RenderInvoiceFromTemplate
   ( renderHtml,
+    lineItemsForRender,
   )
 where
 
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as AK
 import qualified Data.Aeson.KeyMap as KM
+import Data.List (nub)
+import qualified Data.Text as T
 import qualified Data.Time as DT
 import qualified Data.Vector as V
 import qualified "beckn-spec" Domain.Types.Invoice
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Domain.Types.TranslationKey (translatedTextToText)
+import qualified Domain.Types.TranslationKeys as TK
 import qualified Kernel.External.Types
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
@@ -19,13 +24,16 @@ import Kernel.Types.Error
 import Kernel.Types.Id (Id, cast)
 import Kernel.Utils.Common
 import qualified Lib.Finance.Domain.Types.InvoiceTemplate as Fields
+import qualified Lib.Finance.Invoice.Interface as InvoiceI
 import qualified Lib.Finance.Invoice.RenderTemplate as RT
 import qualified Lib.Finance.Storage.Beam.BeamFlow
 import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow
 import qualified Lib.Yudhishthira.Tools.DebugLog as LYDL
 import qualified Lib.Yudhishthira.Types as LYT
+import SharedLogic.Finance.DeductionInvoice (ledgerGroupReferenceType)
 import Storage.Beam.Yudhishthira ()
 import qualified Storage.CachedQueries.InvoiceTemplate as CQIT
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Tools.DynamicLogic (getAppDynamicLogic)
 import qualified Tools.Fields as Fields
 
@@ -97,3 +105,33 @@ renderHtml mocId mbInvoiceType language tz ctx = do
       Just (A.Array xs) -> V.toList xs
       _ -> []
     extractArray _ _ = []
+
+-- | The saved rows as an AggregatedCommission shows them: one row per kind. Rows copied from per-ride
+--   Commission invoices are summed per kind ("<kind> - <booking>" -> "<kind>"); rows built from the
+--   ledger are named in the invoice language from the wallet's item keys. Other invoice types: as saved.
+lineItemsForRender ::
+  (CacheFlow m r, EsqDBFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
+  Kernel.External.Types.Language ->
+  Domain.Types.Invoice.InvoiceType ->
+  [InvoiceI.InvoiceLineItem] ->
+  m [InvoiceI.InvoiceLineItem]
+lineItemsForRender mocId language invoiceType items
+  | invoiceType /= Domain.Types.Invoice.AggregatedCommission = pure items
+  | otherwise = do
+    let rows =
+          [ kindRow {InvoiceI.description = fst (T.breakOn " - " kindRow.description), InvoiceI.quantity = 1, InvoiceI.unitPrice = total, InvoiceI.lineTotal = total}
+            | kind <- nub (kindOf <$> items),
+              let sameKind = filter ((== kind) . kindOf) items,
+              let total = sum ((.lineTotal) <$> sameKind),
+              kindRow : _ <- [sameKind]
+          ]
+        ledgerRef li = if li.itemType == Just InvoiceI.Fare then ledgerGroupReferenceType li.groupId else Nothing
+    nameOf <- CQTranslations.findTranslatedTexts (Just mocId) language (TK.Wallet_Item <$> mapMaybe ledgerRef rows)
+    pure $
+      rows <&> \li -> case ledgerRef li of
+        Just ref -> li {InvoiceI.description = translatedTextToText (nameOf (TK.Wallet_Item ref) li.description)}
+        Nothing -> li
+  where
+    kindOf :: InvoiceI.InvoiceLineItem -> (Maybe Text, Text, Text, Bool)
+    kindOf li = (li.groupId, show li.itemType, show li.descriptionType, li.isExternalCharge)

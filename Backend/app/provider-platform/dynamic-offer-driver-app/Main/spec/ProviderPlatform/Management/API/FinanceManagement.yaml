@@ -547,6 +547,10 @@ types:
     - totalItems: Int
     - summary: Summary
     - invoices: [InvoiceListItem]
+    - deductionTypes: "[DeductionTypeOption]"
+  DeductionTypeOption:
+    - referenceId: "!Text"
+    - name: TranslatedText
   InvoiceListItem:
     - invoiceId: "!Text"
     - invoiceNumber: "!Text"
@@ -589,6 +593,7 @@ types:
     - recognizedRevenue: Maybe HighPrecMoney
     - deferredRevenue: Maybe HighPrecMoney
     - linkedInvoices: "[LinkedInvoices]"
+    - referenceId: "Maybe !Text"
 
   LinkedInvoices:
     - invoiceType: InvoiceType

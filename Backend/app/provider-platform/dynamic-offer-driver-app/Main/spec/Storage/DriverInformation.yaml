@@ -183,6 +183,7 @@ DriverInformation:
     addressDocumentType: Maybe AddressDocumentType # deprecated: moved to driver_identity_info;
     nomineeName: Maybe Text # deprecated: moved to driver_identity_info;
     nomineeRelationship: Maybe Text # deprecated: moved to driver_identity_info;
+    latestScheduledCommissionAggregationPeriodEnd: Maybe UTCTime # latest period an AggregatedCommission job has been enqueued for; enqueue-time idempotency marker
 
   default:
     active: "false"
@@ -313,6 +314,10 @@ DriverInformation:
     updateIsNew:
       kvFunction: updateOneWithKV
       params: [isNew]
+      where: driverId
+    updateLatestScheduledCommissionAggregationPeriodEnd:
+      kvFunction: updateOneWithKV
+      params: [latestScheduledCommissionAggregationPeriodEnd]
       where: driverId
     updateAadhaarVerifiedState:
       kvFunction: updateOneWithKV

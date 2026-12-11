@@ -88,6 +88,7 @@ data DriverInformationT f = DriverInformationT
     lastEnabledOn :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     lastOfflineTime :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     latestScheduledBooking :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
+    latestScheduledCommissionAggregationPeriodEnd :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     latestScheduledPickupLat :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     latestScheduledPickupLon :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     maxPickupRadius :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),
