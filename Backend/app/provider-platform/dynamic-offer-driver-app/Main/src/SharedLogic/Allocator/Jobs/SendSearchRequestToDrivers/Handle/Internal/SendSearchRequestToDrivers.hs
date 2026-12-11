@@ -664,8 +664,16 @@ buildSearchRequestForDriverWith driverReads searchTry searchReq tripQuoteDetails
   let dpRes = dpwRes.driverPoolResult
   let driverStats = M.lookup dpRes.driverId.getId driverReads.driverStatsById
   tripQuoteDetail <- HashMap.lookup dpRes.serviceTier tripQuoteDetailsHashMap & fromMaybeM (VehicleServiceTierNotFound $ show dpRes.serviceTier)
-  -- A driver missing from the pipeline result (failed reply) falls back to a single ZCOUNT.
-  parallelSearchRequestCount <- Just <$> maybe (SDP.getValidSearchRequestCount searchReq.providerId dpRes.driverId now) pure (M.lookup dpRes.driverId.getId driverReads.parallelCountById)
+  -- A driver missing from the pipeline result (failed reply) falls back to a single ZCOUNT. If that
+  -- fails too the count stays unknown (Nothing) and the row is still built: it must not abort the batch.
+  parallelSearchRequestCount <- case M.lookup dpRes.driverId.getId driverReads.parallelCountById of
+    Just count -> pure (Just count)
+    Nothing ->
+      withTryCatch "parallelSearchRequestCount" (SDP.getValidSearchRequestCount searchReq.providerId dpRes.driverId now) >>= \case
+        Right count -> pure (Just count)
+        Left err -> do
+          logWarning $ "Could not read parallel request count of driver " <> dpRes.driverId.getId <> ", leaving it unknown: " <> show err
+          pure Nothing
 
   let driverCoinsRewardedOnGoldTierRideRequest = join $ M.lookup dpRes.serviceTier coinConfigCache
 
