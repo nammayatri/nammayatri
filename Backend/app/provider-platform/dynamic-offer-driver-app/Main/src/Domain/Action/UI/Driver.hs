@@ -1480,6 +1480,11 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
   vehicleMB <- QVehicle.findById person.id
   mbVehicleDims <- mapM vehicleDims vehicleMB
+  -- What the driver sees: their rows with the fleet's and campaigns' locks applied.
+  mbLocked <- forM vehicleMB $ \vehicle -> snd <$> DPP.withPreferenceLocks merchantOpCityId (DPP.DriverRecords person driverInfo vehicle)
+  let shownInfo = maybe driverInfo (\locked -> locked.driverInfo) mbLocked
+      shownVehicle = maybe vehicleMB (\locked -> Just locked.vehicle) mbLocked
+      shownTags = maybe person.driverTag (\locked -> locked.person.driverTag) mbLocked
   DriverSpecificSubscriptionData {mbDriverPlan = driverPlan, ..} <- getDriverSpecificSubscriptionDataWithSubsConfig (person.id, transporterConfig.merchantId, merchantOpCityId) transporterConfig driverInfo vehicleMB serviceName
   fleetPaysSubscription <- if serviceName == Plan.YATRI_SUBSCRIPTION then DAPlan.isFleetPayingSubscription person.id transporterConfig else pure False
   now <- getCurrentTime
@@ -1527,7 +1532,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
               return False
             else return driverInfo.onRide
       else return driverInfo.onRide
-  let driverTags = Yudhishthira.convertTags $ fromMaybe [] person.driverTag
+  let driverTags = Yudhishthira.convertTags $ fromMaybe [] shownTags
   let mbDriverSafetyTag = Yudhishthira.accessTagKey (LYT.TagName "SafetyCohort") driverTags
       mbDriverSafetyScore = Yudhishthira.accessTagKey (LYT.TagName "SafetyScore") driverTags
       mbDriverOverchargingTag = Yudhishthira.accessTagKey (LYT.TagName "DriverChargingBehaviour") driverTags
@@ -1571,7 +1576,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         mobileNumber = decMobNum,
         mobileCountryCode = person.mobileCountryCode,
         email = person.email,
-        linkedVehicle = makeVehicleAPIEntity mbDefaultServiceTier <$> mbVehicleDims <*> vehicleMB,
+        linkedVehicle = makeVehicleAPIEntity mbDefaultServiceTier <$> mbVehicleDims <*> shownVehicle,
         active = driverInfo.active,
         onRide = onRideFlag,
         enabled = driverInfo.enabled,
@@ -1589,9 +1594,9 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         canDowngradeToSedan = driverInfo.canDowngradeToSedan,
         canDowngradeToHatchback = driverInfo.canDowngradeToHatchback,
         canDowngradeToTaxi = driverInfo.canDowngradeToTaxi,
-        canSwitchToRental = driverInfo.canSwitchToRental,
-        canSwitchToInterCity = driverInfo.canSwitchToInterCity,
-        canSwitchToIntraCity = driverInfo.canSwitchToIntraCity,
+        canSwitchToRental = shownInfo.canSwitchToRental,
+        canSwitchToInterCity = shownInfo.canSwitchToInterCity,
+        canSwitchToIntraCity = shownInfo.canSwitchToIntraCity,
         mode = driverInfo.mode,
         payerVpa = driverPlan >>= (.payerVpa),
         blockStateModifier = driverInfo.blockStateModifier,
@@ -1742,7 +1747,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
     if rebuildsTiers || isJust req.enableCashRide
       then
         Just
-          <$> DPP.enforceFleetPolicy
+          <$> DPP.enforcePreferenceLocks
             person
             merchantOpCityId
             DPP.noPreferenceUpdate
@@ -1956,6 +1961,7 @@ buildOperatorInfo person = do
 
 makeDriverInformationRes :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, BeamFlow m r, HasKafkaProducer r) => Id DMOC.MerchantOperatingCity -> DriverEntityRes -> DriverInformation -> DM.Merchant -> Maybe DR.DriverReferral -> DriverStats -> DDGR.CachedGoHomeRequest -> Maybe [LYT.TagNameValueExpiry] -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DR.DriverReferral -> Maybe Text -> Maybe FDA.FleetDriverAssociation -> Maybe FDA.FleetDriverAssociation -> Maybe Bool -> m DriverInformationRes
 makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo merchant referralCode driverStats dghInfo personTags currentDues manualDues operatorReferral operatorId mbInactiveFda mbActiveFda mbFleetInfo = do
+  mbLockedFda <- DPP.lockCashRide driverInfo mbActiveFda
   (activeFleet, fleetRequest, fleetOwnerName') <-
     if mbFleetInfo == Just True || driverInfo.onboardingAs == Just DriverInfo.FLEET_DRIVER
       then do
@@ -2108,7 +2114,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           recentFleetInfo = activeFleet <|> fleetRequest <|> lastEndedFleet,
           fleetRequest = fleetRequest,
           fleetOwnerId = (.fleetOwnerId) <$> mbActiveFda,
-          enableCashRide = Just $ QFDA.effectiveEnableCashRide now driverInfo.enableCashRide mbActiveFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
+          enableCashRide = Just $ QFDA.effectiveEnableCashRide now driverInfo.enableCashRide mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
           onboardingAs = case activeFleet of
             Just _ -> Just DriverInfo.FLEET_DRIVER
             Nothing -> driverInfo.onboardingAs <|> merchantConfig.defaultOnboardingAs,
