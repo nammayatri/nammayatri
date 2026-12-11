@@ -1020,6 +1020,8 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
   whenJust mbRC $ \rc -> do
     when (rc.isBlocked == Just True) $ throwError RCBlocked
     when (DCommon.checkFleetOwnerRole requestor.role) $ do
+      -- Check before writing: the RC must not move to this fleet when the request is rejected.
+      Driver.checkRCAssociationForFleet personId.getId rc
       RCQuery.updateFleetOwnerId mbFleetOwnerId rc.id
       -- An RC with no fleet that a driver already has active was never counted by any fleet,
       -- so it joins this fleet's active vehicle count here.
