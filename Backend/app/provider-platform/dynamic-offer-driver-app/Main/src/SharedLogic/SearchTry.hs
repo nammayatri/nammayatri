@@ -81,6 +81,13 @@ import qualified Tools.SharedRedisKeys as SharedRedisKeys
 import TransactionLogs.Types
 import Utils.Common.Cac.KeyNameConstants
 
+scheduledRideActivationChecksEnabled :: DTC.TripCategory -> DTTC.ScheduledRideConfig -> Bool
+scheduledRideActivationChecksEnabled tripCategory config =
+  maybe
+    (config.enableScheduledRideActivationChecks /= Just False)
+    (any (`DTC.tripCategoryMatches` tripCategory))
+    config.activationCheckTripCategories
+
 getNextScheduleTime ::
   ( MonadFlow m,
     Metrics.CoreMetrics m,

@@ -675,7 +675,8 @@ data ScheduledPickupMonitoringMode
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data ScheduledRideConfig = ScheduledRideConfig
-  { avgSpeedKmph :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+  { activationCheckTripCategories :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    avgSpeedKmph :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     driverActivationWindow :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     enableScheduledRideActivationChecks :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableScheduledRidePenaltyOrReward :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
