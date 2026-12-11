@@ -94,6 +94,7 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimit)
 import Kernel.Utils.Validation
 import Kernel.Utils.Version
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Lib.Payment.Domain.Action as DPayment
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Yudhishthira.Tools.Utils as YUtils
 import qualified Lib.Yudhishthira.Types as LYT
@@ -130,6 +131,7 @@ import qualified Storage.Queries.PersonStats as QPersonStats
 import Text.Regex.Posix ((=~))
 import Tools.Error
 import Tools.Event
+import qualified Tools.Payment as TPayment
 
 -- Email validation function
 isValidEmail :: Maybe Text -> Bool
@@ -191,7 +193,8 @@ data ProfileRes = ProfileRes
     commsConsent :: Maybe Bool,
     mobileNumberRequired :: Bool,
     isEmailVerified :: Bool,
-    allowMultipleOpenMeterRides :: Maybe Bool
+    allowMultipleOpenMeterRides :: Maybe Bool,
+    stripePublishableKeyVersion :: Maybe Int
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -215,6 +218,8 @@ data UpdateProfileReq = UpdateProfileReq
     androidId :: Maybe Text,
     firebaseAppInstanceId :: Maybe Text,
     liveActivityToken :: Maybe Text,
+    -- | iOS push-to-start token of the favourite bus card. Missing leaves it as is, an empty value clears it.
+    busEtaPushToStartToken :: Maybe Text,
     dateOfBirth :: Maybe UTCTime,
     profilePicture :: Maybe Text,
     verificationChannel :: Maybe Text,
@@ -416,10 +421,14 @@ getPersonDetails (personId, _) includeProfileImage mbBundleVersion mbRnVersion m
   pendingLegalPolicies <- PolicyDoc.computePendingLegalPolicies person riderConfig
   let mobileNumberRequired = isNothing person.mobileNumber && person.identifierType `elem` [Person.MOBILENUMBER, Person.EMAIL]
       isEmailVerified = isJust person.email && SSL.hasTrustedEmail person
+  stripePublishableKeyVersion <-
+    withTryCatch "getStripePublishableKey:getPersonDetails" (TPayment.getStripePublishableKey person.merchantId person.merchantOperatingCityId person.paymentMode) >>= \case
+      Left _ -> return Nothing
+      Right (_, version) -> return version
   logInfo "[Profile.getPersonDetails] calling makeProfileRes (includes getGtfsVersion)"
-  makeProfileRes riderConfig decPerson tag isSafetyCenterDisabled_ newCustomerReferralCode hasTakenValidFirstCabRide hasTakenValidFirstAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImage pendingLegalPolicies mobileNumberRequired isEmailVerified
+  makeProfileRes riderConfig decPerson tag isSafetyCenterDisabled_ newCustomerReferralCode hasTakenValidFirstCabRide hasTakenValidFirstAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImage pendingLegalPolicies mobileNumberRequired isEmailVerified stripePublishableKeyVersion
   where
-    makeProfileRes riderConfig Person.Person {..} disability isSafetyCenterDisabled_ newCustomerReferralCode hasTakenCabRide hasTakenAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImageParam pendingLegalPolicies mobileNumberRequired isEmailVerified = do
+    makeProfileRes riderConfig Person.Person {..} disability isSafetyCenterDisabled_ newCustomerReferralCode hasTakenCabRide hasTakenAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImageParam pendingLegalPolicies mobileNumberRequired isEmailVerified stripePublishableKeyVersion = do
       logInfo $ "[Profile.makeProfileRes] calling getGtfsVersion for " <> show (length integratedBPPConfigs) <> " configs"
       gtfsVersion <-
         withTryCatch "getGtfsVersion:getPersonDetails" (mapM OTPRest.getGtfsVersion integratedBPPConfigs) >>= \case
@@ -474,6 +483,13 @@ marketingEvents req = do
 
 updatePerson :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, EventStreamFlow m r, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], SSL.SocialLoginFlowM m r) => Id Person.Person -> Id Merchant.Merchant -> UpdateProfileReq -> Maybe Text -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> m APISuccess.APISuccess
 updatePerson personId merchantId req mbRnVersion mbBundleVersion mbClientVersion mbClientConfigVersion mbDevice mbClientId = do
+  -- An empty value clears the token (the app sends it when Live Activities are turned off).
+  whenJust req.busEtaPushToStartToken $ \token ->
+    if T.null (T.strip token)
+      then QPerson.updateBusEtaPushToStartToken Nothing personId
+      else do
+        when (T.length token > 1000) $ throwError $ InvalidRequest "Invalid token"
+        QPerson.updateBusEtaPushToStartToken (Just token) personId
   let mbNormalizedEmail = SSL.normalizeEmail <$> req.email
   mPerson <- join <$> SSL.findPersonByEmail merchantId `mapM` mbNormalizedEmail
   whenJust mPerson (\person -> when (person.id /= personId) $ throwError PersonEmailExists)
@@ -538,19 +554,46 @@ updatePerson personId merchantId req mbRnVersion mbBundleVersion mbClientVersion
     when (person.firebaseAppInstanceId /= Just appInstanceId) $
       QPerson.updateFirebaseAppInstanceId (Just appInstanceId) personId
   _ <- updateDisability req.hasDisability req.disability personId
-  whenJust req.driverPreference $ \prefs -> do
-    let driverPreferenceTagName = LYT.TagNameValueExpiry "driverPreference#"
-        normalizedPrefs =
-          prefs
-            <&> T.strip
-            & filter (\p -> not (T.null p) && not ("#" `T.isInfixOf` p) && not ("&" `T.isInfixOf` p))
-        newTags =
-          if null normalizedPrefs
-            then Just $ YUtils.removeTagName person.customerNammaTags driverPreferenceTagName
-            else Just $ YUtils.replaceTagNameValue person.customerNammaTags (LYT.TagNameValueExpiry $ "driverPreference#" <> T.intercalate "&" normalizedPrefs)
-    unless ((YUtils.showRawTags <$> newTags) == (YUtils.showRawTags <$> person.customerNammaTags)) $
-      QPerson.updateCustomerTags newTags personId
+  -- The rider came through a dynamic link: keep its id as a namma tag, so that offer
+  -- rules can match it through personTags. The last link wins.
+  mbDynamicLink <- forM (req.marketingParams >>= (.utmCampaign) >>= normalizeDynamicLinkId) $ \linkId -> do
+    now <- getCurrentTime
+    -- A missing rider config must not fail the profile update: use the default validity.
+    mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
+    let validity = Hours $ fromMaybe defaultDynamicLinkTagValidityHours (mbRiderConfig >>= (.dynamicLinkTagValidityHours))
+    pure (mbRiderConfig, YUtils.mkTagNameValueExpiry (LYT.TagName dynamicLinkTagName) (LYT.TextValue linkId) (Just validity) now)
+  let tagsWithLink = maybe person.customerNammaTags (Just . YUtils.replaceTagNameValue person.customerNammaTags . snd) mbDynamicLink
+      newTags = case req.driverPreference of
+        Nothing -> tagsWithLink
+        Just prefs ->
+          let driverPreferenceTagName = LYT.TagNameValueExpiry "driverPreference#"
+              normalizedPrefs =
+                prefs
+                  <&> T.strip
+                  & filter (\p -> not (T.null p) && not ("#" `T.isInfixOf` p) && not ("&" `T.isInfixOf` p))
+           in if null normalizedPrefs
+                then Just $ YUtils.removeTagName tagsWithLink driverPreferenceTagName
+                else Just $ YUtils.replaceTagNameValue tagsWithLink (LYT.TagNameValueExpiry $ "driverPreference#" <> T.intercalate "&" normalizedPrefs)
+  unless ((YUtils.showRawTags <$> newTags) == (YUtils.showRawTags <$> person.customerNammaTags)) $ do
+    QPerson.updateCustomerTags newTags personId
+    -- The offer list is cached per rider for hours. Drop it so that link offers show at once.
+    whenJust mbDynamicLink $ \(mbRiderConfig, _) ->
+      DPayment.invalidateOfferListCacheServiceForAllServiceTypes personId.getId (fromMaybe "N/A" (mbRiderConfig >>= (.offerListCacheVersion)))
   pure APISuccess.Success
+
+dynamicLinkTagName :: Text
+dynamicLinkTagName = "dynamicLink"
+
+defaultDynamicLinkTagValidityHours :: Int
+defaultDynamicLinkTagValidityHours = 30 * 24
+
+-- | Link ids are short codes such as UXHNAN0. Reject values that would break the
+-- name#value#expiry tag format.
+normalizeDynamicLinkId :: Text -> Maybe Text
+normalizeDynamicLinkId raw =
+  let linkId = T.strip raw
+      isValid = not (T.null linkId) && T.length linkId <= 64 && T.all (`notElem` ['#', '&', ',']) linkId
+   in if isValid then Just linkId else Nothing
 
 updateDisability :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r) => Maybe Bool -> Maybe Disability -> Id Person.Person -> m APISuccess.APISuccess
 updateDisability hasDisability mbDisability personId = do

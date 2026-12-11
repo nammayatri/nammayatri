@@ -17,6 +17,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Common
 import qualified Kernel.Utils.Common
+import qualified Lib.Payment.Domain.Types.Offer
 import qualified Lib.Types.SpecialLocation
 import qualified SharedLogic.Type
 import Tools.Beam.UtilsTH
@@ -31,6 +32,7 @@ data BookingT f = BookingT
     bapUri :: B.C f Kernel.Prelude.Text,
     billingCategory :: B.C f (Kernel.Prelude.Maybe SharedLogic.Type.BillingCategory),
     bookingDeposit :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    bookingType :: B.C f Domain.Types.Booking.BookingType,
     businessEmailDomain :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     cancellationDuesCommission :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     cancellationDuesCommissionTaxBreakup :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
@@ -58,6 +60,8 @@ data BookingT f = BookingT
     fareParametersId :: B.C f Kernel.Prelude.Text,
     fareSettlementType :: B.C f (Kernel.Prelude.Maybe Lib.Types.SpecialLocation.FareSettlementType),
     financeInvoiceId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    fixedPriceIncludedCharges :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
+    fixedPriceRedemptionMethod :: B.C f (Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Offer.DriverRedemptionMethod),
     fromLocGeohash :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     fromLocationId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     hasStops :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -126,7 +130,6 @@ data BookingT f = BookingT
     tollIds :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     tollNames :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     transactionId :: B.C f Kernel.Prelude.Text,
-    bookingType :: B.C f Domain.Types.Booking.BookingType,
     tripCategory :: B.C f (Kernel.Prelude.Maybe Domain.Types.Common.TripCategory),
     tripId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     updatedAt :: B.C f Kernel.Prelude.UTCTime,

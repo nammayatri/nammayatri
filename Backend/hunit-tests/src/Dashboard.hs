@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Dashboard
   ( registrationUnitTests,
     vehicleAssociationUnitTests,

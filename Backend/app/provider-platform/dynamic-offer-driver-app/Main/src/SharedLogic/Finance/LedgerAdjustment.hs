@@ -53,6 +53,7 @@ import qualified Lib.Finance.Domain.Types.FinanceTdsReimbursementInvoiceMapping 
 import qualified Lib.Finance.Domain.Types.FinanceTdsReimbursementRequest as DTdsReq
 import qualified Lib.Finance.Domain.Types.Invoice as FinanceInvoice
 import qualified Lib.Finance.Domain.Types.LedgerEntry as DLE
+import qualified Lib.Finance.FinanceM as FinanceCtx (FinanceCtx (..))
 import qualified Lib.Finance.Storage.Queries.FinanceTdsReimbursementInvoiceMapping as QTdsMap
 import qualified Lib.Finance.Storage.Queries.FinanceTdsReimbursementRequest as QTdsReq
 import qualified Lib.Finance.Storage.Queries.LedgerEntry as QLedgerEntry
@@ -75,6 +76,7 @@ import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FareParameters as QFareParams
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Image as QImage
 import qualified Storage.Queries.LedgerAdjustmentRequest as QLedgerAdjustmentRequest
@@ -360,7 +362,8 @@ validateBaseRideAdjustment personId direction booking req = do
     throwError (BookingInvalidStatus "Booking should be COMPLETED")
 
   ride <- QRide.findOneByBookingId booking.id >>= fromMaybeM (RideDoesNotExist booking.id.getId)
-  unless (fromMaybe ride.driverId ride.fleetOwnerId == personId) $
+  financeOwnerId <- fromMaybe ride.driverId <$> QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  unless (financeOwnerId == personId) $
     throwError (InvalidRequest "Invalid personId")
 
   when (direction == DLA.Debit) $ do
@@ -386,7 +389,8 @@ validateCancellationAdjustment isDriverCancellation _transporterConfig direction
   unless (booking.status == DBooking.CANCELLED) $
     throwError (BookingInvalidStatus "Booking should be CANCELLED")
   ride <- QRide.findOneByBookingId booking.id >>= fromMaybeM (RideDoesNotExist booking.id.getId)
-  unless (fromMaybe ride.driverId ride.fleetOwnerId == personId) $
+  financeOwnerId <- fromMaybe ride.driverId <$> QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  unless (financeOwnerId == personId) $
     throwError (InvalidRequest "Invalid personId")
   if isDriverCancellation
     then do
@@ -467,7 +471,8 @@ validateIncentiveAdjustment personId direction req = do
   ride <- QRide.findById (Id @DRide.Ride referenceId) >>= fromMaybeM (RideDoesNotExist referenceId)
   unless (req.amount.currency == ride.currency) $
     throwError (InvalidRequest "Invalid currency")
-  unless (fromMaybe ride.driverId ride.fleetOwnerId == personId) $
+  financeOwnerId <- fromMaybe ride.driverId <$> QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  unless (financeOwnerId == personId) $
     throwError (InvalidRequest "Invalid personId")
   unless (ride.status == DRide.COMPLETED) $
     throwError (RideInvalidStatus "Ride should be COMPLETED")
@@ -1024,8 +1029,8 @@ runLedgerAdjustment adjustmentName ctx fromRole adjustmentRequest = do
 --   leg once per reference + entity reference + accounts).
 withAdjustmentEntity :: DLA.LedgerAdjustmentRequest -> Finance.FinanceCtx -> Finance.FinanceCtx
 withAdjustmentEntity adjustmentRequest ctx =
-  ctx{Finance.entityReferenceId = Just adjustmentRequest.id.getId,
-      Finance.entityReferenceType = Just DLE.LedgerAdjustmentRequest
+  ctx{FinanceCtx.entityReferenceId = Just adjustmentRequest.id.getId,
+      FinanceCtx.entityReferenceType = Just DLE.LedgerAdjustmentRequest
      }
 
 -- | Common post shape for adjustments without a ride context: fetch the person,
@@ -1177,7 +1182,7 @@ postIncentiveAdjustment transporterConfig _checkerId _adminCheckerName adjustmen
   ctx <- buildRideAdjustmentCtx transporterConfig booking ride
   runLedgerAdjustment
     "incentive"
-    (ctx {Finance.referenceId = referenceId})
+    (ctx {FinanceCtx.referenceId = referenceId})
     Finance.OwnerExpense -- SellerAsset ??
     adjustmentRequest
 

@@ -18,12 +18,17 @@ module Domain.Action.Dashboard.Person where
 import Dashboard.Common
 import Data.Char (isDigit, isLower, isUpper)
 import Data.Containers.ListUtils (nubOrd)
+import Data.Either (partitionEithers)
 import qualified Data.HashMap.Strict as HM
 import qualified Data.HashSet as HS
 import Data.List (groupBy, nub, sortOn, (\\))
+import Data.List.Extra (chunksOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Capability as DCap
+import qualified Domain.Action.Dashboard.PasswordEmail as PasswordEmail
+import Domain.Action.Dashboard.ResetLink (cancelResetLink, cancelResetLinks, issueResetLink)
+import qualified Domain.Types.Capability as DC
 import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.DeletedUser as DDU
 import qualified Domain.Types.Entity as DE
@@ -72,7 +77,7 @@ import qualified Storage.Queries.Transaction as QT
 -- export list, so it re-exports only what it defines, not what it imports.
 
 import qualified Tools.Auth.ApiAuth as ApiAuth
-import Tools.Auth.Capability (isSuperAdmin)
+import Tools.Auth.Capability (adminTierOf, isSuperAdmin)
 import qualified Tools.Auth.Common as Auth
 import Tools.Auth.Dashboard
 import Tools.Auth.Merchant
@@ -179,6 +184,25 @@ newtype ChangeMobileNumberByAdminReq = ChangeMobileNumberByAdminReq
 
 newtype ChangePasswordByAdminReq = ChangePasswordByAdminReq
   { newPassword :: Text
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+-- | Exactly one of: @resetAll = true@ (every password user), or a non-empty @personIds@.
+data ForcePasswordResetReq = ForcePasswordResetReq
+  { personIds :: Maybe [Id DP.Person],
+    resetAll :: Maybe Bool
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+data ForcePasswordResetSkipped = ForcePasswordResetSkipped
+  { personId :: Id DP.Person,
+    reason :: Text
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+data ForcePasswordResetRes = ForcePasswordResetRes
+  { resetCount :: Int,
+    skipped :: [ForcePasswordResetSkipped]
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -396,12 +420,39 @@ recordAdminActionOnPerson ::
   TokenInfo ->
   Id DP.Person ->
   m ()
-recordAdminActionOnPerson endpoint tokenInfo personId = do
-  -- Identity token carries no merchant; attribute the action to the admin's home
-  -- merchant when it is set.
-  mbRequestor <- QP.findById tokenInfo.personId
-  transaction <- STransaction.buildDashboardAuthTransaction endpoint tokenInfo.personId (mbRequestor >>= (.merchantId))
-  QT.createDashboardTransaction transaction {DT.request = Just personId.getId}
+recordAdminActionOnPerson endpoint tokenInfo personId = recordAdminActionOnPeople endpoint tokenInfo [personId]
+
+-- | 'recordAdminActionOnPerson' for many targets: one audit row each, but the requestor is
+-- looked up once rather than once per target.
+recordAdminActionOnPeople ::
+  BeamFlow m r =>
+  DT.Endpoint DashAuth.DashboardActionType ->
+  TokenInfo ->
+  [Id DP.Person] ->
+  m ()
+recordAdminActionOnPeople _ _ [] = pure ()
+recordAdminActionOnPeople endpoint tokenInfo personIds = do
+  requestorMerchantId <- findRequestorMerchantId tokenInfo
+  recordAdminActionOnPeopleFor endpoint tokenInfo requestorMerchantId personIds
+
+-- | Identity token carries no merchant; admin actions are attributed to the admin's home
+-- merchant when it is set.
+findRequestorMerchantId :: BeamFlow m r => TokenInfo -> m (Maybe (Id DMerchant.Merchant))
+findRequestorMerchantId tokenInfo = (>>= (.merchantId)) <$> QP.findById tokenInfo.personId
+
+-- | Audit rows for an already-resolved requestor merchant, so a caller writing rows in several
+-- steps looks the requestor up only once.
+recordAdminActionOnPeopleFor ::
+  BeamFlow m r =>
+  DT.Endpoint DashAuth.DashboardActionType ->
+  TokenInfo ->
+  Maybe (Id DMerchant.Merchant) ->
+  [Id DP.Person] ->
+  m ()
+recordAdminActionOnPeopleFor endpoint tokenInfo requestorMerchantId personIds =
+  forM_ personIds $ \personId -> do
+    transaction <- STransaction.buildDashboardAuthTransaction endpoint tokenInfo.personId requestorMerchantId
+    QT.createDashboardTransaction transaction {DT.request = Just personId.getId}
 
 validateChangeMobileNumberReq :: Validate ChangeMobileNumberByAdminReq
 validateChangeMobileNumberReq ChangeMobileNumberByAdminReq {..} =
@@ -417,7 +468,9 @@ createPerson ::
   ( BeamFlow m r,
     EncFlow m r,
     CoreMetrics m,
-    HasFlowEnv m r '["enforceStrongPasswordPolicy" ::: Bool],
+    MonadMask m,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["controlCentreUrl" ::: Maybe Text],
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]
   ) =>
@@ -426,9 +479,7 @@ createPerson ::
   m CreatePersonRes
 createPerson tokenInfo personEntity = do
   runRequestValidation validateCreatePerson personEntity
-  enforceStrongPasswordPolicy <- asks (.enforceStrongPasswordPolicy)
-  when enforceStrongPasswordPolicy $
-    validateStrongPassword personEntity.password
+  validateStrongPassword personEntity.password
   unlessM
     ( isNothing
         <$> DPT.withDashboardType personEntity.dashboardType
@@ -472,7 +523,8 @@ createPerson tokenInfo personEntity = do
   decPerson <- decrypt person
   let personAPIEntity = AP.makePersonAPIEntity decPerson role [] Nothing [] Nothing
   QP.create person
-  sendWelcomeEmail merchant role personEntity
+  resetPasswordLink <- issueResetLink welcomeResetLinkTtlInSecs person.id
+  sendWelcomeEmail merchant role personEntity resetPasswordLink
   return $ CreatePersonRes personAPIEntity
 
 -- | Emails the new user their login details through the driver app's internal
@@ -488,8 +540,9 @@ sendWelcomeEmail ::
   DMerchant.Merchant ->
   DRole.Role ->
   CreatePersonReq ->
+  Maybe Text ->
   m ()
-sendWelcomeEmail merchant role personEntity = do
+sendWelcomeEmail merchant role personEntity resetPasswordLink = do
   let shortId = getShortId merchant.shortId
       -- The template lives with the driver app, whose merchants are X_PARTNER.
       bppShortId = if "_PARTNER" `T.isSuffixOf` shortId then shortId else shortId <> "_PARTNER"
@@ -497,12 +550,16 @@ sendWelcomeEmail merchant role personEntity = do
         InternalClient.SendWelcomeEmailReq
           { email = personEntity.email,
             roleName = role.name,
-            password = personEntity.password
+            password = personEntity.password,
+            resetPasswordLink
           }
   result <- try @_ @SomeException $ InternalClient.callBPPInternalSendWelcomeEmail bppShortId personEntity.operatingCity req
   case result of
     Right _ -> pure ()
     Left _ -> logError $ "Welcome email request failed for merchant " <> shortId <> ", city " <> show personEntity.operatingCity <> ", role " <> role.name
+
+welcomeResetLinkTtlInSecs :: Int
+welcomeResetLinkTtlInSecs = 7 * 24 * 60 * 60
 
 driverRoleName :: MonadFlow m => DRole.DashboardAccessType -> m Text
 driverRoleName role = case role of
@@ -841,23 +898,21 @@ changePassword ::
   ( BeamFlow m r,
     EncFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
-    HasFlowEnv m r '["enforceStrongPasswordPolicy" ::: Bool]
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
   TokenInfo ->
   ChangePasswordReq ->
   m APISuccess
 changePassword tokenInfo req = do
   encPerson <- QP.findById tokenInfo.personId >>= fromMaybeM (PersonNotFound tokenInfo.personId.getId)
-  enforceStrongPasswordPolicy <- asks (.enforceStrongPasswordPolicy)
-  when enforceStrongPasswordPolicy $
-    validateStrongPassword req.newPassword
+  validateStrongPassword req.newPassword
 
   newHash <- getDbHash req.newPassword
   let oldActual = encPerson.passwordHash
   oldProvided <- getDbHash req.oldPassword
   unless (oldActual == Just oldProvided) . throwError $ InvalidRequest "Old password is incorrect."
   QP.updatePersonPassword tokenInfo.personId newHash
+  cancelResetLink tokenInfo.personId
   -- Cleanup: delete the person's (single, identity) auth token from cache and db
   -- to enforce re-authentication after a password change.
   Auth.cleanCachedTokens tokenInfo.personId
@@ -881,8 +936,7 @@ changePasswordAfterExpiry ::
   ( BeamFlow m r,
     EncFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["loginRateLimitOptions" ::: APIRateLimitOptions],
-    HasFlowEnv m r '["enforceStrongPasswordPolicy" ::: Bool]
+    HasFlowEnv m r '["loginRateLimitOptions" ::: APIRateLimitOptions]
   ) =>
   ChangePasswordAfterExpiryReq ->
   m APISuccess
@@ -891,12 +945,19 @@ changePasswordAfterExpiry req = do
   -- as login is. This is also the sole recovery path for an admin-reset account.
   loginRateLimitOptions <- asks (.loginRateLimitOptions)
   checkSlidingWindowLimitWithOptions (makeEmailHitsCountKey (Just req.email)) loginRateLimitOptions
-  encPerson <- QP.findByEmailAndPassword req.email req.oldPassword >>= fromMaybeM (PersonDoesNotExist req.email)
-  enforceStrongPasswordPolicy <- asks (.enforceStrongPasswordPolicy)
-  when enforceStrongPasswordPolicy $
-    validateStrongPassword req.newPassword
+  encPerson <- QP.findByEmailAndPasswordAnyDashboard req.email req.oldPassword >>= fromMaybeM (PersonDoesNotExist req.email)
+  -- A super-admin force reset must be completed through the emailed link: otherwise anyone
+  -- holding the (possibly leaked) current password could complete it and take the account.
+  when (encPerson.forcePasswordResetViaEmail == Just True) $
+    throwError PasswordResetEmailRequired
+  -- Checked after the credential lookup so it cannot be used to probe passwords. Without it a
+  -- forced reset could be satisfied by "changing" to the same secret.
+  when (req.newPassword == req.oldPassword) $
+    throwError $ InvalidRequest "New password must be different from the current password."
+  validateStrongPassword req.newPassword
   newHash <- getDbHash req.newPassword
   QP.updatePersonPassword encPerson.id newHash
+  cancelResetLink encPerson.id
   pure Success
 
 validateStrongPassword :: (BeamFlow m r) => Text -> m ()
@@ -995,8 +1056,7 @@ changePasswordByAdmin ::
   ( BeamFlow m r,
     EncFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
-    HasFlowEnv m r '["enforceStrongPasswordPolicy" ::: Bool]
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
   TokenInfo ->
   Id DP.Person ->
@@ -1005,17 +1065,107 @@ changePasswordByAdmin ::
 changePasswordByAdmin tokenInfo personId req = do
   target <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   assertMayManagePerson tokenInfo target
-  enforceStrongPasswordPolicy <- asks (.enforceStrongPasswordPolicy)
-  when enforceStrongPasswordPolicy $
-    validateStrongPassword req.newPassword
+  validateStrongPassword req.newPassword
   newHash <- getDbHash req.newPassword
   QP.updatePersonPasswordByAdmin personId newHash
+  cancelResetLink personId
   recordAdminActionOnPerson DT.DashboardUserPasswordResetByAdmin tokenInfo personId
   -- An admin reset is also the remedy for a compromised account, so any session established
   -- with the old credential must die with it.
   Auth.cleanCachedTokens personId
   QReg.deleteAllByPersonId personId
   pure Success
+
+-- | SUPER_ADMIN only (DashboardAuth has no tier for it, so it is checked here). Forces the selected
+-- people, or every password user, to choose a new password: their current password stays valid
+-- only as the old credential for changePasswordAfterExpiry, and every session they hold is ended.
+forcePasswordReset ::
+  ( BeamFlow m r,
+    EncFlow m r,
+    CoreMetrics m,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    HasFlowEnv m r '["controlCentreUrl" ::: Maybe Text],
+    HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]
+  ) =>
+  TokenInfo ->
+  ForcePasswordResetReq ->
+  m ForcePasswordResetRes
+forcePasswordReset tokenInfo req = do
+  unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
+  -- A force-reset person can only set a new password through the emailed reset link, and that link
+  -- needs controlCentreUrl. Without it nobody could recover, so refuse instead of locking people out.
+  mbControlCentreUrl <- asks (.controlCentreUrl)
+  when (isNothing mbControlCentreUrl) $
+    throwError $ InvalidRequest "Force password reset needs controlCentreUrl to be configured, so people can get their reset link."
+  -- Exactly one form is accepted. In particular {"resetAll": true, "personIds": []} is rejected:
+  -- a client that always sends an empty list by default must not log out everyone.
+  (targets, notFound) <- case (req.resetAll, req.personIds) of
+    (Just True, Nothing) -> (,[]) <$> QP.findAllForcePasswordResetCandidates
+    (Nothing, Just ids@(_ : _)) -> do
+      let uniqueIds = nubOrd ids
+      when (length uniqueIds > maxForcePasswordResetIds) $
+        throwError $ InvalidRequest ("At most " <> show maxForcePasswordResetIds <> " personIds per request; use resetAll for everyone.")
+      found <- QP.findAllByIds uniqueIds
+      let foundIds = HS.fromList $ (.id.getId) <$> found
+      pure (found, filter (not . (`HS.member` foundIds) . (.getId)) uniqueIds)
+    _ -> throwError $ InvalidRequest "Pass exactly one of resetAll = true or a non-empty personIds list."
+  let classify p
+        | p.id == tokenInfo.personId = Left (skip p.id "Cannot force-reset your own password")
+        | isNothing p.passwordHash = Left (skip p.id "No password set (OTP-only login)")
+        | isNothing p.email = Left (skip p.id "No email, so the password cannot be changed after reset")
+        | otherwise = Right p.id
+      (skippedTargets, toReset) = partitionEithers (classify <$> targets)
+  requestorMerchantId <- findRequestorMerchantId tokenInfo
+  -- Chunks keep each IN (...) bounded for resetAll. Nothing here can be one DB transaction (these are
+  -- KV writes, and the cache clear is Redis), so each chunk writes its audit rows before it changes
+  -- anything: a failure part-way can leave audit rows for people in the failing chunk who were not
+  -- reset (the request fails, and a retry is idempotent), but never a flagged or logged-out person
+  -- without an audit row. Flags are set before sessions end, so nobody is logged out but unflagged.
+  let resetIdSet = HS.fromList $ (.getId) <$> toReset
+      toResetPeople = filter ((`HS.member` resetIdSet) . (.id.getId)) targets
+  forM_ (chunksOf forcePasswordResetBatchSize toResetPeople) $ \people -> do
+    let batch = (.id) <$> people
+    recordAdminActionOnPeopleFor DT.DashboardUserForcePasswordReset tokenInfo requestorMerchantId batch
+    QP.setForcePasswordChange batch
+    -- Sessions opened with the current password must not outlive the reset. Rows are deleted
+    -- before the Redis entries are cleared, so a request that misses the cache after the clear
+    -- can no longer find the token in the DB and re-cache it.
+    tokens <- QReg.findAllByPersonIds batch
+    QReg.deleteAllByPersonIds batch
+    Auth.clearTokenCache tokens
+    -- A reset link requested before the force reset must not survive it.
+    cancelResetLinks batch
+    -- This batch is complete, so tell its people now: a later batch failing must not leave them
+    -- logged out without an email. The lookups run here, inside the request, because the
+    -- dashboard-database switch is local to it; only the decrypt and the driver-app calls run in
+    -- the background, so a resetAll does not wait on one email each.
+    emailTargets <- PasswordEmail.buildPasswordEmailTargets people
+    fork "forcePasswordReset:notifyByEmail" $ forM_ emailTargets (PasswordEmail.sendPasswordEmail InternalClient.FORCE_RESET Nothing)
+  logInfo $
+    "Force password reset by " <> tokenInfo.personId.getId
+      <> " (resetAll="
+      <> show (req.resetAll == Just True)
+      <> "): reset "
+      <> show (length toReset)
+      <> ", skipped "
+      <> show (length skippedTargets + length notFound)
+  pure
+    ForcePasswordResetRes
+      { resetCount = length toReset,
+        skipped = skippedTargets <> ((`skip` "Person not found") <$> notFound)
+      }
+  where
+    skip pid why = ForcePasswordResetSkipped {personId = pid, reason = why}
+
+-- | Most personIds one request may name.
+maxForcePasswordResetIds :: Int
+maxForcePasswordResetIds = 500
+
+-- | People reset per batch (audit rows, flags, sessions, links, emails), for personIds and resetAll alike.
+forcePasswordResetBatchSize :: Int
+forcePasswordResetBatchSize = 100
 
 changeMobileNumberByAdmin ::
   (BeamFlow m r, EncFlow m r, HasFlowEnv m r '["updateRestrictedBppRoles" ::: [Text]]) =>
@@ -1163,13 +1313,14 @@ buildPerson pid req dashboardAccessType merchantId = do
         rejectedAt = Nothing,
         passwordUpdatedAt = Just now,
         forcePasswordChange = Nothing,
+        forcePasswordResetViaEmail = Nothing,
         merchantId = Just merchantId,
         approvedBy = Nothing,
         rejectedBy = Nothing,
         language = Nothing,
         secretKey = Nothing,
-        is2faEnabled = False,
-        twoFaExempt = False,
+        twoFaMode = DRole.AUTHENTICATOR_APP,
+        allowMultiSession = Nothing,
         tokenNo = Nothing,
         vpa = Nothing
       }
@@ -1341,6 +1492,9 @@ bulkUpsert tokenInfo merchantShortId req = do
     unless (isAdmin || r.id `elem` allowedRoleIds) $
       throwError (InvalidRequest $ rowTag <> "role " <> r.name <> " is not assignable by your account")
     pure r
+  -- Same tier rule as createPerson/assignRole: only a SUPER_ADMIN hands out an admin-tier role.
+  forM_ (nubOrd (map (.dashboardAccessType) rowRoles)) $ DCap.guardAdminMutation actorPersonId
+  actorIsSuperAdmin <- isSuperAdmin actorPersonId
   -- HashSet dedup: O(N) vs Data.List.nub's O(N^2).
   let phoneKeys = mapMaybe (\p -> (,) <$> p.mobileCountryCode <*> p.mobileNumber) persons
       emails = mapMaybe (.email) persons
@@ -1370,7 +1524,7 @@ bulkUpsert tokenInfo merchantShortId req = do
           requestedEntities <- QEntity.findAllByIds (Id <$> requestedEntityIds)
           let entityById = M.fromList [(e.id.getId, e) | e <- requestedEntities]
           builtOps <- forM (zip3 [0 :: Int ..] (zip persons rowRoles) (zip encryptedTokenNos encryptedVpas)) $ \(idx, (p, role), (mbTokenEnc, mbVpaEnc)) ->
-            resolvePersonOp merchant role conflicts entityById req.operatingCity now idx p mbTokenEnc mbVpaEnc
+            resolvePersonOp tokenInfo actorIsSuperAdmin merchant role conflicts entityById req.operatingCity now idx p mbTokenEnc mbVpaEnc
           -- Held grants, loaded once: they decide which retired depots are re-sends rather than new
           -- attachments, and the sync below reuses them instead of re-querying.
           heldGrants <- QEntityAccess.findAllByPersonIdsAndMerchantId (opPersonId <$> builtOps) merchant.id
@@ -1406,6 +1560,8 @@ bulkUpsert tokenInfo merchantShortId req = do
 
 resolvePersonOp ::
   (BeamFlow m r, EncFlow m r) =>
+  TokenInfo ->
+  Bool ->
   DMerchant.Merchant ->
   DRole.Role ->
   M.Map DbHash [Id DPT.Person] ->
@@ -1417,7 +1573,7 @@ resolvePersonOp ::
   Maybe (EncryptedHashedField 'AsEncrypted Text) ->
   Maybe (EncryptedHashedField 'AsEncrypted Text) ->
   m PersonOp
-resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncrypted mbVpaEncrypted = do
+resolvePersonOp tokenInfo actorIsSuperAdmin merchant role conflicts entityById reqCity now idx p mbTokenEncrypted mbVpaEncrypted = do
   let rowTag = "Row " <> T.pack (show idx) <> ": "
       require label = fromMaybeM (InvalidRequest $ rowTag <> label <> " is missing or blank")
   mobileNumber <- require "mobileNumber" p.mobileNumber
@@ -1441,6 +1597,15 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
               rowTag <> "mobileNumber " <> mobileNumber
                 <> " is already registered under a different merchant"
           )
+      -- An update rewrites role, email and tokenNo, so it gets assignRole's guards: never your own
+      -- account, and an administrator's (admin-tier role or admin tier) only by a SUPER_ADMIN.
+      when (existing.id == tokenInfo.personId) $
+        throwError (InvalidRequest (rowTag <> "cannot modify your own account"))
+      unless actorIsSuperAdmin $ do
+        oldRole <- QRole.findById existing.roleId >>= fromMaybeM (RoleDoesNotExist existing.roleId.getId)
+        targetTier <- adminTierOf existing.id
+        when (isAdminTier oldRole.dashboardAccessType || targetTier /= DC.userTier) $
+          throwError (InvalidRequest (rowTag <> "only a super admin can modify an administrator account"))
       whenJust p.email $ \email -> do
         mbEmailOwner <- QP.findByEmail email
         whenJust mbEmailOwner $ \owner ->
@@ -1448,6 +1613,9 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
             throwError (InvalidRequest (rowTag <> "email " <> email <> " is registered to a different person"))
       whenJust mbTokenEncrypted $ \tokenEnc ->
         QP.requireTokenNoFree conflicts tokenEnc.hash (Just existing.id) rowTag
+      when (isAdminTier role.dashboardAccessType) $ do
+        decExisting <- decrypt existing
+        assertAdminEmailDomainForPerson tokenInfo existing role (maybe decExisting.email Just p.email)
       encryptedEmail <- forM p.email encrypt
       let updated =
             existing
@@ -1468,6 +1636,7 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
         mbEmailOwner <- QP.findByEmail email
         whenJust mbEmailOwner $ \_ ->
           throwError (InvalidRequest (rowTag <> "email " <> email <> " is already registered"))
+      assertAdminEmailDomain merchant.id role p.email
       whenJust mbTokenEncrypted $ \tokenEnc ->
         QP.requireTokenNoFree conflicts tokenEnc.hash Nothing rowTag
       personId <- generateGUID
@@ -1493,13 +1662,14 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
                 rejectedAt = Nothing,
                 passwordUpdatedAt = Nothing,
                 forcePasswordChange = Nothing,
+                forcePasswordResetViaEmail = Nothing,
                 merchantId = Just merchant.id,
                 approvedBy = Nothing,
                 rejectedBy = Nothing,
                 language = Nothing,
                 secretKey = Nothing,
-                is2faEnabled = False,
-                twoFaExempt = False,
+                twoFaMode = DRole.AUTHENTICATOR_APP,
+                allowMultiSession = Nothing,
                 tokenNo = mbTokenEncrypted,
                 vpa = mbVpaEncrypted
               }

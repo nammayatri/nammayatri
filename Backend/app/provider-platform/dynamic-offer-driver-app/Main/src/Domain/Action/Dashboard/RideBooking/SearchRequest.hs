@@ -1,14 +1,8 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.RideBooking.SearchRequest (postSearchRequestSearchrequests, getSearchRequestList, getSearchRequestInfo) where
 
 import qualified API.Types.Dashboard.RideBooking.SearchRequest
 import qualified API.Types.Dashboard.RideBooking.SearchRequest as SRType
 import qualified Data.Map as Map
-import Data.Maybe (mapMaybe)
-import Data.Time.Calendar (fromGregorian)
-import Data.Time.Clock (UTCTime (..))
-import qualified Domain.Types.Common as Common
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Domain.Types.SearchRequest as Fields
@@ -18,7 +12,6 @@ import qualified Kernel.Prelude
 import Kernel.Storage.ClickhouseV2.ClickhouseValue (DateTime (..))
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
-import Kernel.Utils.Logging
 import Storage.Clickhouse.SearchRequestForDriver as SCSRD
 import Storage.Queries.SearchRequestExtra as SQSR
 

@@ -101,12 +101,13 @@ findById (Id issueReportId) = findOneWithKV [And [Is BeamIR.id $ Eq issueReportI
 findByShortId :: BeamFlow m r => ShortId IssueReport -> m (Maybe IssueReport)
 findByShortId (ShortId issueReportShortId) = findOneWithKV [And [Is BeamIR.shortId $ Eq $ Just issueReportShortId, Is BeamIR.deleted $ Eq False]]
 
-findAllByPerson :: BeamFlow m r => Id Person -> Maybe [IssueStatus] -> Maybe Int -> Maybe Int -> m [IssueReport]
-findAllByPerson (Id personId) mbStatuses mbLimit mbOffset =
+findAllByPerson :: BeamFlow m r => Id Person -> Maybe [IssueStatus] -> Maybe UTCTime -> Maybe Int -> Maybe Int -> m [IssueReport]
+findAllByPerson (Id personId) mbStatuses mbUpdatedFrom mbLimit mbOffset =
   findAllWithOptionsKV
     [ And $
         [Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]
           <> maybe [] (\statuses -> [Is BeamIR.status $ In statuses]) mbStatuses
+          <> maybe [] (\updatedFrom -> [Is BeamIR.updatedAt $ GreaterThanOrEq (T.utcToLocalTime T.utc updatedFrom)]) mbUpdatedFrom
     ]
     (Desc BeamIR.updatedAt)
     mbLimit
@@ -184,14 +185,15 @@ updateTicketId issueId ticketId = do
     [Set BeamIR.ticketId (Just ticketId), Set BeamIR.updatedAt $ T.utcToLocalTime T.utc now]
     [Is BeamIR.id (Eq $ getId issueId)]
 
--- | Persists the primary ticketId and (when the merchant has a secondary
--- provider) its ticketId in one write.
-updateTicketIds :: BeamFlow m r => Id IssueReport -> Text -> Maybe Text -> m ()
-updateTicketIds issueId ticketId additionalTicketId = do
+-- | Persists the primary ticketId, the secondary provider's ticketId (if
+-- any) and the human-facing ticket number (if any) in one write.
+updateTicketIds :: BeamFlow m r => Id IssueReport -> Text -> Maybe Text -> Maybe Text -> m ()
+updateTicketIds issueId ticketId additionalTicketId ticketDisplayId = do
   now <- getCurrentTime
   updateOneWithKV
     [ Set BeamIR.ticketId (Just ticketId),
       Set BeamIR.additionalTicketIds additionalTicketId,
+      Set BeamIR.ticketDisplayId ticketDisplayId,
       Set BeamIR.updatedAt $ T.utcToLocalTime T.utc now
     ]
     [Is BeamIR.id (Eq $ getId issueId)]
@@ -290,6 +292,7 @@ instance ToTType' BeamIR.IssueReport IssueReport where
         BeamIR.mediaFiles = getId <$> mediaFiles,
         BeamIR.ticketId = ticketId,
         BeamIR.additionalTicketIds = additionalTicketIds,
+        BeamIR.ticketDisplayId = ticketDisplayId,
         BeamIR.createdAt = T.utcToLocalTime T.utc createdAt,
         BeamIR.updatedAt = T.utcToLocalTime T.utc updatedAt,
         BeamIR.chats = chats,

@@ -49,3 +49,8 @@ ALTER TABLE atlas_driver_offer_bpp.cancellation_consequence_matrix ADD COLUMN ma
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.cancellation_consequence_matrix ADD COLUMN scheduled_acceptance_mode text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.cancellation_consequence_matrix ADD COLUMN cohort_journey_mapping_id character varying(36) ;

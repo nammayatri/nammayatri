@@ -24,6 +24,9 @@ module Domain.Action.Beckn.Search
     validateRequest,
     validateScheduledBookingWindowForSearch,
     buildEstimate,
+    buildSearchRequest,
+    buildQuote,
+    checkForIntercityOrCrossCity,
     getIsInterCity,
     getInterStateDestination,
     searchTxnDedupKey,
@@ -50,15 +53,19 @@ import qualified Domain.Action.UI.DemandHotspots as DemandHotspots
 import qualified Domain.Action.UI.Maps as DMaps
 import Domain.Types
 import Domain.Types.BapMetadata
+import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.DriverReferral as Fields
 import qualified Domain.Types.Estimate as DEst
 import qualified Domain.Types.Extra.ConditionalCharges as DAC
 import Domain.Types.FareParameters ()
 import qualified Domain.Types.FareParameters as DFareParameters
 import qualified Domain.Types.FarePolicy as DFP
+import qualified Domain.Types.FarePolicy as DFullFarePolicy (FullFarePolicyD (..))
 import qualified Domain.Types.Geometry as Fields
 import qualified Domain.Types.InterCityTravelCities as Fields
 import qualified Domain.Types.Location as DLoc
+import qualified Domain.Types.Location as DLocation (Location (..))
+import qualified Domain.Types.Location as DLocationAddress (LocationAddress (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
@@ -76,7 +83,7 @@ import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as DVST
 import qualified Domain.Types.Yudhishthira as Y
-import Domain.Utils (mapConcurrently)
+import Domain.Utils (mapConcurrently, mapConcurrentlyInChunks)
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude ((+||), (||+))
@@ -134,6 +141,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantState as CQMS
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverReferral as QDR
 import qualified Storage.Queries.Estimate as QEst
 import qualified Storage.Queries.FareParameters as QFP
@@ -179,6 +187,8 @@ data DSearchReq = DSearchReq
     isDashboardRequest :: Bool,
     multipleRoutes :: Maybe [Maps.RouteInfo],
     driverIdentifier :: Maybe DRL.DriverIdentifier,
+    -- | Rider reschedule: the booking (of this BPP) this search replaces.
+    rescheduledFromBookingId :: Maybe Text,
     isMultimodalSearch :: Maybe Bool,
     isReserveRide :: Maybe Bool,
     mbAdditonalChargeCategories :: Maybe [DAC.ConditionalChargesCategories],
@@ -238,6 +248,9 @@ data ValidatedDSearchReq = ValidatedDSearchReq
     merchant :: DM.Merchant,
     isValueAddNP :: Bool,
     driverIdForSearch :: Maybe (Id DP.Person),
+    -- | Rider reschedule: this BPP's booking the search replaces, once checked to be the same BAP's,
+    -- merchant's and city's. Retired once the new booking's on_confirm is acked (CancelRide.Internal.retireRescheduledBooking).
+    rescheduledFromBookingId :: Maybe (Id DBooking.Booking),
     isMeterRideSearch :: Maybe Bool,
     numberOfLuggages :: Maybe Int,
     isReserveRide :: Maybe Bool,
@@ -252,9 +265,9 @@ data DSearchRes = DSearchRes
     searchMetricsMVar :: Metrics.SearchMetricsMVar,
     paymentMethodsInfo :: [DMPM.PaymentMethodInfo],
     provider :: DM.Merchant,
-    fromLocation :: LatLong,
-    toLocation :: Maybe LatLong,
-    stops :: [LatLong],
+    fromLocation :: DLoc.Location,
+    toLocation :: Maybe DLoc.Location,
+    stops :: [DLoc.Location],
     now :: UTCTime,
     startTime :: UTCTime, -- scheduled pickup time (= now for immediate rides)
     reservedTime :: Maybe Seconds, -- trip time the fare covers, see 'interCityReservedTime'
@@ -349,7 +362,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
             join ((.isTwoWheelerAllowed) <$> mbTollChargesAndNames),
             mbTollChargesAndNames
           )
-      (Just dropLoc, Just _, Just _) -> do
+      -- A special location on one side or both: no route lookup, but the drop point still gets its location.
+      (Just dropLoc, _, _) -> do
         toLocation <- withTimeAPI "search" "buildToLocation" $ buildSearchReqLocation merchant.id merchantOpCityId sessiontoken sReq.dropAddrress sReq.customerLanguage dropLoc
         return (Nothing, Just toLocation, sReq.routeDistance, sReq.routeDuration, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
       _ -> return (Nothing, Nothing, sReq.routeDistance, sReq.routeDuration, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -- estimate distance and durations by user
@@ -400,7 +414,9 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
             return Nothing
       else return Nothing
   let mbDriverInfo = driverIdForSearch
-  searchReq <- withTimeAPI "search" "buildSearchRequest" $ buildSearchRequest sReq bapCity mbPickupGateId mbSpecialZoneGateId mbDefaultDriverExtra possibleTripOption.schedule possibleTripOption.isScheduled merchantId' merchantOpCityId customerCancellationDue fromLocation toLocation mbDistance mbDuration mbStaticDuration spcllocationTag specialLocName allFarePoliciesProduct.area allFarePoliciesProduct.pickupArea allFarePoliciesProduct.dropArea mbTollCharges mbTollNames mbTollIds mbIsCustomerPrefferedSearchRoute mbIsBlockedRoute cityCurrency cityDistanceUnit fromLocGeohashh toLocGeohash mbVersion stops mbDriverInfo configVersionMap
+  searchReq' <- withTimeAPI "search" "buildSearchRequest" $ buildSearchRequest sReq bapCity mbPickupGateId mbSpecialZoneGateId mbDefaultDriverExtra possibleTripOption.schedule possibleTripOption.isScheduled merchantId' merchantOpCityId customerCancellationDue fromLocation toLocation mbDistance mbDuration mbStaticDuration spcllocationTag specialLocName allFarePoliciesProduct.area allFarePoliciesProduct.pickupArea allFarePoliciesProduct.dropArea mbTollCharges mbTollNames mbTollIds mbIsCustomerPrefferedSearchRoute mbIsBlockedRoute cityCurrency cityDistanceUnit fromLocGeohashh toLocGeohash mbVersion stops mbDriverInfo configVersionMap
+  -- Rider reschedule: the booking this search replaces, retired at the new booking's confirm.
+  let searchReq = searchReq' {DSR.rescheduledFromBookingId = getId <$> rescheduledFromBookingId}
   whenJust mbSetRouteInfo $ \setRouteInfo -> setRouteInfo sReq.transactionId
   unless sReq.isShadowSearch $
     triggerSearchEvent SearchEventData {searchRequest = searchReq, merchantId = merchantId'}
@@ -442,8 +458,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
         est <- transformReserveRideEsttoEst (fromJust reserveRideEstimate)
         return [est]
 
-  withTimeAPI "search" "createEstimates" $ QEst.createMany estimates
-  withTimeAPI "search" "createQuotes" $ for_ quotes QQuote.create
+  withTimeAPI "search" "createEstimates" . void $ mapConcurrentlyInChunks 5 "createEstimate" QEst.create estimates
+  withTimeAPI "search" "createQuotes" . void $ mapConcurrentlyInChunks 5 "createQuote" QQuote.create quotes
 
   unless sReq.isShadowSearch $ do
     forM_ estimates $ \est -> triggerEstimateEvent EstimateEventData {estimate = est, merchantId = merchantId'}
@@ -468,9 +484,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
 
   driverInfoQuotes <- withTimeAPI "search" "addNearestDriverInfoQuotes" $ addNearestDriverInfo merchantOpCityId driverPool quotes configVersionMap (mbAreaForVST >>= SL.pickupSpecialZoneIdFromArea)
   driverInfoEstimates <- withTimeAPI "search" "addNearestDriverInfoEstimates" $ addNearestDriverInfo merchantOpCityId driverPool estimates configVersionMap (mbAreaForVST >>= SL.pickupSpecialZoneIdFromArea)
-  buildDSearchResp sReq.pickupLocation sReq.dropLocation (stopsLatLong sReq.stops) spcllocationTag searchMetricsMVar driverInfoQuotes driverInfoEstimates specialLocName specialLocationSupportNumber allFarePoliciesProduct.fareSettlementType now possibleTripOption.schedule sReq.isMultimodalSearch mbDuration
+  buildDSearchResp fromLocation toLocation stops spcllocationTag searchMetricsMVar driverInfoQuotes driverInfoEstimates specialLocName specialLocationSupportNumber allFarePoliciesProduct.fareSettlementType now possibleTripOption.schedule sReq.isMultimodalSearch mbDuration
   where
-    stopsLatLong = map (.gps)
     --   Check if the pickup gate supports queueing and get default driver extra.
     -- The pickupGateId is now extracted directly from the Area tag.
     getSpecialZoneQueueInfo :: SL.Area -> DLoc.Location -> Flow (Bool, Maybe HighPrecMoney, Maybe Text)
@@ -527,7 +542,7 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
       -- Resolve domain discount using the correct email domain per billing category
       mbBusinessDiscount <- CQDDC.resolveDomainDiscountPercentage merchantOpCityId sReq.businessEmailDomain sReq.businessEmailDomain SLT.BUSINESS fp.vehicleServiceTier
       mbPersonalDiscount <- CQDDC.resolveDomainDiscountPercentage merchantOpCityId sReq.emailDomain sReq.businessEmailDomain SLT.PERSONAL fp.vehicleServiceTier
-      let fp' = fp{DFP.businessDiscountPercentage = mbBusinessDiscount <|> fp.businessDiscountPercentage, DFP.personalDiscountPercentage = mbPersonalDiscount <|> fp.personalDiscountPercentage} :: DFP.FullFarePolicy
+      let fp' = fp{DFullFarePolicy.businessDiscountPercentage = mbBusinessDiscount <|> fp.businessDiscountPercentage, DFullFarePolicy.personalDiscountPercentage = mbPersonalDiscount <|> fp.personalDiscountPercentage} :: DFP.FullFarePolicy
       case mbVehicleServiceTierItem of
         Just vehicleServiceTierItem -> do
           isAllowed <- VSTAR.isAreaAllowedForVSTMaybe vehicleServiceTierItem mbAreaForVST
@@ -774,6 +789,7 @@ buildSearchRequest DSearchReq {..} bapCity mbPickupGateId mbSpecialZoneGateId mb
         stops = stops',
         hasStops = Just . not $ null stops',
         driverIdForSearch = mbDriverInfo,
+        rescheduledFromBookingId = Nothing, -- set by 'handler' once validated
         configInExperimentVersions = configVersionMap,
         parcelType = Nothing,
         parcelQuantity = Nothing,
@@ -850,6 +866,7 @@ buildQuote merchantOpCityId searchRequest transporterId pickupTime isScheduled r
     FC.calculateFareParameters
       CalculateFareParametersParams
         { farePolicy = fullFarePolicy,
+          sharing = Nothing,
           computationPhase = FCEstimate,
           mbCapConfig = Nothing,
           mbEstimateFareParams = Nothing,
@@ -869,6 +886,7 @@ buildQuote merchantOpCityId searchRequest transporterId pickupTime isScheduled r
           petCharges = Nothing,
           addOnCharges = Nothing,
           negotiatedFareDelta = Nothing,
+          rideEditCharge = Nothing,
           nightShiftCharge = Nothing,
           estimatedCongestionCharge = Nothing,
           isScheduled = isScheduled,
@@ -970,6 +988,7 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
     let params =
           CalculateFareParametersParams
             { farePolicy = fullFarePolicy,
+              sharing = Nothing,
               computationPhase = FCEstimate,
               mbCapConfig = Nothing,
               mbEstimateFareParams = Nothing,
@@ -989,6 +1008,7 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
               petCharges = Nothing,
               addOnCharges = Nothing,
               negotiatedFareDelta = Nothing,
+              rideEditCharge = Nothing,
               nightShiftCharge = Nothing,
               customerCancellationDues = mbSearchReq >>= (.customerCancellationDues),
               customerCancellationDuesTaxBreakup = mbSearchReq >>= (.customerCancellationDuesTaxBreakup),
@@ -1146,7 +1166,20 @@ validateRequest merchant sReq = do
     whenJust transporterConfig.maxNumberOfLuggages $ \maxN ->
       when (n > maxN) $ throwError (InvalidRequest $ "Number of luggages exceeds maximum allowed: " <> show maxN)
   driverIdForSearch <- mapM getDriverIdFromIdentifier $ bool Nothing sReq.driverIdentifier isValueAddNP
+  rescheduledFromBookingId <- maybe (pure Nothing) (validateRescheduledBooking sReq.bapId merchant.id merchantOpCityId) $ bool Nothing sReq.rescheduledFromBookingId isValueAddNP
   return ValidatedDSearchReq {..}
+
+-- | Rider reschedule: the booking being replaced, if that booking was made through the same BAP with
+-- this merchant in this city (the search reaches every merchant). Anything else is ignored, never an
+-- error: the search then just prices a new ride.
+validateRescheduledBooking :: Text -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Flow (Maybe (Id DBooking.Booking))
+validateRescheduledBooking bapId merchantId merchantOpCityId oldBookingId = do
+  mbOldBooking <- QRB.findById (Id oldBookingId)
+  case mfilter (\b -> b.bapId == bapId && b.providerId == merchantId && b.merchantOperatingCityId == merchantOpCityId) mbOldBooking of
+    Nothing -> do
+      logWarning $ "Reschedule: booking " <> oldBookingId <> " not found for this BAP, merchant and city; ignored"
+      pure Nothing
+    Just oldBooking -> pure (Just oldBooking.id)
 
 data IsIntercityReq = IsIntercityReq
   { pickupLatLong :: LatLong,
@@ -1437,7 +1470,7 @@ withDropSpecialLocationArea :: Maybe Text -> Maybe Text -> DLoc.Location -> DLoc
 withDropSpecialLocationArea mbSpecialLocationTag mbSpecialLocationName location =
   case (T.splitOn "_" <$> mbSpecialLocationTag, mbSpecialLocationName) of
     (Just (_ : dropCategory : "PriorityDrop" : _), Just name)
-      | dropCategory `elem` dropAreaOverrideCategories -> location{DLoc.address = location.address{DLoc.area = Just name}}
+      | dropCategory `elem` dropAreaOverrideCategories -> location{DLocation.address = location.address{DLocationAddress.area = Just name}}
     _ -> location
 
 getAddressByGetPlaceName :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> LatLong -> m Address

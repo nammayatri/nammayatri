@@ -21,6 +21,7 @@ imports:
   Meters: Kernel.Types.Common
   UpgradedTier: Domain.Types.UpgradedTier
   InitiatedBy: Domain.Types.InitiatedBy
+  OnboardingType: Domain.Types.FleetOwnership
 DriverInformation:
   tableName: driver_information
   types:
@@ -142,6 +143,7 @@ DriverInformation:
     payoutRegAmountRefunded: Maybe HighPrecMoney
     driverTripEndLocation: Maybe LatLong
     onRideTripCategory: Maybe TripCategory
+    onNudgeRide: Maybe Bool
     hasRideStarted: Maybe Bool
     issueBreachCooldownTimes: Maybe [IssueBreachCooldownTime]
     softBlockStiers: "Maybe [ServiceTierType]"
@@ -171,6 +173,8 @@ DriverInformation:
     dailyExtraKms: Maybe HighPrecMeters
     weeklyExtraKms: Maybe HighPrecMeters
     onboardingAs: Maybe OnboardingAs
+    onboardingType: Maybe OnboardingType
+    fleetSeeker: Maybe Bool
     approved: Maybe Bool
     isNew: Maybe Bool
     preferredMapProvider: Maybe MapProvider

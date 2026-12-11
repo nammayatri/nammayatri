@@ -1,5 +1,3 @@
-{-# LANGUAGE DeriveAnyClass #-}
-
 -- | The ports (handle interfaces) the pure engine depends on. Each is a record
 -- of @m@-actions so the golden suite can inject recording/mock implementations
 -- and rider-app can inject in-process 'Flow' adapters — with the same engine

@@ -54,7 +54,6 @@ FareBreakupInfo:
       unique: true
 
   extraOperations:
-    - EXTRA_QUERY_FILE
     - GENERATE_INDEXES
 
   sqlType:

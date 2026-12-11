@@ -4,7 +4,6 @@
   Concrete account operations for domain use.
   Uses generated Beam queries internally.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Account.Service
   ( -- * Account operations
@@ -62,7 +61,6 @@ createAccount input = do
             balance = 0, -- Accounts always start at 0
             status = Active,
             merchantId = input.merchantId,
-            merchantOperatingCityId = input.merchantOperatingCityId,
             description = Nothing,
             createdAt = now,
             updatedAt = now
@@ -147,15 +145,17 @@ updateBalanceByDelta accountId delta = withAccountWriteLock [accountId] $ do
 -- | Serialises balance writes to these accounts. A balance is stored as an absolute value, so every
 --   read-modify-write of one (a posting, a settle, a reversal) runs under this lock and reads the balance
 --   inside it; two postings touching the same account can then never lose an update. That covers shared
---   accounts (merchant-level, which no owner lock serialises) and an owner lock that ran out mid-flow.
+--   accounts (merchant-level, which no owner lock serialises) and an owner lock that ran out mid-flow,
+--   except a merchant-wide memo account, which is not locked (see 'accountsToLock').
 --   Held only for the reads and writes themselves (milliseconds), locks are taken in id order so two
 --   writers on the same pair can't deadlock, and nothing else is locked inside it. The wait is bounded:
 --   a posting that can't get the lock in 'accountWriteLockWaitSeconds' fails with an error rather than
 --   queueing without limit (a retried job or webhook posts it again; a caller that isn't retried must
 --   handle the error), and a slow acquire is logged so a hot shared account shows up.
-withAccountWriteLock :: (CacheFlow m r, MonadFlow m) => [Id Account] -> m a -> m a
-withAccountWriteLock accountIds action =
-  foldr lockOne (withMasterReads action) (sort (nub ((.getId) <$> accountIds)))
+withAccountWriteLock :: (BeamFlow.BeamFlow m r) => [Id Account] -> m a -> m a
+withAccountWriteLock accountIds action = do
+  lockIds <- accountsToLock (nub accountIds)
+  foldr lockOne (withMasterReads action) (sort ((.getId) <$> lockIds))
   where
     lockOne accountId inner = do
       let resource = Redis.buildLockResourceName ("Finance:AccountWrite:" <> accountId)
@@ -188,6 +188,14 @@ withAccountWriteLock accountIds action =
         Left err -> logError $ "Account write lock " <> resource <> " not released (expires with its lease): " <> show err
         Right True -> pure ()
         Right False -> logWarning $ "Account write lock " <> resource <> " ran past its lease before release"
+
+accountsToLock :: (BeamFlow.BeamFlow m r) => [Id Account] -> m [Id Account]
+accountsToLock accountIds = do
+  memoIds <- map (.id) . filter isMerchantMemoAccount . catMaybes <$> mapM QAccount.findById accountIds
+  let lockIds = filter (`notElem` memoIds) accountIds
+  pure $ if null lockIds then accountIds else lockIds
+  where
+    isMerchantMemoAccount account = account.accountType == Control && account.counterpartyType == Just BUYER
 
 -- | Deletes a lock only while it still holds this holder's token, in one Redis step: a GET then DEL could
 --   delete the next holder's lock if the lease ran out in between. True when it was deleted.

@@ -33,8 +33,9 @@ import qualified Domain.Types.ConditionalCharges as DAC
 import Domain.Types.Extra.LeanFlow (LeanFlowFeature (DYNAMIC_PRICING))
 import qualified Domain.Types.FareAdjustment as Fields
 import qualified Domain.Types.FareParameters as DFareParameters
+import qualified Domain.Types.FarePolicy as DFarePolicy (FarePolicyD (..))
+import qualified Domain.Types.FarePolicy as DFullFarePolicy (FullFarePolicyD (..))
 import qualified Domain.Types.FarePolicy as FarePolicyD
-import qualified Domain.Types.FarePolicy as FullFarePolicyD (FullFarePolicyD (..))
 import qualified Domain.Types.FarePolicy.DriverExtraFeeBounds as DDriverExtraFeeBounds
 import qualified Domain.Types.FareProduct as FareProduct
 import Domain.Types.Merchant
@@ -135,7 +136,7 @@ getScheduledRideMinWalletBalance quote transporterConfig = do
         Nothing -> scheduledRideMinWalletFloor . (.conditionalCharges) =<< quote.farePolicy
   pure $ mbFarePolicyFloor <|> transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides
 
-getFarePolicyByEstOrQuoteId :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
+getFarePolicyByEstOrQuoteId :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
 getFarePolicyByEstOrQuoteId mbPricingTime mbFromlocaton mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration merchantOpCityId tripCategory vehicleServiceTier area estOrQuoteId mbBookingStartTime isDashboardRequest mbAppDynamicLogicVersion mbTransactionId configInExperimentVersions mbSpecialLocName =
   Hedis.runInMultiCloudRedisMaybeResult (Hedis.safeGet (makeFarePolicyByEstOrQuoteIdKey estOrQuoteId)) >>= \case
     Nothing -> do
@@ -182,7 +183,7 @@ getFarePolicyByBookingUpdateRequestId bookingUpdateRequestId =
   Hedis.runInMultiCloudRedisMaybeResult $
     fmap (coerce @(FarePolicyD.FullFarePolicyD 'Unsafe) @FarePolicyD.FullFarePolicy) <$> Hedis.safeGet (makeFarePolicyByBookingUpdateRequestIdKey bookingUpdateRequestId)
 
-getFarePolicyOnEndRide :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> LatLong -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
+getFarePolicyOnEndRide :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> LatLong -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
 getFarePolicyOnEndRide mbPricingTime mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration toLocationLatLong merchantOpCityId tripCategory vehicleServiceTier area estOrQuoteId mbBookingStartTime isDashboardRequest mbAppDynamicLogicVersion mbTransactionId configInExperimentVersions mbSpecialLocName = do
   selectedFarePolicy <- case area of
     Just SL.Default -> handleFarePolicy
@@ -217,7 +218,7 @@ getFarePolicyOnEndRide mbPricingTime mbFromLocation mbToLocation mbFromLocGeohas
       FareProduct.getBoundedFareProduct mbPricingTime merchantOpCityId searchSources tripCategory vehicleServiceTier dropArea
         |<|>| QFareProduct.findUnboundedByMerchantVariantArea merchantOpCityId searchSources tripCategory vehicleServiceTier dropArea
 
-getFarePolicy :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> Bool -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Maybe UTCTime -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
+getFarePolicy :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> Bool -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Maybe UTCTime -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
 getFarePolicy mbPricingTime mbFromlocaton mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration merchantOpCityId isDashboard tripCategory serviceTier mbArea mbBookingStartTime mbAppDynamicLogicVersion mbTransactionId configsInExperimentVersions mbSpecialLocName = do
   case mbArea of
     Nothing -> do
@@ -367,7 +368,7 @@ addSpotRidePolicies vehicleServiceTierMap isScheduled farePolicies
             DTC.OneWay mode
               | mode `elem` [DTC.OneWayOnDemandDynamicOffer, DTC.OneWayOnDemandStaticOffer],
                 (HM.lookup fp.vehicleServiceTier vehicleServiceTierMap >>= (.isSpotRideEnabled)) == Just True ->
-                Just fp {FarePolicyD.tripCategory = DTC.OneWay DTC.OneWayRideOtp, FarePolicyD.isDerived = Just True}
+                Just fp {DFullFarePolicy.tripCategory = DTC.OneWay DTC.OneWayRideOtp, DFullFarePolicy.isDerived = Just True}
             _ -> Nothing
      in farePolicies <> derived
 
@@ -375,7 +376,7 @@ addSpotRidePolicies vehicleServiceTierMap isScheduled farePolicies
 -- policy's per-state charges. Same-state trips and states without a charge pay nothing.
 applyStateEntryPermitCharges :: Maybe Context.IndianState -> FarePolicyD.FullFarePolicy -> FarePolicyD.FullFarePolicy
 applyStateEntryPermitCharges mbInterStateDestination fp =
-  (fp {FarePolicyD.farePolicyDetails = setStateEntryPermitCharges permitCharge fp.farePolicyDetails} :: FarePolicyD.FullFarePolicy)
+  (fp {DFullFarePolicy.farePolicyDetails = setStateEntryPermitCharges permitCharge fp.farePolicyDetails} :: FarePolicyD.FullFarePolicy)
   where
     permitCharge det = do
       destinationState <- mbInterStateDestination
@@ -385,7 +386,7 @@ applyStateEntryPermitCharges mbInterStateDestination fp =
 -- takes the permit the trip was priced with.
 withPricedStateEntryPermitCharges :: DFareParameters.FareParameters -> FarePolicyD.FarePolicy -> FarePolicyD.FarePolicy
 withPricedStateEntryPermitCharges fareParams fp =
-  (fp {FarePolicyD.farePolicyDetails = setStateEntryPermitCharges (const pricedPermitCharge) fp.farePolicyDetails} :: FarePolicyD.FarePolicy)
+  (fp {DFarePolicy.farePolicyDetails = setStateEntryPermitCharges (const pricedPermitCharge) fp.farePolicyDetails} :: FarePolicyD.FarePolicy)
   where
     pricedPermitCharge = case fareParams.fareParametersDetails of
       DFareParameters.InterCityDetails det -> det.stateEntryPermitCharges
@@ -396,12 +397,12 @@ setStateEntryPermitCharges permitCharge = \case
   FarePolicyD.InterCityDetails det -> FarePolicyD.InterCityDetails det {FarePolicyD.stateEntryPermitCharges = permitCharge det}
   details -> details
 
-getBaseVariantFarePolicy :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r) => TransporterConfig -> Maybe LatLong -> Maybe LatLong -> Id DMOC.MerchantOperatingCity -> Maybe FareProduct.FareProduct -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Maybe Int -> [LYT.ConfigVersionMap] -> Maybe Text -> Maybe Text -> [(Maybe DVC.VehicleCategory, DynamicPricingInputs)] -> m (Maybe HighPrecMoney)
+getBaseVariantFarePolicy :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => TransporterConfig -> Maybe LatLong -> Maybe LatLong -> Id DMOC.MerchantOperatingCity -> Maybe FareProduct.FareProduct -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Maybe Int -> [LYT.ConfigVersionMap] -> Maybe Text -> Maybe Text -> [(Maybe DVC.VehicleCategory, DynamicPricingInputs)] -> m (Maybe HighPrecMoney)
 getBaseVariantFarePolicy transporterConfig mbFromLocation mbToLocation merchantOpCityId mbBaseVariantCarFareProduct mbTransactionId mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbAppDynamicLogicVersion configsInExperimentVersions mbSpecialLocName mbSpecialZoneId dpInputsList = do
   mbBaseVariantFarePolicy <- join <$> traverse (\fareProduct -> getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId Nothing Nothing mbAppDynamicLogicVersion mbSpecialLocName mbSpecialZoneId fareProduct configsInExperimentVersions dpInputsList (Just transporterConfig) Nothing) mbBaseVariantCarFareProduct
   case mbBaseVariantFarePolicy of
     Just baseVariantFullFarePolicy -> do
-      parameters <- calculateFareParametersForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId
+      parameters <- calculateFareParametersForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId Nothing
       let estimatedFare = SFC.fareSum parameters (Just [])
       -- estimatedFare <- calculateFareForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId
       return $ Just estimatedFare
@@ -426,9 +427,9 @@ getSpecialZoneFareFlags (Just specialZoneId) = do
 getFareSettlementTypeForSpecialZone :: (Transactionable m, EsqDBReplicaFlow m r) => Maybe Text -> m (Maybe SL.FareSettlementType)
 getFareSettlementTypeForSpecialZone = fmap fst . getSpecialZoneFareFlags
 
-getFullFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r) => Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Maybe Text -> Maybe UTCTime -> Maybe HighPrecMoney -> Maybe Int -> Maybe Text -> Maybe Text -> FareProduct.FareProduct -> [LYT.ConfigVersionMap] -> [(Maybe DVC.VehicleCategory, DynamicPricingInputs)] -> Maybe TransporterConfig -> Maybe (Maybe DVST.VehicleServiceTier) -> m (Maybe FarePolicyD.FullFarePolicy)
+getFullFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Maybe Text -> Maybe UTCTime -> Maybe HighPrecMoney -> Maybe Int -> Maybe Text -> Maybe Text -> FareProduct.FareProduct -> [LYT.ConfigVersionMap] -> [(Maybe DVC.VehicleCategory, DynamicPricingInputs)] -> Maybe TransporterConfig -> Maybe (Maybe DVST.VehicleServiceTier) -> m (Maybe FarePolicyD.FullFarePolicy)
 getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration mbTransactionId mbBookingStartTime mbBaseVaraintCarPrice mbAppDynamicLogicVersion mbSpecialLocName mbSpecialZoneId fareProduct _configsInExperimentVersions dpInputsList mbTransporterConfig mbPreResolvedVSTItem = do
-  transporterConfig <- case mbTransporterConfig of
+  transporterConfig <- withTimeAPI "farePolicy" "fullFarePolicy.resolveTransporterConfig" $ case mbTransporterConfig of
     Just alreadyResolved -> pure alreadyResolved
     Nothing -> do
       rawTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = fareProduct.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound fareProduct.merchantOperatingCityId.getId)
@@ -438,7 +439,7 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
           then rawTransporterConfig {isDynamicPricingQARCalEnabled = Just False, isMLBasedDynamicPricingEnabled = False}
           else rawTransporterConfig
   mbVehicleServiceTierItem <-
-    maybe (CQVST.findByServiceTierTypeAndCityIdInRideFlow fareProduct.vehicleServiceTier fareProduct.merchantOperatingCityId mbSpecialZoneId) pure mbPreResolvedVSTItem
+    withTimeAPI "farePolicy" "fullFarePolicy.resolveVehicleServiceTier" $ maybe (CQVST.findByServiceTierTypeAndCityIdInRideFlow fareProduct.vehicleServiceTier fareProduct.merchantOperatingCityId mbSpecialZoneId) pure mbPreResolvedVSTItem
   let whiteListedGeohashes = fromMaybe [] transporterConfig.dpWhiteListedGeohash
       blackListedGeohashes = fromMaybe [] transporterConfig.dpBlackListedGeohash
   now <- getCurrentTime
@@ -448,8 +449,8 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
   -- and pinned at search time (Beckn.Search); here the pin is replayed against
   -- THIS fare product's scope. Later evaluations of the same transaction find
   -- the same pin, so activation/abort only ever affect new searches.
-  pinnedAdjustments <- SFA.resolvePinnedFareAdjustments mbTransactionId
-  mbFareAdjustment <- SFA.resolveMatchingAdjustment fareProduct.merchantOperatingCityId pinnedAdjustments fareProduct.vehicleServiceTier fareProduct.tripCategory fareProduct.area
+  pinnedAdjustments <- withTimeAPI "farePolicy" "fullFarePolicy.resolvePinnedFareAdjustments" $ SFA.resolvePinnedFareAdjustments mbTransactionId
+  mbFareAdjustment <- withTimeAPI "farePolicy" "fullFarePolicy.resolveMatchingAdjustment" $ SFA.resolveMatchingAdjustment fareProduct.merchantOperatingCityId pinnedAdjustments fareProduct.vehicleServiceTier fareProduct.tripCategory fareProduct.area
   -- a treatment adjustment that targets congestion REPLACES the surge/static
   -- outcome (settled decision), so the congestion model must not run at all;
   -- shadow surge evaluation is skipped with it for the affected traffic
@@ -458,18 +459,19 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
         _ -> False
   congestionChargeStartTime <- getCurrentTime
   congestionChargeMultiplierFromModel <-
-    if adjustmentReplacesCongestion
-      then pure Nothing
-      else case fareProduct.tripCategory of
-        DTC.OneWay v | v /= MeterRide -> do
-          maybe (return Nothing) (checkGeoHashAndCalculate mbVehicleServiceTierItem localTimeZoneSeconds whiteListedGeohashes blackListedGeohashes transporterConfig mbFromLocGeohash) mbFromLocation
-        DTC.CrossCity v _ | v /= MeterRide -> do
-          maybe (return Nothing) (checkGeoHashAndCalculate mbVehicleServiceTierItem localTimeZoneSeconds whiteListedGeohashes blackListedGeohashes transporterConfig mbFromLocGeohash) mbFromLocation
-        _ -> return Nothing
+    withTimeAPI "farePolicy" "fullFarePolicy.congestionChargeModel" $
+      if adjustmentReplacesCongestion
+        then pure Nothing
+        else case fareProduct.tripCategory of
+          DTC.OneWay v | v /= MeterRide -> do
+            maybe (return Nothing) (checkGeoHashAndCalculate mbVehicleServiceTierItem localTimeZoneSeconds whiteListedGeohashes blackListedGeohashes transporterConfig mbFromLocGeohash) mbFromLocation
+          DTC.CrossCity v _ | v /= MeterRide -> do
+            maybe (return Nothing) (checkGeoHashAndCalculate mbVehicleServiceTierItem localTimeZoneSeconds whiteListedGeohashes blackListedGeohashes transporterConfig mbFromLocGeohash) mbFromLocation
+          _ -> return Nothing
   congestionChargeEndTime <- getCurrentTime
   let congestionChargeDuration = diffUTCTime congestionChargeEndTime congestionChargeStartTime
   logInfo $ "getFullFarePolicy: getCongestionChargeMultiplierFromModel took " <> show congestionChargeDuration
-  mbFarePolicy' <- QFP.findFarePolicyFromDB fareProduct.farePolicyId
+  mbFarePolicy' <- withTimeAPI "farePolicy" "fullFarePolicy.findFarePolicy" $ QFP.findFarePolicyFromDB fareProduct.farePolicyId
   case mbFarePolicy' of
     Nothing -> do
       logError $ "No fare policy found for farePolicyId: " <> show fareProduct.farePolicyId
@@ -477,7 +479,7 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
       Metrics.incrementSystemConfigsFailedCounter $ "fare_policy_not_found_" <> cityLabel
       return Nothing
     Just farePolicy' -> do
-      cancellationFarePolicy <- maybe (return Nothing) QCCFP.findById farePolicy'.cancellationFarePolicyId
+      cancellationFarePolicy <- withTimeAPI "farePolicy" "fullFarePolicy.findCancellationFarePolicy" $ maybe (return Nothing) QCCFP.findById farePolicy'.cancellationFarePolicyId
       (updatedCongestionChargePerMin, updatedCongestionChargeMultiplier, version, supplyDemandRatioFromLoc, supplyDemandRatioToLoc, smartTipSuggestion, smartTipReason, mbActualQARFromLocGeohash, mbActualQARCity, mbcongestionChargeData, mbDriverExtraFeeBounds) <-
         case congestionChargeMultiplierFromModel of
           Just details ->
@@ -498,20 +500,20 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
       -- (like the shadow-surge fields), so farePolicyToFullFarePolicy carries them
       -- onto the policy and buildEstimate persists them for arm-vs-arm comparison
       let congestionChargeDetails = FarePolicyD.CongestionChargeDetails version supplyDemandRatioToLoc supplyDemandRatioFromLoc updatedCongestionChargePerMin smartTipSuggestion smartTipReason mbActualQARFromLocGeohash mbActualQARCity (congestionChargeMultiplierFromModel >>= (.shadowSurgeMultiplier)) (congestionChargeMultiplierFromModel >>= (.shadowSurgeVersion)) ((\(adjustment, _) -> adjustment.id.getId) <$> mbFareAdjustment) ((\(_, arm) -> SFA.armText arm) <$> mbFareAdjustment)
-      (mbFareSettlementType, mbParkingFeeExemptionEnabled) <- getSpecialZoneFareFlags mbSpecialZoneId
+      (mbFareSettlementType, mbParkingFeeExemptionEnabled) <- withTimeAPI "farePolicy" "fullFarePolicy.getSpecialZoneFareFlags" $ getSpecialZoneFareFlags mbSpecialZoneId
       -- Driver cancellation block needs a double opt-in: the service tier enables it,
       -- and the fare policy can explicitly opt out with Just False for finer scopes.
       let resolvedDriverCancellationNotAllowed =
             if (mbVehicleServiceTierItem >>= (.driverCancellationNotAllowed)) == Just True && farePolicy.driverCancellationNotAllowed /= Just False
               then Just True
               else Nothing
-      let fullFarePolicyBeforeAdjustment = (FarePolicyD.farePolicyToFullFarePolicy fareProduct.merchantId fareProduct.vehicleServiceTier fareProduct.tripCategory cancellationFarePolicy congestionChargeDetails mbcongestionChargeData farePolicy fareProduct.disableRecompute) {FarePolicyD.mbArea = Just fareProduct.area, FarePolicyD.fareSettlementType = mbFareSettlementType, FarePolicyD.parkingFeeExemptionEnabled = mbParkingFeeExemptionEnabled, FarePolicyD.driverCancellationNotAllowed = resolvedDriverCancellationNotAllowed, FarePolicyD.disableDownwardRecompute = fareProduct.disableDownwardRecompute}
+      let fullFarePolicyBeforeAdjustment = (FarePolicyD.farePolicyToFullFarePolicy fareProduct.merchantId fareProduct.vehicleServiceTier fareProduct.tripCategory cancellationFarePolicy congestionChargeDetails mbcongestionChargeData farePolicy fareProduct.disableRecompute) {DFullFarePolicy.mbArea = Just fareProduct.area, DFullFarePolicy.fareSettlementType = mbFareSettlementType, DFullFarePolicy.parkingFeeExemptionEnabled = mbParkingFeeExemptionEnabled, DFullFarePolicy.driverCancellationNotAllowed = resolvedDriverCancellationNotAllowed, DFullFarePolicy.disableDownwardRecompute = fareProduct.disableDownwardRecompute}
       -- overlay the pinned fare adjustment: treatment scales the progressive
       -- fields (and congestion when targeted); both arms stamp id + arm so the
       -- estimate stream carries the experiment's control population too. The
       -- scaled policy is what gets cached per estimate/quote id downstream, so
       -- end-ride recompute replays these scales without re-deciding anything.
-      fullFarePolicy <- SFA.applyFareAdjustmentToPolicy mbFareAdjustment fullFarePolicyBeforeAdjustment
+      fullFarePolicy <- withTimeAPI "farePolicy" "fullFarePolicy.applyFareAdjustment" $ SFA.applyFareAdjustmentToPolicy mbFareAdjustment fullFarePolicyBeforeAdjustment
       case mbVehicleServiceTierItem of
         Just vehicleServiceTierItem -> do
           if vehicleServiceTierItem.vehicleCategory == Just DVC.CAR && isJust mbBaseVaraintCarPrice && not (fromMaybe True vehicleServiceTierItem.baseVehicleServiceTier)
@@ -519,12 +521,12 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
               let addtionalFarePerKm = toRational $ fromMaybe 0 vehicleServiceTierItem.fareAdditionPerKmOverBaseServiceTier
               let mbAdditionalFare = mbDistance <&> \distance -> toHighPrecMoney ((fromIntegral distance.getMeters / 1000 :: Rational) * addtionalFarePerKm)
               let fareWithAddition = fromMaybe 0.0 mbBaseVaraintCarPrice + fromMaybe 0.0 mbAdditionalFare
-              parameters <- calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration fareProduct.merchantOperatingCityId
+              parameters <- withTimeAPI "farePolicy" "fullFarePolicy.baseVariantFareParameters" $ calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration fareProduct.merchantOperatingCityId Nothing
               let estimatedFare = SFC.fareSum parameters (Just [])
               if fareWithAddition > estimatedFare
                 then do
                   logWarning $ "Fare with addition: " <> show fareWithAddition <> " is greater than estimated fare: " <> show estimatedFare
-                  let fullFarePolicy' = fullFarePolicy{FullFarePolicyD.additionalCongestionCharge = fareWithAddition - estimatedFare}
+                  let fullFarePolicy' = fullFarePolicy{DFullFarePolicy.additionalCongestionCharge = fareWithAddition - estimatedFare}
                   return $ Just fullFarePolicy'
                 else return $ Just fullFarePolicy
             else return $ Just fullFarePolicy
@@ -543,14 +545,15 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
 updateCongestionChargeMultiplier :: FarePolicyD.FarePolicy -> Maybe FarePolicyD.CongestionChargeMultiplier -> Maybe DDriverExtraFeeBounds.DriverExtraFeeBounds -> FarePolicyD.FarePolicy
 updateCongestionChargeMultiplier FarePolicyD.FarePolicy {..} congestionMultiplier driverExtraFeeBounds' = FarePolicyD.FarePolicy {congestionChargeMultiplier = congestionMultiplier, driverExtraFeeBounds = maybe driverExtraFeeBounds (NE.nonEmpty . pure) driverExtraFeeBounds', ..}
 
-calculateFareParametersForFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r) => FarePolicyD.FullFarePolicy -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> m DFareParameters.FareParameters
-calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration merchantOperatingCityId = do
+calculateFareParametersForFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r) => FarePolicyD.FullFarePolicy -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> Maybe SFC.SharingParams -> m DFareParameters.FareParameters
+calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration merchantOperatingCityId mbSharing = do
   currency <- SMerchant.getCurrencyByMerchantOpCity merchantOperatingCityId
   distanceUnit <- SMerchant.getDistanceUnitByMerchantOpCity merchantOperatingCityId
   now <- getCurrentTime
   let params =
         SFC.CalculateFareParametersParams
           { farePolicy = fullFarePolicy,
+            sharing = mbSharing,
             computationPhase = SFC.FCEstimate,
             mbCapConfig = Nothing,
             mbEstimateFareParams = Nothing,
@@ -580,6 +583,7 @@ calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration mercha
             petCharges = Nothing, ----------check
             addOnCharges = Nothing,
             negotiatedFareDelta = Nothing,
+            rideEditCharge = Nothing,
             shouldApplyBusinessDiscount = False,
             shouldApplyPersonalDiscount = True,
             tollCharges = Nothing, ------fix it in future
@@ -787,6 +791,17 @@ mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTol
       FarePolicyD.RentalDetails det -> mkAdditionalRentalBreakups det
       FarePolicyD.InterCityDetails det -> mkAdditionalInterCityBreakups det
       FarePolicyD.AmbulanceDetails det -> mkAdditionalAmbulanceBreakups det
+      FarePolicyD.SharedRouteDetails det -> mkAdditionalSharedRouteBreakups det
+    -- the run's rate card: its base, per km and per minute; the seat side is told in each seat's on_init
+    mkAdditionalSharedRouteBreakups det = do
+      let minFareItem = mkBreakupItem (show Tags.MIN_FARE) . mkValue $ show det.baseFare
+          perKmRateItem = mkBreakupItem (show Tags.PLANNED_PER_KM_CHARGE) . mkValue $ show det.perKmRate
+          mbPerMinRateItem = det.perMinRate <&> \rate -> mkBreakupItem (show Tags.PER_MINUTE_CHARGE) (mkValue $ show rate)
+      [minFareItem, perKmRateItem] <> maybeToList mbPerMinRateItem
+        <> (waitingChargeBreakups det.waitingChargeInfo)
+        <> (oldNightShiftChargeBreakups det.nightShiftCharge)
+        <> (newNightShiftChargeBreakups det.nightShiftCharge)
+
     mkAdditionalRentalBreakups det = do
       let minFareCaption = show Tags.MIN_FARE
           minFareItem = mkBreakupItem minFareCaption . mkValue $ show det.baseFare

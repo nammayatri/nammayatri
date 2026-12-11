@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Hand-written handler for the merchant-scoped dashboard-person search.
 --
 -- The route lives in the direct-dashboard Management tree, so the merchant
@@ -22,13 +20,9 @@ where
 import qualified API.Types.ProviderPlatform.Management.Person
 import qualified Domain.Types.Merchant
 import qualified Environment
-import EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common
-import Servant
-import Tools.Auth
 import qualified Tools.Auth.DashboardRegistration
 import Tools.Auth.DashboardUserAuth
 

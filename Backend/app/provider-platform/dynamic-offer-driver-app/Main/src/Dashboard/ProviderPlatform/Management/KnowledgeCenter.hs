@@ -1,5 +1,4 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
 
 module Dashboard.ProviderPlatform.Management.KnowledgeCenter (module ReExport) where
 
@@ -8,7 +7,6 @@ import Dashboard.Common as ReExport
 import Data.Aeson
 import Kernel.Prelude
 import qualified Kernel.Prelude as Kernel
-import Kernel.Types.HideSecrets
 
 data KnowledgeCenterUploadImageTReq = KnowledgeCenterUploadImageTReq
   { sopType :: Kernel.Prelude.Text,

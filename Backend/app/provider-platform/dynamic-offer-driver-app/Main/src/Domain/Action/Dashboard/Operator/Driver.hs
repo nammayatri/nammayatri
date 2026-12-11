@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Domain.Action.Dashboard.Operator.Driver
   ( getDriverOperatorFetchHubRequests,
     postDriverOperatorRespondHubRequest,
@@ -40,6 +38,7 @@ import qualified Domain.Action.UI.OperationHub as Domain
 import qualified Domain.Action.UI.Registration as DReg
 import qualified Domain.Types.AadhaarCard as DAadhaarCard
 import qualified Domain.Types.Common as DC
+import Domain.Types.CommonDocumentData (renderCommonDocumentData)
 import qualified Domain.Types.CommonDriverOnboardingDocuments as DCommonDoc
 import qualified Domain.Types.DocumentReminderHistory as DRH
 import qualified Domain.Types.DocumentVerificationConfig as DVC
@@ -55,6 +54,7 @@ import qualified Domain.Types.DriverUdyam as DDUDYAM
 import qualified Domain.Types.FleetOperatorStats as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFOI
 import qualified Domain.Types.Image as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Merchant as DM
@@ -65,6 +65,7 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RegistrationToken as SR
 import qualified Domain.Types.ReviewRequest as DRR
 import qualified Domain.Types.SubscriptionPurchase as DSP
+import Domain.Types.TranslationKey (textAsReceived)
 import Domain.Types.TransporterConfig (TransporterConfig)
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
@@ -88,9 +89,12 @@ import SharedLogic.Analytics as Analytics
 import SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.DriverFleetOperatorAssociation as SA
 import qualified SharedLogic.DriverOnboarding as SDO
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
 import qualified SharedLogic.FleetOperatorStats as FleetOpStats
 import SharedLogic.MediaFileDocument (finalizeInspectionMedia)
@@ -99,7 +103,6 @@ import qualified SharedLogic.MessageBuilder as MessageBuilder
 import SharedLogic.Reminder.Helper (cancelRemindersForDriverByDocumentType, cancelRemindersForRCByDocumentType, recordDocumentCompletion)
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
@@ -301,7 +304,19 @@ postDriverOperatorRespondHubRequest merchantShortId opCity req = withLogTag ("op
             let vehicleCategory = fromMaybe vehicleDocItem.userSelectedVehicleCategory vehicleDocItem.verifiedVehicleCategory
             -- Vehicle docs: no fleet-driver/individual applicableTo split → Nothing, [].
             -- Throws (naming the offending docs) if any InspectionHub dependency doc isn't VALID.
-            invalidInspectionDeps <- inspectionInvalidDependencyDocs merchantOpCity.id DVC.InspectionHub Nothing [] vehicleCategory vehicleDocItem.documents
+            inspectedVehicleRequestorId <- SStatus.rcRequestorId rc
+            invalidInspectionDeps <-
+              inspectionInvalidDependencyDocs
+                DocConfigs.DocConfigContext
+                  { merchantOperatingCityId = merchantOpCity.id,
+                    requestorId = inspectedVehicleRequestorId,
+                    docsRequired = DocConfigs.Vehicle,
+                    documentType = Just DVC.InspectionHub,
+                    vehicleCategory = Just vehicleCategory
+                  }
+                Nothing
+                []
+                vehicleDocItem.documents
             unless (null invalidInspectionDeps) $
               throwError (InvalidRequest $ "Cannot approve: InspectionHub dependency documents not valid: " <> T.intercalate ", " (map show invalidInspectionDeps))
             pure (Just (vehicleDocItem, allDocumentVerificationConfigs), True)
@@ -361,7 +376,18 @@ postDriverOperatorRespondHubRequest merchantShortId opCity req = withLogTag ("op
             isFleetDriver <- SStatus.hasActiveFleetAssociation person.id
             let driverConfigs = case allDocVerificationConfigs of Right cs -> cs; Left _ -> []
             -- Throws (naming the offending docs) if any DriverInspectionHub dependency doc isn't VALID.
-            invalidInspectionDeps <- inspectionInvalidDependencyDocs merchantOpCity.id DVC.DriverInspectionHub (Just isFleetDriver) driverConfigs vehicleCategory driverDocStatuses
+            invalidInspectionDeps <-
+              inspectionInvalidDependencyDocs
+                DocConfigs.DocConfigContext
+                  { merchantOperatingCityId = merchantOpCity.id,
+                    requestorId = person.id,
+                    docsRequired = DocConfigs.Driver,
+                    documentType = Just DVC.DriverInspectionHub,
+                    vehicleCategory = Just vehicleCategory
+                  }
+                (Just isFleetDriver)
+                driverConfigs
+                driverDocStatuses
             unless (null invalidInspectionDeps) $
               throwError (InvalidRequest $ "Cannot approve: DriverInspectionHub dependency documents not valid: " <> T.intercalate ", " (map show invalidInspectionDeps))
             pure True
@@ -393,8 +419,8 @@ postDriverOperatorRespondHubRequest merchantShortId opCity req = withLogTag ("op
     -- Returns the inspection-hub config's dependency docs that are NOT VALID (empty ⇒ all valid). Drives APPROVED vs PENDING.
     -- On the driver side a dep counts only if it applies per dvc `applicableTo` (a fleet driver skips
     -- INDIVIDUAL-only deps like OperatorPartnerCode); pass Nothing/[] for vehicle docs (no applicableTo split).
-    inspectionInvalidDependencyDocs merchantOpCityId inspectionHubDocType mbIsFleetDriver driverConfigs vehicleCategory docStatuses = do
-      mbInspectionCfg <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just inspectionHubDocType, vehicleCategory = Just vehicleCategory}) Nothing
+    inspectionInvalidDependencyDocs inspectionHubContext mbIsFleetDriver driverConfigs docStatuses = do
+      mbInspectionCfg <- listToMaybe <$> DocConfigs.findDocConfigs inspectionHubContext
       pure $ case mbInspectionCfg of
         Nothing -> []
         Just inspectionCfg -> SStatus.invalidDependencyDocs mbIsFleetDriver driverConfigs inspectionCfg.dependencyDocumentType docStatuses
@@ -446,7 +472,7 @@ castHubRequests (hubReq, mbCreator, hub) = do
         requestStatus = castReqStatus hubReq.requestStatus,
         requestTime = hubReq.createdAt,
         requestType = castReqType hubReq.requestType,
-        remarks = hubReq.remarks,
+        remarks = textAsReceived <$> hubReq.remarks,
         operatorPhoneNo,
         fulfilledAt = hubReq.fulfilledAt,
         inspectionResponse =
@@ -454,8 +480,8 @@ castHubRequests (hubReq, mbCreator, hub) = do
             ( \r ->
                 API.Types.ProviderPlatform.Operator.Driver.InspectionResponseItem
                   { questionId = r.questionId,
-                    question = r.question,
-                    answer = r.answer,
+                    question = textAsReceived r.question,
+                    answer = textAsReceived r.answer,
                     mediaFileId = r.mediaFileId
                   }
             )
@@ -803,6 +829,10 @@ getDriverOperatorDashboardAnalyticsAllTime merchantShortId opCity requestorId = 
         acceptationCount >>= \ac ->
           totalRequestCount >>= \trc ->
             if trc > 0 then Just (fromIntegral ac / fromIntegral trc * 100) else Nothing
+      fulfilmentRate =
+        totalRides >>= \tr ->
+          acceptationCount >>= \ac ->
+            if ac > 0 then Just (fromIntegral tr / fromIntegral ac * 100) else Nothing
   -- Optional KPIs must not take down Redis/PG all-time metrics on CH/PG failure.
   kpiResult <- withTryCatch "computeOperatorAllTimeKpis" $ Analytics.computeOperatorAllTimeKpis transporterConfig operator.id.getId
   kpis <- case kpiResult of
@@ -815,6 +845,7 @@ getDriverOperatorDashboardAnalyticsAllTime merchantShortId opCity requestorId = 
       { rating,
         cancellationRate,
         acceptanceRate,
+        fulfilmentRate,
         totalActiveDrivers = mbTotalActiveDrivers,
         totalAssociatedDriver = mbTotalAssociatedDriver,
         totalEnabledDriver = mbTotalEnabledDrivers,
@@ -1010,15 +1041,16 @@ getDriverReviewQueueRequest merchantShortId opCity entityType reviewRequestType 
           }
 
     mkApiCourtRecord cr =
-      API.Types.ProviderPlatform.Operator.Driver.CourtRecordResult {result = cr.result, errorMessage = cr.errorMessage}
+      API.Types.ProviderPlatform.Operator.Driver.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage}
 
     mkApiPendingChallan pc =
-      API.Types.ProviderPlatform.Operator.Driver.PendingChallanResult {pendingChallanCount = pc.pendingChallanCount, errorMessage = pc.errorMessage}
+      API.Types.ProviderPlatform.Operator.Driver.PendingChallanResult {pendingChallanCount = pc.pendingChallanCount, errorMessage = textAsReceived <$> pc.errorMessage}
 
 castToApiFleetType :: DFOI.FleetType -> API.Types.ProviderPlatform.Operator.Driver.FleetType
 castToApiFleetType DFOI.RENTAL_FLEET = API.Types.ProviderPlatform.Operator.Driver.RENTAL_FLEET
 castToApiFleetType DFOI.NORMAL_FLEET = API.Types.ProviderPlatform.Operator.Driver.NORMAL_FLEET
 castToApiFleetType DFOI.BUSINESS_FLEET = API.Types.ProviderPlatform.Operator.Driver.BUSINESS_FLEET
+castToApiFleetType DFOI.NORMAL_PRIVATE_VEHICLE_FLEET = API.Types.ProviderPlatform.Operator.Driver.NORMAL_PRIVATE_VEHICLE_FLEET
 
 postDriverSubmitReviewRequest ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -1160,7 +1192,15 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
         _ -> pure []
       allDVC <- case entityType of
         API.Types.ProviderPlatform.Operator.Driver.FLEET_OWNER -> pure []
-        _ -> getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId.getId, documentType = Nothing, vehicleCategory = Nothing}) Nothing
+        _ ->
+          DocConfigs.findDocConfigs
+            DocConfigs.DocConfigContext
+              { merchantOperatingCityId = mocId,
+                requestorId = Kernel.Types.Id.Id req.entityId,
+                docsRequired = DocConfigs.All,
+                documentType = Nothing,
+                vehicleCategory = Nothing
+              }
 
       -- Resolve the fleet owner's role once (entityId is the fleet owner's person id) so the per-doc FODVC
       -- lookup can match the right role's row instead of being role-blind.
@@ -1208,6 +1248,7 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
         let imageIds = map (.id) images
         IQuery.updateVerificationStatusAndFailureReasonForIds (Just Documents.INVALID) (Just $ ImageNotValid rejectedReason) imageIds
         invalidateSpecificDocument entityType reqId docDetail.documentType (Just rejectedReason)
+        void $ withTryCatch "applyDocRejections:dropImagesProcessingAccess" $ dropImagesProcessingAccess imageIds
 
     invalidateSpecificDocument entityType entityIdTxt docType rejectReason = do
       now <- getCurrentTime
@@ -1236,7 +1277,10 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
               QVI.updateVerificationStatusAndRejectReasonByRcId Documents.INVALID rejectReason Nothing rcId
               -- An insurance uploaded as a common document takes its status from that row instead.
               mbCommonDoc <- QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType (QCommonDocExtra.OwnedByRc rcId) DVC.VehicleInsurance
-              forM_ mbCommonDoc $ \commonDoc -> QCommonDoc.updateByPrimaryKey commonDoc {DCommonDoc.verificationStatus = Documents.INVALID, DCommonDoc.rejectReason = rejectReason}
+              forM_ mbCommonDoc $ \commonDoc -> do
+                QCommonDoc.updateByPrimaryKey commonDoc {DCommonDoc.verificationStatus = Documents.INVALID, DCommonDoc.rejectReason = rejectReason}
+                SUniqueFields.releaseUniqueFieldValues True commonDoc.merchantId commonDoc.merchantOperatingCityId commonDoc.driverId commonDoc.rcId commonDoc.documentType (renderCommonDocumentData commonDoc.documentData)
+                SUniqueFields.reclaimCurrentApprovedValues commonDoc.driverId commonDoc.rcId commonDoc.documentType
             _ -> pure ()
         _ -> do
           let personId = Kernel.Types.Id.Id entityIdTxt
@@ -1334,10 +1378,11 @@ getDriverRequestReviewHistory merchantShortId opCity apiEntityType reviewRequest
       fleetOwnerInfos <- if null fleetOwnerIds then pure [] else B.runInReplica $ QFOI.findAllByPrimaryKeys fleetOwnerIds
       let fleetTypeByEntityId = HashMap.fromList [(f.fleetOwnerPersonId.getId, f.fleetType) | f <- fleetOwnerInfos]
 
-      reviewHistory <- mapM (buildReviewHistoryItem personByEntityId fleetTypeByEntityId) historyRecords
+      let operatorReviews = [(req, historyRequestType, historyEntityType, historyRequestStatus) | req <- historyRecords, Just historyRequestType <- [castToApiReqType req.requestType], Just historyEntityType <- [castToApiEntityType req.entityType], Just historyRequestStatus <- [castToApiReqStatus req.requestStatus]]
+      reviewHistory <- mapM (buildReviewHistoryItem personByEntityId fleetTypeByEntityId) operatorReviews
       pure API.Types.ProviderPlatform.Operator.Driver.ReviewRequestHistoryList {reviewHistory}
   where
-    buildReviewHistoryItem personByEntityId fleetTypeByEntityId req = do
+    buildReviewHistoryItem personByEntityId fleetTypeByEntityId (req, historyRequestType, historyEntityType, historyRequestStatus) = do
       let mbPerson = if req.entityType == DRR.VEHICLE then Nothing else HashMap.lookup req.entityId personByEntityId
       mbPersonMobileNumber <- maybe (pure Nothing) (\p -> mapM decrypt p.mobileNumber) mbPerson
       let mbPersonName = (\p -> T.strip (p.firstName <> maybe "" (" " <>) p.middleName <> maybe "" (" " <>) p.lastName)) <$> mbPerson
@@ -1345,10 +1390,10 @@ getDriverRequestReviewHistory merchantShortId opCity apiEntityType reviewRequest
       pure $
         API.Types.ProviderPlatform.Operator.Driver.ReviewRequestHistory
           { id = req.id.getId,
-            requestType = castToApiReqType req.requestType,
+            requestType = historyRequestType,
             entityDetails =
               API.Types.ProviderPlatform.Operator.Driver.EntityDetails
-                { entityType = castToApiEntityType req.entityType,
+                { entityType = historyEntityType,
                   entityId = req.entityId,
                   name = mbPersonName,
                   mobileNumber = mbPersonMobileNumber,
@@ -1357,29 +1402,34 @@ getDriverRequestReviewHistory merchantShortId opCity apiEntityType reviewRequest
                   pendingChallan = Nothing,
                   fleetType = mbFleetType
                 },
-            requestStatus = castToApiReqStatus req.requestStatus,
+            requestStatus = historyRequestStatus,
             reviewerId = fmap (.getId) req.reviewerId,
             documentDetails = fmap (map castToApiDocumentDetail) req.documentDetails,
             createdAt = req.createdAt,
             updatedAt = req.updatedAt
           }
 
-    castToApiReqType DRR.BOT_REVIEW = API.Types.ProviderPlatform.Operator.Driver.BOT_REVIEW
+    -- Permit reviews are not operator reviews.
+    castToApiReqType DRR.BOT_REVIEW = Just API.Types.ProviderPlatform.Operator.Driver.BOT_REVIEW
+    castToApiReqType DRR.PERMIT_DTO_REVIEW = Nothing
+    castToApiReqType DRR.PERMIT_DC_REVIEW = Nothing
 
-    castToApiEntityType DRR.DRIVER = API.Types.ProviderPlatform.Operator.Driver.DRIVER
-    castToApiEntityType DRR.VEHICLE = API.Types.ProviderPlatform.Operator.Driver.VEHICLE
-    castToApiEntityType DRR.FLEET_OWNER = API.Types.ProviderPlatform.Operator.Driver.FLEET_OWNER
+    castToApiEntityType DRR.DRIVER = Just API.Types.ProviderPlatform.Operator.Driver.DRIVER
+    castToApiEntityType DRR.VEHICLE = Just API.Types.ProviderPlatform.Operator.Driver.VEHICLE
+    castToApiEntityType DRR.FLEET_OWNER = Just API.Types.ProviderPlatform.Operator.Driver.FLEET_OWNER
+    castToApiEntityType DRR.PERMIT_APPLICATION = Nothing
 
-    castToApiReqStatus DRR.IN_PROGRESS = API.Types.ProviderPlatform.Operator.Driver.RR_IN_PROGRESS
-    castToApiReqStatus DRR.COMPLETED = API.Types.ProviderPlatform.Operator.Driver.RR_COMPLETED
-    castToApiReqStatus DRR.REJECTED = API.Types.ProviderPlatform.Operator.Driver.RR_REJECTED
+    castToApiReqStatus DRR.IN_PROGRESS = Just API.Types.ProviderPlatform.Operator.Driver.RR_IN_PROGRESS
+    castToApiReqStatus DRR.COMPLETED = Just API.Types.ProviderPlatform.Operator.Driver.RR_COMPLETED
+    castToApiReqStatus DRR.REJECTED = Just API.Types.ProviderPlatform.Operator.Driver.RR_REJECTED
+    castToApiReqStatus DRR.CANCELLED = Nothing
 
     castToApiDocumentDetail doc =
       API.Types.ProviderPlatform.Operator.Driver.DocumentDetail
         { documentType = SDO.castDocumentType doc.documentType,
-          documentDescription = doc.documentDescription,
-          rejectedReason = doc.rejectedReason,
-          remarks = doc.remarks,
+          documentDescription = textAsReceived <$> doc.documentDescription,
+          rejectedReason = textAsReceived doc.rejectedReason,
+          remarks = textAsReceived <$> doc.remarks,
           imageId1 = fmap Kernel.Types.Id.cast doc.imageId1,
           imageId2 = fmap Kernel.Types.Id.cast doc.imageId2,
           mediaId = doc.mediaId

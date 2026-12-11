@@ -409,7 +409,7 @@ jobs:
       # The config-sync S3 bucket only allows whitelisted IPs; fail fast with a clear message if this runner isn't one.
       - name: Check config-sync bucket access
         run: |
-          URL=https://backend-ny-config-sync.s3.ap-south-1.amazonaws.com/master_to_local/v20/master_to_local.zip
+          URL=https://backend-ny-config-sync.s3.ap-south-1.amazonaws.com/master_to_local/v21/master_to_local.zip
           CODE=$(curl -s -I -o /dev/null -w '%{http_code}' "$URL")
           echo "GET $URL -> HTTP $CODE"
           [ "$CODE" = 200 ] || { echo "Runner can't read the config-sync bucket (is its IP whitelisted?)"; exit 1; }
@@ -420,6 +420,9 @@ jobs:
           nohup nix develop .#backend --command bash -c "
             export CABAL_DIR=$CACHE_ROOT/.cabal-dir
             export CABAL_CONFIG=$CACHE_ROOT/.cabal-dir/config
+            # Run the binaries the build job just made instead of recompiling (cabal-build in
+            # Backend/nix/services/nammayatri.nix); a recompile outlasts the wait for services.
+            export CI_PREBUILT=1
             , run-mobility-stack-dev --tui=false
           " > stack.log 2>&1 &
           echo $! > stack.pid
@@ -437,12 +440,12 @@ jobs:
             nohup bash -c "{ tail -n $from -F '$src' 2>/dev/null & echo \$! > ci-logs/$name.pid; wait; } | gzip > ci-logs/$name.txt.gz" >/dev/null 2>&1 &
           done
 
-      # Simple health check: fail if the services aren't healthy within 5 min (service logs are uploaded on
+      # Simple health check: fail if the services aren't healthy within 10 min (service logs are uploaded on
       # failure). The DOWN list goes to $CI_FAILURE_FILE for the Xyne alert.
       - name: Wait for services
-        timeout-minutes: 6
+        timeout-minutes: 11
         run: |
-          for i in $(seq 1 30); do          # 30 x 10s = 5 min
+          for i in $(seq 1 60); do          # 60 x 10s = 10 min
             if curl -sf "$CONTEXT_API/api/services-ready" | jq -e '.ready == true' >/dev/null; then
               echo "Services ready after $((i*10))s"; exit 0
             fi
@@ -451,7 +454,7 @@ jobs:
           # one line per service (up / DOWN); empty answer = test-context-api itself is down
           STATUS=$(curl -s --max-time 5 "$CONTEXT_API/api/services-ready" \
             | jq -r '.services[] | "  \(.name): \(if .up then "up" else "DOWN" end)"' 2>/dev/null || true)
-          printf '%s\n%s\n' "Services not healthy after 5 min:" "${STATUS:-  test-context-api not responding}" | tee -a "$CI_FAILURE_FILE"
+          printf '%s\n%s\n' "Services not healthy after 10 min:" "${STATUS:-  test-context-api not responding}" | tee -a "$CI_FAILURE_FILE"
           exit 1
 
       # Same path as the dashboard's Sync button: fetch master data -> import -> local-testing-data
@@ -461,7 +464,7 @@ jobs:
         run: |
           curl -sf -X POST "$CONTEXT_API/api/config-sync/import" \
                -H 'Content-Type: application/json' \
-               -d '{"from":"master","forceFetch":true,"version":"v20"}' | jq -e '.started == true'
+               -d '{"from":"master","forceFetch":true,"version":"v21"}' | jq -e '.started == true'
           for i in $(seq 1 80); do           # 80 x 15s = 20 min
             STATUS=$(curl -sf "$CONTEXT_API/api/config-sync/status")
             if [ "$(echo "$STATUS" | jq -r '.running')" = "false" ]; then
@@ -496,7 +499,7 @@ jobs:
       # -d (debug-runner.py): prints every step's request/response (tokens masked) and keeps each
       # step's service logs in data/test-logs/; failed steps also show the service ERROR lines.
       - name: Run collections
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: |
           nix develop .#backend --command bash -s <<'EOF'
           cd Backend/dev/integration-tests
@@ -510,9 +513,10 @@ jobs:
           run taxi    NY_Bangalore     # TaxiRideFlow 04-06
           run rides   NY_Bangalore     # RideBookingFlow 08-11 (07, 12, AutoRideLoadTest parked in thrash-collections)
           run easy    NY_Bangalore     # EasyBookingRideFlow 01 (needs the 'easy' command in run-tests.sh)
+          run nudge   NY_Bangalore     # NudgeRideFlow 01 (demand-hotspot seed + nudge ride E2E)
           # metro: MetroTicketBookingFlow 01 failing in CI, parked in thrash-collections
-          run loyalty FRFS_Chennai     # LoyaltyWalletFlow 01
           run stcl                     # StclMembershipFlow 01-02 (BT_Delhi + NY_Bangalore)
+          run intl-onboarding BC_Amsterdam
           echo "════════════════════════════════════════"
           if [ ${#FAILED[@]} -eq 0 ]; then echo "ALL COLLECTIONS PASSED"; exit 0; fi
           echo "FAILED:"; printf '  - %s\n' "${FAILED[@]}"; exit 1

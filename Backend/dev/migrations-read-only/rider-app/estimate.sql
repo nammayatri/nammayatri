@@ -731,3 +731,22 @@ ALTER TABLE atlas_app.estimate ADD COLUMN rider_tax_rates json ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.estimate ADD COLUMN luggage_fit_enabled boolean ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.estimate ADD COLUMN fixed_price_included_charges text[] ;
+
+
+------- SQL updates -------
+
+
+--- Now DSL don't allow dropping tables instead we will drop not null constraint if any .Please be careful while running ---
+ALTER TABLE atlas_app.estimate ALTER COLUMN drivers_location DROP NOT NULL;
+--- Drop section ends. Please check before running ---
+
+
+
+------- SQL updates -------
+

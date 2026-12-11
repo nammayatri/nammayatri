@@ -153,6 +153,7 @@ types:
     entityReferenceId: "Maybe !Text"
     reversalOf: Maybe (Id LedgerEntry)
     isDisplayOnly: Maybe Bool
+    reason: "Maybe !Text"
   WalletLedgerRideInfo:
     rideId: Id Ride
     rideShortId: "!Text"

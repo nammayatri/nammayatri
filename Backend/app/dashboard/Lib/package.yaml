@@ -72,6 +72,10 @@ default-extensions:
 
 dependencies:
   - aeson
+  - webauthn
+  - crypton
+  - validation
+  - hourglass
   - hashable
   - base >= 4.7 && < 5
   - mobility-core
@@ -127,14 +131,11 @@ library:
   ghc-options:
     - -fhide-source-paths
     - -Wincomplete-uni-patterns
-    - -Wwarn=ambiguous-fields
   when:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -143,9 +144,7 @@ library:
           - -j4
       else:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O2
           - -j4
   dependencies:

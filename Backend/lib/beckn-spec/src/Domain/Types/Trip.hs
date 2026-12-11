@@ -1,4 +1,3 @@
-{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE DerivingVia #-}
 
 {-
@@ -309,7 +308,21 @@ generateTripCategoryShowInstances =
     ++ [show (SharedRoute mode) | mode <- tripModes]
   where
     oneWayModes = [OneWayRideOtp, OneWayOnDemandStaticOffer, OneWayOnDemandDynamicOffer]
-    tripModes = [RideOtp, OnDemandStaticOffer]
+
+-- | Every 'TripMode', so every category of a mode-only constructor can be enumerated (the show instances above, or a
+-- query over all shared-route categories).
+tripModes :: [TripMode]
+tripModes = [RideOtp, OnDemandStaticOffer]
+
+tripCategoryMatches :: Text -> TripCategory -> Bool
+tripCategoryMatches tripType tripCategory =
+  tripType == kind
+    || tripType == kind <> "_" <> mode
+    || (tripType == "RideOtp" && isRideOtpTrip tripCategory)
+  where
+    (kind, mode) = case T.splitOn "_" (show tripCategory) of
+      kind' : mode' : _ -> (kind', mode')
+      _ -> (show tripCategory, "")
 
 instance ToParamSchema TripCategory where
   toParamSchema _ =
@@ -543,3 +556,8 @@ isDeliveryTrip _ = False
 isSharedRouteTrip :: TripCategory -> Bool
 isSharedRouteTrip (SharedRoute _) = True
 isSharedRouteTrip _ = False
+
+-- | 'isSharedRouteTrip' of a trip category that may be missing (a rider-side search, quote or booking): a seat on a
+-- shared-route run.
+hasSharedRouteTrip :: Maybe TripCategory -> Bool
+hasSharedRouteTrip = maybe False isSharedRouteTrip

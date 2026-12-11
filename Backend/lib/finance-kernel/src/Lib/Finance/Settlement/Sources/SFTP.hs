@@ -1,5 +1,3 @@
-{-# LANGUAGE RecordWildCards #-}
-
 module Lib.Finance.Settlement.Sources.SFTP
   ( fetchSettlementFile,
     SftpFetchMeta (..),

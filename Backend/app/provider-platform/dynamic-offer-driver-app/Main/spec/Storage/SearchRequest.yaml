@@ -96,6 +96,11 @@ SearchRequest:
     poolingLogicVersion: Maybe Int
     poolingConfigVersion: Maybe Int
     driverIdForSearch: Maybe (Id Person)
+    # Rider reschedule: this BPP's booking that the search replaces. Set only when that booking was
+    # made through the same BAP with this merchant in this city. Retired when the new booking is
+    # confirmed; its driver becomes the new search's dedicated driver. Untyped: a typed Booking id
+    # would make Booking -> SearchRequest -> Booking an import cycle.
+    rescheduledFromBookingId: Maybe Text
     configInExperimentVersions: "[ConfigVersionMap]"
     parcelType: Maybe ParcelType
     parcelQuantity: Maybe Int
@@ -280,6 +285,10 @@ SearchRequest:
     updateSearchTags:
       kvFunction: updateWithKV
       params: [ searchTags ]
+      where: id
+    updateCustomerNammaTags:
+      kvFunction: updateWithKV
+      params: [ customerNammaTags ]
       where: id
     updateTripCategory:
       kvFunction: updateWithKV

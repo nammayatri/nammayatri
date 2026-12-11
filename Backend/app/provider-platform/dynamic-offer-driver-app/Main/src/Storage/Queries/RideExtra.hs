@@ -179,8 +179,8 @@ findAllRidesBookingsByRideId (Id merchantId) rideIds = do
 findOneByBookingId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> m (Maybe Ride)
 findOneByBookingId (Id bookingId) = findAllWithKVAndConditionalDB [Se.Is BeamR.bookingId $ Se.Eq bookingId] (Just (Se.Desc BeamR.createdAt)) <&> listToMaybe
 
-findAllByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> Maybe Bool -> [Ride.RideStatus] -> Maybe Day -> Maybe Int -> m [(Ride, Booking)]
-findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays = do
+findAllByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> Maybe Bool -> [Ride.RideStatus] -> Maybe Day -> Maybe Int -> Seconds -> m [(Ride, Booking)]
+findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays timeDiffFromUtc = do
   let limitVal = maybe 10 fromInteger mbLimit
       offsetVal = maybe 0 fromInteger mbOffset
       isOnlyActive = Just True == mbOnlyActive
@@ -209,7 +209,7 @@ findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay
                 else
                   []
                     <> ([Se.Is BeamR.status $ Se.In rideStatuses | not (null rideStatuses)])
-                    <> (dateFilters)
+                    <> dateFilters
           )
       ]
       (Se.Desc BeamR.createdAt)
@@ -223,8 +223,9 @@ findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay
     getRideWithBooking bookings acc ride =
       let bookings' = filter (\b -> b.id == ride.bookingId) bookings
        in acc <> ((ride,) <$> bookings')
-    minDayTime date = UTCTime (addDays (-1) date) 66600
-    maxDayTime date = UTCTime date 66600
+    toUtc = addUTCTime (negate $ fromIntegral timeDiffFromUtc.getSeconds)
+    minDayTime date = toUtc (UTCTime date 0)
+    maxDayTime date = toUtc (UTCTime (addDays 1 date) 0)
 
 findOneByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe Ride)
 findOneByDriverId (Id personId) = findAllWithOptionsKV [Se.Is BeamR.driverId $ Se.Eq personId] (Se.Desc BeamR.createdAt) (Just 1) Nothing <&> listToMaybe
@@ -294,7 +295,7 @@ getActiveBookingAndRideByDriverId (Id personId) = do
   where
     stuckMeterRide now (ride, booking) =
       let olderThanADay = diffUTCTime now ride.createdAt >= (secondsToNominalDiffTime $ Seconds 86400)
-          isMeterRide = booking.tripCategory == (DTC.OneWay DTC.MeterRide)
+          isMeterRide = booking.tripCategory == DTC.OneWay DTC.MeterRide
        in olderThanADay && isMeterRide && ride.status == Ride.NEW
 
 updateStatus :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> RideStatus -> m ()
@@ -371,6 +372,29 @@ updateStartTimeAndLoc rideId point = do
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
+updateEndTimeAndLoc :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> LatLong -> m ()
+updateEndTimeAndLoc rideId point = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.tripEndTime $ Just now,
+      Se.Set BeamR.tripEndLat $ Just point.lat,
+      Se.Set BeamR.tripEndLon $ Just point.lon,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
+updateStatusAndEndTimeAndLoc :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> RideStatus -> LatLong -> m ()
+updateStatusAndEndTimeAndLoc rideId status point = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.status status,
+      Se.Set BeamR.tripEndTime $ Just now,
+      Se.Set BeamR.tripEndLat $ Just point.lat,
+      Se.Set BeamR.tripEndLon $ Just point.lon,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
 updateEndRideOtp :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Maybe Text -> m ()
 updateEndRideOtp rideId endOtp = do
   now <- getCurrentTime
@@ -422,6 +446,13 @@ updateDistance driverId distance googleSnapCalls osrmSnapsCalls selfTunedCount i
     )
     [Se.And [Se.Is BeamR.driverId (Se.Eq $ getId driverId), Se.Is BeamR.status (Se.Eq Ride.INPROGRESS)]]
 
+updateTraveledDistanceByRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> HighPrecMeters -> m ()
+updateTraveledDistanceByRideId rideId distance = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [Se.Set BeamR.traveledDistance distance, Se.Set BeamR.updatedAt now]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
 updateDistanceToPickup :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> HighPrecMeters -> Bool -> m ()
 updateDistanceToPickup rideId distanceToPickup isPickupDistanceCalculationFailed = do
   now <- getCurrentTime
@@ -457,6 +488,7 @@ updateAll rideId ride = do
       Se.Set BeamR.cancellationDuesCommission ride.cancellationDuesCommission,
       Se.Set BeamR.cancellationDuesCommissionTaxBreakup (toJSON <$> ride.cancellationDuesCommissionTaxBreakup),
       Se.Set BeamR.discountAmount ride.discountAmount,
+      Se.Set BeamR.offerDriverMessages ride.offerDriverMessages,
       Se.Set BeamR.paymentCharge ride.paymentCharge,
       Se.Set BeamR.paymentChargeBearer ride.paymentChargeBearer,
       Se.Set BeamR.tripEndTime ride.tripEndTime,
@@ -674,7 +706,7 @@ roundToMidnightUTCToDate (UTCTime day _) = UTCTime (addDays 1 day) 0
 --
 -- ledgerWriteMode is only written at ride end, so it is NULL for in-flight and
 -- cancelled bookings; those fall back to the instrument.
-mkPaymentModeCond :: BeamB.BookingT (B.QExpr Postgres s) -> Common.PaymentMode -> B.QExpr Postgres s (B.SqlBool)
+mkPaymentModeCond :: BeamB.BookingT (B.QExpr Postgres s) -> Common.PaymentMode -> B.QExpr Postgres s B.SqlBool
 mkPaymentModeCond booking Common.CASH =
   (BeamB.ledgerWriteMode booking B.==?. B.val_ (Just False))
     B.||?. ( B.sqlBool_ (B.isNothing_ $ BeamB.ledgerWriteMode booking)
@@ -1078,7 +1110,7 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
                     ( [Se.Is BeamR.status $ Se.Eq (fromJust mbRideStatus) | isJust mbRideStatus]
                         <> [Se.Is BeamR.createdAt $ Se.GreaterThanOrEq $ (roundToMidnightUTC $ fromJust mbFrom) | isJust mbFrom]
                         <> [Se.Is BeamR.createdAt $ Se.LessThanOrEq $ (roundToMidnightUTCToDate $ fromJust mbTo) | isJust mbTo]
-                        <> [Se.Is BeamR.driverId $ Se.Eq $ (fromJust mbDriverId) | isJust mbDriverId]
+                        <> [Se.Is BeamR.driverId $ Se.Eq $ fromJust mbDriverId | isJust mbDriverId]
                         <> maybe [] (\foid -> [Se.Is BeamR.fleetOwnerId $ Se.Eq (Just foid)]) mbFleetOwnerId
                     )
                 ]

@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.CachedRouteResponseExtra where
 
 import qualified Data.List as DL
@@ -12,7 +9,7 @@ import Kernel.Types.Id as Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import Sequelize as Se
 import qualified Storage.Beam.CachedRouteResponse as Beam
-import Storage.Queries.OrphanInstances.CachedRouteResponse
+import Storage.Queries.OrphanInstances.CachedRouteResponse ()
 
 findByRiderIdAndGeohashAndHourRangeAndToll ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>

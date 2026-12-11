@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Hand-written handlers for direct-dashboard routes whose request needs more
 -- than the verified operator's id or name: fleet-owner resolution, fleet-owner
 -- verification, dashboard-database writes after the call, and similar.
@@ -20,19 +18,14 @@ where
 import qualified API.Types.ProviderPlatform.Fleet.RegistrationV2
 import qualified Dashboard.ProviderPlatform.Fleet.RegistrationV2
 import qualified Domain.Action.Dashboard.Fleet.RegistrationV2
-import qualified Domain.Types.InitiatedBy
 import qualified Domain.Types.Merchant
-import qualified Domain.Types.PaymentMode
 import qualified Environment
 import EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common
 import qualified Kernel.Utils.Validation
-import Servant
-import Tools.Auth
 import qualified Tools.Auth.DashboardRegistration
 import Tools.Auth.DashboardUserAuth
 
@@ -42,7 +35,7 @@ postRegistrationV2LoginOtp a3 a2 a1 = do
   enabled <- Tools.Auth.DashboardRegistration.verifyFleetWhileLogin a3.getShortId a2
   res <- Domain.Action.Dashboard.Fleet.RegistrationV2.postRegistrationV2LoginOtp a3 a2 mbDashboardPersonId enabled a1
   Kernel.Prelude.when (Kernel.Prelude.isNothing mbDashboardPersonId) $
-    Tools.Auth.DashboardRegistration.createFleetOwnerDashboardPerson a3.getShortId a2 a1.mobileNumber a1.mobileCountryCode res.personId.getId
+    Tools.Auth.DashboardRegistration.createFleetOwnerDashboardPerson a3.getShortId a2 a1.mobileNumber a1.mobileCountryCode res.personId.getId (Domain.Action.Dashboard.Fleet.RegistrationV2.castFleetType Kernel.Prelude.<$> a1.fleetType)
   Kernel.Prelude.pure Kernel.Types.APISuccess.Success
 
 postRegistrationV2VerifyOtp :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> API.Types.ProviderPlatform.Fleet.RegistrationV2.FleetOwnerVerifyReqV2 -> Environment.Flow API.Types.ProviderPlatform.Fleet.RegistrationV2.FleetOwnerVerifyResV2)
@@ -57,7 +50,7 @@ postRegistrationV2Register a4 a3 a2 a1 = do
   Kernel.Utils.Validation.runRequestValidation (if reg.strongNameCheck then Dashboard.ProviderPlatform.Fleet.RegistrationV2.validateRegisterReqV2 else Dashboard.ProviderPlatform.Fleet.RegistrationV2.validateRegisterReqWithLooseCheck) a1
   let req = a1 {API.Types.ProviderPlatform.Fleet.RegistrationV2.adminApprovalRequired = reg.adminApprovalRequired, API.Types.ProviderPlatform.Fleet.RegistrationV2.email = reg.normalizedEmail} :: API.Types.ProviderPlatform.Fleet.RegistrationV2.FleetOwnerRegisterReqV2
   res <- Domain.Action.Dashboard.Fleet.RegistrationV2.postRegistrationV2Register a4 a3 reg.requestorId req
-  Tools.Auth.DashboardUserAuth.completeFleetOwnerRegistration reg.fleetOwnerId reg.normalizedEmail a1.firstName a1.lastName (a1.fleetType Kernel.Prelude.== Kernel.Prelude.Just API.Types.ProviderPlatform.Fleet.RegistrationV2.RENTAL_FLEET) res.enabled
+  Tools.Auth.DashboardUserAuth.completeFleetOwnerRegistration reg.fleetOwnerId reg.normalizedEmail a1.firstName a1.lastName (Domain.Action.Dashboard.Fleet.RegistrationV2.castFleetType Kernel.Prelude.<$> a1.fleetType) res.enabled
   Kernel.Prelude.pure Kernel.Types.APISuccess.Success
 
 putRegistrationV2ProfileLanguage :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Fleet.RegistrationV2.FleetOwnerUpdateLanguageReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)

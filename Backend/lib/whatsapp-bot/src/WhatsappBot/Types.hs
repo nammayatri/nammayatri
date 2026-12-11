@@ -1,5 +1,3 @@
-{-# LANGUAGE DeriveAnyClass #-}
-
 -- | Port-local domain types for the WhatsApp booking engine. These depend ONLY
 -- on mobility-core (Kernel.Prelude) — never on rider-app. The prod adapters and
 -- the golden mock both construct these as Haskell values (they are NOT decoded

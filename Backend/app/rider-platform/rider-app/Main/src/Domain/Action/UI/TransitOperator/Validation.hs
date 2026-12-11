@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Domain.Action.UI.TransitOperator.Validation where
 
 import Data.Aeson (Object, Value (..))

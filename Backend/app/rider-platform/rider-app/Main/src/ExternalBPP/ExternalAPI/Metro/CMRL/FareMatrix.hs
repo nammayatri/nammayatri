@@ -1,6 +1,3 @@
-{-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module ExternalBPP.ExternalAPI.Metro.CMRL.FareMatrix where
 
 import Data.Aeson

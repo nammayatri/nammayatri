@@ -1,9 +1,6 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.FRFSAlerts (getFRFSAlertsFrfsLiveMetrics) where
 
 import qualified API.Types.RiderPlatform.Management.FRFSAlerts as Common
-import Data.OpenApi (ToSchema)
 import qualified Data.Text
 import qualified Domain.Action.UI.GetFRFSLiveAlerts as LiveMetrics
 import qualified Domain.Types.Merchant as DM
@@ -14,9 +11,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM)
-import Servant
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import Tools.Auth
 import Tools.Error
 
 getFRFSAlertsFrfsLiveMetrics ::

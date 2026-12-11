@@ -1,21 +1,16 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.ReviewRequestExtra where
 
-import Control.Applicative ((<|>))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.ReviewRequest as DRR
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import Kernel.Types.Id (Id, getId)
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, getCurrentTime)
 import qualified Sequelize as Se
 import qualified Storage.Beam.ReviewRequest as Beam
-import Storage.Queries.OrphanInstances.ReviewRequest
+import Storage.Queries.OrphanInstances.ReviewRequest ()
 
 findAllByFilters ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
@@ -70,3 +65,24 @@ findLatestByEntityAndType entityId entityType requestType mbRcNo =
       (Se.Desc Beam.createdAt)
       (Just 1)
       Nothing
+
+closeInProgressByEntity ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Text ->
+  DRR.EntityType ->
+  DRR.RequestStatus ->
+  Maybe (Id DP.Person) ->
+  m ()
+closeInProgressByEntity entityId entityType status reviewerId = do
+  now <- getCurrentTime
+  updateWithKV
+    [ Se.Set Beam.requestStatus status,
+      Se.Set Beam.reviewerId (getId <$> reviewerId),
+      Se.Set Beam.updatedAt now
+    ]
+    [ Se.And
+        [ Se.Is Beam.entityId $ Se.Eq entityId,
+          Se.Is Beam.entityType $ Se.Eq entityType,
+          Se.Is Beam.requestStatus $ Se.Eq DRR.IN_PROGRESS
+        ]
+    ]

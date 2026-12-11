@@ -1,10 +1,7 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.DeletedPerson (postDeletedPerson) where
 
 import qualified API.Types.UI.DeletedPerson
 import qualified API.Types.UI.RidePayment as Fields
-import Data.OpenApi (ToSchema)
 import qualified Domain.Action.UI.OpenMeter as DOpenMeter
 import Domain.Types.DeletedPerson
 import qualified Domain.Types.Merchant
@@ -17,7 +14,7 @@ import qualified Kernel.Types.APISuccess as APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM, throwError)
-import Servant hiding (throwError)
+import SharedLogic.FavouriteBusCardSender (endCard)
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.PersonPTStats as SPersonPTStats
 import qualified SharedLogic.SocialLogin as SSocialLogin
@@ -25,7 +22,6 @@ import qualified SharedLogic.Utils as SLUtils
 import qualified Storage.Queries.DeletedPerson as QD
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.SavedReqLocation as QSRL
-import Tools.Auth
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.Notifications (notifyAboutDeletedPerson)
@@ -56,6 +52,7 @@ postDeletedPerson (mbPersonId, merchantId) (API.Types.UI.DeletedPerson.DeletedPe
   SSocialLogin.deleteSocialIdentities personId
   -- Open meter rides are kept. A running one is auto-ended, because no device can end it once the account is gone.
   DOpenMeter.autoEndRunningRides personId
+  QSRL.findAllBusRouteByRiderId personId >>= mapM_ (endCard person)
   _ <- QP.deleteById personId
   _ <- QSRL.deleteAllByRiderId personId
   pure APISuccess.Success

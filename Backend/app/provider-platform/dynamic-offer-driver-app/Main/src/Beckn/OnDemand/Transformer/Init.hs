@@ -1,6 +1,8 @@
 module Beckn.OnDemand.Transformer.Init where
 
+import qualified Beckn.OnDemand.Utils.Common
 import qualified Beckn.OnDemand.Utils.Init
+import qualified BecknV2.OnDemand.Enums
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import qualified BecknV2.OnDemand.Tags as Tag
 import qualified BecknV2.OnDemand.Types
@@ -10,10 +12,12 @@ import qualified BecknV2.Utils as Utils
 import qualified Data.Aeson as A
 import qualified Data.Maybe
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Domain.Action.Beckn.Init
 import Domain.Types
 import qualified Domain.Types.DeliveryDetails as DTDD
 import qualified Domain.Types.Location as Location
+import Domain.Types.SharedRoute (SharedRunSpec (..))
 import qualified Domain.Types.Trip as Trip
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
@@ -62,10 +66,19 @@ buildDInitReq subscriber req isValueAddNP = do
   let (isInsured, insuredAmount) = getIsInsured orderItem.itemTags
   let displayBookingId = getDisplayBookingId orderItem.itemTags
   let discountAmount = getOfferDiscountAmount orderItem.itemTags
+      fixedPriceIncludedCharges = filter (not . T.null) . T.splitOn "," <$> Utils.getTag Tag.FIXED_PRICE_INCLUDED_CHARGES orderItem.itemTags
+      fixedPriceRedemptionMethod = readMaybe . T.unpack =<< Utils.getTag Tag.FIXED_PRICE_REDEMPTION_METHOD orderItem.itemTags
       paymentChargeDetails = PaymentCharge.paymentChargeDetailsFromTags orderItem.itemTags
   let numberOfPassengers = readCountTag Tag.NUMBER_OF_PASSENGERS orderItem.itemTags
+      sharedRun = getSharedRunSpec orderItem.itemTags
       numberOfCheckInBags = readCountTag Tag.NUMBER_OF_CHECKIN_BAGS orderItem.itemTags
       numberOfCabinBags = readCountTag Tag.NUMBER_OF_CABIN_BAGS orderItem.itemTags
+  -- the fulfillment's start and end: a seat on a shared-route run names its own stop and the office here, and is priced
+  -- between them; any other init repeats the quote's pickup and drop
+  let fulfillmentStops = req.initReqMessage.confirmReqMessageOrder.orderFulfillments >>= Kernel.Prelude.listToMaybe >>= (.fulfillmentStops)
+      stopGps stopType = fulfillmentStops >>= Kernel.Prelude.find ((== Just (show stopType)) . (.stopType)) >>= (.stopLocation) >>= (.locationGps)
+  pickupPoint <- Kernel.Prelude.mapM Beckn.OnDemand.Utils.Common.parseLatLong (stopGps BecknV2.OnDemand.Enums.START)
+  dropPoint <- Kernel.Prelude.mapM Beckn.OnDemand.Utils.Common.parseLatLong (stopGps BecknV2.OnDemand.Enums.END)
   pure $ Domain.Action.Beckn.Init.InitReq {bapCity = bapCity_, bapCountry = bapCountry_, bapId = bapId_, bapUri = bapUri_, fulfillmentId = fulfillmentId_, maxEstimatedDistance = maxEstimatedDistance_, paymentMethodInfo = paymentMethodInfo_, vehicleVariant = vehicleVariant_, bppSubscriberId = bppSubscriberId_, estimateId = estimateId, riderGender = riderGender, addOns = [], ..}
 
 getDeliveryDetails :: Maybe [Spec.TagGroup] -> Maybe Domain.Action.Beckn.Init.InitReqDetails
@@ -146,6 +159,24 @@ getIsInsured tagGroups =
         Just "True" -> (Just True, insuredAmount)
         Just "False" -> (Just False, Nothing)
         _ -> (Nothing, Nothing)
+
+-- | The shared-route run a seat's init names (tag group SHARED_RUN_INFO), when the item carries one: the route, the
+-- trip, the service day and the run's stops (JSON), plus in manual mode the driver ops chose for it.
+getSharedRunSpec :: Maybe [Spec.TagGroup] -> Maybe SharedRunSpec
+getSharedRunSpec tagGroups = do
+  routeCode <- Utils.getTag Tag.SHARED_RUN_ROUTE_CODE tagGroups
+  tripId <- Utils.getTag Tag.SHARED_RUN_TRIP_ID tagGroups
+  serviceDate <- readMaybe . T.unpack =<< Utils.getTag Tag.SHARED_RUN_SERVICE_DATE tagGroups
+  stops <- A.decodeStrict . TE.encodeUtf8 =<< Utils.getTag Tag.SHARED_RUN_STOPS tagGroups
+  pure
+    SharedRunSpec
+      { routeCode,
+        tripId,
+        serviceDate,
+        stops,
+        driverMobileNumber = Utils.getTag Tag.SHARED_RUN_DRIVER_MOBILE tagGroups,
+        driverMobileCountryCode = Utils.getTag Tag.SHARED_RUN_DRIVER_COUNTRY_CODE tagGroups
+      }
 
 readCountTag :: Tag.BecknTag -> Maybe [Spec.TagGroup] -> Maybe Int
 readCountTag tag tagGroups = readMaybe . T.unpack =<< Utils.getTag tag tagGroups

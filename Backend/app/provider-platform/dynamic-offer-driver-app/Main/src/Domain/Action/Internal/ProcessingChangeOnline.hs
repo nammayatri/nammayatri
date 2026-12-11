@@ -13,8 +13,10 @@ import qualified Domain.Types.TransporterConfig as DTC
 import qualified Environment
 import EulerHS.Prelude hiding (id, state)
 import GHC.Records (HasField)
+import qualified Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBFlow)
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Id
@@ -25,6 +27,7 @@ import qualified Lib.BehaviorTracker.CampaignOnline as BTOnline
 import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified SharedLogic.DriverIdleTime as DriverIdleTime
 import qualified SharedLogic.DriverOnlineHoursCache as DriverOnlineHoursCache
+import qualified SharedLogic.DriverOnlineTime as DriverOnlineTime
 import qualified SharedLogic.FleetOperatorStats as FOS
 import qualified SharedLogic.IncentiveJourney.BehaviorTickPublisher as BehaviorTickPublisher
 import qualified SharedLogic.IncentiveJourney.CampaignBehaviorBump as CampaignBehaviorBump
@@ -46,6 +49,8 @@ processingChangeOnline ::
     Redis.HedisFlow m r,
     Metrics.CoreMetrics m,
     BeamFlow m r,
+    CH.HasClickhouseEnv CH.ATLAS_KAFKA m,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
   Id DP.Person ->
@@ -74,16 +79,17 @@ processingChangeOnline driverId transporterConfig mbNewMode mbOldMode = do
       QDI.updateOnlineDurationRefreshedAt driverId now
       -- Resume idle tracking when the driver comes back online.
       DriverIdleTime.resumeIdleOnOnline driverId
-  -- Campaign onlineMinutes after bookkeeping. Split closed session by local day + peak
-  -- window, then bump/publish each slice with its own sample time. Errors are logged and
-  -- swallowed so IJ never blocks the offline transition.
+  -- Campaign onlineMinutes: ping [lastOnlineAt, now] (wall-clock fallback on CH fail),
+  -- then bump/tick. Errors swallowed so IJ never blocks the offline transition.
   whenJust mbClosedSession $ \(sessionStart, sessionEnd) -> do
     result <- try $ do
+      (bankStart, bankEnd) <-
+        DriverOnlineTime.sessionWindowForOnlineMinutesBanking driverId sessionStart sessionEnd
       credits <-
         CampaignBehaviorBump.bumpOnlineMinutesForClosedSession
           driverId
-          sessionStart
-          sessionEnd
+          bankStart
+          bankEnd
           transporterConfig.timeDiffFromUtc
       let toUtc = addUTCTime (negate (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc))
       forM_ credits $ \credit ->

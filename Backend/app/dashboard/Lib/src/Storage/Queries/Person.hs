@@ -1,5 +1,4 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE TypeApplications #-}
 {-
  Copyright 2022-23, Juspay India Pvt Ltd
 
@@ -232,6 +231,21 @@ findByEmailAndPassword ::
   Text ->
   m (Maybe Person)
 findByEmailAndPassword = findByEmailAndPasswordWithType @'DPT.DefaultDashboard
+
+-- | Email + password lookup with no dashboard-type filter, for changing a password
+-- (changePasswordAfterExpiry). Login keeps 'findByEmailAndPassword'.
+findByEmailAndPasswordAnyDashboard ::
+  (BeamFlow m r, EncFlow m r) =>
+  Text ->
+  Text ->
+  m (Maybe Person)
+findByEmailAndPasswordAnyDashboard email password = do
+  emailDbHash <- getDbHash (T.toLower email)
+  passwordDbHash <- getDbHash password
+  findOneWithKV
+    [ Se.Is BeamP.emailHash $ Se.Eq $ Just emailDbHash,
+      Se.Is BeamP.passwordHash $ Se.Eq $ Just passwordDbHash
+    ]
 
 findByMobileNumberWithType ::
   forall (t :: DPT.DashboardTypeTag) m r.
@@ -586,7 +600,6 @@ updatePerson2FaSecret personId secretKey = do
   now <- getCurrentTime
   updateWithKV
     [ Se.Set BeamP.secretKey $ Just secretKey,
-      Se.Set BeamP.is2faEnabled True,
       Se.Set BeamP.updatedAt now
     ]
     [Se.Is BeamP.id $ Se.Eq $ getId personId]
@@ -596,16 +609,15 @@ clearPerson2Fa personId = do
   now <- getCurrentTime
   updateWithKV
     [ Se.Set BeamP.secretKey Nothing,
-      Se.Set BeamP.is2faEnabled False,
       Se.Set BeamP.updatedAt now
     ]
     [Se.Is BeamP.id $ Se.Eq $ getId personId]
 
-updatePersonTwoFaExempt :: BeamFlow m r => Id Person -> Bool -> m ()
-updatePersonTwoFaExempt personId exempt = do
+updatePersonTwoFaMode :: BeamFlow m r => Id Person -> Role.TwoFaMode -> m ()
+updatePersonTwoFaMode personId twoFaMode = do
   now <- getCurrentTime
   updateWithKV
-    [ Se.Set BeamP.twoFaExempt exempt,
+    [ Se.Set BeamP.twoFaMode (Just twoFaMode),
       Se.Set BeamP.updatedAt now
     ]
     [Se.Is BeamP.id $ Se.Eq $ getId personId]
@@ -618,7 +630,8 @@ updatePersonPassword personId newPasswordHash = do
       Se.Set BeamP.updatedAt now,
       Se.Set BeamP.passwordUpdatedAt $ Just now,
       -- The person has now chosen their own secret, so the forced-change gate is satisfied.
-      Se.Set BeamP.forcePasswordChange $ Just False
+      Se.Set BeamP.forcePasswordChange $ Just False,
+      Se.Set BeamP.forcePasswordResetViaEmail $ Just False
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
@@ -631,9 +644,40 @@ updatePersonPasswordByAdmin personId newPasswordHash = do
   updateWithKV
     [ Se.Set BeamP.passwordHash $ Just newPasswordHash,
       Se.Set BeamP.updatedAt now,
-      Se.Set BeamP.forcePasswordChange $ Just True
+      Se.Set BeamP.forcePasswordChange $ Just True,
+      -- The admin's temporary password is what the person presents in the popup, so any
+      -- earlier force reset no longer requires the emailed link.
+      Se.Set BeamP.forcePasswordResetViaEmail $ Just False
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
+    ]
+
+-- | Super-admin forced reset: keeps the current password hash but gates every login and token
+-- check until a new password is set, and that new password can only be set through the emailed
+-- reset link (forcePasswordResetViaEmail), so a leaked current password cannot complete it.
+-- updatePersonPassword clears both flags.
+-- One UPDATE ... WHERE id IN (...) for the whole batch.
+setForcePasswordChange :: BeamFlow m r => [Id Person] -> m ()
+setForcePasswordChange [] = pure ()
+setForcePasswordChange personIds = do
+  now <- getCurrentTime
+  updateWithKV
+    [ Se.Set BeamP.forcePasswordChange $ Just True,
+      Se.Set BeamP.forcePasswordResetViaEmail $ Just True,
+      Se.Set BeamP.updatedAt now
+    ]
+    [ Se.Is BeamP.id $ Se.In $ getId <$> personIds
+    ]
+
+-- | The target set of a super-admin "reset all": people with a password and an email, i.e. everyone
+-- who can get the emailed reset link. Filtered in SQL so ineligible rows are never loaded.
+findAllForcePasswordResetCandidates :: BeamFlow m r => m [Person]
+findAllForcePasswordResetCandidates =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is BeamP.passwordHash $ Se.Not $ Se.Eq Nothing,
+          Se.Is BeamP.emailHash $ Se.Not $ Se.Eq Nothing
+        ]
     ]
 
 updatePersonPasswordUpdatedAt :: BeamFlow m r => Id Person -> m ()
@@ -734,6 +778,7 @@ instance FromTType' BeamP.Person Person.Person where
             rejectedBy = rejectedBy <&> Id,
             merchantId = merchantId <&> Id,
             language = language,
+            twoFaMode = fromMaybe Role.AUTHENTICATOR_APP twoFaMode,
             ..
           }
 
@@ -755,6 +800,7 @@ instance ToTType' BeamP.Person Person.Person where
         rejectedBy = rejectedBy <&> getId,
         merchantId = merchantId <&> getId,
         language = language,
+        twoFaMode = Just twoFaMode,
         ..
       }
 

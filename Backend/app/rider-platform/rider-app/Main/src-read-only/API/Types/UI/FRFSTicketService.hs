@@ -14,6 +14,7 @@ import qualified Domain.Types.FRFSSearch
 import qualified Domain.Types.FRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingStatus
 import qualified Domain.Types.FRFSTicketStatus
+import qualified Domain.Types.FeedbackForm
 import qualified Domain.Types.FleetOperatorTripAction
 import qualified Domain.Types.IntegratedBPPConfig
 import qualified Domain.Types.MerchantOperatingCity
@@ -54,7 +55,12 @@ data BookingFeedbackReq = BookingFeedbackReq {feedbackDetails :: Data.Text.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data BookingRatingReq = BookingRatingReq {driverRating :: Data.Maybe.Maybe Kernel.Prelude.Int, feedbackDetails :: Data.Maybe.Maybe Data.Text.Text, fleetRating :: Data.Maybe.Maybe Kernel.Prelude.Int}
+data BookingRatingReq = BookingRatingReq
+  { driverRating :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    feedbackAnswers :: Data.Maybe.Maybe [Domain.Types.FeedbackForm.FeedbackAnswer],
+    feedbackDetails :: Data.Maybe.Maybe Data.Text.Text,
+    fleetRating :: Data.Maybe.Maybe Kernel.Prelude.Int
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -431,13 +437,15 @@ data FRFSStationAPI = FRFSStationAPI
     lat :: Data.Maybe.Maybe Kernel.Prelude.Double,
     lon :: Data.Maybe.Maybe Kernel.Prelude.Double,
     name :: Data.Maybe.Maybe Data.Text.Text,
+    offRouteLine :: Data.Maybe.Maybe Kernel.Prelude.Bool,
     parentStopCode :: Data.Maybe.Maybe Data.Text.Text,
     routeCodes :: Data.Maybe.Maybe [Data.Text.Text],
     routeDetails :: Data.Maybe.Maybe Data.Text.Text,
     sequenceNum :: Data.Maybe.Maybe Kernel.Prelude.Int,
     stationType :: Data.Maybe.Maybe Domain.Types.StationType.StationType,
     timeTakenToTravelUpcomingStop :: Data.Maybe.Maybe Kernel.Types.Common.Seconds,
-    towards :: Data.Maybe.Maybe Data.Text.Text
+    towards :: Data.Maybe.Maybe Data.Text.Text,
+    unserviceable :: Data.Maybe.Maybe Kernel.Prelude.Bool
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

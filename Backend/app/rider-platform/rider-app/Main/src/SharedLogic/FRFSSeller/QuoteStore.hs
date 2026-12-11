@@ -234,7 +234,9 @@ mkStationsJson ctx quote =
           sequenceNum = Just sequenceNum,
           stationType = Just stationType,
           timeTakenToTravelUpcomingStop = Nothing,
-          towards = Nothing
+          towards = Nothing,
+          unserviceable = Nothing,
+          offRouteLine = Nothing
         }
 
 mkQuoteCategory :: SellerQuoteContext -> Id DQuote.FRFSQuote -> SellerQuote -> UTCTime -> DQuoteCategory.FRFSQuoteCategory

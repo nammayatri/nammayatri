@@ -2,7 +2,10 @@
 
 module API.Types.UI.TicketService where
 
+import qualified API.Types.UI.ParkingBooking
 import qualified Dashboard.Common
+import Data.Aeson
+import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Text
 import qualified Data.Time.Calendar
@@ -22,6 +25,7 @@ import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
+import Kernel.Utils.TH
 import qualified Lib.Payment.Domain.Types.Refunds
 import Servant
 import qualified SharedLogic.CallBPPInternal
@@ -76,9 +80,31 @@ data DirectTicketBookingResp = DirectTicketBookingResp
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ParkingBookingCounts = ParkingBookingCounts {booked :: Kernel.Prelude.Int, entered :: Kernel.Prelude.Int, notEntered :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingEntryStatus
+  = Entered
+  | NotEntered
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+data ParkingZonePin = ParkingZonePin
+  { distanceMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    geomGeoJson :: Kernel.Prelude.Maybe Data.Text.Text,
+    lat :: Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Double,
+    name :: Data.Text.Text,
+    serviceId :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PeopleCategoriesResp = PeopleCategoriesResp
   { cancellationCharges :: Kernel.Prelude.Maybe [Domain.Types.ServicePeopleCategory.CancellationCharge],
     description :: Data.Text.Text,
+    durationTariff :: Kernel.Prelude.Maybe Data.Aeson.Value,
     iconUrl :: Kernel.Prelude.Maybe Data.Text.Text,
     id :: Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory,
     name :: Data.Text.Text,
@@ -117,6 +143,7 @@ data TicketBookingAPIEntityV2 = TicketBookingAPIEntityV2
   { amount :: Kernel.Types.Common.HighPrecMoney,
     amountWithCurrency :: Kernel.Types.Common.PriceAPIEntity,
     iconUrl :: Kernel.Prelude.Maybe Data.Text.Text,
+    parkingStays :: Kernel.Prelude.Maybe [API.Types.UI.ParkingBooking.ParkingStayResp],
     peopleTicketQuantity :: Kernel.Prelude.Maybe [Domain.Types.TicketBooking.PeopleTicketQuantity],
     personId :: Data.Text.Text,
     placeType :: Domain.Types.TicketPlace.PlaceType,
@@ -222,10 +249,14 @@ data TicketBookingServiceDetails = TicketBookingServiceDetails
     categories :: [TicketBookingCategoryDetails],
     expiryDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     noteInfo :: Kernel.Prelude.Maybe Data.Text.Text,
+    paymentMethod :: Kernel.Prelude.Maybe Domain.Types.TicketBooking.PaymentMethod,
     slot :: Kernel.Prelude.Maybe Kernel.Prelude.TimeOfDay,
+    startTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     status :: Domain.Types.TicketBookingService.ServiceStatus,
     ticketServiceName :: Data.Text.Text,
     ticketServiceShortId :: Data.Text.Text,
+    vehicleNumber :: Kernel.Prelude.Maybe Data.Text.Text,
+    vehicleType :: Kernel.Prelude.Maybe Data.Text.Text,
     verificationCount :: Kernel.Prelude.Int
   }
   deriving stock (Generic)
@@ -238,7 +269,11 @@ data TicketBookingServicePeopleCategoryCancelReq = TicketBookingServicePeopleCat
 data TicketBookingServicesReq = TicketBookingServicesReq
   { businessHourId :: Kernel.Types.Id.Id Domain.Types.BusinessHour.BusinessHour,
     categories :: [TicketBookingCategoryReq],
-    serviceId :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService
+    durationMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    extendsBookingServiceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService),
+    serviceId :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService,
+    startTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    vehicleNumber :: Kernel.Prelude.Maybe Data.Text.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -270,11 +305,11 @@ data TicketPlaceAvailability = TicketPlaceAvailability {closedDays :: [Kernel.Pr
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data TicketPlaceBookingList = TicketPlaceBookingList {bookings :: [API.Types.UI.TicketService.TicketBookingDetails], summary :: Dashboard.Common.Summary}
+data TicketPlaceBookingList = TicketPlaceBookingList {bookings :: [API.Types.UI.TicketService.TicketBookingDetails], summary :: Dashboard.Common.Summary, parkingCounts :: Kernel.Prelude.Maybe ParkingBookingCounts}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data TicketPlaceResp = TicketPlaceResp {subPlaces :: [Domain.Types.TicketSubPlace.TicketSubPlace], ticketPlace :: Domain.Types.TicketPlace.TicketPlace}
+data TicketPlaceResp = TicketPlaceResp {parkingZones :: Kernel.Prelude.Maybe [ParkingZonePin], subPlaces :: [Domain.Types.TicketSubPlace.TicketSubPlace], ticketPlace :: Domain.Types.TicketPlace.TicketPlace}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -293,7 +328,11 @@ data TicketServiceResp = TicketServiceResp
     allowFutureBooking :: Kernel.Prelude.Bool,
     businessHours :: [BusinessHourResp],
     expiry :: Domain.Types.TicketService.ExpiryType,
+    geomGeoJson :: Kernel.Prelude.Maybe Data.Text.Text,
     id :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService,
+    lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    maxDurationMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxVerification :: Kernel.Prelude.Int,
     name :: Data.Text.Text,
     noteInfo :: Kernel.Prelude.Maybe Data.Text.Text,
@@ -306,7 +345,7 @@ data TicketServiceResp = TicketServiceResp
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data TicketServiceVerificationReq = TicketServiceVerificationReq {assignments :: Kernel.Prelude.Maybe [SharedLogic.CallBPPInternal.BookingAssignment]}
+data TicketServiceVerificationReq = TicketServiceVerificationReq {assignments :: Kernel.Prelude.Maybe [SharedLogic.CallBPPInternal.BookingAssignment], vehicleNumber :: Kernel.Prelude.Maybe Data.Text.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -322,6 +361,7 @@ data TicketServiceVerificationResp = TicketServiceVerificationResp
     ticketServiceName :: Kernel.Prelude.Maybe Data.Text.Text,
     ticketServiceShortId :: Kernel.Prelude.Maybe Data.Text.Text,
     validTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    vehicleNumber :: Kernel.Prelude.Maybe Data.Text.Text,
     verificationCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     visitDate :: Kernel.Prelude.Maybe Data.Time.Calendar.Day
   }
@@ -337,5 +377,8 @@ data TicketVerificationStatus
   | PaymentPending
   | InvalidBooking
   | CancelledBooking
+  | VehicleMismatch
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+$(mkHttpInstancesForEnum ''ParkingEntryStatus)

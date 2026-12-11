@@ -193,7 +193,6 @@ runSettlementReportIngestionJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.g
       DMSC.ParkingPaymentServiceConfig cfg -> Just cfg
       DMSC.MembershipPaymentServiceConfig cfg -> Just cfg
       DMSC.DepositPaymentServiceConfig cfg -> Just cfg
-      DMSC.JuspayWalletServiceConfig cfg -> Just cfg
       _ -> Nothing
 
     scheduleNextIngestionJob ::

@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Truth table for the pure end-ride toll reconciliation
 -- (Domain.Action.UI.Ride.EndRide.TollDecision) — behavior-identical extraction
 -- of the matrix that used to live inline in EndRide.hs.

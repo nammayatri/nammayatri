@@ -64,6 +64,7 @@ dependencies:
   - amazonka-ses
   - base >= 4.7 && < 5
   - base64-bytestring
+  - zip-archive
   - bytestring
   - crypton
   - zlib
@@ -166,14 +167,11 @@ library:
     - -Widentities
     - -fhide-source-paths
     - -Werror
-    - -Wwarn=ambiguous-fields
   when:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -182,9 +180,7 @@ library:
           - -j4
       else:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O2
           - -j4
   dependencies:
@@ -200,6 +196,7 @@ library:
     - external
     - communication-engine
     - gtfs-data-server
+    - shuttle-route-planner
 
 executables:
   rider-app-exe:
@@ -213,9 +210,7 @@ executables:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -224,9 +219,7 @@ executables:
           - -j4
       else:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O2
           - -j4
     dependencies:
@@ -246,6 +239,7 @@ tests:
       - rider-app
       - mobility-core
       - beckn-spec
+      - shuttle-route-planner
       - tasty
       - tasty-hunit
       - tasty-quickcheck

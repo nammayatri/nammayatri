@@ -25,3 +25,7 @@ GeohashArea:
       kvFunction: findAllWithKV
       where:
         eq: [merchantOperatingCityId]
+    findByMerchantOperatingCityAndGeohash:
+      kvFunction: findOneWithKV
+      where:
+        eq: [merchantOperatingCityId, geohash]

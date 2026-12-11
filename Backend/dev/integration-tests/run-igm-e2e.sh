@@ -175,7 +175,7 @@ sleep 10
 echo "=========================================="
 echo "  Step 3: Run IGM OffUs Flow"
 echo "=========================================="
-newman run "$RIDE_DIR/14-IGMOffUsFlow.json" \
+newman run "$SCRIPT_DIR/thrash-collections/RideBookingFlow/14-IGMOffUsFlow.json" \
   -e "$EXPORTED_ENV" \
   --timeout-request 60000 \
   --reporters cli \

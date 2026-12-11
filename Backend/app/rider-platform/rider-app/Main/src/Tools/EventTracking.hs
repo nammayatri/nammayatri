@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
-
 module Tools.EventTracking
   ( TrackingEvent (..),
     trackEvent,

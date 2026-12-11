@@ -1,5 +1,3 @@
-{-# LANGUAGE UndecidableInstances #-}
-
 module IssueManagement.Domain.Types.Issue.IssueReport where
 
 import Data.Aeson
@@ -38,6 +36,9 @@ data IssueReport = IssueReport
     -- | Ticket id issued by the (at most one) secondary third-party provider
     -- (e.g. primary Zendesk + mirrored XyneSpaces). Same shape as 'ticketId'.
     additionalTicketIds :: Maybe Text,
+    -- | Xyne's human-facing ticket number (\"NY-…\"), whichever of 'ticketId'
+    -- or 'additionalTicketIds' holds the Xyne ticket.
+    ticketDisplayId :: Maybe Text,
     chats :: [Chat],
     merchantId :: Maybe (Id Merchant),
     becknIssueId :: Maybe Text,

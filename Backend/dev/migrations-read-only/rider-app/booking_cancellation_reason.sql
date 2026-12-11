@@ -25,3 +25,8 @@ ALTER TABLE atlas_app.booking_cancellation_reason ADD COLUMN rider_id character 
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.booking_cancellation_reason ADD COLUMN fault_party character varying(255) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.booking_cancellation_reason ADD COLUMN rider_acknowledged_at timestamp with time zone ;

@@ -19,18 +19,19 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.MediaFileDocument as Beam
 import Storage.Queries.MediaFileDocumentExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.MediaFileDocument.MediaFileDocument -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.MediaFileDocument.MediaFileDocument -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.MediaFileDocument.MediaFileDocument] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.MediaFileDocument.MediaFileDocument] -> m ()
 createMany = traverse_ create
 
-deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.MediaFileDocument.MediaFileDocument -> m ())
+deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.MediaFileDocument.MediaFileDocument -> m ()
 deleteById id = do deleteWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findAllByMerchantOpCityIdAndRcIdAndType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> Domain.Types.Common.MediaFileDocumentType -> m [Domain.Types.MediaFileDocument.MediaFileDocument])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> (Domain.Types.Common.MediaFileDocumentType -> m [Domain.Types.MediaFileDocument.MediaFileDocument]))))
 findAllByMerchantOpCityIdAndRcIdAndType limit offset merchantOperatingCityId rcId mediaFileDocumentType = do
   findAllWithOptionsKV
     [ Se.And
@@ -45,7 +46,8 @@ findAllByMerchantOpCityIdAndRcIdAndType limit offset merchantOperatingCityId rcI
 
 findOneByCityRcTypeAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> Domain.Types.Common.MediaFileDocumentType -> [Domain.Types.MediaFileDocument.MediaFileDocumentStatus] -> m (Maybe Domain.Types.MediaFileDocument.MediaFileDocument))
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  (Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> (Domain.Types.Common.MediaFileDocumentType -> ([Domain.Types.MediaFileDocument.MediaFileDocumentStatus] -> m (Maybe Domain.Types.MediaFileDocument.MediaFileDocument))))
 findOneByCityRcTypeAndStatus merchantOperatingCityId rcId mediaFileDocumentType status = do
   findOneWithKV
     [ Se.And
@@ -58,15 +60,16 @@ findOneByCityRcTypeAndStatus merchantOperatingCityId rcId mediaFileDocumentType 
 
 updateStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.MediaFileDocument.MediaFileDocumentStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.MediaFileDocument.MediaFileDocument -> m ())
+  Domain.Types.MediaFileDocument.MediaFileDocumentStatus ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.MediaFileDocument.MediaFileDocument -> m ()))
 updateStatus status fileHash id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.fileHash fileHash, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.MediaFileDocument.MediaFileDocument -> m (Maybe Domain.Types.MediaFileDocument.MediaFileDocument))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.MediaFileDocument.MediaFileDocument -> m (Maybe Domain.Types.MediaFileDocument.MediaFileDocument)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.MediaFileDocument.MediaFileDocument -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.MediaFileDocument.MediaFileDocument -> m ()
 updateByPrimaryKey (Domain.Types.MediaFileDocument.MediaFileDocument {..}) = do
   _now <- getCurrentTime
   updateWithKV

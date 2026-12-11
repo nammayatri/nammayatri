@@ -15,15 +15,26 @@ let ijBehaviorTickStream =
       , pauseSleepSeconds = +5
       }
 
+let useKafka = env:IJ_BEHAVIOR_TICK_CONSUMER_USE_KAFKA ? False
+
 in      base
-    //  { transport = common.transportKind.RedisStream
+    //  { transport =
+            if    useKafka
+            then  common.transportKind.Kafka
+            else  common.transportKind.RedisStream
         , kafkaConsumerCfg =
-            base.kafkaConsumerCfg // { topicNames = [ "ij-behavior-tick" ] }
+                base.kafkaConsumerCfg
+            //  { topicNames = [ "ij-behavior-tick" ]
+                , consumerProperties =
+                        base.kafkaConsumerCfg.consumerProperties
+                    //  { groupId = "ij-behavior-tick-consumers" }
+                }
         , redisStreamCfg = Some ijBehaviorTickStream
         , metricsPort = Natural/toInteger (env:METRICS_PORT ? 9997)
         , loggerConfig =
                 base.loggerConfig
-            //  { logFilePath = "/tmp/kafka-consumers-ij-behavior-tick.log"
+            //  { logFilePath =
+                    "${common.logDir}/kafka-consumers-ij-behavior-tick.log"
                 , logRawSql = True
                 }
         }

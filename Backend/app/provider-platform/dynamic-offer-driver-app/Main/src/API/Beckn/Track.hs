@@ -66,8 +66,10 @@ track transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBe
         trackContext = reqV2.trackReqContext
         bppId = trackContext.contextBppId
     dTrackReq <- ACL.buildTrackReqV2 subscriber reqV2
-    booking <- QRB.findById dTrackReq.bookingId >>= fromMaybeM (BookingDoesNotExist dTrackReq.bookingId.getId)
-    callbackUrl <- Utils.getBookingBapUri booking
+    callbackUrl <-
+      Utils.getRequestCallbackBapUri trackContext >>= \case
+        Just requestBapUri -> pure requestBapUri
+        Nothing -> QRB.findById dTrackReq.bookingId >>= fromMaybeM (BookingDoesNotExist dTrackReq.bookingId.getId) >>= Utils.getBookingBapUri Nothing
     bppUri <- Utils.getContextBppUri trackContext
     msgId <- Utils.getMessageId trackContext
     bapId <- Utils.getContextBapId trackContext

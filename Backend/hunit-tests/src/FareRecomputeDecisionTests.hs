@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Golden table for the pure end-ride fare recompute decision core. One test
 -- per row of the behavior inventory in
 -- docs/backend/design/fare-recompute-unification-plan.md — if any of these

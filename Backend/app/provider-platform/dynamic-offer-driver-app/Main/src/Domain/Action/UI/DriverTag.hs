@@ -17,6 +17,7 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 
@@ -33,19 +34,23 @@ postDriverTagUpdate (mbPersonId, _, _) req = do
   tagName <- validateTagPart "tagName" req.tagName
   mbTagValue <- traverse (validateTagPart "tagValue") req.tagValue
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  let updatedTags = case req.action of
-        APIT.ADD_TAG ->
-          Yudhishthira.replaceTagNameValue person.driverTag $
-            maybe
-              (LYT.TagNameValueExpiry tagName)
-              (\tagValue -> Yudhishthira.mkTagNameValueExpiryAt (LYT.TagName tagName) (LYT.TextValue tagValue) Nothing)
-              mbTagValue
-        APIT.REMOVE_TAG ->
-          case mbTagValue of
-            Nothing -> Yudhishthira.removeTagName person.driverTag (LYT.TagNameValue tagName)
-            Just tagValue -> Yudhishthira.removeTagNameValue person.driverTag (LYT.TagNameValue $ tagName <> "#" <> tagValue)
+  void $
+    DPP.enforceFleetPolicy personId person.merchantOperatingCityId DPP.noPreferenceUpdate {DPP.tagName = Just tagName}
+  updatedTags <- case req.action of
+    APIT.ADD_TAG -> pure (Yudhishthira.replaceTagNameValue person.driverTag (addedTag tagName mbTagValue))
+    APIT.REMOVE_TAG ->
+      pure $ case mbTagValue of
+        Nothing -> Yudhishthira.removeTagName person.driverTag (LYT.TagNameValue tagName)
+        Just tagValue -> Yudhishthira.removeTagNameValue person.driverTag (LYT.TagNameValue $ tagName <> "#" <> tagValue)
   QPerson.updateDriverTag (Just updatedTags) personId
   pure APIT.DriverTagRes {driverTags = updatedTags}
+
+addedTag :: Text -> Maybe Text -> LYT.TagNameValueExpiry
+addedTag tagName mbTagValue =
+  maybe
+    (LYT.TagNameValueExpiry tagName)
+    (\tagValue -> Yudhishthira.mkTagNameValueExpiryAt (LYT.TagName tagName) (LYT.TextValue tagValue) Nothing)
+    mbTagValue
 
 -- | Tag parts are stored joined by "#" (and multi-values by "&"), so neither may appear inside.
 validateTagPart :: (MonadThrow m, Log m) => Text -> Text -> m Text

@@ -65,18 +65,22 @@ import SharedLogic.Allocator.Jobs.FleetEngine.Retry (fleetEngineRetryHandler)
 import SharedLogic.Allocator.Jobs.IncentiveJourney.BulkUserCohortMappingUpload (runBulkUserCohortMappingUploadJob)
 import SharedLogic.Allocator.Jobs.Insurance.IffcoTokioInsurance (triggerIffcoTokioInsuranceForOnRideDrivers)
 import SharedLogic.Allocator.Jobs.Invoice.InvoicePdfMaterialisation (runGenerateInvoicePdfJob)
+import SharedLogic.Allocator.Jobs.JudgeBehaviour (judgeBehaviour)
 import SharedLogic.Allocator.Jobs.Mandate.Execution (startMandateExecutionForDriver)
 import SharedLogic.Allocator.Jobs.Mandate.Notification (sendPDNNotificationToDriver)
 import SharedLogic.Allocator.Jobs.Mandate.OrderAndNotificationStatusUpdate (notificationAndOrderStatusUpdate)
 import SharedLogic.Allocator.Jobs.Mandate.RetryAutopayCollection (retryAutopayCollection)
+import SharedLogic.Allocator.Jobs.NudgeRide.CompleteStaleNudgeRide (completeStaleNudgeRideJob)
 import SharedLogic.Allocator.Jobs.Overlay.SendOverlay (sendOverlayToDriver)
 import SharedLogic.Allocator.Jobs.Payout.BulkPayoutStatusCheck (runBulkPayoutStatusCheck)
+import SharedLogic.Allocator.Jobs.Payout.CoinAutoWithdraw (coinAutoWithdrawJobHandler)
 import SharedLogic.Allocator.Jobs.Payout.ConnectAccountCharge (sendConnectAccountCharge)
 import SharedLogic.Allocator.Jobs.Payout.DriverReferralPayout (sendDriverReferralPayoutJobData)
 import SharedLogic.Allocator.Jobs.Payout.PayoutStatusCheck (payoutStatusCheckJob)
 import SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout (sendScheduledBatchPayout)
 import SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout (sendSpecialZonePayout)
 import SharedLogic.Allocator.Jobs.PickupProgress.CheckDriverPickupProgress (checkDriverPickupProgress)
+import SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy (applyPreferencePolicyJob)
 import SharedLogic.Allocator.Jobs.Reconciliation.Reconciliation (runReconciliationJob)
 import SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationScheduler (runReconciliationSchedulerJob)
 import SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationSweep (runReconciliationSweepJob)
@@ -86,11 +90,10 @@ import SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideAssignedOnUpdate (
 import SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideNotificationsToDriver (sendScheduledRideNotificationsToDriver, sendTagActionNotification)
 import SharedLogic.Allocator.Jobs.SendFeedbackPN (sendFeedbackPN)
 import SharedLogic.Allocator.Jobs.SendLegalPolicyNotification (handleSendLegalPolicyNotification)
-import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (sendScheduledSearchRequestToDrivers, sendScheduledSearchRequestToTopDrivers, sendSearchRequestToDrivers)
+import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (cancelUnassignedScheduledBooking, sendScheduledSearchRequestToDrivers, sendScheduledSearchRequestToTopDrivers, sendSearchRequestToDrivers)
 import SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch (runSAPPGSettlementDispatchJob, runSAPSubscriptionPurchaseDispatchJob)
 import SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch (runSAPRideRevenueDispatchJob)
 import SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion (runPgSettlementIngestionJob, runSettlementReportIngestionJob)
-import SharedLogic.Allocator.Jobs.SharedRun.MaterialiseSharedRuns (materialiseSharedRuns)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival (checkPickupZoneArrival)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.TriggerSpecialZoneNotify (triggerSpecialZoneNotify)
 import SharedLogic.Allocator.Jobs.Subscription.ExpireSubscriptionPurchase (expireSubscriptionPurchase)
@@ -144,6 +147,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env sendSearchRequestToDrivers
           & putJobHandlerInListWrapper flowRt env sendScheduledSearchRequestToDrivers
           & putJobHandlerInListWrapper flowRt env sendScheduledSearchRequestToTopDrivers
+          & putJobHandlerInListWrapper flowRt env cancelUnassignedScheduledBooking
           & putJobHandlerInListWrapper flowRt env unblockDriver
           & putJobHandlerInListWrapper flowRt env unblockAirportDriver
           & putJobHandlerInListWrapper flowRt env softBlockNotifyDriver
@@ -160,6 +164,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env sendManualPaymentLink
           & putJobHandlerInListWrapper flowRt env retryDocumentVerificationJob
           & putJobHandlerInListWrapper flowRt env sendDriverReferralPayoutJobData
+          & putJobHandlerInListWrapper flowRt env coinAutoWithdrawJobHandler
           & putJobHandlerInListWrapper flowRt env sendScheduledRideNotificationsToDriver
           & putJobHandlerInListWrapper flowRt env sendTagActionNotification
           & putJobHandlerInListWrapper flowRt env sendScheduledRideAssignedOnUpdate
@@ -210,7 +215,9 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env processEndRideFinanceJob
           & putJobHandlerInListWrapper flowRt env walletIntegrityCheck
           & putJobHandlerInListWrapper flowRt env chargeWalletPenaltyJob
-          & putJobHandlerInListWrapper flowRt env materialiseSharedRuns
+          & putJobHandlerInListWrapper flowRt env judgeBehaviour
+          & putJobHandlerInListWrapper flowRt env completeStaleNudgeRideJob
+          & putJobHandlerInListWrapper flowRt env applyPreferencePolicyJob
     }
 
 runDriverOfferAllocator ::

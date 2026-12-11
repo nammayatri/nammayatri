@@ -333,3 +333,9 @@ ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN payment_status text ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN is_spot_ride boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN fixed_price_included_charges text[] ;
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN fixed_price_redemption_method text ;

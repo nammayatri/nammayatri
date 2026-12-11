@@ -34,7 +34,7 @@ import qualified Domain.Types.DriverGstin as DGst
 import qualified Domain.Types.DriverPanCard as DPan
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
-import qualified Domain.Types.FleetOwnerInformation as FOI
+import qualified Domain.Types.FleetOwnership as FOI
 import qualified Domain.Types.IdfyVerification as DIdfy
 import qualified Domain.Types.IdfyVerification as Domain
 import qualified Domain.Types.Image as Image
@@ -58,8 +58,9 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.Common as SCommonOnb
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -70,6 +71,7 @@ import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.IdfyVerification as IVQuery
 import qualified Storage.Queries.Image as ImageQuery
 import qualified Storage.Queries.Person as Person
+import qualified Tools.Auth.DashboardUser as DashboardUser
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Utils
@@ -142,6 +144,10 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
   let mbGstVerificationService =
         (if isDashboard then merchantServiceUsageConfig.dashboardGstVerificationService else merchantServiceUsageConfig.gstVerificationService)
   let gstPanLinkCheckRequired = DCommon.checkFleetOwnerRole person.role && fromMaybe False transporterConfig.isGstPanLinkCheckRequired
+  promoteToBusinessFleet <-
+    if person.role == Person.FLEET_OWNER
+      then (/= Just FOI.RENTAL_FLEET) . fmap (.fleetType) <$> QFOI.findByPrimaryKey person.id
+      else pure False
   let runBody = do
         -- Inside the lock so the read of the existing PAN and the create of this GST
         -- are atomic w.r.t. a concurrent PAN upload for the same person (TOCTOU).
@@ -160,15 +166,17 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
             gstin <- encrypt req.gstin
             QFOI.updateGstImage (Just gstin) (Just req.imageId) person.id
             -- GST upload is the first business-fleet signal; promote so later role-gated checks are correct (register API resets if individual).
-            when (person.role == Person.FLEET_OWNER) $ do
+            when promoteToBusinessFleet $ do
+              mbRoleSwitch <- DashboardUser.fleetOwnerRoleSwitch person.id.getId FOI.BUSINESS_FLEET
               Person.updatePersonRole person.id Person.FLEET_BUSINESS
               QFOI.updateFleetType FOI.BUSINESS_FLEET person.id
+              whenJust mbRoleSwitch DashboardUser.setFleetOwnerRole
           _ -> pure ()
   if isNameCompareRequired transporterConfig verifyBy || gstPanLinkCheckRequired
     then Redis.withWaitAndLockRedisWithTimeout (makeDocumentVerificationLockKey personId.getId) 10 10 50000 runBody
     else runBody
   -- GST upload promoted FLEET_OWNER -> FLEET_BUSINESS in the DB above, but person.role is still stale in memory.
-  let enablementRole = if person.role == Person.FLEET_OWNER then Person.FLEET_BUSINESS else person.role
+  let enablementRole = if promoteToBusinessFleet then Person.FLEET_BUSINESS else person.role
   res <- case enablementRole of
     Person.DRIVER -> do
       fork "enabling driver if all the mandatory document is verified" $ do
@@ -226,7 +234,15 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
             pure fodvc.checkExtraction
           else do
             dvc <-
-              listToMaybe <$> getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just ODC.GSTCertificate, vehicleCategory = Nothing}) Nothing
+              listToMaybe
+                <$> DocConfigs.findDocConfigs
+                  DocConfigs.DocConfigContext
+                    { merchantOperatingCityId = person.merchantOperatingCityId,
+                      requestorId = person.id,
+                      docsRequired = DocConfigs.Driver,
+                      documentType = Just ODC.GSTCertificate,
+                      vehicleCategory = Nothing
+                    }
                 >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show ODC.GSTCertificate))
             pure dvc.checkExtraction
       image1 <- getValidDocumentImage person.id req.imageId ODC.GSTCertificate
@@ -312,6 +328,7 @@ onVerifyGst verificationReq output serviceName = do
         VT.Idfy -> do
           IVQuery.updateExtractValidationStatus Domain.Failed verificationReq.requestId
           DGQuery.updateVerificationStatus Documents.INVALID verificationReq.driverId
+          void $ withTryCatch "onVerifyGst:dropImagesProcessingAccess" $ dropImagesProcessingAccess (verificationReq.documentImageId1 : maybeToList verificationReq.documentImageId2)
         _ -> throwError $ InternalError ("Unknown Service provider webhook encountered in onVerifyGst. Name of provider : " <> show serviceName)
       pure Ack
     else do
@@ -345,6 +362,7 @@ onVerifyGstHandler person imageId1 imageId2 output = do
   if legalNameMissing
     then rejectForMissingLegalName
     else if verificationStatus == Documents.VALID then promoteImagesToValid else invalidateImages
+  void $ withTryCatch "onVerifyGstHandler:dropImagesProcessingAccess" $ dropImagesProcessingAccess (imageId1 : maybeToList imageId2)
 
 assertUploadedGstLinkedToExistingPan :: DTC.TransporterConfig -> Person.Person -> Text -> Id Image.Image -> Flow ()
 assertUploadedGstLinkedToExistingPan transporterConfig person gstin imageId = do

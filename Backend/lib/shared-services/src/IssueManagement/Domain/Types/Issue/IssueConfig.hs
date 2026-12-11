@@ -39,10 +39,14 @@ data IssueConfig = IssueConfig
     -- means no lookups are allowed in this city.
     allowedLookupEndpoints :: Maybe [Text],
     shouldSyncStatusWithTicketService :: Bool,
+    issueListMaxAgeDays :: Maybe Int,
     createdAt :: UTCTime,
     updatedAt :: UTCTime
   }
   deriving (Show, Generic, Read, Eq, Ord, ToJSON, FromJSON, ToSchema)
+
+defaultIssueListMaxAgeDays :: Int
+defaultIssueListMaxAgeDays = 90
 
 data MessageTransformationConfig = MessageTransformationConfig
   { merchantName :: Maybe Text,

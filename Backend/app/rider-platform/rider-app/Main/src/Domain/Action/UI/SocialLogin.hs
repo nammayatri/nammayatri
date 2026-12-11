@@ -5,6 +5,7 @@ import Data.Aeson
 import qualified Data.Text as T
 import qualified Domain.Action.UI.Registration as PR
 import qualified Domain.Types.Merchant
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.PersonSocialIdentity as Fields
@@ -37,6 +38,7 @@ import qualified Storage.Queries.PersonSocialIdentity as QPSI
 import qualified Storage.Queries.RegistrationToken as QR
 import Tools.Error
 import qualified Tools.Fields as Fields
+import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
 googleTokenInfoUrl :: Text -> String -- TODO: change this to local validation as mentioned in this doc: https://developers.google.com/identity/sign-in/web/backend-auth#verify-the-integrity-of-the-id-token
 googleTokenInfoUrl token = "https://oauth2.googleapis.com/tokeninfo?id_token=" <> T.unpack token
@@ -118,6 +120,38 @@ postSocialLogin req = do
           deviceSerialNumber = Nothing,
           vehicleType = Nothing
         }
+
+-- | For the cross-cloud proxy: a v1 social login's city. Rider with the token's email,
+-- else the default city. Token read unverified; the serving cloud verifies it.
+resolveSocialLoginMerchantAndCity :: SL.SocialLoginReq -> Environment.Flow (Maybe (Id Domain.Types.Merchant.Merchant, Id DMOC.MerchantOperatingCity))
+resolveSocialLoginMerchantAndCity req = do
+  merchant <- CQMOC.findByShortId req.merchantShortId >>= fromMaybeM (MerchantDoesNotExist req.merchantShortId.getShortId)
+  forM (CCP.readUnverifiedIdToken req.tokenId) $ \idToken -> do
+    mbPerson <- maybe (pure Nothing) (PQ.findByEmailAndMerchantId merchant.id) idToken.idTokenEmail
+    (merchant.id,) <$> PR.authCityOf merchant mbPerson
+
+-- | For the cross-cloud proxy: a v2 social login's city. Linked rider, else trusted-email
+-- account, else the default city. Token read unverified; the serving cloud verifies it.
+resolveSocialLoginV2MerchantAndCity :: SL.SocialLoginV2Req -> Environment.Flow (Maybe (Id Domain.Types.Merchant.Merchant, Id DMOC.MerchantOperatingCity))
+resolveSocialLoginV2MerchantAndCity req = do
+  merchant <- CQMOC.findByShortId req.merchantShortId >>= fromMaybeM (MerchantDoesNotExist req.merchantShortId.getShortId)
+  forM (CCP.readUnverifiedIdToken req.tokenId) $ \idToken -> do
+    mbIdentity <- SSL.findIdentityBySubject merchant.id (SSL.toDomainProvider req.oauthProvider) idToken.idTokenSubject
+    mbPerson <- case mbIdentity of
+      Just socialIdentity -> PQ.findById socialIdentity.personId
+      Nothing -> SSL.findAccountByTrustedEmail merchant.id (SSL.trustedEmailOf idToken.idTokenEmail idToken.idTokenEmailVerified idToken.idTokenIsPrivateEmail)
+    (merchant.id,) <$> PR.authCityOf merchant mbPerson
+
+-- | For the cross-cloud proxy: an email login's city. Existing account: the city 'PR.auth'
+-- picks (fallback merchant included); otherwise the default city.
+resolveEmailAuthMerchantAndCity :: SL.EmailAuthV2Req -> Environment.Flow (Id Domain.Types.Merchant.Merchant, Id DMOC.MerchantOperatingCity)
+resolveEmailAuthMerchantAndCity req = do
+  merchant <- CQMOC.findByShortId req.merchantShortId >>= fromMaybeM (MerchantDoesNotExist req.merchantShortId.getShortId)
+  SSL.findAccountByTrustedEmail merchant.id (Just req.email) >>= \case
+    Just person -> do
+      storedEmail <- maybe (pure req.email) decrypt person.email
+      PR.resolveAuthMerchantAndCity (emailAuthReq req storedEmail)
+    Nothing -> (merchant.id,) <$> PR.authCityOf merchant Nothing
 
 makeSession ::
   Text ->

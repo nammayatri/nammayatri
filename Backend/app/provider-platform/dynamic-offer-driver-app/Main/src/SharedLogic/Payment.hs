@@ -33,6 +33,7 @@ import qualified Kernel.Beam.Functions as B
 import Kernel.External.Encryption
 import qualified Kernel.External.Payment.Interface as Payment
 import Kernel.External.Payment.Interface.Types
+import qualified Kernel.External.Payment.Interface.Types as CreateOrderReq (CreateOrderReq (..))
 import Kernel.External.Payment.Juspay.Types.CreateOrder (clientId, payload)
 import qualified Kernel.External.Payment.Types as PaymentTypes
 import Kernel.External.Types (ServiceFlow)
@@ -181,7 +182,7 @@ createOrder (driverId, merchantId, opCity) serviceName (driverFees, driverFeesTo
   mCreateOrderRes <-
     if (isJust existingInvoice && amount < 1) -- In case driver fee was cleared with coins and remaining amount is less than 1 (Juspay create order fails)
       then pure Nothing
-      else DPayment.createOrderService commonMerchantId (Just $ cast opCity) commonPersonId Nothing mbEntityName DOrder.Normal False createOrderReq createOrderCall Nothing False Nothing False
+      else DPayment.createOrderService commonMerchantId (Just $ cast opCity) commonPersonId Nothing mbEntityName DOrder.Normal False createOrderReq createOrderCall False Nothing False
   case mCreateOrderRes of
     Just createOrderRes -> return (createOrderRes{sdk_payload = createOrderRes.sdk_payload{payload = createOrderRes.sdk_payload.payload{clientId = pseudoClientId <|> createOrderRes.sdk_payload.payload.clientId}}}, cast invoiceId)
     Nothing -> do
@@ -431,7 +432,7 @@ createOrderV2 (personId, merchantId, merchantOperatingCityId) createOrderReq mbP
   paymentServiceName <- TPayment.decidePaymentService defaultPaymentServiceName person.clientSdkVersion merchantOperatingCityId
   -- Build the offer basket (productId from merchant service config, quantity 1) instead of sending Nothing
   offerBasket <- TPayment.mkOfferBasket merchantOperatingCityId (Just paymentServiceName) createOrderReq.amount
-  let createOrderReqWithBasket = (createOrderReq :: Payment.CreateOrderReq) {Payment.basket = offerBasket}
+  let createOrderReqWithBasket = createOrderReq {CreateOrderReq.basket = offerBasket}
   entityName <- case paymentServiceType of
     DOrder.STCL -> pure DPayment.DRIVER_STCL
     _ -> throwError $ InternalError $ "Unhandled Payment Service Type, " <> show paymentServiceType
@@ -454,7 +455,6 @@ createOrderV2 (personId, merchantId, merchantOperatingCityId) createOrderReq mbP
       False -- isTestTransaction
       createOrderReqWithBasket
       createOrderCall
-      Nothing -- mbCreateWalletCall
       False -- isMockPayment
       Nothing -- mbGroupId
       False -- skipCreateOrderCall

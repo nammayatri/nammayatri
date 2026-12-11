@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 {-# OPTIONS_GHC -Wwarn=incomplete-uni-patterns #-}
 
 module Beckn.Types.Core.Taxi.Update.UpdateEvent.PaymentCompletedEvent

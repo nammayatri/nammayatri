@@ -1009,3 +1009,73 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN auto_favourite_driver_on_five_star
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN app_attestation_config jsonb ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN early_ride_end_safety_check_threshold integer ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN dynamic_link_tag_validity_hours integer ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN flow_status_cancellation_info_window_sec integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN parking_config json ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN max_stops_on_one_way_ride integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN enable_one_way_stop_edits boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN corporate_shuttle_config json ;
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN max_favourite_bus_routes integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_schedule_eta_threshold_secs integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_live_eta_threshold_secs integer ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_second_push_delay_secs integer ;
+
+
+------- SQL updates -------
+
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_card_enabled boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_tick_interval_secs integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN min_distance_between_stops integer ;
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN route_serviceability_max_public_transport_legs integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN drop_schedules_past_source_stop boolean ;

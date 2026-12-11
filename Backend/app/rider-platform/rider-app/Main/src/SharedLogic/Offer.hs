@@ -30,11 +30,13 @@ import qualified Domain.Types.VehicleVariant as DV
 import qualified Domain.Types.Yudhishthira as Y
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Encryption as Fields
+import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.Payment.Interface.Types as Payment
 import Kernel.External.Types (Language (ENGLISH), SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config
 import Kernel.Storage.Esqueleto.Config
+import qualified Kernel.Storage.InMem as IM
 import Kernel.Types.CacheFlow
 import Kernel.Types.Common
 import Kernel.Types.Id
@@ -52,6 +54,7 @@ import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.Offer as QOffer
 import qualified Lib.Payment.Storage.Queries.OfferStats as QOfferStats
 import qualified Lib.Payment.Storage.Queries.PersonDailyOfferStats as QPersonDailyOfferStats
+import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified Lib.Types.SpecialLocation as SL
 import Lib.Yudhishthira.Storage.Beam.BeamFlow
@@ -63,6 +66,7 @@ import SharedLogic.JobScheduler (ExecuteCashRideCashbackPayoutJobData (..), Ride
 import SharedLogic.OfferTypes as Reexport
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
+import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -72,6 +76,7 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PersonStats as QPersonStats
 import qualified Storage.Queries.RideExtra as QRide
 import qualified Storage.Queries.SearchRequestExtra as QSearchRequest
+import qualified Storage.Queries.Transformers.Booking as TBooking
 import qualified Tools.DynamicLogic as TDL
 import Tools.Error
 import qualified Tools.Fields as Fields
@@ -85,7 +90,14 @@ data CumulativeOfferRespI = CumulativeOfferRespI
     offerListResp :: Payment.OfferListResp,
     metadata :: Maybe A.Value,
     promoCard :: Maybe PromoCard,
-    greetingLottieUrl :: Maybe Text
+    greetingLottieUrl :: Maybe Text,
+    selectedOffers :: Maybe [PolicySelectedOffer]
+  }
+  deriving (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data PolicySelectedOffer = PolicySelectedOffer
+  { offerId :: Text
   }
   deriving (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -193,6 +205,7 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
               today <- utctDay <$> getCurrentTime
               mbPersonDailyOfferStats <- QPersonDailyOfferStats.findByPersonIdAndDate personId.getId today
               mbPersonStats <- QPersonStats.findByPersonId personId
+              eligibilityTags <- offerEligibilityTags person.customerNammaTags
               let domainContext =
                     Just $
                       A.toJSON
@@ -207,7 +220,7 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
                             hasTakenValidRide = person.hasTakenValidRide,
                             totalRidesCount = person.totalRidesCount,
                             totalValidRidesCount = person.totalValidRidesCount,
-                            personTags = offerEligibilityTags person.customerNammaTags,
+                            personTags = eligibilityTags,
                             estimate = Nothing,
                             quote = Nothing
                           }
@@ -215,8 +228,85 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
         DPayment.offerListService customerId version paymentServiceType (6 * 3600) False domainOfferCall req
       else do
         let offerListCall = TPayment.offerList merchantId merchantOperatingCityId Nothing paymentServiceType (Just customerId) person.clientSdkVersion
-        DPayment.offerListService customerId version paymentServiceType (31 * 86400) True offerListCall req
+        DPayment.offerListService customerId version paymentServiceType offerListCacheTtlSeconds True offerListCall req
   pure $ overrideOfferListRespAutoApply autoApplyOfferCodes offerListResp
+
+-- | Cumulative offer for a display screen (journey info, FRFS search, passes),
+--   with 'selectedOffer' filled when the policy picks an offer to show as a
+--   struck-through fare.
+--
+--   The offer list is cached per (rider, payment type, segment), not per fare,
+--   and fetched with the segment in udf2 as createOrder sends it. Only
+--   order-level offers are shown, so the list does not depend on the product. An offer the
+--   gateway left out at the fare the cache was filled at is not shown at other
+--   fares either; the normal fare is shown and payment still applies it.
+cumulativeOfferForDisplay ::
+  (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r, EsqDBFlow m r, BeamFlow m r, ClickhouseFlow m r) =>
+  [A.Value] ->
+  Id Merchant.Merchant ->
+  Id Person.Person ->
+  Id DMOC.MerchantOperatingCity ->
+  DOrder.PaymentServiceType ->
+  -- | Single-ticket fare the offer list is fetched at.
+  Price ->
+  -- | Amount of the order on the screen (all selected tickets) to price the
+  --   offer for; Nothing = no offered price ('selectedOffer' stays empty).
+  Maybe HighPrecMoney ->
+  -- | Offer segment, the same value createOrder sends as udf2.
+  Maybe Text ->
+  -- | Service tier for in-house (domain) offer rules; unused for gateway offers.
+  Maybe Text ->
+  [JL.LegInfo] ->
+  OfferFareCtx ->
+  m (Maybe CumulativeOfferResp)
+cumulativeOfferForDisplay logics merchantId personId merchantOperatingCityId paymentServiceType price mbOrderAmount mbSegment mbDomainServiceTier legInfos mbFareCtx =
+  fmap fst <$> cumulativeOfferForDisplayWithPricer logics merchantId personId merchantOperatingCityId paymentServiceType price mbOrderAmount mbSegment mbDomainServiceTier legInfos mbFareCtx
+
+-- | Picks the policy's first offer that discounts an order of the given amount,
+--   priced for it: lets one offer-list call price several quotes of a search.
+type OfferPricer = HighPrecMoney -> Maybe SelectedOfferAPIEntity
+
+-- | Same as 'cumulativeOfferForDisplay', plus the pricer for other order amounts.
+cumulativeOfferForDisplayWithPricer ::
+  (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r, EsqDBFlow m r, BeamFlow m r, ClickhouseFlow m r) =>
+  [A.Value] ->
+  Id Merchant.Merchant ->
+  Id Person.Person ->
+  Id DMOC.MerchantOperatingCity ->
+  DOrder.PaymentServiceType ->
+  -- | Single-ticket fare the offer list is fetched at.
+  Price ->
+  -- | Amount of the order on the screen (all selected tickets) to price the
+  --   offer for; Nothing = no offered price ('selectedOffer' stays empty).
+  Maybe HighPrecMoney ->
+  -- | Offer segment, the same value createOrder sends as udf2.
+  Maybe Text ->
+  -- | Service tier for in-house (domain) offer rules; unused for gateway offers.
+  Maybe Text ->
+  [JL.LegInfo] ->
+  OfferFareCtx ->
+  m (Maybe (CumulativeOfferResp, OfferPricer))
+cumulativeOfferForDisplayWithPricer logics merchantId personId merchantOperatingCityId paymentServiceType price mbOrderAmount mbSegment mbDomainServiceTier legInfos mbFareCtx = do
+  let runPolicy offers = runCumulativeOfferPolicyWithPricer logics merchantOperatingCityId offers legInfos mbFareCtx mbSegment mbOrderAmount
+  useDomainOffers <- TPayment.useDomainOffers merchantId merchantOperatingCityId Nothing paymentServiceType
+  if useDomainOffers
+    then do
+      offers <- offerListCache merchantId personId merchantOperatingCityId paymentServiceType price mbDomainServiceTier
+      runPolicy offers
+    else do
+      person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+      riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOperatingCityId.getId)
+      req <- mkSegmentOfferListReq person price mbSegment
+      autoApplyOfferCodes <- getAutoApplyOfferCodes person.customerNammaTags
+      let customerId = fromMaybe person.id.getId (req.customer <&> (.customerId))
+          version = fromMaybe "N/A" riderConfig.offerListCacheVersion
+          apiCall = TPayment.offerList merchantId merchantOperatingCityId Nothing paymentServiceType (Just customerId) person.clientSdkVersion
+          withAutoApply = overrideOfferListRespAutoApply autoApplyOfferCodes
+      offers <- withAutoApply <$> DPayment.segmentOfferListService customerId version paymentServiceType mbSegment offerListCacheTtlSeconds apiCall req
+      runPolicy offers
+
+offerListCacheTtlSeconds :: Int
+offerListCacheTtlSeconds = 31 * 86400
 
 type OfferFareCtx = Maybe (HighPrecMoney, [FB.BreakupLine])
 
@@ -229,19 +319,24 @@ offerFareCtx mbFareSettlementType fare allFareBreakups
   where
     fareBreakups = FB.withoutBoothLines (SL.edcCollectsParking mbFareSettlementType) (.description) allFareBreakups
 
+-- | What the rider pays on top of the discountable amount, as (charge code, amount): tolls, parking and other lines no offer discounts.
+chargesOutsideOffer :: OfferFareCtx -> [(Text, HighPrecMoney)]
+chargesOutsideOffer = maybe [] (\(_, breakupLines) -> mapMaybe (\line -> (\chargeCode -> (chargeCode, line.amount)) <$> FB.offerChargeCode line.title) breakupLines)
+
 recomputePostOfferAmount ::
   (MonadFlow m) =>
+  Maybe [Text] ->
   OfferFareCtx ->
   Payment.OfferResp ->
   m HighPrecMoney
-recomputePostOfferAmount mbCtx offer = case mbCtx of
+recomputePostOfferAmount includedCharges mbCtx offer = case mbCtx of
   Just b
     | offer.discountAmount > 0 ->
       -- The payment charge is levied on what the rider actually pays, so it is
       -- re-priced on the post-discount fare rather than carried through or
       -- rescaled. This is why the saving exceeds the offer's face value, and it
       -- must match what the BPP captures.
-      pure (fst b - uncurry FB.clampDiscount b offer.discountAmount)
+      pure (fst b - uncurry (FB.clampOfferDiscount includedCharges) b offer.discountAmount)
     | otherwise ->
       pure (fst b)
   Nothing | offer.discountAmount > 0 -> do
@@ -253,7 +348,7 @@ recomputePostOfferAmount mbCtx offer = case mbCtx of
   _ -> pure offer.finalOrderAmount
 
 getSelectedOfferDetailsWithBasket ::
-  (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r) =>
+  (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r, PaymentBeamFlow.BeamFlow m r) =>
   Id Merchant.Merchant ->
   Id Person.Person ->
   Id DMOC.MerchantOperatingCity ->
@@ -261,49 +356,133 @@ getSelectedOfferDetailsWithBasket ::
   Text ->
   Price ->
   Text ->
+  Maybe [Text] ->
   OfferFareCtx ->
   Maybe DRide.Ride ->
   Maybe DRB.Booking ->
   Maybe SSR.SearchRequest ->
   m (Maybe (OfferRespAPIEntity, DPayment.ComputedOfferAmount))
-getSelectedOfferDetailsWithBasket merchantId personId merchantOperatingCityId paymentServiceType productId price offerId mbFareCtx mbRide mbBooking mbSearchReq = do
-  productOffers <- offerListWithBasket merchantId personId merchantOperatingCityId paymentServiceType [(productId, price)] [] [] mbRide mbBooking mbSearchReq
-  case lookup productId productOffers of
-    Nothing -> pure Nothing
-    Just resp -> do
-      let filteredOffers = filter (\o -> o.offerId == offerId) resp.offerResp
-      case listToMaybe filteredOffers of
-        Nothing -> pure Nothing
-        Just offer -> do
-          entity <- mkOfferRespAPIEntity mbFareCtx offer
-          computed <- deriveComputedOfferAmount mbFareCtx offer
-          pure $ Just (entity, computed)
+getSelectedOfferDetailsWithBasket merchantId personId merchantOperatingCityId paymentServiceType productId price offerId includedCharges mbFareCtx mbRide mbBooking mbSearchReq = do
+  productOffers <- offerListWithBasket merchantId personId merchantOperatingCityId paymentServiceType [(productId, price, chargesOutsideOffer mbFareCtx)] [] [] mbRide mbBooking mbSearchReq ((offerId,) <$> includedCharges)
+  let listedOffer = lookup productId productOffers >>= find (\o -> o.offerId == offerId) . (.offerResp)
+  -- A ride keeps the fixed price it was booked on even when the offer was switched off, ended or stopped passing its rule.
+  mbOffer <- case (listedOffer, includedCharges, mbRide) of
+    (Nothing, Just bookedCharges, Just _) -> bookedFixedPriceOffer offerId bookedCharges price mbFareCtx
+    _ -> pure listedOffer
+  forM mbOffer $ \offer -> do
+    entity <- mkOfferRespAPIEntity includedCharges mbFareCtx offer
+    computed <- deriveComputedOfferAmount includedCharges mbFareCtx offer
+    pure (entity, computed)
+
+-- | A booked fixed-price offer priced on the fare with the charges the booking pinned, whatever the offer's state now.
+bookedFixedPriceOffer :: (PaymentBeamFlow.BeamFlow m r) => Text -> [Text] -> Price -> OfferFareCtx -> m (Maybe Payment.OfferResp)
+bookedFixedPriceOffer offerId bookedCharges price mbFareCtx = do
+  mbOffer <- mfilter ((== DOffer.FIXED_PRICE) . (.discountType)) <$> QOffer.findById (Id offerId)
+  pure $ mbOffer >>= \offer -> listToMaybe (DPayment.buildDomainOfferList price.amount (chargesOutsideOffer mbFareCtx) [(offer {DOffer.fixedPriceIncludedCharges = Just bookedCharges}, Nothing)]).offerResp
 
 deriveComputedOfferAmount ::
   (MonadFlow m) =>
+  Maybe [Text] ->
   OfferFareCtx ->
   Payment.OfferResp ->
   m DPayment.ComputedOfferAmount
-deriveComputedOfferAmount mbFareCtx offer = do
-  postOfferAmount <- recomputePostOfferAmount mbFareCtx offer
+deriveComputedOfferAmount includedCharges mbFareCtx offer = do
+  postOfferAmount <- recomputePostOfferAmount includedCharges mbFareCtx offer
   pure
     DPayment.ComputedOfferAmount
       { discountAmount = offer.discountAmount,
         payoutAmount = offer.cashbackAmount,
         postOfferAmount = postOfferAmount,
-        amountSaved = offerAmountSaved mbFareCtx offer
+        amountSaved = offerAmountSaved includedCharges mbFareCtx offer
       }
+
+data FixedPriceTerms = FixedPriceTerms
+  { includedCharges :: [Text],
+    driverRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
+    driverMessages :: Maybe A.Value
+  }
+  deriving (Generic, ToJSON)
+
+-- | Cached for a minute: a select, booking and ride keep the charge list they started with, so an edit only needs
+--   to reach new searches.
+fixedPriceTerms :: (CacheFlow m r, PaymentBeamFlow.BeamFlow m r) => Text -> m (Maybe FixedPriceTerms)
+fixedPriceTerms offerId =
+  IM.withInMemCache ["FixedPriceTerms", offerId] 60 $
+    fmap mkFixedPriceTerms . mfilter ((== DOffer.FIXED_PRICE) . (.discountType)) <$> QOffer.findById (Id offerId)
+  where
+    mkFixedPriceTerms offer =
+      FixedPriceTerms
+        { includedCharges = fromMaybe [] offer.fixedPriceIncludedCharges,
+          driverRedemptionMethod = offer.driverRedemptionMethod,
+          driverMessages = offer.driverMessages
+        }
+
+-- | The charges a fixed-price offer also pays for, by charge code, or Nothing for any other offer.
+offerIncludedCharges :: (CacheFlow m r, PaymentBeamFlow.BeamFlow m r) => Text -> m (Maybe [Text])
+offerIncludedCharges offerId = fmap (.includedCharges) <$> fixedPriceTerms offerId
+
+-- | The charges a listed offer includes. Only a fixed price may go past the discountable amount, so they are
+--   looked up only when the discountable amount would cut the offer's discount.
+listedOfferIncludedCharges :: (CacheFlow m r, PaymentBeamFlow.BeamFlow m r) => OfferFareCtx -> Payment.OfferResp -> m (Maybe [Text])
+listedOfferIncludedCharges mbFareCtx offer = case mbFareCtx of
+  -- The list only shapes what the offer shows, so a failed lookup shows the offer capped at the discountable fare.
+  Just (fare, breakupLines)
+    | FB.clampDiscount fare breakupLines offer.discountAmount /= offer.discountAmount ->
+      withTryCatch "listedOfferIncludedCharges" (offerIncludedCharges offer.offerId) >>= \case
+        Left err -> Nothing <$ logError ("Failed to look up the included charges of offer " <> offer.offerId <> ": " <> show err)
+        Right includedCharges -> pure includedCharges
+  _ -> pure Nothing
+
+-- | The charges a fixed-price offer included when the booking was made, so the ride settles on the list the
+--   driver side holds. The booking's offer record is read only for a fixed price.
+bookingIncludedCharges :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, PaymentBeamFlow.BeamFlow m r) => DRB.Booking -> Text -> m (Maybe [Text])
+bookingIncludedCharges booking offerId = fixedPriceTerms offerId >>= bookingIncludedChargesOf booking
+
+bookingIncludedChargesOf :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> Maybe FixedPriceTerms -> m (Maybe [Text])
+bookingIncludedChargesOf booking = \case
+  Nothing -> pure Nothing
+  Just terms -> Just . fromMaybe terms.includedCharges . (>>= (.fixedPriceIncludedCharges)) <$> QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
+
+-- | The search request a fixed price's eligibility rule reads, such as an airport drop; none for any other offer.
+fixedPriceSearchRequest :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> Maybe [Text] -> m (Maybe SSR.SearchRequest)
+fixedPriceSearchRequest booking includedCharges
+  | isNothing includedCharges = pure Nothing
+  | otherwise = do
+    mbSearchRequest <- QSearchRequest.findById (Id booking.transactionId)
+    when (isNothing mbSearchRequest) $ logError $ "Search request " <> booking.transactionId <> " not found for the fixed-price offer of booking " <> booking.id.getId
+    pure mbSearchRequest
+
+-- | A fixed price holds only for a ride that ended inside the special location it was booked to, such as an airport, so
+--   a ride ended elsewhere, after a changed destination or an early end, is priced without it. A ride with no end point
+--   yet, or not booked to a special location, keeps it.
+isInBookedDropZone :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => Maybe SSR.SearchRequest -> Maybe LatLong -> m Bool
+isInBookedDropZone mbSearchRequest mbTripEndLocation = case (mbSearchRequest >>= (.discoveredDropSpecialLocationId), mbTripEndLocation) of
+  (Just bookedDropId, Just tripEndLocation) -> (== Just bookedDropId) . fmap (.id.getId) <$> QSpecialLocation.findSpecialLocationByLatLong' tripEndLocation
+  _ -> pure True
+
+-- | Whether a fixed-price booking's drop, after any destination edit, is still inside the special location it was booked to.
+bookingDropInBookedZone :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> [Text] -> m Bool
+bookingDropInBookedZone booking includedCharges = do
+  mbSearchRequest <- fixedPriceSearchRequest booking (Just includedCharges)
+  isInBookedDropZone mbSearchRequest (bookingDropLatLong booking)
+
+-- | The booking's drop, after any destination edit.
+bookingDropLatLong :: DRB.Booking -> Maybe LatLong
+bookingDropLatLong booking = (\dropLocation -> LatLong {lat = dropLocation.lat, lon = dropLocation.lon}) <$> TBooking.getToLocation booking.bookingDetails
+
+offerEntityIncludedCharges :: Maybe DOfferEntity.OfferEntity -> Maybe [Text]
+offerEntityIncludedCharges = (>>= (.fixedPriceIncludedCharges))
 
 -- | What the rider actually saves. Discounting the fare also removes the payment
 --   charge that sat on it, so the saving exceeds the offer's face value; and the
 --   raw offer.discountAmount is unclamped, so it can exceed what was applied.
 --   Both are why this is derived from the two totals rather than added up.
-offerAmountSaved :: OfferFareCtx -> Payment.OfferResp -> HighPrecMoney
-offerAmountSaved mbCtx offer =
+offerAmountSaved :: Maybe [Text] -> OfferFareCtx -> Payment.OfferResp -> HighPrecMoney
+offerAmountSaved includedCharges mbCtx offer =
   case mbCtx of
     Just b
       | offer.discountAmount > 0 ->
-        uncurry FB.clampDiscount b offer.discountAmount + offer.cashbackAmount
+        uncurry (FB.clampOfferDiscount includedCharges) b offer.discountAmount + offer.cashbackAmount
     _ -> offer.discountAmount + offer.cashbackAmount
 
 -------------------------------------------------------------------------------------------------------
@@ -337,12 +516,22 @@ processRideOffer ::
   DRide.Ride ->
   Price ->
   OfferFareCtx ->
+  -- | Where the ride ended, when known.
+  Maybe LatLong ->
   m (Maybe DOfferEntity.OfferEntity)
-processRideOffer mbOfferStatsInput booking person ride offerBasePrice mbFareCtx = do
+processRideOffer mbOfferStatsInput booking person ride offerBasePrice mbFareCtx mbTripEndLocation = do
   mbRideOfferEntity <-
     case booking.selectedOfferId of
       Just offerId -> do
-        mbOfferDetails <- getSelectedOfferDetailsWithBasket booking.merchantId person.id booking.merchantOperatingCityId DOrder.RideHailing (show booking.vehicleServiceTierType) offerBasePrice offerId mbFareCtx (Just ride) (Just booking) Nothing
+        includedCharges <- bookingIncludedCharges booking offerId
+        mbSearchRequest <- fixedPriceSearchRequest booking includedCharges
+        rideEndedAtBookedDrop <- isInBookedDropZone mbSearchRequest mbTripEndLocation
+        mbOfferDetails <-
+          if rideEndedAtBookedDrop
+            then getSelectedOfferDetailsWithBasket booking.merchantId person.id booking.merchantOperatingCityId DOrder.RideHailing (show booking.vehicleServiceTierType) offerBasePrice offerId includedCharges mbFareCtx (Just ride) (Just booking) mbSearchRequest
+            else do
+              logInfo $ "Fixed-price offer " <> offerId <> " not applied to ride " <> ride.id.getId <> ": the ride ended outside its booked drop special location"
+              pure Nothing
         case mbOfferDetails of
           Just (offerDetails, computed) -> do
             rideOfferId <- generateGUID
@@ -368,6 +557,7 @@ processRideOffer mbOfferStatsInput booking person ride offerBasePrice mbFareCtx 
                       appliedCount = if computed.amountSaved > 0 then (+ 1) <$> offerDetails.appliedCount else offerDetails.appliedCount,
                       maxApplyCount = offerDetails.maxApplyCount,
                       showMilestoneCard = offerDetails.showMilestoneCard,
+                      fixedPriceIncludedCharges = includedCharges,
                       merchantId = booking.merchantId,
                       merchantOperatingCityId = booking.merchantOperatingCityId,
                       createdAt = now,
@@ -431,10 +621,11 @@ mkCumulativeOfferResp ::
   OfferFareCtx ->
   -- | Rider offer segment, resolved by the caller (same value sent as udf2).
   Maybe Text ->
+  Maybe HighPrecMoney ->
   m (Maybe CumulativeOfferResp)
-mkCumulativeOfferResp merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment = do
+mkCumulativeOfferResp merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment mbOrderAmount = do
   logics <- getCumulativeOfferLogics merchantOperatingCityId
-  mkCumulativeOfferRespWithLogics logics merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment
+  mkCumulativeOfferRespWithLogics logics merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment mbOrderAmount
 
 -- | The cumulative offer rules depend only on the city, so a caller that builds several
 --   responses in one request fetches them once here and uses 'mkCumulativeOfferRespWithLogics'.
@@ -452,37 +643,142 @@ mkCumulativeOfferRespWithLogics ::
   [JL.LegInfo] ->
   OfferFareCtx ->
   Maybe Text ->
+  Maybe HighPrecMoney ->
   m (Maybe CumulativeOfferResp)
-mkCumulativeOfferRespWithLogics logics merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment =
+mkCumulativeOfferRespWithLogics logics merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment mbOrderAmount =
+  runCumulativeOfferPolicy logics merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment mbOrderAmount
+
+-- | Runs CUMULATIVE_OFFER_POLICY and builds the response, with the policy's
+--   'selectedOffer' priced for the given order amount.
+runCumulativeOfferPolicy ::
+  (MonadFlow m, EncFlow m r, BeamFlow m r, ClickhouseFlow m r) =>
+  [A.Value] ->
+  Id DMOC.MerchantOperatingCity ->
+  Payment.OfferListResp ->
+  [JL.LegInfo] ->
+  OfferFareCtx ->
+  Maybe Text ->
+  Maybe HighPrecMoney ->
+  m (Maybe CumulativeOfferResp)
+runCumulativeOfferPolicy logics merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment mbOrderAmount =
+  fmap fst <$> runCumulativeOfferPolicyWithPricer logics merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment mbOrderAmount
+
+runCumulativeOfferPolicyWithPricer ::
+  (MonadFlow m, EncFlow m r, BeamFlow m r, ClickhouseFlow m r) =>
+  [A.Value] ->
+  Id DMOC.MerchantOperatingCity ->
+  Payment.OfferListResp ->
+  [JL.LegInfo] ->
+  OfferFareCtx ->
+  Maybe Text ->
+  Maybe HighPrecMoney ->
+  m (Maybe (CumulativeOfferResp, OfferPricer))
+runCumulativeOfferPolicyWithPricer logics merchantOperatingCityId offerListRes legInfos mbFareCtx mbOfferSegment mbOrderAmount =
   if null logics
     then do
       logInfo "No cumulative offer logic found."
       pure Nothing
     else do
       logInfo $ "Running cumulative offer logic with " <> show (length logics) <> " rules"
-      result <- LYDL.runLogicsWithDebugLog LYDL.Rider (cast merchantOperatingCityId) LYT.CUMULATIVE_OFFER_POLICY Nothing logics (CumulativeOfferReq offerListRes legInfos mbOfferSegment)
+      let policyReq =
+            CumulativeOfferReq
+              { offerListResp = offerListRes,
+                extraParams = legInfos,
+                offerSegment = mbOfferSegment
+              }
+      result <- LYDL.runLogicsWithDebugLog LYDL.Rider (cast merchantOperatingCityId) LYT.CUMULATIVE_OFFER_POLICY Nothing logics policyReq
       case A.fromJSON result.result :: A.Result CumulativeOfferRespI of
         A.Success logicResult -> do
           logInfo $ "Cumulative offer logic result: " <> show logicResult
-          resp <- mkCumulativeOfferRespFromI logicResult
-          pure (Just resp)
+          now <- getCurrentTime
+          let priceFor orderAmount = mkSelectedOfferEntity now (Just orderAmount) logicResult.offerListResp (fromMaybe [] logicResult.selectedOffers)
+          resp <- mkCumulativeOfferRespFromI (mbOrderAmount >>= priceFor) logicResult
+          pure (Just (resp, priceFor))
         A.Error err -> do
           logError $ "Failed to parse cumulative offer logic result: " <> show err
           pure Nothing
   where
-    mkCumulativeOfferRespFromI CumulativeOfferRespI {..} = do
-      offerListResp' <- traverse (mkOfferRespAPIEntity mbFareCtx) offerListResp.offerResp
+    mkCumulativeOfferRespFromI mbSelected CumulativeOfferRespI {..} = do
+      offerListResp' <- traverse (\offer -> listedOfferIncludedCharges mbFareCtx offer >>= \includedCharges -> mkOfferRespAPIEntity includedCharges mbFareCtx offer) offerListResp.offerResp
       pure
         CumulativeOfferResp
           { offerListResp = offerListResp',
+            selectedOffer = mbSelected,
             ..
           }
+
+mkSelectedOfferEntity :: UTCTime -> Maybe HighPrecMoney -> Payment.OfferListResp -> [PolicySelectedOffer] -> Maybe SelectedOfferAPIEntity
+mkSelectedOfferEntity now mbOrderAmount offerListRes picks = do
+  orderAmount <- mbOrderAmount
+  listToMaybe $ mapMaybe (mkSelectedOfferCandidate now orderAmount offerListRes) picks
+
+mkSelectedOfferCandidate :: UTCTime -> HighPrecMoney -> Payment.OfferListResp -> PolicySelectedOffer -> Maybe SelectedOfferAPIEntity
+mkSelectedOfferCandidate now orderAmount offerListRes policySelected = do
+  offer <- find (\o -> o.offerId == policySelected.offerId) offerListRes.offerResp
+  guard (offer.benefitType == "DISCOUNT")
+  rule <- offer.offerRule
+  guard (maybe True (> now) rule.endTime)
+  offeredAmount <- offeredAmountFor rule orderAmount 1
+  guard (offeredAmount < orderAmount)
+  pure
+    SelectedOfferAPIEntity
+      { offerId = offer.offerId,
+        offerCode = offer.offerCode,
+        orderAmount,
+        offeredAmount,
+        calculationRule = rule.calculationRule,
+        offerValue = rule.offerValue,
+        maxBenefitAmount = rule.maxBenefitAmount,
+        minOrderAmount = rule.minOrderAmount,
+        maxOrderAmount = rule.maxOrderAmount,
+        roundOffFunction = rule.roundOffFunction,
+        roundOffDecimalPlaces = rule.roundOffDecimalPlaces
+      }
+
+-- | Price of an order of qty tickets at ticketPrice after the offer, or Nothing
+--   when the order is outside the offer's amount range or its rule is not understood.
+offeredAmountFor :: Payment.OfferRule -> HighPrecMoney -> Int -> Maybe HighPrecMoney
+offeredAmountFor rule ticketPrice qty = do
+  let order = ticketPrice * fromIntegral qty
+  guard (qty > 0)
+  guard (maybe True (<= order) rule.minOrderAmount)
+  guard (maybe True (order <=) rule.maxOrderAmount)
+  value <- rule.offerValue
+  rawDiscount <- case rule.calculationRule of
+    Just "PERCENTAGE" -> Just (order * value / 100)
+    Just "ABSOLUTE" -> Just value
+    Just "FIXED_EFFECTIVE_AMOUNT" -> Just (order - value)
+    _ -> Nothing
+  let capped = maybe rawDiscount (min rawDiscount) rule.maxBenefitAmount
+      rounded = roundOfferAmount rule.roundOffFunction rule.roundOffDecimalPlaces capped
+      -- Kept within 0..order after rounding: rounding up must not make the price negative.
+      discount = max 0 (min order rounded)
+  pure (order - discount)
+
+roundOfferAmount :: Maybe Text -> Maybe Text -> HighPrecMoney -> HighPrecMoney
+roundOfferAmount mbFunction mbDecimalPlaces amount =
+  let decimals :: Int
+      decimals = case mbDecimalPlaces of
+        Just "ZERO" -> 0
+        Just "ONE" -> 1
+        _ -> 2
+      factor = 10 ^ decimals :: Integer
+      scaled = amount * fromIntegral factor
+      roundedScaled = case mbFunction of
+        Just "ROUND_DOWN" -> floor scaled
+        Just "ROUND_UP" -> ceiling scaled
+        _ -> floor (scaled + 0.5)
+   in fromIntegral (roundedScaled :: Integer) / fromIntegral factor
 
 autoApplyOfferTagName :: Text
 autoApplyOfferTagName = "AutoApplyOffer"
 
-offerEligibilityTags :: Maybe [LYT.TagNameValueExpiry] -> [Text]
-offerEligibilityTags = maybe [] (map ((.getTagNameValue) . LYTUtils.removeTagExpiry))
+-- | Tags an offer rule sees as personTags, without their expiry. Expired tags are
+-- dropped, so that a tag with a validity (for example dynamicLink) stops matching.
+offerEligibilityTags :: (MonadTime m) => Maybe [LYT.TagNameValueExpiry] -> m [Text]
+offerEligibilityTags mbTags = do
+  validTags <- LYTUtils.filterExpiredTags (fromMaybe [] mbTags)
+  pure $ map ((.getTagNameValue) . LYTUtils.removeTagExpiry) validTags
 
 getAutoApplyOfferCodes :: (MonadTime m) => Maybe [LYT.TagNameValueExpiry] -> m [Text]
 getAutoApplyOfferCodes mbTags = do
@@ -544,9 +840,9 @@ listOffersForPerson' ::
   m [OfferRespAPIEntity]
 listOffersForPerson' mbLanguage merchantId person mbAmount = do
   let price = mkPrice (Just INR) (fromMaybe 1 mbAmount)
-  productOffers <- offerListWithBasket' mbLanguage merchantId person.id person.merchantOperatingCityId DOrder.RideHailing [("offers-list", price)] [] [] Nothing Nothing Nothing
+  productOffers <- offerListWithBasket' mbLanguage merchantId person.id person.merchantOperatingCityId DOrder.RideHailing [("offers-list", price, [])] [] [] Nothing Nothing Nothing Nothing
   let offerResps = concatMap (\(_, resp) -> resp.offerResp) productOffers
-  mapM (mkOfferRespAPIEntity Nothing) offerResps
+  mapM (mkOfferRespAPIEntity Nothing Nothing) offerResps
 
 cumulativeOffersForPerson ::
   (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r, EsqDBFlow m r, BeamFlow m r, ClickhouseFlow m r) =>
@@ -556,13 +852,13 @@ cumulativeOffersForPerson ::
   m CumulativeOfferResp
 cumulativeOffersForPerson merchantId person mbAmount = do
   let price = mkPrice (Just INR) (fromMaybe 1 mbAmount)
-  productOffers <- offerListWithBasket merchantId person.id person.merchantOperatingCityId DOrder.RideHailing [("offers-list", price)] [] [] Nothing Nothing Nothing
+  productOffers <- offerListWithBasket merchantId person.id person.merchantOperatingCityId DOrder.RideHailing [("offers-list", price, [])] [] [] Nothing Nothing Nothing Nothing
   let offerListResp = Payment.OfferListResp {Payment.bestOfferCombination = Nothing, Payment.offerResp = concatMap (\(_, resp) -> resp.offerResp) productOffers}
-  mbResp <- mkCumulativeOfferResp person.merchantOperatingCityId offerListResp [] Nothing Nothing
+  mbResp <- mkCumulativeOfferResp person.merchantOperatingCityId offerListResp [] Nothing Nothing Nothing
   case mbResp of
     Just resp -> pure resp
     Nothing -> do
-      offers <- mapM (mkOfferRespAPIEntity Nothing) offerListResp.offerResp
+      offers <- mapM (mkOfferRespAPIEntity Nothing Nothing) offerListResp.offerResp
       pure
         CumulativeOfferResp
           { offerTitle = "",
@@ -572,7 +868,8 @@ cumulativeOffersForPerson merchantId person mbAmount = do
             offerListResp = offers,
             metadata = Nothing,
             promoCard = Nothing,
-            greetingLottieUrl = Nothing
+            greetingLottieUrl = Nothing,
+            selectedOffer = Nothing
           }
 
 listUsedOffersForPerson ::
@@ -638,11 +935,12 @@ mkUsedOfferAPIEntity merchantOperatingCityId language stats offer uses = do
 
 mkOfferRespAPIEntity ::
   (MonadFlow m) =>
+  Maybe [Text] ->
   OfferFareCtx ->
   Payment.OfferResp ->
   m OfferRespAPIEntity
-mkOfferRespAPIEntity mbFareCtx offer@Payment.OfferResp {..} = do
-  postOfferAmount <- recomputePostOfferAmount mbFareCtx offer
+mkOfferRespAPIEntity includedCharges mbFareCtx offer@Payment.OfferResp {..} = do
+  postOfferAmount <- recomputePostOfferAmount includedCharges mbFareCtx offer
   pure
     OfferRespAPIEntity
       { offerId = offerId,
@@ -653,9 +951,9 @@ mkOfferRespAPIEntity mbFareCtx offer@Payment.OfferResp {..} = do
         offerCode = offerCode,
         autoApply = fromMaybe False (uiConfigs >>= (.autoApply)),
         isHidden = fromMaybe True (uiConfigs >>= (.isHidden)),
-        amountSaved = offerAmountSaved mbFareCtx offer,
+        amountSaved = offerAmountSaved includedCharges mbFareCtx offer,
         postOfferAmount = postOfferAmount,
-        estimatedAmountSaved = offerAmountSaved mbFareCtx offer,
+        estimatedAmountSaved = offerAmountSaved includedCharges mbFareCtx offer,
         estimatedPostOfferAmount = postOfferAmount,
         offerType = readMaybe (T.unpack benefitType),
         minimumAmount = minimumAmount,
@@ -704,6 +1002,40 @@ mkOfferListReq person price = do
   deviceIdentifier <- getDeviceIdentifier person
   staticCustomerId <- SLUtils.getStaticCustomerId person personPhone
   offerBasket <- TPayment.mkOfferBasket person.merchantId person.merchantOperatingCityId Nothing DOrder.RideHailing price.amount 1
+  mkOfferListReqWith person price offerBasket Nothing email personPhone deviceIdentifier staticCustomerId now
+
+-- | Offer list request for a display screen: the segment in udf2, exactly as
+--   createOrder sends it, so the gateway judges eligibility the same way on
+--   both calls. No product SKU: only order-level offers are shown.
+mkSegmentOfferListReq ::
+  (MonadFlow m, EncFlow m r, EsqDBReplicaFlow m r, CacheFlow m r, EsqDBFlow m r) =>
+  Person.Person ->
+  Price ->
+  Maybe Text ->
+  m Payment.OfferListReq
+mkSegmentOfferListReq person price mbSegment = do
+  now <- getCurrentTime
+  email <- mapM decrypt person.email
+  personPhone <- person.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
+  deviceIdentifier <- getDeviceIdentifier person
+  staticCustomerId <- SLUtils.getStaticCustomerId person personPhone
+  let offerBasket = [Payment.Basket {Payment.id = "no_basket", Payment.unitPrice = price.amount, Payment.quantity = 1}]
+  -- createOrder sends NO_UDF2 when there is no segment; do the same here.
+  mkOfferListReqWith person price offerBasket (Just (fromMaybe "NO_UDF2" mbSegment)) email personPhone deviceIdentifier staticCustomerId now
+
+mkOfferListReqWith ::
+  (MonadFlow m, EncFlow m r) =>
+  Person.Person ->
+  Price ->
+  [Payment.Basket] ->
+  Maybe Text ->
+  Maybe Text ->
+  Text ->
+  Maybe Text ->
+  Text ->
+  UTCTime ->
+  m Payment.OfferListReq
+mkOfferListReqWith person price offerBasket mbUdf2Override email personPhone deviceIdentifier staticCustomerId now = do
   let offerOrder = Payment.OfferOrder {orderId = Nothing, amount = price.amount, currency = price.currency, basket = offerBasket}
       customerReq = Payment.OfferCustomer {customerId = person.id.getId, email = email, mobile = Just personPhone}
   decryptedImeiNumber <- mapM decrypt person.imeiNumber
@@ -720,7 +1052,8 @@ mkOfferListReq person price = do
         offerListingMetric = Nothing,
         staticCustomerId = Just staticCustomerId,
         deviceImei = decryptedImeiNumber,
-        membershipStatus = Nothing
+        membershipStatus = Nothing,
+        udf2Override = mbUdf2Override
       }
 
 -------------------------------------------------------------------------------------------------------
@@ -733,12 +1066,13 @@ offerListWithBasket ::
   Id Person.Person ->
   Id DMOC.MerchantOperatingCity ->
   DOrder.PaymentServiceType ->
-  [(Text, Price)] -> -- [(productId, price)]
+  [(Text, Price, [(Text, HighPrecMoney)])] -> -- [(productId, price, [(charge code, amount)] outside the offer)]
   [DEstimate.Estimate] -> -- matched to products by service tier
   [DQuote.Quote] -> -- matched to products by service tier
   Maybe DRide.Ride ->
   Maybe DRB.Booking ->
   Maybe SSR.SearchRequest ->
+  Maybe (Text, [Text]) -> -- (offer id, charge codes): the charges a fixed-price offer includes, as fixed at select or booking
   m [(Text, Payment.OfferListResp)]
 offerListWithBasket = offerListWithBasket' Nothing
 
@@ -750,14 +1084,15 @@ offerListWithBasket' ::
   Id Person.Person ->
   Id DMOC.MerchantOperatingCity ->
   DOrder.PaymentServiceType ->
-  [(Text, Price)] -> -- [(productId, price)]
+  [(Text, Price, [(Text, HighPrecMoney)])] -> -- [(productId, price, [(charge code, amount)] outside the offer)]
   [DEstimate.Estimate] -> -- matched to products by service tier
   [DQuote.Quote] -> -- matched to products by service tier
   Maybe DRide.Ride ->
   Maybe DRB.Booking ->
   Maybe SSR.SearchRequest ->
+  Maybe (Text, [Text]) -> -- (offer id, charge codes): the charges a fixed-price offer includes, as fixed at select or booking
   m [(Text, Payment.OfferListResp)]
-offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paymentServiceType products estimates quotes mbRide mbBooking mbSearchReq = do
+offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paymentServiceType products estimates quotes mbRide mbBooking mbSearchReq mbFixedIncludedCharges = do
   -- Confirm also passes a search request, so a booking marks it as not being the quote flow.
   let isQuoteFlow = isJust mbSearchReq && isNothing mbBooking && isNothing (mbSearchReq >>= (.parentSearchRequestId))
   (person, personOfferStats, mbPersonStats) <- timeQuoteOfferStep isQuoteFlow "quotesOfferSetupReads" $ do
@@ -768,11 +1103,12 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
   let isDriverNumberSameAsCustomer = mkIsDriverNumberSameAsCustomer person mbRide
   useDomainOffers <- TPayment.useDomainOffers merchantId merchantOperatingCityId Nothing paymentServiceType
   autoApplyOfferCodes <- getAutoApplyOfferCodes person.customerNammaTags
+  eligibilityTags <- offerEligibilityTags person.customerNammaTags
   let mbSearchReqData = mkSearchRequestData <$> mbSearchReq
   productOffers <-
     if useDomainOffers
       then do
-        let productsWithAmount = map (\(pid, p) -> (pid, p.amount)) products
+        let productsWithAmount = map (\(pid, p, chargesOutside) -> (pid, p.amount, chargesOutside)) products
         (mbRider, staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats) <- timeQuoteOfferStep isQuoteFlow "quotesOfferDomainReads" $ do
           mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
           when (isNothing mbRiderConfig) $ logWarning $ "No rider config for city " <> merchantOperatingCityId.getId <> ": offers with a maxApplyCount are withheld"
@@ -810,12 +1146,12 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
                           hasTakenValidRide = person.hasTakenValidRide,
                           totalRidesCount = person.totalRidesCount,
                           totalValidRidesCount = person.totalValidRidesCount,
-                          personTags = offerEligibilityTags person.customerNammaTags,
+                          personTags = eligibilityTags,
                           estimate = mkEstimateData <$> mbEstimate,
                           quote = mkQuoteData <$> mbQuote
                         }
-            currency = maybe INR ((.currency) . snd) (listToMaybe products)
-        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider
+            currency = maybe INR (\(_, p, _) -> p.currency) (listToMaybe products)
+        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider mbFixedIncludedCharges
         let mbRideData = mkRideData <$> mbRide
             mbBookingData = mkBookingData <$> mbBooking
             language = fromMaybe ENGLISH (mbLanguage <|> person.language)
@@ -826,10 +1162,10 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
           translatedOffers <- translateOfferListResp merchantOperatingCityId language filteredOffers
           pure (productId, translatedOffers)
       else do
-        let totalAmount = sum $ map ((.amount) . snd) products
-            currency = maybe INR ((.currency) . snd) (listToMaybe products)
-            basketItems = map (\(pid, p) -> Payment.Basket {id = pid, unitPrice = p.amount, quantity = 1}) products
-            productsWithAmount = map (\(pid, p) -> (pid, p.amount)) products
+        let totalAmount = sum $ map (\(_, p, _) -> p.amount) products
+            currency = maybe INR (\(_, p, _) -> p.currency) (listToMaybe products)
+            basketItems = map (\(pid, p, _) -> Payment.Basket {id = pid, unitPrice = p.amount, quantity = 1}) products
+            productsWithAmount = map (\(pid, p, _) -> (pid, p.amount)) products
         req <- mkOfferListReqWithBasket person totalAmount currency basketItems
         resp <- TPayment.offerList merchantId merchantOperatingCityId Nothing paymentServiceType Nothing person.clientSdkVersion req
         let offersByProduct = DPayment.splitOfferRespByProduct productsWithAmount resp
@@ -993,7 +1329,8 @@ mkOfferListReqWithBasket person totalAmount currency basketItems = do
         offerListingMetric = Nothing,
         staticCustomerId = Just staticCustomerId,
         deviceImei = deviceIdentifier,
-        membershipStatus = Nothing
+        membershipStatus = Nothing,
+        udf2Override = Nothing
       }
 
 getDeviceIdentifier :: (MonadFlow m, EncFlow m r) => Person.Person -> m (Maybe Text)

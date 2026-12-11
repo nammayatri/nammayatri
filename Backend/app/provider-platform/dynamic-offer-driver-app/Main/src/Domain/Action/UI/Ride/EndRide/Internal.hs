@@ -38,6 +38,7 @@ module Domain.Action.UI.Ride.EndRide.Internal
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified BecknV2.OnDemand.Settlement as Fields
 import qualified Data.HashMap.Strict as HM
@@ -102,6 +103,7 @@ import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.Finance.Domain.Types.LedgerEntry (LedgerEntryMetadata (..))
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
@@ -131,7 +133,7 @@ import SharedLogic.Finance.Prepaid
 import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
 import qualified SharedLogic.Finance.TdsRate as STds
 import SharedLogic.Finance.Wallet
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
 import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride (makeSubscriptionRunningBalanceLockKey, multipleRouteKey, searchRequestKey, updateOnRideStatusWithAdvancedRideCheck)
 import qualified SharedLogic.RideEvents.Publisher as RideEventsPublisher
@@ -188,6 +190,8 @@ endRideTransaction ::
     ClickhouseFlow m r,
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    HasField "kafkaClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "kafkaClickhouseEnv" r CH.ClickhouseEnv,
     HasField "blackListedJobs" r [Text],
     HasField "activeDriversListKeyShards" r Int,
     HasField "enableDriverFeeShardedFanOut" r Bool,
@@ -237,7 +241,8 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
     QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
   whenJust mbFareParams QFare.create
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
-  let settlementOwnerId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId
+  mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  let settlementOwnerId = maybe ride.driverId.getId (.getId) mbFinanceFleetOwnerId
   when (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled) $
     markPrepaidSettlementPending settlementOwnerId ride.id.getId
   QRB.updateStatus booking.id SRB.COMPLETED
@@ -288,7 +293,7 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
 
   -- A wallet-subscription city runs the end-ride finance (fee accrual, wallet postings incl. GST) as a
   -- retried job, so a crash after the ride is COMPLETED can't lose it. Every other city keeps the fork.
-  walletSubscriptionCity <- isWalletSubscriptionCity thresholdConfig
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity thresholdConfig
   if walletSubscriptionCity
     then
       createJobIn @_ @'ProcessEndRideFinance (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
@@ -359,10 +364,11 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
       mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just (Variant.castServiceTierToVehicleCategory booking.vehicleServiceTier) else Nothing
 
   -- Determine owner type and subscription
-  mbPerson <- case ride.fleetOwnerId of
+  mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  mbPerson <- case mbFinanceFleetOwnerId of
     Just _ -> pure Nothing
     Nothing -> Just <$> (QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId))
-  (ownerType, ownerId) <- case ride.fleetOwnerId of
+  (ownerType, ownerId) <- case mbFinanceFleetOwnerId of
     Just fleetOwnerId -> pure (DSP.FLEET_OWNER, fleetOwnerId.getId)
     Nothing -> do
       person <- fromMaybeM (PersonNotFound driverId.getId) mbPerson
@@ -395,7 +401,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
 
   -- 1. Subscription Flow — route by serviceName.
   case serviceName of
-    PREPAID_SUBSCRIPTION -> processEndRidePrepaidSubscription baseFare mbVehicleCategory expiredPrepaidPurchases
+    PREPAID_SUBSCRIPTION -> processEndRidePrepaidSubscription mbFinanceFleetOwnerId baseFare mbVehicleCategory expiredPrepaidPurchases
     _ | thresholdConfig.subscription -> do
       -- createDriverFee adds this ride onto the day's ongoing fee; the marker keeps a retried
       -- end-ride finance job from adding it twice. createDriverFee sets it right after the fee write, so a
@@ -408,17 +414,15 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
         -- Read from the master: the previous run's marker may not be on a replica yet.
         alreadyAccrued <- fromMaybe False <$> Redis.withMasterRedis (Redis.get accrualKey)
         unless alreadyAccrued $
-          createDriverFee booking.providerId booking.merchantOperatingCityId driverId ride.fare ride.currency newFareParams rideTaxOnFee driverInfo booking serviceName (Redis.setExp accrualKey True (3 * 24 * 3600))
+          createDriverFee booking.providerId booking.merchantOperatingCityId driverId ride.fare ride.currency newFareParams rideTaxOnFee driverInfo booking serviceName mbFinanceFleetOwnerId (Redis.setExp accrualKey True (3 * 24 * 3600))
     _ -> pure ()
 
   -- 2. Wallet Flow
   when walletFinanceEnabled $ do
-    createDriverWalletTransaction ride booking newFareParams driverInfo thresholdConfig mbPerson
+    createDriverWalletTransaction ride booking newFareParams driverInfo thresholdConfig mbPerson mbFinanceFleetOwnerId
   where
-    settlementOwnerId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId
-
     finalizeDeferredExpiry expiredPurchases ownerId ownerType mbVC = do
-      clearPrepaidSettlementPending settlementOwnerId ride.id.getId
+      clearPrepaidSettlementPending ownerId ride.id.getId
       unless (null expiredPurchases) $ do
         logInfo $ "Finalizing deferred subscription expiry after end-ride debit for: " <> show ((.getId) . (.id) <$> expiredPurchases)
         anyExpired <- handleSubscriptionExpiries expiredPurchases
@@ -434,11 +438,11 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                 { subscriptionPurchaseId = nextPurchaseId
                 }
 
-    processEndRidePrepaidSubscription fare mbVC expiredPurchases = do
-      case ride.fleetOwnerId of
+    processEndRidePrepaidSubscription mbFinanceFleetOwnerId fare mbVC expiredPurchases = do
+      case mbFinanceFleetOwnerId of
         Just fleetOwnerId -> do
           Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey fleetOwnerId.getId) 10 10 50000 $ do
-            revenueAmount <- getPrepaidRevenueAmount fare mbVC
+            revenueAmount <- getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC
             mbMetadata <- mkRideDebitAllocationMetadata counterpartyFleetOwner fleetOwnerId.getId DSP.FLEET_OWNER fare mbVC
             _ <-
               debitPrepaidBalance
@@ -471,7 +475,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
             finalizeDeferredExpiry expiredPurchases fleetOwnerId.getId DSP.FLEET_OWNER mbVC
         Nothing -> do
           Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ride.driverId.getId) 10 10 50000 $ do
-            revenueAmount <- getPrepaidRevenueAmount fare mbVC
+            revenueAmount <- getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC
             mbMetadata <- mkRideDebitAllocationMetadata counterpartyDriver ride.driverId.getId DSP.DRIVER fare mbVC
             newBalance <-
               debitPrepaidBalance
@@ -487,7 +491,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                 mbVC
                 >>= fromEitherM (\err -> InternalError ("Failed to debit prepaid balance: " <> show err))
             driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-            content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Prepaid_BalanceUpdated [("balance", show newBalance)] ("Subscription balance updated!", "Thank you for taking the ride. Your updated subscription balance is Rs." <> show newBalance)
+            content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Prepaid_BalanceUpdated [("balance", show newBalance)] ("Subscription balance updated!", "Thank you for taking the ride. Your updated subscription balance is " <> currencySymbol ride.currency <> show newBalance)
             sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.PREPAID_BALANCE_UPDATE content driver driver.deviceToken
             (contributingPurchaseIds, anyExhausted) <- checkAndMarkExhaustedSubscriptions counterpartyDriver ride.driverId.getId DSP.DRIVER mbVC
             unless (null contributingPurchaseIds) $
@@ -533,8 +537,8 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                   dailyStatsId = Nothing
                 }
 
-    getPrepaidRevenueAmount fare mbVC = do
-      (ownerType', ownerId') <- case ride.fleetOwnerId of
+    getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC = do
+      (ownerType', ownerId') <- case mbFinanceFleetOwnerId of
         Just fleetOwnerId -> pure (DSP.FLEET_OWNER, fleetOwnerId.getId)
         Nothing -> do
           person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
@@ -582,9 +586,9 @@ createDriverWalletTransaction ::
   DI.DriverInformation ->
   TransporterConfig ->
   Maybe DP.Person ->
+  Maybe (Id DP.Person) ->
   m ()
-createDriverWalletTransaction ride booking fareParams driverInfo transporterConfig mbDriver = do
-  mbFarePolicy <- getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
+createDriverWalletTransaction ride booking fareParams driverInfo transporterConfig mbDriver mbFinanceFleetOwnerId = do
   let isVat = fromMaybe False fareParams.isVatTaxType
       taxRegime = if isVat then Tax.VAT else Tax.GST
       totalFare = fromMaybe 0 ride.fare
@@ -598,7 +602,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       airportFeeTaxAmount = if edcParkingCollected then 0 else fromMaybe 0 fareParams.airportEntryFeeTax
       carriedDuesTaxAmount = fromMaybe 0 fareParams.cancellationDuesTax
       carriedDuesBaseAmount = max 0 (fromMaybe 0 fareParams.customerCancellationDues - carriedDuesTaxAmount)
-      commissionTaxPct = (.tax) <$> (mbFarePolicy >>= (.commissionTaxConfig))
+      commissionTaxPct = (.tax) <$> (booking.taxRates >>= (.driverDeductible.commission))
       commissionAmount = fromMaybe 0 ride.commission
       (commissionBaseAmount, commissionVatAmount) = splitGrossByTaxPct commissionTaxPct commissionAmount
       cancellationCommissionAmount = fromMaybe 0 ride.cancellationDuesCommission
@@ -607,11 +611,24 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       rawBaseFare = totalFare - taxAmount - tollAmount - tollVatAmount - parkingAmount - parkingVatAmount - airportFeeAmount - airportFeeTaxAmount - fromMaybe 0 fareParams.customerCancellationDues - fromMaybe 0 fareParams.paymentProcessingFee - fromMaybe 0 fareParams.paymentProcessingFeeTax
       customerDiscountAmount = fromMaybe 0 ride.discountAmount
       tipAmount = fromMaybe 0 ride.tipAmount
-      discountSubsidyAmount = min customerDiscountAmount (max 0 rawBaseFare)
-      baseFare = rawBaseFare - discountSubsidyAmount
+      -- A fixed-price discount above the discountable fare pays for the charges it includes, line by line as the
+      -- rider side books it; the rest comes off the ride fare and then the ride tax.
+      chargesDiscount = maybe (pure (0, 0)) (\includedCharges -> FC.includedChargesDiscount includedCharges fareParams customerDiscountAmount) booking.fixedPriceIncludedCharges
+      (tollDiscountAmount, tollVatDiscountAmount) = chargesDiscount.toll
+      (parkingDiscountAmount, parkingVatDiscountAmount) = chargesDiscount.parking
+      (airportFeeDiscountAmount, airportFeeTaxDiscountAmount) = chargesDiscount.airportEntryFee
+      (carriedDuesDiscountAmount, carriedDuesTaxDiscountAmount) = chargesDiscount.cancellationFee
+      chargesDiscountAmount = FB.chargesDiscountTotal chargesDiscount
+      rideDiscountAmount = customerDiscountAmount - chargesDiscountAmount
+      rideFareDiscountAmount = min rideDiscountAmount (max 0 rawBaseFare)
+      rideTaxDiscountAmount = if isJust booking.fixedPriceIncludedCharges then min (rideDiscountAmount - rideFareDiscountAmount) taxAmount else 0
+      discountSubsidyAmount = rideFareDiscountAmount + rideTaxDiscountAmount + chargesDiscountAmount
+      baseFare = rawBaseFare - rideFareDiscountAmount
+      -- A fixed-price ride without a method is paid by hand.
+      manualOfferRedemption = FC.isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod customerDiscountAmount
 
-  let driverOrFleetPersonId = fromMaybe ride.driverId ride.fleetOwnerId
-      (holdCounterparty, holdOwnerId) = case ride.fleetOwnerId of
+  let driverOrFleetPersonId = fromMaybe ride.driverId mbFinanceFleetOwnerId
+      (holdCounterparty, holdOwnerId) = case mbFinanceFleetOwnerId of
         Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
         Nothing -> (counterpartyDriver, ride.driverId.getId)
   let requireBapConfirm = fromMaybe False transporterConfig.driverWalletConfig.requireBapSettlementConfirmation
@@ -640,7 +657,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
     -- the cohort when the column is empty, so the rate charged here and the rate
     -- recorded against the person can never disagree. Legacy merchants (cohort
     -- off) still get the one-time defaultTdsRate backfill.
-    (mbFleetInfo, mbTdsRate) <- case ride.fleetOwnerId of
+    (mbFleetInfo, mbTdsRate) <- case mbFinanceFleetOwnerId of
       Just fleetOwnerId -> do
         mbFleetInfo' <- QFOI.findByPrimaryKey (cast fleetOwnerId)
         rate <- STds.ensureTdsRateFor transporterConfig fleetOwnerId True (mbFleetInfo' >>= (.tdsRate))
@@ -650,7 +667,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
         pure (Nothing, rate)
 
     mbPanCard <- QPanCard.findByDriverId driverOrFleetPersonId
-    let tdsBaseAmount = max 0 (baseFare + tollAmount + parkingAmount + airportFeeAmount + carriedDuesBaseAmount)
+    let tdsBaseAmount = max 0 (baseFare + tollAmount - tollDiscountAmount + parkingAmount - parkingDiscountAmount + airportFeeAmount - airportFeeDiscountAmount + carriedDuesBaseAmount - carriedDuesDiscountAmount)
         effectiveTdsRate = computeEffectiveTdsRate mbPanCard mbTdsRate transporterConfig.taxConfig
         fyStartMonth = transporterConfig.analyticsConfig.financialYearStartMonth
     -- Bucket by the ride's own merchant-local date (its end time), never by "now": a retried job that runs
@@ -802,15 +819,15 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       -- driver wallet stay untouched for cash that flowed rider → driver
       -- directly.
       let passThroughTaxComponents =
-            [ (tollVatAmount, walletReferenceTollChargesTax taxRegime),
-              (parkingVatAmount, walletReferenceParkingChargesTax taxRegime),
-              (airportFeeTaxAmount, walletReferenceAirportEntryFeeChargesTax taxRegime)
+            [ (tollVatAmount - tollVatDiscountAmount, walletReferenceTollChargesTax taxRegime),
+              (parkingVatAmount - parkingVatDiscountAmount, walletReferenceParkingChargesTax taxRegime),
+              (airportFeeTaxAmount - airportFeeTaxDiscountAmount, walletReferenceAirportEntryFeeChargesTax taxRegime)
             ]
           passThroughComponents =
             filter ((> 0) . fst) $
-              [ (tollAmount, walletReferenceTollCharges),
-                (parkingAmount, walletReferenceParkingCharges),
-                (airportFeeAmount, walletReferenceAirportEntryFeeCharges)
+              [ (tollAmount - tollDiscountAmount, walletReferenceTollCharges),
+                (parkingAmount - parkingDiscountAmount, walletReferenceParkingCharges),
+                (airportFeeAmount - airportFeeDiscountAmount, walletReferenceAirportEntryFeeCharges)
               ]
                 <> (if isVat then passThroughTaxComponents else [])
           postEarning (amt, ref) =
@@ -825,7 +842,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
         then do
           let rideEarningComponents =
                 [ (baseFare, walletReferenceBaseRide),
-                  (taxAmount, taxRef)
+                  (taxAmount - rideTaxDiscountAmount, taxRef)
                 ]
                   <> passThroughComponents
           forM_ rideEarningComponents postEarning
@@ -835,31 +852,49 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
           forM_ rideEarningComponents postEarning
           -- GST tax: online → BAP routes customer's GST to govt via BPP (2-leg);
           --          cash   → driver remits cash-collected GST from wallet.
-          forM_ ((taxAmount, taxRef) : filter ((> 0) . fst) passThroughTaxComponents) $ \(govtTaxAmount, govtTaxRef) ->
+          -- A tax a fixed-price discount paid for reaches the wallet with the subsidy, so the wallet passes it on. On a cash
+          -- ride the wallet also remits the collected tax, so both parts go in one leg: a leg is posted once per reference.
+          let govtTaxComponents =
+                (taxAmount - rideTaxDiscountAmount, rideTaxDiscountAmount, taxRef) :
+                filter
+                  (\(collectedTax, discountedTax, _) -> collectedTax + discountedTax > 0)
+                  [ (tollVatAmount - tollVatDiscountAmount, tollVatDiscountAmount, walletReferenceTollChargesTax taxRegime),
+                    (parkingVatAmount - parkingVatDiscountAmount, parkingVatDiscountAmount, walletReferenceParkingChargesTax taxRegime),
+                    (airportFeeTaxAmount - airportFeeTaxDiscountAmount, airportFeeTaxDiscountAmount, walletReferenceAirportEntryFeeChargesTax taxRegime)
+                  ]
+          forM_ govtTaxComponents $ \(collectedTax, discountedTax, govtTaxRef) ->
             if isOnline
               then do
-                if shouldSetBapPending
-                  then void $ transferPending BuyerAsset BuyerExternal govtTaxAmount govtTaxRef
-                  else transfer_ BuyerAsset BuyerExternal govtTaxAmount govtTaxRef
-                void $ transfer BuyerExternal GovtIndirect govtTaxAmount govtTaxRef Nothing
-              else void $ transfer OwnerLiability GovtIndirect govtTaxAmount govtTaxRef Nothing
+                when (collectedTax > 0 || discountedTax == 0) $ do
+                  if shouldSetBapPending
+                    then void $ transferPending BuyerAsset BuyerExternal collectedTax govtTaxRef
+                    else transfer_ BuyerAsset BuyerExternal collectedTax govtTaxRef
+                  void $ transfer BuyerExternal GovtIndirect collectedTax govtTaxRef Nothing
+                when (discountedTax > 0) $
+                  void $ transfer OwnerLiability GovtIndirect discountedTax govtTaxRef Nothing
+              else void $ transfer OwnerLiability GovtIndirect (collectedTax + discountedTax) govtTaxRef Nothing
       let carriedDuesTaxRef = walletReferenceCustomerCancellationTax taxRegime
-      when (carriedDuesBaseAmount > 0) $
+          carriedDuesBaseOwed = carriedDuesBaseAmount - carriedDuesDiscountAmount
+          carriedDuesTaxOwed = carriedDuesTaxAmount - carriedDuesTaxDiscountAmount
+      when (carriedDuesBaseOwed > 0) $
         if isOnline
-          then void $ transfer BuyerAsset OwnerLiability carriedDuesBaseAmount walletReferenceCustomerCancellationCharges Nothing
-          else void $ transfer BuyerControl OwnerControl carriedDuesBaseAmount walletReferenceCustomerCancellationCharges Nothing
-      when (carriedDuesTaxAmount > 0) $
-        case (isVat, isOnline) of
-          (True, True) -> void $ transfer BuyerAsset OwnerLiability carriedDuesTaxAmount carriedDuesTaxRef Nothing
-          (True, False) -> void $ transfer BuyerControl OwnerControl carriedDuesTaxAmount carriedDuesTaxRef Nothing
-          (False, True) -> void $ transfer BuyerAsset GovtIndirect carriedDuesTaxAmount carriedDuesTaxRef Nothing
-          (False, False) -> void $ transfer OwnerLiability GovtIndirect carriedDuesTaxAmount carriedDuesTaxRef Nothing
+          then void $ transfer BuyerAsset OwnerLiability carriedDuesBaseOwed walletReferenceCustomerCancellationCharges Nothing
+          else void $ transfer BuyerControl OwnerControl carriedDuesBaseOwed walletReferenceCustomerCancellationCharges Nothing
+      -- On a cash GST ride the wallet remits the collected and the discounted dues tax in one leg, as for the ride tax.
+      case (isVat, isOnline) of
+        (True, True) -> when (carriedDuesTaxOwed > 0) $ void $ transfer BuyerAsset OwnerLiability carriedDuesTaxOwed carriedDuesTaxRef Nothing
+        (True, False) -> when (carriedDuesTaxOwed > 0) $ void $ transfer BuyerControl OwnerControl carriedDuesTaxOwed carriedDuesTaxRef Nothing
+        (False, True) -> do
+          when (carriedDuesTaxOwed > 0) $ void $ transfer BuyerAsset GovtIndirect carriedDuesTaxOwed carriedDuesTaxRef Nothing
+          when (carriedDuesTaxDiscountAmount > 0) $ void $ transfer OwnerLiability GovtIndirect carriedDuesTaxDiscountAmount carriedDuesTaxRef Nothing
+        (False, False) -> when (carriedDuesTaxAmount > 0) $ void $ transfer OwnerLiability GovtIndirect carriedDuesTaxAmount carriedDuesTaxRef Nothing
       -- TDS — driver wallet reduces in both modes (cash driver owes platform).
       whenJust mbTdsAmount $ \tdsAmount ->
         void $ transfer OwnerLiability GovtDirect tdsAmount tdsRef Nothing
       -- BAP subsidy — BAP remits to BPP in both modes (2-leg pass-through); credits driver wallet.
+      -- A cash ride's fixed-price offer amount is paid to the driver by hand, so it stays out of the wallet.
       let discountsRef = walletReferenceDiscounts
-      when (discountSubsidyAmount > 0) $ do
+      when (discountSubsidyAmount > 0 && not (manualOfferRedemption && not isOnline)) $ do
         if shouldSetBapPending
           then void $ transferPending BuyerAsset BuyerExternal discountSubsidyAmount discountsRef
           else transfer_ BuyerAsset BuyerExternal discountSubsidyAmount discountsRef
@@ -895,13 +930,13 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
     let commissionAlreadyCollectedAtBooth = SL.commissionCollectedAtBooth booking.fareSettlementType
         existingCommissionInvoice = find (\inv -> inv.invoiceType == BeckInvoice.Commission) existingRideInvoices
     when (commissionAmount + cancellationCommissionAmount > 0) $ do
-      (commissionPartyName, commissionPartyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
+      (commissionPartyName, commissionPartyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId mbFinanceFleetOwnerId
       let commissionRef = walletReferenceCommission
           commissionVatRef = walletReferenceCommissionTax taxRegime
           commissionInvoiceConfig =
             InvoiceConfig
               { invoiceType = BeckInvoice.Commission,
-                issuedToType = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER,
+                issuedToType = if isJust mbFinanceFleetOwnerId then FLEET_OWNER else DRIVER,
                 issuedToId = driverOrFleetPersonId.getId,
                 issuedToName = commissionPartyName,
                 issuedToAddress = commissionPartyAddress,
@@ -1137,22 +1172,30 @@ createDriverFee ::
   DI.DriverInformation ->
   SRB.Booking ->
   ServiceNames ->
+  Maybe (Id DP.Person) -> -- the ride's finance fleet owner (Nothing for a driver-owned fleet, 'resolveFinanceFleetOwner')
   m () -> -- marks the ride accrued; run right after the fee and vendor-fee writes
   m ()
-createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams govtCharges driverInfo booking serviceName markAccrued = do
+createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams govtCharges driverInfo booking serviceName mbRideFleetOwnerId markAccrued = do
   unless (newFareParams.platformFeeChargesBy == DFP.None) $ do
     transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-    fleetDriverAssoc <- QFDAE.findByDriverId driverId True
-    fleetOwnerInfo <- maybe (pure Nothing) (\fda -> QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) fleetDriverAssoc
+    fleetOwnerInfo <- maybe (pure Nothing) QFOI.findByPrimaryKey mbRideFleetOwnerId
     let fleetIsSubscriptionEligble = maybe True (.isEligibleForSubscription) fleetOwnerInfo
+    fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+    mbFleetPlan <- case mbRideFleetOwnerId of
+      Just fleetOwnerId | fleetPays -> findByDriverIdWithServiceName fleetOwnerId serviceName
+      _ -> pure Nothing
+    let mbPayingFleetOwnerId = if isJust mbFleetPlan then mbRideFleetOwnerId else Nothing
+    when (fleetPays && isJust mbRideFleetOwnerId && isNothing mbFleetPlan) $
+      logWarning $ "createDriverFee: fleet " <> maybe "" (.getId) mbRideFleetOwnerId <> " has no plan, ride of driver " <> driverId.getId <> " charged to the driver"
     freeTrialDaysLeft' <- getFreeTrialDaysLeft transporterConfig.freeTrialDays driverInfo
     let chargeBy = if not fleetIsSubscriptionEligble then DFP.NoCharge else newFareParams.platformFeeChargesBy
     case chargeBy of
       DFP.NoCharge -> pure ()
-      _ -> createDriverFee' transporterConfig freeTrialDaysLeft'
+      _ -> createDriverFee' transporterConfig freeTrialDaysLeft' mbPayingFleetOwnerId
   where
-    createDriverFee' transporterConfig freeTrialDaysLeft' = do
+    createDriverFee' transporterConfig freeTrialDaysLeft' mbPayingFleetOwnerId = do
       let currentVehicleCategory = Just $ Variant.castVehicleVariantToVehicleCategory $ Variant.castServiceTierToVariant booking.vehicleServiceTier
+          planHolderId = fromMaybe (cast driverId) mbPayingFleetOwnerId
       -- PlanBased behaves like FixedAmount, except the charge is dropped when the driver's plan
       -- waives special ride charges. The plan is resolved here rather than reusing mbDriverPlan
       -- below, because that lookup consumes isSpecialZoneCharge, which this branch is what decides.
@@ -1167,7 +1210,7 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
               feeCgst = fromMaybe 0.0 newFareParams.cgst
               feeSgst = fromMaybe 0.0 newFareParams.sgst
           mbPlanForWaiver <- do
-            mbDriverPlanForWaiver <- findByDriverIdWithServiceName (cast driverId) serviceName
+            mbDriverPlanForWaiver <- findByDriverIdWithServiceName planHolderId serviceName
             getPlan mbDriverPlanForWaiver serviceName merchantOpCityId Nothing currentVehicleCategory
           if fromMaybe False (mbPlanForWaiver >>= (.waivesSpecialRideCharges))
             then return (0, 0, 0, False)
@@ -1177,9 +1220,9 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
       now <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
       subscriptionConfig <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId (Just booking.configInExperimentVersions) serviceName
       let isPlanMandatoryForVariant = maybe False (\vcList -> isJust $ DL.find (\enabledVc -> maybe False (enabledVc ==) currentVehicleCategory) vcList) (subscriptionConfig >>= (.executionEnabledForVehicleCategories))
-      (mbDriverPlan, isOnFreeTrial) <- getPlanAndPushToDefualtIfEligible transporterConfig subscriptionConfig freeTrialDaysLeft' isSpecialZoneCharge isPlanMandatoryForVariant currentVehicleCategory
+      (mbDriverPlan, isOnFreeTrial) <- getPlanAndPushToDefualtIfEligible transporterConfig subscriptionConfig freeTrialDaysLeft' isSpecialZoneCharge isPlanMandatoryForVariant currentVehicleCategory mbPayingFleetOwnerId
       let enableCityBasedFeeSwitch = fromMaybe False $ subscriptionConfig <&> (.enableCityBasedFeeSwitch)
-      driverFee <- mkDriverFee serviceName now Nothing Nothing merchantId driverId rideFare govtCharges platformFee cgst sgst currency transporterConfig (Just booking) isSpecialZoneCharge currentVehicleCategory subscriptionConfig
+      driverFee <- mkDriverFee serviceName now Nothing Nothing merchantId driverId mbPayingFleetOwnerId rideFare govtCharges platformFee cgst sgst currency transporterConfig (Just booking) isSpecialZoneCharge currentVehicleCategory subscriptionConfig
       lastElderSiblingDriverFee <- QDF.findLatestFeeByDriverIdAndServiceName driverId serviceName merchantOpCityId driverFee.startTime driverFee.endTime enableCityBasedFeeSwitch
       restSiblingDriverFee <- do
         case lastElderSiblingDriverFee of
@@ -1188,7 +1231,7 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
               then QDF.findAllChildsOFDriverFee merchantOpCityId driverFee.startTime driverFee.endTime DF.ONGOING serviceName [lESDriverFee.id] enableCityBasedFeeSwitch
               else return []
           Nothing -> return []
-      let lastDriverFee = DL.find (\dfee -> (Just dfee.vehicleCategory) == currentVehicleCategory) (restSiblingDriverFee <> catMaybes [lastElderSiblingDriverFee])
+      let lastDriverFee = DL.find (\dfee -> (Just dfee.vehicleCategory) == currentVehicleCategory && dfee.fleetOwnerId == mbPayingFleetOwnerId) (restSiblingDriverFee <> catMaybes [lastElderSiblingDriverFee])
       let isEnableForVariant = maybe False (\vcList -> isJust $ DL.find (\enabledVc -> maybe False (enabledVc ==) currentVehicleCategory) vcList) (subscriptionConfig >>= (.executionEnabledForVehicleCategories))
       let toUpdateOrCreateDriverfee = (totalDriverFee > 0 || (totalDriverFee <= 0 && isPlanMandatoryForVariant && isJust mbDriverPlan)) && isEnableForVariant
       when (toUpdateOrCreateDriverfee && isEligibleForCharge transporterConfig isOnFreeTrial isSpecialZoneCharge) $ do
@@ -1199,7 +1242,7 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
               then do
                 planForAccrual <- getPlan mbDriverPlan serviceName merchantOpCityId Nothing currentVehicleCategory
                 let perRideCountSoFar = max 0 (calcNumRides ldFee transporterConfig - ldFee.dailyBaseCount)
-                    baseAccrual = basePlanAccrual planForAccrual isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges perRideCountSoFar (fromMaybe 0 ldFee.perRideBaseAmount) ldFee.dailyBaseCount (fromMaybe 0 ldFee.dailyBaseAmount)
+                    baseAccrual = basePlanAccrual planForAccrual (isNothing mbPayingFleetOwnerId) isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges perRideCountSoFar (fromMaybe 0 ldFee.perRideBaseAmount) ldFee.dailyBaseCount (fromMaybe 0 ldFee.dailyBaseAmount)
                 QDF.updateFee ldFee.id rideFare govtCharges platformFee cgst sgst True booking isSpecialZoneCharge baseAccrual
                 return (ldFee.numRides + 1)
               else do
@@ -1234,8 +1277,9 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
         -- The rest is a nudge and a once-per-window job, safe to skip on a retry.
         markAccrued
 
-        plan <- getPlan mbDriverPlan serviceName merchantOpCityId Nothing currentVehicleCategory
-        fork "Sending switch plan nudge" $ PaymentNudge.sendSwitchPlanNudge transporterConfig driverInfo plan mbDriverPlan numRides serviceName
+        when (isNothing mbPayingFleetOwnerId) $ do
+          plan <- getPlan mbDriverPlan serviceName merchantOpCityId Nothing currentVehicleCategory
+          fork "Sending switch plan nudge" $ PaymentNudge.sendSwitchPlanNudge transporterConfig driverInfo plan mbDriverPlan numRides serviceName
         scheduleJobs transporterConfig driverFee merchantId merchantOpCityId now
     mkVendorFee driverFeeId now (vendorId, amount, _) = DVF.VendorFee {amount = HighPrecMoney amount, driverFeeId = driverFeeId, vendorId = vendorId, createdAt = now, updatedAt = now}
     isEligibleForCharge transporterConfig isOnFreeTrial isSpecialZoneCharge = do
@@ -1244,23 +1288,25 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
         then transporterConfig.considerSpecialZoneRideChargesInFreeTrial || notOnFreeTrial
         else notOnFreeTrial
 
-    getPlanAndPushToDefualtIfEligible :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => TransporterConfig -> Maybe DSC.SubscriptionConfig -> Int -> Bool -> Bool -> Maybe DVC.VehicleCategory -> m (Maybe DriverPlan, Bool)
-    getPlanAndPushToDefualtIfEligible transporterConfig mbSubsConfig freeTrialDaysLeft' isSpecialZoneCharge planMandatory currentVehicleCategory = do
-      mbDriverPlan' <- findByDriverIdWithServiceName (cast driverId) serviceName
-      (isOnFreeTrial', _) <- do
-        case mbSubsConfig of
-          Just subsConfig -> Plan.isOnFreeTrial driverId subsConfig freeTrialDaysLeft' mbDriverPlan'
-          Nothing -> return (True, Nothing)
-      let chargeSPZRides = transporterConfig.considerSpecialZoneRideChargesInFreeTrial
-          isEligibleForDefaultPlanAfterFreeTrial = not isOnFreeTrial' && planMandatory && transporterConfig.allowDefaultPlanAllocation
-          isEligibleForDefaultPlanBeforeFreeTrial = isOnFreeTrial' && chargeSPZRides && planMandatory
-      if isNothing mbDriverPlan'
-        then do
-          case (isSpecialZoneCharge, isEligibleForDefaultPlanBeforeFreeTrial, isEligibleForDefaultPlanAfterFreeTrial) of
-            (True, True, _) -> (,isOnFreeTrial') <$> assignDefaultPlan currentVehicleCategory
-            (_, _, True) -> (,isOnFreeTrial') <$> assignDefaultPlan currentVehicleCategory
-            _ -> return (mbDriverPlan', isOnFreeTrial')
-        else return (mbDriverPlan', isOnFreeTrial')
+    getPlanAndPushToDefualtIfEligible :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => TransporterConfig -> Maybe DSC.SubscriptionConfig -> Int -> Bool -> Bool -> Maybe DVC.VehicleCategory -> Maybe (Id DP.Person) -> m (Maybe DriverPlan, Bool)
+    getPlanAndPushToDefualtIfEligible transporterConfig mbSubsConfig freeTrialDaysLeft' isSpecialZoneCharge planMandatory currentVehicleCategory mbPayingFleetOwnerId = case mbPayingFleetOwnerId of
+      Just fleetOwnerId -> (,False) <$> findByDriverIdWithServiceName fleetOwnerId serviceName
+      Nothing -> do
+        mbDriverPlan' <- findByDriverIdWithServiceName (cast driverId) serviceName
+        (isOnFreeTrial', _) <- do
+          case mbSubsConfig of
+            Just subsConfig -> Plan.isOnFreeTrial driverId subsConfig freeTrialDaysLeft' mbDriverPlan'
+            Nothing -> return (True, Nothing)
+        let chargeSPZRides = transporterConfig.considerSpecialZoneRideChargesInFreeTrial
+            isEligibleForDefaultPlanAfterFreeTrial = not isOnFreeTrial' && planMandatory && transporterConfig.allowDefaultPlanAllocation
+            isEligibleForDefaultPlanBeforeFreeTrial = isOnFreeTrial' && chargeSPZRides && planMandatory
+        if isNothing mbDriverPlan'
+          then do
+            case (isSpecialZoneCharge, isEligibleForDefaultPlanBeforeFreeTrial, isEligibleForDefaultPlanAfterFreeTrial) of
+              (True, True, _) -> (,isOnFreeTrial') <$> assignDefaultPlan currentVehicleCategory
+              (_, _, True) -> (,isOnFreeTrial') <$> assignDefaultPlan currentVehicleCategory
+              _ -> return (mbDriverPlan', isOnFreeTrial')
+          else return (mbDriverPlan', isOnFreeTrial')
     assignDefaultPlan :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Maybe DVC.VehicleCategory -> m (Maybe DriverPlan)
     assignDefaultPlan currentVehicleCategory = do
       case currentVehicleCategory of
@@ -1331,6 +1377,7 @@ mkDriverFee ::
   Maybe UTCTime ->
   Id Merchant ->
   Id DP.Driver ->
+  Maybe (Id DP.Person) ->
   Maybe HighPrecMoney ->
   HighPrecMoney ->
   HighPrecMoney ->
@@ -1343,7 +1390,7 @@ mkDriverFee ::
   Maybe DVC.VehicleCategory ->
   Maybe DSC.SubscriptionConfig ->
   m DF.DriverFee
-mkDriverFee serviceName now startTime' endTime' merchantId driverId rideFare govtCharges platformFee cgst sgst currency transporterConfig _mbBooking isSpecialZoneCharge currentVehicleCategory subsConfig = do
+mkDriverFee serviceName now startTime' endTime' merchantId driverId fleetOwnerId rideFare govtCharges platformFee cgst sgst currency transporterConfig _mbBooking isSpecialZoneCharge currentVehicleCategory subsConfig = do
   id <- generateGUID
   nowUtc <- getCurrentTime
   let potentialStart = addUTCTime transporterConfig.driverPaymentCycleStartTime (UTCTime (utctDay now) (secondsToDiffTime 0))
@@ -1355,12 +1402,12 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId rideFare gov
       totalFee = platformFee + cgst + sgst
       (specialZoneRideCount, specialZoneAmount) = specialZoneMetricsIntialization totalFee
       numRides = if serviceName == YATRI_SUBSCRIPTION then 1 else 0
-  mbDriverPlan <- findByDriverIdWithServiceName (cast driverId) serviceName -- what if its changed? needed inside lock?
+  mbDriverPlan <- findByDriverIdWithServiceName (fromMaybe (cast driverId) fleetOwnerId) serviceName -- what if its changed? needed inside lock?
   plan <- getPlan mbDriverPlan serviceName transporterConfig.merchantOperatingCityId Nothing currentVehicleCategory
   -- Wrapped in Just, not left bare: this is a brand-new row that basePlanAccrual has genuinely
   -- run for (even if the result is 0, e.g. still within free rides), so it must be distinguishable
   -- from a legacy/non-ride DriverFee's NULL -- see calcFinalOrderAmounts in DriverFeeUpdates.
-  let (perRideBaseAmountAccrued, dailyBaseCount, dailyBaseAmountAccrued) = basePlanAccrual plan isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges 0 0 0 0
+  let (perRideBaseAmountAccrued, dailyBaseCount, dailyBaseAmountAccrued) = basePlanAccrual plan (isNothing fleetOwnerId) isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges 0 0 0 0
       perRideBaseAmount = Just perRideBaseAmountAccrued
       dailyBaseAmount = Just dailyBaseAmountAccrued
   return $
@@ -1440,13 +1487,14 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId rideFare gov
 -- accrue toward the base plan charge mirrors calcNumRides's own considerSpecialZoneRidesForPlanCharges
 -- gate: when that config is on, calcNumRides counts them into the ride total, so accrual must count
 -- them too, or the two would disagree about whether a special ride counts.
-basePlanAccrual :: Maybe Plan -> Bool -> Bool -> Int -> HighPrecMoney -> Int -> HighPrecMoney -> (HighPrecMoney, Int, HighPrecMoney)
-basePlanAccrual mbPlan isSpecialZoneCharge considerSpecialZoneRidesForPlanCharges perRideCountSoFar perRideAmountSoFar dailyCountSoFar dailyAmountSoFar =
+basePlanAccrual :: Maybe Plan -> Bool -> Bool -> Bool -> Int -> HighPrecMoney -> Int -> HighPrecMoney -> (HighPrecMoney, Int, HighPrecMoney)
+basePlanAccrual mbPlan applyDailyCap isSpecialZoneCharge considerSpecialZoneRidesForPlanCharges perRideCountSoFar perRideAmountSoFar dailyCountSoFar dailyAmountSoFar =
   case mbPlan of
     Just plan | not isSpecialZoneCharge || considerSpecialZoneRidesForPlanCharges -> case plan.planBaseAmount of
       PERRIDE_BASE baseAmount ->
         let chargeable = if perRideCountSoFar + 1 <= plan.freeRideCount then 0 else baseAmount
-            newTotal = min plan.maxAmount (perRideAmountSoFar + chargeable)
+            uncapped = perRideAmountSoFar + chargeable
+            newTotal = if applyDailyCap then min plan.maxAmount uncapped else uncapped
          in (newTotal - perRideAmountSoFar, 0, 0)
       DAILY_BASE baseAmount ->
         -- Flat for the day: charge it once, the first time a daily-plan ride clears free rides.

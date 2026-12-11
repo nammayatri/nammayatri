@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE FlexibleInstances #-}
 
 module Domain.Action.UI.Plan where
 
@@ -77,7 +76,7 @@ import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr, getPaymentModeAndVehicleCategoryKey, getStartTimeAndEndTimeRange, mkCachedKeyTotalRidesByDriverId, roundToHalf)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidBalanceByOwner, handleSubscriptionExpiry)
 import qualified SharedLogic.Finance.SubscriptionPurchase as SubscriptionPurchaseSvc
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
 import qualified SharedLogic.Merchant as SMerchant
 import SharedLogic.Payment
 import qualified SharedLogic.Payment as SPayment
@@ -94,6 +93,8 @@ import Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.DriverInformation as DI
 import qualified Storage.Queries.DriverPlan as QDPlan
 import qualified Storage.Queries.DriverStats as QDS
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
+import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Invoice as QINV
 import qualified Storage.Queries.Mandate as QM
 import qualified Storage.Queries.Person as QP
@@ -639,9 +640,11 @@ getSubsriptionConfigAndPlanSubscription ::
 getSubsriptionConfigAndPlanSubscription serviceName (driverId, _, merchantOpCityId) mbDPlan = do
   subscriptionConfig <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing serviceName >>= fromMaybeM (NoSubscriptionConfigForService merchantOpCityId.getId $ show serviceName)
   vehicleCategory <- getVehicleCategory driverId subscriptionConfig
+  person <- QPerson.findById (cast driverId) >>= fromMaybeM (PersonNotFound driverId.getId)
+  let mbIsFleetOwnerPlan = if DCommon.checkFleetOwnerRole person.role then Just True else Nothing
   let planModeToList = maybe AUTOPAY (.planType) mbDPlan
   plans <- if subscriptionConfig.showManualPlansInUI == Just True then QPD.findByCityServiceAndVehicle merchantOpCityId serviceName vehicleCategory False else QPD.findByMerchantOpCityIdTypeServiceNameVehicle merchantOpCityId planModeToList serviceName vehicleCategory False
-  return (subscriptionConfig, plans)
+  return (subscriptionConfig, filterPlansByFleetOwnerFlag mbIsFleetOwnerPlan plans)
 
 -- This API is for listing all the AUTO PAY plans
 planList ::
@@ -925,6 +928,10 @@ mkSyntheticDriverPlanFromPurchase purchase =
 -- setting up Autopay (subscribe is the way to join with Autopay).
 planSwitchGeneric :: ServiceNames -> Id Plan -> (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Flow APISuccess
 planSwitchGeneric serviceName planId (driverId, merchantId, merchantOpCityId) = do
+  when (serviceName == YATRI_SUBSCRIPTION) $ do
+    transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+    fleetPaysSubscription <- isFleetPayingSubscription driverId transporterConfig
+    when fleetPaysSubscription $ throwError (InvalidRequest "Your fleet owner pays your subscription, so you cannot select a plan yourself.")
   mbDriverPlan <- B.runInReplica $ QDPlan.findByDriverIdWithServiceName driverId serviceName
   (autoPayStatus, _) <- getSubcriptionStatusWithPlan serviceName driverId
   plan <- QPD.findByIdAndPaymentModeWithServiceName planId (getDriverPaymentMode autoPayStatus) serviceName >>= fromMaybeM (PlanNotFound planId.getId)
@@ -952,6 +959,14 @@ planSwitchGeneric serviceName planId (driverId, merchantId, merchantOpCityId) = 
       Just DI.CANCELLED_PSP -> MANUAL
       _ -> MANUAL
     calculateDues driverFees = sum $ map (\dueInvoice -> roundToHalf dueInvoice.currency (dueInvoice.govtCharges + dueInvoice.platformFee.fee + dueInvoice.platformFee.cgst + dueInvoice.platformFee.sgst)) driverFees
+
+isFleetPayingSubscription :: (BeamFlow m r, EsqDBFlow m r, CacheFlow m r) => Id SP.Person -> TransporterConfig -> m Bool
+isFleetPayingSubscription driverId transporterConfig = do
+  fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+  mbFleetOwnerId <- if fleetPays then QFDA.findFinanceFleetOwnerIdByDriverId driverId else pure Nothing
+  case mbFleetOwnerId of
+    Nothing -> pure False
+    Just fleetOwnerId -> maybe True (.isEligibleForSubscription) <$> QFOI.findByPrimaryKey (Id fleetOwnerId)
 
 -- This API is to make Mandate Inactive and switch to Manual plan type from Autopay.
 planSuspendGeneric :: ServiceNames -> Bool -> (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Flow APISuccess
@@ -1111,7 +1126,8 @@ mkDriverFee driverId merchantId merchantOpCityId serviceName plan currency mbCur
         validDays = validDays,
         cancellationPenaltyAmount = Nothing,
         addedToFeeId = Nothing,
-        collectedAtVendorId = Nothing
+        collectedAtVendorId = Nothing,
+        fleetOwnerId = Nothing
       }
 
 getLatestRegistrationFeeAndInvoice ::
@@ -1214,7 +1230,8 @@ resolvePrepaidPlanFee driverId merchantId merchantOpCityId plan subscriptionConf
             offerListingMetric = if transporterConfig.enableUdfForOffers then Just Payment.IS_VISIBLE else Nothing,
             staticCustomerId = Nothing,
             deviceImei = Nothing,
-            membershipStatus = Just (Payment.MembershipStatus (fromMaybe False isMember))
+            membershipStatus = Just (Payment.MembershipStatus (fromMaybe False isMember)),
+            udf2Override = Nothing
           }
   offerListResp <- SPayment.offerListCache merchantId driverId merchantOpCityId plan.serviceName offerListReq
   let effectiveFee = case offerListResp.offerResp of
@@ -1296,7 +1313,6 @@ createPrepaidSubscriptionOrder serviceName driverId merchantId merchantOpCityId 
       False
       createOrderReq
       createOrderCall
-      Nothing
       False
       Nothing
       False -- skipCreateOrderCall
@@ -1435,7 +1451,7 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
       pendingRegistrationDfee' <- B.runInReplica $ QDF.findAllFeeByTypeServiceStatusAndDriver serviceNameParam driverId [DF.MANDATE_REGISTRATION] [DF.PAYMENT_PENDING]
       pure (dueDriverFees', pendingRegistrationDfee')
   transporterConfig_ <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig_
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig_
   currency <- SMerchant.getCurrencyByMerchantOpCity merchantOpCityId
   paymentCurrency <- case currency of
     INR -> pure INR
@@ -1523,7 +1539,8 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
             offerListingMetric = if transporterConfig.enableUdfForOffers then Just Payment.IS_VISIBLE else Nothing,
             staticCustomerId = Nothing,
             deviceImei = Nothing,
-            membershipStatus = Payment.MembershipStatus <$> isMemberEligibleForOffers
+            membershipStatus = Payment.MembershipStatus <$> isMemberEligibleForOffers,
+            udf2Override = Nothing
           }
     mkPlanFareBreakup currency offers now = do
       let baseAmount = offerBaseAmount

@@ -191,6 +191,7 @@ computeCurrentStage flowType mbSR searchTries estimates quotes driverQuotes mbBo
         DBooking.CANCELLED -> Common.FLOW_CANCELLED
         DBooking.COMPLETED -> Common.BPP_RIDE_COMPLETED
         DBooking.REALLOCATED -> Common.BPP_DRIVER_SEARCH_STARTED
+        DBooking.RESCHEDULED -> Common.FLOW_CANCELLED
         DBooking.TRIP_ASSIGNED -> Common.BPP_CONFIRM_PROCESSED
         DBooking.NEW -> case flowType of
           RideOtpFlow -> case booking.specialZoneOtpCode of

@@ -12,7 +12,6 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 {-# LANGUAGE CPP #-}
-{-# LANGUAGE DerivingVia #-}
 {-# OPTIONS_GHC -Wwarn=x-partial #-}
 
 module Tools.Payment
@@ -29,6 +28,7 @@ module Tools.Payment
     createCustomer,
     getCustomer,
     createEphemeralKeys,
+    getStripePublishableKey,
     getCardList,
     createPaymentIntent,
     updatePaymentMethodInIntent,
@@ -66,7 +66,6 @@ module Tools.Payment
     refundPayment,
     refundPaymentByServiceType,
     getRefundStatus,
-    loadLoyaltyProgramMap,
     resolvePaymentServiceByMode,
   )
 where
@@ -74,7 +73,6 @@ where
 import Control.Applicative ((<|>))
 import Data.Aeson
 import Data.List (groupBy, sortBy, sortOn)
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Merchant as DM
@@ -114,6 +112,7 @@ import Kernel.External.Payment.Interface as Reexport hiding
   )
 import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Juspay.Config as JuspayConfig
+import qualified Kernel.External.Payment.Stripe.Config as Fields
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Types.Error
@@ -123,7 +122,6 @@ import Kernel.Utils.Common
 import Kernel.Utils.TH (mkHttpInstancesForEnum)
 import Kernel.Utils.Version
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
-import qualified Lib.Finance.Domain.Types.Account as FAccount
 import Lib.Payment.Domain.Types.PaymentOrder
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified Storage.CachedQueries.PlaceBasedServiceConfig as CQPBSC
@@ -190,6 +188,18 @@ getCustomer = runWithServiceConfig1 Payment.getCustomer (.createPaymentCustomer)
 
 createEphemeralKeys :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe DMPM.PaymentMode -> CustomerId -> m Text
 createEphemeralKeys = runWithServiceConfig1 Payment.createEphemeralKeys (.createEphemeralKeys)
+
+getStripePublishableKey :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe DMPM.PaymentMode -> m (Maybe Text, Maybe Int)
+getStripePublishableKey merchantId merchantOperatingCityId paymentMode = do
+  paymentService <- resolvePaymentServiceByMode (.createSetupIntent) merchantOperatingCityId paymentMode
+  if paymentService `notElem` [Payment.Stripe, Payment.StripeTest]
+    then pure (Nothing, Nothing)
+    else do
+      mbMerchantServiceConfig <-
+        getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.PaymentService paymentService)}) Nothing
+      pure $ case (.serviceConfig) <$> mbMerchantServiceConfig of
+        Just (DMSC.PaymentServiceConfig (Payment.StripeConfig stripeCfg)) -> (stripeCfg.publishableKey, stripeCfg.publishableKeyVersion)
+        _ -> (Nothing, Nothing)
 
 getCardList :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe DMPM.PaymentMode -> CustomerId -> m CustomerCardListResp
 getCardList = runWithServiceConfig1 Payment.getCardList (.getCardList)
@@ -270,7 +280,6 @@ runWithServiceConfigAndServiceName func merchantId merchantOperatingCityId mbPla
     Just (DMSC.PassPaymentServiceConfig vsc) -> func (overrideMockUrlIfNeeded vsc mbIsMockPayment) mRoutingId req
     Just (DMSC.ParkingPaymentServiceConfig vsc) -> func (overrideMockUrlIfNeeded vsc mbIsMockPayment) mRoutingId req
     Just (DMSC.DepositPaymentServiceConfig vsc) -> func (overrideMockUrlIfNeeded vsc mbIsMockPayment) mRoutingId req
-    Just (DMSC.JuspayWalletServiceConfig vsc) -> func (overrideMockUrlIfNeeded vsc mbIsMockPayment) mRoutingId req
     _ -> throwError $ InternalError "Unknown Service Config"
   where
     overrideMockUrlIfNeeded :: Payment.PaymentServiceConfig -> Maybe Bool -> Payment.PaymentServiceConfig
@@ -283,7 +292,6 @@ runWithServiceConfigAndServiceName func merchantId merchantOperatingCityId mbPla
     getPaymentServiceByType = \case
       Normal -> decidePaymentService (DMSC.PaymentService Payment.Juspay) clientSdkVersion
       BookingDeposit -> pure $ DMSC.DepositPaymentService Payment.Juspay
-      Wallet -> pure $ DMSC.JuspayWalletService Payment.Juspay
       BBPS -> pure $ DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> pure $ DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> pure $ DMSC.BusPaymentService Payment.Juspay
@@ -641,7 +649,6 @@ getIsSplitEnabled merchantId merchantOperatingCityId mbPlaceId paymentServiceTyp
     getPaymentServiceByType = \case
       Normal -> DMSC.PaymentService Payment.Juspay
       BookingDeposit -> DMSC.DepositPaymentService Payment.Juspay
-      Wallet -> DMSC.JuspayWalletService Payment.Juspay
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
@@ -682,7 +689,6 @@ useDomainOffers merchantId merchantOperatingCityId mbPlaceId paymentServiceType 
     getPaymentServiceByType = \case
       Normal -> DMSC.PaymentService Payment.Juspay
       BookingDeposit -> DMSC.DepositPaymentService Payment.Juspay
-      Wallet -> DMSC.JuspayWalletService Payment.Juspay
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
@@ -723,7 +729,6 @@ getIsPercentageSplit merchantId merchantOperatingCityId mbPlaceId paymentService
     getPaymentServiceByType = \case
       Normal -> DMSC.PaymentService Payment.Juspay
       BookingDeposit -> DMSC.DepositPaymentService Payment.Juspay
-      Wallet -> DMSC.JuspayWalletService Payment.Juspay
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
@@ -764,7 +769,6 @@ getIsRefundSplitEnabled merchantId merchantOperatingCityId mbPlaceId paymentServ
     getPaymentServiceByType = \case
       Normal -> DMSC.PaymentService Payment.Juspay
       BookingDeposit -> DMSC.DepositPaymentService Payment.Juspay
-      Wallet -> DMSC.JuspayWalletService Payment.Juspay
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
@@ -800,7 +804,6 @@ getPaymentOrderValidity merchantId merchantOperatingCityId mbPlaceId paymentServ
     Just (DMSC.ParkingPaymentServiceConfig vsc) -> extractPaymentOrderValidity vsc
     Just (DMSC.DepositPaymentServiceConfig vsc) -> extractPaymentOrderValidity vsc
     Just (DMSC.MembershipPaymentServiceConfig vsc) -> extractPaymentOrderValidity vsc
-    Just (DMSC.JuspayWalletServiceConfig vsc) -> extractPaymentOrderValidity vsc
     _ -> Nothing
   where
     extractPaymentOrderValidity = \case
@@ -810,7 +813,6 @@ getPaymentOrderValidity merchantId merchantOperatingCityId mbPlaceId paymentServ
     getPaymentServiceByType = \case
       Normal -> DMSC.PaymentService Payment.Juspay
       BookingDeposit -> DMSC.DepositPaymentService Payment.Juspay
-      Wallet -> DMSC.JuspayWalletService Payment.Juspay
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
@@ -856,7 +858,6 @@ fetchGatewayReferenceId merchantId merchantOperatingCityId mbPlaceId paymentServ
     getPaymentServiceByType = \case
       Normal -> DMSC.PaymentService Payment.Juspay
       BookingDeposit -> DMSC.DepositPaymentService Payment.Juspay
-      Wallet -> DMSC.JuspayWalletService Payment.Juspay
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
@@ -898,7 +899,6 @@ fetchOfferSKUConfig merchantId merchantOperatingCityId mbPlaceId paymentServiceT
     getPaymentServiceByType = \case
       Normal -> DMSC.PaymentService Payment.Juspay
       BookingDeposit -> DMSC.DepositPaymentService Payment.Juspay
-      Wallet -> DMSC.JuspayWalletService Payment.Juspay
       BBPS -> DMSC.BbpsPaymentService Payment.Juspay
       FRFSBooking -> DMSC.MetroPaymentService Payment.Juspay
       FRFSBusBooking -> DMSC.BusPaymentService Payment.Juspay
@@ -945,25 +945,3 @@ mkOfferBasket merchantId merchantOperatingCityId mbPlaceId paymentServiceType am
   pure $ case mbOfferSKUProductId of
     Just offerSKUProductId -> [Payment.Basket {Payment.id = offerSKUProductId, Payment.unitPrice = amount, Payment.quantity = quantity}]
     Nothing -> [Payment.Basket {Payment.id = "no_basket", Payment.unitPrice = 0, Payment.quantity = quantity}]
-
-loadLoyaltyProgramMap ::
-  (CacheFlow m r, EsqDBFlow m r, MonadFlow m) =>
-  Id DM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  m (Maybe (Map.Map Text (FAccount.CounterpartyType, Maybe HighPrecMoney)))
-loadLoyaltyProgramMap merchantId merchantOperatingCityId = do
-  mbCfg <-
-    getOneConfig
-      ( MerchantServiceConfigDimensions
-          { merchantOperatingCityId = merchantOperatingCityId.getId,
-            merchantId = merchantId.getId,
-            serviceName = Just (DMSC.JuspayWalletService Payment.Juspay)
-          }
-      )
-      Nothing
-  pure $ case mbCfg of
-    Just cfg -> case cfg.serviceConfig of
-      DMSC.JuspayWalletServiceConfig (Payment.JuspayConfig jcfg) ->
-        Map.mapMaybe (\e -> (,) <$> readMaybe (T.unpack e.programType) <*> pure e.conversionRate) <$> jcfg.loyaltyProgramMap
-      _ -> Nothing
-    Nothing -> Nothing

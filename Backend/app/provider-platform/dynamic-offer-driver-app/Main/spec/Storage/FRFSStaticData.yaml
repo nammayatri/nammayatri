@@ -74,9 +74,6 @@ Station:
       where:
         and: [code, merchantOperatingCityId]
 
-  extraOperations:
-    - EXTRA_QUERY_FILE
-
 Route:
   tableName: route
   derives: "Generic,Show,FromJSON,ToJSON"

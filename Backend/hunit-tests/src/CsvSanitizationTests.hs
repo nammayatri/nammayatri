@@ -1,6 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE PackageImports #-}
-
 -- | Tests for the CSV formula-injection encoding in Tools.Csv.
 --
 -- The fare-policy CSV is a round-trip format: exported, edited, re-uploaded. That makes

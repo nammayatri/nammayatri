@@ -29,6 +29,7 @@ module Domain.Action.UI.Pass
     deletePassCatalog,
     getPassCatalog,
     findMerchantOperatingCity,
+    passEntityType,
     isEnabledCategory,
     isEnabledPassType,
   )
@@ -120,7 +121,6 @@ import qualified SharedLogic.Pass.Eligibility as SLE
 import qualified SharedLogic.PaymentVendorSplits as PaymentVendorSplits
 import qualified SharedLogic.PersonPTStats as SPUS
 import qualified SharedLogic.RoutePassPricing as RoutePassPricing
-import qualified SharedLogic.SharedCab as SharedCab
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.Payment ()
@@ -154,7 +154,11 @@ import Tools.Metrics.BAPMetrics (HasBAPMetrics)
 import qualified Tools.Metrics.BAPMetrics as Metrics
 import qualified Tools.Payment as TPayment
 import Tools.SMS as Sms hiding (Success)
-import qualified Tools.Wallet as TWallet
+
+getMaxSwitchCount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id.Id DPassType.PassType -> m Int
+getMaxSwitchCount passTypeId = do
+  passes <- CQPass.findAllByPassTypeIdAndEnabled passTypeId True
+  pure $ maybe 1 (.maxSwitchCount) (listToMaybe passes >>= (.passConfig))
 
 defaultDashboardDeviceId :: Text
 defaultDashboardDeviceId = "dashboard-default-device-id"
@@ -335,10 +339,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
     otherTypePasses <- QPurchasedPass.findAllByPersonIdAndPassTypeIdAndStatus personId merchantId pass.passTypeId [DPurchasedPass.Active, DPurchasedPass.PreBooked]
     let isOtherActivePass p = maybe True (\samePass -> p.id /= samePass.id) mbSamePass
     whenJust (listToMaybe (filter isOtherActivePass otherTypePasses)) $ \otherPass -> do
-      passes <- CQPass.findAllByPassTypeIdAndEnabled pass.passTypeId True
-      let maxSwitchCount = case listToMaybe passes >>= (.passConfig) of
-            Just pc -> pc.maxSwitchCount
-            Nothing -> 1
+      maxSwitchCount <- getMaxSwitchCount pass.passTypeId
       if otherPass.deviceSwitchCount < maxSwitchCount
         then throwError (InvalidRequest "You already have an active or pre-booked pass of this type on another device. Please switch it to this device instead of buying a new pass")
         else throwError (InvalidRequest "You already have an active or pre-booked pass of this type on another device and the device switch limit has been reached")
@@ -490,8 +491,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
             createOrderCall = TPayment.createOrder merchantId person.merchantOperatingCityId Nothing TPayment.FRFSPassPurchase (Just staticCustomerId) person.clientSdkVersion (Just isMockPayment)
         mbPaymentOrderValidity <- TPayment.getPaymentOrderValidity merchantId person.merchantOperatingCityId Nothing TPayment.FRFSPassPurchase
         isMetroTestTransaction <- asks (.isMetroTestTransaction)
-        let createWalletCall = TWallet.createWallet merchantId person.merchantOperatingCityId
-        DPayment.createOrderService commonMerchantId (Just $ Id.cast person.merchantOperatingCityId) commonPersonId mbPaymentOrderValidity Nothing TPayment.FRFSPassPurchase isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) isMockPayment (Just purchasedPassId.getId) False
+        DPayment.createOrderService commonMerchantId (Just $ Id.cast person.merchantOperatingCityId) commonPersonId mbPaymentOrderValidity Nothing TPayment.FRFSPassPurchase isMetroTestTransaction createOrderReq createOrderCall isMockPayment (Just purchasedPassId.getId) False
       else return Nothing
   QPurchasedPassPayment.create purchasedPassPayment
   Metrics.incrementFRFSPassPaymentCount
@@ -1051,12 +1051,16 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
   let description = maybe pass.description (Just . (.message)) descriptionTranslation
 
   offer <-
-    withTryCatch "getMultimodalPassAvailablePasses:offerListCache" (SOffer.offerListCache person.merchantId person.id person.merchantOperatingCityId DOrder.FRFSPassPurchase (mkPrice (Just INR) pass.amount) (case pass.applicableVehicleServiceTiers of [] -> Nothing; tiers -> Just $ T.intercalate "-" $ EHS.sort $ map show tiers))
+    withTryCatch
+      "getMultimodalPassAvailablePasses:cumulativeOfferForDisplay"
+      ( do
+          mbOfferSegment <- SOfferSegment.getPersonOfferSegment person person.merchantOperatingCityId (SOfferSegment.passContext pass.passTypeId)
+          logics <- SOffer.getCumulativeOfferLogics person.merchantOperatingCityId
+          SOffer.cumulativeOfferForDisplay logics person.merchantId person.id person.merchantOperatingCityId DOrder.FRFSPassPurchase (mkPrice (Just INR) passAmount) (Just passAmount) mbOfferSegment (case pass.applicableVehicleServiceTiers of [] -> Nothing; tiers -> Just $ T.intercalate "-" $ EHS.sort $ map show tiers) [] Nothing
+      )
       >>= \case
         Left _ -> return Nothing
-        Right offersResp -> do
-          mbOfferSegment <- SOfferSegment.getPersonOfferSegment person person.merchantOperatingCityId (SOfferSegment.passContext pass.passTypeId)
-          SOffer.mkCumulativeOfferResp person.merchantOperatingCityId offersResp [] Nothing mbOfferSegment
+        Right mbOffer -> return mbOffer
 
   let originalAmount = case pass.benefit of
         Just DPass.FullSaving -> passAmount
@@ -1242,10 +1246,7 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         activatedAt <- purchasedPass.activatedAt
         pure $ DT.addUTCTime (secondsToNominalDiffTime reUploadWindow) activatedAt
 
-  passes <- CQPass.findAllByPassTypeIdAndEnabled purchasedPass.passTypeId True
-  let maxSwitchCount = case listToMaybe passes >>= (.passConfig) of
-        Just pc -> pc.maxSwitchCount
-        Nothing -> 1
+  maxSwitchCount <- getMaxSwitchCount purchasedPass.passTypeId
   mbLastVerified <- QPassVerifyTransaction.findLastVerifiedVehicleNumberByPurchasePassId purchasedPass.id
   let lastVerifiedVehicleNumber = fmap fst mbLastVerified
   let isAutoVerified = (mbLastVerified >>= snd) == Just True
@@ -1699,7 +1700,7 @@ postMultimodalPassVerify (mbCallerPersonId, merchantId) purchasedPassId passVeri
         when isStudentPass $ rollbackStudentPassActivation purchasedPass
         throwError err
 
-  integratedBPPConfigs <- SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  integratedBPPConfigs <- SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
 
   -- If autoActivated is requested, find the nearest fleet (vehicle number) from user location
   vehicleNumberToUse <-
@@ -1894,6 +1895,12 @@ postMultimodalPassSwitchDeviceId ::
   )
 postMultimodalPassSwitchDeviceId (mbCallerPersonId, merchantId) req = do
   personId <- mbCallerPersonId & fromMaybeM (PersonNotFound "personId")
+  Redis.whenWithLockRedisAndReturnValue ("PassSwitchDevice:PersonId:" <> personId.getId) 30 (switchDeviceIdLocked merchantId personId req) >>= \case
+    Left _ -> throwError (InvalidRequest "Device switch already in progress, please try again")
+    Right result -> return result
+
+switchDeviceIdLocked :: Id.Id DM.Merchant -> Id.Id DP.Person -> PassAPI.PassSwitchDeviceIdReq -> Environment.Flow APISuccess.APISuccess
+switchDeviceIdLocked merchantId personId req = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   deviceId <- getDeviceId person req.deviceId req.imeiNumber
   allActivePurchasedPasses <- QPurchasedPass.findAllByPersonIdWithFilters personId merchantId (Just [DPurchasedPass.Active, DPurchasedPass.PreBooked]) Nothing Nothing
@@ -1902,7 +1909,12 @@ postMultimodalPassSwitchDeviceId (mbCallerPersonId, merchantId) req = do
   istTime <- getLocalCurrentTime timeDiffFromUtc
   let today = DT.utctDay istTime
 
-  forM_ allActivePurchasedPasses $ \purchasedPass -> do
+  let passesOnOtherDevice = filter (\p -> p.deviceId /= deviceId) allActivePurchasedPasses
+  switchablePasses <- filterM (\p -> (p.deviceSwitchCount <) <$> getMaxSwitchCount p.passTypeId) passesOnOtherDevice
+  when (null switchablePasses && not (null passesOnOtherDevice)) $
+    throwError (InvalidRequest "Device switch limit has been reached for this pass")
+
+  forM_ switchablePasses $ \purchasedPass -> do
     when (purchasedPass.deviceId /= deviceId) $ do
       -- Check if there are other passes with the same passTypeId that already have this deviceId.
       duplicatePasses <- QPurchasedPass.findAllByPersonIdAndPassTypeIdAndStatus personId merchantId purchasedPass.passTypeId [DPurchasedPass.Active, DPurchasedPass.PreBooked, DPurchasedPass.Pending, DPurchasedPass.PhotoPending]

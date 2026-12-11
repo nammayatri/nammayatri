@@ -4,7 +4,6 @@
   Input types for invoice operations.
   The actual operations are in Lib.Finance.Invoice.Service
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Invoice.Interface
   ( InvoiceInput (..),
@@ -178,7 +177,8 @@ data IndirectTaxInput = IndirectTaxInput
     -- VAT integration fields
     isVat :: Bool,
     issuedToTaxNo :: Maybe Text,
-    issuedByTaxNo :: Maybe Text
+    issuedByTaxNo :: Maybe Text,
+    taxRateOverride :: Maybe Double
   }
   deriving (Eq, Show, Generic)
 

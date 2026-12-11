@@ -11,9 +11,12 @@ import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.DriverPanCard
+import qualified Domain.Types.DriverPreferencePolicy
 import qualified Domain.Types.Extra.MerchantPaymentMethod
 import qualified Domain.Types.FareParameters
 import qualified Domain.Types.FarePolicy
+import qualified Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Image
 import qualified Domain.Types.Person
 import qualified Domain.Types.TranslationKey
@@ -140,6 +143,7 @@ data DocumentVerificationConfigAPIEntity = DocumentVerificationConfigAPIEntity
     isMandatoryForEnabling :: Kernel.Prelude.Bool,
     isReminderSupported :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     onboardingStage :: Kernel.Prelude.Maybe DocumentOnboardingStageAPIEntity,
+    onboardingType :: Domain.Types.FleetOwnership.OnboardingType,
     rcNumberPrefixList :: [Kernel.Prelude.Text],
     rolesAllowedToUploadDocument :: Kernel.Prelude.Maybe [Domain.Types.Person.Role],
     title :: Domain.Types.TranslationKey.TranslatedText,
@@ -215,6 +219,7 @@ data DriverVehicleServiceTiers = DriverVehicleServiceTiers
     canSwitchToIntraCity :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     canSwitchToRental :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableForAirport :: Domain.Types.DriverInformation.AirportRestrictionType,
+    preferenceControls :: Kernel.Prelude.Maybe [Domain.Types.DriverPreferencePolicy.PreferenceControl],
     tiers :: [DriverVehicleServiceTier]
   }
   deriving stock (Generic)
@@ -249,6 +254,7 @@ data FleetInfo = FleetInfo
   { address :: Kernel.Prelude.Maybe Kernel.External.Payment.Stripe.Types.Address,
     associatedTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     chargesEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    consentGiven :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
     fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Prelude.Text,
@@ -257,6 +263,7 @@ data FleetInfo = FleetInfo
     ownerName :: Kernel.Prelude.Text,
     phoneNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     requestReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    requestedBy :: Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.RequestedBy,
     responseReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
@@ -299,6 +306,18 @@ data MediaInfo = MediaInfo
     thumbnailUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     title :: Domain.Types.TranslationKey.TranslatedText,
     url :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardingFlowAPIEntity = OnboardingFlowAPIEntity
+  { content :: Domain.Types.TranslationKey.TranslatedText,
+    iconUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    onboardingType :: Domain.Types.FleetOwnership.OnboardingType,
+    order :: Kernel.Prelude.Int,
+    title :: Domain.Types.TranslationKey.TranslatedText,
+    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory,
+    vehicleType :: Domain.Types.FleetOwnership.VehicleType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

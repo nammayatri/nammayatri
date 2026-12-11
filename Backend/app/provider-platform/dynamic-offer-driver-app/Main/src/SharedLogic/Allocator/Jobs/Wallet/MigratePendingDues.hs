@@ -34,7 +34,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Scheduler
 import SharedLogic.Allocator
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
 import SharedLogic.Finance.WalletFloor (WalletFloorOfflineFlow)
 import qualified SharedLogic.Finance.WalletFloor as WalletFloor
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
@@ -78,7 +78,7 @@ migratePendingDuesToWallet Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId)
   let jobData = jobInfo.jobData
       merchantOpCityId = jobData.merchantOperatingCityId
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
   if not walletSubscriptionCity
     then do
       clearDuesMigrationRunning merchantOpCityId

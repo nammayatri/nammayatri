@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Shared so both rider-app and driver-app use one definition.
 module Domain.Types.TrackingStatus where
 

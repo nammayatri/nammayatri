@@ -185,6 +185,7 @@ data TransporterConfigT f = TransporterConfigT
     emailEventSnsTopicArn :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     emailEventWebhookToken :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     emailOtpConfig :: B.C f (Kernel.Prelude.Maybe Email.Types.EmailOTPConfig),
+    enableBlacklistDriverOnRating :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableBotFlow :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableBppReallocation :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableCoinsToDirectPayout :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -250,6 +251,7 @@ data TransporterConfigT f = TransporterConfigT
     isPlanMandatory :: B.C f Kernel.Prelude.Bool,
     isStrongNameCheckRequired :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     issueBreachConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    kaptureCallbackConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     kaptureDisposition :: B.C f Kernel.Prelude.Text,
     kaptureQueue :: B.C f Kernel.Prelude.Text,
     knowledgeCenterSopTypes :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
@@ -261,6 +263,7 @@ data TransporterConfigT f = TransporterConfigT
     localAmbulanceNumbers :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     localPoliceNumbers :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     lookingForFleetSupported :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    lowRatingThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     mandateEmailVerification :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     mandateExecutionRescheduleInterval :: B.C f Kernel.Types.Common.Seconds,
     mandateNotificationRescheduleInterval :: B.C f Kernel.Types.Common.Seconds,
@@ -270,6 +273,7 @@ data TransporterConfigT f = TransporterConfigT
     maxAllowedVideoDocSizeInMB :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     maxNumberOfLuggages :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     maxPayoutReferralForADay :: B.C f Kernel.Prelude.Int,
+    maxStopsOnOneWayRide :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     mediaFileSizeUpperLimit :: B.C f Kernel.Prelude.Int,
     mediaFileUrlPattern :: B.C f Kernel.Prelude.Text,
     merchantId :: B.C f Kernel.Prelude.Text,
@@ -350,7 +354,6 @@ data TransporterConfigT f = TransporterConfigT
     sendMembershipIdInProfile :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     sendSmsOnEnablement :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     separateDriverVehicleEnablement :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
-    sharedRunConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     showRoutePerRequest :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     smsOtpAllowedCountryCodes :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     snapToRoadConfidenceThreshold :: B.C f Kernel.Prelude.Double,
@@ -410,8 +413,8 @@ instance B.Table TransporterConfigT where
 
 type TransporterConfig = TransporterConfigT Identity
 
-$(enableKVPG (''TransporterConfigT) [('merchantOperatingCityId)] [])
+$(enableKVPG ''TransporterConfigT ['merchantOperatingCityId] [])
 
-$(mkTableInstancesWithTModifier (''TransporterConfigT) "transporter_config" [("automaticRCActivationCutOff", "automatic_r_c_activation_cut_off"), ("individualPANCheck", "individual_pan_check")])
+$(mkTableInstancesWithTModifier ''TransporterConfigT "transporter_config" [("automaticRCActivationCutOff", "automatic_r_c_activation_cut_off"), ("individualPANCheck", "individual_pan_check")])
 
-$(Domain.Types.UtilsTH.mkCacParseInstance (''TransporterConfigT))
+$(Domain.Types.UtilsTH.mkCacParseInstance ''TransporterConfigT)

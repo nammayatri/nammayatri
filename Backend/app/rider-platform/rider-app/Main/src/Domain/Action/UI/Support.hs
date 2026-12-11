@@ -158,7 +158,9 @@ safetyCheckSupport (personId, _merchantId) req = do
             xyneTicketBody = Nothing,
             xyneSenderName = Nothing,
             xyneExternalId = Nothing,
-            xyneBotLabel = Nothing
+            xyneBotLabel = Nothing,
+            xyneCustomerRating = Nothing,
+            xyneAirportType = Nothing
           }
 
 buildDBIssue :: MonadFlow m => Id Person.Person -> SendIssueReq -> Id Merchant.Merchant -> m DIssue.Issue
@@ -204,7 +206,9 @@ mkTicket issue person phoneNumber disposition queue deleteAccountCategory = do
         xyneTicketBody = Nothing,
         xyneSenderName = Nothing,
         xyneExternalId = Nothing,
-        xyneBotLabel = Nothing
+        xyneBotLabel = Nothing,
+        xyneCustomerRating = Nothing,
+        xyneAirportType = Nothing
       }
 
 mkRideInfo :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m, EncFlow m r) => Maybe Ride.Ride -> Person.Person -> Maybe Text -> m Ticket.RideInfo

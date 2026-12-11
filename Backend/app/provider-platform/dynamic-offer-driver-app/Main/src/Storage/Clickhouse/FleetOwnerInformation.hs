@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Clickhouse.FleetOwnerInformation where
 
 import qualified Domain.Types.Person as DP

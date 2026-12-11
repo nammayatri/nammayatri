@@ -221,7 +221,7 @@ instance IsBaseError ShardMappingError where
 
 instanceExceptionWithParent 'BaseException ''ShardMappingError
 
-data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating | ExtraFareEvents deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(mkBeamInstancesForEnum ''BlockReasonFlag)
 
@@ -303,6 +303,8 @@ data DriverError
   | UnacceptedMandatoryPolicies [Common.PolicyType]
   | AvailableForRidesNotIdleEnough Int
   | WalletBalanceBelowMinimum WalletBalanceBelowMinimumPayload
+  | FleetPlanNotSelected Text
+  | FleetWalletBalanceBelowMinimum WalletBalanceBelowMinimumPayload
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''DriverError
@@ -332,6 +334,8 @@ instance IsBaseError DriverError where
   toMessage (UnacceptedMandatoryPolicies types) = Just $ "Cannot go online: unaccepted mandatory policies: " <> T.intercalate ", " (map (T.pack . show) types)
   toMessage (AvailableForRidesNotIdleEnough minIdleMinutes) = Just $ "Available for rides can be turned on only after " <> show minIdleMinutes <> " minutes online without a ride request."
   toMessage (WalletBalanceBelowMinimum (WalletBalanceBelowMinimumPayload walletBalance required _ _ _ _)) = Just $ "Wallet balance " <> show walletBalance <> " is below the required " <> show required <> ". Recharge your wallet to go online."
+  toMessage (FleetPlanNotSelected fleetOwnerId) = Just $ "Fleet with id = " <> fleetOwnerId <> " has not selected any plan. Ask your fleet owner to choose one to go online."
+  toMessage (FleetWalletBalanceBelowMinimum (WalletBalanceBelowMinimumPayload walletBalance required _ _ _ _)) = Just $ "Fleet wallet balance " <> show walletBalance <> " is below the required " <> show required <> ". Ask your fleet owner to recharge the fleet wallet to go online."
 
 instance IsHTTPError DriverError where
   toErrorCode = \case
@@ -359,6 +363,8 @@ instance IsHTTPError DriverError where
     UnacceptedMandatoryPolicies _ -> "UNACCEPTED_MANDATORY_POLICIES"
     AvailableForRidesNotIdleEnough _ -> "AVAILABLE_FOR_RIDES_NOT_IDLE_ENOUGH"
     WalletBalanceBelowMinimum _ -> "WALLET_BALANCE_BELOW_MINIMUM"
+    FleetPlanNotSelected _ -> "FLEET_PLAN_NOT_SELECTED"
+    FleetWalletBalanceBelowMinimum _ -> "FLEET_WALLET_BALANCE_BELOW_MINIMUM"
   toHttpCode = \case
     DriverAccountDisabled -> E403
     DriverWithoutVehicle _ -> E400
@@ -384,10 +390,13 @@ instance IsHTTPError DriverError where
     UnacceptedMandatoryPolicies _ -> E403
     AvailableForRidesNotIdleEnough _ -> E400
     WalletBalanceBelowMinimum _ -> E402
+    FleetPlanNotSelected _ -> E400
+    FleetWalletBalanceBelowMinimum _ -> E402
 
 instance IsAPIError DriverError where
   toPayload (DriverAccountBlocked errorPayload) = toJSON errorPayload
   toPayload (WalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
+  toPayload (FleetWalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
   toPayload _ = Null
 
 data DriverWalletError
@@ -597,6 +606,9 @@ instance IsAPIError RideCancellationError
 data FleetDriverSettingsError
   = AreaPreferenceDisabledByFleet
   | NoAutoAcceptTierForVehicle
+  | PreferenceLockedByFleet
+  | ServiceTierLockedByFleet
+  | InvalidPreferencePolicy Text
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''FleetDriverSettingsError
@@ -605,14 +617,23 @@ instance IsBaseError FleetDriverSettingsError where
   toMessage = \case
     AreaPreferenceDisabledByFleet -> Just "Area preference is disabled by your fleet"
     NoAutoAcceptTierForVehicle -> Just "The driver's vehicle serves no tier with auto-accept in this city"
+    PreferenceLockedByFleet -> Just "Your fleet manages this setting"
+    ServiceTierLockedByFleet -> Just "Your fleet manages this tier"
+    InvalidPreferencePolicy reason -> Just reason
 
 instance IsHTTPError FleetDriverSettingsError where
   toErrorCode = \case
     AreaPreferenceDisabledByFleet -> "AREA_PREFERENCE_DISABLED_BY_FLEET"
     NoAutoAcceptTierForVehicle -> "NO_AUTO_ACCEPT_TIER_FOR_VEHICLE"
+    PreferenceLockedByFleet -> "PREFERENCE_LOCKED_BY_FLEET"
+    ServiceTierLockedByFleet -> "SERVICE_TIER_LOCKED_BY_FLEET"
+    InvalidPreferencePolicy _ -> "INVALID_PREFERENCE_POLICY"
   toHttpCode = \case
     AreaPreferenceDisabledByFleet -> E400
     NoAutoAcceptTierForVehicle -> E400
+    PreferenceLockedByFleet -> E400
+    ServiceTierLockedByFleet -> E400
+    InvalidPreferencePolicy _ -> E400
 
 instance IsAPIError FleetDriverSettingsError
 
@@ -1510,6 +1531,7 @@ data DriverOnboardingError
   | RCTakeoverVerificationStale
   | RCTakeoverNoClash
   | RCTakeoverCheckUnavailable
+  | RCTakeoverPhotoHitsLimit Int
   | RCActivationAutoTakeoverRefused
   | RCDataMismatch Text
   | VehicleIsNotRegistered
@@ -1542,6 +1564,7 @@ data DriverOnboardingError
   | DriverBankAccountNotFound Text
   | DriverChargesDisabled Text
   | DocumentAlreadyLinkedToAnotherDriver Text
+  | UniqueDocumentFieldsAlreadyLinked Text [(Text, Text, Text)]
   | UnsyncedImageNotFound
   | DocumentAlreadyInSync
   | NotValidatedUisngFrontendSDK
@@ -1626,6 +1649,7 @@ instance IsBaseError DriverOnboardingError where
     RCTakeoverVerificationStale -> Just "This vehicle's status changed. Take a new photo to continue."
     RCTakeoverNoClash -> Just "No photo is needed to switch to this vehicle."
     RCTakeoverCheckUnavailable -> Just "The vehicle photo check is unavailable right now. Try again later."
+    RCTakeoverPhotoHitsLimit retryAfterSec -> Just $ "Hits limit reached. Try again in " <> show retryAfterSec <> " sec."
     RCActivationAutoTakeoverRefused -> Just "This vehicle is active on another driver account and was not switched automatically."
     RCDataMismatch fields -> Just $ "Submitted RC data does not match the approved Vehicle Registration Certificate. Mismatched fields: " <> fields <> "."
     RCActivationFailedPaymentDue id_ -> Just $ "cannot activate RC for person \"" <> id_ <> "\" Due to paymentDue."
@@ -1660,6 +1684,7 @@ instance IsBaseError DriverOnboardingError where
     DriverBankAccountNotFound _ -> Just $ "Driver Bank Account not found."
     DriverChargesDisabled _ -> Just $ "Bank account is not verified."
     DocumentAlreadyLinkedToAnotherDriver docName -> Just $ "Document Already linked to another driver " <> docName
+    UniqueDocumentFieldsAlreadyLinked docName fields -> Just $ "Document Already linked to another driver " <> docName <> ": " <> T.intercalate ", " (map (\(_, fieldName, heldBy) -> fieldName <> " (held by " <> heldBy <> ")") fields)
     UnsyncedImageNotFound -> Just "Unsynced image not found"
     DocumentAlreadyInSync -> Just "Document already in sync"
     NotValidatedUisngFrontendSDK -> Just "Document not validated using frontend SDK"
@@ -1741,6 +1766,8 @@ instance IsHTTPError DriverOnboardingError where
     RCTakeoverVerificationStale -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
     RCTakeoverNoClash -> "INVALID_REQUEST"
     RCTakeoverCheckUnavailable -> "SERVICE_UNAVAILABLE"
+    -- same code and status as the kernel's HitsLimitError, so older apps still show "Try again later"
+    RCTakeoverPhotoHitsLimit _ -> "HITS_LIMIT_EXCEED"
     RCActivationAutoTakeoverRefused -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
     RCDataMismatch _ -> "RC_DATA_MISMATCH"
     RCActivationFailedPaymentDue _ -> "RC_ACTIVATION_FAILED_PAYMENT_DUE"
@@ -1770,6 +1797,7 @@ instance IsHTTPError DriverOnboardingError where
     DriverBankAccountNotFound _ -> "DRIVER_BANK_ACCOUNT_NOT_FOUND"
     DriverChargesDisabled _ -> "DRIVER_CHARGES_DISABLED"
     DocumentAlreadyLinkedToAnotherDriver _ -> "DOCUMENT_ALREADY_LINKED_TO_ANOTHER_DRIVER"
+    UniqueDocumentFieldsAlreadyLinked _ _ -> "DOCUMENT_ALREADY_LINKED_TO_ANOTHER_DRIVER"
     UnsyncedImageNotFound -> "UNSYNCED_IMAGE_NOT_FOUND"
     DocumentAlreadyInSync -> "DOCUMENT_ALREADY_IN_SYNC"
     NotValidatedUisngFrontendSDK -> "DOCUMENT_NOT_VALIDATED_USING_FRONTEND_SDK"
@@ -1848,6 +1876,7 @@ instance IsHTTPError DriverOnboardingError where
     RCTakeoverVerificationStale -> E400
     RCTakeoverNoClash -> E400
     RCTakeoverCheckUnavailable -> E503
+    RCTakeoverPhotoHitsLimit _ -> E429
     RCActivationAutoTakeoverRefused -> E400
     RCDataMismatch _ -> E400
     RCActivationFailedPaymentDue _ -> E400
@@ -1877,6 +1906,7 @@ instance IsHTTPError DriverOnboardingError where
     DriverBankAccountNotFound _ -> E400
     DriverChargesDisabled _ -> E400
     DocumentAlreadyLinkedToAnotherDriver _ -> E400
+    UniqueDocumentFieldsAlreadyLinked _ _ -> E400
     UnsyncedImageNotFound -> E400
     DocumentAlreadyInSync -> E400
     NotValidatedUisngFrontendSDK -> E400
@@ -1909,6 +1939,8 @@ instance IsHTTPError DriverOnboardingError where
     DigiLockerAllDocumentsVerified -> E400
 
 instance IsAPIError DriverOnboardingError where
+  toPayload err@(RCTakeoverPhotoHitsLimit retryAfterSec) = object ["reasonCode" .= rcActivationReasonCode err, "retryAfterSec" .= retryAfterSec]
+  toPayload (UniqueDocumentFieldsAlreadyLinked docName fields) = object ["documentType" .= docName, "fields" .= map (\(requestKey, fieldName, heldBy) -> object ["requestKey" .= requestKey, "fieldName" .= fieldName, "heldBy" .= heldBy]) fields]
   toPayload err = maybe Null (\reasonCode -> object ["reasonCode" .= reasonCode]) (rcActivationReasonCode err)
 
 -- | Specific reason for an RC activation rejection, sent alongside the backward-compatible errorCode.
@@ -1928,6 +1960,7 @@ rcActivationReasonCode = \case
   RCTakeoverVerificationStale -> Just "RC_TAKEOVER_VERIFICATION_STALE"
   RCTakeoverNoClash -> Just "RC_TAKEOVER_NO_CLASH"
   RCTakeoverCheckUnavailable -> Just "RC_TAKEOVER_CHECK_UNAVAILABLE"
+  RCTakeoverPhotoHitsLimit _ -> Just "RC_TAKEOVER_PHOTO_HITS_LIMIT"
   RCActivationAutoTakeoverRefused -> Just "RC_AUTO_TAKEOVER_REFUSED"
   _ -> Nothing
 

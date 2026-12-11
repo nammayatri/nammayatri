@@ -142,6 +142,8 @@ bumpIfCampaignMemberDetailedFromMemberships driverId memberships metric delta lo
 --   * cross-midnight session → all minutes on the end day/period
 -- Inside slices also INCR Redis tb keys; outside slices still emit credits/ticks so
 -- StatsSync can fill onlineMinutesOutsideTimebound (Redis tb stays in-window only).
+-- Callers pass the credited window (ping-shrunk on OFFLINE, or wall-clock fallback).
+-- Closed-period settle overwrites with full-period ping SoT when rewarding.
 bumpOnlineMinutesForClosedSession ::
   ( BeamFlow m r,
     EsqDBFlow m r,
@@ -238,7 +240,8 @@ bumpCampaignMetricForMembership personId membership metric delta localTime = do
             pure True
     _ -> pure False
 
--- | Max Inside/Outside count across period stats rows for this metric (0 if none).
+-- | Max inside-window count across period stats rows for this metric (0 if none).
+-- ij:bm counts only inside the window, so an outside-only row seeds 0; rows without split keys use the flat key.
 behaviorSeedFromStats ::
   BeamFlow m r =>
   Id IJCommon.Person ->
@@ -249,11 +252,11 @@ behaviorSeedFromStats ::
 behaviorSeedFromStats personId cjmId periodKey metric = do
   rows <- QStats.findStatsByPersonCjmAndPeriod personId cjmId periodKey
   let base = metricBaseName metric
-      seeds =
-        map
-          (\row -> Evaluation.lookupMetricInt row.currentMetrics mempty base)
-          rows
-  pure $ maximum (0 : seeds)
+      seed m = case (Evaluation.lookupNumber m (Evaluation.metricInsideKey base), Evaluation.lookupNumber m (Evaluation.metricOutsideKey base)) of
+        (Just inside, _) -> round inside
+        (Nothing, Just _) -> 0
+        (Nothing, Nothing) -> Evaluation.lookupMetricInt m mempty base
+  pure $ maximum (0 : map (seed . (.currentMetrics)) rows)
 
 metricBaseName :: BMRedis.CampaignBehaviorMetric -> Text
 metricBaseName = \case

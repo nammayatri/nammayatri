@@ -19,7 +19,7 @@ module SharedLogic.Finance.PostpaidFeeInvoice
 where
 
 import Control.Applicative ((<|>))
-import Data.List (sortOn)
+import Data.List (nub, nubBy, sortOn)
 import qualified Data.Text as T
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import qualified Domain.Types.DriverFee as DDF
@@ -54,15 +54,17 @@ import Lib.Finance
 import qualified Lib.Finance.Core.Types as FinanceCore
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as IndirectTax
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
-import SharedLogic.DriverFee (roundToHalf)
+import SharedLogic.DriverFee (calculatePlatformFeeAttr, roundToHalf)
 import qualified SharedLogic.Finance.EInvoice as EInvoice
 import SharedLogic.Finance.GstBreakdown (computeGstBreakdownForPerson, computeGstBreakdownGSTIN)
 import SharedLogic.Finance.RideInvoice (resolveInvoiceIssuedToAddress)
 import SharedLogic.Finance.WalletAccount (computeTdsRateReason)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Plan as CQPlan
 import qualified Storage.Queries.DriverGstin as QDG
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
@@ -132,7 +134,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
     feeGst fee = fee.platformFee.cgst + fee.platformFee.sgst
     feeGovtCharges fee = fee.govtCharges
     feeTotal fee = feeBase fee + feePenalty fee + feeGst fee + feeGovtCharges fee
-    feeRoundOff fee = if mode == PostpaidOnline then roundToHalf fee.currency (feeTotal fee) - feeTotal fee else 0
+    feeRoundOff fee = if mode == PostpaidOnline then roundTo2 (roundToHalf fee.currency (feeTotal fee) - feeTotal fee) else 0
 
     localDate :: UTCTime -> Text
     localDate t = T.pack $ formatTime defaultTimeLocale "%d %b %Y" (addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) t)
@@ -149,7 +151,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
           <> localDate fee.startTime
           <> " ("
           <> show fee.numRides
-          <> " rides"
+          <> (if fee.numRides == 1 then " ride" else " rides")
           <> maybe "" (" · " <>) fee.vehicleNumber
           <> coinsNote fee
           <> ")"
@@ -167,7 +169,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
         }
 
     feeCoins fee = if isNothing fee.splitOfDriverFeeId then max 0 (fromMaybe 0 fee.amountPaidByCoin) else 0
-    coinsNote fee = if feeCoins fee > 0 then " · ₹" <> money2Text (feeCoins fee) <> " Yatri coins applied" else ""
+    coinsNote fee = if feeCoins fee > 0 then " · " <> currencySymbol fee.currency <> money2Text (feeCoins fee) <> " Yatri coins applied" else ""
 
     feeLineItems :: (Int, DDF.DriverFee) -> [InvoiceLineItem]
     feeLineItems (idx, fee) =
@@ -210,12 +212,12 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
     createInvoice currency invoiceableFees = do
       let merchantId = person.merchantId
           isFleetOwner = person.role `elem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS]
-          totalGst = sum (map (\f -> feeGst f + penaltyGst f) invoiceableFees)
+          totalGst = roundTo2 (sum (map (\f -> feeGst f + penaltyGst f) invoiceableFees))
           totalPenalty = sum (map feePenalty invoiceableFees)
           totalGovtCharges = sum (map feeGovtCharges invoiceableFees)
           totalRoundOff = sum (map feeRoundOff invoiceableFees)
           totalExternal = totalGovtCharges + totalRoundOff
-          taxableValue = sum (map (\f -> feeBase f + penaltyBase f) invoiceableFees)
+          taxableValue = roundTo2 (sum (map (\f -> feeBase f + penaltyBase f) invoiceableFees))
       merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
       merchantOperatingCity <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist person.merchantOperatingCityId.getId)
       mbFleetInfo <- if isFleetOwner then QFOI.findByPrimaryKey person.id else pure Nothing
@@ -238,6 +240,16 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
             if person.role == DP.FLEET_BUSINESS && isJust sellerGstin && isJust buyerGstin
               then pure $ computeGstBreakdownGSTIN subscriptionGst sellerGstin buyerGstin totalGst
               else computeGstBreakdownForPerson subscriptionGst merchantOperatingCity person.id isFleetOwner mbFleetInfo Nothing totalGst
+      feePlans <- fmap catMaybes . forM (nub [(pId, pMode) | f <- invoiceableFees, Just pId <- [f.planId], Just pMode <- [f.planMode]]) $
+        \(pId, pMode) -> CQPlan.findByIdAndPaymentModeWithServiceName pId pMode DPlan.YATRI_SUBSCRIPTION
+      let splitMatchesPlan plan f =
+            let (_, cgst, sgst) = calculatePlatformFeeAttr (feeBase f + feeGst f) plan
+             in roundTo2 f.platformFee.cgst == cgst
+                  && roundTo2 f.platformFee.sgst == sgst
+                  && roundTo2 (feePenalty f / (1 + plan.cgstPercentage + plan.sgstPercentage)) == penaltyBase f
+          planGstRate = case nubBy (\a b -> (a.cgstPercentage, a.sgstPercentage) == (b.cgstPercentage, b.sgstPercentage)) feePlans of
+            [plan] | plan.cgstPercentage + plan.sgstPercentage > 0 && all (splitMatchesPlan plan) invoiceableFees -> Just (realToFrac (plan.cgstPercentage + plan.sgstPercentage) * 100 :: Double)
+            _ -> Nothing
       eInvoiceEnabled <- EInvoice.isEInvoiceEnabledForCity person.merchantOperatingCityId.getId
       let invoiceInput =
             InvoiceInput
@@ -306,7 +318,8 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
                       merchantOperatingCityId = person.merchantOperatingCityId.getId,
                       isVat = False,
                       issuedToTaxNo = gstinOfParty,
-                      issuedByTaxNo = sellerGstin
+                      issuedByTaxNo = sellerGstin,
+                      taxRateOverride = planGstRate
                     }
               )
               `catch` (\(e :: SomeException) -> logError $ "Failed to create GST entry for postpaid fee invoice " <> inv.invoiceNumber <> ": " <> show e)

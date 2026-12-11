@@ -246,7 +246,7 @@
     {
       "name": "Set Driver Payout VPA (Dashboard)",
       "request": {
-        "description": "Cash/NetOff prefers driver wallet when enableDriverWallet + finance_account_config.transfer_in_enabled (ref IncentiveJourneyCash; no VPA). This VPA step covers the bank/UPI payout fallback (VERIFIED_BY_USER). MANUALLY_ADDED leaves AwardSkipped/RewardPending on the payout path. verify=false skips Juspay validation.",
+        "description": "Cash/NetOff prefers driver wallet when enableDriverWallet + finance_account_config.transfer_in_enabled (ref IncentiveBonus / MinimumGuaranteeBonus; no VPA). This VPA step covers the bank/UPI payout fallback (VERIFIED_BY_USER). MANUALLY_ADDED leaves AwardSkipped/RewardPending on the payout path. verify=false skips Juspay validation.",
         "method": "POST",
         "header": [
           {

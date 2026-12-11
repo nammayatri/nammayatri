@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
-
 module Lib.Payment.Payout.Registration
   ( RegistrationResult (..),
     RegistrationStatusResult (..),
@@ -139,7 +137,6 @@ initiateRegistration merchantId mbMerchantOpCityId personId registrationAmount c
       False -- isTestTransaction
       createOrderReq
       createOrderCall
-      Nothing -- mbCreateWalletCall
       False -- isMockPayment
       Nothing -- mbGroupId
       False -- skipCreateOrderCall

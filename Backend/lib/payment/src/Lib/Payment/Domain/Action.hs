@@ -11,8 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=ambiguous-fields #-}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Lib.Payment.Domain.Action
   ( PaymentStatusResp (..),
@@ -52,14 +50,10 @@ module Lib.Payment.Domain.Action
     offerListService,
     invalidateOfferListCacheService,
     invalidateOfferListCacheServiceForAllServiceTypes,
+    segmentOfferListService,
     listDomainOffers,
     listDomainOffersWithBasket,
     splitOfferRespByProduct,
-    createWalletService,
-    walletPostingService,
-    walletBalanceService,
-    walletReversalService,
-    walletVerifyTxnService,
     -- Unified payment service (replaces createPaymentIntentService + createOrderService for new callers)
     CreatePaymentServiceReq (..),
     CreatePaymentServiceResp (..),
@@ -75,6 +69,7 @@ module Lib.Payment.Domain.Action
     -- Offer computation and application
     ComputedOfferAmount (..),
     computeOfferAmount,
+    buildDomainOfferList,
     floorToTwoDecimalPlaces,
     OfferStatsInput (..),
     applyOfferService,
@@ -97,6 +92,8 @@ import Data.Time.Clock.POSIX hiding (getCurrentTime)
 import Kernel.External.Encryption
 import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Interface.Events.Types as PEInterface
+import qualified Kernel.External.Payment.Interface.Types as CreateOrderReq (CreateOrderReq (..))
+import qualified Kernel.External.Payment.Interface.Types as OfferResp (OfferResp (..))
 import qualified Kernel.External.Payment.Interface.Types as PInterface
 import qualified Kernel.External.Payment.Juspay.Types as Juspay
 import qualified Kernel.External.Payout.Interface as PT
@@ -106,9 +103,6 @@ import qualified Kernel.External.Payout.Interface.Types as Payout
 import qualified Kernel.External.Payout.Juspay.Types as Juspay
 import qualified Kernel.External.Payout.Juspay.Types.Payout as JuspayPayout
 import qualified Kernel.External.Payout.Types as Payout
-import qualified Kernel.External.Wallet as Wallet
--- import qualified Tools.Wallet as TWallet
-
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto as Esq hiding (Value, isNothing)
 import qualified Kernel.Storage.Hedis as Redis
@@ -133,7 +127,6 @@ import qualified Lib.Payment.Domain.Types.PayoutTransaction as PT
 import qualified Lib.Payment.Domain.Types.PersonDailyOfferStats as DPersonDailyOfferStats
 import Lib.Payment.Domain.Types.Refunds (Refunds (..))
 import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, paymentSupportReferences)
-import qualified Lib.Payment.Domain.Types.WalletRewardPosting as DWalletRewardPosting
 import qualified Lib.Payment.Offer.Counters as Counters
 import Lib.Payment.PGFee (PGFeeConfig (..), PGFeeResult (..), PGFeeType (..), recordPGFeeLedgerEntries)
 import qualified Lib.Payment.Payout.RequestStatus as RequestStatus
@@ -177,7 +170,6 @@ data PaymentStatusResp
         domainEntityId :: Maybe Text,
         amount :: HighPrecMoney,
         validTill :: Maybe UTCTime,
-        orderLoyaltyInfo :: Maybe Payment.LoyaltyInfo,
         supportReferences :: Maybe SupportReferences
       }
   | MandatePaymentStatus
@@ -202,10 +194,6 @@ data PaymentStatusResp
         responseCode :: Maybe Text,
         responseMessage :: Maybe Text,
         notificationId :: Text
-      }
-  | WalletPaymentStatusResp
-      { walletStatus :: Maybe DWalletRewardPosting.WalletPostingStatus,
-        walletPostingId :: Maybe (Id DWalletRewardPosting.WalletRewardPosting)
       }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -860,15 +848,14 @@ createOrderService ::
   Bool ->
   Payment.CreateOrderReq ->
   (Payment.CreateOrderReq -> m Payment.CreateOrderResp) ->
-  Maybe (Wallet.CreateWalletReq -> m Wallet.CreateWalletResp) ->
   Bool ->
   Maybe Text ->
   Bool ->
   m (Maybe Payment.CreateOrderResp)
-createOrderService merchantId mbMerchantOpCityId personId mbPaymentOrderValidity mbEntityName paymentServiceType isTestTransaction createOrderRequest createOrderCall _mbCreateWalletCall _isMockPayment mbGroupId skipCreateOrderCall = do
+createOrderService merchantId mbMerchantOpCityId personId mbPaymentOrderValidity mbEntityName paymentServiceType isTestTransaction createOrderRequest createOrderCall _isMockPayment mbGroupId skipCreateOrderCall = do
   logInfo $ "CreateOrderService: skipCreateOrderCall-" <> show skipCreateOrderCall
   let updatedOrderShortId = updateShortId (Just paymentServiceType) isTestTransaction createOrderRequest.orderShortId
-      createOrderReq = (createOrderRequest :: Payment.CreateOrderReq) {Payment.orderShortId = updatedOrderShortId}
+      createOrderReq = createOrderRequest {CreateOrderReq.orderShortId = updatedOrderShortId}
   mbExistingOrder <- QOrder.findById (Id createOrderReq.orderId)
   case mbExistingOrder of
     Nothing | skipCreateOrderCall -> do
@@ -1220,11 +1207,52 @@ invalidateOfferListCacheServiceForAllServiceTypes ::
   Text ->
   m ()
 invalidateOfferListCacheServiceForAllServiceTypes customerId version =
-  mapM_ (invalidateOfferListCacheService customerId version) [minBound .. maxBound]
+  forM_ [minBound .. maxBound] $ \serviceType -> do
+    invalidateOfferListCacheService customerId version serviceType
+    Redis.withCrossAppRedis $ Redis.del (makeSegmentOfferListCacheKey version serviceType customerId)
 
 makeOfferListCacheKey :: Text -> DOrder.PaymentServiceType -> Text -> Text
 makeOfferListCacheKey version serviceType customerId =
   "OfferList:CId" <> customerId <> ":V-" <> version <> ":ST-" <> show serviceType
+
+-- Segment-keyed offer list cache ---------------------------------------------
+--
+-- Offers gated on a segment (udf2) are cached per segment, not per fare, in one
+-- hash per (customer, version, service type). The gateway lists only ELIGIBLE
+-- offers at the fare the entry was filled at, so an offer whose min/max order
+-- amount excluded that fare stays out of the entry until it expires or is
+-- invalidated; the display then shows the normal fare and payment still applies
+-- the offer.
+
+makeSegmentOfferListCacheKey :: Text -> DOrder.PaymentServiceType -> Text -> Text
+makeSegmentOfferListCacheKey version serviceType customerId =
+  "OfferListSeg:CId" <> customerId <> ":V-" <> version <> ":ST-" <> show serviceType
+
+segmentCacheField :: Maybe Text -> Text
+segmentCacheField = fromMaybe "NO_SEGMENT"
+
+-- | Cached offer list for (customer, service type, segment). On a miss the
+--   gateway is called once with the given request and the result is cached.
+segmentOfferListService ::
+  (MonadFlow m, CacheFlow m r) =>
+  Text ->
+  Text ->
+  DOrder.PaymentServiceType ->
+  -- | Segment (sent as udf2)
+  Maybe Text ->
+  Int ->
+  (PInterface.OfferListReq -> m PInterface.OfferListResp) ->
+  PInterface.OfferListReq ->
+  m PInterface.OfferListResp
+segmentOfferListService customerId version paymentServiceType mbSegment ttlSeconds apiCall req = do
+  let key = makeSegmentOfferListCacheKey version paymentServiceType customerId
+      field = segmentCacheField mbSegment
+  Redis.withCrossAppRedis (Redis.hGet key field) >>= \case
+    Just (cached :: PInterface.OfferListResp) -> pure cached
+    Nothing -> do
+      offerListResp <- apiCall req
+      Redis.withCrossAppRedis $ Redis.hSetExp key field offerListResp ttlSeconds
+      pure offerListResp
 
 -- domain offer functions --------------------------------------------------
 
@@ -1261,10 +1289,10 @@ listDomainOffers ::
   Maybe Counters.OfferRiderContext ->
   m PInterface.OfferListResp
 listDomainOffers merchantId merchantOperatingCityId orderAmount _currency mbDomainContext mbRider =
-  buildDomainOfferList orderAmount <$> eligibleDomainOffers merchantId merchantOperatingCityId mbDomainContext mbRider
+  buildDomainOfferList orderAmount [] <$> eligibleDomainOffers merchantId merchantOperatingCityId mbDomainContext mbRider
 
-buildDomainOfferList :: HighPrecMoney -> [(DOffer.Offer, Maybe Int)] -> PInterface.OfferListResp
-buildDomainOfferList orderAmount eligible =
+buildDomainOfferList :: HighPrecMoney -> [(Text, HighPrecMoney)] -> [(DOffer.Offer, Maybe Int)] -> PInterface.OfferListResp
+buildDomainOfferList orderAmount chargesOutsideAmount eligible =
   let offers = map fst eligible
       offerResps = map (buildOfferResp orderAmount) eligible
    in PInterface.OfferListResp
@@ -1273,7 +1301,7 @@ buildDomainOfferList orderAmount eligible =
         }
   where
     buildOfferResp amt (offer, mbUses) =
-      let computedOfferAmount = computeOfferAmount offer amt
+      let computedOfferAmount = computeOfferAmount offer amt chargesOutsideAmount
        in PInterface.OfferResp
             { offerId = offer.id.getId,
               status = PInterface.ELIGIBLE,
@@ -1299,7 +1327,8 @@ buildDomainOfferList orderAmount eligible =
                     { frequencyType = show <$> offer.frequencyType,
                       appliedCount = mbUses,
                       maxApplyCount = offer.maxApplyCount
-                    }
+                    },
+              offerRule = Nothing
             }
 
     mkUiConfigs offer =
@@ -1360,26 +1389,31 @@ listDomainOffersWithBasket ::
   (EncFlow m r, PaymentBeamFlow.BeamFlow m r) =>
   Text ->
   Text ->
-  [(Text, HighPrecMoney)] -> -- [(productId, amount)]
+  [(Text, HighPrecMoney, [(Text, HighPrecMoney)])] -> -- [(productId, amount, [(charge code, amount)] the rider pays outside the amount)]
   Currency ->
   (Text -> Maybe Value) -> -- domain context for a productId
   Maybe Counters.OfferRiderContext ->
+  Maybe (Text, [Text]) -> -- (offer id, charge codes): the charges a fixed-price offer includes, as fixed by the caller at booking
   m [(Text, PInterface.OfferListResp)]
-listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider = do
+listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider mbFixedIncludedCharges = do
   now <- getCurrentTime
-  activeOffers <- filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
+  activeOffers <- map withFixedIncludedCharges . filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
   passedIdsByProduct <-
-    forM products $ \(productId, _) ->
+    forM products $ \(productId, _, _) ->
       fmap catMaybes . forM activeOffers $ \offer -> do
         passes <- passesEligibilityRule offer (mkDomainContext productId)
         pure $ if passes then Just offer.id else Nothing
   let passedByAnyProduct = filter (\offer -> any (offer.id `elem`) passedIdsByProduct) activeOffers
   withinLimit <- catMaybes <$> forM passedByAnyProduct (\offer -> withinUsageLimit offer mbRider now)
   pure
-    [ (productId, (buildDomainOfferList amount eligible) {PInterface.bestOfferCombination = Nothing})
-      | ((productId, amount), passedIds) <- zip products passedIdsByProduct,
+    [ (productId, (buildDomainOfferList amount chargesOutsideAmount eligible) {PInterface.bestOfferCombination = Nothing})
+      | ((productId, amount, chargesOutsideAmount), passedIds) <- zip products passedIdsByProduct,
         let eligible = filter (\(offer, _) -> offer.id `elem` passedIds) withinLimit
     ]
+  where
+    withFixedIncludedCharges offer = case mbFixedIncludedCharges of
+      Just (offerId, includedCharges) | offerId == offer.id.getId && offer.discountType == DOffer.FIXED_PRICE -> offer {DOffer.fixedPriceIncludedCharges = Just includedCharges}
+      _ -> offer
 
 -- | Split a PG basket OfferListResp into per-product responses using productDiscounts.
 --   For PRODUCT-level offers (productDiscounts present): creates per-product entries with product amounts.
@@ -1402,9 +1436,9 @@ splitOfferRespByProduct products resp =
           ( \pd ->
               ( pd.productId,
                 [ offer
-                    { PInterface.discountAmount = pd.discountAmount,
-                      PInterface.cashbackAmount = pd.cashbackAmount,
-                      PInterface.finalOrderAmount = fromMaybe 0 (Map.lookup pd.productId amountMap) - pd.discountAmount
+                    { OfferResp.discountAmount = pd.discountAmount,
+                      OfferResp.cashbackAmount = pd.cashbackAmount,
+                      OfferResp.finalOrderAmount = fromMaybe 0 (Map.lookup pd.productId amountMap) - pd.discountAmount
                     }
                 ]
               )
@@ -1477,16 +1511,21 @@ withinUsageLimit offer mbRider now = do
 data ComputedOfferAmount = ComputedOfferAmount
   { discountAmount :: HighPrecMoney, -- charge reduction (>0 for DISCOUNT, 0 for CASHBACK)
     payoutAmount :: HighPrecMoney, -- amount to pay back (discount or cashback value)
-    postOfferAmount :: HighPrecMoney, -- amount after applying discount to charge
+    postOfferAmount :: HighPrecMoney, -- amount, plus the charges a fixed price includes, after applying discount to charge
     amountSaved :: HighPrecMoney -- amount saved by the offer (regardless of offer type)
   }
   deriving (Show, Generic)
 
--- | Compute offer amounts for a single Offer.
-computeOfferAmount :: DOffer.Offer -> HighPrecMoney -> ComputedOfferAmount
-computeOfferAmount offer amount =
+-- | Compute offer amounts for a single Offer. @chargesOutsideAmount@ lists what the rider pays on top of
+--   @amount@ as (charge code, amount); only a fixed price counts it, and only the charges it includes.
+computeOfferAmount :: DOffer.Offer -> HighPrecMoney -> [(Text, HighPrecMoney)] -> ComputedOfferAmount
+computeOfferAmount offer amount chargesOutsideAmount =
   let -- below minimumAmount the offer stays listed but is worth nothing
       meetsMinimum = maybe True (amount >=) offer.minimumAmount
+      -- discountValue of a fixed price is the price of the ride plus the charges it includes; the rest are paid on top.
+      includedChargesAmount = case offer.discountType of
+        DOffer.FIXED_PRICE -> sum [chargeAmount | (chargeCode, chargeAmount) <- chargesOutsideAmount, chargeCode `elem` fromMaybe [] offer.fixedPriceIncludedCharges]
+        _ -> 0
       offerAmount
         | not meetsMinimum = 0
         | otherwise = case offer.discountType of
@@ -1494,13 +1533,18 @@ computeOfferAmount offer amount =
           DOffer.PERCENTAGE ->
             let pctAmount = floorToTwoDecimalPlaces (amount * offer.discountValue / 100)
              in maybe pctAmount (min pctAmount) offer.maxDiscount
+          -- The discount can exceed amount: the offer also pays for the charges it includes. maxDiscount caps what the
+          -- company pays per ride; above that the rider pays the rest.
+          DOffer.FIXED_PRICE ->
+            let fixedPriceAmount = max 0 (amount + includedChargesAmount - offer.discountValue)
+             in maybe fixedPriceAmount (min fixedPriceAmount) offer.maxDiscount
       (discountAmount, payoutAmount) = case offer.offerType of
         DOffer.DISCOUNT -> (offerAmount, 0)
         DOffer.CASHBACK -> (0, offerAmount)
    in ComputedOfferAmount
         { discountAmount,
           payoutAmount,
-          postOfferAmount = max 0 (amount - discountAmount),
+          postOfferAmount = max 0 (amount + includedChargesAmount - discountAmount),
           amountSaved = discountAmount + payoutAmount
         }
 
@@ -1963,7 +2007,6 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
             validTill = order.validTill,
             paymentFulfillmentStatus = order.paymentFulfillmentStatus,
             domainEntityId = order.domainEntityId, -- To be filled by Domain
-            orderLoyaltyInfo = loyaltyInfo,
             supportReferences = Just $ paymentSupportReferences order.shortId gatewayOrderId bankReferenceId,
             ..
           }
@@ -3039,60 +3082,3 @@ getTransactionStatus :: MonadFlow m => PaymentStatusResp -> m Payment.Transactio
 getTransactionStatus paymentStatusResp = case paymentStatusResp of
   PaymentStatus {..} -> pure status
   _ -> throwError $ InternalError "Transaction Status not found in response."
-
----------------------  Wallet APIs ---------------------
-
-createWalletService :: PaymentBeamFlow.BeamFlow m r => Wallet.CreateWalletReq -> (Wallet.CreateWalletReq -> m Wallet.CreateWalletResp) -> m Wallet.CreateWalletResp
-createWalletService createWalletReq createWalletCall = do
-  mbCreateWalletResp <- withTryCatch "createWalletService" (createWalletCall createWalletReq)
-  case mbCreateWalletResp of
-    Right createWalletResp -> do
-      case createWalletResp.success of
-        True -> do
-          return createWalletResp
-        False -> throwError $ InternalError $ "createWalletService failed with error: " <> show createWalletResp
-    Left err -> throwError $ InternalError $ "createWalletService failed with error: " <> show err
-
-walletPostingService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletPostingReq -> (Wallet.WalletPostingReq -> m Wallet.WalletPostingResp) -> m Wallet.WalletPostingResp
-walletPostingService walletPostingReq walletPostingCall = do
-  mbWalletPostingResp <- withTryCatch "walletPostingService" (walletPostingCall walletPostingReq)
-  case mbWalletPostingResp of
-    Right walletPostingResp -> do
-      case walletPostingResp.success of
-        True -> do
-          return walletPostingResp
-        False -> throwError $ InternalError $ "walletPostingService failed with error: " <> show walletPostingResp
-    Left err -> throwError $ InternalError $ "walletPostingService failed with error: " <> show err
-
-walletBalanceService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletBalanceReq -> (Wallet.WalletBalanceReq -> m Wallet.WalletBalanceResp) -> m Wallet.WalletBalanceResp
-walletBalanceService walletBalanceReq walletBalanceCall = do
-  mbWalletBalanceResp <- withTryCatch "walletBalanceService" (walletBalanceCall walletBalanceReq)
-  case mbWalletBalanceResp of
-    Right walletBalanceResp -> do
-      case walletBalanceResp.success of
-        True -> do
-          return walletBalanceResp
-        False -> throwError $ InternalError $ "walletBalanceService failed with error: " <> show walletBalanceResp
-    Left err -> throwError $ InternalError $ "walletBalanceService failed with error: " <> show err
-
-walletReversalService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletReversalReq -> (Wallet.WalletReversalReq -> m Wallet.WalletReversalResp) -> m Wallet.WalletReversalResp
-walletReversalService walletReversalReq walletReversalCall = do
-  mbWalletReversalResp <- withTryCatch "walletReversalService" (walletReversalCall walletReversalReq)
-  case mbWalletReversalResp of
-    Right walletReversalResp -> do
-      case walletReversalResp.success of
-        True -> do
-          return walletReversalResp
-        False -> throwError $ InternalError $ "walletReversalService failed with error: " <> show walletReversalResp
-    Left err -> throwError $ InternalError $ "walletReversalService failed with error: " <> show err
-
-walletVerifyTxnService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletVerifyTxnReq -> (Wallet.WalletVerifyTxnReq -> m Wallet.WalletVerifyTxnResp) -> m Wallet.WalletVerifyTxnResp
-walletVerifyTxnService walletVerifyTxnReq walletVerifyTxnCall = do
-  mbWalletVerifyTxnResp <- withTryCatch "walletVerifyTxnService" (walletVerifyTxnCall walletVerifyTxnReq)
-  case mbWalletVerifyTxnResp of
-    Right walletVerifyTxnResp -> do
-      case walletVerifyTxnResp.success of
-        True -> do
-          return walletVerifyTxnResp
-        False -> throwError $ InternalError $ "walletVerifyTxnService failed with error: " <> show walletVerifyTxnResp
-    Left err -> throwError $ InternalError $ "walletVerifyTxnService failed with error: " <> show err

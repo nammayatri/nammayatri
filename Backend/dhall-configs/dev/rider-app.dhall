@@ -333,22 +333,18 @@ let RiderJobType =
       | BookingDepositExpiry
       | SilentReallocationExpiry
       | SendLegalPolicyNotification
-      | SharedCabAllocationTick
-      | SharedCabSessionExpiry
-      | SharedCabDegradedSweep
-      | SharedCabDemandNudge
       | SendRideInvoiceEmail
+      | FinaliseShuttleSessions
+      | FRFSTripCancel
+      | FavouriteBusCardStart
+      | FavouriteBusCardTick
       >
 
 let jobRetryOnExceptionMapx =
       [] : List { mapKey : RiderJobType, mapValue : Bool }
 
 let jobInfoMapx =
-      [ { mapKey = RiderJobType.SharedCabAllocationTick, mapValue = False }
-      , { mapKey = RiderJobType.SharedCabSessionExpiry, mapValue = False }
-      , { mapKey = RiderJobType.SharedCabDegradedSweep, mapValue = False }
-      , { mapKey = RiderJobType.SharedCabDemandNudge, mapValue = False }
-      , { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
+      [ { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
       , { mapKey = RiderJobType.ScheduledRidePopupToRider, mapValue = False }
       , { mapKey = RiderJobType.ScheduledRideNotificationsToRider
         , mapValue = True
@@ -389,6 +385,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.UpdateCRISRDSBalance, mapValue = True }
       , { mapKey = RiderJobType.FRFSSeatHoldReaper, mapValue = True }
       , { mapKey = RiderJobType.DailyPassStatusUpdate, mapValue = True }
+      , { mapKey = RiderJobType.FinaliseShuttleSessions, mapValue = True }
       , { mapKey = RiderJobType.PassExpiryReminderMaster, mapValue = True }
       , { mapKey = RiderJobType.SettlementReportIngestion, mapValue = True }
       , { mapKey = RiderJobType.ReconcileRewardInflight, mapValue = False }
@@ -396,6 +393,8 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.SilentReallocationExpiry, mapValue = True }
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
+      , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
+      , { mapKey = RiderJobType.FavouriteBusCardTick, mapValue = False }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -506,13 +505,13 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
-    , is2faMandatory = False
-    , twoFaEnforcementDeadlineText = Some "2026-08-15T00:00:00Z"
+    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , controlCentreUrl = Some "http://localhost:5173"
     , hedisCfg = hcfg
     , hedisClusterCfgs =
       [ { hedisCloud = common.CloudType.AWS, hedisCloudCfg = hccfg }
@@ -625,6 +624,8 @@ in  { esqDBCfg
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
     , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
+    , exotelCallbackKeys = [] : List Text
+    , enforceSecurityChecks = True
     , zendeskWebhookToken = sec.zendeskWebhookToken
     , nearByDriverAPIRateLimitOptions
     , seatBookingConfirmAPIRateLimitOptions
@@ -658,4 +659,8 @@ in  { esqDBCfg
     , bapHostRedirectMap = [] : List { mapKey : Text, mapValue : Optional Text }
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"
     , xyneWebhookBearerToken = "<XYNE_WEBHOOK_BEARER_TOKEN>"
+    , xyneDeskIngestUrl = "http://localhost:3001/"
+    , xyneDeskMetaVerifyToken = sec.xyneDeskMetaVerifyToken
+    , xyneDeskFacebookAppSecret = sec.xyneDeskFacebookAppSecret
+    , xyneDeskInstagramAppSecret = sec.xyneDeskInstagramAppSecret
     }

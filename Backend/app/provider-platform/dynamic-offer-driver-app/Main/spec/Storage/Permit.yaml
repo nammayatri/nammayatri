@@ -1,0 +1,185 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  Day: Data.Time
+  EncryptedHashedField: Kernel.External.Encryption
+  DbHash: Kernel.External.Encryption
+  PermitType: SharedLogic.Permit.Types
+  PermitRuleStage: SharedLogic.Permit.Types
+  PermitRuleOutcome: SharedLogic.Permit.Types
+  EmergencyContact: SharedLogic.Permit.Types
+  Value: Data.Aeson
+
+PermitApplication:
+  tableName: permit_application
+
+  types:
+    PermitStatus:
+      enum: "DRAFT, SUBMITTED, AWAITING_DC, APPROVED, REJECTED, CHECKPOINT_REJECTED, WITHDRAWN"
+      derive: "HttpInstance"
+    ApprovalLevel:
+      enum: "STANDARD, DC"
+
+  fields:
+    id: Id PermitApplication
+    referenceNo: Text
+    permitType: PermitType
+    applicantId: Id Person
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    status: PermitStatus
+    # Permit-type specific details as JSON, encrypted as one value.
+    details: EncryptedHashedField e Text
+    validFrom: UTCTime
+    validTill: UTCTime
+    permitDate: Day
+    # Each permit type decides what these mean. For PICNIC: vehicle and driving licence.
+    primaryConflictHash: Maybe Text
+    secondaryConflictHash: Maybe Text
+    approvalLevel: ApprovalLevel
+    consentAt: Maybe UTCTime
+    submittedAt: Maybe UTCTime
+    decisionReason: Maybe Text
+    decidedById: Maybe Text
+    decidedByName: Maybe Text
+    decidedAt: Maybe UTCTime
+    qrToken: Maybe (EncryptedHashedField e Text)
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+    applicantId: SecondaryKey
+    referenceNo: "!SecondaryKey"
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+    findByReferenceNo:
+      kvFunction: findOneWithKV
+      where: referenceNo
+    findAllByApplicantId:
+      kvFunction: findAllWithOptionsKV
+      where: applicantId
+      orderBy:
+        field: createdAt
+        order: desc
+
+  beamFields:
+    qrToken:
+      qrTokenEncrypted: Maybe Text
+      qrTokenHash: Maybe DbHash
+
+  fromTType:
+    qrToken: EncryptedHashed <$> (Encrypted <$> qrTokenEncrypted) <*> qrTokenHash|E
+
+  toTType:
+    qrTokenEncrypted: (qrToken <&> unEncrypted . (.encrypted))|E
+    qrTokenHash: (qrToken <&> (.hash))|E
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+    - GENERATE_INDEXES
+
+  extraIndexes:
+    - columns: [merchantOperatingCityId, permitType, status, permitDate]
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+
+PermitConfig:
+  tableName: permit_config
+  derives: "Generic,Show,Eq,ToJSON,FromJSON"
+
+  fields:
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    permitType: PermitType
+    enabled: Bool
+    referencePrefix: Text
+    rejectionReasons: "[Text]"
+    emergencyContacts: "[EmergencyContact]"
+    maxResubmissions: Int
+    recordEvents: Maybe Bool
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    merchantOperatingCityId: PrimaryKey
+    permitType: PrimaryKey
+
+  beamType:
+    emergencyContacts: Value
+
+  toTType:
+    emergencyContacts: Kernel.Prelude.toJSON emergencyContacts|E
+
+  fromTType:
+    emergencyContacts: fromMaybe [] (Kernel.Utils.JSON.valueToMaybe emergencyContacts)|E
+
+  sqlType:
+    rejectionReasons: text[]
+    emergencyContacts: json
+
+  default:
+    enabled: "false"
+    referencePrefix: "'PMT'"
+    rejectionReasons: "'{}'"
+    emergencyContacts: "'[]'"
+    maxResubmissions: "0"
+    recordEvents: "true"
+
+  queries:
+    findByMerchantOpCityIdAndPermitType:
+      kvFunction: findOneWithKV
+      where:
+        and: [merchantOperatingCityId, permitType]
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+
+PermitRule:
+  tableName: permit_rule
+  derives: "Generic,Show,Eq,ToJSON,FromJSON"
+
+  fields:
+    id: Id PermitRule
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    permitType: PermitType
+    code: Text
+    stages: "[PermitRuleStage]"
+    conditions: Value
+    outcome: PermitRuleOutcome
+    outcomeValue: Maybe Text
+    clause: Maybe Text
+    priority: Int
+    enabled: Bool
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+
+  sqlType:
+    stages: text[]
+    conditions: json
+
+  default:
+    priority: "0"
+    enabled: "true"
+
+  queries:
+    findAllByMerchantOpCityIdAndPermitType:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantOperatingCityId, permitType]
+
+  extraOperations:
+    - GENERATE_INDEXES
+
+  extraIndexes:
+    - columns: [merchantOperatingCityId, permitType, code]
+      unique: true
+
+  excludedFields: [merchantId, merchantOperatingCityId]

@@ -40,10 +40,9 @@ sendScheduledRidePopupToRider Job {id, jobInfo} = withLogTag ("JobId-" <> id.get
   let jobData = jobInfo.jobData
       bookingId = jobData.bookingId
   booking <- runInReplica $ QBooking.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
-  case booking.status of
-    DTB.CANCELLED -> terminateJob
-    DTB.REALLOCATED -> terminateJob
-    _ -> do
+  if booking.status `elem` (DTB.CANCELLED : Fields.replacedBookingStatuses)
+    then terminateJob
+    else do
       void $ notifyAboutScheduledRide booking
       return Complete
   where

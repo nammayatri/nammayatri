@@ -32,7 +32,6 @@ import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSPassTicketStatistics as FRFSPassTicketStatistics
 import qualified SharedLogic.FRFSSeatBooking as SeatBooking
 import qualified SharedLogic.FRFSUtils as FRFSUtils
-import SharedLogic.SharedCab (isSharedCabBooking)
 import qualified Storage.CachedQueries.FRFSConfig as CQFRFS
 import Storage.CachedQueries.FRFSVehicleServiceTier as QFRFSVehicleServiceTier
 import qualified Storage.CachedQueries.JourneyLeg as CQJourneyLeg
@@ -79,9 +78,6 @@ validateRescheduleEligibility oldBooking newTripId newFromCode newToCode newRout
   serviceTierType <-
     FRFSUtils.getServiceTierTypeFromRouteStationsJson oldBooking.routeStationsJson
       & fromMaybeM (InvalidRequest "Cannot determine service tier for this booking, reschedule not supported")
-  -- A shared cab has no trip to move to; its cab comes from allocation, not a schedule.
-  when (isSharedCabBooking oldBooking) $
-    throwError $ InvalidRequest "Reschedule is not supported for shared cab bookings"
   vst <-
     QFRFSVehicleServiceTier.findByServiceTierAndMerchantOperatingCityIdAndIntegratedBPPConfigId serviceTierType oldBooking.merchantOperatingCityId integratedBppConfig.id
       >>= fromMaybeM (InvalidRequest "Reschedule is not enabled for this route/vehicle/service tier")
@@ -245,6 +241,14 @@ refreshJourneyLegDataOnReschedule oldLeg newSearchId stagingBooking tripId newRo
   -- (All GIMS/compute failures happen above, before any write, so they can never produce a partial state.)
   oldRouteDetails <- QRouteDetails.findAllByJourneyLegId Nothing Nothing oldLeg.id.getId
   mbOldJourney <- QJourney.findByPrimaryKey oldLeg.journeyId
+  -- The journey's expiry is the latest ticket validity (frfs_ticket.valid_till, the QR validity; the booking's valid_till
+  -- is only the confirm deadline) across the new booking and the journey's other FRFS legs. Set directly, since
+  -- updateLongestJourneyExpiryTimeWithTickets never moves it earlier (a trip moved earlier would keep the old one).
+  otherLegs <- filter (\leg -> leg.id /= oldLeg.id) <$> QJourneyLeg.getJourneyLegs oldLeg.journeyId
+  otherLegBookings <- catMaybes <$> mapM (QFRFSTicketBooking.findBySearchId . Id) (mapMaybe (.legSearchId) otherLegs)
+  journeyTickets <- QTicket.findAllByTicketBookingIds (stagingBooking.id : map (.id) otherLegBookings)
+  let hasNewTickets = any (\ticket -> ticket.frfsTicketBookingId == stagingBooking.id) journeyTickets
+      mbNewExpiry = if hasNewTickets then Just (maximum (map (.validTill) journeyTickets)) else Nothing
   mbRiderConfig <- if now < boardingT then getConfig (RiderConfigDimensions {merchantOperatingCityId = stagingBooking.merchantOperatingCityId.getId}) Nothing else pure Nothing
   when (isNothing mbOldJourney) $
     logWarning $ "FRFSReschedule:refreshJourneyLegDataOnReschedule journey not found journeyId=" <> oldLeg.journeyId.getId
@@ -310,13 +314,14 @@ refreshJourneyLegDataOnReschedule oldLeg newSearchId stagingBooking tripId newRo
             DRouteDetails.trackingStatusLastUpdatedAt = Just now,
             DRouteDetails.updatedAt = now
           }
-      -- (3) journey row: start/end/duration reflect the new trip; a rescheduled trip is not over, so its status follows the new departure
+      -- (3) journey row: start/end/duration and expiry reflect the new trip; a rescheduled trip is not over, so its status follows the new departure
       rescheduledStatus journey
         | journey.status `elem` [DJourney.CANCELLED, DJourney.FAILED, DJourney.EXPIRED] = journey.status
         | (mbRiderConfig >>= (.frfsKeepJourneyConfirmedUntilDeparture)) == Just True = DJourney.CONFIRMED
         | otherwise = DJourney.INPROGRESS
-      writeNewJourney journey =
+      writeNewJourney journey = do
         QJourney.updateTripTimesAndStatus (rescheduledStatus journey) (Just boardingT) (Just alightingT) (Just . Seconds . round $ diffUTCTime alightingT boardingT) journey.id
+        whenJust mbNewExpiry (QJourney.updateJourneyExpiryTime journey.id)
       restoreJourney journey =
         QJourney.updateTripTimesAndStatus journey.status journey.startTime journey.endTime journey.estimatedDuration journey.id
   eWrite <-

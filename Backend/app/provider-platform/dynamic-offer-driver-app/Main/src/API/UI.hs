@@ -49,11 +49,14 @@ import qualified API.Action.UI.LmsModule as LmsModule
 import qualified API.Action.UI.Merchant as Merchant
 import qualified API.Action.UI.MerchantDocument as MerchantDocument
 import qualified API.Action.UI.MeterRide as MeterRide
+import qualified API.Action.UI.NudgeRide as NudgeRide
+import qualified API.Action.UI.OnlineTime as OnlineTime
 import qualified API.Action.UI.OperationHub as OH
 import qualified API.Action.UI.Operator as Operator
 import qualified API.Action.UI.PaymentCustomer as PaymentCustomer
 import qualified API.Action.UI.PayoutDriverStatus as PayoutDriverStatus
 import qualified API.Action.UI.Penalty as Penalty
+import qualified API.Action.UI.Permit as CitizenPermit
 import qualified API.Action.UI.PersonDefaultEmergencyContact as PersonDefaultEmergencyContact
 import qualified API.Action.UI.PickupInstructions as PickupInstructions
 import qualified API.Action.UI.PolicyDocument as PolicyDocument
@@ -63,7 +66,6 @@ import qualified API.Action.UI.Reels as Reels
 import qualified API.Action.UI.ReferralPayout as ReferralPayout
 import qualified API.Action.UI.RideEvidence as RideEvidence
 import qualified API.Action.UI.SearchRoute as SearchRoute
-import qualified API.Action.UI.SharedCab as SharedCab
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.SpecialLocation as SpecialLocation
 import qualified API.Action.UI.SpecialLocationWarrior as SpecialLocationWarrior
@@ -171,6 +173,7 @@ type API =
            :<|> DriverCoins.API
            :<|> DriverIncentiveCoins.API
            :<|> IncentiveJourney.API
+           :<|> CitizenPermit.API
            :<|> RideSummary.API
            :<|> City.API
            :<|> LmsModule.API
@@ -220,10 +223,11 @@ type API =
            :<|> DriverFyEarnings.API
            :<|> PaymentCustomer.API
            :<|> SearchRoute.API
+           :<|> OnlineTime.API
            :<|> Dispatcher.API
            :<|> PublicTransport.API
            :<|> TicketVerify.API
-           :<|> SharedCab.API
+           :<|> NudgeRide.API
        )
 
 handler :: FlowServer API
@@ -268,6 +272,7 @@ handler =
     :<|> DriverCoins.handler
     :<|> DriverIncentiveCoins.handler
     :<|> IncentiveJourney.handler
+    :<|> CitizenPermit.handler
     :<|> RideSummary.handler
     :<|> City.handler
     :<|> LmsModule.handler
@@ -317,7 +322,8 @@ handler =
     :<|> DriverFyEarnings.handler
     :<|> PaymentCustomer.handler
     :<|> SearchRoute.handler
+    :<|> OnlineTime.handler
     :<|> Dispatcher.handler
     :<|> PublicTransport.handler
     :<|> TicketVerify.handler
-    :<|> SharedCab.handler
+    :<|> NudgeRide.handler

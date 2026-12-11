@@ -34,7 +34,6 @@ Account:
     status: AccountStatus
     description: Maybe Text
     merchantId: Text
-    merchantOperatingCityId: Text
     createdAt: UTCTime
     updatedAt: UTCTime
 

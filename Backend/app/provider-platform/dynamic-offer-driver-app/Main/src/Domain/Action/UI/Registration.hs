@@ -24,6 +24,8 @@ module Domain.Action.UI.Registration
     auth,
     authWithOtp,
     registerAppAttestKey,
+    resolveAuthMerchantAndCity,
+    resolveSignatureAuthMerchantAndCity,
     verify,
     resend,
     logout,
@@ -42,6 +44,8 @@ module Domain.Action.UI.Registration
     operatorLinkTempCodeTtl,
     shareLinkTempAppCodeCfg,
     driverTempAppCodeCfg,
+    getDriverTempAppCodeCfg,
+    getRedeemTempAppCodeCfg,
     operatorLinkTempAppCodeCfg,
     extractClientIP,
     isIPBlocked,
@@ -364,9 +368,7 @@ runGimsEmployeeLogin req' mbBundleVersion mbClientVersion mbClientConfigVersion 
   smsCfg <- asks (.smsCfg)
   deploymentVersion <- asks (.version)
   mbCloudType <- asks (.cloudType)
-  let merchantId = Id req'.merchantId :: Id DO.Merchant
-  merchant <- QMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant req'.merchantOperatingCity
+  (merchant, merchantOpCityId) <- resolveAuthMerchantAndCity req'.identifierType req'.merchantId req'.merchantOperatingCity
   integratedBPPConfig <- findFirstIbppConfigByCityAndVehicle merchantOpCityId (show BUS)
   baseUrl <- getGimsBaseUrl integratedBPPConfig
   let gtfsId = integratedBPPConfig.feedKey
@@ -428,11 +430,29 @@ legacyPartnerMerchantRemap merchantId mbCity
   | merchantId == "2e8eac28-9854-4f5d-aea6-a2f6502cfe37" = ("7f7896dd-787e-4a0b-8675-e9e6fe93bb8f", Just (City.City "Kochi"))
   | otherwise = (merchantId, mbCity)
 
-registerAppAttestKey :: Maybe Text -> Attestation.RegisterKeyReq -> Flow Attestation.RegisterKeyRes
-registerAppAttestKey mbXForwardedFor attestReq = do
-  let (merchantIdText, mbCity) = legacyPartnerMerchantRemap attestReq.merchantId attestReq.city
+-- | Merchant and city for a login. Shared by the handlers and the cross-cloud proxy.
+-- GIMS logins skip the legacy partner remap, as before.
+resolveAuthMerchantAndCity :: Maybe SP.IdentifierType -> Text -> Maybe Context.City -> Flow (DO.Merchant, Id DMOC.MerchantOperatingCity)
+resolveAuthMerchantAndCity mbIdentifierType merchantIdText mbCity = do
+  let (servedMerchantId, servedCity)
+        | isGimsLogin = (merchantIdText, mbCity)
+        | otherwise = legacyPartnerMerchantRemap merchantIdText mbCity
+  merchant <- QMerchant.findById (Id servedMerchantId) >>= fromMaybeM (MerchantNotFound servedMerchantId)
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant servedCity
+  pure (merchant, merchantOpCityId)
+  where
+    isGimsLogin = mbIdentifierType `elem` [Just SP.GIMS_EMAIL_PASSWORD, Just SP.GIMS_EMPLOYEE_ID_PASSWORD]
+
+-- | Merchant and city for a signature login (no legacy remap). Shared with the proxy.
+resolveSignatureAuthMerchantAndCity :: Text -> Maybe Context.City -> Flow (DO.Merchant, Id DMOC.MerchantOperatingCity)
+resolveSignatureAuthMerchantAndCity merchantIdText mbCity = do
   merchant <- QMerchant.findById (Id merchantIdText) >>= fromMaybeM (MerchantNotFound merchantIdText)
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant mbCity
+  pure (merchant, merchantOpCityId)
+
+registerAppAttestKey :: Maybe Text -> Attestation.RegisterKeyReq -> Flow Attestation.RegisterKeyRes
+registerAppAttestKey mbXForwardedFor attestReq = do
+  (merchant, merchantOpCityId) <- resolveAuthMerchantAndCity Nothing attestReq.merchantId attestReq.city
   mbClientIP <- extractClientIP mbXForwardedFor
   mbAttestationConfig <- SAttestation.findAttestationConfig merchantOpCityId
   Attestation.registerKey (cast merchant.id) (cast merchantOpCityId) mbAttestationConfig mbClientIP attestReq
@@ -460,11 +480,7 @@ authWithOtp isDashboard req' mbBundleVersion mbClientVersion mbClientConfigVersi
   let identifierType = fromMaybe SP.MOBILENUMBER req'.identifierType
 
   smsCfg <- asks (.smsCfg)
-  let merchantId = Id req.merchantId :: Id DO.Merchant
-  merchant <-
-    QMerchant.findById merchantId
-      >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant req.merchantOperatingCity
+  (merchant, merchantOpCityId) <- resolveAuthMerchantAndCity req'.identifierType req'.merchantId req'.merchantOperatingCity
   whenJust mbClientIP $ \clientIP -> do
     logInfo $ "Driver auth request from IP: " <> clientIP
     ipBlocked <- isIPBlocked merchantOpCityId.getId clientIP
@@ -555,7 +571,7 @@ authWithOtp isDashboard req' mbBundleVersion mbClientVersion mbClientConfigVersi
       let entityId = getId $ person.id
           useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
           scfg = sessionConfig smsCfg
-          mkId = getId merchantId
+          mkId = getId merchant.id
           medium = castChannelToMedium otpChannel
       token <- makeSession scfg entityId mkId SR.USER useFakeOtpM merchantOpCityId.getId medium SR.OTP
       _ <- QR.create token
@@ -653,6 +669,7 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             dailyCancellationRateBlockingCooldown = Nothing,
             weeklyCancellationRateBlockingCooldown = Nothing,
             blockReasonFlag = Nothing,
+            onNudgeRide = Nothing,
             onRideTripCategory = Nothing,
             preferredPrimarySpecialLocId = Nothing,
             preferredSecondarySpecialLocIds = [],
@@ -686,6 +703,8 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             dailyExtraKms = Nothing,
             weeklyExtraKms = Nothing,
             onboardingAs = Nothing,
+            onboardingType = Nothing,
+            fleetSeeker = Nothing,
             tollRouteBlockedTill = Nothing,
             approved = Nothing,
             docsVerificationStatusUpdatedAt = Just now,
@@ -799,6 +818,7 @@ makePerson req transporterConfig mbBundleVersion mbClientVersion mbClientConfigV
         maskedMobileDigits = fmap (takeEnd 4) req.mobileNumber,
         nyClubConsent = Just False,
         reactBundleVersion = mbReactBundleVersion,
+        clientFeatures = Nothing,
         cloudType = mbCloudType,
         operatorBadgeToken = Nothing,
         acceptedPolicies = Nothing
@@ -1114,6 +1134,9 @@ logout ::
     Metrics.CoreMetrics m,
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    HasField "kafkaClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "kafkaClickhouseEnv" r CH.ClickhouseEnv,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Redis.HedisLTSFlowEnv r
   ) =>
@@ -1213,10 +1236,7 @@ signatureAuth req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVers
   mobileNumber <- req.mobileNumber & fromMaybeM (InvalidRequest "MobileNumber is required for signature auth")
   deploymentVersion <- asks (.version)
   cloudType <- asks (.cloudType)
-  merchant <-
-    QMerchant.findById (Id req.merchantId)
-      >>= fromMaybeM (MerchantNotFound (req.merchantId))
-  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant req.merchantOperatingCity
+  (merchant, merchantOpCityId) <- resolveSignatureAuthMerchantAndCity req.merchantId req.merchantOperatingCity
   mobileNumberDecrypted <- decryptAES128 merchant.cipherText mobileNumber
   let reqWithMobileNumber = req {mobileNumber = Just mobileNumberDecrypted}
   mobileNumberHash <- getDbHash mobileNumberDecrypted
@@ -1265,6 +1285,25 @@ driverTempAppCodeCfg =
       globalFailureWindowSeconds = 60
     }
 
+-- | The settings before the code was made unguessable and single use, kept while enforceSecurityChecks is off.
+legacyDriverTempAppCodeCfg :: TempAppCodeCfg
+legacyDriverTempAppCodeCfg =
+  driverTempAppCodeCfg
+    { codeStrategy = NumericCounter 10000,
+      consumeOnRead = False
+    }
+
+getDriverTempAppCodeCfg :: HasFlowEnv m r '["enforceSecurityChecks" ::: Bool] => m TempAppCodeCfg
+getDriverTempAppCodeCfg = do
+  enforce <- asks (.enforceSecurityChecks)
+  pure $ if enforce then driverTempAppCodeCfg else legacyDriverTempAppCodeCfg
+
+-- | Redemption had no global failure limit before; it applies only while enforceSecurityChecks is on.
+getRedeemTempAppCodeCfg :: HasFlowEnv m r '["enforceSecurityChecks" ::: Bool] => TempAppCodeCfg -> m TempAppCodeCfg
+getRedeemTempAppCodeCfg cfg = do
+  enforce <- asks (.enforceSecurityChecks)
+  pure $ if enforce then cfg else cfg {globalFailureLimit = maxBound}
+
 operatorLinkTempAppCodeCfg :: TempAppCodeCfg
 operatorLinkTempAppCodeCfg =
   driverTempAppCodeCfg
@@ -1296,7 +1335,8 @@ generateTempAppCode cfg personId = do
 
 getToken :: GetTokenReq -> Flow AuthRes
 getToken req = do
-  mbPersonId <- TempAppCode.redeemTempAppCode operatorLinkTempAppCodeCfg req.appSecretCode
+  redeemCfg <- getRedeemTempAppCodeCfg operatorLinkTempAppCodeCfg
+  mbPersonId <- TempAppCode.redeemTempAppCode redeemCfg req.appSecretCode
   personId <- Id <$> mbPersonId & fromMaybeM (InvalidRequest "Invalid or expired code")
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   -- An unverified token (a pending or failed OTP login) is refused by every authenticated API.

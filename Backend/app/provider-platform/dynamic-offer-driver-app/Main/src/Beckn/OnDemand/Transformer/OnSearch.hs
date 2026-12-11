@@ -12,6 +12,7 @@ import qualified Domain.Action.Beckn.Search
 import Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.FarePolicy as Fields
 import EulerHS.Prelude hiding (id)
+import qualified Kernel.External.Maps
 import qualified Kernel.Prelude
 import qualified Kernel.Types.App
 import qualified Kernel.Types.Beckn.Context
@@ -59,7 +60,7 @@ tfCatalogProviders res bppConfig isValueAddNP = do
       providerPayments_ = Just $ mkPayment res.provider bppConfig Nothing (Beckn.OnDemand.Utils.Common.pickAdvertisedPaymentInstrument (show bppConfig.collectedBy) res.paymentMethodsInfo)
       providerDescriptor_ = Just $ Beckn.OnDemand.Utils.Common.mkProviderDescriptor res.provider
       pricings = (map (Beckn.OnDemand.Utils.Common.convertEstimateToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.estimates) <> (map (Beckn.OnDemand.Utils.Common.convertQuoteToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.quotes)
-      providerFulfillments_ = map (tfProviderFulfillments res) pricings & Just
+      providerFulfillments_ = map (tfProviderFulfillments res isValueAddNP) pricings & Just
       providerItems_ = Just $ map (tfProviderItems res isValueAddNP) pricings
       allTripCategories = Data.List.nubBy (\a b -> BecknV2.OnDemand.Utils.Common.tripCategoryToCategoryCode a == BecknV2.OnDemand.Utils.Common.tripCategoryToCategoryCode b) $ map (.tripCategory) pricings
       providerCategories_ = Just $ map BecknV2.OnDemand.Utils.Common.mkCategory allTripCategories
@@ -79,8 +80,8 @@ tfItemPrice pricing = do
     then Nothing
     else Just returnData
 
-tfProviderFulfillments :: Domain.Action.Beckn.Search.DSearchRes -> Beckn.OnDemand.Utils.Common.Pricing -> BecknV2.OnDemand.Types.Fulfillment
-tfProviderFulfillments res pricing = do
+tfProviderFulfillments :: Domain.Action.Beckn.Search.DSearchRes -> Bool -> Beckn.OnDemand.Utils.Common.Pricing -> BecknV2.OnDemand.Types.Fulfillment
+tfProviderFulfillments res isValueAddNP pricing = do
   let fulfillmentAgent_ = Nothing
       fulfillmentCustomer_ = Nothing
       fulfillmentId_ = Just pricing.pricingId
@@ -89,7 +90,10 @@ tfProviderFulfillments res pricing = do
       -- duration so the BAP knows this is a scheduled fulfillment with a pickup window.
       isScheduled = res.startTime > res.now
       mbScheduledPickupDuration = if isScheduled then Just (BUtils.formatTimeDifference res.transporterConfig.scheduleRideBufferTime) else Nothing
-      fulfillmentStops_ = Beckn.OnDemand.Utils.Common.mkStops res.fromLocation res.toLocation res.stops res.startTime mbScheduledPickupDuration
+      -- Addresses are for external BAPs; our own BAP does not read on_search stops, so it keeps the coordinates-only payload.
+      fulfillmentStops_
+        | isValueAddNP = Beckn.OnDemand.Utils.Common.mkStops (Kernel.External.Maps.getCoordinates res.fromLocation) (Kernel.External.Maps.getCoordinates <$> res.toLocation) (map Kernel.External.Maps.getCoordinates res.stops) res.startTime mbScheduledPickupDuration
+        | otherwise = Beckn.OnDemand.Utils.Common.mkStops' res.fromLocation res.toLocation res.stops Nothing Nothing (Just res.startTime) mbScheduledPickupDuration
       fulfillmentTags_ = Beckn.OnDemand.Utils.Common.mkVehicleTags pricing.vehicleServiceTierAirConditioned pricing.isAirConditioned (pricing.fareParams >>= (.driverCancellationNotAllowed)) (pricing.farePolicy >>= (.luggageFitEnabled))
       fulfillmentType_ = Just pricing.fulfillmentType
       fulfillmentVehicle_ = tfVehicle pricing

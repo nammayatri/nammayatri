@@ -272,6 +272,7 @@ computeAirportPerKmFare merchantId merchantOpCityId gateLatLong pickupGateId cal
         SFC.calculateFareParameters
           SFC.CalculateFareParametersParams
             { farePolicy = fullFarePolicy,
+              sharing = Nothing,
               computationPhase = SFC.FCEstimate,
               mbCapConfig = Nothing,
               mbEstimateFareParams = Nothing,
@@ -291,6 +292,7 @@ computeAirportPerKmFare merchantId merchantOpCityId gateLatLong pickupGateId cal
               petCharges = Nothing,
               addOnCharges = Nothing,
               negotiatedFareDelta = Nothing,
+              rideEditCharge = Nothing,
               nightShiftCharge = Nothing,
               estimatedCongestionCharge = Nothing,
               isScheduled = False,

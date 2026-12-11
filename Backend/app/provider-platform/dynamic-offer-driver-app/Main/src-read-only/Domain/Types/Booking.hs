@@ -26,6 +26,7 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import qualified Kernel.Utils.Common
 import Kernel.Utils.TH
+import qualified Lib.Payment.Domain.Types.Offer
 import qualified Lib.Types.SpecialLocation
 import qualified Lib.Yudhishthira.Types
 import qualified SharedLogic.Type
@@ -41,6 +42,7 @@ data Booking = Booking
     bapUri :: Kernel.Prelude.Text,
     billingCategory :: SharedLogic.Type.BillingCategory,
     bookingDeposit :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    bookingType :: Domain.Types.Booking.BookingType,
     businessEmailDomain :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     cancellationDuesCommission :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     cancellationDuesCommissionTaxBreakup :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxBreakup,
@@ -68,6 +70,8 @@ data Booking = Booking
     fareParams :: Domain.Types.FareParameters.FareParameters,
     fareSettlementType :: Kernel.Prelude.Maybe Lib.Types.SpecialLocation.FareSettlementType,
     financeInvoiceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fixedPriceIncludedCharges :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    fixedPriceRedemptionMethod :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Offer.DriverRedemptionMethod,
     fromLocGeohash :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     fromLocation :: Domain.Types.Location.Location,
     hasStops :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -149,11 +153,13 @@ data BookingStatus
   | COMPLETED
   | CANCELLED
   | REALLOCATED
+  | RESCHEDULED
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data BookingType
   = SpecialZoneBooking
   | NormalBooking
+  | NudgeRide
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BookingStatus)

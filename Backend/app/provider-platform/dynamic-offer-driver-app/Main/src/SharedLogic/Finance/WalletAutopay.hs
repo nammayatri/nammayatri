@@ -37,7 +37,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import SharedLogic.DriverFee (getStartTimeAndEndTimeRange, roundToHalf)
-import SharedLogic.Finance.WalletAccount (autopayTriggerBalance, isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (autopayTriggerBalance, isDriverWalletSubscriptionCity)
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.DriverPlan as QDPlan
@@ -69,7 +69,7 @@ ensureAutopayRecharge ::
   m (Maybe DDF.DriverFee)
 ensureAutopayRecharge transporterConfig person mbVariant balance = do
   let dwc = transporterConfig.driverWalletConfig
-  walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
   if not walletSubscriptionCity
     then pure Nothing
     else do
@@ -147,6 +147,7 @@ ensureAutopayRecharge transporterConfig person mbVariant balance = do
             collectedBy = Nothing,
             collectedAt = Nothing,
             collectedAtVendorId = Nothing,
+            fleetOwnerId = Nothing,
             offerId = Nothing,
             planOfferTitle = Nothing,
             billNumber = Nothing,

@@ -119,6 +119,15 @@ parseEvent merchantId reqMsg context = do
       origin' <- traverse (Utils.buildLocation' merchantId) originStop
       let destinationStop = Utils.getDropLocation fulfillmentStops
       destination' <- traverse (Utils.buildLocation' merchantId) destinationStop
+      -- A stop change carries the EDIT_STOPS tag and its stops as INTERMEDIATE_STOPs, ordered by stop id.
+      -- Without the tag this stays a destination edit, whatever intermediate stops the message holds.
+      stops' <-
+        if isJust (Utils.getTag Tag.EDIT_STOPS reqMsg.updateReqMessageOrder.orderTags)
+          then do
+            let isIntermediate stop = stop.stopType == Just (show Enums.INTERMEDIATE_STOP)
+                stopOrder stop = stop.stopId >>= (Kernel.Prelude.readMaybe . toString) :: Maybe Int
+            Just <$> traverse (Utils.buildLocation' merchantId) (sortOn stopOrder (filter isIntermediate fulfillmentStops))
+          else pure Nothing
       orderStatus <- reqMsg.updateReqMessageOrder.orderStatus & fromMaybeM (InvalidRequest "orderStatus not found")
       messageId <- Utils.getMessageId context
       status <- castOrderStatus orderStatus
@@ -130,6 +139,7 @@ parseEvent merchantId reqMsg context = do
               rideId = mbRideId,
               origin',
               destination',
+              stops',
               status,
               bapBookingUpdateRequestId = messageId,
               transactionId

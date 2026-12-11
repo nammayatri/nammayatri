@@ -4,7 +4,6 @@ module API.Internal
   )
 where
 
-import qualified API.Action.UI.SharedCabInternal as SharedCabInternal
 import qualified API.Internal.Auth as Auth
 import qualified API.Internal.BetterDriverSearch as BetterDriverSearch
 import qualified API.Internal.BlackListedDrivers as BlackListedDrivers
@@ -44,6 +43,7 @@ import qualified API.Internal.RideFeedback as RideFeedback
 import qualified API.Internal.RiderConsent as RiderConsent
 import qualified API.Internal.SearchTryPoolStats as SearchTryPoolStats
 import qualified API.Internal.SendEmailOTP as SendEmailOTP
+import qualified API.Internal.SendPasswordResetEmail as SendPasswordResetEmail
 import qualified API.Internal.SendSMS as SendSMS
 import qualified API.Internal.SendWelcomeEmail as SendWelcomeEmail
 import qualified API.Internal.SpecialLocationList as SpecialLocationList
@@ -104,6 +104,7 @@ type API =
            :<|> SendSMS.API
            :<|> SendEmailOTP.API
            :<|> SendWelcomeEmail.API
+           :<|> SendPasswordResetEmail.API
            :<|> VerifyEmailUpdate.API
            :<|> PersonCreate.API
            :<|> InMemManagement.API
@@ -116,7 +117,6 @@ type API =
            :<|> SearchTryPoolStats.API
            :<|> VehicleServiceTierList.API
            :<|> BetterDriverSearch.API
-           :<|> SharedCabInternal.API
            :<|> VehicleTripOwner.API
        )
 
@@ -163,6 +163,7 @@ handler =
     :<|> SendSMS.handler
     :<|> SendEmailOTP.handler
     :<|> SendWelcomeEmail.handler
+    :<|> SendPasswordResetEmail.handler
     :<|> VerifyEmailUpdate.handler
     :<|> PersonCreate.handler
     :<|> InMemManagement.handler
@@ -175,5 +176,4 @@ handler =
     :<|> SearchTryPoolStats.handler
     :<|> VehicleServiceTierList.handler
     :<|> BetterDriverSearch.handler
-    :<|> SharedCabInternal.handler
     :<|> VehicleTripOwner.handler

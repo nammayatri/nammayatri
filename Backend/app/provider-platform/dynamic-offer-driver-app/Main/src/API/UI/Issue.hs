@@ -10,6 +10,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DR
+import Domain.Types.TransporterConfig (KaptureCallbackConfig (..))
 import Environment
 import EulerHS.Prelude hiding (elem, id)
 import qualified IssueManagement.API.UI.Issue as IA
@@ -146,13 +147,24 @@ driverIssueHandle =
       mbUpdateTicketStatus = Just castUpdateTicketStatus,
       mbUpdateTicketCsat = Just castUpdateTicketCsat,
       mbKapturePullTicket = Just (\mId moCityId req -> TT.kapturePullTicket (cast mId) (cast moCityId) req),
-      mbUseKaptureAsSourceForOngoingIssues = Just getUseKaptureFlag
+      mbUseKaptureAsSourceForOngoingIssues = Just getUseKaptureFlag,
+      mbSyncChatOnResolved = Just (getKaptureCallbackFlag (.syncChatOnResolved) True),
+      mbDriverPendingAsInProgress = Just (getKaptureCallbackFlag (.driverPendingAsInProgress) False)
     }
 
 getUseKaptureFlag :: Id Common.MerchantOperatingCity -> Flow Bool
 getUseKaptureFlag mocId = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
   pure $ fromMaybe False transporterConfig.useKaptureAsSourceForOngoingIssues
+
+getKaptureCallbackFlag ::
+  (KaptureCallbackConfig -> Maybe Bool) ->
+  Bool ->
+  Id Common.MerchantOperatingCity ->
+  Flow Bool
+getKaptureCallbackFlag field def mocId = do
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
+  pure $ fromMaybe def (transporterConfig.kaptureCallbackConfig >>= field)
 
 isXyneTicketService :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> Flow Bool
 isXyneTicketService _merchantId mocId = do
@@ -353,7 +365,7 @@ castRideInfo merchantId merchantOpCityId rideId = do
 -- Driver-app does not fan out ticket writes to a secondary provider, so
 -- create returns the primary response paired with 'Nothing' and update
 -- ignores the trailing secondary-ticketId argument.
-castCreateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.CreateTicketReq -> Flow (TIT.CreateTicketResp, Maybe Text)
+castCreateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.CreateTicketReq -> Flow (TIT.CreateTicketResp, Maybe TIT.CreateTicketResp)
 castCreateTicket merchantId merchantOpCityId req = do
   resp <- TT.createTicket (cast merchantId) (cast merchantOpCityId) req
   pure (resp, Nothing)
@@ -388,7 +400,7 @@ issueReportDriverList :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatin
 issueReportDriverList (driverId, merchantId, merchantOpCityId) language mbIssueListType mbLimit mbOffset = withFlowHandlerAPI $ Common.issueReportList (cast driverId, cast merchantId, cast merchantOpCityId) language driverIssueHandle Common.DRIVER mbIssueListType mbLimit mbOffset
 
 fetchMedia :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Text -> FlowHandler Text
-fetchMedia (driverId, merchantId, _) filePath = withFlowHandlerAPI $ Common.fetchMedia (cast driverId, cast merchantId) filePath
+fetchMedia (driverId, merchantId, _) filePath = withFlowHandlerAPI $ Common.fetchMedia (cast driverId, cast merchantId) driverIssueHandle filePath
 
 mediaFileDownloadLink :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Id Domain.IssueReport -> Text -> FlowHandler Common.MediaFileDownloadLinkRes
 mediaFileDownloadLink (driverId, merchantId, _) issueReportId mediaFileId =

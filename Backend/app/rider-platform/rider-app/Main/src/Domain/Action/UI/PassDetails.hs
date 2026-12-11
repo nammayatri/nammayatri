@@ -1,5 +1,4 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
 
 module Domain.Action.UI.PassDetails
   ( getGetOrganizations,
@@ -27,7 +26,6 @@ import qualified Domain.Types.FRFSRouteFareProduct as Fields
 import qualified Domain.Types.FRFSRouteStopStageFare as Fields
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DMerchant
-import qualified Domain.Types.MerchantOnboardingStepConfig as Fields
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.PassDetails as DPassDetails
 import qualified Domain.Types.PassOrganization as DPassOrganization
@@ -42,7 +40,6 @@ import EulerHS.Prelude hiding (id)
 import qualified EulerHS.Prelude as EHP (withFile)
 import EulerHS.Types (base64Encode)
 import GHC.IO.Handle (hFileSize)
-import GHC.IO.IOMode (IOMode (..))
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
 import Kernel.Beam.Functions as B
@@ -62,9 +59,9 @@ import Kernel.Types.TryException (withTryCatch)
 import Kernel.Utils.Common (fromMaybeM, generateGUID, getCurrentTime, logInfo)
 import qualified Kernel.Utils.Common as Utils
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import qualified SharedLogic.CorporateMembership as SCorporate
 import qualified SharedLogic.External.Nandi.Types as Fields
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SharedCab as SharedCab
 import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
@@ -103,7 +100,8 @@ getGetOrganizations (mbPersonId, _merchantId) passEnumText = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
   person <- B.runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   organizations <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum (DPerson.merchantOperatingCityId person) passEnum
-  pure $ map mkPassOrganizationResp organizations
+  -- corporate shuttle companies are regular-pass organisations too; riders reach them through their work email, not this list
+  pure $ map mkPassOrganizationResp $ filter (not . SCorporate.isCorporateOrg) organizations
 
 mkPassOrganizationResp :: DPassOrganization.PassOrganization -> PassDetailsAPI.GetOrganizationResp
 mkPassOrganizationResp DPassOrganization.PassOrganization {..} =
@@ -231,7 +229,7 @@ processRouteDetails ::
 processRouteDetails _ [] = pure (Nothing, [], Nothing)
 processRouteDetails moid routeDetails = do
   let dedupedRouteDetails = L.nubBy (\a b -> a.srcStopId == b.srcStopId && a.destStopId == b.destStopId) routeDetails
-  integratedBPPConfigs <- SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig moid Enums.BUS DIBC.MULTIMODAL
+  integratedBPPConfigs <- SIBC.findAllIntegratedBPPConfig moid Enums.BUS DIBC.MULTIMODAL
   case Kernel.Prelude.listToMaybe integratedBPPConfigs of
     Nothing -> pure (Nothing, [], Nothing)
     Just integratedBPPConfig -> do

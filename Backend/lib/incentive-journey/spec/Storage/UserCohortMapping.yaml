@@ -39,6 +39,9 @@ UserCohortMapping:
     findByUserId:
       kvFunction: findAllWithKV
       where: userId
+    findAllByCohortMappingId:
+      kvFunction: findAllWithKV
+      where: cohortMappingId
     findByUserIdAndCohortMappingId:
       kvFunction: findOneWithKV
       where:

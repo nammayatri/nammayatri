@@ -8,6 +8,7 @@ import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.FleetOwnerInformation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.InitiatedBy
 import Kernel.External.Encryption
 import qualified Kernel.External.Encryption
@@ -37,13 +38,14 @@ data FleetOwnerInformationT f = FleetOwnerInformationT
     businessLicenseNumber :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     dailyCancellationRateBlockingCooldown :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     disabledReasonFlag :: B.C f (Kernel.Prelude.Maybe Domain.Types.DriverInformation.DisabledReasonFlag),
+    enabledReasonFlag :: B.C f (Kernel.Prelude.Maybe Domain.Types.DriverInformation.EnabledReasonFlag),
     docsVerificationStatusUpdatedAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     enableCashRide :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enabled :: B.C f Kernel.Prelude.Bool,
     fleetDob :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     fleetName :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     fleetOwnerPersonId :: B.C f Kernel.Prelude.Text,
-    fleetType :: B.C f Domain.Types.FleetOwnerInformation.FleetType,
+    fleetType :: B.C f Domain.Types.FleetOwnership.FleetType,
     gstImageId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     gstNumberEncrypted :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     gstNumberHash :: B.C f (Kernel.Prelude.Maybe Kernel.External.Encryption.DbHash),

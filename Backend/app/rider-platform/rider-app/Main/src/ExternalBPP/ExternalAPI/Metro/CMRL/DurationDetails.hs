@@ -1,6 +1,3 @@
-{-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module ExternalBPP.ExternalAPI.Metro.CMRL.DurationDetails where
 
 import Data.Aeson

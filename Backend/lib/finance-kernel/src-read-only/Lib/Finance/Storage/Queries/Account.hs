@@ -17,15 +17,16 @@ import qualified Lib.Finance.Storage.Beam.Account as Beam
 import qualified Lib.Finance.Storage.Beam.BeamFlow
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.Account.Account -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.Account.Account -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.Account.Account] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.Account.Account] -> m ()
 createMany = traverse_ create
 
 findAllByCounterpartyIdsAndType ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  ([Kernel.Prelude.Maybe Kernel.Prelude.Text] -> Kernel.Prelude.Maybe Lib.Finance.Domain.Types.Account.CounterpartyType -> Lib.Finance.Domain.Types.Account.AccountType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.Account.Account])
+  [Kernel.Prelude.Maybe Kernel.Prelude.Text] ->
+  (Kernel.Prelude.Maybe Lib.Finance.Domain.Types.Account.CounterpartyType -> (Lib.Finance.Domain.Types.Account.AccountType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.Account.Account])))
 findAllByCounterpartyIdsAndType counterpartyId counterpartyType accountType subLedger = do
   findAllWithKV
     [ Se.And
@@ -38,7 +39,8 @@ findAllByCounterpartyIdsAndType counterpartyId counterpartyType accountType subL
 
 findByCounterpartyAndTypeAndSubLedger ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe Lib.Finance.Domain.Types.Account.CounterpartyType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Lib.Finance.Domain.Types.Account.AccountType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Account.Account))
+  Kernel.Prelude.Maybe Lib.Finance.Domain.Types.Account.CounterpartyType ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Lib.Finance.Domain.Types.Account.AccountType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Account.Account))))
 findByCounterpartyAndTypeAndSubLedger counterpartyType counterpartyId accountType subLedger = do
   findOneWithKV
     [ Se.And
@@ -49,12 +51,13 @@ findByCounterpartyAndTypeAndSubLedger counterpartyType counterpartyId accountTyp
         ]
     ]
 
-findById :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m (Maybe Lib.Finance.Domain.Types.Account.Account))
+findById :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m (Maybe Lib.Finance.Domain.Types.Account.Account)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByMerchantCounterpartyAndTypeAndSubLedger ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Text -> Kernel.Prelude.Maybe Lib.Finance.Domain.Types.Account.CounterpartyType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Lib.Finance.Domain.Types.Account.AccountType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Account.Account))
+  Kernel.Prelude.Text ->
+  (Kernel.Prelude.Maybe Lib.Finance.Domain.Types.Account.CounterpartyType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Lib.Finance.Domain.Types.Account.AccountType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Account.Account)))))
 findByMerchantCounterpartyAndTypeAndSubLedger merchantId counterpartyType counterpartyId accountType subLedger = do
   findOneWithKV
     [ Se.And
@@ -66,16 +69,16 @@ findByMerchantCounterpartyAndTypeAndSubLedger merchantId counterpartyType counte
         ]
     ]
 
-updateBalance :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Common.HighPrecMoney -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m ())
+updateBalance :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Common.HighPrecMoney -> (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m ())
 updateBalance balance id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.balance balance, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStatus :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.Account.AccountStatus -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m ())
+updateStatus :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.Account.AccountStatus -> (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m ())
 updateStatus status id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m (Maybe Lib.Finance.Domain.Types.Account.Account))
+findByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m (Maybe Lib.Finance.Domain.Types.Account.Account)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.Account.Account -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.Account.Account -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.Account.Account {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -86,7 +89,6 @@ updateByPrimaryKey (Lib.Finance.Domain.Types.Account.Account {..}) = do
       Se.Set Beam.currency currency,
       Se.Set Beam.description description,
       Se.Set Beam.merchantId merchantId,
-      Se.Set Beam.merchantOperatingCityId merchantOperatingCityId,
       Se.Set Beam.status status,
       Se.Set Beam.subLedger subLedger,
       Se.Set Beam.updatedAt _now
@@ -107,7 +109,6 @@ instance FromTType' Beam.Account Lib.Finance.Domain.Types.Account.Account where
             description = description,
             id = Kernel.Types.Id.Id id,
             merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId,
             status = status,
             subLedger = subLedger,
             updatedAt = updatedAt
@@ -125,7 +126,6 @@ instance ToTType' Beam.Account Lib.Finance.Domain.Types.Account.Account where
         Beam.description = description,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.merchantId = merchantId,
-        Beam.merchantOperatingCityId = merchantOperatingCityId,
         Beam.status = status,
         Beam.subLedger = subLedger,
         Beam.updatedAt = updatedAt

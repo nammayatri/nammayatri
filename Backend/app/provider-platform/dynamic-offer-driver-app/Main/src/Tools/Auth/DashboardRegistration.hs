@@ -27,6 +27,7 @@ module Tools.Auth.DashboardRegistration
     dashboardPersonIdByMobile,
     fleetLoginDashboardPersonId,
     assertFleetLoginRole,
+    resolveDashboardAccessType,
     createFleetOwnerDashboardPerson,
     markDashboardPersonVerifiedOnOnboarding,
     adminApprovalRequiredForDriver,
@@ -50,10 +51,13 @@ import qualified API.Types.ProviderPlatform.Management.Person as CommonPerson
 import qualified Dashboard.Common as CommonDashboard
 import Data.List (groupBy, nub, sortOn)
 import qualified Data.Text as T
+import qualified "lib-dashboard" Domain.Action.Dashboard.Person as DDashboardPersonAction
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DRegistration
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified Domain.Types.MerchantPair as Fields
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
+import qualified "lib-dashboard" Domain.Types.Person.Type as DDashboardPersonE (PersonE (..))
 import qualified "lib-dashboard" Domain.Types.Role as DDashboardRole
 import qualified "lib-dashboard" Domain.Types.ServerName as DTServer
 import Kernel.Beam.Functions (runInDashboardDb)
@@ -73,7 +77,7 @@ import qualified "lib-dashboard" Storage.Queries.MerchantPair as QDashboardMerch
 import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified "lib-dashboard" Storage.Queries.RegistrationToken as QDashboardRegToken
 import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
-import Tools.Auth.DashboardUser (DashboardAuthFlow, DashboardUser (..))
+import Tools.Auth.DashboardUser (DashboardAuthFlow, DashboardUser (..), fleetOwnerAccessType)
 import qualified "lib-dashboard" Tools.Error as DashboardError
 
 -- | What the dashboard-side half of these flows needs from the environment.
@@ -105,11 +109,14 @@ issueFleetOwnerAuthToken merchantShortId opCity mobileNumber mobileCountryCode =
   person <-
     QDashboardPerson.findByMobileNumber mobileNumber mobileCountryCode
       >>= fromMaybeM (PersonDoesNotExist mobileNumber)
-  assertFleetLoginRole person
+  accessType <- resolveDashboardAccessType person
+  assertFleetLoginAccessType accessType
   merchant <- merchantByShortId merchantShortId
   unless (opCity `elem` merchant.supportedOperatingCities) $
     throwError (InvalidRequest "Invalid request city is not supported by Merchant")
-  token <- DRegistration.generateToken person.id
+  -- Persons flagged allowMultiSession keep concurrent logins from multiple places; everyone
+  -- else stays single-session (the new token wipes any existing ones).
+  token <- DRegistration.generateToken (fromMaybe False person.allowMultiSession) person.id
   when
     ( person.verified /= Just True
         && merchant.verifyFleetWhileLogin == Just True
@@ -136,13 +143,20 @@ fleetLoginDashboardPersonId mobileNumber mobileCountryCode = runInDashboardDb $ 
   whenJust mbPerson assertFleetLoginRole
   pure $ (.id.getId) <$> mbPerson
 
-assertFleetLoginRole :: BeamFlow m r => DDashboardPerson.Person -> m ()
-assertFleetLoginRole person = do
-  accessType <- case person.dashboardAccessType of
-    Just accessType -> pure accessType
-    Nothing -> (.dashboardAccessType) <$> (QDashboardRole.findById person.roleId >>= fromMaybeM (DashboardError.RoleNotFound person.roleId.getId))
+-- | Resolve a dashboard person's access type, falling back to their role row
+-- when the denormalised @dashboardAccessType@ column is not set.
+resolveDashboardAccessType :: BeamFlow m r => DDashboardPerson.Person -> m DDashboardRole.DashboardAccessType
+resolveDashboardAccessType person = case person.dashboardAccessType of
+  Just accessType -> pure accessType
+  Nothing -> (.dashboardAccessType) <$> (QDashboardRole.findById person.roleId >>= fromMaybeM (DashboardError.RoleNotFound person.roleId.getId))
+
+assertFleetLoginAccessType :: BeamFlow m r => DDashboardRole.DashboardAccessType -> m ()
+assertFleetLoginAccessType accessType =
   unless (accessType `elem` [DDashboardRole.FLEET_OWNER, DDashboardRole.RENTAL_FLEET_OWNER, DDashboardRole.DASHBOARD_OPERATOR]) $
     throwError (InvalidRequest "A user with this mobile number already exists with a different role.")
+
+assertFleetLoginRole :: BeamFlow m r => DDashboardPerson.Person -> m ()
+assertFleetLoginRole person = resolveDashboardAccessType person >>= assertFleetLoginAccessType
 
 -- | Create the dashboard-side fleet owner, mirroring
 -- @createFleetOwnerDashboardOnly@ as provider-dashboard called it after the
@@ -156,12 +170,14 @@ createFleetOwnerDashboardPerson ::
   Text ->
   Text ->
   Text ->
+  Maybe DFO.FleetType ->
   m ()
-createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountryCode personId = runInDashboardDb $ do
+createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountryCode personId mbFleetType = runInDashboardDb $ do
   merchant <- merchantByShortId merchantShortId
+  let fleetRole = fleetOwnerAccessType (fromMaybe DFO.NORMAL_FLEET mbFleetType)
   fleetOwnerRole <-
-    QDashboardRole.findByDashboardAccessType DDashboardRole.FLEET_OWNER
-      >>= fromMaybeM (DashboardError.RoleNotFound $ show DDashboardRole.FLEET_OWNER)
+    QDashboardRole.findByDashboardAccessType fleetRole
+      >>= fromMaybeM (DashboardError.RoleNotFound $ show fleetRole)
   -- the shape provider-dashboard built in buildFleetOwnerRegisterReqV2: a
   -- placeholder name that the register step later overwrites
   let req =
@@ -175,7 +191,7 @@ createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountr
             city = Just opCity,
             email = Nothing
           }
-  DRegistration.createFleetOwnerDashboardOnly fleetOwnerRole merchant req (Id personId)
+  void $ DRegistration.createFleetOwnerDashboardOnly fleetOwnerRole merchant req (Id personId)
 
 -- | Whether the merchant still needs an admin to approve this fleet owner.
 --
@@ -269,11 +285,11 @@ updateDashboardPersonProfile personId mbFirstName mbLastName mbEmail mbMobileNo 
         newEmail <- maybe (pure person.email) (fmap Just . encrypt . T.toLower) mbEmail
         let updatedPerson =
               person
-                { DDashboardPerson.firstName = fromMaybe person.firstName mbFirstName,
-                  DDashboardPerson.lastName = fromMaybe person.lastName mbLastName,
-                  DDashboardPerson.email = newEmail,
-                  DDashboardPerson.mobileNumber = newMobileNumber,
-                  DDashboardPerson.mobileCountryCode = fromMaybe person.mobileCountryCode mbMobileCountryCode
+                { DDashboardPersonE.firstName = fromMaybe person.firstName mbFirstName,
+                  DDashboardPersonE.lastName = fromMaybe person.lastName mbLastName,
+                  DDashboardPersonE.email = newEmail,
+                  DDashboardPersonE.mobileNumber = newMobileNumber,
+                  DDashboardPersonE.mobileCountryCode = fromMaybe person.mobileCountryCode mbMobileCountryCode
                 } ::
                 DDashboardPerson.Person
         QDashboardPerson.updatePerson (Id personId) updatedPerson
@@ -460,8 +476,21 @@ listMerchantScopedPersons merchantShortId city mbSearchStringRaw mbLimit mbOffse
 -- with nothing written on either side. Only an infrastructure failure between
 -- the two writes can still orphan a person, which no ordering can prevent
 -- without a distributed transaction.
-assertOperatorRegistrable :: RegistrationFlow m r => Text -> Maybe Text -> Text -> Text -> Maybe Text -> m ()
-assertOperatorRegistrable merchantShortId mbEmail mobileNumber mobileCountryCode mbRoleId = runInDashboardDb $ do
+-- | Every check operator registration makes, with nothing written, so a failure (including a
+-- password that breaks the strong-password policy) never leaves a half-registered operator.
+assertOperatorRegistrable ::
+  (RegistrationFlow m r) =>
+  Text ->
+  Maybe Text ->
+  Text ->
+  Text ->
+  Maybe Text ->
+  Maybe Text ->
+  m ()
+assertOperatorRegistrable merchantShortId mbEmail mobileNumber mobileCountryCode mbRoleId mbPassword = runInDashboardDb $ do
+  -- Same strong-password rules as every other flow that sets a dashboard password; the password is
+  -- optional (an operator may sign up for OTP login only), so it is checked only when given.
+  whenJust mbPassword DDashboardPersonAction.validateStrongPassword
   existing <- QDashboardPerson.findByEmailOrMobile mbEmail mobileNumber mobileCountryCode
   unless (null existing) $
     throwError (InvalidRequest "Phone or Email already registered")

@@ -26,22 +26,20 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  ( TokenAuth :> "search" :> Capture "searchTryId" (Kernel.Types.Id.Id Domain.Types.SearchTry.SearchTry) :> "route" :> ReqBody '[JSON] Kernel.External.Maps.GetRoutesReq
-      :> Post
-           '[JSON]
-           API.Types.UI.SearchRoute.SearchRouteResp
-  )
+  TokenAuth :> "search" :> Capture "searchTryId" (Kernel.Types.Id.Id Domain.Types.SearchTry.SearchTry) :> "route" :> ReqBody '[JSON] Kernel.External.Maps.GetRoutesReq
+    :> Post
+         '[JSON]
+         API.Types.UI.SearchRoute.SearchRouteResp
 
 handler :: Environment.FlowServer API
 handler = postSearchRoute
 
 postSearchRoute ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.SearchTry.SearchTry ->
-    Kernel.External.Maps.GetRoutesReq ->
-    Environment.FlowHandler API.Types.UI.SearchRoute.SearchRouteResp
-  )
-postSearchRoute a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.SearchRoute.postSearchRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.SearchTry.SearchTry ->
+  Kernel.External.Maps.GetRoutesReq ->
+  Environment.FlowHandler API.Types.UI.SearchRoute.SearchRouteResp
+postSearchRoute auth searchTryId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SearchRoute.postSearchRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) searchTryId req

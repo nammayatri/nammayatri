@@ -153,6 +153,12 @@ getNumberOfLuggages req = do
   let tagValue = Utils.getTag Tag.NUMBER_OF_LUGGAGE tagGroups
   readMaybe . T.unpack =<< tagValue
 
+-- | Rider reschedule: the BPP booking id this search replaces (retired when the new booking is confirmed).
+getRescheduledFromBookingId :: Spec.SearchReqMessage -> Maybe Text
+getRescheduledFromBookingId req = do
+  let tagGroups = req.searchReqMessageIntent >>= (.intentFulfillment) >>= (.fulfillmentTags)
+  Utils.getTag Tag.RESCHEDULED_FROM_BOOKING_ID tagGroups
+
 getIsMultimodalSearch :: Spec.SearchReqMessage -> Maybe Bool
 getIsMultimodalSearch req = do
   let tagGroups = req.searchReqMessageIntent >>= (.intentFulfillment) >>= (.fulfillmentTags)
@@ -279,6 +285,7 @@ mapCategoryCodeToRiderPreferred = \case
   "SCHEDULED_RENTAL" -> DRPO.Rental
   -- New EasyBooking category code (destination-less search, Regular/Progressive fare).
   "ON_DEMAND_EASY_BOOKING" -> DRPO.EasyBooking
+  "SHARED_ROUTE_TRIP" -> DRPO.SharedRoute
   _ -> DRPO.OneWay
 
 firstStop :: [Spec.Stop] -> Maybe Spec.Stop

@@ -29,32 +29,30 @@ type API =
       :> Get
            '[JSON]
            (Headers '[Header "ETag" Data.Text.Text] [API.Types.UI.DriverIncentiveCoins.DriverIncentiveCoinConfigItem])
-      :<|> TokenAuth
-      :> "coins"
-      :> "incentiveRideCount"
-      :> Get
-           '[JSON]
-           API.Types.UI.DriverIncentiveCoins.DriverIncentiveRideCountRes
   )
+    :<|> TokenAuth
+    :> "coins"
+    :> "incentiveRideCount"
+    :> Get
+         '[JSON]
+         API.Types.UI.DriverIncentiveCoins.DriverIncentiveRideCountRes
 
 handler :: Environment.FlowServer API
 handler = getCoinsIncentiveConfig :<|> getCoinsIncentiveRideCount
 
 getCoinsIncentiveConfig ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Prelude.Maybe Data.Text.Text ->
-    Environment.FlowHandler (Headers '[Header "ETag" Data.Text.Text] [API.Types.UI.DriverIncentiveCoins.DriverIncentiveCoinConfigItem])
-  )
-getCoinsIncentiveConfig a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DriverIncentiveCoins.getCoinsIncentiveConfig (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Prelude.Maybe Data.Text.Text ->
+  Environment.FlowHandler (Headers '[Header "ETag" Data.Text.Text] [API.Types.UI.DriverIncentiveCoins.DriverIncentiveCoinConfigItem])
+getCoinsIncentiveConfig auth ifNoneMatch = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverIncentiveCoins.getCoinsIncentiveConfig (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) ifNoneMatch
 
 getCoinsIncentiveRideCount ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Environment.FlowHandler API.Types.UI.DriverIncentiveCoins.DriverIncentiveRideCountRes
-  )
-getCoinsIncentiveRideCount a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverIncentiveCoins.getCoinsIncentiveRideCount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Environment.FlowHandler API.Types.UI.DriverIncentiveCoins.DriverIncentiveRideCountRes
+getCoinsIncentiveRideCount auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverIncentiveCoins.getCoinsIncentiveRideCount (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

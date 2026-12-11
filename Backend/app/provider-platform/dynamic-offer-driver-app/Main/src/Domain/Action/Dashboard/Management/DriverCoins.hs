@@ -22,8 +22,10 @@ where
 
 import qualified "this" API.Types.ProviderPlatform.Management.DriverCoins as Common
 import Data.Coerce (coerce)
+import qualified Data.Map.Strict as Map
 import Data.Time (UTCTime (UTCTime, utctDay))
 import qualified Domain.Types.Coins.CoinHistory as DTCC
+import qualified Domain.Types.Coins.CoinsConfig as DTCoinsConfig
 import qualified Domain.Types.DriverStats as DDS
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -53,6 +55,7 @@ import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Storage.Queries.Coins.CoinHistory as CHistory
+import qualified Storage.Queries.Coins.CoinsConfig as SQCC
 import qualified Storage.Queries.DriverStats as QDriverStats
 import Storage.Queries.Person as Person
 import Storage.Queries.PurchaseHistory as PHistory
@@ -116,6 +119,7 @@ bulkUpdateByDriverId merchantId merchantOpCityId driverId eventFunction coinsVal
                         merchantId = merchantId.getId,
                         merchantOptCityId = merchantOpCityId.getId,
                         eventFunction = eventFunction,
+                        displayName = Just bulkUploadTitle.en,
                         coins = coinsValue,
                         status = status_,
                         createdAt = now,
@@ -188,6 +192,7 @@ bulkUpdateByDriverIdV2 merchantId merchantOpCityId driverId eventFunction amount
                         merchantId = merchantId.getId,
                         merchantOptCityId = merchantOpCityId.getId,
                         eventFunction = eventFunction,
+                        displayName = Just bulkUploadTitle.en,
                         coins = coinsValue,
                         status = status_,
                         createdAt = now,
@@ -220,7 +225,15 @@ getDriverCoinsCoinHistory merchantShortId opCity reqDriverId mbLimit mbOffset = 
       coinExpired_ = totalCoinsEarned_ - (coinBalance_ + coinUsed_)
   coinEarnSummary <- B.runInReplica $ CHistory.totalCoinEarnHistory driverId mbLimit mbOffset
   coinBurnSummary <- B.runInReplica $ PHistory.getPurchasedHistory driverId mbLimit mbOffset
-  coinEarnHistory <- B.runInReplica $ mapM toEarnHistoryItem coinEarnSummary
+  cityConfigs <- B.runInReplica $ SQCC.findAllByMerchantOptCityId merchantOpCityId
+  let displayNameByEvent =
+        Map.fromList $
+          mapMaybe
+            ( \cfg ->
+                fmap (\cfgDisplayName -> (cfg.eventFunction, cfgDisplayName)) cfg.displayName
+            )
+            (cityConfigs :: [DTCoinsConfig.CoinsConfig])
+  coinEarnHistory <- B.runInReplica $ mapM (toEarnHistoryItem displayNameByEvent) coinEarnSummary
   let coinBurnHistory = map toBurnHistoryItem coinBurnSummary
 
   pure
@@ -233,8 +246,8 @@ getDriverCoinsCoinHistory merchantShortId opCity reqDriverId mbLimit mbOffset = 
         coinBurnHistory = coinBurnHistory
       }
   where
-    toEarnHistoryItem :: DTCC.CoinHistory -> Flow Common.CoinEarnHistoryItem
-    toEarnHistoryItem DTCC.CoinHistory {driverId = _driverId, ..} = do
+    toEarnHistoryItem :: Map.Map DriverCoinsFunctionType Text -> DTCC.CoinHistory -> Flow Common.CoinEarnHistoryItem
+    toEarnHistoryItem displayNameByEvent DTCC.CoinHistory {driverId = _driverId, ..} = do
       mbRideShortId <- case entityId of
         Just rideIdText -> do
           mbRide <- QRide.findById (Id rideIdText :: Id Ride.Ride)
@@ -245,6 +258,7 @@ getDriverCoinsCoinHistory merchantShortId opCity reqDriverId mbLimit mbOffset = 
           { coins = coins,
             status = status,
             eventFunction = eventFunction,
+            displayName = displayName <|> Map.lookup eventFunction displayNameByEvent,
             createdAt = createdAt,
             expirationAt = expirationAt,
             coinsUsed = coinsUsed,

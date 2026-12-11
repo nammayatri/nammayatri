@@ -67,7 +67,6 @@ imports:
   ChallanSearchService: Kernel.External.ChallanSearch.Types
   OnboardingAs: Domain.Types.DriverInformation
   MapProvider: Domain.Types.DriverInformation
-  SharedSupplyKnobs: Domain.Types.SharedRoute
 
 Merchant:
   derives: Generic,Show,'UsageSafety
@@ -225,7 +224,7 @@ MerchantMessage:
   derives: Generic,Show,'UsageSafety,Eq
   types:
     MessageKey:
-      enum: SEND_OTP,WELCOME_TO_PLATFORM,ALTERNATE_NUMBER_OTP,ONBOARD_SUPPORT_SMS_TEMPLATE,END_RIDE_MESSAGE,ONBOARDING_YATRI_MESSAGE,BOOKING_MESSAGE,CASH_COLLECTED_MESSAGE,SEND_PAYMENT_LINK,WHATSAPP_CLEAR_DUES_CALL_MISSED_MESSAGE,WHATSAPP_CLEAR_DUES_MESSAGE,WHATSAPP_CLEAR_DUES_MESSAGE_TO_BLOCKED_DRIVERS,WHATSAPP_SETUP_AUTOPAY_MESSAGE,WHATSAPP_SWITCH_PLAN_MESSAGE,WHATSAPP_HOW_IT_WORKS_MESSAGE,SMS_CLEAR_DUES_CALL_MISSED_MESSAGE,SMS_CLEAR_DUES_MESSAGE,SMS_CLEAR_DUES_MESSAGE_TO_BLOCKED_DRIVERS,SMS_SETUP_AUTOPAY_MESSAGE,SMS_SWITCH_PLAN_MESSAGE,SMS_HOW_IT_WORKS_MESSAGE,WHATSAPP_SETUP_MANDATE_MESSAGE,WHATSAPP_VEHICLE_UNLINKED_MESSAGE,WHATSAPP_VEHICLE_LINKED_MESSAGE,YATRI_RENTAL_PAUSE,YATRI_RENTAL_RESUME,WHATSAPP_SEND_MANUAL_PAYMENT_LINK,SMS_TO_GO_ONLINE_IN_SCHEDULED_RIDE,FLEET_JOINING_MESSAGE,FLEET_JOIN_AND_DOWNLOAD_APP_MESSAGE,WHATSAPP_SEND_ONE_TIME_SECURITY_PAYMENT_LINK,WHATSAPP_MANUAL_PAYMENT_LINK,FLEET_CONSENT_DEEPLINK_MESSAGE,SEND_FARE_RECEIPT_MESSAGE,WAIVE_OFF_ENABLED_FOR_SUBSCRIPTION,OPERATOR_CONSENT_DEEPLINK_MESSAGE,OPERATOR_JOINING_MESSAGE,OPERATOR_JOIN_AND_DOWNLOAD_APP_MESSAGE,FLEET_LINK_SUCCESS_MESSAGE,FLEET_UNLINK_SUCCESS_MESSAGE,DOCUMENT_INVALID,DRIVER_PAYOUT,SEND_SOS_ALERT,POST_RIDE_SOS,DOCUMENT_EXPIRY_REMINDER_SMS,VEHICLE_INSPECTION_SMS,DRIVER_INSPECTION_SMS,TRAINING_VIDEO_SMS,FLEET_COMMUNICATION_SMS,FLEET_COMMUNICATION_WHATSAPP,SEND_TOTP,DOCUMENT_VALID,DRIVER_ONBOARDING_DEEPLINK_MESSAGE,FLEET_CONSENT_AND_ONBOARDING_DEEPLINK_MESSAGE,ONBOARDING_APPROVED,VEHICLE_APPROVED,SEND_WHATSAPP_OTP,DASHBOARD_WELCOME_EMAIL,TDS_CERTIFICATE_EMAIL
+      enum: SEND_OTP,WELCOME_TO_PLATFORM,ALTERNATE_NUMBER_OTP,ONBOARD_SUPPORT_SMS_TEMPLATE,END_RIDE_MESSAGE,ONBOARDING_YATRI_MESSAGE,BOOKING_MESSAGE,CASH_COLLECTED_MESSAGE,SEND_PAYMENT_LINK,WHATSAPP_CLEAR_DUES_CALL_MISSED_MESSAGE,WHATSAPP_CLEAR_DUES_MESSAGE,WHATSAPP_CLEAR_DUES_MESSAGE_TO_BLOCKED_DRIVERS,WHATSAPP_SETUP_AUTOPAY_MESSAGE,WHATSAPP_SWITCH_PLAN_MESSAGE,WHATSAPP_HOW_IT_WORKS_MESSAGE,SMS_CLEAR_DUES_CALL_MISSED_MESSAGE,SMS_CLEAR_DUES_MESSAGE,SMS_CLEAR_DUES_MESSAGE_TO_BLOCKED_DRIVERS,SMS_SETUP_AUTOPAY_MESSAGE,SMS_SWITCH_PLAN_MESSAGE,SMS_HOW_IT_WORKS_MESSAGE,WHATSAPP_SETUP_MANDATE_MESSAGE,WHATSAPP_VEHICLE_UNLINKED_MESSAGE,WHATSAPP_VEHICLE_LINKED_MESSAGE,YATRI_RENTAL_PAUSE,YATRI_RENTAL_RESUME,WHATSAPP_SEND_MANUAL_PAYMENT_LINK,SMS_TO_GO_ONLINE_IN_SCHEDULED_RIDE,FLEET_JOINING_MESSAGE,FLEET_JOIN_AND_DOWNLOAD_APP_MESSAGE,WHATSAPP_SEND_ONE_TIME_SECURITY_PAYMENT_LINK,WHATSAPP_MANUAL_PAYMENT_LINK,FLEET_CONSENT_DEEPLINK_MESSAGE,SEND_FARE_RECEIPT_MESSAGE,WAIVE_OFF_ENABLED_FOR_SUBSCRIPTION,OPERATOR_CONSENT_DEEPLINK_MESSAGE,OPERATOR_JOINING_MESSAGE,OPERATOR_JOIN_AND_DOWNLOAD_APP_MESSAGE,FLEET_LINK_SUCCESS_MESSAGE,FLEET_UNLINK_SUCCESS_MESSAGE,DOCUMENT_INVALID,DRIVER_PAYOUT,SEND_SOS_ALERT,POST_RIDE_SOS,DOCUMENT_EXPIRY_REMINDER_SMS,VEHICLE_INSPECTION_SMS,DRIVER_INSPECTION_SMS,TRAINING_VIDEO_SMS,FLEET_COMMUNICATION_SMS,FLEET_COMMUNICATION_WHATSAPP,SEND_TOTP,DOCUMENT_VALID,DRIVER_ONBOARDING_DEEPLINK_MESSAGE,FLEET_CONSENT_AND_ONBOARDING_DEEPLINK_MESSAGE,ONBOARDING_APPROVED,VEHICLE_APPROVED,SEND_WHATSAPP_OTP,DASHBOARD_WELCOME_EMAIL,TDS_CERTIFICATE_EMAIL,DASHBOARD_FORCE_PASSWORD_RESET_EMAIL,DASHBOARD_FORGOT_PASSWORD_EMAIL,DASHBOARD_PASSWORD_CHANGED_EMAIL
       derive: "Bounded, Enum"
 
     MediaChannel:
@@ -1116,6 +1115,7 @@ TransporterConfig:
       avgSpeedKmph: Maybe Double
       maxHoldsPerDriver: Int
       enableScheduledRideActivationChecks: Maybe Bool
+      activationCheckTripCategories: Maybe [Text]
       driverActivationWindow: Maybe Seconds
       scheduledRideVisibilityStages: Maybe [ScheduledRideVisibilityStage]
       enableScheduledRidePenaltyOrReward: Maybe Bool
@@ -1175,6 +1175,8 @@ TransporterConfig:
       minimumWalletPayoutAmount: HighPrecMoney
       minWalletAmountForCashRides: Maybe HighPrecMoney
       minWalletAmountForScheduledRides: Maybe HighPrecMoney
+      fleetMinWalletBalanceToGoOnline: Maybe HighPrecMoney
+      fleetMinWalletAmountForCashRides: Maybe HighPrecMoney
       # Wallet summary a fleet-linked driver sees. Absent = FLEET_ACCOUNT.
       fleetLinkedDriverWalletView: Maybe FleetLinkedDriverWalletView
       payoutCutOffDays: Int
@@ -1287,6 +1289,12 @@ TransporterConfig:
       # Membership subscription amount in rupees, shown on the STCL membership form.
       subscriptionAmount: Maybe Int
       derive': Generic, Show, ToJSON, FromJSON, ToSchema, Eq
+    KaptureCallbackConfig:
+      # When False, skip the Kapture-RESOLVED-webhook chat side-effects: no auto-reply append, no Kapture snapshot fetch, no issue_chat write. Status update and IGM off-us callback still run. Nothing / absent = True (current behaviour).
+      syncChatOnResolved: Maybe Bool
+      # When True, treat Kapture "Pending" as IN_PROGRESS for driver-created issues too, matching the IGM/off-us path. Final mapping becomes: Pending -> (isOffUs || driverPendingAsInProgress) ? IN_PROGRESS : PENDING_EXTERNAL. Nothing / absent = False (current driver-pending → PENDING_EXTERNAL).
+      driverPendingAsInProgress: Maybe Bool
+      derive': Generic, Show, ToJSON, FromJSON, Read, Eq
   beamInstance:
     - MakeTableInstancesWithTModifier [("automaticRCActivationCutOff",
       "automatic_r_c_activation_cut_off"), ("individualPANCheck",
@@ -1522,6 +1530,10 @@ TransporterConfig:
     # this city (Z), 1 to 400 (default 100; a config patch outside that is refused). A rulebook
     # judging the last X events needs X <= Z.
     eventsWindowSize: Int
+    # Low-rating behaviour: a first rating at or below this many stars is an offence in the
+    # driver's events window (default 3; a config patch outside 1-4 is refused). Nullable only because
+    # new columns must be; null reads as LowRating.defaultLowRatingThreshold (also 3).
+    lowRatingThreshold: Maybe Int
     cancellationRateCalculationThreshold: Maybe Int
     arrivalTimeBufferOfVehicle: Maybe ArrivalTimeBufferOfVehicle
     demandHotspotsConfig: Maybe DemandHotspotsConfig
@@ -1636,6 +1648,7 @@ TransporterConfig:
     enableScheduleReallocation: Maybe Bool
     enableBppReallocation: Maybe Bool # when True, the BPP owns reallocation for ALL rides (ad-hoc + scheduled) regardless of the BAP's isReallocationEnabled flag; Nothing/False = today's BAP-gated behaviour
     enableCoinsToDirectPayout: Maybe Bool
+    enableBlacklistDriverOnRating: Maybe Bool # when True, a rating submission flagged shouldBlacklistDriver actually blacklists the driver for that rider; Nothing/False = flag is ignored
     airportEntryFeeEnabled: Maybe Bool
     airportEntryFeeCheckAtStartRide: Maybe Bool
     minBaseFare: Maybe HighPrecMoney
@@ -1646,10 +1659,6 @@ TransporterConfig:
     # Absent means the manual toll charge feature is off for this city; present is the single
     # switch that turns it on, folding what used to be a separate enabled-trip-categories check.
     manualTollChargeConfig: Maybe ManualTollChargeConfig
-    # Present when this city runs shared-route services (SharedRoute trip category) with its own drivers:
-    # fee basis, clash window, fallback and check-in windows, no-show wait. Absent means no runs are
-    # materialised here. Read through SharedLogic.SharedRun.Knobs, which also validates it.
-    sharedRunConfig: Maybe SharedSupplyKnobs
     rideEvidenceConfig: Maybe RideEvidenceConfig
     driverCoolOffPeriod: Maybe Seconds # Post-ride window excluding a driver from silent auto-assignment; broadcast unaffected.
     tdsFromEmail: Maybe Text
@@ -1697,6 +1706,8 @@ TransporterConfig:
     enableManualArrival: Maybe Bool # When True, the driver marks arrival in the app: LTS never auto-marks the driver as reached, scheduled-ride activation doesn't auto-arrive, and arrivedAtPickup skips the arrivedPickupThreshold distance check
     rentalNextStopLockThreshold: Maybe HighPrecMeters
     useKaptureAsSourceForOngoingIssues: Maybe Bool
+    kaptureCallbackConfig: Maybe KaptureCallbackConfig # Per-city gates for Kapture RESOLVED/Pending webhook side-effects. syncChatOnResolved=False skips auto-reply append + Kapture snapshot fetch + issue_chat write on RESOLVED (default True). driverPendingAsInProgress=True ORs with isOffUs in transformKaptureStatus so driver-created "Pending" also maps to IN_PROGRESS — mapping becomes `if isOffUs || driverPendingAsInProgress then IN_PROGRESS else PENDING_EXTERNAL` (default False, so legacy `if isOffUs then IN_PROGRESS else PENDING_EXTERNAL` is preserved). Nothing / absent fields = legacy. For deployments where driver chat UI is disabled (e.g. MSIL fleet)
+    maxStopsOnOneWayRide: Maybe Int # Most stops (reached + unreached) a one-way ride can have after a stop change; Nothing = 2. Keep equal to riderConfig.maxStopsOnOneWayRide on the rider app: if the rider value is higher, the driver app refuses the change only after the rider has a fare preview request
 
   beamType:
     currency: Maybe Currency
@@ -1738,7 +1749,6 @@ TransporterConfig:
     arrivalTimeBufferOfVehicle: Maybe Value
     demandHotspotsConfig: Maybe Value
     manualTollChargeConfig: Maybe Value
-    sharedRunConfig: Maybe Value
     rideEvidenceConfig: Maybe Value
     scheduledRideSearchRepeatLimit: Maybe Int
     driverDrivenSearchReqExpiry: Maybe Seconds
@@ -1782,6 +1792,7 @@ TransporterConfig:
     stclConfig: Maybe Value
     takeoverScoring: Maybe Value
     appAttestationConfig: Maybe Value
+    kaptureCallbackConfig: Maybe Value
 
   beamFields:
     fcmConfig:
@@ -1850,7 +1861,6 @@ TransporterConfig:
     arrivalTimeBufferOfVehicle: Kernel.Prelude.toJSON <$> arrivalTimeBufferOfVehicle|E
     demandHotspotsConfig: Kernel.Prelude.toJSON <$> demandHotspotsConfig|E
     manualTollChargeConfig: Kernel.Prelude.toJSON <$> manualTollChargeConfig|E
-    sharedRunConfig: Kernel.Prelude.toJSON <$> sharedRunConfig|E
     rideEvidenceConfig: Kernel.Prelude.toJSON <$> rideEvidenceConfig|E
     scheduledRideSearchRepeatLimit: Just scheduledRideSearchRepeatLimit|E
     scheduledRideConfig: Just . Data.Aeson.toJSON|I
@@ -1905,6 +1915,7 @@ TransporterConfig:
     stclConfig: Data.Aeson.toJSON <$> stclConfig|E
     takeoverScoring: Data.Aeson.toJSON <$> takeoverScoring|E
     appAttestationConfig: Data.Aeson.toJSON <$> appAttestationConfig|E
+    kaptureCallbackConfig: Data.Aeson.toJSON <$> kaptureCallbackConfig|E
 
   intermediateTransformers:
     fromTType:
@@ -1975,8 +1986,6 @@ TransporterConfig:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< demandHotspotsConfig|E
     manualTollChargeConfig: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< manualTollChargeConfig|E
-    sharedRunConfig: |-
-      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< sharedRunConfig|E
     rideEvidenceConfig: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< rideEvidenceConfig|E
     scheduledRideSearchRepeatLimit: fromMaybe 10 scheduledRideSearchRepeatLimit|E
@@ -2064,6 +2073,8 @@ TransporterConfig:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< takeoverScoring|E
     appAttestationConfig: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< appAttestationConfig|E
+    kaptureCallbackConfig: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< kaptureCallbackConfig|E
 
   constraints:
     merchantOperatingCityId: PrimaryKey
@@ -2128,7 +2139,6 @@ TransporterConfig:
     demandHotspotsConfig: json
     fareRecomputePolicy: json
     manualTollChargeConfig: json
-    sharedRunConfig: json
     rideEvidenceConfig: json
     customerPayableFareBreakupSubItemsConfig: json
     customerPayableFareBreakupSubItemsDashboardConfig: json
@@ -2162,6 +2172,7 @@ TransporterConfig:
     stclConfig: json
     takeoverScoring: json
     appAttestationConfig: jsonb
+    kaptureCallbackConfig: jsonb
     defaultOnboardingAs: character varying(255)
     metricsDistanceBucketsKm: "integer[]"
     enableOndcScheduledRideSupport: boolean
@@ -2170,6 +2181,7 @@ TransporterConfig:
   default:
     enableLegalComplianceDocuments: "false"
     eventsWindowSize: "100"
+    lowRatingThreshold: "3"
     enableGoOnlinePolicyBlocker: "false"
     mediaFileUrlPattern: |-
       'http://localhost:8016/ui/<DOMAIN>/media?filePath=<FILE_PATH>'
@@ -2648,6 +2660,7 @@ PayoutConfig:
     isAutoRefundEnabled: Bool
     payoutStatusCheckInterval: Int
     payoutStatusCheckMaxAttempts: Int
+    coinAutoWithdrawEnabled: Maybe Bool
 
   beamType:
     timeDiff: Seconds

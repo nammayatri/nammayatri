@@ -35,6 +35,7 @@ module Domain.Action.Beckn.OnSearch
     onSearch,
     validateRequest,
     buildQuoteBreakUp,
+    buildQuote,
     BusinessDiscountInfo (..),
     PersonalDiscountInfo (..),
     ValidatedOnSearchReq (..),
@@ -46,6 +47,7 @@ import qualified Beckn.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified Data.Aeson
+import qualified Data.HashMap.Strict as HM
 import Data.List (sortBy)
 import Data.Maybe ()
 import Data.Ord (comparing)
@@ -76,8 +78,8 @@ import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.SpecialZoneQuote as DSpecialZoneQuote
 import Domain.Types.VehicleVariant
 import qualified Domain.Types.VehicleVariant as DV
+import Domain.Utils (runConcurrentlyInChunks)
 import Environment
-import Kernel.External.Maps
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Tools.Metrics.CoreMetrics
@@ -137,7 +139,10 @@ data OnSearchResult = OnSearchResult
   { searchRequest :: SearchRequest,
     estimates :: [DEstimate.Estimate],
     quotes :: [DQuote.Quote],
-    riderConfig :: Maybe DRiderConfig.RiderConfig
+    riderConfig :: Maybe DRiderConfig.RiderConfig,
+    -- | Fare breakups of every estimate and quote above, keyed by entity id: the same rows this
+    -- on_search just wrote, so the sync path can build the response without reading them back.
+    fareBreakupsByEntityId :: HM.HashMap Text [DFareBreakup.FareBreakup]
   }
 
 data ProviderInfo = ProviderInfo
@@ -165,7 +170,6 @@ data EstimateInfo = EstimateInfo
     personalDiscountInfo :: Maybe PersonalDiscountInfo,
     tollChargesInfo :: Maybe TollChargesInfo,
     waitingCharges :: Maybe WaitingChargesInfo,
-    driversLocation :: [LatLong],
     specialLocationTag :: Maybe Text,
     validTill :: UTCTime,
     serviceTierName :: Maybe Text,
@@ -385,10 +389,13 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
       Redis.withWaitAndLockRedis lockKey 5 50000 $ do
         QEstimate.createMany estimates
         QQuote.createMany quotes
-        forM_ (zip estimates preferredEstimatesInfo) $ \(estimate, estimateInfo) ->
-          whenJust estimateInfo.fareBreakups $ \items -> SFareBreakupInfo.upsertFareBreakupInfo estimate.id.getId DFareBreakup.ESTIMATE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
-        forM_ (zip quotes preferredQuotesInfo) $ \(quote, quoteInfo) ->
-          whenJust quoteInfo.fareBreakups $ \items -> SFareBreakupInfo.upsertFareBreakupInfo quote.id.getId DFareBreakup.QUOTE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+        -- Estimate and quote ids were just made by generateGUID above, so no fare_breakup_info row can
+        -- exist for them yet: create directly instead of upsert (no per-entity lock, no lookup that
+        -- always misses KV and falls through to Postgres). This block already holds estimateBuildLock.
+        let createFareBreakup entityId entityType items = SFareBreakupInfo.createFareBreakupInfoRow entityId entityType items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+        runConcurrentlyInChunks 5 "createFareBreakupInfo" $
+          [createFareBreakup estimate.id.getId DFareBreakup.ESTIMATE items | (estimate, estimateInfo) <- zip estimates preferredEstimatesInfo, Just items <- [estimateInfo.fareBreakups]]
+            <> [createFareBreakup quote.id.getId DFareBreakup.QUOTE items | (quote, quoteInfo) <- zip quotes preferredQuotesInfo, Just items <- [quoteInfo.fareBreakups]]
         -- Same reason as the guard in Domain.Action.UI.Search: a pending booking fee is the
         -- rider's only route back to the pay-fee screen and nothing re-derives it. on_search
         -- fires for every search, including one made while a fee is owed, so clearing
@@ -418,7 +425,11 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
           when shouldAutoSelectFinal $ autoSelectEstimate searchRequest.riderId requiredEstimate.id
 
       Metrics.finishSearchMetrics merchant.name transactionId
-      pure $ Just OnSearchResult {searchRequest, estimates, quotes, riderConfig}
+      let fareBreakupsByEntityId =
+            HM.fromList $
+              [(e.id.getId, SFareBreakupInfo.fareBreakupsFromItems e.id.getId DFareBreakup.ESTIMATE info.fareBreakups) | (e, info) <- zip estimates preferredEstimatesInfo]
+                <> [(q.id.getId, SFareBreakupInfo.fareBreakupsFromItems q.id.getId DFareBreakup.QUOTE info.fareBreakups) | (q, info) <- zip quotes preferredQuotesInfo]
+      pure $ Just OnSearchResult {searchRequest, estimates, quotes, riderConfig, fareBreakupsByEntityId}
   where
     isReservedRideSearch :: DSearchReq.SearchRequest -> Bool
     isReservedRideSearch searchReq =
@@ -446,6 +457,7 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
                 preferSafetyPlus = Nothing,
                 driverPreference = Nothing,
                 selectedOfferId = Nothing,
+                selectedOffers = Nothing,
                 numberOfPassengers = Nothing,
                 numberOfCheckInBags = Nothing,
                 numberOfCabinBags = Nothing,
@@ -594,7 +606,7 @@ buildEstimate providerInfo now searchRequest deploymentVersion boostSearchPreSel
         updatedAt = now,
         status = DEstimate.NEW,
         estimateBreakupList = estimateBreakupList',
-        driversLocation = driversLocation,
+        driversLocation = Just [],
         businessDiscountInfo = businessDiscountInfo <&> \businessDiscountInfo' -> DEstimate.BusinessDiscountInfo {businessDiscount = businessDiscountInfo'.businessDiscount, businessDiscountPercentage = businessDiscountInfo'.businessDiscountPercentage},
         personalDiscountInfo = personalDiscountInfo <&> \personalDiscountInfo' -> DEstimate.PersonalDiscountInfo {personalDiscount = personalDiscountInfo'.personalDiscount, personalDiscountPercentage = personalDiscountInfo'.personalDiscountPercentage},
         nightShiftInfo =
@@ -630,6 +642,7 @@ buildEstimate providerInfo now searchRequest deploymentVersion boostSearchPreSel
         qar = qar,
         selectedOfferId = Nothing,
         selectedOfferDiscountAmount = Nothing,
+        fixedPriceIncludedCharges = Nothing,
         ..
       }
 
@@ -690,6 +703,7 @@ buildQuote requestId providerInfo now searchRequest deploymentVersion QuoteInfo 
         billingCategory = SLT.PERSONAL,
         selectedOfferId = Nothing,
         selectedOfferDiscountAmount = Nothing,
+        fixedPriceIncludedCharges = Nothing,
         ..
       }
 

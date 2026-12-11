@@ -15,6 +15,8 @@ import qualified Tools.Beam.UtilsTH
 
 data BookingUpdateRequest = BookingUpdateRequest
   { bookingId :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,
+    bppStatus :: Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestBppStatus,
+    changeType :: Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestChangeType,
     createdAt :: Kernel.Prelude.UTCTime,
     currentPointLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     currentPointLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -30,9 +32,22 @@ data BookingUpdateRequest = BookingUpdateRequest
     status :: Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus,
     totalDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters,
     travelledDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters,
-    updatedAt :: Kernel.Prelude.UTCTime
+    updatedAt :: Kernel.Prelude.UTCTime,
+    validTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data BookingUpdateRequestBppStatus
+  = DRIVER_ACCEPTED
+  | DRIVER_REJECTED
+  | DRIVER_UNANSWERED
+  | NOT_POSSIBLE
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+data BookingUpdateRequestChangeType
+  = DESTINATION
+  | STOPS
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data BookingUpdateRequestStatus
   = SOFT
@@ -40,6 +55,14 @@ data BookingUpdateRequestStatus
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data ErrorObj = ErrorObj {errorCode :: Kernel.Prelude.Text, errorMessage :: Kernel.Prelude.Text} deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BookingUpdateRequestBppStatus)
+
+$(mkHttpInstancesForEnum ''BookingUpdateRequestBppStatus)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BookingUpdateRequestChangeType)
+
+$(mkHttpInstancesForEnum ''BookingUpdateRequestChangeType)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BookingUpdateRequestStatus)
 

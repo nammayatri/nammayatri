@@ -18,7 +18,10 @@ module Domain.Types.TranslationKeys
   ( TranslationKey (..),
     EarningsLabel (..),
     AcUsageMessage (..),
+    DummyRideSkipReason (..),
+    dummyRideSkipReasonText,
     PushWord (..),
+    FareSplitText (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
     documentRejectReasonText,
@@ -36,12 +39,15 @@ import qualified Domain.Types.Alert.OnboardingAlertAction as DOAA
 import Domain.Types.DocumentOnboardingStage (DocumentOnboardingStage (..), LegalStructure (..))
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.DriverInformation as DI
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.ServiceTierType as DST
 import Domain.Types.TranslationKey
+import qualified Domain.Types.VehicleCategory as DVehicleCategory
 import qualified IssueManagement.Common as IC
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.Prelude
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Text.Show
 
 -- | Text stored in @translations@.
@@ -59,6 +65,10 @@ data TranslationKey
   | OnboardingStage_GuidelineText DocumentOnboardingStage Text
   | OnboardingStage_MediaTitle DocumentOnboardingStage Text
   | OnboardingStage_MediaDescription DocumentOnboardingStage Text
+  | OnboardingFlow_Title DVehicleCategory.VehicleCategory DFO.OnboardingType
+  | OnboardingFlow_Content DVehicleCategory.VehicleCategory DFO.OnboardingType
+  | FleetType_Title DFO.FleetType
+  | FleetType_Description DFO.FleetType
   | Document_DisableWarning DVC.DocumentType
   | FleetOwnerDocument_DisableWarning DVC.DocumentType
   | Verification_Message VerificationMessage
@@ -66,6 +76,7 @@ data TranslationKey
   | DocumentDecision_Body DMM.MessageKey
   | Earnings_Label EarningsLabel
   | AcUsage_Message AcUsageMessage
+  | DummyRide_SkipReason DummyRideSkipReason
   | RcRule_Failure RcRuleFailure
   | DocumentReason_Text DocumentRejectReason
   | Coins_MetroMessage DCoins.MetroRideType
@@ -86,6 +97,8 @@ data TranslationKey
   | DocumentField_ImageText DVC.DocumentType Text Text
   | -- A rider-feedback badge, by the key the rider platform sends with it
     FeedbackBadge_Name Text
+  | OfferRedemption_Message DOffer.DriverRedemptionMethod
+  | OfferRedemption_FareSplit FareSplitText
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -102,6 +115,10 @@ instance Show TranslationKey where
     OnboardingStage_GuidelineText s n -> dotted ["OnboardingStage", "GuidelineText", keyName s, n]
     OnboardingStage_MediaTitle s n -> dotted ["OnboardingStage", "MediaTitle", keyName s, n]
     OnboardingStage_MediaDescription s n -> dotted ["OnboardingStage", "MediaDescription", keyName s, n]
+    OnboardingFlow_Title vehicleCategory onboardingType -> dotted ["OnboardingFlow", "Title", keyName vehicleCategory, keyName onboardingType]
+    OnboardingFlow_Content vehicleCategory onboardingType -> dotted ["OnboardingFlow", "Content", keyName vehicleCategory, keyName onboardingType]
+    FleetType_Title fleetType -> dotted ["FleetType", "Title", keyName fleetType]
+    FleetType_Description fleetType -> dotted ["FleetType", "Description", keyName fleetType]
     Document_DisableWarning d -> dotted ["Document", "DisableWarning", keyName d]
     FleetOwnerDocument_DisableWarning d -> dotted ["FleetOwnerDocument", "DisableWarning", keyName d]
     Verification_Message m -> dotted ["Verification", "Message", verificationMessageText m]
@@ -109,6 +126,7 @@ instance Show TranslationKey where
     DocumentDecision_Body k -> dotted ["DocumentDecision", "Body", keyName k]
     Earnings_Label l -> dotted ["Earnings", "Label", keyName l]
     AcUsage_Message m -> dotted ["AcUsage", "Message", keyName m]
+    DummyRide_SkipReason r -> dotted ["DummyRide", "SkipReason", keyName r]
     RcRule_Failure f -> dotted ["RcRule", "Failure", keyName f]
     DocumentReason_Text r -> dotted ["DocumentReason", "Text", keyName r]
     Coins_MetroMessage m -> dotted ["Coins", "MetroMessage", keyName m]
@@ -126,6 +144,8 @@ instance Show TranslationKey where
     DocumentField_ImageTitle d f n -> dotted ["DocumentField", "ImageTitle", keyName d, f, n]
     DocumentField_ImageText d f n -> dotted ["DocumentField", "ImageText", keyName d, f, n]
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
+    OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
+    OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -140,6 +160,8 @@ instance IsTranslationKey TranslationKey where
         map OnboardingStage_Title allDocumentOnboardingStages,
         map OnboardingStage_Description allDocumentOnboardingStages,
         map OnboardingStage_Hint allDocumentOnboardingStages,
+        map FleetType_Title [minBound .. maxBound],
+        map FleetType_Description [minBound .. maxBound],
         map Document_DisableWarning documentTypes,
         map FleetOwnerDocument_DisableWarning documentTypes,
         map Verification_Message [minBound .. maxBound],
@@ -147,6 +169,7 @@ instance IsTranslationKey TranslationKey where
         map DocumentDecision_Body documentDecisions,
         map Earnings_Label [minBound .. maxBound],
         map AcUsage_Message [minBound .. maxBound],
+        map DummyRide_SkipReason [minBound .. maxBound],
         map RcRule_Failure [minBound .. maxBound],
         map DocumentReason_Text [minBound .. maxBound],
         map Coins_MetroMessage [minBound .. maxBound],
@@ -155,7 +178,9 @@ instance IsTranslationKey TranslationKey where
         map ServiceTier_ShortDescription serviceTiers,
         map ServiceTier_LongDescription serviceTiers,
         map OnboardingAs_Name [DI.FLEET_DRIVER, DI.INDIVIDUAL],
-        map PushValue_Word [minBound .. maxBound]
+        map PushValue_Word [minBound .. maxBound],
+        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
+        map OfferRedemption_FareSplit [minBound .. maxBound]
       ]
     where
       documentTypes = [minBound .. maxBound]
@@ -176,6 +201,10 @@ instance IsTranslationKey TranslationKey where
     OnboardingStage_GuidelineText {} -> Nothing
     OnboardingStage_MediaTitle {} -> Nothing
     OnboardingStage_MediaDescription {} -> Nothing
+    OnboardingFlow_Title {} -> Nothing
+    OnboardingFlow_Content {} -> Nothing
+    FleetType_Title _ -> Nothing
+    FleetType_Description _ -> Nothing
     Document_DisableWarning _ -> Nothing
     FleetOwnerDocument_DisableWarning _ -> Nothing
     Verification_Message m -> Just (keyName m)
@@ -184,6 +213,7 @@ instance IsTranslationKey TranslationKey where
     Earnings_Label l -> Just (earningsLabelText l)
     AcUsage_Message Restricted -> Just "AC_RESTRICTION_MESSAGE"
     AcUsage_Message Working -> Just "AC_WORKING_MESSAGE"
+    DummyRide_SkipReason _ -> Nothing
     RcRule_Failure f -> Just (keyName f)
     DocumentReason_Text _ -> Nothing
     Coins_MetroMessage m -> Just (keyName m)
@@ -201,6 +231,8 @@ instance IsTranslationKey TranslationKey where
     DocumentField_ImageTitle {} -> Nothing
     DocumentField_ImageText {} -> Nothing
     FeedbackBadge_Name _ -> Nothing
+    OfferRedemption_Message _ -> Nothing
+    OfferRedemption_FareSplit _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =
@@ -285,8 +317,26 @@ earningsLabelText = \case
 data AcUsageMessage = Restricted | Working
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
+-- | Why a test ride request was not sent to the driver.
+data DummyRideSkipReason = DriverBlocked | DriverNotSubscribed | DriverOffline | DriverAlreadyOnRide | GpsIssue | UnknownReason
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text of a skip reason: the fallback when no translation row exists.
+dummyRideSkipReasonText :: DummyRideSkipReason -> Text
+dummyRideSkipReasonText = \case
+  DriverBlocked -> "Driver blocked"
+  DriverNotSubscribed -> "Driver not subscribed"
+  DriverOffline -> "Driver offline"
+  DriverAlreadyOnRide -> "Driver on ride"
+  GpsIssue -> "GPS issue"
+  UnknownReason -> "Unknown error"
+
 -- | The praise word in the ride-started push.
 data PushWord = OfferAdjective
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The text of the overlay that tells the driver of a fixed-price offer ride paid by hand to collect the fare from the customer and the booth.
+data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The reason shown when a vehicle registration fails a rule.
@@ -340,6 +390,7 @@ data DriverPushKey
   | DriverPush_Driver_DeclinedFleetInvite
   | DriverPush_FleetOwner_DriverDeclinedInvite
   | DriverPush_Driver_FleetRequestApproved
+  | DriverPush_Driver_FleetSubscriptionActivated
   | DriverPush_Driver_FleetRequestRejected
   | DriverPush_Driver_ApprovalRequestRejected
   | DriverPush_Operator_DriverUnlinked
@@ -364,6 +415,7 @@ data DriverPushKey
   | DriverPush_Ride_ScheduledAssigned
   | DriverPush_Ride_ScheduledAssignedWithGroup
   | DriverPush_Ride_EditDestinationAccepted
+  | DriverPush_Ride_StopsChangeAccepted
   | DriverPush_Ride_PickupInstructions
   | DriverPush_Ride_NewAvailable
   | DriverPush_Ride_Started
@@ -381,8 +433,6 @@ data DriverPushKey
   | DriverPush_Ride_TollCrossed
   | DriverPush_Ride_MissedCall
   | DriverPush_Ride_EkdLiveCallFeedback
-  | DriverPush_SharedCab_CheckIn
-  | DriverPush_SharedCab_DemandNudge
   | -- Bus trips
     DriverPush_BusTrip_Assigned
   | DriverPush_BusTrip_Started
@@ -481,6 +531,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Driver_DeclinedFleetInvite,
            DriverPush_FleetOwner_DriverDeclinedInvite,
            DriverPush_Driver_FleetRequestApproved,
+           DriverPush_Driver_FleetSubscriptionActivated,
            DriverPush_Driver_FleetRequestRejected,
            DriverPush_Driver_ApprovalRequestRejected,
            DriverPush_Operator_DriverUnlinked,
@@ -506,6 +557,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Ride_ScheduledAssigned,
            DriverPush_Ride_ScheduledAssignedWithGroup,
            DriverPush_Ride_EditDestinationAccepted,
+           DriverPush_Ride_StopsChangeAccepted,
            DriverPush_Ride_PickupInstructions,
            DriverPush_Ride_NewAvailable,
            DriverPush_Ride_Started,
@@ -523,8 +575,6 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Ride_TollCrossed,
            DriverPush_Ride_MissedCall,
            DriverPush_Ride_EkdLiveCallFeedback,
-           DriverPush_SharedCab_CheckIn,
-           DriverPush_SharedCab_DemandNudge,
            DriverPush_BusTrip_Assigned,
            DriverPush_BusTrip_Started,
            DriverPush_BusTrip_Ended,
@@ -606,6 +656,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Driver_DeclinedFleetInvite -> Just "DRIVER_DECLINED_FLEET_INVITE"
     DriverPush_FleetOwner_DriverDeclinedInvite -> Just "FLEET_OWNER_DRIVER_DECLINED_INVITE"
     DriverPush_Driver_FleetRequestApproved -> Just "FLEET_REQUEST_APPROVED"
+    DriverPush_Driver_FleetSubscriptionActivated -> Nothing
     DriverPush_Driver_FleetRequestRejected -> Just "FLEET_REQUEST_REJECTED"
     DriverPush_Driver_ApprovalRequestRejected -> Nothing
     DriverPush_Operator_DriverUnlinked -> Just "DRIVER_UNLINK_FROM_OPERATOR"
@@ -629,6 +680,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Ride_ScheduledAssigned -> Nothing
     DriverPush_Ride_ScheduledAssignedWithGroup -> Nothing
     DriverPush_Ride_EditDestinationAccepted -> Nothing
+    DriverPush_Ride_StopsChangeAccepted -> Nothing
     DriverPush_Ride_PickupInstructions -> Nothing
     DriverPush_Ride_NewAvailable -> Just "NEW_RIDE_AVAILABLE"
     DriverPush_Ride_Started -> Just "RIDE_STARTED"
@@ -646,8 +698,6 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Ride_TollCrossed -> Just "TOLL_CROSSED"
     DriverPush_Ride_MissedCall -> Just "FCM_CHAT_MESSAGE"
     DriverPush_Ride_EkdLiveCallFeedback -> Just "EKD_LIVE_CALL_FEEDBACK"
-    DriverPush_SharedCab_CheckIn -> Just "SHARED_CAB_CHECK_IN"
-    DriverPush_SharedCab_DemandNudge -> Just "SHARED_CAB_DEMAND_NUDGE"
     DriverPush_BusTrip_Assigned -> Nothing
     DriverPush_BusTrip_Started -> Nothing
     DriverPush_BusTrip_Ended -> Nothing
@@ -720,6 +770,7 @@ pushNotificationType = \case
   DriverPush_Driver_OnboardingAsChanged -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverOnboardingAsChanged -> Just FCM.DRIVER_NOTIFY
   DriverPush_Driver_FleetOwnerChanged -> Just FCM.DRIVER_NOTIFY
+  DriverPush_Driver_FleetSubscriptionActivated -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverAdded -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverRemoved -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverUnlinked -> Just FCM.DRIVER_UNLINK_FROM_FLEET
@@ -749,6 +800,7 @@ pushNotificationType = \case
   DriverPush_Ride_ScheduledAssigned -> Just FCM.SCHEDULED_RIDE_NOTIFICATION
   DriverPush_Ride_ScheduledAssignedWithGroup -> Just FCM.SCHEDULED_RIDE_NOTIFICATION
   DriverPush_Ride_EditDestinationAccepted -> Just FCM.DRIVER_ACCEPTED_EDITED_LOCATION
+  DriverPush_Ride_StopsChangeAccepted -> Just FCM.DRIVER_ACCEPTED_EDITED_LOCATION
   DriverPush_Ride_PickupInstructions -> Just FCM.PICKUP_INSTRUCTIONS
   DriverPush_Ride_Started -> Just FCM.TRIP_STARTED
   DriverPush_Ride_StartedAc -> Just FCM.TRIP_STARTED

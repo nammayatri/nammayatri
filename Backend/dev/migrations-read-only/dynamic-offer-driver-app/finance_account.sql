@@ -24,3 +24,16 @@ ALTER TABLE atlas_driver_offer_bpp.finance_account ADD COLUMN sub_ledger text ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.finance_account ALTER COLUMN balance TYPE numeric(30,2);
+
+
+------- SQL updates -------
+
+
+--- Now DSL don't allow dropping tables instead we will drop not null constraint if any .Please be careful while running ---
+ALTER TABLE atlas_driver_offer_bpp.finance_account ALTER COLUMN merchant_operating_city_id DROP NOT NULL;
+--- Drop section ends. Please check before running ---
+
+
+
+------- SQL updates -------
+

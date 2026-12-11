@@ -57,13 +57,18 @@ library
       Dashboard.Common.RideDebug
       Dashboard.Common.RSFReconciliation
       Dashboard.Common.SpecialZone
+      Dashboard.Common.VehicleOwnership
       Domain.Action.Dashboard.AccessMatrix
       Domain.Action.Dashboard.Capability
       Domain.Action.Dashboard.EmailVerification
       Domain.Action.Dashboard.Entity
+      Domain.Action.Dashboard.ForgotPassword
       Domain.Action.Dashboard.Merchant
+      Domain.Action.Dashboard.Passkey
+      Domain.Action.Dashboard.PasswordEmail
       Domain.Action.Dashboard.Person
       Domain.Action.Dashboard.Registration
+      Domain.Action.Dashboard.ResetLink
       Domain.Action.Dashboard.ResourceScope
       Domain.Action.Dashboard.Roles
       Domain.Action.Dashboard.TransactionView
@@ -76,6 +81,7 @@ library
       Domain.Types.MerchantAccess
       Domain.Types.MerchantCityList
       Domain.Types.MerchantPair
+      Domain.Types.PasskeyCredential
       Domain.Types.Person
       Domain.Types.Person.API
       Domain.Types.Person.Type
@@ -98,6 +104,7 @@ library
       Storage.Beam.Merchant
       Storage.Beam.MerchantAccess
       Storage.Beam.MerchantPair
+      Storage.Beam.PasskeyCredential
       Storage.Beam.Person
       Storage.Beam.PersonCapability
       Storage.Beam.PersonResourceAccess
@@ -118,6 +125,7 @@ library
       Storage.Queries.Merchant
       Storage.Queries.MerchantAccess
       Storage.Queries.MerchantPair
+      Storage.Queries.PasskeyCredential
       Storage.Queries.Person
       Storage.Queries.PersonCapability
       Storage.Queries.PersonResourceAccess
@@ -141,6 +149,7 @@ library
       Tools.ExotelClient
       Tools.InternalClient
       Tools.Metrics
+      Tools.PasswordEmailContent
       Tools.Servant.HeaderAuth
       Tools.Streaming.Kafka.Environment
       Tools.Utils
@@ -186,7 +195,7 @@ library
       TypeSynonymInstances
       UndecidableInstances
       OverloadedRecordDot
-  ghc-options: -Wall -Wcompat -Werror -Widentities -Wunused-imports -fwrite-ide-info -hiedir=.hie -fhide-source-paths -Wincomplete-uni-patterns -Wwarn=ambiguous-fields
+  ghc-options: -Wall -Wcompat -Werror -Widentities -Wunused-imports -fwrite-ide-info -hiedir=.hie -fhide-source-paths -Wincomplete-uni-patterns
   build-depends:
       aeson
     , base >=4.7 && <5
@@ -199,11 +208,13 @@ library
     , cassava
     , cereal
     , containers
+    , crypton
     , cryptonite
     , esqueleto
     , euler-hs
     , extra
     , hashable
+    , hourglass
     , http-types
     , lens
     , memory
@@ -227,10 +238,12 @@ library
     , text
     , time
     , unordered-containers
+    , validation
     , vector
     , wai
+    , webauthn
   default-language: Haskell2010
   if flag(Local)
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O2 -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O2 -j4

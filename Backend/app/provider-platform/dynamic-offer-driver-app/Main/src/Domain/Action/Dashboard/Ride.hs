@@ -33,6 +33,7 @@ where
 import qualified API.Types.Dashboard.RideBooking.Ride as Common
 import qualified "this" API.Types.ProviderPlatform.Management.Ride as Common
 import qualified "this" API.Types.ProviderPlatform.Management.Ride as MGMT
+import qualified "this" API.Types.ProviderPlatform.Management.Ride as RideListItem (RideListItem (..))
 import qualified Beckn.ACL.Common as BecknACL
 import BecknV2.OnDemand.FareBreakup.SubItems (FareUIComponentType (Deduction), FareUISubItem (..))
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
@@ -58,6 +59,7 @@ import qualified Domain.Types.BookingCancellationReason as DBCReason
 import qualified Domain.Types.BookingUpdateRequest as DBUR
 import qualified Domain.Types.CancellationDuesDetails as DCDD
 import qualified Domain.Types.CancellationReason as DCReason
+import qualified Domain.Types.ConditionalCharges as Fields
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.DriverQuote as Fields
 import qualified Domain.Types.DriverRCAssociation as Fields
@@ -140,6 +142,7 @@ import qualified Storage.Queries.DriverQuote as DQ
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.FareParameters as SQFP
 import qualified Storage.Queries.Feedback as QFeedback
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QP
@@ -339,7 +342,7 @@ getRideListUtil isDashboardRequest merchantShortId opCity _mbBookingStatus mbCur
         rideListItems' =
           if shouldShowCustomerInfo
             then rideListItems
-            else map (\item -> (item {MGMT.customerName = Nothing, MGMT.customerPhoneNo = ""} :: Common.RideListItem)) rideListItems
+            else map (\item -> (item {RideListItem.customerName = Nothing, RideListItem.customerPhoneNo = ""} :: Common.RideListItem)) rideListItems
     let count = length rideListItems'
     -- should we consider filters in totalCount, e.g. count all canceled rides?
     -- totalCount <- runInReplica $ QRide.countRides merchant.id
@@ -636,7 +639,7 @@ ticketRideList merchantShortId opCity mbRideShortId countryCode mbPhoneNumber _ 
       no <- getDbHash number
       let code = fromMaybe "+91" countryCode
       person <- runInReplica $ QPerson.findByMobileNumberAndMerchantAndRole code no merchant.id DP.DRIVER >>= fromMaybeM (PersonWithPhoneNotFound number)
-      ridesAndBooking <- QRide.findAllByDriverId person.id (Just totalRides) (Just 0) Nothing [] Nothing Nothing
+      ridesAndBooking <- QRide.findAllByDriverId person.id (Just totalRides) (Just 0) Nothing [] Nothing Nothing 19800
       let lastNRides = map fst ridesAndBooking
       ridesDetail <- mapM (\ride -> rideInfo merchant.id merchantOpCityId Nothing (cast ride.id) Nothing []) lastNRides
       let rdList = zipWith (curry (makeRequiredRideDetail person.id)) lastNRides ridesDetail
@@ -795,7 +798,8 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
         -- Filter to wallet credit reference types only
         let walletCreditEntries = filter (\e -> e.referenceType `elem` FinanceWallet.walletCreditRefs) allLedgerEntries
         -- Determine the owner's wallet account for amount signing
-        let (ownerCounterpartyType, ownerId) = case ride.fleetOwnerId of
+        mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+        let (ownerCounterpartyType, ownerId) = case mbFinanceFleetOwnerId of
               Just fleetOwnerId -> (Lib.Finance.Domain.Types.Account.FLEET_OWNER, fleetOwnerId.getId)
               Nothing -> (Lib.Finance.Domain.Types.Account.DRIVER, ride.driverId.getId)
         mbOwnerAccount <- FinanceWallet.getWalletAccountByOwner ownerCounterpartyType ownerId
@@ -1359,10 +1363,31 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       customerCancellationDuesWithCurrency = flip PriceAPIEntity currency <$> customerCancellationDues,
       tollChargesWithCurrency = flip PriceAPIEntity currency <$> tollCharges,
       congestionChargeWithCurrency = flip PriceAPIEntity currency <$> congestionCharge,
-      parkingChargeWithCurrency = flip PriceAPIEntity currency <$> (if isNothing parkingCharge && isNothing airportEntryFee then Nothing else Just (fromMaybe 0 parkingCharge + fromMaybe 0 airportEntryFee + fromMaybe 0 airportEntryFeeTax)),
+      parkingChargeWithCurrency = flip PriceAPIEntity currency <$> (if edcCollectsParking || (isNothing parkingCharge && isNothing airportEntryFee) then Nothing else Just (fromMaybe 0 parkingCharge + fromMaybe 0 airportEntryFee + fromMaybe 0 airportEntryFeeTax)),
       tollFareTaxWithCurrency = flip PriceAPIEntity currency <$> tollFareTax,
       discountWithCurrency = flip PriceAPIEntity currency <$> mbDiscount,
       negotiatedFareDeltaWithCurrency = flip PriceAPIEntity currency <$> negotiatedFareDelta,
+      schedulingChargeWithCurrency = flip PriceAPIEntity currency <$> schedulingCharge,
+      petChargesWithCurrency = flip PriceAPIEntity currency <$> petCharges,
+      luggageChargeWithCurrency = flip PriceAPIEntity currency <$> luggageCharge,
+      stopChargesWithCurrency = flip PriceAPIEntity currency <$> stopCharges,
+      priorityChargesWithCurrency = flip PriceAPIEntity currency <$> priorityCharges,
+      addOnChargesWithCurrency = flip PriceAPIEntity currency <$> addOnCharges,
+      driverAllowanceWithCurrency = flip PriceAPIEntity currency <$> driverAllowance,
+      airportConvenienceFeeWithCurrency = flip PriceAPIEntity currency <$> airportConvenienceFee,
+      insuranceChargeWithCurrency = flip PriceAPIEntity currency <$> insuranceCharge,
+      returnFeeChargeWithCurrency = flip PriceAPIEntity currency <$> returnFeeCharge,
+      boothChargeWithCurrency = flip PriceAPIEntity currency <$> boothCharge,
+      rideEditChargeWithCurrency = flip PriceAPIEntity currency <$> rideEditCharge,
+      cardChargeWithCurrency = flip PriceAPIEntity currency <$> (cardCharge >>= \card -> if isNothing card.onFare && isNothing card.fixed then Nothing else Just (fromMaybe 0 card.onFare + fromMaybe 0 card.fixed)),
+      paymentProcessingFeeWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFee,
+      paymentProcessingFeeTaxWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFeeTax,
+      parkingChargeTaxWithCurrency = if edcCollectsParking then Nothing else flip PriceAPIEntity currency <$> parkingChargeTax,
+      conditionalChargesWithCurrency = if null conditionalCharges then Nothing else Just (PriceAPIEntity (sum (map (.charge) conditionalCharges)) currency),
+      customerGateFeesWithCurrency = (\items -> PriceAPIEntity (sum (map (.amount) items)) currency) <$> mfilter (not . null) customerGateFeeItems,
+      negativeFareAdjustmentWithCurrency = flip PriceAPIEntity currency <$> negativeFareAdjustment,
+      businessDiscountWithCurrency = if shouldApplyBusinessDiscount then flip PriceAPIEntity currency . negate <$> businessDiscount else Nothing,
+      personalDiscountWithCurrency = if shouldApplyPersonalDiscount then flip PriceAPIEntity currency . negate <$> personalDiscount else Nothing,
       -- How the waiting charge is priced. The rate is absent for a flat (constant) waiting
       -- charge, which has no per-minute rate.
       waitingChargePerMin =
@@ -1372,6 +1397,9 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       freeWaitingTimeInMinutes = mbWaitingChargeInfo <&> (.freeWaitingTime.getMinutes),
       ..
     }
+  where
+    -- Parking the EDC collects is not part of the fare, as in 'fareSum'.
+    edcCollectsParking = SL.edcCollectsParking fareSettlementType
 
 buildFareParametersDetails :: DFP.FareParametersDetails -> Common.FareParametersDetails
 buildFareParametersDetails = makeFareParam
@@ -1411,6 +1439,15 @@ makeFareParam (DFP.RentalDetails DFP.FParamsRentalDetails {..}) =
         extraDistanceWithUnit = convertMetersToDistance distanceUnit extraDistance,
         ..
       }
+makeFareParam (DFP.SharedRouteDetails DFP.FParamsSharedRouteDetails {..}) =
+  Common.SharedRouteDetails
+    Common.FParamsSharedRouteDetails
+      { distanceFare = PriceAPIEntity distanceFare currency,
+        timeFare = PriceAPIEntity timeFare currency,
+        seatsFare = PriceAPIEntity seatsFare currency,
+        occupancyDiscount = PriceAPIEntity occupancyDiscount currency,
+        ..
+      }
 makeFareParam (DFP.InterCityDetails DFP.FParamsInterCityDetails {..}) =
   Common.InterCityDetails
     Common.FParamsInterCityDetails
@@ -1418,7 +1455,8 @@ makeFareParam (DFP.InterCityDetails DFP.FParamsInterCityDetails {..}) =
         distanceFare = PriceAPIEntity distanceFare currency,
         pickupCharge = PriceAPIEntity pickupCharge currency,
         extraDistanceFare = PriceAPIEntity extraDistanceFare currency,
-        extraTimeFare = PriceAPIEntity extraTimeFare currency
+        extraTimeFare = PriceAPIEntity extraTimeFare currency,
+        stateEntryPermitCharges = flip PriceAPIEntity currency <$> stateEntryPermitCharges
       }
 
 ---------------------------------------------------------------------

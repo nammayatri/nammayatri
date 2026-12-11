@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.CachedQueries.PolicyAndComplianceDocument
   ( findAllLatestEnabledByMerchantAndEntity,
     clearMerchantCache,

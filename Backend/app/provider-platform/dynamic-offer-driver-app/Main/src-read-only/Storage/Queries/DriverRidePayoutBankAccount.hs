@@ -16,26 +16,28 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.DriverRidePayoutBankAccount as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount] -> m ()
 createMany = traverse_ create
 
-findAllByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount])
+findAllByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount]
 findAllByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 findByRcId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> m (Maybe Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount))
+  Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate ->
+  m (Maybe Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount)
 findByRcId rcId = do findOneWithKV [Se.Is Beam.rcId $ Se.Eq (Kernel.Types.Id.getId rcId)]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount -> m (Maybe Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount))
+  Kernel.Types.Id.Id Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount ->
+  m (Maybe Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount -> m ()
 updateByPrimaryKey (Domain.Types.DriverRidePayoutBankAccount.DriverRidePayoutBankAccount {..}) = do
   _now <- getCurrentTime
   updateWithKV

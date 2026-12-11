@@ -9,12 +9,16 @@ import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Utils.Context
 import BecknV2.Utils (maskNumber)
+import qualified Data.Aeson
+import qualified Data.ByteString.Lazy
 import qualified Data.List
 import qualified Data.Text
+import qualified Data.Text.Encoding
 import qualified Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.DeliveryDetails as DTDD
 import qualified Domain.Types.OfferEntity as Fields
 import qualified Domain.Types.RiderConfig as DRC
+import Domain.Types.SharedRoute (SharedRunSpec (..))
 import qualified Domain.Types.Trip as Trip
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
@@ -153,7 +157,7 @@ mkItemTags res =
       itemTags'' = mkInsuranceTagGroup res : itemTags'
       itemTags''' = maybe itemTags'' (\displayId -> mkDisplayBookingIdTagGroup displayId : itemTags'') res.booking.displayBookingId
       itemTags'''' = mkOfferInfoTagGroup res : itemTags'''
-   in mkPassengerLuggageTagGroups res <> itemTags'''' <> fromMaybe [] (Tags.buildTagGroups (PaymentCharge.paymentChargeDetailsTagList res.paymentChargeDetails))
+   in mkPassengerLuggageTagGroups res <> itemTags'''' <> maybeToList (mkSharedRunTagGroup <$> res.sharedRun) <> fromMaybe [] (Tags.buildTagGroups (PaymentCharge.paymentChargeDetailsTagList res.paymentChargeDetails))
 
 mkPassengerLuggageTagGroups :: SharedLogic.Confirm.DConfirmRes -> [Spec.TagGroup]
 mkPassengerLuggageTagGroups res =
@@ -163,6 +167,21 @@ mkPassengerLuggageTagGroups res =
         Tags.NUMBER_OF_CHECKIN_BAGS Tags.~=? (show <$> res.numberOfCheckInBags),
         Tags.NUMBER_OF_CABIN_BAGS Tags.~=? (show <$> res.numberOfCabinBags)
       ]
+
+-- | A seat on a shared-route run names the run it is on: the BPP makes the run from the first seat's init and binds
+-- every seat's init to it (tag group SHARED_RUN_INFO; the stops as JSON, in driving order).
+mkSharedRunTagGroup :: SharedRunSpec -> Spec.TagGroup
+mkSharedRunTagGroup spec =
+  Tags.getFullTagGroup
+    Tags.SHARED_RUN_INFO
+    ( [ Tags.mkTag Tags.SHARED_RUN_ROUTE_CODE (Just spec.routeCode),
+        Tags.mkTag Tags.SHARED_RUN_TRIP_ID (Just spec.tripId),
+        Tags.mkTag Tags.SHARED_RUN_SERVICE_DATE (Just (show spec.serviceDate)),
+        Tags.mkTag Tags.SHARED_RUN_STOPS (Just (Data.Text.Encoding.decodeUtf8 (Data.ByteString.Lazy.toStrict (Data.Aeson.encode spec.stops))))
+      ]
+        <> maybeToList (Tags.mkOptionalTag Tags.SHARED_RUN_DRIVER_MOBILE spec.driverMobileNumber)
+        <> maybeToList (Tags.mkOptionalTag Tags.SHARED_RUN_DRIVER_COUNTRY_CODE spec.driverMobileCountryCode)
+    )
 
 mkDisplayBookingIdTagGroup :: Data.Text.Text -> Spec.TagGroup
 mkDisplayBookingIdTagGroup displayBookingId =
@@ -190,8 +209,12 @@ mkOfferInfoTagGroup :: SharedLogic.Confirm.DConfirmRes -> Spec.TagGroup
 mkOfferInfoTagGroup res =
   Tags.getFullTagGroup
     Tags.OFFER_INFO
-    [ Tags.mkTag Tags.DISCOUNT_AMOUNT (Kernel.Types.Price.highPrecMoneyToText . (.discountAmount) <$> res.bookingOfferEntity)
-    ]
+    ( Tags.mkTag Tags.DISCOUNT_AMOUNT (Kernel.Types.Price.highPrecMoneyToText . (.discountAmount) <$> res.bookingOfferEntity) :
+      maybeToList (Tags.mkOptionalTag Tags.FIXED_PRICE_INCLUDED_CHARGES (Data.Text.intercalate "," <$> fixedPriceIncludedCharges))
+        <> maybeToList (Tags.mkOptionalTag Tags.FIXED_PRICE_REDEMPTION_METHOD (show <$> (fixedPriceIncludedCharges *> res.fixedPriceRedemptionMethod)))
+    )
+  where
+    fixedPriceIncludedCharges = res.bookingOfferEntity >>= (.fixedPriceIncludedCharges)
 
 mkDeliveryTagGroup :: SharedLogic.Confirm.DConfirmRes -> [Spec.TagGroup]
 mkDeliveryTagGroup res =

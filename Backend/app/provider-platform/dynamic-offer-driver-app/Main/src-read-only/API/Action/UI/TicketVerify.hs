@@ -26,23 +26,21 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  ( TokenAuth :> "multimodal" :> "ticket" :> "verify" :> MandatoryQueryParam "city" Kernel.Types.Beckn.Context.City
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.TicketVerify.MultimodalTicketVerifyReq
-      :> Post '[JSON] Domain.Types.MultimodalTicketVerify.MultimodalTicketVerifyResp
-  )
+  TokenAuth :> "multimodal" :> "ticket" :> "verify" :> MandatoryQueryParam "city" Kernel.Types.Beckn.Context.City
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.TicketVerify.MultimodalTicketVerifyReq
+    :> Post '[JSON] Domain.Types.MultimodalTicketVerify.MultimodalTicketVerifyResp
 
 handler :: Environment.FlowServer API
 handler = postMultimodalTicketVerify
 
 postMultimodalTicketVerify ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Types.Beckn.Context.City ->
-    API.Types.UI.TicketVerify.MultimodalTicketVerifyReq ->
-    Environment.FlowHandler Domain.Types.MultimodalTicketVerify.MultimodalTicketVerifyResp
-  )
-postMultimodalTicketVerify a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.TicketVerify.postMultimodalTicketVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Beckn.Context.City ->
+  API.Types.UI.TicketVerify.MultimodalTicketVerifyReq ->
+  Environment.FlowHandler Domain.Types.MultimodalTicketVerify.MultimodalTicketVerifyResp
+postMultimodalTicketVerify auth city req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketVerify.postMultimodalTicketVerify (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) city req

@@ -43,6 +43,7 @@ module SharedLogic.DriverPool
     getPopupDelay,
     getTotalRidesCount,
     getValidSearchRequestCount,
+    getValidSearchRequestCounts,
     removeSearchReqIdFromMap,
     updateDriverSpeedInRedis,
     getDriverAverageSpeed,
@@ -117,6 +118,7 @@ import Domain.Types.SearchRequest
 import qualified Domain.Types.SearchTry as DSTry
 import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.VehicleServiceTier as DVST
+import Domain.Utils (mapConcurrentlyInChunks)
 import EulerHS.Prelude hiding (find, id, length)
 import Kernel.Beam.Lib.Utils (pushToKafka)
 import Kernel.External.Types
@@ -150,10 +152,11 @@ import SharedLogic.DriverPool.Config (getDriverPoolConfig)
 import SharedLogic.DriverPool.DriverPoolData (mkParallelSearchRequestKey)
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
-import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.DriverPool.Types as Reexport
+import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
-import SharedLogic.Finance.WalletAccount (isMinBalanceEnforced)
+import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
+import SharedLogic.Finance.WalletAccount (isFleetWalletSubscriptionCity, isMinBalanceEnforced)
 import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.QuickRetry (withQuickRetry)
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
@@ -460,8 +463,31 @@ getValidSearchRequestCount ::
   m Int
 getValidSearchRequestCount merchantId driverId now = Redis.withMasterRedis $
   Redis.withCrossAppRedis $ do
-    validCount <- Redis.zCount (mkParallelSearchRequestKey merchantId driverId) ((realToFrac . utcTimeToPOSIXSeconds) $ now) ((realToFrac . utcTimeToPOSIXSeconds) (addUTCTime 5000 now))
+    let (minScore, maxScore) = validSearchRequestWindow now
+    validCount <- Redis.zCount (mkParallelSearchRequestKey merchantId driverId) minScore maxScore
     pure $ fromIntegral validCount
+
+-- | 'getValidSearchRequestCount' for many drivers in one Redis pipeline.
+-- A driver whose reply is missing gets 'Nothing'.
+getValidSearchRequestCounts ::
+  Redis.HedisFlow m r =>
+  Id DM.Merchant ->
+  [Id DP.Driver] ->
+  UTCTime ->
+  m [(Id DP.Driver, Maybe Int)]
+getValidSearchRequestCounts _ [] _ = pure []
+getValidSearchRequestCounts merchantId driverIds now = do
+  let (minScore, maxScore) = validSearchRequestWindow now
+  counts <-
+    Redis.withMasterRedis . Redis.withCrossAppRedis $
+      Redis.runPipelinedByKey "zCountPipelined" (\key -> Hedis.zcount key minScore maxScore) (mkParallelSearchRequestKey merchantId <$> driverIds)
+  pure $ zip driverIds (fmap fromIntegral <$> counts)
+
+-- | Score range of the search requests a driver still has open: now to now + 5000 s.
+validSearchRequestWindow :: UTCTime -> (Double, Double)
+validSearchRequestWindow now = (toScore now, toScore (addUTCTime 5000 now))
+  where
+    toScore = realToFrac . utcTimeToPOSIXSeconds
 
 removeSearchReqIdFromMap ::
   ( Redis.HedisFlow m r,
@@ -608,6 +634,9 @@ decrementSrdSentCount sentAt driverId = BTRecorder.decrementCounterOnly quoteRes
 -- DriverPoolConfig.srdCountersBulkChunkSize.
 defaultBulkDriverChunkSize :: Int
 defaultBulkDriverChunkSize = 50
+
+goHomeRouteCallConcurrency :: Int
+goHomeRouteCallConcurrency = 5
 
 chunksOfList :: Int -> [a] -> [[a]]
 chunksOfList _ [] = []
@@ -872,13 +901,15 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
             return (goHomeReq, driver, Nothing)
         )
         randomDriverPool
-  let specialLocWarriorDrivers = filter (\driver -> driver.isSpecialLocWarrior) randomDriverPool -- specialLocWarriorDriversInfo <- Int.getSpecialLocWarriorDriverInfo specialLocWarriorDrivers
+  let specialLocWarriorDrivers = filter (\driver -> driver.isSpecialLocWarrior) randomDriverPool
   logDebug $ "MetroWarriorDebugging specialLocWarriorDrivers -----" <> show specialLocWarriorDrivers
   specialLocgoHomeRequests <-
-    withTimeAPI "driverPooling" "specialLocWarriorLookup" $
+    withTimeAPI "driverPooling" "specialLocWarriorLookup" $ do
+      warriorInfos <- Int.getSpecialLocWarriorDriverInfos (map (\driver -> driver.driverId.getId) specialLocWarriorDrivers)
+      let warriorInfoMap = Map.fromList $ map (\warrior -> (warrior.driverId.getId, warrior)) warriorInfos
       mapMaybeM
         ( \specialLocWarriorDriver -> runMaybeT $ do
-            driverInfo <- MaybeT $ Int.getSpecialLocWarriorDriverInfo specialLocWarriorDriver.driverId.getId
+            driverInfo <- MaybeT $ pure $ Map.lookup specialLocWarriorDriver.driverId.getId warriorInfoMap
             specialLocWarriorDriverInfo <- MaybeT $ return $ if driverInfo.isSpecialLocWarrior then Just driverInfo else Nothing
             preferredLocId <- MaybeT $ return specialLocWarriorDriverInfo.preferredPrimarySpecialLocId
             preferredLoc <- MaybeT $ TDI.getPreferredPrimarySpecialLoc (Just preferredLocId.getId)
@@ -964,7 +995,9 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
         }
 
     getRoutesForAllDrivers =
-      mapM
+      mapConcurrentlyInChunks
+        goHomeRouteCallConcurrency
+        "goHomeGetRoutes"
         ( \(ghReq, driver, mbPreferredSpecialLocId, driverGoHomePoolWithActualDistance) -> do
             routes <-
               Maps.getTripRoutes merchantId merchantOpCityId Nothing $
@@ -1136,7 +1169,9 @@ calculateDriverPool CalculateDriverPoolReq {..} = do
   let fetchPoolData = if enableLtsPoolData then DPDBuilder.getOrBuildDriverPoolDataBatch else DPDBuilder.buildDriverPoolDataFromDB
   -- R4: a still-unassigned scheduled ride within the open-to-all threshold drops eligibility (offered to everyone).
   let scheduledOpenToAll = isScheduled && maybe False (\pt -> isScheduledOpenToAll transporterConfig.scheduledRideOpenToAllThresholdMinutes pt now) scheduledPickupTime
-  minBalanceEnforced <- isMinBalanceEnforced transporterConfig
+  minBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
+  fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+  fleetMinBalanceEnforced <- (fleetPays &&) <$> isMinBalanceEnforced counterpartyFleetOwner transporterConfig
   approxDriverPool <-
     measuringDurationToLog INFO "calculateDriverPool" $
       QPG.getNearestDrivers
@@ -1148,12 +1183,16 @@ calculateDriverPool CalculateDriverPoolReq {..} = do
             fleetPrepaidSubscriptionThreshold = transporterConfig.subscriptionConfig.fleetPrepaidSubscriptionThreshold,
             vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled,
             minWalletAmountForCashRides = transporterConfig.driverWalletConfig.minWalletAmountForCashRides,
+            fleetMinWalletAmountForCashRides = transporterConfig.driverWalletConfig.fleetMinWalletAmountForCashRides,
+            fleetMinWalletBalanceToGoOnline = transporterConfig.driverWalletConfig.fleetMinWalletBalanceToGoOnline,
             minWalletAmountForScheduledRides = transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides,
             paymentInstrument,
             rideFare,
             taxConfig = transporterConfig.taxConfig,
             driverWalletConfig = transporterConfig.driverWalletConfig,
             walletMinBalanceEnforced = minBalanceEnforced,
+            fleetPaysSubscription = fleetPays,
+            fleetMinBalanceEnforced = fleetMinBalanceEnforced,
             excludeDriverIds = excludeDriverIds,
             prevAttemptedDriverIds = prevAttemptedDriverIds,
             applyParallelRequestFilter = poolStage == DriverSelection,
@@ -1231,7 +1270,9 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
   let fetchPoolData = if enableLtsPoolData then DPDBuilder.getOrBuildDriverPoolDataBatch else DPDBuilder.buildDriverPoolDataFromDB
   -- R4: a still-unassigned scheduled ride within the open-to-all threshold drops eligibility (offered to everyone).
   let scheduledOpenToAll = isScheduled && maybe False (\pt -> isScheduledOpenToAll transporterConfig.scheduledRideOpenToAllThresholdMinutes pt now) scheduledPickupTime
-  minBalanceEnforced <- isMinBalanceEnforced transporterConfig
+  minBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
+  fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+  fleetMinBalanceEnforced <- (fleetPays &&) <$> isMinBalanceEnforced counterpartyFleetOwner transporterConfig
   let ltsReq =
         QPG.NearestDriversReq
           { fromLocLatLong = coord,
@@ -1241,12 +1282,16 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
             fleetPrepaidSubscriptionThreshold = transporterConfig.subscriptionConfig.fleetPrepaidSubscriptionThreshold,
             vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled,
             minWalletAmountForCashRides = transporterConfig.driverWalletConfig.minWalletAmountForCashRides,
+            fleetMinWalletAmountForCashRides = transporterConfig.driverWalletConfig.fleetMinWalletAmountForCashRides,
+            fleetMinWalletBalanceToGoOnline = transporterConfig.driverWalletConfig.fleetMinWalletBalanceToGoOnline,
             minWalletAmountForScheduledRides = transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides,
             paymentInstrument,
             rideFare,
             taxConfig = transporterConfig.taxConfig,
             driverWalletConfig = transporterConfig.driverWalletConfig,
             walletMinBalanceEnforced = minBalanceEnforced,
+            fleetPaysSubscription = fleetPays,
+            fleetMinBalanceEnforced = fleetMinBalanceEnforced,
             excludeDriverIds = excludeDriverIds,
             prevAttemptedDriverIds = prevAttemptedDriverIds,
             applyParallelRequestFilter = True,
@@ -1393,20 +1438,20 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
       where
         go remaining offRideAcc onRideAcc waiting
           | length offRideAcc + sum (map length waiting) < minSurvivors && not (null remaining) = do
-              let (chunk, rest) = splitAt chunkSize remaining
-                  chunkPrevAttemptedIds = map ((.driverId) . QPG.driverLoc) (filter QPG.isPrevAttempted chunk)
-              chunkResults <- withTimeAPI "driverPooling" "processCandidatesChunk" $ QPG.processCandidatesChunk ltsReq fetchPoolData chunk
-              rateLimited <-
-                if null chunkPrevAttemptedIds
-                  then pure chunkResults
-                  else filterPrevAttemptedByRequestCount chunkPrevAttemptedIds chunkResults
-              let (chunkOnRide, chunkOffRide) = partition (.onRide) rateLimited
-                  chunkOnRideAsPool = makeDriverPoolResult <$> chunkOnRide
-              go rest offRideAcc (onRideAcc <> chunkOnRideAsPool) (waiting <> [chunkOffRide])
+            let (chunk, rest) = splitAt chunkSize remaining
+                chunkPrevAttemptedIds = map ((.driverId) . QPG.driverLoc) (filter QPG.isPrevAttempted chunk)
+            chunkResults <- withTimeAPI "driverPooling" "processCandidatesChunk" $ QPG.processCandidatesChunk ltsReq fetchPoolData chunk
+            rateLimited <-
+              if null chunkPrevAttemptedIds
+                then pure chunkResults
+                else filterPrevAttemptedByRequestCount chunkPrevAttemptedIds chunkResults
+            let (chunkOnRide, chunkOffRide) = partition (.onRide) rateLimited
+                chunkOnRideAsPool = makeDriverPoolResult <$> chunkOnRide
+            go rest offRideAcc (onRideAcc <> chunkOnRideAsPool) (waiting <> [chunkOffRide])
           | null waiting = pure (offRideAcc, onRideAcc)
           | otherwise = do
-              qualifiedOffRide <- runOffRideStages waiting
-              go remaining (offRideAcc <> qualifiedOffRide) onRideAcc []
+            qualifiedOffRide <- runOffRideStages waiting
+            go remaining (offRideAcc <> qualifiedOffRide) onRideAcc []
 
     qualifyChunk drivers = case dispatchMode of
       RegularDispatch -> pure drivers

@@ -6,6 +6,8 @@ module SharedLogic.FareBreakupInfo
     setFareBreakupInfoFromFareBreakups,
     addFareBreakupInfoItems,
     upsertFareBreakupInfo,
+    createFareBreakupInfoRow,
+    fareBreakupsFromItems,
     tipFareBreakupTitle,
   )
 where
@@ -79,6 +81,11 @@ itemToFareBreakup entityId entityType item =
       description = item.description,
       amount = Kernel.Types.Common.mkPrice (Just item.currency) item.amount
     }
+
+-- | What 'getFareBreakupsWithFallback' with a @pure []@ fallback returns for an entity whose row was just
+-- created from these items by 'createFareBreakupInfoRow' (Nothing: no row was created).
+fareBreakupsFromItems :: Text -> DFareBreakup.FareBreakupEntityType -> Maybe [FareBreakupInfoItem] -> [DFareBreakup.FareBreakup]
+fareBreakupsFromItems entityId entityType = maybe [] (map (itemToFareBreakup entityId entityType))
 
 setFareBreakupInfoFromFareBreakups ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>

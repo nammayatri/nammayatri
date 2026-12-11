@@ -1,13 +1,18 @@
+imports:
+  VehicleType: Domain.Types.FleetOwnership
+
 module: VehicleDetails
 
 apis:
   - GET: # VehicleModelsAPI
       endpoint: /vehicleModels
       auth: ApiAuthV2
+      query:
+        - vehicleType: VehicleType
       response:
         type: "[VehicleMakeModelsItem]"
 
 types:
   VehicleMakeModelsItem:
-    - make: Text
-    - models: "[Text]"
+    - make: "!Text"
+    - models: "[!Text]"

@@ -21,19 +21,28 @@ where
 
 import Dashboard.Common (Summary (..))
 import Data.Time (addUTCTime)
+import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TransactionView as DT
 import Kernel.Beam.Functions as B
 import Kernel.External.Encryption (decrypt, getDbHash)
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Id
+import Kernel.Utils.Common ((:::))
 import Storage.Beam.BeamFlow (BeamFlow)
 import qualified Storage.Queries.TransactionView as QT
+import qualified Tools.Auth.ApiAuth as ApiAuth
 import Tools.Auth.Dashboard
+import qualified Tools.Auth.Verify as Verify
 
 listTransactions ::
-  (BeamFlow m r, EncFlow m r) =>
+  ( BeamFlow m r,
+    EncFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
   TokenInfo ->
   Maybe Text ->
   Maybe Integer ->
@@ -45,7 +54,10 @@ listTransactions ::
   Maybe UTCTime ->
   Maybe UTCTime ->
   m DT.ListTransactionRes
-listTransactions _ mbSearchString mbLimit mbOffset mbRequestorId mbDriverId mbRideId mbEndpoint mbFrom mbTo = do
+listTransactions tokenInfo mbSearchString mbLimit mbOffset mbRequestorId mbDriverId mbRideId mbEndpoint mbFrom mbTo = do
+  -- DashboardAuth only checks the session, so Layer A is enforced here: the
+  -- capability mapped to DASHBOARD_TRANSACTION_LIST in capability_endpoint.
+  void $ Verify.verifyAccessLevel (ApiAuth.showUserActionType DashAuth.DASHBOARD_TRANSACTION_LIST) tokenInfo.personId
   -- Unbounded scans of the audit table are expensive, so an absent range means
   -- the last 7 days rather than everything.
   (defaultedFrom, defaultedTo) <- case (mbFrom, mbTo) of

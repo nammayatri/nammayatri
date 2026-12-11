@@ -4,6 +4,7 @@ import qualified API.Types.UI.CRIS as Fields
 import qualified API.Types.UI.FRFSInternal as FRFSInternal
 import API.Types.UI.FRFSTicketService
 import qualified API.Types.UI.FRFSTicketService as FRFSTicketService
+import qualified API.Types.UI.FRFSTicketService as SeatWithStatus (SeatWithStatus (..))
 import qualified API.Types.UI.MultimodalConfirm
 import BecknV2.FRFS.Enums hiding (END, START)
 import qualified BecknV2.FRFS.Enums as Spec
@@ -18,6 +19,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text
 import qualified Data.Time as Time
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import qualified Domain.Action.UI.Feedback as DFeedback
 import qualified Domain.Action.UI.Person as Fields
 import Domain.Types.BecknConfig
 import qualified Domain.Types.BookingCancellationReason as DBCR
@@ -32,10 +34,10 @@ import qualified Domain.Types.FRFSTicket as Fields
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingFeedback as DFRFSTicketBookingFeedback
 import qualified Domain.Types.FRFSTicketBookingPayment as DFRFSTicketBookingPayment
-import qualified Domain.Types.FRFSTicketBookingPaymentCategory as Fields
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import qualified Domain.Types.FRFSVehicleServiceTier as Fields
+import qualified Domain.Types.FeedbackForm as DFF
 import qualified Domain.Types.FleetOperatorTripAction as FOTripAction
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Journey as DJourney
@@ -54,7 +56,6 @@ import qualified Domain.Types.Route as Route
 import qualified Domain.Types.RouteDetails as Fields
 import Domain.Types.RouteDetailsAPI (mkRouteDetail)
 import qualified Domain.Types.RouteStopMapping as RouteStopMapping
-import qualified Domain.Types.SharedRoute as DSharedRoute
 import Domain.Types.Station
 import Domain.Types.StationType
 import Domain.Types.TranslationKeys (RiderPushKey (..))
@@ -128,13 +129,11 @@ import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.PTCircuitBreaker as PTCircuitBreaker
 import qualified SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper as SeatHold
-import qualified SharedLogic.SharedCab as SharedCab
-import qualified SharedLogic.SharedRoute.Knobs as SharedRouteKnobs
-import qualified SharedLogic.SharedRoute.Passenger as SharedRoutePassenger
 import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
 import qualified Storage.CachedQueries.FRFSVehicleServiceTier as CQFRFSVehicleServiceTier
+import qualified Storage.CachedQueries.FeedbackForm as CQFF
 import qualified Storage.CachedQueries.IntegratedBPPConfig as CQIBC
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -154,7 +153,6 @@ import qualified Storage.Queries.FRFSTicket as QFRFSTicket
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.FRFSTicketBookingFeedback as QFRFSTicketBookingFeedback
 import qualified Storage.Queries.FRFSTicketBookingPayment as QFRFSTicketBookingPayment
-import qualified Storage.Queries.FRFSTicketBookingPaymentCategory as QFRFSTicketBookingPaymentCategory
 import qualified Storage.Queries.Journey as QJourney
 import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import qualified Storage.Queries.Person as QP
@@ -208,7 +206,9 @@ getFrfsRoutes (_personId, _mId) mbEndStationCode mbPlatformType mbStartStationCo
                                   routeDetails = Nothing,
                                   towards = Nothing,
                                   integratedBppConfigId = integratedBPPConfig.id,
-                                  parentStopCode = Nothing
+                                  parentStopCode = Nothing,
+                                  unserviceable = stop.unserviceable,
+                                  offRouteLine = stop.offRouteLine
                                 }
                           )
                       )
@@ -245,7 +245,10 @@ data StationResult = StationResult
     lon :: Double,
     stationType :: Maybe StationType,
     sequenceNum :: Maybe Int,
-    parentStopCode :: Maybe Kernel.Prelude.Text
+    parentStopCode :: Maybe Kernel.Prelude.Text,
+    -- carried through the distance lookup, so a stop keeps them with its distance
+    unserviceable :: Maybe Bool,
+    offRouteLine :: Maybe Bool
   }
   deriving (Generic, Show, ToJSON)
 
@@ -321,7 +324,9 @@ getFrfsRoute (_personId, _mId) routeCode mbIntegratedBPPConfigId _platformType _
                               routeDetails = Just route.longName,
                               towards = Nothing,
                               integratedBppConfigId = integratedBPPConfig.id,
-                              parentStopCode = Nothing
+                              parentStopCode = Nothing,
+                              unserviceable = stop.unserviceable,
+                              offRouteLine = stop.offRouteLine
                             }
                         ) :
                         processedStops
@@ -333,11 +338,7 @@ getFrfsRoute (_personId, _mId) routeCode mbIntegratedBPPConfigId _platformType _
       else return []
 
   let polylineWaypoints = route.polyline <&> decode <&> fmap (\point -> LatLong {lat = point.latitude, lon = point.longitude})
-      -- a shared-cab route has no scheduled trip: its stops and shape come from the stop mapping
-      (stations, waypoints')
-        | SharedCab.isSharedCabAgency integratedBPPConfig.agencyKey =
-          SharedCab.cabRouteView integratedBPPConfig.id route.code route.color route.longName [(s.stopCode, s.stopName, s.sequenceNum, s.stopPoint) | s <- stopsSortedBySequenceNumber] polylineWaypoints
-        | otherwise = (map snd stops, polylineWaypoints)
+      (stations, waypoints') = (map snd stops, polylineWaypoints)
   return $
     FRFSTicketService.FRFSRouteAPI
       { code = route.code,
@@ -429,7 +430,9 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                         routeDetails = Nothing,
                         towards = Nothing,
                         timeTakenToTravelUpcomingStop = Nothing,
-                        parentStopCode = Nothing
+                        parentStopCode = Nothing,
+                        unserviceable = routeStop.unserviceable,
+                        offRouteLine = Nothing
                       }
                 )
                 possibleStartStops
@@ -460,7 +463,9 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                         routeDetails = Nothing,
                         towards = Nothing,
                         timeTakenToTravelUpcomingStop = Nothing,
-                        parentStopCode = Nothing
+                        parentStopCode = Nothing,
+                        unserviceable = routeStop.unserviceable,
+                        offRouteLine = routeStop.offRouteLine
                       }
                 )
                 filteredRouteStops
@@ -489,7 +494,9 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                         routeDetails = Nothing,
                         towards = Nothing,
                         timeTakenToTravelUpcomingStop = Nothing,
-                        parentStopCode = Nothing
+                        parentStopCode = Nothing,
+                        unserviceable = routeStop.unserviceable,
+                        offRouteLine = routeStop.offRouteLine
                       }
                 )
                 stopsSortedBySequenceNumber
@@ -533,7 +540,9 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                                   routeDetails = Nothing,
                                   towards = Nothing,
                                   timeTakenToTravelUpcomingStop = Nothing,
-                                  parentStopCode = Nothing
+                                  parentStopCode = Nothing,
+                                  unserviceable = routeStop.unserviceable,
+                                  offRouteLine = Nothing
                                 }
                             ]
                       _ -> []
@@ -557,6 +566,8 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                         name = Just name,
                         routeCodes = Nothing,
                         integratedBppConfigId = integratedBPPConfig.id,
+                        unserviceable = Nothing,
+                        offRouteLine = Nothing,
                         ..
                       }
                 )
@@ -645,7 +656,7 @@ postFrfsSearch (mbPersonId, merchantId) mbCity mbEnforceFRFSPass mbHasPasses mbI
         <> show finalServiceTier
         <> ", routeCode="
         <> show req.routeCode
-    frfsSearchResponse <- postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPPConfig vehicleType_ req frfsRouteDetails Nothing Nothing Nothing Nothing (\_ -> pure ()) blacklistedServiceTiers blacklistedFareQuoteTypes True Nothing mbHasPasses mbEnforceFRFSPass -- the journey leg upsert function is not required here
+    frfsSearchResponse <- postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPPConfig vehicleType_ req frfsRouteDetails Nothing Nothing Nothing Nothing (\_ -> pure ()) blacklistedServiceTiers blacklistedFareQuoteTypes True Nothing mbHasPasses mbEnforceFRFSPass True -- the journey leg upsert function is not required here
     mbCrisSdkToken <-
       withTryCatch "getCrisSdkToken" (getCrisSdkToken personId merchantOperatingCity.id integratedBPPConfig vehicleType_ req.fromStationCode req.toStationCode frfsSearchResponse.quotes) >>= \case
         Right token -> return token
@@ -723,8 +734,9 @@ postFrfsSearchHandler ::
   Maybe Text ->
   Maybe Bool ->
   Maybe Bool ->
+  Bool ->
   m API.Types.UI.FRFSTicketService.FRFSSearchAPIRes
-postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPPConfig vehicleType_ FRFSSearchAPIReq {..} frfsRouteDetails mbPOrgTxnId mbPOrgId mbFare multimodalSearchRequestId upsertJourneyLegAction blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId mbHasPasses mbEnforceFRFSPass = do
+postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPPConfig vehicleType_ FRFSSearchAPIReq {..} frfsRouteDetails mbPOrgTxnId mbPOrgId mbFare multimodalSearchRequestId upsertJourneyLegAction blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId mbHasPasses mbEnforceFRFSPass fromFrfsSearch = do
   merchant <- CQM.findById merchantId >>= fromMaybeM (InvalidRequest "Invalid merchant id")
   bapConfig <- getOneConfig (BecknConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId, merchantId = merchant.id.getId, domain = Just (show Spec.FRFS), vehicleCategory = Just (frfsVehicleCategoryToBecknVehicleCategory vehicleType_), becknProtocol = Nothing}) (Just (maybeToList <$> CQBC.findByMerchantIdDomainVehicleAndMerchantOperatingCityIdWithFallback merchantOperatingCity.id merchant.id (show Spec.FRFS) (frfsVehicleCategoryToBecknVehicleCategory vehicleType_))) >>= fromMaybeM (InternalError "Beckn Config not found")
   cloudType <- asks (.cloudType)
@@ -743,9 +755,6 @@ postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPP
       (\routeCode' -> OTPRest.getRouteByRouteId integratedBPPConfig routeCode')
       routeCode
 
-  -- a rider looking for a cab at this stop is demand the driver sees ahead of them
-  when (SharedCab.isSharedCabAgency integratedBPPConfig.agencyKey) $
-    fork "sharedCab demand" $ SharedCab.recordSearch merchantOperatingCity.id.getId personId.getId fromStationCode (LatLong <$> fromStation.lat <*> fromStation.lon)
   searchReqId <- generateGUID
   now <- getCurrentTime
   hasApplicablePass <-
@@ -797,7 +806,7 @@ postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPP
   upsertJourneyLegAction searchReqId.getId
   QFRFSSearch.create searchReq
   Metrics.incrementFRFSSearchCount merchantId.getId searchReq.merchantOperatingCityId.getId (show vehicleType_)
-  withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId
+  withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch
   quotes <-
     withTimeAPI "frfsSearch" "getFrfsSearchQuote" (Metrics.withTimeFRFSMerchant "frfsSearch" "getFrfsSearchQuote" merchantId.getId (withTryCatch "getFrfsSearchQuote" (getFrfsSearchQuote (Just personId, merchantId) searchReqId mbHasPasses tripTime)))
       >>= \case
@@ -914,25 +923,25 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
                in compare (maybe 0 (.amount) mbAdultPrice1) (maybe 0 (.amount) mbAdultPrice2)
           )
           routeFilteredQuotesWithCategories
-  let mbReprQuoteWithCategories = listToMaybe sortedQuotesWithCategories
-      mbReprAdultPrice = mbReprQuoteWithCategories >>= \(_, qcs) -> find (\c -> c.category == ADULT) qcs <&> (.price)
-      mbReprServiceTier = mbReprQuoteWithCategories >>= \(quote, qcs) -> JourneyUtils.getServiceTierFromQuote qcs quote
-  mbOffer <-
-    if isJust mbJourneyLeg
-      then pure Nothing
-      else case mbReprAdultPrice of
-        Nothing -> pure Nothing
-        Just reprPrice -> do
-          standaloneLeg <- JMTypes.mkStandaloneFrfsMinimalLegInfo search (Just reprPrice) mbReprServiceTier
-          withTryCatch
-            "getFrfsSearchQuote:cumulativeOffer"
-            ( SOffer.offerListCache merchantId_ personId search.merchantOperatingCityId (FRFSUtils.getPaymentType False search.vehicleType) reprPrice Nothing
-                >>= \offersResp ->
-                  SOffer.mkCumulativeOfferResp search.merchantOperatingCityId offersResp [standaloneLeg] Nothing (mbReprQuoteWithCategories >>= \(quote, _) -> quote.offerSegment)
-            )
-            >>= \case
-              Left _ -> pure Nothing
-              Right mbResp -> pure mbResp
+  let adultPriceOf quoteCategories = find (\c -> c.category == ADULT) quoteCategories <&> (.price)
+      -- Amount of the quote's order as it is shown (all selected tickets).
+      orderAmountOf quoteCategories = (FRFSUtils.mkFareParameters (FRFSUtils.mkCategoryPriceItemFromQuoteCategories quoteCategories)).totalPrice.amount
+      -- One offer-list and policy call per search, made with the first quote
+      -- that has an adult fare, in that quote's offer segment.
+      mbReprQuoteWithCategories = listToMaybe [(quote, quoteCategories, adultPrice) | (quote, quoteCategories) <- sortedQuotesWithCategories, Just adultPrice <- [adultPriceOf quoteCategories]]
+  mbOfferWithPricer <- case (mbJourneyLeg, mbReprQuoteWithCategories) of
+    (Nothing, Just (reprQuote, reprCategories, adultPrice)) -> do
+      standaloneLeg <- JMTypes.mkStandaloneFrfsMinimalLegInfo search (Just adultPrice) (JourneyUtils.getServiceTierFromQuote reprCategories reprQuote)
+      withTryCatch
+        "getFrfsSearchQuote:cumulativeOffer"
+        ( do
+            logics <- SOffer.getCumulativeOfferLogics search.merchantOperatingCityId
+            SOffer.cumulativeOfferForDisplayWithPricer logics merchantId_ personId search.merchantOperatingCityId (FRFSUtils.getPaymentType (integratedBppConfig.platformType == DIBC.MULTIMODAL) search.vehicleType) adultPrice (Just (orderAmountOf reprCategories)) reprQuote.offerSegment Nothing [standaloneLeg] Nothing
+        )
+        >>= \case
+          Left _ -> pure Nothing
+          Right mbResp -> pure (fmap (reprQuote.offerSegment,) mbResp)
+    _ -> pure Nothing
   applicablePassesForSearch <- enrichQuotesWithPassOverride integratedBppConfig personId search mbHasPasses mbTripTime
   (mbPassLegStops, stopMatchedPasses) <- FRFSUtils.passLegStops integratedBppConfig applicablePassesForSearch search.fromStationCode search.toStationCode
   quotesRes <-
@@ -963,13 +972,21 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
               categories = map mkCategoryInfoResponse quoteCategories
           singleAdultTicketPrice <- (find (\category -> category.categoryType == ADULT) fareParameters.priceItems <&> (.unitPrice)) & fromMaybeM (InternalError "Adult Ticket Unit Price not found.")
           adultQuantity <- (find (\category -> category.categoryType == ADULT) fareParameters.priceItems <&> (.quantity)) & fromMaybeM (InternalError "Adult Ticket Quantity not found.")
+          let passOptions = FRFSPassOverride.passOptionsForQuote integratedBppConfig mbPassLegStops stopMatchedPasses serviceTierType (maybe singleAdultTicketPrice (.price) (find (\category -> category.category == ADULT) quoteCategories)) singleAdultTicketPrice (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems)
+              -- Offers are restricted by segment (udf2 at payment), so only quotes in
+              -- the segment the offers were fetched for get an offered price: the
+              -- policy's first offer that discounts the quote's own total. Other
+              -- quotes keep the offer card only (the payment page shows whether it applies).
+              quoteOffer = case mbOfferWithPricer of
+                Just (offerSegment, (offer, priceFor))
+                  | null passOptions && quote.offerSegment == offerSegment -> Just (SOffer.withSelectedOffer (priceFor (orderAmountOf quoteCategories)) offer)
+                  | otherwise -> Just (SOffer.withSelectedOffer Nothing offer)
+                Nothing -> Nothing
           return $
             FRFSTicketService.FRFSQuoteAPIRes
               { quoteId = quote.id,
                 _type = quote._type,
-                applicablePasses =
-                  map FRFSPassOverride.mkPassOptionAPIEntity $
-                    FRFSPassOverride.passOptionsForQuote integratedBppConfig mbPassLegStops stopMatchedPasses serviceTierType (maybe singleAdultTicketPrice (.price) (find (\category -> category.category == ADULT) quoteCategories)) singleAdultTicketPrice (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems),
+                applicablePasses = map FRFSPassOverride.mkPassOptionAPIEntity passOptions,
                 price = singleAdultTicketPrice.amount,
                 priceWithCurrency = mkPriceAPIEntity singleAdultTicketPrice,
                 quantity = adultQuantity,
@@ -984,7 +1001,7 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
                 integratedBppConfigId = quote.integratedBppConfigId,
                 stations = fromMaybe [] stations,
                 observingFailures = Just observingFailures,
-                offer = mbOffer,
+                offer = quoteOffer,
                 providerRouteId = quote.fareDetails <&> (.providerRouteId),
                 ticketTypeCode = quote.fareDetails <&> (.ticketTypeCode),
                 routeGroupKey = quote.routeGroupKey,
@@ -1051,8 +1068,6 @@ postFrfsQuoteV2ConfirmWithTimeAPI (mbPersonId, merchantId) quoteId mbIsMockPayme
             quoteCategories
 
   quote <- B.runInReplica $ QFRFSQuote.findById quoteId >>= fromMaybeM (InvalidRequest "Invalid quote id")
-  -- the confirm's own owner check runs later; until then nothing is staged on another rider's search
-  when (personId == quote.riderId) $ whenJust req.cabId $ SharedCab.stagePickedCab quote.searchId.getId
   integratedBppConfig <- SIBC.findIntegratedBPPConfigFromEntity quote
 
   -- Apply rate limit only when seats will actually be held (manual selection or auto-assign)
@@ -1340,10 +1355,9 @@ postFrfsBookingCanCancel (_, merchantId) bookingId = do
   merchantOperatingCity <- CQMOC.findById ticketBooking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantOperatingCityId- " <> show ticketBooking.merchantOperatingCityId)
   bapConfig <- getOneConfig (BecknConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId, merchantId = merchant.id.getId, domain = Just (show Spec.FRFS), vehicleCategory = Just (frfsVehicleCategoryToBecknVehicleCategory ticketBooking.vehicleType), becknProtocol = Nothing}) (Just (maybeToList <$> CQBC.findByMerchantIdDomainVehicleAndMerchantOperatingCityIdWithFallback merchantOperatingCity.id merchant.id (show Spec.FRFS) (frfsVehicleCategoryToBecknVehicleCategory ticketBooking.vehicleType))) >>= fromMaybeM (InternalError "Beckn Config not found")
   mbLiveDecision <- FRFSLiveTrip.getLiveTripDecision ticketBooking
-  SharedCab.guardRiderCancel SharedCab.SoftCancel ticketBooking $ \mbRefund -> do
-    mbSideEffectData <- CallExternalBPP.cancel merchant merchantOperatingCity bapConfig Spec.SOFT_CANCEL CallExternalBPP.UserInitiated True mbLiveDecision mbRefund ticketBooking
-    whenJust mbSideEffectData $ \(mRiderNumber, mRiderMobileCountryCode, mRiderLanguage, fareParameters, updatedBooking) ->
-      FRFSCancel.handleCancelledSideEffects updatedBooking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters
+  mbSideEffectData <- CallExternalBPP.cancel merchant merchantOperatingCity bapConfig Spec.SOFT_CANCEL CallExternalBPP.UserInitiated True mbLiveDecision ticketBooking
+  whenJust mbSideEffectData $ \(mRiderNumber, mRiderMobileCountryCode, mRiderLanguage, fareParameters, updatedBooking) ->
+    FRFSCancel.handleCancelledSideEffects updatedBooking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters
   return APISuccess.Success
 
 getFrfsBookingCanCancelStatus :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Id DFRFSTicketBooking.FRFSTicketBooking -> Environment.Flow API.Types.UI.FRFSTicketService.FRFSCanCancelStatus
@@ -1379,11 +1393,10 @@ postFrfsBookingCancel (mbPersonId, merchantId) bookingId = do
   merchantOperatingCity <- CQMOC.findById ticketBooking.merchantOperatingCityId >>= fromMaybeM (InvalidRequest $ "Invalid merchant operating city id" <> ticketBooking.merchantOperatingCityId.getId)
   bapConfig <- getOneConfig (BecknConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId, merchantId = merchant.id.getId, domain = Just (show Spec.FRFS), vehicleCategory = Just (frfsVehicleCategoryToBecknVehicleCategory ticketBooking.vehicleType), becknProtocol = Nothing}) (Just (maybeToList <$> CQBC.findByMerchantIdDomainVehicleAndMerchantOperatingCityIdWithFallback merchantOperatingCity.id merchant.id (show Spec.FRFS) (frfsVehicleCategoryToBecknVehicleCategory ticketBooking.vehicleType))) >>= fromMaybeM (InternalError "Beckn Config not found")
   mbLiveDecision <- FRFSLiveTrip.getLiveTripDecision ticketBooking
-  SharedCab.guardRiderCancel SharedCab.ConfirmCancel ticketBooking $ \mbRefund -> do
-    mbSideEffectData <- CallExternalBPP.cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL CallExternalBPP.UserInitiated True mbLiveDecision mbRefund ticketBooking
-    whenJust mbSideEffectData $ \(mRiderNumber, mRiderMobileCountryCode, mRiderLanguage, fareParameters, updatedBooking) -> do
-      FRFSCancel.handleCancelledSideEffects updatedBooking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters
-      FRFSCancelJourney.cancelJourney updatedBooking
+  mbSideEffectData <- CallExternalBPP.cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL CallExternalBPP.UserInitiated True mbLiveDecision ticketBooking
+  whenJust mbSideEffectData $ \(mRiderNumber, mRiderMobileCountryCode, mRiderLanguage, fareParameters, updatedBooking) -> do
+    FRFSCancel.handleCancelledSideEffects updatedBooking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters
+    FRFSCancelJourney.cancelJourney updatedBooking
   return APISuccess.Success
 
 postFrfsBookingReschedule ::
@@ -1443,7 +1456,7 @@ postFrfsBookingReschedule (mbPersonId, merchantId) oldBookingId req = do
               -- Direct search (Flow.search + onSearch) persists the quote+categories synchronously.
               let (blSt, blFqt) = JMU.getBlacklistedFilters (Just False) (Just [serviceTierType])
                   routeDetails = [FRFSRouteDetails {startStationCode = newFromCode, endStationCode = newToCode, routeCode = Just newRouteCode, serviceTier = Just serviceTierType}]
-              CallExternalBPP.search merchant merchantOperatingCity bapConfig freshSearch Nothing [routeDetails] integratedBppConfig blSt blFqt (fromMaybe True oldBooking.isSingleMode) Nothing
+              CallExternalBPP.search merchant merchantOperatingCity bapConfig freshSearch Nothing [routeDetails] integratedBppConfig blSt blFqt (fromMaybe True oldBooking.isSingleMode) Nothing False
               newQuotes <- QFRFSQuote.findAllBySearchId freshSearch.id
               newQuote <-
                 find (\q -> FRFSUtils.getServiceTierTypeFromRouteStationsJson q.routeStationsJson == Just serviceTierType) newQuotes
@@ -1638,6 +1651,8 @@ getFrfsAutocomplete (_, mId) mbInput mbLimit mbOffset _platformType opCity origi
                 timeTakenToTravelUpcomingStop = Nothing,
                 name = Just name,
                 integratedBppConfigId = integratedBPPConfig.id,
+                unserviceable = Nothing,
+                offRouteLine = Nothing,
                 ..
               }
         )
@@ -1678,6 +1693,9 @@ postFrfsBookingFeedback (mbPersonId, merchantId) bookingId req = do
         FRFSTicketService.BookingRating ratingReq -> (Nothing, ratingReq.feedbackDetails, ratingReq.driverRating, ratingReq.fleetRating)
   whenJust mbDriverRating $ \v -> unless (v >= 1 && v <= 5) $ throwError (InvalidRequest "Driver rating value should be between 1 and 5")
   whenJust mbFleetRating $ \v -> unless (v >= 1 && v <= 5) $ throwError (InvalidRequest "Fleet rating value should be between 1 and 5")
+  (mbDriverBadges, mbFleetBadges) <- case req of
+    FRFSTicketService.BookingRating ratingReq -> resolveChipBadges booking mbDriverRating mbFleetRating (fromMaybe [] ratingReq.feedbackAnswers)
+    _ -> pure (Nothing, Nothing)
 
   existingFeedback <- QFRFSTicketBookingFeedback.findByBookingId bookingId
   case existingFeedback of
@@ -1711,7 +1729,7 @@ postFrfsBookingFeedback (mbPersonId, merchantId) bookingId req = do
     -- The rider's feedback row is already durably written above. A BPP outage must not turn
     -- that success into an error response, so failures here are logged and swallowed.
     FRFSTicketService.BookingRating ratingReq ->
-      withTryCatch "forwardShuttleRating" (forwardShuttleRating merchant booking ratingReq)
+      withTryCatch "forwardShuttleRating" (forwardShuttleRating merchant booking ratingReq mbDriverBadges mbFleetBadges)
         >>= \case
           Right _ -> pure ()
           Left err -> logError $ "Error forwarding shuttle driver rating to BPP: " <> show err
@@ -1722,18 +1740,20 @@ postFrfsBookingFeedback (mbPersonId, merchantId) bookingId req = do
 -- | Forward a shuttle driver rating to dynamic-offer-driver-app (BPP) so it can update the
 -- driver's DriverStats and the bus/fleet aggregate. The two are independent: a booking with no
 -- recorded driver still forwards its bus rating, and only the driver half is dropped.
-forwardShuttleRating :: Merchant.Merchant -> DFRFSTicketBooking.FRFSTicketBooking -> FRFSTicketService.BookingRatingReq -> Environment.Flow ()
-forwardShuttleRating merchant booking ratingReq =
-  when (isJust ratingReq.driverRating || isJust ratingReq.fleetRating) $ do
+forwardShuttleRating :: Merchant.Merchant -> DFRFSTicketBooking.FRFSTicketBooking -> FRFSTicketService.BookingRatingReq -> Maybe [CallBPPInternal.BadgeMetadata] -> Maybe [Text] -> Environment.Flow ()
+forwardShuttleRating merchant booking ratingReq mbDriverBadges mbFleetBadges =
+  when (isJust ratingReq.driverRating || isJust ratingReq.fleetRating || isJust mbDriverBadges || isJust mbFleetBadges) $ do
     mbGtfsId <- fmap (.feedKey) <$> CQIBC.findById booking.integratedBppConfigId
     let mbFleetNumber = booking.finalBoardedVehicleNumber <|> booking.vehicleNumber
         mbDriverRating = if isJust booking.driverId then ratingReq.driverRating else Nothing
         mbFleetRating = if isJust mbFleetNumber && isJust mbGtfsId then ratingReq.fleetRating else Nothing
+        mbDriverBadgesToSend = if isJust booking.driverId then mbDriverBadges else Nothing
+        mbFleetBadgesToSend = if isJust mbFleetNumber && isJust mbGtfsId then mbFleetBadges else Nothing
     when (isJust ratingReq.driverRating && isNothing mbDriverRating) $
       logWarning $ "FRFS rating: booking " <> booking.id.getId <> " has no driverId; dropping the driver rating."
     when (isJust ratingReq.fleetRating && isNothing mbFleetRating) $
       logWarning $ "FRFS rating: booking " <> booking.id.getId <> " has no boarded vehicle or gtfsId; dropping the fleet rating."
-    when (isJust mbDriverRating || isJust mbFleetRating) $ do
+    when (isJust mbDriverRating || isJust mbFleetRating || isJust mbDriverBadgesToSend || isJust mbFleetBadgesToSend) $ do
       let ratingBppReq =
             CallBPPInternal.FRFSBookingRatingReq
               { bookingId = booking.id.getId,
@@ -1741,11 +1761,39 @@ forwardShuttleRating merchant booking ratingReq =
                 driverRating = mbDriverRating,
                 fleetRating = mbFleetRating,
                 feedbackDetails = ratingReq.feedbackDetails,
+                driverBadges = mbDriverBadgesToSend,
+                fleetBadges = mbFleetBadgesToSend,
                 fleetNumber = mbFleetNumber,
                 gtfsId = mbGtfsId,
                 merchantId = merchant.driverOfferMerchantId
               }
       void $ CallBPPInternal.sendFrfsBookingRating merchant.driverOfferApiKey merchant.driverOfferBaseUrl ratingBppReq
+
+-- | Chips the rider picked, kept only when the question belongs to the booking's travel mode and to
+-- the star value given for its category, and the key is one of that question's badges; split by category.
+-- A category with no star in this request keeps no chips, since chip questions are shown per star value.
+-- Driver chips carry their English text like ride-hailing's, since the driver profile shows it.
+resolveChipBadges :: DFRFSTicketBooking.FRFSTicketBooking -> Maybe Int -> Maybe Int -> [DFF.FeedbackAnswer] -> Environment.Flow (Maybe [CallBPPInternal.BadgeMetadata], Maybe [Text])
+resolveChipBadges booking mbDriverRating mbFleetRating answers
+  | null answers = pure (Nothing, Nothing)
+  | otherwise = do
+    rows <- CQFF.findAllFeedbackByMerchantOpCityId booking.merchantOperatingCityId
+    let travelMode = JMTypes.castCategoryToMode booking.vehicleType
+        modeRows = filter (\row -> row.travelMode == Just travelMode) rows
+        matchesRating mbRating row = maybe False (\stars -> isNothing row.rating || row.rating == Just stars) mbRating
+        chipsFor category mbRating =
+          nubBy
+            (\chip otherChip -> chip.badgeKey == otherChip.badgeKey)
+            [ chip
+              | answer <- answers,
+                row <- modeRows,
+                row.id.getId == answer.questionId,
+                row.categoryName == category,
+                matchesRating mbRating row,
+                chip <- mapMaybe (DFeedback.findByBadgeKey answer.answer) (fromMaybe [] row.badges)
+            ]
+        nonEmptyChips chips = if null chips then Nothing else Just chips
+    pure (nonEmptyChips (chipsFor DFF.DRIVER mbDriverRating), nonEmptyChips (map (.badgeKey) (chipsFor DFF.VEHICLE mbFleetRating)))
 
 getFrfsBookingRating ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -1803,7 +1851,9 @@ tryStationsAPIWithOSRMDistances merchantId merchantOpCity origin stops integrate
                       name = stop.name,
                       stationType = stop.stationType,
                       sequenceNum = stop.sequenceNum,
-                      parentStopCode = stop.parentStopCode
+                      parentStopCode = stop.parentStopCode,
+                      unserviceable = stop.unserviceable,
+                      offRouteLine = stop.offRouteLine
                     }
               )
               stops
@@ -1846,7 +1896,9 @@ tryStationsAPIWithOSRMDistances merchantId merchantOpCity origin stops integrate
           color = Nothing,
           routeDetails = Nothing,
           towards = Nothing,
-          integratedBppConfigId = integratedBPPConfig.id
+          integratedBppConfigId = integratedBPPConfig.id,
+          unserviceable = stop.unserviceable,
+          offRouteLine = stop.offRouteLine
         }
 
 postFrfsStationsPossibleStops ::
@@ -1918,7 +1970,9 @@ postFrfsStationsPossibleStops (_personId, mId) mbCity _platformType vehicleType_
                                 routeDetails = Nothing,
                                 towards = Nothing,
                                 timeTakenToTravelUpcomingStop = Nothing,
-                                parentStopCode = Just startStationCode -- Set the parent stop code
+                                parentStopCode = Just startStationCode, -- Set the parent stop code
+                                unserviceable = routeStop.unserviceable,
+                                offRouteLine = Nothing
                               }
                           ]
                     _ -> []
@@ -1964,7 +2018,7 @@ getFrfsTripRouteSeats (mbPersonId, _merchantId) tripId routeId mbFromStopCode mb
   logInfo $ "FRFSTicketService:getFrfsTripRouteSeats routeId=" <> routeId <> " tripId=" <> tripId <> " vehicleNumber=" <> show vehicleNumber <> " from=" <> show mbFromStopCode <> " to=" <> show mbToStopCode
 
   let cityId = personCityInfo.merchantOperatingCityId
-  integratedBPPConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") =<< listToMaybe . SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.MULTIMODAL
+  integratedBPPConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") =<< listToMaybe <$> SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.MULTIMODAL
 
   vehicleNo <- vehicleNumber & fromMaybeM (InvalidRequest "Vehicle number not found")
   seatLayoutId <-
@@ -1992,7 +2046,7 @@ getFrfsTripRouteSeats (mbPersonId, _merchantId) tripId routeId mbFromStopCode mb
     applyQuotaLogic fromIdx toIdx seatWithStatus =
       if JMU.meetsSeatQuota fromIdx toIdx seatWithStatus.seat
         then seatWithStatus
-        else seatWithStatus {status = BLOCKED}
+        else seatWithStatus {SeatWithStatus.status = BLOCKED}
 
 getFrfsRouteSeatLayout ::
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -2007,7 +2061,7 @@ getFrfsRouteSeatLayout (mbPersonId, _merchantId) routeId mbVehicleNumber = do
   personCityInfo <- QP.findCityInfoById personId >>= fromMaybeM (PersonNotFound personId.getId)
 
   let cityId = personCityInfo.merchantOperatingCityId
-  integratedBPPConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") =<< listToMaybe . SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.MULTIMODAL
+  integratedBPPConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") =<< listToMaybe <$> SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.MULTIMODAL
 
   vehicleNo <- mbVehicleNumber & fromMaybeM (InvalidRequest "Vehicle number not found")
   seatLayoutId <-
@@ -2033,7 +2087,7 @@ postFrfsRouteServiceability (mbPersonId, _merchantId) routeId req = do
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
 
   let cityId = person.merchantOperatingCityId
-  integratedBPPConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") =<< listToMaybe . SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.MULTIMODAL
+  integratedBPPConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") =<< listToMaybe <$> SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.MULTIMODAL
 
   busesForRoutes <- CQMMB.getBusesForRoutes [routeId] integratedBPPConfig
 
@@ -2086,7 +2140,10 @@ getFrfsTripRouteManifest ::
   Text ->
   Environment.Flow FRFSTripPassengerManifestResp
 getFrfsTripRouteManifest (mbPersonId, _merchantId) tripId routeId = do
-  _ <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  -- Conductor view (passenger names and phones): only a GIMS-verified conductor login may read it.
+  unless (person.identifierType == DP.CONDUCTORTOKEN && isJust person.operatorBadgeToken) $ throwError AccessDenied
   buildTripRouteManifest tripId routeId
 
 buildTripRouteManifest ::
@@ -2109,8 +2166,6 @@ buildManifestForBookings ::
 buildManifestForBookings firstBooking bookings tripId routeId = do
   integratedBPPConfig <- SIBC.findIntegratedBPPConfigById firstBooking.integratedBppConfigId
   -- a shared-route feed (our own drivers) carries knobs; an operator feed does not and gets no passenger state
-  let mbSharedKnobs = SharedRouteKnobs.demandKnobsOf integratedBPPConfig
-      manifestHasOtp = maybe False ((== DSharedRoute.OTP) . (.boarding)) mbSharedKnobs
   let (waybillNo, tripNo) = JMU.getWaybillNoAndTripNoFromTripId tripId
   schedule <- JMU.measureLatency (OTPRest.getBusTripSchedule waybillNo tripNo routeId integratedBPPConfig) "getBusTripSchedule"
   scheduleDetail <-
@@ -2123,22 +2178,12 @@ buildManifestForBookings firstBooking bookings tripId routeId = do
   let riderIds = map (.riderId) bookings
   persons <- JMU.measureLatency (QP.findAllByIds riderIds) "findAllByIds"
   let personMap = Map.fromList $ map (\p -> (p.id, p)) persons
-  let ticketGenPaymentIds = mapMaybe (.frfsTicketBookingPaymentIdForTicketGeneration) bookings
   -- Booked ticket quantity is the quantity that was actually paid for and ticketed, which lives on the payment
   -- categories of the booking's ticket-generation payment (frfsTicketBookingPaymentIdForTicketGeneration). On a
   -- multi-init re-order the quote categories are overwritten to the latest order and can diverge from what was
   -- paid, so we prefer payment categories -- mirroring ticket generation in SharedLogic.FRFSStatus -- and fall
   -- back to quote categories only for the (rare) confirmed booking that has no payment categories.
-  paymentCategories <- JMU.measureLatency (QFRFSTicketBookingPaymentCategory.findAllByPaymentIds (Kernel.Types.Id.Id <$> ticketGenPaymentIds)) "findAllByPaymentIds"
-  let paidQuantityByPaymentId = Map.fromListWith (+) $ map (\pc -> (pc.frfsTicketBookingPaymentId.getId, pc.selectedQuantity)) paymentCategories
-      paidQuantityOf b = b.frfsTicketBookingPaymentIdForTicketGeneration >>= (`Map.lookup` paidQuantityByPaymentId)
-      quoteFallbackIds = [b.quoteId | b <- bookings, isNothing (paidQuantityOf b)]
-  quotedQuantityByQuoteId <-
-    if null quoteFallbackIds
-      then pure Map.empty
-      else do
-        quoteCategories <- JMU.measureLatency (QFRFSQuoteCategory.findAllByQuoteIds quoteFallbackIds) "findAllByQuoteIds"
-        pure $ Map.fromListWith (+) $ map (\qc -> (qc.quoteId, qc.selectedQuantity)) quoteCategories
+  quantityOf <- JMU.measureLatency (FRFSUtils.bookedQuantityLookup bookings) "bookedQuantityLookup"
   passengerData <- forM bookings $ \booking ->
     case Map.lookup booking.riderId personMap of
       Nothing -> pure Nothing
@@ -2147,9 +2192,7 @@ buildManifestForBookings firstBooking bookings tripId routeId = do
         let frfsTickets = fromMaybe [] (Map.lookup booking.id ticketMap)
         let isCheckedIn = any (\t -> t.status == DFRFSTicket.USED) frfsTickets
         let pName = Data.Text.intercalate " " $ catMaybes [person.firstName, person.lastName]
-        let bookingQuantity = case paidQuantityOf booking of
-              Just paidQty -> paidQty
-              Nothing -> fromMaybe 0 (Map.lookup booking.quoteId quotedQuantityByQuoteId)
+        let bookingQuantity = quantityOf booking
         let pInfo =
               PassengerInfo
                 { personId = person.id,
@@ -2158,8 +2201,8 @@ buildManifestForBookings firstBooking bookings tripId routeId = do
                   bookingId = booking.id,
                   checkedIn = isCheckedIn,
                   quantity = bookingQuantity,
-                  hasOtp = manifestHasOtp,
-                  state = SharedRoutePassenger.passengerStateOf booking frfsTickets <$ mbSharedKnobs
+                  hasOtp = False,
+                  state = Nothing
                 }
         pure $ Just (booking.fromStationCode, booking.toStationCode, pInfo)
   let validPassengerData = catMaybes passengerData
@@ -2202,7 +2245,7 @@ postFrfsFleetOperatorTripAction' ::
   Environment.Flow FRFSTicketService.FleetOperatorTripActionResp
 postFrfsFleetOperatorTripAction' (merchantId, merchantOperatingCityId) req = do
   baseUrl <- MM.getOTPRestServiceReq merchantId merchantOperatingCityId
-  bppConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe . SharedCab.withoutCabRows (.agencyKey) =<< SIBC.findAllIntegratedBPPConfig merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  bppConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe =<< SIBC.findAllIntegratedBPPConfig merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
   let gtfsId = bppConfig.feedKey
       anchor =
         GimsOperationAnchor
@@ -2472,7 +2515,7 @@ postFrfsFleetOperatorCurrentOperation' ::
   Environment.Flow FRFSTicketService.FleetOperatorCurrentOperationResp
 postFrfsFleetOperatorCurrentOperation' (merchantId, merchantOperatingCityId) req = do
   baseUrl <- MM.getOTPRestServiceReq merchantId merchantOperatingCityId
-  bppConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe . SharedCab.withoutCabRows (.agencyKey) =<< SIBC.findAllIntegratedBPPConfig merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  bppConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe =<< SIBC.findAllIntegratedBPPConfig merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
   let gtfsId = bppConfig.feedKey
       anchor =
         GimsOperationAnchor

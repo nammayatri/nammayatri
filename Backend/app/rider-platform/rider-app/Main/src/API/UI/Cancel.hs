@@ -26,6 +26,7 @@ import qualified Beckn.ACL.Cancel as ACL
 import qualified Beckn.OnDemand.Utils.Common as BecknUtils
 import qualified BecknV2.OnDemand.Types as Fields
 import qualified Domain.Action.Beckn.OnCancel as DOnCancel
+import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
 import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Action.UI.CancellationReasons as DCancellationReasons
 import qualified Domain.Types.Booking as SRB
@@ -40,12 +41,15 @@ import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Servant
+import Servant hiding (throwError)
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Cancel as SharedCancel
+import qualified SharedLogic.Reschedule as SReschedule
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.Ride as QR
 import Tools.Auth
@@ -95,6 +99,8 @@ softCancel ::
 softCancel bookingId (personId, merchantId) mbLanguage =
   withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ do
     booking <- QBookingLite.findByIdLite bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+    -- Only the rider who booked may cancel; anyone else sees the booking as missing.
+    unless (booking.riderId == personId) $ throwError (BookingDoesNotExist bookingId.getId)
     dCancelRes <- DCancel.softCancel booking (personId, merchantId)
     cancelBecknReq <- ACL.buildCancelReqV2 dCancelRes Nothing
     void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl cancelBecknReq
@@ -126,6 +132,8 @@ cancel ::
 cancel bookingId (personId, merchantId) req =
   withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ do
     booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+    -- Only the rider who booked may cancel; anyone else sees the booking as missing.
+    unless (booking.riderId == personId) $ throwError (BookingDoesNotExist bookingId.getId)
     mbSilentCtx <- SilentRealloc.getSilentReallocation personId
     case mbSilentCtx of
       Just silentCtx | silentCtx.bookingId == booking.id && booking.status == SRB.REALLOCATED -> do
@@ -134,7 +142,14 @@ cancel bookingId (personId, merchantId) req =
         SilentRealloc.clearSilentReallocation personId
         void $ SharedCancel.cancelSearchUtil (personId, merchantId) silentCtx.estimateId
         return Success
+      -- a seat on a shared-route run: the rider cancels their trip under the session's rules (its cancellation window),
+      -- and the seat is cancelled here only; a Beckn cancel would carry the run's booking and cancel the run for every seat
+      _ | Seats.isSeat booking -> do
+        person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+        DShuttleSession.cancelSeat person booking
+        return Success
       _ -> do
+        SReschedule.ensureNotBeingRescheduled booking
         mRide <- B.runInReplica $ QR.findActiveByRBId booking.id
         dCancelRes <- DCancel.cancel booking mRide req SBCR.ByUser
         void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate

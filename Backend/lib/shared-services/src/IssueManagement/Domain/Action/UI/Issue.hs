@@ -73,9 +73,9 @@ data ServiceHandle m = ServiceHandle
     -- | Create a ticket on the primary provider and (rider-app only) on the
     -- at-most-one secondary provider configured on the merchant. The returned
     -- tuple pairs the primary provider's response with the secondary's
-    -- ticketId, if that call succeeded. Driver-app returns 'Nothing' for the
+    -- response, if that call succeeded. Driver-app returns 'Nothing' for the
     -- secondary component.
-    createTicket :: Id Merchant -> Id MerchantOperatingCity -> TIT.CreateTicketReq -> m (TIT.CreateTicketResp, Maybe Text),
+    createTicket :: Id Merchant -> Id MerchantOperatingCity -> TIT.CreateTicketReq -> m (TIT.CreateTicketResp, Maybe TIT.CreateTicketResp),
     -- | Update the primary provider's ticket (using 'req.ticketId') and, when
     -- present, best-effort update the secondary provider's mirrored ticket
     -- using its own ticketId. Pass 'Nothing' to update only the primary —
@@ -150,7 +150,9 @@ data ServiceHandle m = ServiceHandle
     -- the call a no-op. Only XyneSpaces has a matching endpoint.
     mbUpdateTicketCsat :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.UpdateTicketCsatReq -> m ()),
     mbKapturePullTicket :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.KapturePullTicketReq -> m TIT.KapturePullTicketResp),
-    mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool)
+    mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool),
+    mbSyncChatOnResolved :: Maybe (Id MerchantOperatingCity -> m Bool),
+    mbDriverPendingAsInProgress :: Maybe (Id MerchantOperatingCity -> m Bool)
   }
 
 data IssueReportCreationContext = IssueReportCreationContext
@@ -347,13 +349,15 @@ issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle 
       statusFilter
         | useKaptureForOngoing && mbIssueListType == Just Common.ISSUES_COMPLETED = Just [CLOSED, RESOLVED]
         | otherwise = Nothing
-  issueReports <-
-    if useKapture
-      then fetchIssueReportsFromKapture
-      else fetchIssueReportsFromDomain statusFilter
-  language <- getLanguage personId mbLanguage issueHandle
   issueConfig <- issueHandle.findIssueConfig merchantOpCityId identifier >>= fromMaybeM (IssueConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
+  let maxAgeDays = fromMaybe D.defaultIssueListMaxAgeDays issueConfig.issueListMaxAgeDays
+      updatedFrom = addUTCTime (negate $ fromIntegral maxAgeDays * 86400) now
+  issueReports <-
+    if useKapture
+      then fetchIssueReportsFromKapture updatedFrom
+      else fetchIssueReportsFromDomain statusFilter updatedFrom
+  language <- getLanguage personId mbLanguage issueHandle
   let rideIds = mapMaybe (.rideId) issueReports
   rideInfoMap <- case issueHandle.mbGetRideCardInfoByRideIds of
     Just getRideCardInfo | not (null rideIds) -> Map.fromList <$> getRideCardInfo rideIds
@@ -361,17 +365,17 @@ issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle 
   issues <- mapM (processIssueReport issueConfig now language rideInfoMap) issueReports
   return $ Common.IssueReportListRes {issues}
   where
-    fetchIssueReportsFromKapture = do
+    fetchIssueReportsFromKapture updatedFrom = do
       case issueHandle.mbKapturePullTicket of
         Just pullTicket -> do
           let pullReq = TIT.KapturePullTicketReq {customerCode = personId.getId, status = "P", offset = show (fromMaybe 0 mbOffset), limit = show (fromMaybe 10 mbLimit)}
           resp <- pullTicket merchantId merchantOpCityId pullReq
           logDebug $ "Pull ticket resp: " <> show resp
           QIR.findAllByTicketIds (map (.ticketId) resp.message)
-        Nothing -> fetchIssueReportsFromDomain Nothing
+        Nothing -> fetchIssueReportsFromDomain Nothing updatedFrom
 
-    fetchIssueReportsFromDomain mbStatuses =
-      filter (\r -> isJust r.categoryId || isJust r.categoryName) <$> QIR.findAllByPerson personId mbStatuses mbLimit mbOffset
+    fetchIssueReportsFromDomain mbStatuses updatedFrom =
+      filter (\r -> isJust r.categoryId || isJust r.categoryName) <$> QIR.findAllByPerson personId mbStatuses (Just updatedFrom) mbLimit mbOffset
 
     processIssueReport ::
       ( BeamFlow m r,
@@ -613,9 +617,55 @@ issueMediaUpload (personId, merchantId) issueHandle Common.IssueMediaUploadReq {
         QMF.updateStatusById D.FAILED uploadRes.fileId
   return uploadRes
 
-fetchMedia :: (HasField "s3Env" r (S3.S3Env m), MonadReader r m, BeamFlow m r) => (Id Person, Id Merchant) -> Text -> m Text
-fetchMedia _personId filePath =
+-- | Returns a media file as base64. Stored media urls point here with the raw storage key, so the key
+-- is checked against the caller before it is read; otherwise any logged-in user could read any object
+-- in the bucket.
+fetchMedia ::
+  (HasField "s3Env" r (S3.S3Env m), MonadReader r m, BeamFlow m r) =>
+  (Id Person, Id Merchant) ->
+  ServiceHandle m ->
+  Text ->
+  m Text
+fetchMedia (personId, merchantId) issueHandle filePath = do
+  allowed <- mayFetchMedia (personId, merchantId) issueHandle filePath
+  unless allowed $ do
+    logWarning $ "fetchMedia denied for person " <> personId.getId <> ", key prefix: " <> T.takeWhile (/= '/') filePath
+    throwError (InvalidRequest "This media file does not belong to the caller.")
   S3.get $ T.unpack filePath
+
+-- | Whether the caller may read this key. Each rule matches a key family written by an upload path whose
+-- urls point at 'fetchMedia' (keys are @pathPrefix <> domain <> identifier <> "/" ...@, see
+-- 'S3.createFilePath'); anything else is allowed only when it is attached to one of the caller's issues.
+mayFetchMedia ::
+  (HasField "s3Env" r (S3.S3Env m), MonadReader r m, BeamFlow m r) =>
+  (Id Person, Id Merchant) ->
+  ServiceHandle m ->
+  Text ->
+  m Bool
+mayFetchMedia (personId, merchantId) issueHandle filePath = do
+  pathPrefix <- asks (.s3Env.pathPrefix)
+  case T.stripPrefix pathPrefix filePath of
+    Nothing -> pure False
+    Just relKey
+      | T.null relKey || "/" `T.isPrefixOf` relKey || ".." `elem` T.splitOn "/" relKey -> pure False
+      | "issue-media/faqMedia/" `T.isPrefixOf` relKey -> pure True
+      | Just ownerIdText <- idAfter relKey ["issue-media/driver-", "issue-media/xyne-", "driver-profile-images/driverId-"] ->
+        pure (ownerIdText == personId.getId)
+      | Just rideIdText <- idAfter relKey ["odometer-reading/rideId-", "delivery/rideId-"] -> do
+        mbRide <- issueHandle.findRideById (Id rideIdText) merchantId
+        pure $ (mbRide >>= (.driverId)) == Just personId
+      | otherwise -> attachedToOwnIssue
+  where
+    idAfter k prefixes = listToMaybe [T.takeWhile (/= '/') rest | p <- prefixes, Just rest <- [T.stripPrefix p k]]
+    -- e.g. an agent's chat attachment (issue-media/operator-*): its key names no owner, so look for it on
+    -- the caller's own issues. Only reached for keys outside the families above.
+    attachedToOwnIssue = do
+      ownReports <- QIR.findAllByPerson personId Nothing Nothing Nothing Nothing
+      ownChatMessages <- concat <$> mapM (\r -> QCM.findChatMessagesAfter r.id Nothing Nothing) ownReports
+      let ownMediaIds = concatMap (.mediaFiles) ownReports <> concatMap (.mediaFileIds) ownChatMessages
+      if null ownMediaIds
+        then pure False
+        else any ((== Just filePath) . (.s3FilePath)) <$> QMF.findAllIn ownMediaIds
 
 -- | Presigned, time-limited link for opening a media file outside the app.
 --
@@ -847,6 +897,24 @@ botTranscriptHistory now description
       | (c, prev) : rest <- acc = (c, prev <> "\n" <> l) : rest
       | otherwise = acc
 
+-- | The text the sensitive-word check reads. For a bot transcript that is only
+-- the "Customer note:" text (every note, with the lines that continue it);
+-- "Bot:" and "Customer:" lines are left out, so a transcript with no note
+-- gives no text. A description that is not a transcript comes back whole.
+customerNoteText :: Text -> Text
+customerNoteText description
+  | isTranscript = T.unlines (reverse noteLines)
+  | otherwise = description
+  where
+    (isTranscript, _, noteLines) = foldl' keepNoteLine (False, False, []) (T.lines description)
+    keepNoteLine (seenPrefix, inNote, kept) rawLine
+      | Just t <- T.stripPrefix "Customer note:" stripped = (True, True, T.strip t : kept)
+      | "Bot:" `T.isPrefixOf` stripped || "Customer:" `T.isPrefixOf` stripped = (True, False, kept)
+      | inNote = (seenPrefix, True, rawLine : kept)
+      | otherwise = (seenPrefix, False, kept)
+      where
+        stripped = T.strip rawLine
+
 createIssueReportImpl ::
   ( EsqDBReplicaFlow m r,
     EncFlow m r,
@@ -891,10 +959,15 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "MerchantOpCityId - " <> show mocId)
   language <- getLanguage personId mbLanguage issueHandle
   issueConfig <- issueHandle.findIssueConfig mocId identifier >>= fromMaybeM (IssueConfigNotFound mocId.getId)
+  config <- issueHandle.findMerchantConfig merchantId mocId (Just personId)
+  now <- getCurrentTime
+  let hasSensitiveWords = identifier == CUSTOMER && containsSensitiveWords config.sensitiveWords config.sensitiveWordsForExactMatch (Just $ customerNoteText description)
+      isSensitiveFeedback = hasSensitiveWords && fromMaybe False isFeedback && botLabel /= Just "CLOSED"
+      ticketBotLabel = if isSensitiveFeedback then Just "CREATE_TICKET" else botLabel
   -- FEEDBACK_TICKET: stored as CLOSED; the desk ticket is still raised so the
   -- feedback is visible to agents, then closed right away (see below).
-  let isFeedbackFlow = fromMaybe False isFeedback || botLabel == Just "CLOSED"
-      shouldCreateTicket = not isFeedbackFlow && (isNothing createTicket || fromJust createTicket)
+  let isFeedbackFlow = not isSensitiveFeedback && (fromMaybe False isFeedback || botLabel == Just "CLOSED")
+      shouldCreateTicket = not isFeedbackFlow && (isSensitiveFeedback || isNothing createTicket || fromJust createTicket)
       -- auto reply: the submitted-from message's onSubmitReplyMsgs, else IssueConfig (tickets only)
       submitLabels
         | isFeedbackFlow = ["FEEDBACK_TICKET"]
@@ -911,13 +984,14 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       -- prefer the labelled message the customer was actually shown (present in chats)
       messageOverride = (.onSubmitReplyMsgs) =<< (listToMaybe [m | m <- labelled, m.id.getId `elem` shownIds] <|> listToMaybe labelled)
       -- label of the last labelled message in the chat; stored as is so new labels need no schema change
-      submitLabel = botLabel <|> listToMaybe [l | shownId <- reverse shownIds, m <- submitMessages, m.id.getId == shownId, Just l <- [m.label]] <|> listToMaybe submitLabels
+      submitLabel
+        | isSensitiveFeedback = ticketBotLabel
+        | otherwise = botLabel <|> listToMaybe [l | shownId <- reverse shownIds, m <- submitMessages, m.id.getId == shownId, Just l <- [m.label]] <|> listToMaybe submitLabels
       onCreateIssueMsgs
         | isFeedbackFlow = fromMaybe [] messageOverride
         | shouldCreateTicket = fromMaybe issueConfig.onCreateIssueMsgs messageOverride
         | otherwise = []
   issueMessageTranslationList <- mapM (\messageId -> CQIM.findByIdAndLanguage messageId language identifier) onCreateIssueMsgs
-  now <- getCurrentTime
   mbRideInfoRes <- traverse (getRideInfoWithFareLabels issueHandle language merchantId mocId) rideId
   let messages = mkIssueMessageList (Just $ catMaybes issueMessageTranslationList) language issueConfig mbRideInfoRes
       chats_ = fromMaybe [] chats
@@ -925,15 +999,13 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       -- 'chats'; still record the on-create reply so the customer sees it when
       -- reopening the ticket.
       hasCategoryName = isJust categoryName
-      updatedChats = updateChats chats_ (shouldCreateTicket || isFeedbackFlow) (isFeedbackFlow || hasCategoryName) messages uploadedMediaFiles now
+      updatedChats = updateChats chats_ (shouldCreateTicket || isFeedbackFlow) (isFeedbackFlow || isSensitiveFeedback || hasCategoryName) messages uploadedMediaFiles now
   mbSubCategoryOptionId <- resolveSubCategoryOptionId chats_ optionId categoryText identifier
   mbSubCategoryOption <- maybe (pure Nothing) (`CQIO.findById` identifier) mbSubCategoryOptionId
-  config <- issueHandle.findMerchantConfig merchantId mocId (Just personId)
   let mbIssueReportType = mbOption >>= (.label) >>= A.decode . A.encode
   processIssueReportTypeActions (personId, merchantId) mbIssueReportType mbRide (Just config) True identifier issueHandle
   issueReport <- mkIssueReport mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel now
-  let isLOFeedback = (identifier == CUSTOMER) && checkForLOFeedback config.sensitiveWords config.sensitiveWordsForExactMatch (Just description)
-  when isLOFeedback $
+  when hasSensitiveWords $
     fork "notify on slack" $ do
       slackConfig <- asks (.slackNotificationConfig)
       msg <- generateMsg moCity mbRide mbRideInfoRes person description
@@ -963,18 +1035,20 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
           [] -> (Nothing, Nothing, xyneDescriptionExternalId issueReport.id, [])
           ((chat, Left botMessage) : rest) -> (Just botMessage, Just "Auto Reply", xyneChatExternalId issueReport.id chat, rest)
           ((chat, Right userText) : rest) -> (Just userText, Nothing, xyneChatExternalId issueReport.id chat, rest)
-    ticket <- buildTicket issueReport categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity config now issueHandle uploadedMediaFiles mbTicketBody mbSenderName ticketExternalId botLabel
+    ticket <- buildTicket issueReport categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity config now issueHandle uploadedMediaFiles mbTicketBody mbSenderName ticketExternalId ticketBotLabel
     withTryCatch "createTicket:storeFormFields" (QIR.updateTicketFormFields issueReport.id (xyneTicketFormFields ticket)) >>= \case
       Left err -> logWarning $ "Could not store ticket form fields for issue " <> issueReport.id.getId <> ": " <> show err
       Right _ -> pure ()
     ticketResponse <- withTryCatch "createTicket:issueReport" (issueHandle.createTicket merchantId mocId ticket)
     case ticketResponse of
-      Right (primaryResp, additionalId) -> do
-        QIR.updateTicketIds issueReport.id primaryResp.ticketId additionalId
+      Right (primaryResp, mbSecondaryResp) -> do
+        let additionalId = (.ticketId) <$> mbSecondaryResp
+            displayId = (mbSecondaryResp >>= (.ticketDisplayId)) <|> primaryResp.ticketDisplayId
+        QIR.updateTicketIds issueReport.id primaryResp.ticketId additionalId displayId
         -- issueReport (built before this API call) still has ticketId/additionalTicketIds
         -- as Nothing; use the updated value below so forwarding carries the real
         -- provider ticket id rather than falling back on the internal issueReportId.
-        let issueReportWithTicket = issueReport {D.ticketId = Just primaryResp.ticketId, D.additionalTicketIds = additionalId}
+        let issueReportWithTicket = issueReport {D.ticketId = Just primaryResp.ticketId, D.additionalTicketIds = additionalId, D.ticketDisplayId = displayId}
         -- Replay whatever pre-ticket history didn't already become the ticket
         -- body, in order.
         forwardResolvedHistory remainingHistory issueReportWithTicket identifier issueHandle
@@ -1021,6 +1095,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             deleted = False,
             ticketId = Nothing,
             additionalTicketIds = Nothing,
+            ticketDisplayId = Nothing,
             ticketFormFields = Nothing,
             createdAt = now,
             updatedAt = now,
@@ -1147,7 +1222,9 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             ticketContext = Just TIT.IssueTicket,
             xyneChannelId = mbCategory >>= (.xyneChannelId),
             xyneExternalId = Just ticketExternalId,
-            xyneBotLabel = mbBotLabel
+            xyneBotLabel = mbBotLabel,
+            xyneCustomerRating = Nothing,
+            xyneAirportType = Nothing
           }
 
     buildRideInfo :: (BeamFlow m r, EncFlow m r) => MerchantOperatingCity -> UTCTime -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> ServiceHandle m -> m TIT.RideInfo
@@ -1938,13 +2015,19 @@ recreateIssueChatsWith resolvePlaceholder issueReport language identifier =
                 label = (.label) . fst =<< mbIssueOptionTranslation
             pure [mkChatDetail item.chatId item.timestamp Text USER (mbIssueOption <&> (.option)) Nothing Nothing label]
           IssueDescription -> pure [mkChatDetail item.chatId item.timestamp Text USER (Just issueReport.description) Nothing Nothing Nothing]
-          MediaFile -> do
-            mediaFile <- CQMF.findById (Id item.chatId) identifier >>= fromMaybeM (FileDoesNotExist item.chatId)
-            let mediaUrl = case mediaFile.status of
-                  Just D.COMPLETED -> Just mediaFile.url
-                  Nothing -> Just mediaFile.url
-                  _ -> Nothing
-            pure [mkChatDetail item.chatId item.timestamp (mediaTypeToMessageType mediaFile._type) USER mediaUrl Nothing Nothing Nothing]
+          -- A dangling media reference must not fail the whole chat history
+          -- (and with it the dashboard issue info call) — skip just that entry.
+          MediaFile ->
+            CQMF.findById (Id item.chatId) identifier >>= \case
+              Nothing -> do
+                logWarning $ "Skipping missing media file " <> item.chatId <> " in chats of issue report " <> issueReport.id.getId
+                pure []
+              Just mediaFile -> do
+                let mediaUrl = case mediaFile.status of
+                      Just D.COMPLETED -> Just mediaFile.url
+                      Nothing -> Just mediaFile.url
+                      _ -> Nothing
+                pure [mkChatDetail item.chatId item.timestamp (mediaTypeToMessageType mediaFile._type) USER mediaUrl Nothing Nothing Nothing]
       )
       issueReport.chats
   where
@@ -1992,6 +2075,15 @@ mediaFileToTicketUri iHandle mf = do
 -------------------------------------------------------------------------
 -- Live chat (rider/driver-side) --------------------------------------
 
+-- | The 'DCM.ChatSenderType' a rider/driver's own live chat messages are
+-- stored under for the given side. Dashboard unread counts and mark-read must
+-- use this too, or driver-side messages are never seen as unread.
+chatSenderTypeFor :: Identifier -> DCM.ChatSenderType
+chatSenderTypeFor = \case
+  CUSTOMER -> DCM.SENDER_RIDER
+  DRIVER -> DCM.SENDER_DRIVER
+  IGM -> DCM.SENDER_DRIVER
+
 -- | Rider (or driver) posts a chat message against an existing issue.
 -- Enforces that the caller owns the issue before persisting. After the local
 -- ChatMessage row is written, the message is forwarded to the merchant's
@@ -2018,10 +2110,7 @@ createChatMessage personId issueReportId identifier issueHandle req = do
   now <- getCurrentTime
   msgId <- generateGUID
   let mediaIds = fromMaybe [] req.mediaFileIds
-      senderType = case identifier of
-        CUSTOMER -> DCM.SENDER_RIDER
-        DRIVER -> DCM.SENDER_DRIVER
-        IGM -> DCM.SENDER_DRIVER
+      senderType = chatSenderTypeFor identifier
       chatMsg =
         DCM.ChatMessage
           { id = msgId,

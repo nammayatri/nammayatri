@@ -56,6 +56,7 @@ import qualified SharedLogic.BehaviourManagement.EventsWindow as EventsWindow
 import SharedLogic.BehaviourManagement.IssueBreach (IssueBreachType (..))
 import qualified SharedLogic.BehaviourManagement.IssueBreach as Fields
 import qualified SharedLogic.BehaviourManagement.IssueBreachMitigation as IBM
+import qualified SharedLogic.BehaviourManagement.Judge as Judge
 import qualified SharedLogic.BehaviourManagement.RunRules as RunRules
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverPool as DP
@@ -126,6 +127,9 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
     DP.incrementCancellationCount merchantOpCityId driverId
     EventsWindow.recordEventsWindow LYT.CANCELLATION_RATE_BEHAVIOR merchantOpCityId driverId.getId BTT.ACTION_COUNT
   driverInfo <- QDI.findById driverId >>= fromMaybeM DriverInfoNotFound
+  -- DEPRECATED: the old extra-fare system. issueBreachMitigation is switched off (issueBreachMitigationEnabled),
+  -- so this never blocks, even where transporter_config.issue_breach_config is set. Extra fare is now judged by
+  -- the judge. To be removed in the clean-up PR.
   IBM.issueBreachMitigation EXTRA_FARE_MITIGATION merchantConfig driverInfo
   when (doCancellationRateBasedBlocking == Just True && not (driverInfo.onRide)) $ do
     -- Use behavior management framework for cancellation rate evaluation
@@ -169,8 +173,8 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
               counterConfig = Just counterConfig,
               actionEvent = Just actionEvent
             }
-    BehaviorDispatch.handleConsequences dispatchCtx driverId output.consequences
-    BehaviorDispatch.handleCommunications dispatchCtx driverId output.communications
+    dispatchOutcome <- BehaviorDispatch.handleConsequences dispatchCtx driverId output.consequences
+    BehaviorDispatch.handleCommunications dispatchCtx driverId dispatchOutcome output.communications
   -- Legacy lifetime-rate block and driver-stats upkeep: driver-cancel behaviours only, so a
   -- rider-pressed at-fault cancel reaching this handler changes nothing outside the ladder.
   when cancelledByDriver $ do
@@ -185,14 +189,15 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
     let inCooldown = dailyCooldownActive || weeklyCooldownActive || eventsCooldownActive
     when (not inCooldown && driverStats.totalRidesAssigned > merchantConfig.minRidesToUnlist && cancellationRateExceeded) $ do
       logDebug $ "Blocking Driver: " <> driverId.getId
-      SFlags.markBlockFlags (cast driverId) $
-        SFlags.SimpleBlock
-          SFlags.SimplePayload
-            { SFlags.spModifier = Just "AUTOMATICALLY_BLOCKED_DUE_TO_CANCELLATIONS",
-              SFlags.spMerchantId = merchantId,
-              SFlags.spMerchantOperatingCityId = merchantOpCityId,
-              SFlags.spBlockedBy = DTDBT.Application
-            }
+      void $
+        SFlags.markBlockFlags (cast driverId) $
+          SFlags.SimpleBlock
+            SFlags.SimplePayload
+              { SFlags.spModifier = Just "AUTOMATICALLY_BLOCKED_DUE_TO_CANCELLATIONS",
+                SFlags.spMerchantId = merchantId,
+                SFlags.spMerchantOperatingCityId = merchantOpCityId,
+                SFlags.spBlockedBy = DTDBT.Application
+              }
   where
     overallCancellationRate driverStats merchantConfig = do
       let rate = div ((fromMaybe 0 driverStats.ridesCancelled) * 100 :: Int) (nonZero driverStats.totalRidesAssigned :: Int)
@@ -204,6 +209,9 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
       | a <= 0 = 1
       | otherwise = a
 eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
+  -- Judge first, in its own fork: a ride end with offences pending schedules the judge
+  -- (one Redis read, never throws), even if the stats work below throws or finds no stats.
+  fork "JUDGE_RIDE_END_CHECK" $ Judge.scheduleJudgeIfPending driverId merchantOpCityId
   mbDriverStats <- B.runInReplica $ DSQ.findById (cast driverId) -- always be just because stats will be created at OnNewRideAssigned
   -- mbDriverStats <- DSQ.findById (cast driverId) -- always be just because stats will be created at OnNewRideAssigned
   updateDailyStats driverId merchantOpCityId ride fareParameter
@@ -247,6 +255,9 @@ eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
     DSQ.incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast driverId) incrementTotalEarningsBy (incrementBonusEarningsBy + overallPickupCharges) incrementLateNightTripsCountBy
 
     -- for extra fare mitigation --
+    -- DEPRECATED: the old extra-fare system. Its counter still runs, but issueBreachMitigation is switched off
+    -- (issueBreachMitigationEnabled), so it never blocks, even where transporter_config.issue_breach_config is set.
+    -- Extra fare is now counted in its events window and judged by the judge. To be removed in the clean-up PR.
     mbMerchantConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
     whenJust mbMerchantConfig $ \merchantConfig -> do
       let ibConfig = IBM.getIssueBreachConfig EXTRA_FARE_MITIGATION merchantConfig
@@ -273,6 +284,7 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
             RentalDetails det -> Just det.deadKmFare
             InterCityDetails det -> Just (pickupCharge det)
             AmbulanceDetails _ -> Nothing
+            SharedRouteDetails _ -> Nothing
         )
           =<< fareParameter
       rideDuration = maybe 0 (round . uncurry diffUTCTime) $ liftA2 (,) ride.tripEndTime ride.tripStartTime

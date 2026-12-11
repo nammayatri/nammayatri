@@ -14,6 +14,7 @@
 
 module SharedLogic.CallBPPInternal where
 
+import API.Types.UI.BlackListDriver (BlackListedDriverResp)
 import API.Types.UI.FavouriteDriver
 import qualified API.Types.UI.RideFeedback as RideFeedbackAPI
 import qualified Dashboard.Common.Merchant as DM
@@ -217,6 +218,8 @@ data FRFSBookingRatingReq = FRFSBookingRatingReq
     driverRating :: Maybe Int,
     fleetRating :: Maybe Int,
     feedbackDetails :: Maybe Text,
+    driverBadges :: Maybe [BadgeMetadata],
+    fleetBadges :: Maybe [Text],
     fleetNumber :: Maybe Text,
     gtfsId :: Maybe Text,
     merchantId :: Text
@@ -530,7 +533,7 @@ data BlackListDriverReq = BlackListDriverReq
 type BlackListDriverAPI =
   "internal"
     :> Capture "merchantId" Text
-    :> Capture "driverId" Text
+    :> Capture "rideId" Text
     :> "blackListDriver"
     :> Header "token" Text
     :> ReqBody '[JSON] BlackListDriverReq
@@ -556,9 +559,71 @@ blackListDriver ::
   Text ->
   Bool ->
   m APISuccess
-blackListDriver apiKey internalUrl merchantId phoneNumber countryCode driverId blackListed = do
+blackListDriver apiKey internalUrl merchantId phoneNumber countryCode bppRideId blackListed = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (blackListDriverClient merchantId driverId (Just apiKey) (BlackListDriverReq phoneNumber countryCode blackListed)) "BlackListDriver" blackListDriverApi
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (blackListDriverClient merchantId bppRideId (Just apiKey) (BlackListDriverReq phoneNumber countryCode blackListed)) "BlackListDriver" blackListDriverApi
+
+type GetBlackListedDriversAPI =
+  "internal"
+    :> Capture "merchantId" Text
+    :> "getBlackListedDrivers"
+    :> Header "token" Text
+    :> ReqBody '[JSON] GetFavouriteDriverInfoReq
+    :> Get '[JSON] [BlackListedDriverResp]
+
+getBlackListedDriversClient :: Text -> Maybe Text -> GetFavouriteDriverInfoReq -> EulerClient [BlackListedDriverResp]
+getBlackListedDriversClient = client getBlackListedDriversApi
+
+getBlackListedDriversApi :: Proxy GetBlackListedDriversAPI
+getBlackListedDriversApi = Proxy
+
+getBlackListedDriverList ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Text ->
+  Text ->
+  m [BlackListedDriverResp]
+getBlackListedDriverList apiKey internalUrl merchantId phoneNumber countryCode = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (getBlackListedDriversClient merchantId (Just apiKey) (GetFavouriteDriverInfoReq phoneNumber countryCode)) "GetBlackListedDrivers" getBlackListedDriversApi
+
+type UnblockDriverAPI =
+  "internal"
+    :> Capture "merchantId" Text
+    :> Capture "driverId" Text
+    :> "unblockDriver"
+    :> Header "token" Text
+    :> ReqBody '[JSON] GetFavouriteDriverInfoReq
+    :> Post '[JSON] APISuccess
+
+unblockDriverClient :: Text -> Text -> Maybe Text -> GetFavouriteDriverInfoReq -> EulerClient APISuccess
+unblockDriverClient = client unblockDriverApi
+
+unblockDriverApi :: Proxy UnblockDriverAPI
+unblockDriverApi = Proxy
+
+unblockDriver ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Text ->
+  Text ->
+  Text ->
+  m APISuccess
+unblockDriver apiKey internalUrl merchantId phoneNumber countryCode driverId = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (unblockDriverClient merchantId driverId (Just apiKey) (GetFavouriteDriverInfoReq phoneNumber countryCode)) "UnblockDriver" unblockDriverApi
 
 newtype BetterDriverSearchReq = BetterDriverSearchReq
   { bookingId :: Text
@@ -1893,185 +1958,3 @@ rideFeedbackActionResults apiKey internalUrl bppBookingId responseId results =
 rideFeedbackRetryableActions :: RideFeedbackCallFlow m r => Text -> BaseUrl -> Text -> Text -> m RideFeedback.RetryableActionsRes
 rideFeedbackRetryableActions apiKey internalUrl bppBookingId responseId =
   callRideFeedbackApi internalUrl "RideFeedbackRetryableActions" (rideFeedbackRetryableActionsClient bppBookingId responseId (Just apiKey))
-
-data SharedCabAllocationReq = SharedCabAllocationReq
-  { bookingId :: Text,
-    driverId :: Text,
-    seats :: Maybe Int,
-    boardingCode :: Maybe Text,
-    vehicleNumber :: Maybe Text,
-    boardStopCode :: Maybe Text,
-    etaSeconds :: Maybe Int,
-    fare :: HighPrecMoney,
-    -- the rest are set only for an offer the driver accepts or declines
-    offerExpiresAt :: Maybe UTCTime,
-    firstName :: Maybe Text,
-    dropStopCode :: Maybe Text,
-    boardStop :: Maybe Text,
-    dropStop :: Maybe Text,
-    boardStopAddress :: Maybe Text,
-    dropStopAddress :: Maybe Text
-  }
-  deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
-
-type SharedCabAllocationFCMAPI =
-  "internal"
-    :> "sharedCabAllocationFCM"
-    :> ReqBody '[JSON] SharedCabAllocationReq
-    :> Header "token" Text
-    :> Post '[JSON] APISuccess
-
-sharedCabAllocationFCMClient :: SharedCabAllocationReq -> Maybe Text -> EulerClient APISuccess
-sharedCabAllocationFCMClient = client sharedCabAllocationFCMApi
-
-sharedCabAllocationFCMApi :: Proxy SharedCabAllocationFCMAPI
-sharedCabAllocationFCMApi = Proxy
-
-sharedCabAllocationFCM ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  SharedCabAllocationReq ->
-  m APISuccess
-sharedCabAllocationFCM apiKey internalUrl req = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabAllocationFCMClient req (Just apiKey)) "SharedCabAllocationFCM" sharedCabAllocationFCMApi
-
-data SharedCabCheckInReq = SharedCabCheckInReq
-  { driverId :: Text,
-    routeCode :: Text
-  }
-  deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
-
-type SharedCabCheckInFCMAPI =
-  "internal"
-    :> "sharedCabCheckInFCM"
-    :> ReqBody '[JSON] SharedCabCheckInReq
-    :> Header "token" Text
-    :> Post '[JSON] APISuccess
-
-sharedCabCheckInFCMClient :: SharedCabCheckInReq -> Maybe Text -> EulerClient APISuccess
-sharedCabCheckInFCMClient = client sharedCabCheckInFCMApi
-
-sharedCabCheckInFCMApi :: Proxy SharedCabCheckInFCMAPI
-sharedCabCheckInFCMApi = Proxy
-
-sharedCabCheckInFCM ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  SharedCabCheckInReq ->
-  m APISuccess
-sharedCabCheckInFCM apiKey internalUrl req = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabCheckInFCMClient req (Just apiKey)) "SharedCabCheckInFCM" sharedCabCheckInFCMApi
-
-data NudgeStop = NudgeStop
-  { code :: Text,
-    name :: Text,
-    point :: LatLong
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
-
-data OnRouteCab = OnRouteCab
-  { vehicleNumber :: Text,
-    nextIdx :: Int
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
-
-data NudgeRoute = NudgeRoute
-  { routeCode :: Text,
-    routeName :: Text,
-    stops :: [NudgeStop],
-    ahead :: [Int],
-    onRoute :: [OnRouteCab]
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
-
-data NudgeTunables = NudgeTunables
-  { minRiders :: Int,
-    maxLookups :: Int,
-    idleRadiusM :: Int,
-    mergeRadiusM :: Int,
-    maxOptions :: Int,
-    maxIdlePerRoute :: Int,
-    expiresAt :: UTCTime
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
-
-data SharedCabDemandNudgeReq = SharedCabDemandNudgeReq
-  { routes :: [NudgeRoute],
-    onRoutePlates :: [Text],
-    tunables :: NudgeTunables
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
-
-type SharedCabDemandNudgeAPI =
-  "internal"
-    :> "sharedCab"
-    :> Capture "merchantId" Text
-    :> "demandNudge"
-    :> ReqBody '[JSON] SharedCabDemandNudgeReq
-    :> Header "token" Text
-    :> Post '[JSON] APISuccess
-
-sharedCabDemandNudgeClient :: Text -> SharedCabDemandNudgeReq -> Maybe Text -> EulerClient APISuccess
-sharedCabDemandNudgeClient = client sharedCabDemandNudgeApi
-
-sharedCabDemandNudgeApi :: Proxy SharedCabDemandNudgeAPI
-sharedCabDemandNudgeApi = Proxy
-
-sharedCabDemandNudge ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  Text ->
-  SharedCabDemandNudgeReq ->
-  m APISuccess
-sharedCabDemandNudge apiKey internalUrl driverMerchantId req = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabDemandNudgeClient driverMerchantId req (Just apiKey)) "SharedCabDemandNudge" sharedCabDemandNudgeApi
-
-newtype SharedCabDriverCallNumberResp = SharedCabDriverCallNumberResp {driverNumber :: Text}
-  deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
-
-type SharedCabDriverCallNumberAPI =
-  "internal"
-    :> "sharedCab"
-    :> "driver"
-    :> Capture "driverId" Text
-    :> "callNumber"
-    :> Header "token" Text
-    :> Get '[JSON] SharedCabDriverCallNumberResp
-
-sharedCabDriverCallNumberClient :: Text -> Maybe Text -> EulerClient SharedCabDriverCallNumberResp
-sharedCabDriverCallNumberClient = client sharedCabDriverCallNumberApi
-
-sharedCabDriverCallNumberApi :: Proxy SharedCabDriverCallNumberAPI
-sharedCabDriverCallNumberApi = Proxy
-
-sharedCabDriverCallNumber ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  Text ->
-  m SharedCabDriverCallNumberResp
-sharedCabDriverCallNumber apiKey internalUrl driverId = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabDriverCallNumberClient driverId (Just apiKey)) "SharedCabDriverCallNumber" sharedCabDriverCallNumberApi

@@ -22,6 +22,7 @@ module Tools.Notifications
     FeedbackBadgeEntityData (..),
     CancelNotificationEntityData (..),
     RideAssignedNotificationData (..),
+    OfferFareSplit (..),
     EditDestinationPayload (..),
     UnhygienicVehicleWarningData (..),
     VehicleUnsafeWarningData (..),
@@ -33,6 +34,7 @@ module Tools.Notifications
     CoinsNotificationData (..),
     PickupInstructionEntityData (..),
     SystemChatMessageEntityData (..),
+    DemandNudgeEntityData (..),
     PickupZoneRequestEntityData (..),
     PushContent,
     pushTitle,
@@ -59,11 +61,6 @@ module Tools.Notifications
     sendNotificationToDriver,
     sendMessageToDriver,
     notifyDriverNewAllocation,
-    notifySharedCabCheckIn,
-    notifySharedCabDemandNudge,
-    SharedCabDemandStopCount (..),
-    SharedCabDemandOption (..),
-    SharedCabDemandNudgeEntityData (..),
     notifyDriverClearedFare,
     notifyOnCancelSearchRequest,
     notifyPaymentFailed,
@@ -74,17 +71,22 @@ module Tools.Notifications
     notifyPaymentModeManualOnSuspend,
     sendOverlay,
     sendUpdateLocOverlay,
+    trimStopChangeLocations,
+    notifyStopsChangeAccepted,
     sendPickupLocationChangedOverlay,
     editDestinationPayloadKey,
     cachePayloadForIOS,
     sendCancellationRateNudgeOverlay,
+    sendDemandNudgeOverlay,
     drunkAndDriveViolationWarningOverlay,
     unhygienicVehicleWarningNotify,
     vehicleUnsafeWarningNotify,
     driverStopDetectionAlert,
     mkOverlayReq,
+    findSearchRequestPushTemplate,
     buildSendSearchRequestNotificationData,
     sendSearchRequestToDriverNotification,
+    sendSearchRequestToDriverNotificationWithPerson,
     notifyStopModification,
     notifyOnRideStarted,
     notifyWmbOnRide,
@@ -140,13 +142,14 @@ import Domain.Types.RegistrationToken as RegToken
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.SearchTry
 import Domain.Types.ServiceTierType
-import Domain.Types.TranslationKey (legacyOrKeyName, parseKey)
+import Domain.Types.TranslationKey (TranslatedText, legacyOrKeyName, parseKey)
 import Domain.Types.TranslationKeys (DriverPushKey (..), PushWord (..), TranslationKey (..))
 import Domain.Types.Trip as Trip
 import qualified Domain.Types.TripTransaction as DTT
 import qualified EulerHS.Prelude hiding (null)
 import qualified IssueManagement.Common as IMCommon
 import Kernel.Beam.Functions
+import Kernel.External.Maps.Types (LatLong)
 import qualified Kernel.External.Notification as Notification
 import qualified Kernel.External.Notification.FCM.Flow as FCM
 import Kernel.External.Notification.FCM.Types as FCM
@@ -232,6 +235,12 @@ data DrunkAndDriveViolationWarningData = DrunkAndDriveViolationWarningData
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
 
+data DemandNudgeEntityData = DemandNudgeEntityData
+  { location :: LatLong,
+    nudgeId :: Text
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
+
 -- FIXME is it correct?
 data UpdateLocationNotificationReq = UpdateLocationNotificationReq
   { rideId :: Id DRide.Ride,
@@ -239,6 +248,11 @@ data UpdateLocationNotificationReq = UpdateLocationNotificationReq
     origin :: Maybe Location,
     destination :: Maybe Location,
     stops :: Maybe [Location],
+    -- | The ride's stops before a stop change, reached ones included, so the driver app can say what changed.
+    -- The push has only their coordinates and area (spoken for a removed stop). Nothing for a destination edit.
+    oldStops :: Maybe [Location],
+    -- | STOPS for a stop change (stops holds the new list); Nothing for a destination edit. Older driver apps ignore it.
+    changeType :: Maybe DBUR.BookingUpdateRequestChangeType,
     bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
     newEstimatedDistance :: HighPrecMeters,
     newEstimatedDistanceWithUnit :: Distance,
@@ -282,7 +296,7 @@ showLocalTime timeDiffFromUtc time = T.pack $ formatTime defaultTimeLocale "%d %
 findFCMConfigWithFallback :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Id Person -> m FCMConfig
 findFCMConfigWithFallback merchantOpCityId personId = do
   driver <- QPerson.findById personId
-  mbClientConfig <- QMCC.findByPackageOSAndService (ClientFCMService) (driver >>= (.clientDevice) <&> (.deviceType)) (fromMaybe "" (driver >>= (.clientId)))
+  mbClientConfig <- QMCC.findByPackageOSAndService ClientFCMService (driver >>= (.clientDevice) <&> (.deviceType)) (fromMaybe "" (driver >>= (.clientId)))
   case mbClientConfig of
     Just clientConfig -> let (DMCC.ClientFCMServiceConfig fcmCfg) = clientConfig.clientServiceConfig in pure fcmCfg
     Nothing -> getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId) <&> (.fcmConfig)
@@ -611,7 +625,21 @@ mkNotificationEntity merchantOpCityId category mbRideId dataSend =
 -- auto-accepted ride, so the app needs the flag at notification time rather than waiting
 -- for the ride screen to mount.
 data RideAssignedNotificationData = RideAssignedNotificationData
-  { isAutoAccepted :: Bool
+  { isAutoAccepted :: Bool,
+    offerFareSplit :: Maybe OfferFareSplit
+  }
+  deriving (Generic, ToJSON, Show)
+
+-- | What the driver collects from the customer and from the booth on a cash ride whose fixed-price offer
+-- discount is paid by hand, shown to the driver as an overlay when the ride is assigned.
+data OfferFareSplit = OfferFareSplit
+  { title :: TranslatedText,
+    subtitle :: TranslatedText,
+    customerAmount :: HighPrecMoney,
+    customerLabel :: TranslatedText,
+    boothAmount :: HighPrecMoney,
+    boothLabel :: TranslatedText,
+    currency :: Currency
   }
   deriving (Generic, ToJSON, Show)
 
@@ -834,149 +862,6 @@ notifyDriverNewAllocation merchantOpCityId booking personId lang mbToken = do
     (Just ())
     []
     Nothing
-
--- | rider-app asks the driver of a cab gone off route to confirm the route; the app answers from its session view.
-notifySharedCabCheckIn ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    Hedis.HedisLTSFlowEnv r
-  ) =>
-  Id DMOC.MerchantOperatingCity ->
-  Id Person ->
-  Maybe FCM.FCMRecipientToken ->
-  Language ->
-  Text ->
-  Text ->
-  m ()
-notifySharedCabCheckIn merchantOpCityId personId mbDeviceToken lang routeCode routeName =
-  dynamicFCMNotifyPerson
-    merchantOpCityId
-    personId
-    mbDeviceToken
-    lang
-    Nothing
-    (createFCMReq DriverPush_SharedCab_CheckIn personId.getId FCM.Person identity)
-    (Just (object ["routeCode" .= routeCode, "routeName" .= routeName]))
-    [("routeCode", routeCode), ("routeName", routeName)]
-    Nothing
-
-data SharedCabDemandStopCount = SharedCabDemandStopCount
-  { stopCode :: Text,
-    stopName :: Text,
-    count :: Int
-  }
-  deriving (Generic, ToJSON, FromJSON, Show, Eq)
-
-data SharedCabDemandOption = SharedCabDemandOption
-  { routeCode :: Text,
-    routeName :: Text,
-    nearStopCode :: Text,
-    nearStopName :: Text,
-    distanceM :: Int,
-    waiting :: Int,
-    stopsAhead :: [SharedCabDemandStopCount]
-  }
-  deriving (Generic, ToJSON, FromJSON, Show, Eq)
-
-data SharedCabDemandNudgeEntityData = SharedCabDemandNudgeEntityData
-  { notificationType :: Text,
-    options :: [SharedCabDemandOption],
-    expiresAt :: UTCTime
-  }
-  deriving (Generic, ToJSON, FromJSON, Show, Eq)
-
-notifySharedCabDemandNudge ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    Hedis.HedisLTSFlowEnv r
-  ) =>
-  Id DMOC.MerchantOperatingCity ->
-  Id Person ->
-  Maybe FCM.FCMRecipientToken ->
-  Language ->
-  SharedCabDemandNudgeEntityData ->
-  m ()
-notifySharedCabDemandNudge merchantOpCityId personId mbDeviceToken lang entityData =
-  whenJust (listToMaybe entityData.options) $ \primary ->
-    dynamicFCMNotifyPerson
-      merchantOpCityId
-      personId
-      mbDeviceToken
-      lang
-      Nothing
-      (createFCMReq DriverPush_SharedCab_DemandNudge ("sharedCabDemand:" <> personId.getId) FCM.Person identity)
-      (Just entityData)
-      [("waiting", show primary.waiting), ("routeName", primary.routeName), ("stopName", primary.nearStopName)]
-      Nothing
-
--- FCM.ALLOCATION_REQUEST
--- title = FCM.FCMNotificationTitle "New allocation request."
--- body =
---   FCM.FCMNotificationBody $
---     EulerHS.Prelude.unwords
---       [ "New ride request!",
---         "Check the app for more details."
---       ]
-
--- notifyFarePolicyChange ::
---   ( CacheFlow m r,
---     EsqDBFlow m r
---   ) =>
---   Id DMOC.MerchantOperatingCity ->
---   Id coordinatorId ->
---   Maybe FCM.FCMRecipientToken ->
---   m ()
--- notifyFarePolicyChange merchantOpCityId coordinatorId mbToken = do
---   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
---   FCM.notifyPerson transporterConfig.fcmConfig (clearDeviceToken coordinatorId) notificationData $ FCMNotificationRecipient coordinatorId.getId mbToken
---   where
---     title = FCM.FCMNotificationTitle "Fare policy changed."
---     body =
---       FCM.FCMNotificationBody $
---         EulerHS.Prelude.unwords
---           [ "Fare has been updated."
---           ]
---     notificationData =
---       FCM.FCMData
---         { fcmNotificationType = FCM.FARE_POLICY_CHANGED,
---           fcmShowNotification = FCM.SHOW,
---           fcmEntityType = FCM.Person,
---           fcmEntityIds = getId coordinatorId,
---           fcmEntityData = (),
---           fcmNotificationJSON = FCM.createAndroidNotification title body FCM.FARE_POLICY_CHANGED Nothing,
---           fcmOverlayNotificationJSON = Nothing,
---           fcmNotificationId = Nothing
---        }
-
--- notifyDiscountChange ::
---   ( CacheFlow m r,
---     EsqDBFlow m r
---   ) =>
---   Id DMOC.MerchantOperatingCity ->
---   Id coordinatorId ->
---   Maybe FCM.FCMRecipientToken ->
---   m ()
--- notifyDiscountChange merchantOpCityId coordinatorId mbToken = do
---   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
---   FCM.notifyPerson transporterConfig.fcmConfig (clearDeviceToken coordinatorId) notificationData $ FCMNotificationRecipient coordinatorId.getId mbToken
---   where
---     title = FCM.FCMNotificationTitle "Discount updated."
---     body =
---       FCM.FCMNotificationBody $
---         EulerHS.Prelude.unwords
---           [ "Discount has been changed."
---           ]
---     notificationData =
---       FCM.FCMData
---         { fcmNotificationType = FCM.DISCOUNT_CHANGED,
---           fcmShowNotification = FCM.SHOW,
---           fcmEntityType = FCM.Person,
---           fcmEntityIds = getId coordinatorId,
---           fcmEntityData = (),
---           fcmNotificationJSON = FCM.createAndroidNotification title body FCM.DISCOUNT_CHANGED Nothing,
---           fcmOverlayNotificationJSON = Nothing,
---           fcmNotificationId = Nothing
---         }
 
 notifyDriverClearedFare ::
   ( CacheFlow m r,
@@ -1340,22 +1225,29 @@ sendUpdateLocOverlay ::
 sendUpdateLocOverlay merchantOpCityId person req@FCM.FCMOverlayReq {..} entityData = do
   let newCityId = cityFallback person.clientBundleVersion merchantOpCityId
   -- TODO: Remove this fallback once YATRI_PARTNER_APP is updated To Newer Version
-  let notifReq =
+  let overlay = buildOverlayNotificationData req
+      -- FCM refuses a push over 4 KB, and a stop change went over it: the kernel sends the overlay twice (inside
+      -- entity_data and as the push's own driver_notification_payload) next to every stop's full location. So a stop
+      -- change sends the overlay only inside entity_data, where the app looks first, and trims the locations.
+      (pushEntityData, pushOverlay) = case (entityData.changeType, toJSON entityData) of
+        (Just DBUR.STOPS, Object o) -> (Object . AKM.insert "driver_notification_payload" (toJSON overlay) $ trimStopChangeLocations o, Nothing)
+        (_, entityJson) -> (entityJson, Just overlay)
+      notifReq =
         Notification.NotificationReq
           { category = Notification.DRIVER_NOTIFY_LOCATION_UPDATE,
             subCategory = Nothing,
             showNotification = if isJust title then Notification.SHOW else Notification.DO_NOT_SHOW,
             messagePriority = Just Notification.HIGH,
-            entity = Notification.Entity Notification.Person person.id.getId entityData,
+            entity = Notification.Entity Notification.Person person.id.getId pushEntityData,
             dynamicParams = EmptyDynamicParam,
             body = fromMaybe "Description" description,
             title = fromMaybe "Title" title,
             auth = Notification.Auth person.id.getId ((.getFCMRecipientToken) <$> person.deviceToken) Nothing,
             ttl = Nothing,
             sound = Just "driver_trip_update_pop_up.mp3",
-            overlayNotificationData = Just $ buildOverlayNotificationData req
+            overlayNotificationData = pushOverlay
           }
-  cachePayloadForIOS person.clientDevice (editDestinationPayloadKey person.id entityData.bookingUpdateRequestId) (EditDestinationPayload entityData (buildOverlayNotificationData req)) entityData.validTill
+  cachePayloadForIOS person.clientDevice (editDestinationPayloadKey person.id entityData.bookingUpdateRequestId) (EditDestinationPayload entityData overlay) entityData.validTill
   runWithServiceConfigForProviders newCityId person.clientId person.clientDevice notifReq trimEditDestinationForIOS (clearDeviceToken person.id)
 
 sendPickupLocationChangedOverlay ::
@@ -1388,6 +1280,19 @@ sendPickupLocationChangedOverlay person req entityData = do
             overlayNotificationData = Just $ buildOverlayNotificationData req
           }
   runWithServiceConfigForProviders newCityId person.clientId person.clientDevice notifReq EulerHS.Prelude.id (clearDeviceToken person.id)
+
+trimStopChangeLocations :: Object -> Object
+trimStopChangeLocations = AKM.mapWithKey $ \key value -> case value of
+  Array locations | key == "stops" -> Array (trimLocation ["fullAddress", "area", "areaCode"] <$> locations)
+  Array locations | key == "oldStops" -> Array (trimLocation ["area"] <$> locations)
+  _ | key == "destination" -> trimLocation ["fullAddress", "area", "areaCode"] value
+  _ -> value
+  where
+    trimLocation addressKeys = keepKeys ["lat", "lon", "address"] (keepKeys addressKeys EulerHS.Prelude.id)
+    keepKeys :: [Key] -> (Value -> Value) -> Value -> Value
+    keepKeys keys onValue = \case
+      Object o -> Object . fmap onValue $ AKM.filterWithKey (\key value -> key `elem` keys && value /= Null) o
+      other -> other
 
 data EditDestinationPayload = EditDestinationPayload
   { details :: UpdateLocationNotificationReq,
@@ -1471,6 +1376,37 @@ drunkAndDriveViolationWarningOverlay mOpCityId person req entityData = do
         }
     notifTitle = FCMNotificationTitle $ fromMaybe "Title" req.title
     body = FCMNotificationBody $ fromMaybe "Description" req.description
+
+sendDemandNudgeOverlay ::
+  ( ServiceFlow m r,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    Hedis.HedisFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Person ->
+  FCM.FCMOverlayReq ->
+  DemandNudgeEntityData ->
+  m ()
+sendDemandNudgeOverlay mOpCityId person req entityData = do
+  let notifReq =
+        Notification.NotificationReq
+          { category = Notification.DEMAND_HOTSPOT_NUDGE,
+            subCategory = Nothing,
+            showNotification = if isJust req.title then Notification.SHOW else Notification.DO_NOT_SHOW,
+            messagePriority = Just Notification.HIGH,
+            entity = Notification.Entity Notification.Person person.id.getId entityData,
+            dynamicParams = EmptyDynamicParam,
+            body = fromMaybe "Description" req.description,
+            title = fromMaybe "Title" req.title,
+            auth = Notification.Auth person.id.getId ((.getFCMRecipientToken) <$> person.deviceToken) Nothing,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Just $ buildOverlayNotificationData req
+          }
+  runWithServiceConfigForProviders mOpCityId person.clientId person.clientDevice notifReq EulerHS.Prelude.id (clearDeviceToken person.id)
 
 data UnhygienicVehicleWarningData = UnhygienicVehicleWarningData
   { driverId :: Text
@@ -1581,37 +1517,38 @@ mkOverlayReq _overlay@DTMO.Overlay {..} =
 
 -- new function
 
-buildSendSearchRequestNotificationData ::
-  ( ServiceFlow m r,
-    ToJSON SearchRequestForDriverAPIEntity,
-    ToJSON EmptyDynamicParam
-  ) =>
+findSearchRequestPushTemplate ::
+  (CacheFlow m r, EsqDBFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
+  Maybe TripCategory ->
+  Maybe Language ->
+  m DMPN.MerchantPushNotification
+findSearchRequestPushTemplate merchantOpCityId tripCategory mbLanguage =
+  CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Ride_NewAvailable tripCategory Nothing mbLanguage Nothing >>= fromMaybeM (InternalError "MerchantPushNotification not found for NEW_RIDE_AVAILABLE")
+
+buildSendSearchRequestNotificationData ::
+  DMPN.MerchantPushNotification ->
   Seconds ->
   Id Person ->
   Maybe FCM.FCMRecipientToken ->
-  Maybe Language ->
   SearchRequestForDriverAPIEntity ->
   EmptyDynamicParam ->
-  Maybe TripCategory ->
-  m (Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam)
-buildSendSearchRequestNotificationData merchantOpCityId timeDiffFromUtc driverId mbDeviceToken mbLanguage entityData dynamicParam tripCategory = do
-  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Ride_NewAvailable tripCategory Nothing mbLanguage Nothing >>= fromMaybeM (InternalError "MerchantPushNotification not found for NEW_RIDE_AVAILABLE")
-  return $
-    Notification.NotificationReq
-      { category = Notification.NEW_RIDE_AVAILABLE,
-        subCategory = Nothing,
-        showNotification = Notification.SHOW,
-        messagePriority = Just Notification.HIGH,
-        entity = Notification.Entity Notification.SearchRequest entityData.searchRequestId.getId entityData,
-        dynamicParams = dynamicParam,
-        body = buildTemplate params mbMerchantPN.body,
-        title = buildTemplate params mbMerchantPN.title,
-        auth = Notification.Auth driverId.getId ((.getFCMRecipientToken) <$> mbDeviceToken) Nothing,
-        ttl = Just entityData.searchRequestValidTill,
-        sound = Nothing,
-        overlayNotificationData = Nothing
-      }
+  Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam
+buildSendSearchRequestNotificationData merchantPN timeDiffFromUtc driverId mbDeviceToken entityData dynamicParam =
+  Notification.NotificationReq
+    { category = Notification.NEW_RIDE_AVAILABLE,
+      subCategory = Nothing,
+      showNotification = Notification.SHOW,
+      messagePriority = Just Notification.HIGH,
+      entity = Notification.Entity Notification.SearchRequest entityData.searchRequestId.getId entityData,
+      dynamicParams = dynamicParam,
+      body = buildTemplate params merchantPN.body,
+      title = buildTemplate params merchantPN.title,
+      auth = Notification.Auth driverId.getId ((.getFCMRecipientToken) <$> mbDeviceToken) Nothing,
+      ttl = Just entityData.searchRequestValidTill,
+      sound = Nothing,
+      overlayNotificationData = Nothing
+    }
   where
     params =
       [ ("startTime", showLocalTime timeDiffFromUtc entityData.startTime),
@@ -1646,9 +1583,27 @@ sendSearchRequestToDriverNotification ::
   Id Person ->
   Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam ->
   m ()
-sendSearchRequestToDriverNotification _merchantId merchantOpCityId driverId req = do
-  --logDebug $ "DFCM - NEW_RIDE_AVAILABLE  Title -> " <> show req.title <> " body - " <> show req.body
+sendSearchRequestToDriverNotification merchantId merchantOpCityId driverId req = do
   driver <- QPerson.findById driverId
+  sendSearchRequestToDriverNotificationWithPerson merchantId merchantOpCityId driverId driver req
+
+-- | Same as 'sendSearchRequestToDriverNotification' for a caller that already loaded the person
+-- (the batch fan-out loads all of a batch's drivers in one query).
+sendSearchRequestToDriverNotificationWithPerson ::
+  ( ServiceFlow m r,
+    ToJSON SearchRequestForDriverAPIEntity,
+    ToJSON EmptyDynamicParam,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    Hedis.HedisFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  Id Person ->
+  Maybe Person ->
+  Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam ->
+  m ()
+sendSearchRequestToDriverNotificationWithPerson _merchantId merchantOpCityId driverId driver req =
   runWithServiceConfigForProviders merchantOpCityId (driver >>= (.clientId)) (driver >>= (.clientDevice)) req iosModifier (clearDeviceToken driverId)
   where
     iosModifier iosFCMdata = case fromJSON @SearchRequestForDriverAPIEntity iosFCMdata.fcmEntityData of
@@ -2201,8 +2156,34 @@ notifyEditDestination ::
   m ()
 notifyEditDestination merchantOpCityId driver = do
   logDebug $ "We are in edit destination when driver accepted edited location"
+  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_EditDestinationAccepted ("Edit Destination", "Driver accepted edited destination.")
+
+-- | Same push as an accepted destination edit (DRIVER_ACCEPTED_EDITED_LOCATION, so every app version handles it),
+-- with the stop-change wording.
+notifyStopsChangeAccepted ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Person ->
+  m ()
+notifyStopsChangeAccepted merchantOpCityId driver =
+  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_StopsChangeAccepted ("Stops Updated", "You accepted the customer's stop change.")
+
+notifyEditAccepted ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Person ->
+  DriverPushKey ->
+  (Text, Text) ->
+  m ()
+notifyEditAccepted merchantOpCityId driver pushKey fallbackContent = do
   fcmConfig <- findFCMConfigWithFallback merchantOpCityId driver.id
-  content <- buildMerchantPNContentWithFallback merchantOpCityId driver.language DriverPush_Ride_EditDestinationAccepted [] ("Edit Destination", "Driver accepted edited destination.")
+  content <- buildMerchantPNContentWithFallback merchantOpCityId driver.language pushKey [] fallbackContent
   let notificationData =
         FCM.FCMData
           { fcmNotificationType = FCM.DRIVER_ACCEPTED_EDITED_LOCATION,

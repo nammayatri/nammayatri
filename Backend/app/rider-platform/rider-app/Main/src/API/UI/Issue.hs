@@ -151,7 +151,9 @@ customerIssueHandle =
       mbUpdateTicketStatus = Just castUpdateTicketStatus,
       mbUpdateTicketCsat = Just castUpdateTicketCsat,
       mbKapturePullTicket = Nothing,
-      mbUseKaptureAsSourceForOngoingIssues = Nothing
+      mbUseKaptureAsSourceForOngoingIssues = Nothing,
+      mbSyncChatOnResolved = Nothing,
+      mbDriverPendingAsInProgress = Nothing
     }
 
 -- | Fetch a MediaFile's bytes directly from S3 (returning the base64 payload
@@ -486,7 +488,7 @@ castRideCardInfoByRideIds rideIds =
             [] -> Nothing
             parts -> Just (T.intercalate ", " parts)
 
-castCreateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.CreateTicketReq -> Flow (TIT.CreateTicketResp, Maybe Text)
+castCreateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.CreateTicketReq -> Flow (TIT.CreateTicketResp, Maybe TIT.CreateTicketResp)
 castCreateTicket merchantId merchantOperatingCityId = TT.createTicket (cast merchantId) (cast merchantOperatingCityId)
 
 castUpdateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> Maybe Text -> TIT.UpdateTicketReq -> Flow TIT.UpdateTicketResp
@@ -567,7 +569,7 @@ issueReportCustomerList (personId, merchantId) language _mbIssueListType mbLimit
   Common.issueReportList (cast personId, cast merchantId, cast person.merchantOperatingCityId) language customerIssueHandle CUSTOMER Nothing mbLimit mbOffset
 
 fetchMedia :: (Id SP.Person, Id DM.Merchant) -> Text -> FlowHandler Text
-fetchMedia (personId, merchantId) = withFlowHandlerAPI . Common.fetchMedia (cast personId, cast merchantId)
+fetchMedia (personId, merchantId) = withFlowHandlerAPI . Common.fetchMedia (cast personId, cast merchantId) customerIssueHandle
 
 mediaFileDownloadLink :: (Id SP.Person, Id DM.Merchant) -> Id Domain.IssueReport -> Text -> FlowHandler Common.MediaFileDownloadLinkRes
 mediaFileDownloadLink (personId, merchantId) issueReportId =

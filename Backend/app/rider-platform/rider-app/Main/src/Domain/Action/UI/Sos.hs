@@ -206,6 +206,13 @@ postSosCreate (mbPersonId, _merchantId) req = do
   mbRide <- case req.rideId of
     Just rId -> do
       ride <- QRide.findById rId >>= fromMaybeM (RideDoesNotExist rId.getId)
+      -- Only the rider, or one of their emergency contacts (the follow-ride screen raises SOS
+      -- for the followed ride), may raise SOS on a ride; anyone else sees it as missing.
+      booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+      unless (booking.riderId == personId) $ do
+        emergencyContacts <- runInReplica $ QPDEN.findAllByPersonId (cast booking.riderId)
+        unless (Foldable.any (\ec -> ec.contactPersonId == Just (cast personId)) emergencyContacts) $
+          throwError (RideDoesNotExist rId.getId)
       pure (Just ride)
     Nothing -> pure Nothing
   mbRideFlowConfig <- case mbRide of
@@ -667,6 +674,8 @@ postSosCallPolice (mbPersonId, merchantId) CallPoliceAPI {..} = do
   person <- runInReplica $ QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  -- Only the rider may report an incident on their ride; anyone else sees it as missing.
+  unless (booking.riderId == personId) $ throwError (RideDoesNotExist rideId.getId)
   let merchantOpCityId = booking.merchantOperatingCityId
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOpCityId.getId)
   if riderConfig.incidentReportSupport

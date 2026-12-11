@@ -20,6 +20,7 @@ import Data.Default.Class
 import qualified Data.List as L
 import qualified Data.Text as T
 import Data.Time hiding (secondsToNominalDiffTime)
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Domain.Action.UI.PersonDefaultEmergencyNumber as DPDEN
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
@@ -49,6 +50,7 @@ import qualified Domain.Types.Ride as SRide
 import Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.RiderPreferences as Fields
 import qualified Domain.Types.RiderPreferredOption as DRPO
+import qualified Domain.Types.SavedReqLocation as DSRL
 import Domain.Types.SearchRequest as SearchRequest
 import qualified Domain.Types.ServiceTierType as DST
 import Domain.Types.TranslationKey (keyName, legacyKeyName, legacyOrKeyName)
@@ -63,7 +65,7 @@ import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification as Notification
 import qualified Kernel.External.Notification.FCM.Types as FCMType
 import Kernel.External.Types (Language, SchedulerFlow, ServiceFlow)
-import Kernel.Prelude (getField)
+import Kernel.Prelude (field', getField)
 import qualified Kernel.Prelude as Prelude
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Esqueleto hiding (count, runInReplica)
@@ -82,7 +84,8 @@ import qualified Safety.Domain.Types.PersonDefaultEmergencyNumber as Fields
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.PersonDefaultEmergencyNumber as QPDEN
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
-import SharedLogic.JobScheduler
+import qualified SharedLogic.FavouriteBusCard as FavBusCard
+import SharedLogic.JobScheduler hiding (ScheduleTagActionNotificationJobData (..), ScheduledRideNotificationsToRiderJobData (..))
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Person as SLP
 import SharedLogic.Quote
@@ -119,14 +122,18 @@ templateText :: Text -> Text
 templateText txt = "{#" <> txt <> "#}"
 
 createNotificationReq :: Text -> (NotificationRequest -> NotificationRequest) -> NotificationRequest
-createNotificationReq key modifier = modifier $ def {notificationKey = key}
+createNotificationReq key modifier = modifier $ def & field' @"notificationKey" .~ key
 
 showLocalTime :: Seconds -> UTCTime -> Text
 showLocalTime timeDiffFromUtc time = T.pack $ formatTime defaultTimeLocale "%d %b, %I:%M %p" $ addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) time
 
 -- | A code-owned key: the row is looked up under its name, then under its legacy name.
 createKeyedNotificationReq :: RiderPushKey -> (NotificationRequest -> NotificationRequest) -> NotificationRequest
-createKeyedNotificationReq key modifier = modifier $ def {notificationKey = keyName key, legacyNotificationKey = legacyKeyName key}
+createKeyedNotificationReq key modifier =
+  modifier $
+    def
+      & field' @"notificationKey" .~ keyName key
+      & field' @"legacyNotificationKey" .~ legacyKeyName key
 
 data NotificationRequest = NotificationRequest
   { subCategory :: Maybe Notification.SubCategory,
@@ -139,7 +146,7 @@ data NotificationRequest = NotificationRequest
     notificationTypeForSound :: Maybe Notification.Category,
     auth :: Maybe Notification.Auth
   }
-  deriving (Show, Eq)
+  deriving (Generic, Show, Eq)
 
 instance Default NotificationRequest where
   def =
@@ -177,6 +184,21 @@ buildTrackingUrl rideId extraQueryParams trackingUrlPattern = (buildTemplate ext
 -- Raw FCM dispatch, NO rider-preference gate. Exists only so notifyPerson can dispatch
 -- after the gate passes -- do not call this from anywhere else. Every genuine send site
 -- must go through the gated notifyPerson below.
+
+findNotificationServiceConfig ::
+  ServiceFlow m r =>
+  Id Merchant ->
+  Id MerchantOperatingCity ->
+  Notification.NotificationService ->
+  m Notification.NotificationServiceConfig
+findNotificationServiceConfig merchantId merchantOperatingCityId service = do
+  merchantNotificationServiceConfig <-
+    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.NotificationService service)}) Nothing
+      >>= fromMaybeM (MerchantServiceConfigNotFound merchantId.getId "notification" (show service))
+  case merchantNotificationServiceConfig.serviceConfig of
+    DMSC.NotificationServiceConfig msc -> pure msc
+    _ -> throwError $ InternalError "Unknown ServiceConfig"
+
 notifyPersonUnchecked ::
   ( ServiceFlow m r,
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
@@ -199,13 +221,7 @@ notifyPersonUnchecked merchantId merchantOperatingCityId personId req liveActivi
       serviceConfig <- findServiceConfig merchantConfig.notifyPerson
       Notification.notifyPerson serviceConfig req liveActivityReq (clearDeviceToken personId)
   where
-    findServiceConfig service = do
-      merchantNotificationServiceConfig <-
-        getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.NotificationService service)}) Nothing
-          >>= fromMaybeM (MerchantServiceConfigNotFound merchantId.getId "notification" (show service))
-      case merchantNotificationServiceConfig.serviceConfig of
-        DMSC.NotificationServiceConfig msc -> pure msc
-        _ -> throwError $ InternalError "Unknown ServiceConfig"
+    findServiceConfig = findNotificationServiceConfig merchantId merchantOperatingCityId
     handler merchantConfig providers = Notification.NotficationServiceHandler {..}
       where
         getNotificationServiceList = pure $ L.nub (merchantConfig.notifyPerson : providers)
@@ -239,6 +255,53 @@ notifyPerson merchantId merchantOperatingCityId personId mbCategory req liveActi
       logInfo $ "NOTIF_SILENCED_BY_PREFERENCE - category:" <> show category <> " fcmCategory:" <> show req.category <> " personId:" <> personId.getId <> " title:" <> req.title
       notifyPersonUnchecked merchantId merchantOperatingCityId personId req {Notification.showNotification = Notification.DO_NOT_SHOW} liveActivityReq
     SendNormal -> notifyPersonUnchecked merchantId merchantOperatingCityId personId req liveActivityReq
+
+sendLiveActivityToPerson ::
+  ( ServiceFlow m r,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int]
+  ) =>
+  Id Merchant ->
+  Id MerchantOperatingCity ->
+  Id Person ->
+  Maybe Text ->
+  FCMType.LiveActivityReq ->
+  m FCMType.LiveActivityResult
+sendLiveActivityToPerson merchantId merchantOperatingCityId personId mbDeviceToken req = do
+  merchantConfig <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (MerchantServiceUsageConfigNotFound merchantOperatingCityId.getId)
+  serviceConfig <- findNotificationServiceConfig merchantId merchantOperatingCityId merchantConfig.notifyPerson
+  Notification.sendLiveActivity serviceConfig personId.getId mbDeviceToken req
+
+-- | Best effort. Does nothing without a card token (Android ends in FavouriteBusCardSender).
+endFavouriteBusCard ::
+  ( ServiceFlow m r,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int]
+  ) =>
+  Person ->
+  DSRL.SavedReqLocation ->
+  m ()
+endFavouriteBusCard person savedLocation =
+  whenJust (savedLocation.activityStartedAt >> savedLocation.activityPushToken) $ \cardToken -> do
+    nowUnix <- floor . utcTimeToPOSIXSeconds <$> KUC.getCurrentTime
+    let endReq =
+          FCMType.LiveActivityReq
+            { liveActivityToken = cardToken,
+              liveActivityReqType = "end",
+              liveActivityNotificationType = "BUS_REMINDER",
+              -- A final content state: without one the phone can leave the card up.
+              liveActivityContentState = Just . toJSON $ FavBusCard.CardState FavBusCard.NONE [],
+              liveActivityAttributesType = Nothing,
+              liveActivityAttributes = Nothing,
+              liveActivityStaleDate = Nothing,
+              liveActivityDismissalDate = Just nowUnix,
+              liveActivityAlertTitle = Nothing,
+              liveActivityAlertBody = Nothing,
+              liveActivityApnsPriority = "10"
+            }
+    result <- try @_ @SomeException $ sendLiveActivityToPerson person.merchantId person.merchantOperatingCityId person.id person.deviceToken endReq
+    case result of
+      Right FCMType.LiveActivitySent -> logInfo $ "FAV_BUS_CARD_ENDED riderId=" <> person.id.getId <> " tag=" <> savedLocation.tag
+      Right other -> logError $ "FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " result=" <> show other
+      Left err -> logError $ "FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " err=" <> show err
 
 clearDeviceToken :: (MonadFlow m, EsqDBFlow m r) => Id Person -> m ()
 clearDeviceToken = Person.clearDeviceTokenByPersonId
@@ -369,23 +432,30 @@ notifyOnRideSearchExpired searchReq = do
               liveActivityReqType = "end",
               liveActivityNotificationType = "CANCELLED_PRODUCT",
               liveActivityContentState =
-                FCMType.LiveActivityContentState
-                  { activityStatus = "CANCELLED",
-                    driverInfo = Nothing,
-                    bookingInfo =
-                      Just $
-                        FCMType.BookingInfo
-                          { vehicleColor = Nothing,
-                            vehicleName = Nothing,
-                            vehicleNumber = Nothing,
-                            vehicleVariant = Nothing,
-                            source = Nothing,
-                            destination = destination,
-                            estimatedFare = Nothing
-                          },
-                    timerDuration = Nothing,
-                    customMessage = Just liveActivityCustomMessage
-                  },
+                Just . toJSON $
+                  FCMType.LiveActivityContentState
+                    { activityStatus = "CANCELLED",
+                      driverInfo = Nothing,
+                      bookingInfo =
+                        Just $
+                          FCMType.BookingInfo
+                            { vehicleColor = Nothing,
+                              vehicleName = Nothing,
+                              vehicleNumber = Nothing,
+                              vehicleVariant = Nothing,
+                              source = Nothing,
+                              destination = destination,
+                              estimatedFare = Nothing
+                            },
+                      timerDuration = Nothing,
+                      customMessage = Just liveActivityCustomMessage
+                    },
+              liveActivityAttributesType = Nothing,
+              liveActivityAttributes = Nothing,
+              liveActivityStaleDate = Nothing,
+              liveActivityDismissalDate = Nothing,
+              liveActivityAlertTitle = Just "LIVE",
+              liveActivityAlertBody = Nothing,
               liveActivityApnsPriority = "10"
             }
       dynamicNotifyPerson
@@ -489,32 +559,39 @@ notifyOnDriverAssignedWith category pushKey booking ride = do
                   liveActivityReqType = "update",
                   liveActivityNotificationType = legacyOrKeyName pushKey,
                   liveActivityContentState =
-                    FCMType.LiveActivityContentState
-                      { activityStatus = "ASSIGNED",
-                        driverInfo =
-                          Just $
-                            FCMType.DriverInfo
-                              { rideOtp = Just (if fromMaybe False ride.enableOtpLessRide then "" else ride.otp),
-                                driverName = Nothing,
-                                distanceLeft = Nothing,
-                                totalDistance = Nothing,
-                                driverNumber = Nothing,
-                                driverProfile = Nothing
-                              },
-                        bookingInfo =
-                          Just $
-                            FCMType.BookingInfo
-                              { vehicleColor = ride.vehicleColor,
-                                vehicleName = Just ride.vehicleModel,
-                                vehicleNumber = Just ride.vehicleNumber,
-                                vehicleVariant = Just (show ride.vehicleVariant),
-                                source = Nothing,
-                                destination = Nothing,
-                                estimatedFare = Nothing
-                              },
-                        timerDuration = Nothing,
-                        customMessage = Nothing
-                      },
+                    Just . toJSON $
+                      FCMType.LiveActivityContentState
+                        { activityStatus = "ASSIGNED",
+                          driverInfo =
+                            Just $
+                              FCMType.DriverInfo
+                                { rideOtp = Just (if fromMaybe False ride.enableOtpLessRide then "" else ride.otp),
+                                  driverName = Nothing,
+                                  distanceLeft = Nothing,
+                                  totalDistance = Nothing,
+                                  driverNumber = Nothing,
+                                  driverProfile = Nothing
+                                },
+                          bookingInfo =
+                            Just $
+                              FCMType.BookingInfo
+                                { vehicleColor = ride.vehicleColor,
+                                  vehicleName = Just ride.vehicleModel,
+                                  vehicleNumber = Just ride.vehicleNumber,
+                                  vehicleVariant = Just (show ride.vehicleVariant),
+                                  source = Nothing,
+                                  destination = Nothing,
+                                  estimatedFare = Nothing
+                                },
+                          timerDuration = Nothing,
+                          customMessage = Nothing
+                        },
+                  liveActivityAttributesType = Nothing,
+                  liveActivityAttributes = Nothing,
+                  liveActivityStaleDate = Nothing,
+                  liveActivityDismissalDate = Nothing,
+                  liveActivityAlertTitle = Just "LIVE",
+                  liveActivityAlertBody = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -558,32 +635,39 @@ notifyOtpRideConfirmed booking otp = do
                 liveActivityReqType = "update",
                 liveActivityNotificationType = "DRIVER_ASSIGNMENT",
                 liveActivityContentState =
-                  FCMType.LiveActivityContentState
-                    { activityStatus = "NEW",
-                      driverInfo =
-                        Just $
-                          FCMType.DriverInfo
-                            { rideOtp = Just otp,
-                              driverName = Nothing,
-                              distanceLeft = Nothing,
-                              totalDistance = Nothing,
-                              driverNumber = Nothing,
-                              driverProfile = Nothing
-                            },
-                      bookingInfo =
-                        Just $
-                          FCMType.BookingInfo
-                            { vehicleColor = Nothing,
-                              vehicleName = Nothing,
-                              vehicleNumber = Nothing,
-                              vehicleVariant = Just (show (VehicleVariant.castServiceTierToVariant booking.vehicleServiceTierType)),
-                              source = Nothing,
-                              destination = mbDestination,
-                              estimatedFare = Nothing
-                            },
-                      timerDuration = Nothing,
-                      customMessage = Nothing
-                    },
+                  Just . toJSON $
+                    FCMType.LiveActivityContentState
+                      { activityStatus = "NEW",
+                        driverInfo =
+                          Just $
+                            FCMType.DriverInfo
+                              { rideOtp = Just otp,
+                                driverName = Nothing,
+                                distanceLeft = Nothing,
+                                totalDistance = Nothing,
+                                driverNumber = Nothing,
+                                driverProfile = Nothing
+                              },
+                        bookingInfo =
+                          Just $
+                            FCMType.BookingInfo
+                              { vehicleColor = Nothing,
+                                vehicleName = Nothing,
+                                vehicleNumber = Nothing,
+                                vehicleVariant = Just (show (VehicleVariant.castServiceTierToVariant booking.vehicleServiceTierType)),
+                                source = Nothing,
+                                destination = mbDestination,
+                                estimatedFare = Nothing
+                              },
+                        timerDuration = Nothing,
+                        customMessage = Nothing
+                      },
+                liveActivityAttributesType = Nothing,
+                liveActivityAttributes = Nothing,
+                liveActivityStaleDate = Nothing,
+                liveActivityDismissalDate = Nothing,
+                liveActivityAlertTitle = Just "LIVE",
+                liveActivityAlertBody = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -717,23 +801,30 @@ notifyOnRideStarted booking ride = do
                   liveActivityReqType = "update",
                   liveActivityNotificationType = "TRIP_STARTED",
                   liveActivityContentState =
-                    FCMType.LiveActivityContentState
-                      { activityStatus = "ONRIDE",
-                        driverInfo = Nothing,
-                        bookingInfo =
-                          Just $
-                            FCMType.BookingInfo
-                              { vehicleColor = ride.vehicleColor,
-                                vehicleName = Just ride.vehicleModel,
-                                vehicleNumber = Just ride.vehicleNumber,
-                                vehicleVariant = Just (show ride.vehicleVariant),
-                                source = Nothing,
-                                destination = toLocationDestination,
-                                estimatedFare = Just (show booking.estimatedFare)
-                              },
-                        timerDuration = Nothing,
-                        customMessage = Nothing
-                      },
+                    Just . toJSON $
+                      FCMType.LiveActivityContentState
+                        { activityStatus = "ONRIDE",
+                          driverInfo = Nothing,
+                          bookingInfo =
+                            Just $
+                              FCMType.BookingInfo
+                                { vehicleColor = ride.vehicleColor,
+                                  vehicleName = Just ride.vehicleModel,
+                                  vehicleNumber = Just ride.vehicleNumber,
+                                  vehicleVariant = Just (show ride.vehicleVariant),
+                                  source = Nothing,
+                                  destination = toLocationDestination,
+                                  estimatedFare = Just (show booking.estimatedFare)
+                                },
+                          timerDuration = Nothing,
+                          customMessage = Nothing
+                        },
+                  liveActivityAttributesType = Nothing,
+                  liveActivityAttributes = Nothing,
+                  liveActivityStaleDate = Nothing,
+                  liveActivityDismissalDate = Nothing,
+                  liveActivityAlertTitle = Just "LIVE",
+                  liveActivityAlertBody = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -819,23 +910,30 @@ notifyOnRideCompleted booking ride otherParties rideDiscountAmount = do
                   liveActivityReqType = "end",
                   liveActivityNotificationType = "TRIP_FINISHED",
                   liveActivityContentState =
-                    FCMType.LiveActivityContentState
-                      { activityStatus = "COMPLETED",
-                        driverInfo = Nothing,
-                        bookingInfo =
-                          Just $
-                            FCMType.BookingInfo
-                              { vehicleColor = ride.vehicleColor,
-                                vehicleName = Just ride.vehicleModel,
-                                vehicleNumber = Just ride.vehicleNumber,
-                                vehicleVariant = Just (show ride.vehicleVariant),
-                                source = Nothing,
-                                destination = toLocationDestination,
-                                estimatedFare = Just (showPriceWithRounding totalFare)
-                              },
-                        timerDuration = Nothing,
-                        customMessage = Nothing
-                      },
+                    Just . toJSON $
+                      FCMType.LiveActivityContentState
+                        { activityStatus = "COMPLETED",
+                          driverInfo = Nothing,
+                          bookingInfo =
+                            Just $
+                              FCMType.BookingInfo
+                                { vehicleColor = ride.vehicleColor,
+                                  vehicleName = Just ride.vehicleModel,
+                                  vehicleNumber = Just ride.vehicleNumber,
+                                  vehicleVariant = Just (show ride.vehicleVariant),
+                                  source = Nothing,
+                                  destination = toLocationDestination,
+                                  estimatedFare = Just (showPriceWithRounding totalFare)
+                                },
+                          timerDuration = Nothing,
+                          customMessage = Nothing
+                        },
+                  liveActivityAttributesType = Nothing,
+                  liveActivityAttributes = Nothing,
+                  liveActivityStaleDate = Nothing,
+                  liveActivityDismissalDate = Nothing,
+                  liveActivityAlertTitle = Just "LIVE",
+                  liveActivityAlertBody = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -999,23 +1097,30 @@ notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParti
           liveActivityReqType = "end",
           liveActivityNotificationType = "CANCELLED_PRODUCT",
           liveActivityContentState =
-            FCMType.LiveActivityContentState
-              { activityStatus = "CANCELLED",
-                driverInfo = Nothing,
-                bookingInfo =
-                  Just $
-                    FCMType.BookingInfo
-                      { vehicleColor = Nothing,
-                        vehicleName = Nothing,
-                        vehicleNumber = Nothing,
-                        vehicleVariant = Nothing,
-                        source = Nothing,
-                        destination = toLocationDestination,
-                        estimatedFare = Nothing
-                      },
-                timerDuration = Nothing,
-                customMessage = Just liveActivityCustomMessage
-              },
+            Just . toJSON $
+              FCMType.LiveActivityContentState
+                { activityStatus = "CANCELLED",
+                  driverInfo = Nothing,
+                  bookingInfo =
+                    Just $
+                      FCMType.BookingInfo
+                        { vehicleColor = Nothing,
+                          vehicleName = Nothing,
+                          vehicleNumber = Nothing,
+                          vehicleVariant = Nothing,
+                          source = Nothing,
+                          destination = toLocationDestination,
+                          estimatedFare = Nothing
+                        },
+                  timerDuration = Nothing,
+                  customMessage = Just liveActivityCustomMessage
+                },
+          liveActivityAttributesType = Nothing,
+          liveActivityAttributes = Nothing,
+          liveActivityStaleDate = Nothing,
+          liveActivityDismissalDate = Nothing,
+          liveActivityAlertTitle = Just "LIVE",
+          liveActivityAlertBody = Nothing,
           liveActivityApnsPriority = "10"
         }
   forM_ (person : otherParties) $ \person' -> do
@@ -1186,23 +1291,30 @@ notifyOnEstOrQuoteReallocated cancellationSource booking estOrQuoteId = do
                 liveActivityReqType = "update",
                 liveActivityNotificationType = "EST_OR_QUOTE_REALLOCATED",
                 liveActivityContentState =
-                  FCMType.LiveActivityContentState
-                    { activityStatus = "REALLOCATION",
-                      driverInfo = Nothing,
-                      bookingInfo =
-                        Just $
-                          FCMType.BookingInfo
-                            { vehicleColor = Nothing,
-                              vehicleName = Nothing,
-                              vehicleNumber = Nothing,
-                              vehicleVariant = Nothing,
-                              source = Nothing,
-                              destination = toLocationDestination,
-                              estimatedFare = Nothing
-                            },
-                      timerDuration = batchConfig,
-                      customMessage = Nothing
-                    },
+                  Just . toJSON $
+                    FCMType.LiveActivityContentState
+                      { activityStatus = "REALLOCATION",
+                        driverInfo = Nothing,
+                        bookingInfo =
+                          Just $
+                            FCMType.BookingInfo
+                              { vehicleColor = Nothing,
+                                vehicleName = Nothing,
+                                vehicleNumber = Nothing,
+                                vehicleVariant = Nothing,
+                                source = Nothing,
+                                destination = toLocationDestination,
+                                estimatedFare = Nothing
+                              },
+                        timerDuration = batchConfig,
+                        customMessage = Nothing
+                      },
+                liveActivityAttributesType = Nothing,
+                liveActivityAttributes = Nothing,
+                liveActivityStaleDate = Nothing,
+                liveActivityDismissalDate = Nothing,
+                liveActivityAlertTitle = Just "LIVE",
+                liveActivityAlertBody = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1314,32 +1426,39 @@ notifyDriverOnTheWay personId tripCategory ride = do
                 liveActivityReqType = "update",
                 liveActivityNotificationType = "DRIVER_ON_THE_WAY",
                 liveActivityContentState =
-                  FCMType.LiveActivityContentState
-                    { activityStatus = "ONWAY",
-                      driverInfo =
-                        Just $
-                          FCMType.DriverInfo
-                            { rideOtp = Just (if fromMaybe False ride.enableOtpLessRide then "" else ride.otp),
-                              driverName = Nothing,
-                              distanceLeft = Nothing,
-                              totalDistance = Nothing,
-                              driverNumber = Nothing,
-                              driverProfile = Nothing
-                            },
-                      bookingInfo =
-                        Just $
-                          FCMType.BookingInfo
-                            { vehicleColor = ride.vehicleColor,
-                              vehicleName = Just ride.vehicleModel,
-                              vehicleNumber = Just ride.vehicleNumber,
-                              vehicleVariant = Just (show ride.vehicleVariant),
-                              source = Nothing,
-                              destination = Nothing,
-                              estimatedFare = Nothing
-                            },
-                      timerDuration = Nothing,
-                      customMessage = Nothing
-                    },
+                  Just . toJSON $
+                    FCMType.LiveActivityContentState
+                      { activityStatus = "ONWAY",
+                        driverInfo =
+                          Just $
+                            FCMType.DriverInfo
+                              { rideOtp = Just (if fromMaybe False ride.enableOtpLessRide then "" else ride.otp),
+                                driverName = Nothing,
+                                distanceLeft = Nothing,
+                                totalDistance = Nothing,
+                                driverNumber = Nothing,
+                                driverProfile = Nothing
+                              },
+                        bookingInfo =
+                          Just $
+                            FCMType.BookingInfo
+                              { vehicleColor = ride.vehicleColor,
+                                vehicleName = Just ride.vehicleModel,
+                                vehicleNumber = Just ride.vehicleNumber,
+                                vehicleVariant = Just (show ride.vehicleVariant),
+                                source = Nothing,
+                                destination = Nothing,
+                                estimatedFare = Nothing
+                              },
+                        timerDuration = Nothing,
+                        customMessage = Nothing
+                      },
+                liveActivityAttributesType = Nothing,
+                liveActivityAttributes = Nothing,
+                liveActivityStaleDate = Nothing,
+                liveActivityDismissalDate = Nothing,
+                liveActivityAlertTitle = Just "LIVE",
+                liveActivityAlertBody = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1388,32 +1507,39 @@ notifyDriverHasReached personId tripCategory ride = do
                 liveActivityReqType = "update",
                 liveActivityNotificationType = "DRIVER_HAS_REACHED",
                 liveActivityContentState =
-                  FCMType.LiveActivityContentState
-                    { activityStatus = "WAITING",
-                      driverInfo =
-                        Just $
-                          FCMType.DriverInfo
-                            { rideOtp = Just otp,
-                              driverName = Nothing,
-                              distanceLeft = Nothing,
-                              totalDistance = Nothing,
-                              driverNumber = Nothing,
-                              driverProfile = Nothing
-                            },
-                      bookingInfo =
-                        Just $
-                          FCMType.BookingInfo
-                            { vehicleColor = ride.vehicleColor,
-                              vehicleName = Just ride.vehicleModel,
-                              vehicleNumber = Just ride.vehicleNumber,
-                              vehicleVariant = Just (show ride.vehicleVariant),
-                              source = Nothing,
-                              destination = Nothing,
-                              estimatedFare = Nothing
-                            },
-                      timerDuration = Nothing,
-                      customMessage = Nothing
-                    },
+                  Just . toJSON $
+                    FCMType.LiveActivityContentState
+                      { activityStatus = "WAITING",
+                        driverInfo =
+                          Just $
+                            FCMType.DriverInfo
+                              { rideOtp = Just otp,
+                                driverName = Nothing,
+                                distanceLeft = Nothing,
+                                totalDistance = Nothing,
+                                driverNumber = Nothing,
+                                driverProfile = Nothing
+                              },
+                        bookingInfo =
+                          Just $
+                            FCMType.BookingInfo
+                              { vehicleColor = ride.vehicleColor,
+                                vehicleName = Just ride.vehicleModel,
+                                vehicleNumber = Just ride.vehicleNumber,
+                                vehicleVariant = Just (show ride.vehicleVariant),
+                                source = Nothing,
+                                destination = Nothing,
+                                estimatedFare = Nothing
+                              },
+                        timerDuration = Nothing,
+                        customMessage = Nothing
+                      },
+                liveActivityAttributesType = Nothing,
+                liveActivityAttributes = Nothing,
+                liveActivityStaleDate = Nothing,
+                liveActivityDismissalDate = Nothing,
+                liveActivityAlertTitle = Just "LIVE",
+                liveActivityAlertBody = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1451,32 +1577,39 @@ notifyDriverReaching personId tripCategory ride = do
                 liveActivityReqType = "update",
                 liveActivityNotificationType = "DRIVER_ARRIVING",
                 liveActivityContentState =
-                  FCMType.LiveActivityContentState
-                    { activityStatus = "ARRIVING",
-                      driverInfo =
-                        Just $
-                          FCMType.DriverInfo
-                            { rideOtp = Just (if fromMaybe False ride.enableOtpLessRide then "" else ride.otp),
-                              driverName = Nothing,
-                              distanceLeft = Nothing,
-                              totalDistance = Nothing,
-                              driverNumber = Nothing,
-                              driverProfile = Nothing
-                            },
-                      bookingInfo =
-                        Just $
-                          FCMType.BookingInfo
-                            { vehicleColor = ride.vehicleColor,
-                              vehicleName = Just ride.vehicleModel,
-                              vehicleNumber = Just ride.vehicleNumber,
-                              vehicleVariant = Just (show ride.vehicleVariant),
-                              source = Nothing,
-                              destination = Nothing,
-                              estimatedFare = Nothing
-                            },
-                      timerDuration = Nothing,
-                      customMessage = Nothing
-                    },
+                  Just . toJSON $
+                    FCMType.LiveActivityContentState
+                      { activityStatus = "ARRIVING",
+                        driverInfo =
+                          Just $
+                            FCMType.DriverInfo
+                              { rideOtp = Just (if fromMaybe False ride.enableOtpLessRide then "" else ride.otp),
+                                driverName = Nothing,
+                                distanceLeft = Nothing,
+                                totalDistance = Nothing,
+                                driverNumber = Nothing,
+                                driverProfile = Nothing
+                              },
+                        bookingInfo =
+                          Just $
+                            FCMType.BookingInfo
+                              { vehicleColor = ride.vehicleColor,
+                                vehicleName = Just ride.vehicleModel,
+                                vehicleNumber = Just ride.vehicleNumber,
+                                vehicleVariant = Just (show ride.vehicleVariant),
+                                source = Nothing,
+                                destination = Nothing,
+                                estimatedFare = Nothing
+                              },
+                        timerDuration = Nothing,
+                        customMessage = Nothing
+                      },
+                liveActivityAttributesType = Nothing,
+                liveActivityAttributes = Nothing,
+                liveActivityStaleDate = Nothing,
+                liveActivityDismissalDate = Nothing,
+                liveActivityAlertTitle = Just "LIVE",
+                liveActivityAlertBody = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1543,13 +1676,6 @@ notifyOnNewMessage ::
   m ()
 notifyOnNewMessage booking message = notifyChatMessage booking.riderId message ()
 
--- | What the rider app routes a cab chat tap on: the booking is the chat channel, the journey is the one to open.
-data SharedCabChatEntityData = SharedCabChatEntityData
-  { sharedCabBookingId :: T.Text,
-    journeyId :: Maybe T.Text
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
-
 -- | The driver's chat message as a CHAT_MESSAGE push; `entityData` rides in the notification's entity data.
 notifyChatMessage ::
   ( ServiceFlow m r,
@@ -1610,6 +1736,61 @@ notifySafetyAlert booking code = do
 
 -- title = "Everything okay?"
 -- body = "We noticed your ride is on a different route. Are you feeling safe on your trip?"
+
+data EarlyRideEndSafetyCheckData = EarlyRideEndSafetyCheckData
+  { bookingId :: Id SRB.Booking,
+    rideId :: Id SRide.Ride
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+notifyOnEarlyRideEndSafetyCheck ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  SRB.Booking ->
+  SRide.Ride ->
+  m ()
+notifyOnEarlyRideEndSafetyCheck person booking ride = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+      pushCategory = Notification.EARLY_RIDE_END_SAFETY_CHECK
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Safety_EarlyRideEndCheck
+      []
+      ("Did you reach your drop?", "Your ride ended away from your drop location. Are you safe?")
+  notificationSoundFromConfig <- SQNSC.findByNotificationType pushCategory merchantOperatingCityId
+  let notificationData =
+        Notification.NotificationReq
+          { category = pushCategory,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product ride.id.getId EarlyRideEndSafetyCheckData {bookingId = booking.id, rideId = ride.id},
+            body = body,
+            title = title,
+            dynamicParams = EmptyDynamicParam,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = NSC.defaultSound =<< notificationSoundFromConfig,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id (Just RP.SAFETY) notificationData Nothing
+  markEarlyRideEndSafetyCheckSent ride.id
+
+markEarlyRideEndSafetyCheckSent :: CacheFlow m r => Id SRide.Ride -> m ()
+markEarlyRideEndSafetyCheckSent rideId =
+  Redis.setExp (earlyRideEndSafetyCheckSentKey rideId) True earlyRideEndSafetyCheckSentTtlSeconds
+
+wasEarlyRideEndSafetyCheckSent :: CacheFlow m r => Id SRide.Ride -> m Bool
+wasEarlyRideEndSafetyCheckSent rideId =
+  fromMaybe False <$> Redis.safeGet (earlyRideEndSafetyCheckSentKey rideId)
+
+earlyRideEndSafetyCheckSentKey :: Id SRide.Ride -> Text
+earlyRideEndSafetyCheckSentKey rideId = "EarlyRideEndSafetyCheck:Sent:RideId-" <> rideId.getId
+
+earlyRideEndSafetyCheckSentTtlSeconds :: Int
+earlyRideEndSafetyCheckSentTtlSeconds = 60 * 60
 
 notifyDriverBirthDay ::
   (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
@@ -1925,23 +2106,30 @@ notifyOnTripUpdate booking mbRide err = do
                     liveActivityReqType = "update",
                     liveActivityNotificationType = "TRIP_UPDATED",
                     liveActivityContentState =
-                      FCMType.LiveActivityContentState
-                        { activityStatus = "ONRIDE",
-                          driverInfo = Nothing,
-                          bookingInfo =
-                            Just $
-                              FCMType.BookingInfo
-                                { vehicleColor = mbRide >>= (.vehicleColor),
-                                  vehicleName = (.vehicleModel) <$> mbRide,
-                                  vehicleNumber = (.vehicleNumber) <$> mbRide,
-                                  vehicleVariant = Just (show (maybe (VehicleVariant.castServiceTierToVariant booking.vehicleServiceTierType) (.vehicleVariant) mbRide)),
-                                  source = Nothing,
-                                  destination = toLocationDestination,
-                                  estimatedFare = Just (show booking.estimatedFare)
-                                },
-                          timerDuration = Nothing,
-                          customMessage = Nothing
-                        },
+                      Just . toJSON $
+                        FCMType.LiveActivityContentState
+                          { activityStatus = "ONRIDE",
+                            driverInfo = Nothing,
+                            bookingInfo =
+                              Just $
+                                FCMType.BookingInfo
+                                  { vehicleColor = mbRide >>= (.vehicleColor),
+                                    vehicleName = (.vehicleModel) <$> mbRide,
+                                    vehicleNumber = (.vehicleNumber) <$> mbRide,
+                                    vehicleVariant = Just (show (maybe (VehicleVariant.castServiceTierToVariant booking.vehicleServiceTierType) (.vehicleVariant) mbRide)),
+                                    source = Nothing,
+                                    destination = toLocationDestination,
+                                    estimatedFare = Just (show booking.estimatedFare)
+                                  },
+                            timerDuration = Nothing,
+                            customMessage = Nothing
+                          },
+                    liveActivityAttributesType = Nothing,
+                    liveActivityAttributes = Nothing,
+                    liveActivityStaleDate = Nothing,
+                    liveActivityDismissalDate = Nothing,
+                    liveActivityAlertTitle = Just "LIVE",
+                    liveActivityAlertBody = Nothing,
                     liveActivityApnsPriority = "10"
                   }
             _ -> Nothing
@@ -2040,6 +2228,16 @@ notifyCancellationConsequence personId bookingId pnKey = do
                 overlayNotificationData = Nothing
               }
       notifyPerson person.merchantId person.merchantOperatingCityId person.id (Just merchantPN.notificationCategory) notificationData Nothing
+
+notifyFrfsTripCancelledByOperator :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DFRFSTicketBooking.FRFSTicketBooking -> Text -> DMM.MessageKey -> m ()
+notifyFrfsTripCancelledByOperator booking pnKey whatsappKey = do
+  let bookingId = booking.id.getId
+  pushResult <- withTryCatch "notifyFrfsTripCancelledByOperator:push" $ notifyCancellationConsequence booking.riderId bookingId pnKey
+  either (\err -> logError $ "FRFS operator cancel push failed for bookingId-" <> bookingId <> ": " <> show err) pure pushResult
+  person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+  mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+  let tripTime = showLocalTime (maybe (Seconds 19800) (.timeDiffFromUtc) mbRiderConfig) (fromMaybe booking.createdAt booking.startTime)
+  sendWhatsAppTemplateIfOptedIn person whatsappKey [booking.fromStationName, booking.toStationName, Just tripTime]
 
 getAllOtherRelatedPartyPersons :: ServiceFlow m r => SRB.Booking -> m [Person]
 getAllOtherRelatedPartyPersons booking = do
@@ -2642,3 +2840,110 @@ notifyShuttleBookingConfirmed personId bookingId = do
           let riderName = fromMaybe "Rider" person.firstName
           sendWhatsAppTemplateIfOptedIn person DMM.WHATSAPP_SHUTTLE_BOOKING_CONFIRMED [Just riderName, Just origin, Just destination, Just departure]
           pure True
+
+-- | What the app gets with the corporate shuttle's trip-planned push: it tells this push apart by notificationKey and
+-- opens the ride card for the date and session.
+data ShuttleTripPlannedData = ShuttleTripPlannedData
+  { notificationKey :: Text,
+    serviceDate :: Day,
+    session :: Text,
+    tripId :: Text,
+    stopName :: Text,
+    boardingTime :: UTCTime
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The corporate shuttle's daily trip details: sent to each rider once their session's plan is fixed
+-- (showRideBeforeSec before its first departure), with the stop they board at and when.
+notifyShuttleTripPlanned ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  Day ->
+  Text ->
+  Text ->
+  Text ->
+  UTCTime ->
+  m ()
+notifyShuttleTripPlanned person serviceDate session tripId stopName boardingAt = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOperatingCityId.getId)
+  let boardingTime = showLocalTime riderConfig.timeDiffFromUtc boardingAt
+      payload = ShuttleTripPlannedData {notificationKey = "SHUTTLE_TRIP_PLANNED", serviceDate, session, tripId, stopName, boardingTime = boardingAt}
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Shuttle_TripPlanned
+      [("stopName", stopName), ("boardingTime", boardingTime)]
+      ("Your shuttle is planned", unwords ["Board at", stopName, "on", boardingTime <> "."])
+  let notificationData =
+        Notification.NotificationReq
+          { category = Notification.PASS_RELATED,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product person.id.getId payload,
+            body = body,
+            title = title,
+            dynamicParams = payload,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing
+
+-- | What the app gets with the corporate shuttle's stop-review push: it tells approved (SHUTTLE_STOP_APPROVED) from
+-- rejected (SHUTTLE_STOP_REJECTED) by notificationKey and opens the shuttle preference page. stopCode and stopName: the
+-- stop asked for; none for an own location the planner has not given a stop yet.
+data ShuttleStopReviewedData = ShuttleStopReviewedData
+  { notificationKey :: Text,
+    stopCode :: Maybe Text,
+    stopName :: Maybe Text
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The corporate shuttle: ops approved or rejected the rider's stop request (a GIMS stop or their own location).
+notifyShuttleStopReviewed ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  Bool ->
+  Maybe Text ->
+  Maybe Text ->
+  m ()
+notifyShuttleStopReviewed person approved stopCode stopName = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+      payload = ShuttleStopReviewedData {notificationKey = if approved then "SHUTTLE_STOP_APPROVED" else "SHUTTLE_STOP_REJECTED", stopCode, stopName}
+      place = fromMaybe "pickup location" stopName
+  (title, body) <-
+    if approved
+      then
+        buildMerchantPNContentWithFallback
+          merchantOperatingCityId
+          person.language
+          RiderPush_Shuttle_StopApproved
+          [("stopName", place)]
+          ("Your shuttle stop is approved", unwords ["Your stop", place, "is approved."])
+      else
+        buildMerchantPNContentWithFallback
+          merchantOperatingCityId
+          person.language
+          RiderPush_Shuttle_StopRejected
+          [("stopName", place)]
+          ("Your shuttle stop request was not approved", unwords ["Your request for", place, "was not approved. Open the shuttle preference to see why and pick again."])
+  let notificationData =
+        Notification.NotificationReq
+          { category = Notification.PASS_RELATED,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product person.id.getId payload,
+            body = body,
+            title = title,
+            dynamicParams = payload,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing

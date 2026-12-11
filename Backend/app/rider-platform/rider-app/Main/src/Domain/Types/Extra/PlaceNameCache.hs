@@ -1,5 +1,4 @@
 {-# LANGUAGE ApplicativeDo #-}
-{-# LANGUAGE DerivingVia #-}
 
 module Domain.Types.Extra.PlaceNameCache where
 

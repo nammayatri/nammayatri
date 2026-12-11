@@ -98,7 +98,6 @@ import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.PTCircuitBreaker as PTCircuitBreaker
 import qualified SharedLogic.Ride as DARide
 import qualified SharedLogic.Search as SLSearch
-import qualified SharedLogic.SharedCab.LegState as SharedCabLeg
 import Storage.CachedQueries.FRFSVehicleServiceTier as QFRFSVehicleServiceTier
 import qualified Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
@@ -290,8 +289,7 @@ data JourneyLegStateData = JourneyLegStateData
     mode :: DTrip.MultimodalTravelMode,
     fleetNo :: Maybe Text,
     serviceTierType :: Maybe Spec.ServiceTierType,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    sharedCab :: Maybe SharedCabLeg.SharedCabLegStatus
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
   }
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -1449,7 +1447,7 @@ mkStandaloneFrfsMinimalLegInfo frfsSearch mbFare mbSelectedServiceTier = do
         bookingAllowed = True,
         pricingId = Nothing,
         searchId = frfsSearch.id.getId,
-        travelMode = SharedCabLeg.sharedCabLegMode (mbSelectedServiceTier <&> (.serviceTierType)) (castCategoryToMode frfsSearch.vehicleType),
+        travelMode = castCategoryToMode frfsSearch.vehicleType,
         startTime = now,
         order = 0,
         status = InPlan,

@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Domain.Action.Beckn.OnCancel
   ( onCancel,
@@ -49,6 +48,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Ride as QRide
@@ -102,6 +102,10 @@ onCancel ValidatedBookingCancelledReq {..} = do
   whenJust booking.bookingDepositAmount $ \_ ->
     void . withTryCatch "onCancel:reconcileDeposit" $ DPaymentAction.reconcileDepositPayment True booking
   abandonedPayScreen <- BookingDeposit.isUnpaidDepositAbandon booking castedCancellationSource
+  -- a shared-route run: the run's cancel is every seat's (the one validated here, then the others)
+  when (Seats.isSeat booking) $
+    Seats.cancelFellowSeats booking $ \seat mbSeatRide ->
+      Common.cancellationTransaction seat mbSeatRide castedCancellationSource mbFaultParty cancellationReasonCode Nothing Nothing Nothing False False (Settlement.settlementFromTags Nothing)
   Common.cancellationTransaction booking mbRide castedCancellationSource mbFaultParty cancellationReasonCode cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge (resolveBapCollectsFee riderConfig collectionMode) cancellationSettlement
   -- rider push for the cancellation consequence, keyed by the matrix row's notification key
   unless abandonedPayScreen $

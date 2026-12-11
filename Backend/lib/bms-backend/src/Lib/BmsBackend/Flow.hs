@@ -65,3 +65,22 @@ markAttendance cfg req = do
   withShortRetry $
     callAPI url (AttendanceAPI.markAttendance req) "bmsMarkAttendance" AttendanceAPI.markAttendanceAPI
       >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_BMS_MARK_ATTENDANCE_API") url)
+
+-- | Scoped to one employee's own history -- bms-backend's /attendance already supports this
+-- filter (it's the same endpoint control-center's dashboard reads, unfiltered by employee).
+listAttendance ::
+  ( CoreMetrics m,
+    MonadFlow m,
+    HasShortDurationRetryCfg r c,
+    HasRequestId r,
+    MonadReader r m
+  ) =>
+  BmsBackendConfig ->
+  Text ->
+  Int ->
+  m [AttendanceRecord]
+listAttendance cfg employeeToken limit = do
+  let url = cfg.url
+  withShortRetry $
+    callAPI url (AttendanceAPI.listAttendance (Just employeeToken) (Just limit)) "bmsListAttendance" AttendanceAPI.listAttendanceAPI
+      >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_BMS_LIST_ATTENDANCE_API") url)

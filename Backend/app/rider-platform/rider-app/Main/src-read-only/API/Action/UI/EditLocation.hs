@@ -29,35 +29,33 @@ type API =
       :> Get
            '[JSON]
            API.Types.UI.EditLocation.EditLocationResultAPIResp
-      :<|> TokenAuth
-      :> "edit"
-      :> "result"
-      :> Capture
-           "bookingUpdateRequestId"
-           (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest)
-      :> "confirm"
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
   )
+    :<|> TokenAuth
+    :> "edit"
+    :> "result"
+    :> Capture
+         "bookingUpdateRequestId"
+         (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest)
+    :> "confirm"
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
 handler = getEditResult :<|> postEditResultConfirm
 
 getEditResult ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
-    Environment.FlowHandler API.Types.UI.EditLocation.EditLocationResultAPIResp
-  )
-getEditResult a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.EditLocation.getEditResult (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  Environment.FlowHandler API.Types.UI.EditLocation.EditLocationResultAPIResp
+getEditResult auth bookingUpdateRequestId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.EditLocation.getEditResult (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingUpdateRequestId
 
 postEditResultConfirm ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
-postEditResultConfirm a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.EditLocation.postEditResultConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postEditResultConfirm auth bookingUpdateRequestId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.EditLocation.postEditResultConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) bookingUpdateRequestId

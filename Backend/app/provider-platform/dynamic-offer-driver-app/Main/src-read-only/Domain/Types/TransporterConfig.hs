@@ -17,7 +17,6 @@ import qualified Domain.Types.Location
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
-import qualified Domain.Types.SharedRoute
 import qualified Domain.Types.VehicleCategory
 import qualified Domain.Types.VehicleVariant
 import qualified Email.Types
@@ -195,6 +194,7 @@ data TransporterConfig = TransporterConfig
     emailEventSnsTopicArn :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     emailEventWebhookToken :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     emailOtpConfig :: Kernel.Prelude.Maybe Email.Types.EmailOTPConfig,
+    enableBlacklistDriverOnRating :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableBotFlow :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableBppReallocation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableCoinsToDirectPayout :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -258,6 +258,7 @@ data TransporterConfig = TransporterConfig
     isPlanMandatory :: Kernel.Prelude.Bool,
     isStrongNameCheckRequired :: Kernel.Prelude.Bool,
     issueBreachConfig :: Kernel.Prelude.Maybe [SharedLogic.BehaviourManagement.IssueBreach.IssueBreachConfig],
+    kaptureCallbackConfig :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.KaptureCallbackConfig,
     kaptureDisposition :: Kernel.Prelude.Text,
     kaptureQueue :: Kernel.Prelude.Text,
     knowledgeCenterSopTypes :: Domain.Types.Extra.TransporterConfig.KnowledgeCenterSopTypesConfig,
@@ -269,6 +270,7 @@ data TransporterConfig = TransporterConfig
     localAmbulanceNumbers :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     localPoliceNumbers :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     lookingForFleetSupported :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    lowRatingThreshold :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     mandateEmailVerification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     mandateExecutionRescheduleInterval :: Kernel.Prelude.NominalDiffTime,
     mandateNotificationRescheduleInterval :: Kernel.Prelude.NominalDiffTime,
@@ -278,6 +280,7 @@ data TransporterConfig = TransporterConfig
     maxAllowedVideoDocSizeInMB :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxNumberOfLuggages :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxPayoutReferralForADay :: Kernel.Prelude.Int,
+    maxStopsOnOneWayRide :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     mediaFileSizeUpperLimit :: Kernel.Prelude.Int,
     mediaFileUrlPattern :: Kernel.Prelude.Text,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
@@ -358,7 +361,6 @@ data TransporterConfig = TransporterConfig
     sendMembershipIdInProfile :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     sendSmsOnEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     separateDriverVehicleEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    sharedRunConfig :: Kernel.Prelude.Maybe Domain.Types.SharedRoute.SharedSupplyKnobs,
     showRoutePerRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     smsOtpAllowedCountryCodes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     snapToRoadConfidenceThreshold :: Kernel.Prelude.Double,
@@ -538,6 +540,8 @@ data DriverWalletConfig = DriverWalletConfig
     enableWalletTopup :: Kernel.Prelude.Bool,
     fetchWalletTransactionsFromClickhouse :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     fleetLinkedDriverWalletView :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.FleetLinkedDriverWalletView,
+    fleetMinWalletAmountForCashRides :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    fleetMinWalletBalanceToGoOnline :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     forceOnlineLedger :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     gstPercentage :: Kernel.Prelude.Double,
     instantPayoutExcludedRoles :: Kernel.Prelude.Maybe [Domain.Types.Person.Role],
@@ -595,6 +599,9 @@ data InvoiceConfig = InvoiceConfig
     walletInvoiceSupplierName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, Eq)
+
+data KaptureCallbackConfig = KaptureCallbackConfig {driverPendingAsInProgress :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, syncChatOnResolved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool}
+  deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
 data LimitsConfig = LimitsConfig
   { cashRideSyncBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -691,7 +698,8 @@ data ScheduledPickupMonitoringMode
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data ScheduledRideConfig = ScheduledRideConfig
-  { avgSpeedKmph :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+  { activationCheckTripCategories :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    avgSpeedKmph :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     driverActivationWindow :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     enableScheduledRideActivationChecks :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableScheduledRidePenaltyOrReward :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

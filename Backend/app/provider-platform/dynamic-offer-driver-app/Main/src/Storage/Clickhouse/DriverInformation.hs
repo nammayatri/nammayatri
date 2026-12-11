@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Clickhouse.DriverInformation where
 
 import qualified Data.Map.Strict as Map

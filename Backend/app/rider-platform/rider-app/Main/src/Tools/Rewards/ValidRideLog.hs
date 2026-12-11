@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE OverloadedStrings #-}
 
 -- | Valid rides per rider and city, as a sorted set of ride ids scored by ride
 -- end time. Feeds the campaign-block counts in the reward eligibility context

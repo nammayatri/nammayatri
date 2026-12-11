@@ -81,7 +81,7 @@ import qualified Lib.BehaviorEngine.Orchestrator as BEOrch
 import qualified Lib.BehaviorEngine.Types as Fields
 import qualified Lib.BehaviorTracker.Snapshot as BTSnap
 import qualified Lib.BehaviorTracker.Types as BTT
-import "config-pilot" Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import "config-pilot" Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.LocationUpdates.Internal as LU
@@ -96,6 +96,7 @@ import qualified Processor.RideEvents.InternalHelpers as IH
 import qualified "dynamic-offer-driver-app" SharedLogic.Analytics as Analytics
 import qualified "dynamic-offer-driver-app" SharedLogic.BehaviourManagement.ConsequenceDispatcher as BehaviorDispatch
 import qualified "dynamic-offer-driver-app" SharedLogic.DriverOnboarding as SDO
+import qualified "dynamic-offer-driver-app" SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import qualified "dynamic-offer-driver-app" SharedLogic.External.LocationTrackingService.Types as LT
 import "dynamic-offer-driver-app" SharedLogic.Finance.PostActions (PostActionsEnv)
 import qualified "dynamic-offer-driver-app" SharedLogic.FleetOperatorStats as SFleetOperatorStats
@@ -109,7 +110,6 @@ import "dynamic-offer-driver-app" Storage.Beam.Payment ()
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.DocumentVerificationConfig as CQDVC
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.RideRelatedNotificationConfig as CRN
-import "dynamic-offer-driver-app" Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import "dynamic-offer-driver-app" Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified "dynamic-offer-driver-app" Storage.Queries.Booking as QRB
 import qualified "dynamic-offer-driver-app" Storage.Queries.DailyStats as QDailyStats
@@ -328,8 +328,8 @@ handleGpsTollBehavior ev = withRideAndBooking ev $ \ride booking -> do
                 counterConfig = Just counterConfig,
                 actionEvent = Just actionEvent
               }
-      BehaviorDispatch.handleConsequences dispatchCtx (cast ride.driverId) output.consequences
-      BehaviorDispatch.handleCommunications dispatchCtx (cast ride.driverId) output.communications
+      dispatchOutcome <- BehaviorDispatch.handleConsequences dispatchCtx (cast ride.driverId) output.consequences
+      BehaviorDispatch.handleCommunications dispatchCtx (cast ride.driverId) dispatchOutcome output.communications
 
 ------------------------------------------------------------
 -- P1b-6 : RC stats + reminders
@@ -660,14 +660,15 @@ handleDeferredPanVerification ev = withRideAndBooking ev $ \ride booking -> do
     whenJust mbDriverPanCard $ \driverPanCard ->
       when (driverPanCard.verificationStatus == Documents.PENDING) $ do
         panDocCfg <-
-          getOneConfig
-            ( DocumentVerificationConfigDimensions
-                { merchantOperatingCityId = booking.merchantOperatingCityId.getId,
+          listToMaybe
+            <$> DocConfigs.findDocConfigs
+              DocConfigs.DocConfigContext
+                { merchantOperatingCityId = booking.merchantOperatingCityId,
+                  requestorId = ride.driverId,
+                  docsRequired = DocConfigs.Driver,
                   documentType = Just DTO.PanCard,
                   vehicleCategory = Just DVC.CAR
                 }
-            )
-            Nothing
             >>= fromMaybeM (DocumentVerificationConfigNotFound booking.merchantOperatingCityId.getId (show DTO.PanCard))
         when (fromMaybe False panDocCfg.doNotValidateDuringOnboarding) $ do
           mbInFlight <- IVQueryExtra.findLatestPendingByDriverIdAndDocType ride.driverId DTO.PanCard

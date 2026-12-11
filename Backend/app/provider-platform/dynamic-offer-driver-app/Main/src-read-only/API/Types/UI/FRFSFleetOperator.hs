@@ -16,6 +16,18 @@ import qualified Lib.BmsBackend.Types
 import Servant
 import Tools.Auth
 
+data AttendanceHistoryItem = AttendanceHistoryItem {dutyDate :: Data.Text.Text, markedAt :: Kernel.Prelude.UTCTime, waybillNo :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data AttendanceHistoryReq = AttendanceHistoryReq {limit :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data AttendanceHistoryResp = AttendanceHistoryResp {records :: [AttendanceHistoryItem]}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data AttendanceMarkReq = AttendanceMarkReq
   { gimsConductorId :: Kernel.Prelude.Maybe Data.Text.Text,
     gimsDriverId :: Kernel.Prelude.Maybe Data.Text.Text,

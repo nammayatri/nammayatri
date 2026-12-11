@@ -1,5 +1,3 @@
-{-# LANGUAGE UndecidableInstances #-}
-
 module Tools.RsfSignatureAuth (RsfSignatureAuth) where
 
 import Data.List (lookup)

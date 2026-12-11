@@ -483,6 +483,7 @@ mkFareCtx fp =
         DFP.SlabDetails _ -> "SLAB"
         DFP.RentalDetails _ -> "RENTAL"
         DFP.InterCityDetails _ -> "INTER_CITY"
+        DFP.SharedRouteDetails _ -> "SHARED_ROUTE"
         DFP.AmbulanceDetails _ -> "AMBULANCE",
       baseFare = realToFrac fp.baseFare,
       tollCharges = money fp.tollCharges,

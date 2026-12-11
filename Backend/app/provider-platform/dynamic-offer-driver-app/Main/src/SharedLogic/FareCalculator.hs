@@ -12,8 +12,6 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE RecordWildCards #-}
 
 module SharedLogic.FareCalculator
   ( fareSum,
@@ -22,6 +20,8 @@ module SharedLogic.FareCalculator
     perRideKmFareParamsSum,
     getPerMinuteRate,
     CalculateFareParametersParams (..),
+    SharingParams (..),
+    SharedFareSide (..),
     FareComputationPhase (..),
     isNightShift,
     isNightAllowanceApplicable,
@@ -48,6 +48,8 @@ module SharedLogic.FareCalculator
     buildComponentMap,
     componentAmount,
     clampDiscountToDiscountable,
+    isManualOfferRedemption,
+    includedChargesDiscount,
     ComponentMap,
     entryFeeForGateId,
     parseCodeValue,
@@ -89,6 +91,7 @@ import qualified Kernel.Types.Price as Price
 import Kernel.Utils.Common hiding (isTimeWithinBounds, mkPrice)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Types.GateInfoExtra as DGI
 import qualified Lib.Types.SpecialLocation as SL
@@ -209,6 +212,9 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       schedulingChargeCaption = show Enums.SCHEDULING_CHARGE
       mbSchedulingChargeItem = mkBreakupItem schedulingChargeCaption . mkPrice <$> fareParams.schedulingCharge
 
+      rideEditChargeCaption = show Enums.RIDE_EDIT_CHARGE
+      mbRideEditChargeItem = mkBreakupItem rideEditChargeCaption . mkPrice <$> fareParams.rideEditCharge
+
       detailsBreakups = processFareParamsDetails fareParams.fareParametersDetails
       additionalChargesBreakup = map (\addCharges -> mkBreakupItem (show $ castAdditionalChargeCategoriesToEnum addCharges.chargeCategory) $ mkPrice addCharges.charge) fareParams.conditionalCharges
       gateFeeItemsBreakup =
@@ -244,6 +250,7 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       mbReturnFeeChargeItem,
       mbBoothChargeItem,
       mbSchedulingChargeItem,
+      mbRideEditChargeItem,
       mbAirportEntryFeeItem
     ]
     <> detailsBreakups
@@ -261,6 +268,7 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       DFParams.RentalDetails det -> mkFPRentalDetailsBreakupList det
       DFParams.InterCityDetails det -> mkFPInterCityDetailsBreakupList det
       DFParams.AmbulanceDetails det -> mkFPAmbulanceDetailsBreakupList det
+      DFParams.SharedRouteDetails det -> mkFPSharedRouteDetailsBreakupList det
 
     mkFPProgressiveDetailsBreakupList det = do
       let deadKmFareCaption = show Enums.DEAD_KILOMETER_FARE
@@ -284,6 +292,13 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
           cgstCaption = show Enums.CGST
           mbCgstItem = mkBreakupItem cgstCaption . mkPrice <$> det.cgst
       catMaybes [mbPlatformFeeItem, mbSgstItem, mbCgstItem]
+
+    mkFPSharedRouteDetailsBreakupList det = do
+      let distanceFareItem = mkBreakupItem (show Enums.DIST_BASED_FARE) (mkPrice det.distanceFare)
+          mbTimeFareItem = mkBreakupItem (show Enums.TIME_BASED_FARE) . mkPrice <$> checkIfZero det.timeFare
+          mbSeatsFareItem = mkBreakupItem (show Enums.SEAT_CHARGE) . mkPrice <$> checkIfZero det.seatsFare
+          mbOccupancyDiscountItem = mkBreakupItem (show Enums.OCCUPANCY_DISCOUNT) . mkPrice . negate <$> checkIfZero det.occupancyDiscount
+      catMaybes [Just distanceFareItem, mbTimeFareItem, mbSeatsFareItem, mbOccupancyDiscountItem]
 
     mkFPRentalDetailsBreakupList det = do
       let timeBasedFareCaption = show Enums.TIME_BASED_FARE
@@ -396,6 +411,7 @@ fareSum fareParams conditionalChargeCategories =
         + fromMaybe 0.0 fareParams.returnFeeCharge
         + fromMaybe 0.0 fareParams.boothCharge
         + fromMaybe 0.0 fareParams.schedulingCharge
+        + fromMaybe 0.0 fareParams.rideEditCharge
         + fromMaybe 0.0 (fareParams.cardCharge >>= (.onFare))
         + fromMaybe 0.0 (fareParams.cardCharge >>= (.fixed))
         + fromMaybe 0.0 fareParams.paymentProcessingFee
@@ -446,8 +462,27 @@ getPerMinuteRate fareParams = do
 data FareComputationPhase = FCEstimate | FCRecompute (Maybe [FareChargeComponent]) | FCBuffer
   deriving (Eq, Show)
 
+-- | Which side of a shared-route fare is being priced, and at what occupancy: the run (the driver's fare, on the run's
+-- distance and time and the seats sold) or one seat (the rider's fare, on their own leg, discounted by the seats sold).
+-- Every other fare policy ignores it.
+data SharingParams = SharingParams
+  { pricedFor :: SharedFareSide,
+    seatsSold :: Int,
+    seatCapacity :: Maybe Int,
+    -- | the seat's own leg, pickup stop to drop stop
+    seatLegDistance :: Maybe Meters,
+    -- | the stops the seat rides past, when the seat is priced by stops
+    seatStopsPassed :: Maybe Int
+  }
+  deriving (Generic, Show, Eq)
+
+data SharedFareSide = RunFare | SeatFare
+  deriving (Generic, Show, Eq)
+
 data CalculateFareParametersParams = CalculateFareParametersParams
   { farePolicy :: FullFarePolicy,
+    -- | Nothing: a shared-route policy prices the run with no seats sold yet (its quote at creation).
+    sharing :: Maybe SharingParams,
     computationPhase :: FareComputationPhase,
     actualDistance :: Maybe Meters,
     rideTime :: UTCTime,
@@ -480,6 +515,8 @@ data CalculateFareParametersParams = CalculateFareParametersParams
     addOnCharges :: Maybe HighPrecMoney,
     -- | Delta of the fare negotiated at /select from the originally quoted fare, passed through unchanged so a recalculation does not drop it -- see FareParameters.negotiatedFareDelta.
     negotiatedFareDelta :: Maybe HighPrecMoney,
+    -- | Charge for a rider's edit during the ride (no ride tax, commission or discount; otherwise the driver's ride earnings) -- see FareParameters.rideEditCharge.
+    rideEditCharge :: Maybe HighPrecMoney,
     shouldApplyBusinessDiscount :: Bool,
     shouldApplyPersonalDiscount :: Bool,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
@@ -649,6 +686,7 @@ calculateFareParametersHandler transporterConfig params = do
                   fareParametersDetails
               DFP.RentalDetails _ -> fareParametersDetails
               DFP.InterCityDetails _ -> fareParametersDetails
+              DFP.SharedRouteDetails _ -> fareParametersDetails
               DFP.AmbulanceDetails det ->
                 countPlatformFee
                   fullCompleteRideCost
@@ -701,6 +739,7 @@ calculateFareParametersHandler transporterConfig params = do
             fareSettlementType = params.fareSettlementType,
             negotiatedFareDelta = params.negotiatedFareDelta,
             addOnCharges = params.addOnCharges,
+            rideEditCharge = params.rideEditCharge,
             -- Filled in by 'calculateFareParameters' once the full params exist.
             bufferedFare = Nothing,
             rideTaxCgst = Nothing,
@@ -751,6 +790,7 @@ calculateFareParametersHandler transporterConfig params = do
       DFP.RentalDetails det -> processFPRentalDetails det
       DFP.InterCityDetails det -> processFPInterCityDetails det
       DFP.AmbulanceDetails det -> processFPAmbulanceDetailsSlab $ DFP.findFPAmbulanceDetailsSlabByAge (fromMaybe 0 params.vehicleAge) det.slabs
+      DFP.SharedRouteDetails det -> processFPSharedRouteDetails det
 
     processFPAmbulanceDetailsSlab DFP.FPAmbulanceDetailsSlab {..} = do
       let mbExtraDistance = (fromMaybe 0 params.actualDistance) - baseDistance & (\dist -> if dist > 0 then Just dist else Nothing)
@@ -826,6 +866,61 @@ calculateFareParametersHandler transporterConfig params = do
               ..
             }
         )
+
+    -- a shared-route run or one of its seats: which, and at what occupancy, params.sharing says; without it the run,
+    -- with no seats sold yet (its quote at creation). The run's fare is its distance and time, as a progressive fare,
+    -- plus the seats sold (at least minSeats) at perSeatCharge. A seat's fare is its base plus its own leg, by stops
+    -- passed when the policy prices stops and the leg says how many, else by distance; the occupancy discount reached
+    -- comes off, and whatever is left above maxSeatFare.
+    processFPSharedRouteDetails DFP.FPSharedRouteDetails {..} = do
+      let sharing = fromMaybe SharingParams {pricedFor = RunFare, seatsSold = 0, seatCapacity = Nothing, seatLegDistance = Nothing, seatStopsPassed = Nothing} params.sharing
+          kmOf meters = toRational (fromIntegral meters.getMeters / 1000 :: Double)
+          perKm rate meters = HighPrecMoney (kmOf meters * rate.getHighPrecMoney)
+          perMin rate secs = HighPrecMoney (toRational (secs `div` 60) * rate.getHighPrecMoney)
+      case sharing.pricedFor of
+        RunFare -> do
+          let distance = fromMaybe 0 (params.actualDistance <|> params.estimatedDistance)
+              duration = maybe 0 (.getSeconds) (params.actualRideDuration <|> params.estimatedRideDuration)
+              seatsCharged = max minSeats sharing.seatsSold
+          ( [],
+            baseFare,
+            nightShiftCharge,
+            waitingChargeInfo,
+            DFParams.SharedRouteDetails $
+              DFParams.FParamsSharedRouteDetails
+                { distanceFare = capComponent DistBasedFareComponent (perKm perKmRate distance),
+                  timeFare = capComponent TimeBasedFareComponent (maybe 0 (`perMin` duration) perMinRate),
+                  seatsFare = capComponent SeatChargeComponent (perSeatCharge * fromIntegral seatsCharged),
+                  seatsCharged,
+                  occupancyDiscount = 0,
+                  pricedForSeat = False,
+                  currency = params.currency
+                }
+            )
+        SeatFare -> do
+          let legDistance = fromMaybe 0 (sharing.seatLegDistance <|> params.actualDistance)
+              distanceFare = case (perStopSeatRate, sharing.seatStopsPassed) of
+                (Just perStop, Just stops) -> perStop * fromIntegral stops
+                _ -> maybe 0 (`perKm` legDistance) perKmSeatRate
+              gross = seatBaseFare + distanceFare
+              discountPct = DFP.seatOccupancyDiscountPercentage seatOccupancyDiscounts sharing.seatsSold
+              discounted = HighPrecMoney (gross.getHighPrecMoney * toRational (discountPct / 100))
+              overCap = maybe 0 (\cap -> max 0 (gross - discounted - cap)) maxSeatFare
+          ( [],
+            seatBaseFare,
+            nightShiftCharge,
+            waitingChargeInfo,
+            DFParams.SharedRouteDetails $
+              DFParams.FParamsSharedRouteDetails
+                { distanceFare = capComponent DistBasedFareComponent distanceFare,
+                  timeFare = 0,
+                  seatsFare = 0,
+                  seatsCharged = sharing.seatsSold,
+                  occupancyDiscount = capComponent OccupancyDiscountComponent (discounted + overCap),
+                  pricedForSeat = True,
+                  currency = params.currency
+                }
+            )
 
     processFPRentalDetails DFP.FPRentalDetails {..} = do
       let estimatedDuration = maybe 0 (.getSeconds) params.estimatedRideDuration
@@ -978,6 +1073,7 @@ calculateFareParametersHandler transporterConfig params = do
       (DFParams.ProgressiveDetails det) -> DFParams.ProgressiveDetails det -- should be impossible anyway
       (DFParams.RentalDetails det) -> DFParams.RentalDetails det
       (DFParams.InterCityDetails det) -> DFParams.InterCityDetails det
+      (DFParams.SharedRouteDetails det) -> DFParams.SharedRouteDetails det
       (DFParams.SlabDetails det) ->
         DFParams.SlabDetails $ maybe (FParamsSlabDetails Nothing Nothing Nothing det.currency) countPlatformFeeMath platformFeeInfo
       (DFParams.AmbulanceDetails det) ->
@@ -1032,6 +1128,7 @@ countFullFareOfParamsDetails = \case
   DFParams.RentalDetails det -> (det.distBasedFare + det.timeBasedFare, det.deadKmFare, 0.0)
   DFParams.InterCityDetails det -> (det.distanceFare + det.timeFare + det.extraDistanceFare + det.extraTimeFare, det.pickupCharge + fromMaybe 0.0 det.stateEntryPermitCharges, 0.0)
   DFParams.AmbulanceDetails det -> (det.distBasedFare, 0.0, fromMaybe 0.0 det.platformFee + fromMaybe 0.0 det.sgst + fromMaybe 0.0 det.cgst)
+  DFParams.SharedRouteDetails det -> (det.distanceFare + det.timeFare + det.seatsFare - det.occupancyDiscount, 0.0, 0.0)
 
 addMaybes :: Num a => Maybe a -> Maybe a -> Maybe a
 addMaybes Nothing y = y
@@ -1201,7 +1298,8 @@ applyRideTaxWith transporterConfig policyRideTaxConfig fareParams =
     taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
     (_, _, platformFee) = countFullFareOfParamsDetails fareParams.fareParametersDetails
     cardCharges = fromMaybe 0 (fareParams.cardCharge >>= (.onFare)) + fromMaybe 0 (fareParams.cardCharge >>= (.fixed))
-    taxableRideFare = max 0 (customerCancellationFareBasis fareParams (fareSum fareParams Nothing) - platformFee - cardCharges)
+    -- No ride tax on the ride edit charge.
+    taxableRideFare = max 0 (customerCancellationFareBasis fareParams (fareSum fareParams Nothing) - platformFee - cardCharges - fromMaybe 0 fareParams.rideEditCharge)
     rideTax = Tax.taxOn taxRegime (rideTaxConfigWith transporterConfig policyRideTaxConfig) (Tax.Exclusive taxableRideFare)
 
 rideTaxConfigFor :: DTC.TransporterConfig -> FullFarePolicy -> Maybe Tax.TaxConfig
@@ -1441,6 +1539,13 @@ detailComponentMap fareParametersDetails =
               (DistBasedFareComponent, det.distBasedFare),
               (DeadKmFareComponent, det.deadKmFare)
             ]
+        DFParams.SharedRouteDetails det ->
+          Map.fromList
+            [ (DistBasedFareComponent, det.distanceFare),
+              (TimeBasedFareComponent, det.timeFare),
+              (SeatChargeComponent, det.seatsFare),
+              (OccupancyDiscountComponent, negate det.occupancyDiscount)
+            ]
         DFParams.InterCityDetails det ->
           Map.fromList
             [ (TimeFareComponent, det.timeFare),
@@ -1575,12 +1680,37 @@ finalisePaymentCharge mbDetails currentFare appliedCharge mbDiscount fareParams 
           paymentChargeBearer = show <$> mbBearer
         }
 
-clampDiscountToDiscountable :: FareParameters -> Maybe HighPrecMoney -> Maybe HighPrecMoney
-clampDiscountToDiscountable fareParams mbRaw = do
+-- | Caps an offer discount at the discountable fare, plus the charges a fixed-price offer also pays for.
+clampDiscountToDiscountable :: Maybe [Text] -> FareParameters -> Maybe HighPrecMoney -> Maybe HighPrecMoney
+clampDiscountToDiscountable fixedPriceIncludedCharges fareParams mbRaw = do
   raw <- mbRaw
-  let edcCollects = FB.RideTaxRates {rideFare = False, toll = False, parking = True, airportEntryFee = True, cancellationFee = False, platformFee = False, paymentCharge = False}
-      edcLine l collects isCharge titles = collects && (isCharge l.title || l.title `elem` titles)
-      edcCollected l = SL.edcCollectsParking fareParams.fareSettlementType && or (edcLine l <$> edcCollects <*> FB.isChargeTitle <*> FB.taxTitles)
-      breakupLines = filter (not . edcCollected) (mkFareParamsBreakups True (\amount -> amount) FB.BreakupLine fareParams)
-      clamped = FB.clampDiscount (fareSum fareParams Nothing) breakupLines raw
+  let clamped = FB.clampOfferDiscount fixedPriceIncludedCharges (fareSum fareParams Nothing) (offerBreakupLines fareParams) raw
   if clamped > 0 then Just clamped else Nothing
+
+-- | A fixed-price offer whose discount the driver is paid by hand, not through the wallet (a fixed price with
+-- no redemption method counts as by hand). End ride keeps it out of the wallet on a cash ride; collect payment
+-- leaves the discount out until what the driver collects in that case is settled.
+isManualOfferRedemption ::
+  -- | The booking's fixedPriceIncludedCharges (Just: a fixed-price offer).
+  Maybe [Text] ->
+  -- | The booking's fixedPriceRedemptionMethod.
+  Maybe DOffer.DriverRedemptionMethod ->
+  -- | The offer discount.
+  HighPrecMoney ->
+  Bool
+isManualOfferRedemption fixedPriceIncludedCharges redemptionMethod discount =
+  isJust fixedPriceIncludedCharges && discount > 0 && redemptionMethod /= Just DOffer.CREDIT_TO_WALLET
+
+-- | The parts of a fixed-price discount taken off each charge it includes and that charge's tax, worked out on
+--   the same fare lines the discount is capped on.
+includedChargesDiscount :: [Text] -> FareParameters -> HighPrecMoney -> FB.RideTaxRates (HighPrecMoney, HighPrecMoney)
+includedChargesDiscount includedCharges fareParams discount =
+  FB.componentLines (FB.includedChargesDiscountLines includedCharges (fareSum fareParams Nothing) (offerBreakupLines fareParams) discount)
+
+-- | The fare lines an offer discount is worked out on: the breakup without what the booth collects.
+offerBreakupLines :: FareParameters -> [FB.BreakupLine]
+offerBreakupLines fareParams = filter (not . edcCollected) (mkFareParamsBreakups True (\amount -> amount) FB.BreakupLine fareParams)
+  where
+    edcCollects = FB.RideTaxRates {rideFare = False, toll = False, parking = True, airportEntryFee = True, cancellationFee = False, platformFee = False, paymentCharge = False}
+    edcLine l collects isCharge titles = collects && (isCharge l.title || l.title `elem` titles)
+    edcCollected l = SL.edcCollectsParking fareParams.fareSettlementType && or (edcLine l <$> edcCollects <*> FB.isChargeTitle <*> FB.taxTitles)

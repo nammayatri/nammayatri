@@ -23,7 +23,7 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = TokenAuth :> ("driver" :> ("getUiConfigs" :> (ReqBody '[JSON] Data.Aeson.Object :> Post '[JSON] Data.Aeson.Object)))
+type API = TokenAuth :> "driver" :> "getUiConfigs" :> ReqBody '[JSON] Data.Aeson.Object :> Post '[JSON] Data.Aeson.Object
 
 handler :: Environment.FlowServer API
 handler = postDriverGetUiConfigs
@@ -33,5 +33,6 @@ postDriverGetUiConfigs ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
-  (Data.Aeson.Object -> Environment.FlowHandler Data.Aeson.Object)
-postDriverGetUiConfigs a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Cac.postDriverGetUiConfigs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  Data.Aeson.Object ->
+  Environment.FlowHandler Data.Aeson.Object
+postDriverGetUiConfigs auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Cac.postDriverGetUiConfigs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

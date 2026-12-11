@@ -48,6 +48,10 @@ let
         proxy =
           if svc == "db-manager-backend"
           then "reverse_proxy ${addr} {\n\t\t\theader_up -Origin\n\t\t}"
+          # config.js is written at start-up and carries the API address:
+          # browsers must not keep an old one.
+          else if svc == "db-manager-frontend"
+          then "header /config.js Cache-Control \"no-store\"\n\t\treverse_proxy ${addr}"
           else "reverse_proxy ${addr}";
       in
       "\thandle_path /${svc}/* {\n\t\t${proxy}\n\t}\n"

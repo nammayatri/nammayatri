@@ -1,0 +1,29 @@
+let common = ../dashboard-common.dhall
+
+let defaultOutput = common.defaultConfigs._output
+
+let folderName = "Permit"
+
+let outputPath =
+          defaultOutput
+      //  { _apiRelatedTypes =
+              defaultOutput._apiRelatedTypes ++ "/" ++ folderName
+          , _extraApiRelatedTypes =
+              defaultOutput._extraApiRelatedTypes ++ "/" ++ folderName
+          , _domainHandler = defaultOutput._domainHandler ++ "/" ++ folderName
+          , _servantApiDashboardAuth =
+              defaultOutput._servantApiDashboardAuth ++ "/" ++ folderName
+          }
+
+let serverName = Some "DRIVER_OFFER_BPP_MANAGEMENT"
+
+in      common.defaultConfigs
+    //  { _output = outputPath
+        , _serverName = serverName
+        , _folderName = Some folderName
+        , _packageMapping =
+          [ { _1 = common.GeneratorType.SERVANT_API
+            , _2 = "dynamic-offer-driver-app"
+            }
+          ]
+        }

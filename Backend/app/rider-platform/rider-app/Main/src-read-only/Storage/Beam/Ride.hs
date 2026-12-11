@@ -51,6 +51,7 @@ data RideT f = RideT
     cloudType :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Version.CloudType),
     collectedFare :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     collectedFareAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
+    collectedFareDiscount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     collectedFareTollPendingConfirmation :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     commission :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     createdAt :: B.C f Kernel.Prelude.UTCTime,

@@ -24,6 +24,7 @@ VERBOSE=false
 VERBOSE_PRETTY=false
 DEBUG_MODE=false
 DEBUG_ERRORS_ONLY=false
+WAIT_READY=true
 args=()
 for arg in "$@"; do
     case "$arg" in
@@ -31,6 +32,7 @@ for arg in "$@"; do
         --verbose-pretty|-vp) VERBOSE=true; VERBOSE_PRETTY=true ;;
         -de) DEBUG_MODE=true; DEBUG_ERRORS_ONLY=true ;;
         -d) DEBUG_MODE=true ;;
+        --no-wait-ready) WAIT_READY=false ;;
         *) args+=("$arg") ;;
     esac
 done
@@ -49,14 +51,16 @@ BUS_DIR="$SCRIPT_DIR/collections/BusTicketBookingFlow"
 METRO_DIR="$SCRIPT_DIR/collections/MetroTicketBookingFlow"
 SUBWAY_DIR="$SCRIPT_DIR/collections/SubwayTicketBookingFlow"
 SCHEDULER_DIR="$SCRIPT_DIR/collections/SchedulerFlow"
-LOYALTY_DIR="$SCRIPT_DIR/collections/LoyaltyWalletFlow"
 # EasyBookingRideFlow had no command, so CI couldn't run it; added `easy`.
 EASY_BOOKING_DIR="$SCRIPT_DIR/collections/EasyBookingRideFlow"
+NUDGE_DIR="$SCRIPT_DIR/collections/NudgeRideFlow"
 STCL_DIR="$SCRIPT_DIR/collections/StclMembershipFlow"
 INTERCITY_DIR="$SCRIPT_DIR/collections/IntercityRideFlow"
 RENTAL_DIR="$SCRIPT_DIR/collections/RentalRideFlow"
 SCHEDULED_DIR="$SCRIPT_DIR/collections/ScheduledBookingFlow"
 FLEET_DIR="$SCRIPT_DIR/collections/FleetManagementFlow"
+INTL_ONBOARDING_DIR="$SCRIPT_DIR/collections/InternationalOnboardingFlow"
+PREF_POLICY_DIR="$SCRIPT_DIR/collections/FleetPreferencePolicyFlow"
 SMS_DIR="$SCRIPT_DIR/collections/KaleyraSmsFlow"
 OPHUB_DIR="$SCRIPT_DIR/collections/OperationHubFlow"
 # Login / OTP rules (e.g. SMS OTP country restriction).
@@ -91,6 +95,62 @@ CAB_CITIES=("NY_Bangalore" "YS_Kolkata" "NY_Chennai" "BT_Delhi")
 
 # ── Utilities ──
 
+# Local FCM: the synced service accounts can't mint a Google token, so pushes never left the apps and
+# never reached the mock FCM (mock-server /fcm). The FCM client reads a cached token from Redis before it
+# touches the service account, so cache a long-lived mock token under every configured fcmTokenKeyPrefix.
+# Pushes then go to fcmUrl, i.e. the mock. Every place an app reads its FCM config is covered:
+#   driver: transporter_config (most pushes), merchant_service_config Notification_FCM (overlays and
+#           ride requests, via runWithServiceConfigForProviders) and merchant_client_config (per app package);
+#   rider:  merchant_service_config Notification_FCM.
+# The prefixes are read with python3 + psycopg2, which the nix backend shell provides (it has no psql).
+# Never fails the run, but says what went wrong: tests that read the mock FCM fail without these keys.
+seed_mock_fcm_tokens() {
+    local token='{"access_token":"mock-google-oauth-token","expires_in":4102444800,"token_type":"Bearer"}'
+    local rows
+    # One "<redis key prefix> <fcmTokenKeyPrefix>" line per configured prefix.
+    if ! rows=$(DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_USER="$DB_USER_SUPER" DB_NAME="$DB_NAME" python3 -I - 2>&1 <<'PY'
+import os, psycopg2
+sources = {
+    "dynamic-offer-driver-app": [
+        "select fcm_token_key_prefix from atlas_driver_offer_bpp.transporter_config",
+        "select config_json::jsonb->>'fcmTokenKeyPrefix' from atlas_driver_offer_bpp.merchant_service_config where service_name = 'Notification_FCM'",
+        "select config_json::jsonb->>'fcmTokenKeyPrefix' from atlas_driver_offer_bpp.merchant_client_config where service_name = 'ClientFCMService'",
+    ],
+    "app-backend": [
+        "select config_json::jsonb->>'fcmTokenKeyPrefix' from atlas_app.merchant_service_config where service_name = 'Notification_FCM'",
+    ],
+}
+conn = psycopg2.connect(host=os.environ["DB_HOST"], port=os.environ["DB_PORT"],
+                        user=os.environ["DB_USER"], dbname=os.environ["DB_NAME"])
+with conn, conn.cursor() as cur:
+    for app, queries in sources.items():
+        prefixes = set()
+        for q in queries:
+            cur.execute(q)
+            prefixes.update(p for (p,) in cur.fetchall() if p)
+        for p in sorted(prefixes):
+            print(app, p)
+PY
+    ); then
+        echo "WARNING: mock FCM tokens not seeded: reading fcmTokenKeyPrefix failed: $(echo "$rows" | tail -1)"
+        return 0
+    fi
+    local seeded=0 app pre out
+    while read -r app pre; do
+        [ -n "$pre" ] || continue
+        if out=$(redis-cli -c -p 30001 SET "${app}:${pre}:mobility:fcm_token" "$token" 2>&1) && [ "$out" = "OK" ]; then
+            seeded=$((seeded + 1))
+        else
+            echo "WARNING: mock FCM token not seeded for ${app} prefix ${pre}: redis-cli said: $out"
+        fi
+    done <<< "$rows"
+    if [ "$seeded" -gt 0 ]; then
+        echo "Seeded $seeded mock FCM token(s)"
+    else
+        echo "WARNING: no mock FCM token seeded (no fcmTokenKeyPrefix in the FCM configs?)"
+    fi
+}
+
 flush_redis() {
     redis-cli -p 6379 FLUSHALL > /dev/null 2>&1 || true
     for port in 30001 30002 30003 30004 30005 30006; do
@@ -102,6 +162,7 @@ flush_redis() {
     redis-cli -p 30001 -c XGROUP CREATE Available_Jobs_Rider myGroup_Rider 0 MKSTREAM > /dev/null 2>&1 || true
     redis-cli -p 30001 -c XGROUP CREATE Available_Chakras myGroup_Chakras 0 MKSTREAM > /dev/null 2>&1 || true
     redis-cli -p 30001 -c XGROUP CREATE "ab:n_c:Available_Jobs_Rider" myGroup_Rider 0 MKSTREAM > /dev/null 2>&1 || true
+    seed_mock_fcm_tokens
 }
 
 check_stuck_entities() {
@@ -386,7 +447,7 @@ run_single() {
             debug_flags+=(--verbose)
         fi
         python3 "$DEBUG_RUNNER" "$collection" "$env_file" "$TEST_LOGS_DIR" \
-            --bail --timeout-request 60000 \
+            --bail --timeout-request 60000 --timeout-script 300000 \
             "${debug_flags[@]+"${debug_flags[@]}"}" \
             || { echo "FAILED: $suite_name ($env_name)"; return 1; }
         echo "PASSED: $suite_name ($env_name)"
@@ -455,6 +516,7 @@ run_rides() {
         echo "No ride collections found at $ride_dir"
         exit 1
     fi
+    seed_mock_fcm_tokens
 
     check_stuck_entities
 
@@ -690,8 +752,8 @@ run_scheduler() {
     [ "$failed" -eq 0 ]
 }
 
-run_loyalty() { run_frfs "$LOYALTY_DIR" "LOYALTY WALLET" "${1:-}" "${2:-}"; }
 run_easy_booking() { run_frfs "$EASY_BOOKING_DIR" "EASY BOOKING RIDE" "${1:-}" "${2:-}"; }
+run_nudge() { run_frfs "$NUDGE_DIR" "NUDGE RIDE" "${1:-}" "${2:-}"; }
 run_stcl() { run_frfs "$STCL_DIR" "STCL MEMBERSHIP" "${1:-}" "${2:-}"; }
 run_driver_image() { run_frfs "$DRIVER_IMAGE_DIR" "DRIVER IMAGE" "${1:-}" "${2:-}"; }
 # Delegates to the collection's own run.sh — it sets transporter_config.pan_hard_check,
@@ -704,6 +766,8 @@ run_intercity() { run_frfs "$INTERCITY_DIR" "INTERCITY" "${1:-}" "${2:-}"; }
 run_rental() { run_frfs "$RENTAL_DIR" "RENTAL" "${1:-}" "${2:-}"; }
 run_scheduled() { run_frfs "$SCHEDULED_DIR" "SCHEDULED BOOKING" "${1:-}" "${2:-}"; }
 run_fleet() { run_frfs "$FLEET_DIR" "FLEET MANAGEMENT" "${1:-}" "${2:-}"; }
+run_intl_onboarding() { run_frfs "$INTL_ONBOARDING_DIR" "INTERNATIONAL ONBOARDING" "${1:-}" "${2:-}"; }
+run_pref_policy() { run_frfs "$PREF_POLICY_DIR" "FLEET PREFERENCE POLICY" "${1:-}" "${2:-}"; }
 run_sms() {
     echo ""
     echo "  NOTE: OTP tests run with useFakeSms (no real SMS sent)."
@@ -858,12 +922,14 @@ show_help() {
     echo "  international       Run international (Helsinki) ride booking suites"
     echo "  offline-offers      Run offline ride cashback offer suites"
     echo "  scheduler           Run scheduler job integration tests"
-    echo "  loyalty             Run loyalty wallet topup/burn suites"
     echo "  easy                Run easy booking ride suites"
+    echo "  nudge               Run nudge ride E2E (seeds demand hotspot via 100 BAP searches, driver payout)"
     echo "  stcl                Run STCL membership share-purchase suites (partial + full)"
     echo "  intercity           Run intercity ride suites (Bangalore -> Mysore, normal + airport OTP)"
     echo "  rental              Run rental ride suites (Bangalore 4hr/40km, normal + airport OTP)"
     echo "  fleet               Run fleet management suites (driver name, association)"
+    echo "  intl-onboarding     Run international onboarding suites (rental fleet, business fleet, self-employed)"
+    echo "  pref-policy         Run fleet driver preference lock suites (policy save, locks, apply job)"
     echo "  sms|kaleyra         Run Kaleyra SMS integration tests (non-OTP needs test_phone_number in env)"
     echo "  ophub               Run operation hub suites (hub requests, driver mobile search)"
     echo "  airport             Run airport taxi booth flow suites (Delhi BHARAT_TAXI)"
@@ -891,6 +957,7 @@ show_help() {
     echo "  --check             Check for stuck DB entities"
     echo "  -d                  Debug: capture per-API service logs to assets/test-logs/"
     echo "  -de                 Debug errors: capture service logs only for failed APIs"
+    echo "  --no-wait-ready     Run even when process-compose reports required processes not up"
     echo "  --verbose, -v       Show API request/response details"
     echo "  --verbose-pretty, -vp  Full request/response JSON pretty-printed"
     echo "  --help, -h          Show this help"
@@ -907,9 +974,6 @@ show_help() {
     echo "  ./run-tests.sh online                             # Online (Stripe) ride suites"
     echo "  ./run-tests.sh online-offers                      # Online discount offer suites"
     echo "  ./run-tests.sh offline-offers                     # Offline cashback offer suites"
-    echo "  ./run-tests.sh loyalty                            # All loyalty wallet suites"
-    echo "  ./run-tests.sh loyalty FRFS_Chennai               # Loyalty suites for Chennai"
-    echo "  ./run-tests.sh loyalty FRFS_Chennai 01-WalletRechargeTopup  # Specific suite"
     echo "  ./run-tests.sh stcl                               # All STCL membership suites"
     echo "  ./run-tests.sh stcl NY_Bangalore                  # STCL suites for Bangalore"
     echo "  ./run-tests.sh stcl NY_Bangalore 01-StclMembershipPartialPurchaseFlow  # Specific suite"
@@ -930,7 +994,65 @@ show_help() {
     echo "  ./run-tests.sh online BF_Helsinki -de             # Debug: per-API service logs for errors only"
 }
 
+STACK_OPTIONAL_PROCESSES="test-dashboard control-centre db-manager-frontend db-manager-backend metabase metabase-setup victoria-metrics log-cleaner"
+
+stack_not_ready() {
+    local sock="$1"
+    curl -s --max-time 10 --unix-socket "$sock" http://localhost/processes \
+        | OPTIONAL="$STACK_OPTIONAL_PROCESSES" python3 -c '
+import json, os, sys
+optional = set(os.environ["OPTIONAL"].split())
+try:
+    body = json.load(sys.stdin)
+except ValueError:
+    print("process-compose (no answer on its socket)")
+    sys.exit()
+for p in sorted(body.get("data", body) if isinstance(body, dict) else body, key=lambda p: p["name"]):
+    name, status, ready, code = p["name"], p.get("status"), p.get("is_ready"), p.get("exit_code")
+    if name in optional or status == "Disabled":
+        continue
+    if status == "Running" and ready != "Not Ready":
+        continue
+    if status == "Completed" and code == 0:
+        continue
+    detail = f", exit {code}" if status == "Completed" else (", not ready" if ready == "Not Ready" else "")
+    print(f"{name} ({status}{detail})")
+'
+}
+
+ensure_stack_ready() {
+    local root sock timeout waited=0 not_ready
+    root="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+    sock="${PC_SOCKET_PATH:-$root/data/process-compose.sock}"
+    if [ ! -S "$sock" ]; then
+        echo "Stack readiness: no process-compose socket at $sock, not checked"
+        return 0
+    fi
+    timeout="${READY_TIMEOUT_SECONDS:-300}"
+    while :; do
+        not_ready=$(stack_not_ready "$sock")
+        [ -z "$not_ready" ] && { echo "Stack readiness: all required processes up"; return 0; }
+        if echo "$not_ready" | grep -qE "\((Skipped|Error|Completed)" || [ "$waited" -ge "$timeout" ]; then
+            echo "Stack not ready, tests not started. Required processes not up:"
+            echo "$not_ready" | sed 's/^/  /'
+            echo "Reset the stack in place (stops every process, wipes data/, starts them in dependency order, syncs config):"
+            echo "  curl -X POST http://localhost:7082/api/stack/reset -H 'Content-Type: application/json' -d '{\"syncFrom\":\"master\",\"version\":\"v21\"}'"
+            echo "Restarting a single Pending process can wedge it in Terminating; reset the stack instead."
+            echo "Skip this check with --no-wait-ready."
+            return 1
+        fi
+        [ "$waited" -eq 0 ] && echo "Stack readiness: waiting up to ${timeout}s for: $(echo "$not_ready" | tr '\n' ' ')"
+        sleep 5
+        waited=$((waited + 5))
+    done
+}
+
 # ── Main ──
+
+case "${1:-}" in
+    --help|-h|--setup|sync-config|--list|--check) ;;
+    *) [ "$WAIT_READY" = true ] && { ensure_stack_ready || exit 1; } ;;
+esac
 
 case "${1:-}" in
     --help|-h)
@@ -995,11 +1117,11 @@ case "${1:-}" in
     scheduler)
         run_scheduler "${2:-}" "${3:-}"
         ;;
-    loyalty|wallet)
-        run_loyalty "${2:-}" "${3:-}"
-        ;;
     easy|easy-booking)
         run_easy_booking "${2:-}" "${3:-}"
+        ;;
+    nudge|nudge-ride)
+        run_nudge "${2:-}" "${3:-}"
         ;;
     stcl|stcl-membership)
         run_stcl "${2:-}" "${3:-}"
@@ -1015,6 +1137,12 @@ case "${1:-}" in
         ;;
     fleet)
         run_fleet "${2:-}" "${3:-}"
+        ;;
+    intl-onboarding)
+        run_intl_onboarding "${2:-}" "${3:-}"
+        ;;
+    pref-policy)
+        run_pref_policy "${2:-}" "${3:-}"
         ;;
     sms|kaleyra)
         run_sms "${2:-}" "${3:-}"

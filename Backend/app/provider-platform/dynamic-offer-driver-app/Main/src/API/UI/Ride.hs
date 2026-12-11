@@ -31,6 +31,7 @@ where
 
 import Data.Aeson as DA
 import Data.Text as Text
+import qualified Data.Text as T
 import Data.Time (Day)
 import qualified Domain.Action.UI.Ride as DRide
 import qualified Domain.Action.UI.Ride.CancelRide as RideCancel
@@ -113,6 +114,9 @@ type API =
                     :<|> TokenAuth
                     :> Capture "rideId" (Id Ride.Ride)
                     :> "start"
+                    -- a shared-route run: the seats (rider-platform booking ids, comma-separated) whose rider was not at
+                    -- its first stop; everyone else waiting there boards as the run starts
+                    :> QueryParam "noShowBookingIds" Text
                     :> ReqBody '[JSON] StartRideReq
                     :> Post '[JSON] APISuccess
                     :<|> TokenAuth
@@ -185,6 +189,9 @@ type API =
                     :> "departed"
                     :> Capture "stopId" (Id DL.Location)
                     :> "stop"
+                    -- a shared-route run: the seats (rider-platform booking ids, comma-separated) whose rider was not at
+                    -- this stop; everyone else waiting there boards as the run leaves
+                    :> QueryParam "noShowBookingIds" Text
                     :> ReqBody '[JSON] LatLong
                     :> Post '[JSON] APISuccess
                     :<|> TokenAuth
@@ -247,14 +254,14 @@ handler =
              :<|> markDriverGpsTurnedOff
          )
 
-startRide :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> StartRideReq -> FlowHandler APISuccess
-startRide (requestorId, merchantId, merchantOpCityId) rideId = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId . startRide' (requestorId, merchantId, merchantOpCityId) rideId
+startRide :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Maybe Text -> StartRideReq -> FlowHandler APISuccess
+startRide (requestorId, merchantId, merchantOpCityId) rideId mbNoShowBookingIds = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId . startRide' (requestorId, merchantId, merchantOpCityId) rideId (noShowIds <$> mbNoShowBookingIds)
 
 activateScheduledRide :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> LatLong -> FlowHandler APISuccess
 activateScheduledRide (requestorId, _, _) rideId = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId . DRide.activateScheduledRideAtPickup (DRide.DriverActivator requestorId) rideId
 
-startRide' :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> StartRideReq -> Flow APISuccess
-startRide' (requestorId, merchantId, merchantOpCityId) rideId StartRideReq {..} = do
+startRide' :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Maybe [Text] -> StartRideReq -> Flow APISuccess
+startRide' (requestorId, merchantId, merchantOpCityId) rideId noShowBookingIds StartRideReq {..} = do
   requestor <- findPerson requestorId
   let driverReq = RideStart.DriverStartRideReq {requestor, ..}
   shandle <- withTimeAPI "startRide" "buildStartRideHandle" $ RideStart.buildStartRideHandle merchantId merchantOpCityId (Just rideId)
@@ -292,7 +299,7 @@ otpRideCreateAndStart (requestorId, merchantId, merchantOpCityId) clientId DRide
             mbExistingRide <- QRide.findActiveByRBId booking.id
             whenJust mbExistingRide $ \_ -> throwError (InvalidRequest "Ride already exists for this booking")
             ride <- DRide.otpRideCreate requestor rideOtp booking clientId
-            let driverReq = RideStart.DriverStartRideReq {rideOtp, requestor, ..}
+            let driverReq = RideStart.DriverStartRideReq {rideOtp, requestor, noShowBookingIds = Nothing, ..}
             shandle <- RideStart.buildStartRideHandle merchantId merchantOpCityId (Just ride.id)
             void $ RideStart.driverStartRide shandle ride.id driverReq
             return ride
@@ -373,10 +380,14 @@ arrivedAtStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingC
 arrivedAtStop (_, _, _) rideId req = withFlowHandlerAPI . withStopLock rideId $ DRide.arrivedAtStop rideId req
 
 arrivedStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Id DL.Location -> LatLong -> FlowHandler APISuccess
-arrivedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.ARRIVE
+arrivedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.ARRIVE Nothing
 
-departedStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Id DL.Location -> LatLong -> FlowHandler APISuccess
-departedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.DEPART
+departedStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Id DL.Location -> Maybe Text -> LatLong -> FlowHandler APISuccess
+departedStop (_, _, _) rideId stopId mbNoShowBookingIds req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.DEPART (noShowIds <$> mbNoShowBookingIds)
+
+-- | A shared-route run's no-shows as the query param carries them: comma-separated booking ids, trimmed, blanks dropped.
+noShowIds :: Text -> [Text]
+noShowIds ids = [trimmed | raw <- T.splitOn "," ids, let trimmed = T.strip raw, not (T.null trimmed)]
 
 -- One stop update per ride at a time: concurrent taps would otherwise both see a stop as unreached and record it twice.
 withStopLock :: Id Ride.Ride -> Flow APISuccess -> Flow APISuccess

@@ -20,8 +20,6 @@ module Domain.Action.UI.Payment
     getOrder,
     juspayWebhookHandler,
     pdnNotificationStatus,
-    postWalletRecharge,
-    getWalletBalance,
   )
 where
 
@@ -29,7 +27,7 @@ import Control.Applicative ((<|>))
 import qualified Data.Tuple.Extra as Tuple
 import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.UI.Driver as DADriver
-import Domain.Action.UI.DriverWallet (mkDriverWalletFinanceCtx)
+import Domain.Action.UI.DriverWallet (isVatMerchant, mkDriverWalletFinanceCtx)
 import qualified Domain.Action.UI.Payout as PayoutA
 import qualified Domain.Action.UI.Plan as ADPlan
 import Domain.Action.UI.Ride.EndRide.Internal
@@ -68,7 +66,6 @@ import qualified Kernel.External.Payment.Interface.Types as Payment
 import qualified Kernel.External.Payment.Juspay.Types as Juspay
 import qualified Kernel.External.Payment.Types as Payment
 import Kernel.External.Types (SchedulerType, ServiceFlow)
-import qualified Kernel.External.Wallet as Wallet
 import Kernel.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CH
 import Kernel.Storage.Esqueleto (EsqDBReplicaFlow, Transactionable)
@@ -94,6 +91,7 @@ import Lib.Finance
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Domain.Types.Account ()
 import qualified Lib.Finance.Domain.Types.Transfer as DTransfer
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Ledger.Service ()
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Transfer as QTransfer
@@ -275,7 +273,6 @@ getStatus (personId, merchantId, merchantOperatingCityId) paymentOrderId = do
             validTill = order.validTill,
             paymentFulfillmentStatus = Nothing,
             domainEntityId = Nothing,
-            orderLoyaltyInfo = Nothing,
             supportReferences = Just paymentReferences
           }
     else do
@@ -348,7 +345,6 @@ getStatus (personId, merchantId, merchantOperatingCityId) paymentOrderId = do
           let driverFeeId = notification.driverFeeId
           driverFee <- QDF.findById driverFeeId >>= fromMaybeM (DriverFeeNotFound driverFeeId.getId)
           processNotification driver.merchantOperatingCityId notification notificationStatus responseCode responseMessage driverFee driver False
-        _ -> throwError $ InternalError "Unknown Payment Status"
       return paymentStatus
 
 getStatusV2 ::
@@ -503,7 +499,6 @@ juspayWebhookHandler merchantShortId mbOpCity mbServiceName authData value = do
                           domainEntityId = order.domainEntityId,
                           amount = order.amount,
                           validTill = order.validTill,
-                          orderLoyaltyInfo = Nothing,
                           supportReferences = Nothing
                         }
                 DStclMembership.stclMemberShipOrderStatusHandler stclPaymentStatusResp order.id
@@ -609,7 +604,7 @@ processWalletTopupWebhook driver order transactionStatus = do
         let recipe =
               Inbound.CreditRecipe
                 { legs = Inbound.CreditLeg {fromRole = PlatformAsset, toRole = OwnerLiability, portion = Inbound.FullAmount, referenceType = walletReferenceTopup} :| [],
-                  invoiceConfig = Just (mkTopupInvoiceConfig order)
+                  invoiceConfig = Just (mkTopupInvoiceConfig (isVatMerchant transporterConfig) order)
                 }
         updated <-
           Inbound.applyInboundTransferOutcome runFinance ctx recipe transfer'.id (Just (show transactionStatus)) (Rails.classifyPaymentTransactionStatus transactionStatus)
@@ -629,17 +624,17 @@ processWalletTopupWebhook driver order transactionStatus = do
                   ctx
                   ( do
                       void $ transfer PlatformAsset OwnerLiability order.amount walletReferenceTopup Nothing
-                      void $ invoice (mkTopupInvoiceConfig order)
+                      void $ invoice (mkTopupInvoiceConfig (isVatMerchant transporterConfig) order)
                   )
                   >>= fromEitherM (\e -> WalletBalanceUpdateFailed ("wallet topup (pre-migration): " <> show e))
             pure (not alreadyPosted)
           else pure False
     when creditedNow $ do
-      content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Wallet_TopupSuccess [("amount", show order.amount)] ("Wallet Top-up Successful", "Your wallet has been topped up with Rs." <> show order.amount)
+      content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Wallet_TopupSuccess [("amount", show order.amount)] ("Wallet Top-up Successful", "Your wallet has been topped up with " <> currencySymbol order.currency <> show order.amount)
       sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_NOTIFY content driver driver.deviceToken
 
-mkTopupInvoiceConfig :: DOrder.PaymentOrder -> InvoiceConfig
-mkTopupInvoiceConfig order =
+mkTopupInvoiceConfig :: Bool -> DOrder.PaymentOrder -> InvoiceConfig
+mkTopupInvoiceConfig isVat order =
   InvoiceConfig
     { invoiceType = BecknInvoice.SubscriptionPurchase,
       issuedToType = BecknInvoice.DRIVER,
@@ -650,7 +645,7 @@ mkTopupInvoiceConfig order =
       referenceId = Nothing,
       lineItems = [InvoiceLineItem {description = "Wallet Top-up", descriptionType = Just WalletTopup, quantity = 1, unitPrice = order.amount, lineTotal = order.amount, isExternalCharge = False, groupId = Just "g-topup", itemType = Just Fare}],
       gstBreakdown = Nothing,
-      isVat = False,
+      isVat = isVat,
       issuedToTaxNo = Nothing,
       issuedByTaxNo = Nothing,
       paymentMode = Just "ONLINE", -- wallet topup goes through Juspay; always online
@@ -816,7 +811,9 @@ processSubscriptionPurchasePayment merchantId person subscriptionPurchase = do
                   merchantGstin = merchantOperatingCity.gstin <|> merchant.gstin,
                   merchantShortId = getShortId merchant.shortId,
                   supplierName = (transporterConfig.invoiceConfig >>= (.walletInvoiceSupplierName)) <|> Just merchant.name,
-                  supplierAddress = (transporterConfig.invoiceConfig >>= (.walletInvoiceSupplierAddress)) <|> Just opCityAddress
+                  supplierAddress = (transporterConfig.invoiceConfig >>= (.walletInvoiceSupplierAddress)) <|> Just opCityAddress,
+                  isVat = isVatMerchant transporterConfig,
+                  merchantVatNumber = merchant.vatNumber
                 }
         -- Resolve seller (merchant) and buyer (driver/fleet owner) GSTINs for B2B
         -- jurisdiction detection. Seller GSTIN is plain text on Merchant; buyer
@@ -887,7 +884,7 @@ processSubscriptionPurchasePayment merchantId person subscriptionPurchase = do
               }
         unless isFleetOwner $ do
           let rechargeAmount = show (SPayment.roundToTwoDecimalPlaces creditAmount)
-          content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Prepaid_RechargeSuccess [("amount", rechargeAmount)] ("Recharge Successful!", "Your recharge worth Rs." <> rechargeAmount <> " is successful")
+          content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Prepaid_RechargeSuccess [("amount", rechargeAmount)] ("Recharge Successful!", "Your recharge worth " <> currencySymbol currency <> rechargeAmount <> " is successful")
           sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing FCM.PREPAID_RECHARGE_SUCCESS content person person.deviceToken
 
 updatePrepaidBalanceAndExpiry ::
@@ -963,7 +960,7 @@ updatePrepaidBalanceAndExpiry merchantId person driverFee = do
           >>= fromEitherM (\err -> InternalError ("Failed to credit prepaid balance: " <> show err))
       logInfo $ "Prepaid recharge completed " <> show person.id.getId
       let rechargeAmount = show (SPayment.roundToTwoDecimalPlaces driverFee.totalEarnings)
-      content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Prepaid_RechargeSuccess [("amount", rechargeAmount)] ("Recharge Successful!", "Your recharge worth Rs." <> rechargeAmount <> " is successful")
+      content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Prepaid_RechargeSuccess [("amount", rechargeAmount)] ("Recharge Successful!", "Your recharge worth " <> currencySymbol driverFee.currency <> rechargeAmount <> " is successful")
       sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing FCM.PREPAID_RECHARGE_SUCCESS content person person.deviceToken
       pure (fst newBalance, Nothing)
 
@@ -1351,18 +1348,3 @@ getBatchId event = do
       shortId <- generateShortId
       Hedis.setExp (mkBatchIdKey event) shortId.getShortId (12 * 3600)
       return shortId.getShortId
-
--- wallet recharge -----------------------------------------------------
-
-postWalletRecharge ::
-  (Id DP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
-  () ->
-  Flow Payment.CreateOrderResp
-postWalletRecharge _ _ = throwError $ InternalError "Wallet recharge API not implemented for provider platform"
-
--- wallet balance -----------------------------------------------------
-
-getWalletBalance ::
-  (Id DP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
-  Flow Wallet.WalletBalanceData
-getWalletBalance _ = throwError $ InternalError "Wallet balance API not implemented for provider platform"

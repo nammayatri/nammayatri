@@ -9,14 +9,12 @@ import qualified Data.Singletons.TH
 import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.Ride
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data NotificationType
   = WHATSAPP
@@ -31,21 +29,11 @@ data NotifyRideInfoRequest = NotifyRideInfoRequest {notificationType :: Notifica
 instance Kernel.Types.HideSecrets.HideSecrets NotifyRideInfoRequest where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("notifyRideInfo" :> PostNotifyRideInfoNotifyRideInfo)
-
 type PostNotifyRideInfoNotifyRideInfo =
-  ( "notifyRideInfo" :> Capture "customerId" (Kernel.Types.Id.Id Domain.Types.Person.Person) :> ReqBody '[JSON] NotifyRideInfoRequest
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-newtype NotifyRideInfoAPIs = NotifyRideInfoAPIs {postNotifyRideInfoNotifyRideInfo :: Kernel.Types.Id.Id Domain.Types.Person.Person -> NotifyRideInfoRequest -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess}
-
-mkNotifyRideInfoAPIs :: (Client EulerHS.Types.EulerClient API -> NotifyRideInfoAPIs)
-mkNotifyRideInfoAPIs notifyRideInfoClient = (NotifyRideInfoAPIs {..})
-  where
-    postNotifyRideInfoNotifyRideInfo = notifyRideInfoClient
+  "notifyRideInfo" :> Capture "customerId" (Kernel.Types.Id.Id Domain.Types.Person.Person) :> ReqBody '[JSON] NotifyRideInfoRequest
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 data NotifyRideInfoUserActionType
   = POST_NOTIFY_RIDE_INFO_NOTIFY_RIDE_INFO

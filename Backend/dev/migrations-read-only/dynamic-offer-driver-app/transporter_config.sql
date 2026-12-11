@@ -1287,6 +1287,7 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN ride_evidence_c
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN peer_bap_merchant_short_id text ;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN enable_blacklist_driver_on_rating boolean ;
 
 
 
@@ -1394,3 +1395,23 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN wallet_item_gro
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN app_attestation_config jsonb ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN max_stops_on_one_way_ride integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN kapture_callback_config jsonb ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN low_rating_threshold integer  default 3;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ALTER COLUMN analytics_config SET DEFAULT '{"weekStartMode": 3, "earningsWindowSize": 7, "allowCacheDriverFlowStatus": false, "enableFleetOperatorDashboardAnalytics": false, "maxOnlineDurationDays": 10, "onlineDurationCalculateFrom": null, "onlineDurationClickhouseFrom": null, "useDbForEarningAndMetrics": false, "financialYearStartMonth": 4, "lowSubscriptionBalanceThreshold": 400, "inactiveAvgLoginHoursPerDayThreshold": 6.0}' :: json;

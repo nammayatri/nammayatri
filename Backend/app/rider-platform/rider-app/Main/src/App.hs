@@ -56,6 +56,7 @@ import Network.Wai.Handler.Warp
     setInstallShutdownHandler,
     setPort,
   )
+import SharedLogic.FRFSSeller.Common (sellerAuthManagers)
 import qualified SharedLogic.PartnerApiAccess as PartnerApiAccess
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBecknConfig
@@ -64,6 +65,7 @@ import System.Environment (lookupEnv)
 import Tools.Beam.UtilsTH (HasSchemaName (..), currentSchemaName)
 import qualified Tools.Fields as Fields
 import Tools.HTTPManager (prepareCRISHttpManager)
+import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 import "utils" Utils.Common.Events as UE
 import qualified "utils" Utils.Common.RateLimit as RL
 import qualified "utils" Utils.Common.RateLimit.Redis as RLR
@@ -130,11 +132,14 @@ runRiderApp' appCfg = do
           try QBecknConfig.findAll
             >>= handleLeft @SomeException exitLoadAllProvidersFailure "Exception thrown: "
         let allFRFSSubIds = map ((.subscriberId) &&& (.uniqueKeyId)) frfsBap
+        sellerManagers <- sellerAuthManagers flowRt appEnv frfsBap
+        -- sellerManagers go first: the union is left-biased and a seller's subscriber id is also its merchant's bapId.
         flowRt' <-
           addAuthManagersToFlowRt
             flowRt
             $ catMaybes
-              [ Just (Nothing, prepareAuthManagers flowRt appEnv allSubscriberIds),
+              [ Just (Nothing, sellerManagers),
+                Just (Nothing, prepareAuthManagers flowRt appEnv allSubscriberIds),
                 Just (Nothing, prepareAuthManagers flowRt appEnv allFRFSSubIds),
                 Just (Just 150000, prepareGridlineHttpManager 150000),
                 Just (Just 10000, prepareJourneyMonitoringHttpManager 10000),
@@ -162,7 +167,14 @@ runRiderApp' appCfg = do
             refreshSeconds = 10,
             clientIpPositionFromRight = rateLimitXffPosition
           }
+    -- Before the rate limiter, so a forwarded request is checked by the user's real IP.
+    forwardSecrets <- CCP.lookupForwardSecrets
+    let forwardSigning = CCP.ForwardSigning forwardSecrets rateLimitXffPosition
+    unless (CCP.canSignForwards forwardSigning) $
+      runFlowR flowRt' appEnv $ logInfo "CROSS_CLOUD_FORWARD_SECRET is not set: logins are served on this cloud, not routed"
+    logForwardFailure <- CCP.throttledLogger (runFlowR flowRt' appEnv . logError)
+    let forwardedClientIp = CCP.forwardedClientIpMiddleware forwardSigning logForwardFailure
     -- Partner account-link tokens may call only the APIs their partner and rider allowed;
     -- every other token passes through untouched (SharedLogic.PartnerApiAccess).
     let partnerAccess = PartnerApiAccess.partnerApiAccessMiddleware (runFlowR flowRt' appEnv)
-    runSettings settings $ timeoutMiddleware (rateLimitMiddleware (partnerAccess (App.run proxyManager (App.EnvR flowRt' appEnv))))
+    runSettings settings $ timeoutMiddleware (forwardedClientIp (rateLimitMiddleware (partnerAccess (App.run proxyManager forwardSigning (App.EnvR flowRt' appEnv)))))

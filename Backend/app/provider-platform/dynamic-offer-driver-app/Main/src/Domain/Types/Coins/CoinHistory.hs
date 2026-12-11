@@ -28,6 +28,7 @@ data CoinHistory = CoinHistory
     merchantId :: Text,
     merchantOptCityId :: Text,
     eventFunction :: DCT.DriverCoinsFunctionType,
+    displayName :: Maybe Text,
     coins :: Int,
     createdAt :: UTCTime,
     updatedAt :: UTCTime,

@@ -1,64 +1,27 @@
 imports:
-  ServiceTierType: BecknV2.FRFS.Enums
-  SharedCabSession: SharedLogic.SharedCab.SessionView
-  FRFSTicketBooking: Domain.Types.FRFSTicketBooking
-  APISuccess: Kernel.Types.APISuccess
   HighPrecMoney: Kernel.Types.Common
 
 module: SharedCabInternal
 
-# SharedCabSession lives in SharedLogic.SharedCab.SessionView because its `route` field clashes with Servant.route.
 types:
-  NearbyStandDemand:
-    stopCode: "!Text"
-    lat: Double
-    lon: Double
-    searching: Int
-
+  # One seat of a shared-route run: the rider's booking here (ticketBookingId, a ride booking on the corporate shuttle),
+  # where they board and alight, where they stand (boarded: on the vehicle now; dropped: got off), their fare, and their
+  # number. The driver platform reads it for its passenger list (the driver's masked call; it never passes the number to
+  # the driver app), and a seat's booking lists its fellow riders with it (Domain.Types.Booking.API).
   SharedRunPassenger:
+    derive: "Show"
     ticketBookingId: "!Text"
     firstName: "!Text"
     seats: Int
     boardStopCode: "!Text"
     dropStopCode: "!Text"
     boarded: Bool
+    dropped: Bool
     fare: HighPrecMoney
-
-  # The driver's verbs on one passenger of their run, shared by every product on the shared-route spine.
-  # BOARDED_WITH_OTP carries the rider's per-booking code in `otp` and is accepted only where the feed's
-  # boarding knob is OTP; NO_SHOW is the driver giving up on a booked rider after the configured wait.
-  SharedCabBookingOperation:
-    enum: "ACCEPT,DECLINE,CANCEL,BOARDED_WITHOUT_CODE,BOARDED_WITH_OTP,NO_SHOW,DROPPED"
-
-  SharedCabBookingOperationReq:
-    operation: SharedCabBookingOperation
-    driverId: Text
-    vehicleNumber: Text
-    reason: Maybe Text
-    otp: Maybe Text
-
-  RiderCallNumberResp:
-    riderNumber: "!Text"
-
-  SharedCabMessageReq:
-    driverId: Text
-    vehicleNumber: Text
-    message: Text
+    mobileNumber: "Maybe !Text"
+    mobileCountryCode: "Maybe !Text"
 
 apis:
-  - GET:
-      endpoint: /sharedCab/nearbyDemand
-      auth: NoAuth
-      headers:
-        token: Text
-      mandatoryQuery:
-        agencyId: Text
-        lat: Double
-        lon: Double
-      query:
-        vehicleNumber: Text
-      response:
-        type: "[NearbyStandDemand]"
   - GET:
       endpoint: /sharedCab/ride/{rideId}/passengers
       auth: NoAuth
@@ -68,51 +31,3 @@ apis:
         rideId: Text
       response:
         type: "[SharedRunPassenger]"
-  - GET:
-      endpoint: /sharedCab/session
-      auth: NoAuth
-      headers:
-        token: Text
-      mandatoryQuery:
-        driverId: Text
-        vehicleNumber: Text
-        agencyId: Text
-      # a shared-route run: the driver platform's ride id; its passengers are the bookings placed on it, not a Redis session
-      query:
-        rideId: Text
-      response:
-        type: SharedCabSession
-  - POST:
-      endpoint: /sharedCab/booking/{bookingId}/operations
-      auth: NoAuth
-      headers:
-        token: Text
-      params:
-        bookingId: Id FRFSTicketBooking
-      request:
-        type: SharedCabBookingOperationReq
-      response:
-        type: SharedCabSession
-  - GET:
-      endpoint: /sharedCab/booking/{bookingId}/callNumber
-      auth: NoAuth
-      headers:
-        token: Text
-      params:
-        bookingId: Id FRFSTicketBooking
-      mandatoryQuery:
-        driverId: Text
-        vehicleNumber: Text
-      response:
-        type: RiderCallNumberResp
-  - POST:
-      endpoint: /sharedCab/booking/{bookingId}/message
-      auth: NoAuth
-      headers:
-        token: Text
-      params:
-        bookingId: Id FRFSTicketBooking
-      request:
-        type: SharedCabMessageReq
-      response:
-        type: APISuccess

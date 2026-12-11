@@ -1,6 +1,3 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module MediaFileUploadStatusUnitTests (mediaFileUploadStatusUnitTests) where
 
 import qualified AWS.S3 as S3

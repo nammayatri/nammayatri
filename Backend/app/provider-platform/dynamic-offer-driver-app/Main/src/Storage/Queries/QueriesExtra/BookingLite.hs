@@ -89,8 +89,8 @@ findScheduledTransactionIdsLite merchantOpCityId statuses fromTime toTime limit 
                 B.aggregate_ (\booking -> (B.group_ (Beam.transactionId booking), B.max_ (Beam.startTime booking))) $
                   B.filter_'
                     ( \booking ->
-                        B.sqlBool_ (Beam.merchantOperatingCityId booking B.==. B.val_ (Just (Kernel.Types.Id.getId merchantOpCityId)))
-                          B.&&?. B.sqlBool_ (Beam.isScheduled booking B.==. B.val_ (Just True))
+                        (Beam.merchantOperatingCityId booking B.==?. B.val_ (Just (Kernel.Types.Id.getId merchantOpCityId)))
+                          B.&&?. (Beam.isScheduled booking B.==?. B.val_ (Just True))
                           B.&&?. B.sqlBool_ (Beam.status booking `B.in_` (B.val_ <$> statuses))
                           B.&&?. B.sqlBool_ (Beam.startTime booking B.>=. B.val_ fromTime)
                           B.&&?. B.sqlBool_ (Beam.startTime booking B.<=. B.val_ toTime)
@@ -128,12 +128,14 @@ data BookingLite = BookingLite
     startTime :: Kernel.Prelude.UTCTime,
     isScheduled :: Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
+    updatedAt :: Kernel.Prelude.UTCTime,
     configInExperimentVersions :: [Lib.Yudhishthira.Types.ConfigVersionMap],
     area :: Kernel.Prelude.Maybe Lib.Types.SpecialLocation.Area,
     specialLocationTag :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     numberOfPassengers :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     numberOfCheckInBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    numberOfCabinBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+    numberOfCabinBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    fromLocationId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -161,10 +163,12 @@ instance FromTType' BookingLiteTable BookingLite where
             startTime = startTime,
             isScheduled = fromMaybe False isScheduled,
             createdAt = createdAt,
+            updatedAt = updatedAt,
             configInExperimentVersions = fromMaybe [] (Kernel.Utils.JSON.valueToMaybe =<< configInExperimentVersions),
             area = area,
             specialLocationTag = specialLocationTag,
             numberOfPassengers = numberOfPassengers,
             numberOfCheckInBags = numberOfCheckInBags,
-            numberOfCabinBags = numberOfCabinBags
+            numberOfCabinBags = numberOfCabinBags,
+            fromLocationId = fromLocationId
           }

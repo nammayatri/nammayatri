@@ -21,6 +21,7 @@ data OfferEntityT f = OfferEntityT
     discountAmount :: B.C f Kernel.Types.Common.HighPrecMoney,
     entityId :: B.C f Kernel.Prelude.Text,
     entityType :: B.C f Domain.Types.OfferEntity.EntityType,
+    fixedPriceIncludedCharges :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     frequencyType :: B.C f (Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Offer.OfferFrequency),
     id :: B.C f Kernel.Prelude.Text,
     isHidden :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

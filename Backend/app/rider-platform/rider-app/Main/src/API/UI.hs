@@ -17,7 +17,6 @@ import qualified API.Action.UI.CancellationReasons as CancellationReasons
 import qualified API.Action.UI.CustomerReferral as CustomerReferral
 import qualified API.Action.UI.DeletedPerson as DeletedPerson
 import qualified API.Action.UI.Dispatcher as Dispatcher
-import qualified API.Action.UI.EDCMachine as EDCMachine
 import qualified API.Action.UI.EditLocation as EditLocation
 import qualified API.Action.UI.EstimateBP as EstimateBP
 import qualified API.Action.UI.FRFSTicketService as FRFSTicketService
@@ -27,7 +26,6 @@ import qualified API.Action.UI.FinanceInvoice as FinanceInvoice
 import qualified API.Action.UI.FollowRide as FollowRide
 import qualified API.Action.UI.Insurance as Insurance
 import qualified API.Action.UI.Invoice as Invoice
-import qualified API.Action.UI.Loyalty as Loyalty
 import qualified API.Action.UI.Metrics as Metrics
 import qualified API.Action.UI.Miscellaneous as Miscellaneous
 import qualified API.Action.UI.MultimodalConfirm as MultimodalConfirm
@@ -50,7 +48,7 @@ import qualified API.Action.UI.RideFeedback as RideFeedback
 import qualified API.Action.UI.RidePayment as RidePayment
 import qualified API.Action.UI.RiderLocation as RiderLocation
 import qualified API.Action.UI.RiderPreferences as RiderPreferences
-import qualified API.Action.UI.SharedCab as SharedCab
+import qualified API.Action.UI.ShuttleInterest as ShuttleInterest
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.Sos as SosApi
 import qualified API.Action.UI.SupportBot as SupportBot
@@ -75,7 +73,9 @@ import qualified API.UI.CancellationReason as CancellationReason
 import qualified API.UI.ChangeServiceTier as ChangeServiceTier
 import qualified API.UI.Confirm as Confirm
 import qualified API.UI.Disability as Disability
+import qualified API.UI.FavouriteBus as FavouriteBus
 import qualified API.UI.FeedbackForm as FeedbackForm
+import qualified API.UI.FleetSync as FleetSync
 import qualified API.UI.Frontend as Frontend
 import qualified API.UI.GoogleTranslate as GoogleTranslateProxy
 import qualified API.UI.HotSpot as HotSpot
@@ -84,6 +84,7 @@ import qualified API.UI.Maps as MapsProxy
 import qualified API.UI.ParkingBooking as ParkingBooking
 import qualified API.UI.PartnerAccountLinkPage as PartnerAccountLinkPage
 import qualified API.UI.PartnerOrganizationFRFS as PartnerOrgFRFS
+import qualified API.UI.PartnerOrganizationOffer as PartnerOrgOffer
 import qualified API.UI.Pass as Pass
 import qualified API.UI.Payment as Payment
 import qualified API.UI.PersonStats as PersonStats
@@ -134,7 +135,6 @@ type API =
            :<|> RidePayment.API
            :<|> Payment.API
            :<|> Payment.S2SAPI
-           :<|> Loyalty.API
            :<|> Search.API
            :<|> Select.API
            :<|> Quote.API
@@ -156,6 +156,7 @@ type API =
            :<|> CancellationReason.API
            :<|> CancellationChargesWaiveOff.API
            :<|> SavedReqLocation.API
+           :<|> FavouriteBus.API
            :<|> Frontend.API
            :<|> Whatsapp.API
            :<|> Sos.API
@@ -186,6 +187,8 @@ type API =
            :<|> PartnerOrgFRFS.API
            :<|> PartnerAccountLink.API
            :<|> PartnerAccountLinkPage.API
+           :<|> FleetSync.API
+           :<|> PartnerOrgOffer.API
            :<|> TriggerFCM.API
            :<|> MultimodalConfirm.API
            :<|> AssetManifest.API
@@ -197,7 +200,6 @@ type API =
            :<|> NearbyDrivers.API
            :<|> NearbyBuses.API
            :<|> NearestRoad.API
-           :<|> SharedCab.API
            :<|> Places.API
            :<|> CRIS.API
            :<|> SupportBot.API
@@ -216,9 +218,9 @@ type API =
            :<|> Pass.API
            :<|> ParkingBooking.API
            :<|> Dispatcher.API
-           :<|> EDCMachine.API
            :<|> PartnerBookingStatement.API
            :<|> PassDetails.API
+           :<|> ShuttleInterest.API
            :<|> ChangeServiceTier.API
            :<|> AddBaggage.API
            :<|> ZendeskSdkToken.API
@@ -281,7 +283,6 @@ handler =
     :<|> RidePayment.handler
     :<|> Payment.handler
     :<|> Payment.handlerS2S
-    :<|> Loyalty.handler
     :<|> Search.handler
     :<|> Select.handler
     :<|> Quote.handler
@@ -303,6 +304,7 @@ handler =
     :<|> CancellationReason.handler
     :<|> CancellationChargesWaiveOff.handler
     :<|> SavedReqLocation.handler
+    :<|> FavouriteBus.handler
     :<|> Frontend.handler
     :<|> Whatsapp.handler
     :<|> Sos.handler
@@ -333,6 +335,8 @@ handler =
     :<|> PartnerOrgFRFS.handler
     :<|> PartnerAccountLink.handler
     :<|> PartnerAccountLinkPage.handler
+    :<|> FleetSync.handler
+    :<|> PartnerOrgOffer.handler
     :<|> TriggerFCM.handler
     :<|> MultimodalConfirm.handler
     :<|> AssetManifest.handler
@@ -344,7 +348,6 @@ handler =
     :<|> NearbyDrivers.handler
     :<|> NearbyBuses.handler
     :<|> NearestRoad.handler
-    :<|> SharedCab.handler
     :<|> Places.handler
     :<|> CRIS.handler
     :<|> SupportBot.handler
@@ -363,9 +366,9 @@ handler =
     :<|> Pass.handler
     :<|> ParkingBooking.handler
     :<|> Dispatcher.handler
-    :<|> EDCMachine.handler
     :<|> PartnerBookingStatement.handler
     :<|> PassDetails.handler
+    :<|> ShuttleInterest.handler
     :<|> ChangeServiceTier.handler
     :<|> AddBaggage.handler
     :<|> ZendeskSdkToken.handler

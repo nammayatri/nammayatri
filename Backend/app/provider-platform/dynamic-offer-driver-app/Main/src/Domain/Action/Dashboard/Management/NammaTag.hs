@@ -1,5 +1,3 @@
-{-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE MultiParamTypeClasses #-}
 {-# OPTIONS_GHC -O0 #-}
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
@@ -88,6 +86,7 @@ import qualified Domain.Types.DriverBlockReason as DDBR
 import qualified Domain.Types.DriverPoolConfig as DTD
 import qualified Domain.Types.Exophone as DTEXO
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as DFODVC
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.GoHomeConfig as DGHC
 import qualified "beckn-spec" Domain.Types.Invoice as DTI
 import qualified Domain.Types.LeaderBoardConfigs as DLBC
@@ -99,6 +98,7 @@ import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.Overlay as DTOVL
 import qualified Domain.Types.PayoutConfig as DTP
 import qualified Domain.Types.ReminderConfig as DRMC
+import qualified Domain.Types.RideEditChargeConfig as DRECC
 import qualified Domain.Types.RideFeedbackConfig as DRFCfg
 import qualified Domain.Types.RideRelatedNotificationConfig as DTRN
 import qualified Domain.Types.ScheduledPayoutConfig as DSPC
@@ -131,7 +131,6 @@ import qualified Lib.Scheduler.Types as Fields
 import qualified Lib.Yudhishthira.Event.KaalChakra.Internal as Fields
 import qualified Lib.Yudhishthira.Event.KaalChakra.JobControl as ChakraJobControl
 import qualified Lib.Yudhishthira.Flow.Dashboard as YudhishthiraFlow
-import qualified Lib.Yudhishthira.SchemaInstances ()
 import Lib.Yudhishthira.SchemaTH
 import Lib.Yudhishthira.SchemaUtils
 import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicElement as CADLE
@@ -140,6 +139,7 @@ import qualified Lib.Yudhishthira.Storage.Queries.NammaTagTriggerV2 as QNammaTag
 import qualified Lib.Yudhishthira.Storage.Queries.NammaTagV2 as QNammaTagV2
 import qualified Lib.Yudhishthira.Storage.Queries.TagActionNotificationConfig as SQTANC
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
+import qualified Lib.Yudhishthira.Types as AppDynamicLogicResp (AppDynamicLogicResp (..))
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified Lib.Yudhishthira.Types.AppDynamicLogicElement as Fields
 import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as LYTADLR
@@ -151,6 +151,7 @@ import qualified Lib.Yudhishthira.Types.TagActionNotificationConfig as DTANC
 import qualified Lib.Yudhishthira.TypesTH as YTH
 import SharedLogic.Allocator (AllocatorJobType (..))
 import qualified SharedLogic.BehaviourManagement.EventsWindow as BEWindow
+import qualified SharedLogic.BehaviourManagement.LowRating as BLowRating
 import qualified SharedLogic.BehaviourManagement.Packs as BPacks
 import qualified SharedLogic.BehaviourManagement.Visibility as BehaviorVisibility
 import SharedLogic.CancellationFault (FaultVerdict, FaultVerdictData)
@@ -161,6 +162,7 @@ import qualified SharedLogic.Finance.Wallet as Wallet
 import qualified SharedLogic.Finance.WalletAccount as WalletAccount
 import qualified SharedLogic.KaalChakra.Chakras as Chakras
 import SharedLogic.Merchant
+import qualified SharedLogic.RideEditCharge as SREC
 import qualified SharedLogic.RideFeedback.Context as SRFC
 import qualified SharedLogic.RideFeedback.Selection as SRFS
 import qualified SharedLogic.RideFeedback.Validation as SRFV
@@ -186,6 +188,8 @@ import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsa
 import Storage.ConfigPilot.Config.Overlay (OverlayDimensions (..))
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import Storage.ConfigPilot.Config.ReminderConfig (ReminderConfigDimensions (..))
+import Storage.ConfigPilot.Config.RideEditChargeConfig (RideEditChargeConfigDimensions (..))
+import qualified Storage.ConfigPilot.Config.RideEditChargeConfig as RECC
 import Storage.ConfigPilot.Config.RideFeedbackConfig (RideFeedbackConfigDimensions (..), findAllCurrent)
 import Storage.ConfigPilot.Config.RideRelatedNotificationConfig (RideRelatedNotificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.ScheduledPayoutConfig (ScheduledPayoutConfigDimensions (..))
@@ -208,6 +212,7 @@ import qualified Storage.Queries.MerchantServiceUsageConfig as SQMSUC
 import qualified Storage.Queries.Overlay as SQOVL
 import qualified Storage.Queries.PayoutConfig as SQPC
 import qualified Storage.Queries.ReminderConfig as SQRMC
+import qualified Storage.Queries.RideEditChargeConfig as SQRECC
 import qualified Storage.Queries.RideFeedbackConfig as SQRFCfg
 import qualified Storage.Queries.RideRelatedNotificationConfig as SQRRNC
 import qualified Storage.Queries.ScheduledPayoutConfig as SQSPC
@@ -228,15 +233,19 @@ instance YTH.GenericDefaults DDVC.FieldInfo where
           DDVC.dropdownValues = Just ["defaultText"],
           DDVC.fields = Nothing,
           DDVC.isMandatory = True,
+          DDVC.isUnique = Just False,
           DDVC.name = "defaultText",
           DDVC.placeholder = Just "defaultText",
           DDVC.regexValidation = Just "defaultText",
           DDVC.requestKey = Just "defaultText",
           DDVC.hint = Just "defaultText",
-          DDVC.fieldConstraints = Just (DDFC.TextConstraints {DDFC.autoCaseCorrect = Just DDFC.Upper, DDFC.trimSpaces = Just True, DDFC.removeCharacters = Just ["defaultText"], DDFC.minLength = Just 1, DDFC.maxLength = Just 64}),
+          DDVC.fieldConstraints = Just (DDFC.TextConstraints {DDFC.autoCaseCorrect = Just DDFC.Upper, DDFC.trimSpaces = Just True, DDFC.removeCharacters = Just ["defaultText"], DDFC.minLength = Just 1, DDFC.maxLength = Just 64, DDFC.partSeparator = Just "-"}),
           DDVC.images = Just [DDVC.ImageInfo {DDVC.title = "defaultText", DDVC.text = Just "defaultText", DDVC.imageUrl = Just "defaultUrl"}]
         }
     ]
+
+instance YTH.GenericDefaults DFO.OnboardingType where
+  genDef _ = [DFO.individualBaseOnboardingType]
 
 instance YTH.GenericDefaults DDVSC.MediaInfo where
   genDef _ =
@@ -266,6 +275,7 @@ $(YTH.generateGenericDefault ''DTANC.TagActionNotificationConfig)
 $(YTH.generateGenericDefault ''DFODVC.FleetOwnerDocumentVerificationConfig)
 $(YTH.generateGenericDefault ''DCC.CoinsConfig)
 $(YTH.generateGenericDefault ''DRFCfg.RideFeedbackConfig)
+$(YTH.generateGenericDefault ''DRECC.RideEditChargeConfig)
 
 $(genToSchema ''DTP.PayoutConfig)
 $(genToSchema ''DTRN.RideRelatedNotificationConfig)
@@ -282,6 +292,7 @@ $(genToSchema ''DSPC.ScheduledPayoutConfig)
 $(genToSchema ''DTANC.TagActionNotificationConfig)
 $(genToSchema ''DFODVC.FleetOwnerDocumentVerificationConfig)
 $(genToSchema ''DCC.CoinsConfig)
+$(genToSchema ''DRECC.RideEditChargeConfig)
 $(genToSchema ''MerchantServiceConfigDimensions)
 $(genToSchema ''TaggedDriverPoolInput)
 $(genToSchema ''FaultVerdictData)
@@ -562,7 +573,7 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYT.Config defaultConfig Nothing 1
       logicData :: (LYT.Config DTT.TransporterConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DTT.TransporterConfig)) req logicData
-      pure (verified :: LYT.AppDynamicLogicResp) {LYT.errors = verified.errors <> map Text.unpack walletErrors}
+      pure (verified :: LYT.AppDynamicLogicResp) {AppDynamicLogicResp.errors = verified.errors <> map Text.unpack walletErrors}
     LYT.INVOICE_TEMPLATE _scope -> do
       logicData :: FRT.InvoiceContext <- YudhishthiraFlow.createLogicData def (Prelude.listToMaybe req.inputData)
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy A.Value) req logicData
@@ -597,6 +608,17 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYT.Config defaultConfig Nothing 1
       logicData :: (LYT.Config DRMC.ReminderConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DRMC.ReminderConfig)) req logicData
+    LYT.DRIVER_CONFIG LYT.RideEditChargeConfig -> do
+      -- The generic check only parses the patch output on a default row. Every row of the city must also stay
+      -- valid as staged rides get it (stored rows, base patch, then this patch), before it is saved.
+      cityErrors <- rideEditChargePatchErrors merchantOpCityId req.rules
+      when (fromMaybe False req.shouldUpdateRule && not (null cityErrors)) $
+        throwError $ InvalidRequest (Text.intercalate "; " cityErrors)
+      defaultConfig <- fromMaybeM (InvalidRequest "RideEditChargeConfig config not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DRECC.RideEditChargeConfig))
+      let configWrap = LYT.Config defaultConfig Nothing 1
+      logicData :: (LYT.Config DRECC.RideEditChargeConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
+      verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DRECC.RideEditChargeConfig)) req logicData
+      pure (verified :: LYT.AppDynamicLogicResp) {AppDynamicLogicResp.errors = verified.errors <> map Text.unpack cityErrors}
     LYT.DRIVER_CONFIG LYT.ScheduledPayoutConfig -> do
       defaultConfig <- fromMaybeM (InvalidRequest "ScheduledPayoutConfig config not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DSPC.ScheduledPayoutConfig))
       let configWrap = LYT.Config defaultConfig Nothing 1
@@ -628,7 +650,7 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYT.Config defaultConfig Nothing 1
       logicData :: (LYT.Config DRFCfg.RideFeedbackConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DRFCfg.RideFeedbackConfig)) req logicData
-      pure (verified :: LYT.AppDynamicLogicResp) {LYT.errors = verified.errors <> map Text.unpack cityErrors}
+      pure (verified :: LYT.AppDynamicLogicResp) {AppDynamicLogicResp.errors = verified.errors <> map Text.unpack cityErrors}
     _ -> throwError $ InvalidRequest "Logic Domain not supported"
 
   when resp.isRuleUpdated $ case req.domain of
@@ -945,6 +967,13 @@ getNammaTagAppDynamicLogicGetDomainSchema _mrchntShortId _opCity domain = do
           { LYT.defaultValue = A.toJSON (LYT.Config defaultConfig Nothing 1),
             LYT.schema = toInlinedSchemaValue (Proxy @(LYT.Config DRMC.ReminderConfig))
           }
+    LYT.DRIVER_CONFIG LYT.RideEditChargeConfig -> do
+      defaultConfig <- fromMaybeM (InvalidRequest "RideEditChargeConfig default config not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DRECC.RideEditChargeConfig))
+      return $
+        LYT.DomainSchemaResp
+          { LYT.defaultValue = A.toJSON (LYT.Config defaultConfig Nothing 1),
+            LYT.schema = toInlinedSchemaValue (Proxy @(LYT.Config DRECC.RideEditChargeConfig))
+          }
     LYT.DRIVER_CONFIG LYT.ScheduledPayoutConfig -> do
       defaultConfig <- fromMaybeM (InvalidRequest "ScheduledPayoutConfig default config not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DSPC.ScheduledPayoutConfig))
       return $
@@ -1158,7 +1187,7 @@ postNammaTagConfigPilotGetConfigWithDimensions _merchantShortId _opCity configTy
       cfg <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = mocId}) Nothing
       pure LYT.TableDataResp {configs = map A.toJSON (maybeToList cfg)}
     LYT.DocumentVerificationConfig -> do
-      cfgs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims, vehicleCategory = dimLookup "vehicleCategory" dims}) (Just (SQDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId))
+      cfgs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims, vehicleCategory = dimLookup "vehicleCategory" dims, onboardingType = dimLookup "onboardingType" dims}) (Just (SQDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId))
       pure LYT.TableDataResp {configs = map A.toJSON cfgs}
     LYT.GoHomeConfig -> do
       cfg <- getConfig (GoHomeConfigDimensions {merchantOperatingCityId = mocId}) Nothing
@@ -1168,6 +1197,9 @@ postNammaTagConfigPilotGetConfigWithDimensions _merchantShortId _opCity configTy
       pure LYT.TableDataResp {configs = map A.toJSON cfgs}
     LYT.ReminderConfig -> do
       cfgs <- getConfig (ReminderConfigDimensions {merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims}) (Just (SQRMC.findAllByMerchantOpCityId merchantOpCityId))
+      pure LYT.TableDataResp {configs = map A.toJSON cfgs}
+    LYT.RideEditChargeConfig -> do
+      cfgs <- getConfig (RideEditChargeConfigDimensions {merchantOperatingCityId = mocId, vehicleServiceTier = dimLookup "vehicleServiceTier" dims}) Nothing
       pure LYT.TableDataResp {configs = map A.toJSON cfgs}
     LYT.ScheduledPayoutConfig -> do
       cfgs <- getConfig (ScheduledPayoutConfigDimensions {merchantOperatingCityId = mocId, isEnabled = dimLookup "isEnabled" dims, payoutCategory = dimLookup "payoutCategory" dims}) (Just (SQSPC.findAllByMerchantOpCityId merchantOpCityId))
@@ -1222,6 +1254,7 @@ getNammaTagConfigPilotGetDimensionSchema _merchantShortId _opCity configType =
     LYT.GoHomeConfig -> pure $ mkDimSchema (Proxy @GoHomeConfigDimensions)
     LYT.LeaderBoardConfig -> pure $ mkDimSchema (Proxy @LeaderBoardConfigsDimensions)
     LYT.ReminderConfig -> pure $ mkDimSchema (Proxy @ReminderConfigDimensions)
+    LYT.RideEditChargeConfig -> pure $ mkDimSchema (Proxy @RideEditChargeConfigDimensions)
     LYT.ScheduledPayoutConfig -> pure $ mkDimSchema (Proxy @ScheduledPayoutConfigDimensions)
     LYT.TagActionNotificationConfig -> pure $ mkDimSchema (Proxy @TagActionNotificationConfigDimensions)
     LYT.FleetOwnerDocumentVerificationConfig -> pure $ mkDimSchema (Proxy @FleetOwnerDocumentVerificationConfigDimensions)
@@ -1292,7 +1325,7 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       invalidateConfigInMem LYT.MerchantServiceUsageConfigDriver
     LYT.DocumentVerificationConfig -> do
       cfg :: DDVC.DocumentVerificationConfig <- parseConfigData req.configData
-      SQDVC.create cfg
+      SQDVC.create cfg {DDVC.permitType = Just (fromMaybe DDVC.NONE cfg.permitType)}
       invalidateConfigInMem LYT.DocumentVerificationConfig
       invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
     LYT.GoHomeConfig -> do
@@ -1319,6 +1352,17 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       cfg :: DRMC.ReminderConfig <- parseConfigData req.configData
       SQRMC.create cfg
       invalidateConfigInMem LYT.ReminderConfig
+    LYT.RideEditChargeConfig -> do
+      cfg :: DRECC.RideEditChargeConfig <- parseConfigData req.configData
+      unless (cfg.merchantId == merchant.id && cfg.merchantOperatingCityId == merchantOpCityId) $
+        throwError $ InvalidRequest "RideEditChargeConfig must belong to this merchant and merchantOperatingCityId"
+      cityConfigs <- RECC.findAllCurrent merchantOpCityId
+      when (any ((== cfg.vehicleServiceTier) . (.vehicleServiceTier)) cityConfigs) $
+        throwError $ InvalidRequest "A RideEditChargeConfig already exists for this merchantOperatingCityId and vehicleServiceTier"
+      let errors = SREC.rideEditChargeConfigErrors cfg
+      unless (null errors) $ throwError $ InvalidRequest (Text.intercalate "; " errors)
+      SQRECC.create cfg
+      invalidateConfigInMem LYT.RideEditChargeConfig
     LYT.ScheduledPayoutConfig -> do
       cfg :: DSPC.ScheduledPayoutConfig <- parseConfigData req.configData
       SQSPC.create cfg
@@ -1375,6 +1419,20 @@ patchRideFeedbackCity merchantOpCityId rules = do
       A.Error err -> Left (row.questionKey <> ": " <> Text.pack err)
   pure (rows, case partitionEithers patched of ([], ok) -> Right ok; (errs, _) -> Left errs)
 
+-- | What is wrong with each of a city's ride edit charge rows once @rules@ are applied on top of the base patch.
+rideEditChargePatchErrors :: Id DMOC.MerchantOperatingCity -> [A.Value] -> Environment.Flow [Text]
+rideEditChargePatchErrors merchantOpCityId rules = do
+  rows <- RECC.findAllCurrent merchantOpCityId
+  let domain = LYT.DRIVER_CONFIG LYT.RideEditChargeConfig
+  mbBase <- CADLR.findBaseRolloutByMerchantOpCityAndDomain (cast merchantOpCityId) domain
+  baseLogics <- maybe (pure []) (\base -> map (.logic) <$> CADLE.findByDomainAndVersion domain base.version) mbBase
+  fmap concat . forM (zip [0 ..] rows) $ \(identifier, row) -> do
+    resp <- LYTU.runLogics (baseLogics <> rules) (LYT.Config row Nothing identifier)
+    let rowName = maybe "all tiers" show row.vehicleServiceTier <> ": "
+    pure $ case A.fromJSON resp.result of
+      A.Success (cfg :: LYT.Config DRECC.RideEditChargeConfig) -> map (rowName <>) (SREC.rideEditChargeConfigErrors cfg.config)
+      A.Error err -> [rowName <> Text.pack err]
+
 -- | What is wrong with a city's wallet settings (driver wallet config, ride GST) or its events window
 -- size once @rules@ are applied to its stored TransporterConfig on top of the base patch. Each is
 -- checked only when @rules@ change it, so an unrelated patch is never blocked by settings that were
@@ -1404,7 +1462,10 @@ transporterConfigPatchErrors merchantOpCityId rules = do
                   <$> Wallet.walletClassConfig patched.merchantId.getId merchantOpCityId.getId FAccount.DRIVER
                   <*> CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
               else pure []
-          pure $ walletErrors <> BEWindow.eventsWindowSizeErrors current.eventsWindowSize patched.eventsWindowSize
+          pure $
+            walletErrors
+              <> BEWindow.eventsWindowSizeErrors current.eventsWindowSize patched.eventsWindowSize
+              <> BLowRating.lowRatingThresholdErrors current.lowRatingThreshold patched.lowRatingThreshold
         _ -> pure []
 
 -- { os :: DeviceType,

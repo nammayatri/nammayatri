@@ -1,6 +1,5 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..)) where
 
@@ -8,7 +7,6 @@ import qualified Domain.Types.PayoutConfig
 import qualified Domain.Types.PayoutConfig as DT
 import qualified Domain.Types.VehicleCategory
 import Kernel.Prelude
-import qualified Kernel.Prelude
 import Kernel.Types.Id
 import qualified Lib.ConfigPilot.Interface.Getter as LCP
 import Lib.ConfigPilot.Interface.Types

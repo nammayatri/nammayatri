@@ -23,6 +23,8 @@ module Domain.Action.Dashboard.AppManagement.Pass
     getPurchasedPassPaymentTrips,
     adjustPurchasedPassPaymentTrips,
     terminatePurchasedPassPayment,
+    getPurchasedPassPaymentHistory,
+    getPassHistory,
   )
 where
 
@@ -63,6 +65,7 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
+import qualified SharedLogic.EntityValueLog as SEntityValueLog
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.PassRestore as PassRestore
 import qualified SharedLogic.Payment as SPayment
@@ -275,7 +278,6 @@ getPurchasedPassPaymentTrips merchantShortId opCity purchasedPassPaymentId = do
 adjustPurchasedPassPaymentTrips :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> API.Types.Dashboard.AppManagement.Pass.PurchasedPassPaymentTripsAdjustReq -> Environment.Flow API.Types.Dashboard.AppManagement.Pass.PurchasedPassPaymentTripsResp)
 adjustPurchasedPassPaymentTrips merchantShortId opCity purchasedPassPaymentId req = do
   when (req.delta == 0) $ throwError (InvalidRequest "delta must not be 0")
-  when (abs req.delta > 10000) $ throwError (InvalidRequest "delta must be between -10000 and 10000")
   when (T.null (T.strip req.reason)) $ throwError (InvalidRequest "reason is required")
   let operationId = T.strip req.operationId
   when (T.null operationId) $ throwError (InvalidRequest "operationId is required")
@@ -298,10 +300,15 @@ adjustPurchasedPassPaymentTrips merchantShortId opCity purchasedPassPaymentId re
             unless (payment.status `elem` [Domain.Types.PurchasedPass.Active, Domain.Types.PurchasedPass.PreBooked]) $
               throwError (InvalidRequest $ "Trips can only be adjusted on an active or pre-booked pass, this one is " <> show payment.status)
             entry <- paymentEntry payment >>= fromMaybeM (InvalidRequest "This pass has no trip-based benefit")
-            FRFSPassOverride.remainingTrips payment (DPassOverrideConfig.entryBenefit entry) >>= \case
+            let benefit = DPassOverrideConfig.entryBenefit entry
+            mbCapacity <- FRFSPassOverride.tripCapacity payment benefit req.delta
+            FRFSPassOverride.remainingTrips payment benefit >>= \case
               Nothing -> pure (Left "This pass has unlimited trips")
               Just before
                 | before + req.delta < 0 -> pure . Left $ "Only " <> show before <> " trips left, cannot remove " <> show (negate req.delta)
+                | Just capacity <- mbCapacity,
+                  before + req.delta > capacity ->
+                  pure . Left $ show before <> " trips left and the pass allows at most " <> show capacity <> ", cannot add " <> show req.delta
                 | otherwise -> do
                   logEntry <- logTripAdjustment payment operationId req before
                   let markFailed = void . withTryCatch "adjustPurchasedPassPaymentTrips:markFailed" $ QEntityValueLog.updateByPrimaryKey logEntry {DEntityValueLog.status = DEntityValueLog.FAILED, DEntityValueLog.valueAfter = Just (show before)}
@@ -555,6 +562,39 @@ findPassCategoryInCity passCategoryId merchantOperatingCityId = do
     throwError (InvalidRequest $ "Pass category " <> passCategoryId.getId <> " does not belong to this city")
   pure category
 
+getPurchasedPassPaymentHistory :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.Flow [API.Types.Dashboard.AppManagement.Pass.EntityChangeLogEntry])
+getPurchasedPassPaymentHistory merchantShortId opCity purchasedPassPaymentId mbLimit mbOffset = do
+  merchantOperatingCity <- DPass.findMerchantOperatingCity merchantShortId opCity
+  payment <- findPaymentInCity purchasedPassPaymentId merchantOperatingCity.id
+  entityHistory FRFSPassOverride.passPaymentEntityType payment.id.getId mbLimit mbOffset
+
+getPassHistory :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.Pass.Pass -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.Flow [API.Types.Dashboard.AppManagement.Pass.EntityChangeLogEntry])
+getPassHistory merchantShortId opCity passId mbLimit mbOffset = do
+  merchantOperatingCity <- DPass.findMerchantOperatingCity merchantShortId opCity
+  passEntity <- QPass.findById passId >>= fromMaybeM (InvalidRequest $ "Pass not found: " <> passId.getId)
+  unless (passEntity.merchantOperatingCityId == merchantOperatingCity.id) $
+    throwError (InvalidRequest $ "Pass not found: " <> passId.getId)
+  entityHistory DPass.passEntityType passEntity.id.getId mbLimit mbOffset
+
+entityHistory :: Kernel.Prelude.Text -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.Flow [API.Types.Dashboard.AppManagement.Pass.EntityChangeLogEntry]
+entityHistory entityType entityId mbLimit mbOffset = do
+  (limit, offset) <- SEntityValueLog.boundedPage mbLimit mbOffset
+  map toChangeLogEntry <$> QEntityValueLog.findAllByEntityTypeAndEntityIdPaged entityType entityId limit offset
+  where
+    toChangeLogEntry entry =
+      API.Types.Dashboard.AppManagement.Pass.EntityChangeLogEntry
+        { operationId = entry.operationId,
+          operationType = show entry.operationType,
+          status = show entry.status,
+          delta = entry.delta,
+          valueBefore = entry.valueBefore,
+          valueAfter = entry.valueAfter,
+          reason = entry.reason,
+          actorType = show entry.actorType,
+          actorId = entry.actorId,
+          createdAt = entry.createdAt
+        }
+
 findPaymentInCity :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Environment.Flow Domain.Types.PurchasedPassPayment.PurchasedPassPayment
 findPaymentInCity purchasedPassPaymentId merchantOperatingCityId = do
   payment <- QPurchasedPassPayment.findByPrimaryKey purchasedPassPaymentId >>= fromMaybeM (PurchasedPassPaymentNotFound purchasedPassPaymentId.getId)
@@ -571,8 +611,7 @@ buildTripsResp :: Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> Kern
 buildTripsResp payment mbEntry = do
   let mbBenefit = DPassOverrideConfig.entryBenefit <$> mbEntry
   remainingTripCount <- maybe (pure Nothing) (FRFSPassOverride.remainingTrips payment) mbBenefit
-  effectiveMaximumTripCount <- forM (mbBenefit >>= (.maximumTripCount)) $ \soldCapacity ->
-    max 0 . (soldCapacity +) <$> FRFSPassOverride.netTripAdjustment payment
+  effectiveMaximumTripCount <- maybe (pure Nothing) (\benefit -> FRFSPassOverride.tripCapacity payment benefit 0) mbBenefit
   pure
     API.Types.Dashboard.AppManagement.Pass.PurchasedPassPaymentTripsResp
       { purchasedPassPaymentId = payment.id,

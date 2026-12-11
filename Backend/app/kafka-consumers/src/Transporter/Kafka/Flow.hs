@@ -23,6 +23,7 @@ module Transporter.Kafka.Flow
     newKafkaConsumer,
     newFleetAnalyticsKafkaConsumer,
     newRideEventsKafkaConsumer,
+    newIjBehaviorTickKafkaConsumer,
   )
 where
 
@@ -74,7 +75,9 @@ runPerEventCommit flowRt appEnv kafkaConsumer handler =
     & S.mapM
       ( \(value, key, cr) -> do
           runFlowWithFreshLocalOptions flowRt appEnv $ withTaggedFlow key $ handler value key
-          commitRecord kafkaConsumer cr
+          mbRebalanceErr <- commitRecord kafkaConsumer cr
+          whenJust mbRebalanceErr $ \commitErr ->
+            runFlowWithFreshLocalOptions flowRt appEnv . withTaggedFlow key . logError $ "kafka.commit-skipped-on-rebalance err=" <> show commitErr
       )
     & S.drain
 
@@ -164,6 +167,11 @@ newFleetAnalyticsKafkaConsumer = newKafkaConsumerWith (Consumer.offsetReset Cons
 newRideEventsKafkaConsumer :: AppEnv -> IO Consumer.KafkaConsumer
 newRideEventsKafkaConsumer = newKafkaConsumerWith (Consumer.offsetReset Consumer.Earliest)
 
+-- | Same Earliest offset policy as ride-events so a crash before the first
+-- successful commit still replays BehaviourMetricTick messages.
+newIjBehaviorTickKafkaConsumer :: AppEnv -> IO Consumer.KafkaConsumer
+newIjBehaviorTickKafkaConsumer = newKafkaConsumerWith (Consumer.offsetReset Consumer.Earliest)
+
 newKafkaConsumerWith :: Consumer.Subscription -> AppEnv -> IO Consumer.KafkaConsumer
 newKafkaConsumerWith extraSub appEnv =
   either (error . ("Unable to open a kafka consumer: " <>) . show) id
@@ -171,12 +179,24 @@ newKafkaConsumerWith extraSub appEnv =
       (appEnv.kafkaConsumerCfg.consumerProperties)
       (Consumer.topics appEnv.kafkaConsumerCfg.topicNames <> extraSub)
 
-commitRecord :: Consumer.KafkaConsumer -> ConsumerRecordD -> IO ()
+commitRecord :: Consumer.KafkaConsumer -> ConsumerRecordD -> IO (Maybe Consumer.KafkaError)
 commitRecord kafkaConsumer cr = do
   mbErr <- Consumer.commitOffsetMessage Consumer.OffsetCommit kafkaConsumer cr
   case mbErr of
-    Nothing -> pure ()
-    Just commitErr -> ioError $ userError $ T.unpack $ "fleet analytics offset commit failed: " <> show commitErr
+    Nothing -> pure Nothing
+    Just commitErr
+      | isRebalanceError commitErr -> pure (Just commitErr)
+      | otherwise -> ioError $ userError $ T.unpack $ "kafka offset commit failed: " <> show commitErr
+
+isRebalanceError :: Consumer.KafkaError -> Bool
+isRebalanceError = \case
+  Consumer.KafkaResponseError respErr ->
+    respErr
+      `elem` [ Consumer.RdKafkaRespErrIllegalGeneration,
+               Consumer.RdKafkaRespErrUnknownMemberId,
+               Consumer.RdKafkaRespErrRebalanceInProgress
+             ]
+  _ -> False
 
 ------------------------------------------------------------
 -- Consumer-type → Dhall config name

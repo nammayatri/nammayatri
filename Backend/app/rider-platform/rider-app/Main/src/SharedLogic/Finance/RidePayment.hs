@@ -183,6 +183,7 @@ import qualified Domain.Types.EmailTemplate as DET
 import qualified Domain.Types.FareBreakup as DFareBreakup
 import Domain.Types.Invoice (InvoiceType (Ride, RideCancellation))
 import qualified Domain.Types.Invoice as DInvType
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person
 import qualified "this" Domain.Types.RefundRequest as DRefundRequest
 import Kernel.External.Types (SchedulerFlow)
@@ -196,6 +197,7 @@ import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as Fields
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
+import qualified Lib.Finance.FinanceM as FinanceM (FinanceCtx (..))
 import qualified Lib.Finance.Invoice.Service as FInvoiceService
 import Lib.Finance.Ledger.PayoutSettlement (PayoutLedgerRefs (..))
 import qualified Lib.Finance.Ledger.Service
@@ -443,17 +445,17 @@ buildRiderFinanceCtx merchantId merchantOpCityId currency isOnline riderId refer
 
 applyBookingProviderFieldsToCtx :: DRB.Booking -> FinanceCtx -> FinanceCtx
 applyBookingProviderFieldsToCtx booking ctx =
-  ctx{merchantId = fromMaybe ctx.merchantId booking.issuedById,
-      merchantName = booking.issuedByName <|> ctx.merchantName,
-      issuedByAddress = booking.issuedByAddress <|> ctx.issuedByAddress,
-      supplierName = booking.supplierName <|> ctx.supplierName,
-      supplierAddress = booking.supplierAddress <|> ctx.supplierAddress,
-      supplierGSTIN = booking.supplierGSTIN <|> ctx.supplierGSTIN,
-      supplierVatNumber = booking.supplierTaxNo <|> ctx.supplierVatNumber,
-      supplierId = booking.supplierId <|> ctx.supplierId,
-      merchantGstin = booking.issuedByGstin <|> ctx.merchantGstin,
-      merchantVatNumber = booking.issuedByTaxNo <|> ctx.merchantVatNumber,
-      fromLocationAddress =
+  ctx{FinanceM.merchantId = fromMaybe ctx.merchantId booking.issuedById,
+      FinanceM.merchantName = booking.issuedByName <|> ctx.merchantName,
+      FinanceM.issuedByAddress = booking.issuedByAddress <|> ctx.issuedByAddress,
+      FinanceM.supplierName = booking.supplierName <|> ctx.supplierName,
+      FinanceM.supplierAddress = booking.supplierAddress <|> ctx.supplierAddress,
+      FinanceM.supplierGSTIN = booking.supplierGSTIN <|> ctx.supplierGSTIN,
+      FinanceM.supplierVatNumber = booking.supplierTaxNo <|> ctx.supplierVatNumber,
+      FinanceM.supplierId = booking.supplierId <|> ctx.supplierId,
+      FinanceM.merchantGstin = booking.issuedByGstin <|> ctx.merchantGstin,
+      FinanceM.merchantVatNumber = booking.issuedByTaxNo <|> ctx.merchantVatNumber,
+      FinanceM.fromLocationAddress =
         let addr = booking.fromLocation.address
             nonEmpty = mfilter (not . T.null)
             parts = catMaybes (nonEmpty <$> [addr.door, addr.building, addr.street, nonEmpty addr.area <|> nonEmpty addr.ward, addr.city, addr.state, addr.areaCode, addr.country])
@@ -484,11 +486,12 @@ createRidePaymentLedger ::
   (HighPrecMoney, HighPrecMoney) ->
   HighPrecMoney -> -- platformFee (application fee / commission)
   HighPrecMoney -> -- offerDiscountAmount (charge reduction, 0 for CASHBACK)
+  FB.RideTaxRates (HighPrecMoney, HighPrecMoney) -> -- offerChargesDiscount (the parts of offerDiscountAmount a fixed price paid off each charge and its tax)
   HighPrecMoney -> -- cashbackPayoutAmount (amount to pay back to rider, 0 for DISCOUNT)
   (HighPrecMoney, HighPrecMoney) -> -- (payment charge, its VAT); itemised as a pair on the invoice
   (HighPrecMoney, HighPrecMoney) ->
   m (Either FinanceError RidePaymentLedgerResult)
-createRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee offerDiscountAmount cashbackPayoutAmount (paymentChargeAmount, paymentChargeVatAmount) (cancellationCharge, cancellationTax) = do
+createRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee offerDiscountAmount offerChargesDiscount cashbackPayoutAmount (paymentChargeAmount, paymentChargeVatAmount) (cancellationCharge, cancellationTax) = do
   result <- runFinance ctx $ do
     let (riderSrc, riderDst) =
           if ctx.isOnline
@@ -496,20 +499,20 @@ createRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollV
             else (BuyerControl, OwnerControl)
         postRiderObligation amt ref = void $ transferPending riderSrc riderDst amt ref
         rideFareGross = rideFare + gstAmount
-        rideFareShare = if rideFareGross > 0 then max 0 (rideFareGross - offerDiscountAmount) / rideFareGross else 1
+        rideFareShare = if rideFareGross > 0 then max 0 (rideFareGross - (offerDiscountAmount - FB.chargesDiscountTotal offerChargesDiscount)) / rideFareGross else 1
     postRiderObligation (rideFare * rideFareShare) ridePaymentRefRideFare
     postRiderObligation (gstAmount * rideFareShare) (ridePaymentRefGST taxRegime)
-    postRiderObligation tollFare ridePaymentRefTollFare
-    postRiderObligation tollVatAmount (ridePaymentRefTollVAT taxRegime)
-    postRiderObligation parkingCharge ridePaymentRefParkingCharge
-    postRiderObligation parkingChargeVat (ridePaymentRefParkingVAT taxRegime)
-    postRiderObligation airportEntryFee ridePaymentRefAirportEntryFee
-    postRiderObligation airportEntryFeeTax (ridePaymentRefAirportEntryFeeTax taxRegime)
+    postRiderObligation (tollFare - fst offerChargesDiscount.toll) ridePaymentRefTollFare
+    postRiderObligation (tollVatAmount - snd offerChargesDiscount.toll) (ridePaymentRefTollVAT taxRegime)
+    postRiderObligation (parkingCharge - fst offerChargesDiscount.parking) ridePaymentRefParkingCharge
+    postRiderObligation (parkingChargeVat - snd offerChargesDiscount.parking) (ridePaymentRefParkingVAT taxRegime)
+    postRiderObligation (airportEntryFee - fst offerChargesDiscount.airportEntryFee) ridePaymentRefAirportEntryFee
+    postRiderObligation (airportEntryFeeTax - snd offerChargesDiscount.airportEntryFee) (ridePaymentRefAirportEntryFeeTax taxRegime)
     postRiderObligation platformFee ridePaymentRefPlatformFee
     postRiderObligation paymentChargeAmount ridePaymentRefPaymentCharge
     postRiderObligation paymentChargeVatAmount (ridePaymentRefPaymentChargeVAT taxRegime)
-    postRiderObligation cancellationCharge ridePaymentRefCancellationFee
-    postRiderObligation cancellationTax (ridePaymentRefCancellationGST taxRegime)
+    postRiderObligation (cancellationCharge - fst offerChargesDiscount.cancellationFee) ridePaymentRefCancellationFee
+    postRiderObligation (cancellationTax - snd offerChargesDiscount.cancellationFee) (ridePaymentRefCancellationGST taxRegime)
 
     when (offerDiscountAmount > 0) $
       void $ transferPending BuyerExpense BuyerExternal offerDiscountAmount ridePaymentRefOfferDiscount
@@ -599,18 +602,20 @@ upsertCoreRidePaymentLedger ::
   (HighPrecMoney, HighPrecMoney) ->
   HighPrecMoney -> -- platformFee
   HighPrecMoney -> -- offerDiscountAmount
+  FB.RideTaxRates (HighPrecMoney, HighPrecMoney) -> -- offerChargesDiscount
+  Maybe [Text] -> -- fixedPriceIncludedCharges
   HighPrecMoney -> -- cashbackPayoutAmount
   HighPrecMoney -> -- cancellationCharge (a due folded into this ride's fare; 0 when there is none)
   HighPrecMoney -> -- cancellationTax
   (HighPrecMoney, HighPrecMoney) -> -- (payment charge, its VAT)
   m UpsertCoreLedgerResult
-upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee offerDiscountAmount cashbackPayoutAmount cancellationCharge cancellationTax (paymentChargeAmount, paymentChargeVatAmount) = do
+upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee offerDiscountAmount offerChargesDiscount fixedPriceIncludedCharges cashbackPayoutAmount cancellationCharge cancellationTax (paymentChargeAmount, paymentChargeVatAmount) = do
   let rideId = ctx.referenceId
   existingEntries <- findRidePaymentEntries rideId
   let rideInvoiceRefTypes = coreRidePaymentRefTypes <> (ridePaymentRefCancellationFee : map ridePaymentRefCancellationGST taxRegimes)
       coreEntries = filter (\e -> e.referenceType `elem` rideInvoiceRefTypes) existingEntries
       pendingCoreEntries = filter (\e -> e.status == LE.PENDING) coreEntries
-      newTotal = max 0 (rideFare + gstAmount - offerDiscountAmount) + tollFare + tollVatAmount + parkingCharge + parkingChargeVat + airportEntryFee + airportEntryFeeTax + platformFee + paymentChargeAmount + paymentChargeVatAmount + cancellationCharge + cancellationTax
+      newTotal = max 0 (rideFare + gstAmount - (offerDiscountAmount - FB.chargesDiscountTotal offerChargesDiscount)) + tollFare + tollVatAmount + parkingCharge + parkingChargeVat + airportEntryFee + airportEntryFeeTax + platformFee + paymentChargeAmount + paymentChargeVatAmount + cancellationCharge + cancellationTax - FB.chargesDiscountTotal offerChargesDiscount
       -- Exclude subsidy-absorbed entries (OfferDiscount /
       -- CashbackPayout) from the staleness total comparison: they don't
       -- participate in the rider-obligation suspense and change independently.
@@ -619,6 +624,10 @@ upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare t
           (\e -> e.referenceType `notElem` [ridePaymentRefOfferDiscount, ridePaymentRefCashbackPayout])
           pendingCoreEntries
       oldTotal = sum $ map (.amount) pendingRiderObligationEntries
+      -- A fixed price holds the rider's total at the price whatever the final fare, so a fare change shows only in the discount.
+      oldOfferDiscount = sum [e.amount | e <- pendingCoreEntries, e.referenceType == ridePaymentRefOfferDiscount]
+      -- Ledger amounts pass through a Double, so the stored discount is compared to the paisa.
+      fixedPriceDiscountChanged = isJust fixedPriceIncludedCharges && abs (oldOfferDiscount - offerDiscountAmount) >= 0.01
       doCreate = do
         result <-
           createRidePaymentLedger
@@ -634,6 +643,7 @@ upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare t
             (airportEntryFee, airportEntryFeeTax)
             platformFee
             offerDiscountAmount
+            offerChargesDiscount
             cashbackPayoutAmount
             (paymentChargeAmount, paymentChargeVatAmount)
             (cancellationCharge, cancellationTax)
@@ -654,7 +664,7 @@ upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare t
             logInfo $ "Core ride payment total is zero, skipping create for ride: " <> rideId
             pure UpsertCoreLedgerResult {coreEntryIds = [], invoiceId = Nothing, cancellationEntryIds = [], didCreate = False, didVoidStale = False}
       else
-        if not (null pendingCoreEntries) && newTotal /= oldTotal
+        if not (null pendingCoreEntries) && (newTotal /= oldTotal || fixedPriceDiscountChanged)
           then do
             let staleIds = map (.id) pendingCoreEntries
             voidRidePaymentLedger staleIds
@@ -737,6 +747,7 @@ createFullyDiscountedRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount
       (airportEntryFee, airportEntryFeeTax)
       platformFee
       offerDiscountAmount
+      (pure (0, 0)) -- no charges outside the ride fare are discounted here
       0 -- cashback doesn't apply to fully-discounted flow
       (paymentChargeAmount, paymentChargeVatAmount)
       (cancellationCharge, cancellationTax)
@@ -866,9 +877,10 @@ getWalletBalanceByOwner counterpartyType ownerId = do
 getPayoutEligibilityData ::
   (BeamFlow.BeamFlow m r, MonadFlow m) =>
   CounterpartyType ->
+  Id DMOC.MerchantOperatingCity -> -- the city the payout is made for: its class config applies
   Id Domain.Types.Person.Person ->
   m (HighPrecMoney, [(LE.LedgerEntry, HighPrecMoney)])
-getPayoutEligibilityData counterparty personId = do
+getPayoutEligibilityData counterparty merchantOperatingCityId personId = do
   mbAccount <- getWalletAccountByOwner counterparty personId.getId
   case mbAccount of
     Nothing -> pure (0, [])
@@ -876,7 +888,7 @@ getPayoutEligibilityData counterparty personId = do
       -- The kernel breakdown resolves cutoff policy internally (rider classes have
       -- none, so everything unsettled up to now is redeemable) — this wrapper only
       -- adds the per-entry net view cashback needs.
-      breakdown <- FinanceBalance.getBalanceBreakdown walletAccount []
+      breakdown <- FinanceBalance.getBalanceBreakdown merchantOperatingCityId.getId walletAccount []
       let unsettledEntries = breakdown.redeemableEntries
           entriesWithNet = map (\e -> (e, Lib.Finance.Ledger.Service.entryNetForAccount walletAccount.id e)) unsettledEntries
           totalNet = sum (map snd entriesWithNet)
@@ -1223,7 +1235,7 @@ createRefundRaisedLedger ctx taxRegime refundRequestId splits discountRecovery =
       pure $ Right [e.id]
     Nothing -> do
       result <-
-        runFinance ctx {entityReferenceId = Just refundRequestId.getId, entityReferenceType = Just LE.RefundRequest} $ do
+        runFinance ctx {FinanceM.entityReferenceId = Just refundRequestId.getId, FinanceM.entityReferenceType = Just LE.RefundRequest} $ do
           forM_ splits $ \s -> do
             let (baseRef, vatRef) = refundRefTypesForComponent taxRegime s.component
             void $ transferPending OwnerExpense BuyerControl s.fareAmount baseRef

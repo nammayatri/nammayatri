@@ -12,12 +12,17 @@ module Lib.IncentiveJourney.Domain.Action.Dashboard.Core
     listJourneys,
     createJourney,
     listMilestones,
+    updateMilestoneRewardMetadata,
     statsHistory,
     createCohort,
     listCohortJourneyRows,
     AssignmentView (..),
     AssignmentOptInStatus (..),
     listAssignmentViews,
+    CampaignMembersFilter (..),
+    CampaignMembersSummary (..),
+    CampaignMemberView (..),
+    listCampaignMembers,
     assignUser,
     unassignUser,
     optInUser,
@@ -32,10 +37,11 @@ import qualified Data.HashMap.Strict as HM
 import Data.List (nub, sortOn)
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
-import Data.Time (Day)
+import Data.Time (Day, UTCTime (..))
 import EulerHS.Prelude hiding (id, sortOn)
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Error (GenericError (InvalidRequest))
+import Kernel.Types.Error.BaseError.HTTPError
 import qualified Kernel.Types.Id as ID
 import Kernel.Utils.Common
 import qualified Lib.IncentiveJourney as IJ
@@ -57,7 +63,10 @@ import qualified Lib.IncentiveJourney.Storage.Queries.AutoApplyCohortMappingExtr
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortDetailsExtra as QCDExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourney as QJourney
+import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestone as QMilestone
+import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestoneExtra as QMilestoneExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyStatsExtra as QStats
+import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMapping as QUCM
 import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMappingExtra as QUCMExtra
 
 resolveMerchant ::
@@ -129,6 +138,36 @@ listMilestones handle merchantShortId opCity journeyId mbLimit mbOffset = do
   let limitVal = fromMaybe 20 mbLimit
       offsetVal = fromMaybe 0 mbOffset
   pure $ take limitVal . drop offsetVal $ milestones
+
+-- | Live-campaign retune of rewardMetadata only.
+-- Omitted/null keeps stored metadata. Platform-specific reward validation is injected
+-- so Provider (Cash/SWO/NetOff) and Rider (Coins-only today) stay distinct.
+updateMilestoneRewardMetadata ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  ID.Id DIJM.IncentiveJourneyMilestone ->
+  Maybe Value ->
+  (DIJM.IncentiveJourneyMilestone -> m ()) ->
+  m ()
+updateMilestoneRewardMetadata handle merchantShortId opCity milestoneId mbRewardMetadata validateReward = do
+  (merchant, merchantOpCityId) <- resolveMerchant handle merchantShortId opCity
+  milestone <-
+    QMilestone.findById milestoneId
+      >>= fromMaybeM (InvalidRequest "Incentive journey milestone not found")
+  unless
+    ( milestone.merchantId == Just (ID.cast merchant.id)
+        && milestone.merchantOperatingCityId == Just (ID.cast merchantOpCityId)
+    )
+    $ throwError (InvalidRequest "Milestone does not belong to this merchant/city")
+  case mbRewardMetadata of
+    Nothing -> pure ()
+    Just meta -> do
+      let updated = milestone {DIJM.rewardMetadata = Just meta}
+      validateReward updated
+      QMilestoneExtra.updateRewardMetadata milestoneId (Just meta)
+      handle.clearMilestoneCacheByJourneyId milestone.journeyId
 
 statsHistory ::
   BeamFlow m r =>
@@ -338,6 +377,128 @@ toAssignmentView localTime merchantId merchantOpCityId assignment = do
               }
     _ -> pure Nothing
 
+-- | 404 for an unknown CJM id (members tab); older CJM endpoints keep InvalidRequest.
+data IncentiveJourneyDashboardError
+  = CohortJourneyMappingNotFound Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''IncentiveJourneyDashboardError
+
+instance IsBaseError IncentiveJourneyDashboardError where
+  toMessage = \case
+    CohortJourneyMappingNotFound cjmId -> Just $ "Cohort journey mapping not found: " <> cjmId
+
+instance IsHTTPError IncentiveJourneyDashboardError where
+  toErrorCode = \case
+    CohortJourneyMappingNotFound _ -> "COHORT_JOURNEY_MAPPING_NOT_FOUND"
+  toHttpCode = \case
+    CohortJourneyMappingNotFound _ -> E404
+
+instance IsAPIError IncentiveJourneyDashboardError
+
+-- | optedInFrom (inclusive) / optedInTo (exclusive) are city-local, like the stored UCM.optedInAt.
+data CampaignMembersFilter = CampaignMembersFilter
+  { optInStatus :: Maybe AssignmentOptInStatus,
+    optedInFrom :: Maybe UTCTime,
+    optedInTo :: Maybe UTCTime,
+    enabled :: Maybe Bool,
+    activeNow :: Maybe Bool,
+    userId :: Maybe (ID.Id DIJC.Person),
+    limit :: Maybe Int,
+    offset :: Maybe Int
+  }
+
+-- | Whole-campaign counts (filters and paging do not apply).
+data CampaignMembersSummary = CampaignMembersSummary
+  { total :: Int,
+    optedIn :: Int,
+    invited :: Int,
+    disabled :: Int,
+    expired :: Int,
+    optedInToday :: Int,
+    optInPeriod :: Maybe DCJM.OptInPeriod
+  }
+
+data CampaignMemberView = CampaignMemberView
+  { userId :: ID.Id DIJC.Person,
+    optInStatus :: AssignmentOptInStatus,
+    -- | The cadence snapshot taken at opt-in, else the campaign's; Nothing for Assigned.
+    optInPeriod :: Maybe DCJM.OptInPeriod,
+    optedInAt :: Maybe UTCTime,
+    optedInBy :: Maybe Text,
+    assignedAt :: UTCTime,
+    enabled :: Bool,
+    validTill :: UTCTime,
+    activeNow :: Bool
+  }
+
+-- | Whole-campaign summary + filtered page ordered by (createdAt, id). UCM / CJM times are city-local.
+-- activeNow mirrors CampaignSync.assignmentOccupiesControlFeaturesSlot plus findActiveByUserId's liveness.
+listCampaignMembers ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  ID.Id DCJM.CohortJourneyMapping ->
+  CampaignMembersFilter ->
+  m (CampaignMembersSummary, [CampaignMemberView])
+listCampaignMembers handle merchantShortId opCity cjmId flt = do
+  (merchant, merchantOpCityId) <- resolveMerchant handle merchantShortId opCity
+  cjm <- QCJMExtra.findCohortJourneyMappingById cjmId >>= fromMaybeM (CohortJourneyMappingNotFound cjmId.getId)
+  unless (cjm.merchantId == ID.cast merchant.id && cjm.merchantOperatingCityId == ID.cast merchantOpCityId) $
+    throwError (InvalidRequest "Cohort journey mapping does not belong to this merchant/city")
+  journey <- QJourney.findById cjm.journeyId >>= fromMaybeM (InvalidRequest "Incentive journey not found")
+  timeDiffFromUtc <- handle.getTimeDiffFromUtc merchantOpCityId
+  localNow <- getLocalCurrentTime timeDiffFromUtc
+  rows <- QUCM.findAllByCohortMappingId cjmId
+  let todayStartLocal = UTCTime (utctDay localNow) 0
+      campaignEnd = IJ.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
+      campaignLive = cjm.enabled && localNow >= cjm.startDate && localNow < campaignEnd
+      linkType = fromMaybe DCJM.Assigned cjm.campaignUserLinkType
+      campaignOptInPeriod = IJ.listOptInPeriod cjm
+      toView ucm =
+        CampaignMemberView
+          { userId = ucm.userId,
+            optInStatus = mkAssignmentOptInStatus localNow cjm (Just ucm),
+            optInPeriod = case linkType of
+              DCJM.Assigned -> Nothing
+              DCJM.OptIn -> ucm.optInPeriod <|> campaignOptInPeriod,
+            optedInAt = ucm.optedInAt,
+            optedInBy = ucm.optedInBy,
+            assignedAt = ucm.createdAt,
+            enabled = ucm.enabled,
+            validTill = ucm.validTill,
+            activeNow =
+              campaignLive
+                && ucm.enabled
+                && ucm.validTill >= localNow
+                && (linkType == DCJM.Assigned || IJ.isOptInActiveForLocalTime localNow (Just cjm.startDate) ucm)
+          }
+      views = map toView $ sortOn (\ucm -> (ucm.createdAt, ucm.id.getId)) rows
+      -- One pass over the members; fromEnum turns each condition into a 0/1 increment.
+      tally CampaignMembersSummary {..} v =
+        CampaignMembersSummary
+          { total = total + 1,
+            optedIn = optedIn + fromEnum (v.enabled && v.optInStatus == OptedIn),
+            invited = invited + fromEnum (v.enabled && v.optInStatus == Pending),
+            disabled = disabled + fromEnum (not v.enabled),
+            expired = expired + fromEnum (v.enabled && v.validTill < localNow),
+            optedInToday = optedInToday + fromEnum (maybe False (>= todayStartLocal) v.optedInAt),
+            optInPeriod
+          }
+      summary = foldl' tally (CampaignMembersSummary 0 0 0 0 0 0 campaignOptInPeriod) views
+      matches v =
+        maybe True (== v.optInStatus) flt.optInStatus
+          && maybe True (\from -> maybe False (>= from) v.optedInAt) flt.optedInFrom
+          && maybe True (\to -> maybe False (< to) v.optedInAt) flt.optedInTo
+          && maybe True (== v.enabled) flt.enabled
+          && maybe True (== v.activeNow) flt.activeNow
+          && maybe True (== v.userId) flt.userId
+      limitVal = max 1 . min 500 $ fromMaybe 50 flt.limit
+      offsetVal = max 0 $ fromMaybe 0 flt.offset
+      page = take limitVal . drop offsetVal $ filter matches views
+  pure (summary, page)
+
 assignUser ::
   BeamFlow m r =>
   ServiceHandle m ->
@@ -363,14 +524,12 @@ assignUser handle merchantShortId opCity personId cjmId enabled validTill notFou
   localTime <- getLocalCurrentTime timeDiffFromUtc
   let endDate = IJ.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
       linkType = fromMaybe DCJM.Assigned cjm.campaignUserLinkType
+      -- OptIn: clamp to exclusive streak end (same as optInUser). Assigned keeps long validTill.
+      cappedValidTill = if linkType == DCJM.OptIn then min validTill endDate else validTill
   when (localTime >= endDate) $
     throwError (InvalidRequest "Cohort journey mapping has expired")
-  -- OptIn only: same bound as optInUser. Assigned keeps long validTill (eval still
-  -- streak-gated; list-ensure tags use min(ucmTill, streakEnd)).
-  when (linkType == DCJM.OptIn && validTill > endDate) $
-    throwError (InvalidRequest "validTill must be on or before the cohort journey end")
   assertControlFeaturesSlotAvailable handle personId cjm
-  ucm <- QUCMExtra.upsertUserCohortMapping personId cjmId enabled validTill
+  ucm <- QUCMExtra.upsertUserCohortMapping personId cjmId enabled cappedValidTill
   handle.clearAssignmentCacheByPersonId personId
   -- Disabled UCM: clear tag. Unassign also clears optedInAt — re-invite starts Pending.
   -- Re-enable with enabled=True: OptIn tag only when period-active; Assigned still syncs via mkHotPathSync.
@@ -424,14 +583,14 @@ optInUser handle merchantShortId opCity personId cjmId mbReqOptInPeriod validTil
   localTime <- getLocalCurrentTime timeDiffFromUtc
   let endDate = IJ.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
       optInPeriod = IJ.resolveCampaignOptInPeriod cjm mbReqOptInPeriod
+      -- Same as driver UI: clamp overshooting invite/request validTill to exclusive end.
+      cappedValidTill = min validTill endDate
   when (localTime >= endDate) $
     throwError (InvalidRequest "Cohort journey mapping has expired")
-  when (validTill > endDate) $
-    throwError (InvalidRequest "validTill must be on or before the cohort journey end")
-  when (validTill <= localTime) $
+  when (cappedValidTill <= localTime) $
     throwError (InvalidRequest "validTill must be in the future")
   assertControlFeaturesSlotAvailable handle personId cjm
-  ucm <- QUCMExtra.markUserCohortMappingOptedIn personId cjmId optInPeriod validTill localTime optedInBy
+  ucm <- QUCMExtra.markUserCohortMappingOptedIn personId cjmId optInPeriod cappedValidTill localTime optedInBy
   handle.clearAssignmentCacheByPersonId personId
   -- Tag: min(campaign end, period end, stored UCM.validTill). Mark keeps max(existing, req).
   let tagValidTill =

@@ -792,11 +792,32 @@ types:
     - tollFareTaxWithCurrency: Maybe PriceAPIEntity
     - discountWithCurrency: Maybe PriceAPIEntity
     - negotiatedFareDeltaWithCurrency: Maybe PriceAPIEntity
+    - schedulingChargeWithCurrency: Maybe PriceAPIEntity
+    - petChargesWithCurrency: Maybe PriceAPIEntity
+    - luggageChargeWithCurrency: Maybe PriceAPIEntity
+    - stopChargesWithCurrency: Maybe PriceAPIEntity
+    - priorityChargesWithCurrency: Maybe PriceAPIEntity
+    - addOnChargesWithCurrency: Maybe PriceAPIEntity
+    - driverAllowanceWithCurrency: Maybe PriceAPIEntity
+    - airportConvenienceFeeWithCurrency: Maybe PriceAPIEntity
+    - insuranceChargeWithCurrency: Maybe PriceAPIEntity
+    - returnFeeChargeWithCurrency: Maybe PriceAPIEntity
+    - boothChargeWithCurrency: Maybe PriceAPIEntity
+    - rideEditChargeWithCurrency: Maybe PriceAPIEntity
+    - cardChargeWithCurrency: Maybe PriceAPIEntity
+    - paymentProcessingFeeWithCurrency: Maybe PriceAPIEntity
+    - paymentProcessingFeeTaxWithCurrency: Maybe PriceAPIEntity
+    - parkingChargeTaxWithCurrency: Maybe PriceAPIEntity
+    - conditionalChargesWithCurrency: Maybe PriceAPIEntity
+    - customerGateFeesWithCurrency: Maybe PriceAPIEntity
+    - negativeFareAdjustmentWithCurrency: Maybe PriceAPIEntity
+    - businessDiscountWithCurrency: Maybe PriceAPIEntity
+    - personalDiscountWithCurrency: Maybe PriceAPIEntity
     - waitingChargePerMin: Maybe HighPrecMoney
     - freeWaitingTimeInMinutes: Maybe Int
     - updatedAt: UTCTime
   FareParametersDetails:
-    - enum: "ProgressiveDetails FParamsProgressiveDetails, SlabDetails FParamsSlabDetails, RentalDetails FParamsRentalDetails, InterCityDetails FParamsInterCityDetails, AmbulanceDetails FParamsAmbulanceDetails"
+    - enum: "ProgressiveDetails FParamsProgressiveDetails, SlabDetails FParamsSlabDetails, RentalDetails FParamsRentalDetails, InterCityDetails FParamsInterCityDetails, AmbulanceDetails FParamsAmbulanceDetails, SharedRouteDetails FParamsSharedRouteDetails"
   FParamsProgressiveDetails:
     - deadKmFare: Money
     - extraKmFare: Maybe Money
@@ -822,12 +843,20 @@ types:
     - extraDistance: Meters
     - extraDistanceWithUnit: Distance
     - extraDuration: Seconds
+  FParamsSharedRouteDetails:
+    - distanceFare: PriceAPIEntity
+    - timeFare: PriceAPIEntity
+    - seatsFare: PriceAPIEntity
+    - seatsCharged: Int
+    - occupancyDiscount: PriceAPIEntity
+    - pricedForSeat: Bool
   FParamsInterCityDetails:
     - timeFare: PriceAPIEntity
     - distanceFare: PriceAPIEntity
     - pickupCharge: PriceAPIEntity
     - extraDistanceFare: PriceAPIEntity
     - extraTimeFare: PriceAPIEntity
+    - stateEntryPermitCharges: Maybe PriceAPIEntity
 
   RideFlowDebugRes:
     - currentStage: FlowStage

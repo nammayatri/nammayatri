@@ -1,5 +1,3 @@
-{-# LANGUAGE DeriveAnyClass #-}
-
 -- | Port of @ny-connectors/connectors/src/i18n/types.ts@ (the @LanguageStrings@
 -- interface) and @SupportedLanguage@.
 --

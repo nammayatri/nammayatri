@@ -12,7 +12,7 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Tools.Auth.Common (verifyPerson, cleanCachedTokens, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
+module Tools.Auth.Common (verifyPerson, cleanCachedTokens, cleanCachedToken, clearTokenCache, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
 
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RegistrationToken as DR
@@ -184,13 +184,33 @@ cleanCachedTokens ::
   ) =>
   Id DP.Person ->
   m ()
-cleanCachedTokens personId = do
-  regTokens <- QR.findAllByPersonId personId
-  for_ regTokens $ \regToken -> do
-    key <- authTokenCacheKey regToken.token
-    void $ Redis.del key
-    activityKey <- tokenActivityCacheKey regToken.token
-    void $ Redis.del activityKey
+cleanCachedTokens personId = QR.findAllByPersonId personId >>= clearTokenCache
+
+-- | Drop the Redis auth and activity entries for already-fetched tokens, so a caller handling
+-- many people can load all their tokens in one query instead of one per person.
+clearTokenCache ::
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  [DR.RegistrationToken] ->
+  m ()
+clearTokenCache regTokens =
+  for_ regTokens $ \regToken -> cleanCachedToken regToken.token
+
+-- | Drop the Redis cache (auth + activity) for a single token, leaving the
+-- person's other sessions untouched. Used on logout so one session can be
+-- ended without evicting the others.
+cleanCachedToken ::
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  RegToken ->
+  m ()
+cleanCachedToken token = do
+  key <- authTokenCacheKey token
+  void $ Redis.del key
+  activityKey <- tokenActivityCacheKey token
+  void $ Redis.del activityKey
 
 checkPasswordExpiry ::
   ( BeamFlow m r,
@@ -224,4 +244,8 @@ checkForcedPasswordChange ::
   m ()
 checkForcedPasswordChange person =
   when (person.forcePasswordChange == Just True) $
-    throwError PasswordChangeRequired
+    -- A super-admin force reset can only be completed through the emailed link, so a leaked
+    -- current password cannot complete it; an admin-assigned temporary password uses the popup.
+    if person.forcePasswordResetViaEmail == Just True
+      then throwError PasswordResetEmailRequired
+      else throwError PasswordChangeRequired

@@ -1,5 +1,3 @@
-{-# LANGUAGE StandaloneDeriving #-}
-
 module Storage.Beam.InterCityTravelCities.InterCityTravelCities where
 
 import qualified Database.Beam as B

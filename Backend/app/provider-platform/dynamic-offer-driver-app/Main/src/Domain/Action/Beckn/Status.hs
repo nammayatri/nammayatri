@@ -84,6 +84,9 @@ handler transporterId req = withDynamicLogLevel "bpp-status-domain" $ do
               bookingDetails <- SyncRide.fetchBookingDetails ride booking
               bookingReallocationInfo <- SyncRide.fetchBookingReallocationInfo (Just ride) booking
               pure $ BookingReallocationBuildReq DBookingReallocationBuildReq {bookingDetails, bookingReallocationInfo}
+            DBooking.RESCHEDULED ->
+              -- The rider app closed this booking itself when its replacement was confirmed; it is not cancelled.
+              throwError (InvalidRequest $ "Booking was rescheduled: " <> booking.id.getId)
             _ -> do
               bookingDetails <- SyncRide.fetchBookingDetails ride booking
               SyncRide.BookingCancelledInfo {..} <- SyncRide.fetchBookingCancelledInfo (Just ride)
@@ -107,6 +110,10 @@ handler transporterId req = withDynamicLogLevel "bpp-status-domain" $ do
         DBooking.REALLOCATED -> do
           logDebug $ "BPP_STATUS_DEBUG: ERROR: REALLOCATED booking without ride record: " <> booking.id.getId
           throwError (RideNotFound $ "BookingId: " <> booking.id.getId)
+        DBooking.RESCHEDULED -> do
+          -- The rider app closed this booking itself when its replacement was confirmed.
+          logDebug $ "BPP_STATUS_DEBUG: RESCHEDULED booking has no status to sync: " <> booking.id.getId
+          throwError (InvalidRequest $ "Booking was rescheduled: " <> booking.id.getId)
   logDebug $ "BPP_STATUS_DEBUG: Sending response for booking: " <> booking.id.getId
   pure DStatusRes {transporter, booking, info}
   where

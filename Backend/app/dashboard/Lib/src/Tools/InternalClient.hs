@@ -38,6 +38,10 @@ module Tools.InternalClient
     callBPPInternalCreatePerson,
     SendWelcomeEmailReq (..),
     callBPPInternalSendWelcomeEmail,
+    PasswordEmailKind (..),
+    SendPasswordResetEmailReq (..),
+    callBPPInternalSendPasswordResetEmail,
+    callBAPInternalSendPasswordResetEmail,
   )
 where
 
@@ -281,7 +285,8 @@ callBPPInternalCreatePerson merchantShortId city req = do
 data SendWelcomeEmailReq = SendWelcomeEmailReq
   { email :: Text,
     roleName :: Text,
-    password :: Text
+    password :: Text,
+    resetPasswordLink :: Maybe Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -316,3 +321,69 @@ callBPPInternalSendWelcomeEmail merchantShortId city req = do
   dataServer <- maybe (throwError $ InternalError "DRIVER_OFFER_BPP data server not found") pure mbDataServer
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   callApiUnwrappingApiError (identity @Error) Nothing Nothing (Just internalEndPointHashMap) dataServer.url (sendWelcomeEmailClient merchantShortId city (Just dataServer.token) req) "callBPPInternalSendWelcomeEmail" (Proxy :: Proxy Raw)
+
+-- Force password reset email
+
+-- | Mirror of the @PasswordEmailKind@ in both apps' Domain.Action.Internal.SendPasswordResetEmail.
+-- Constructor names are the wire contract.
+data PasswordEmailKind = FORCE_RESET | FORGOT_PASSWORD | PASSWORD_CHANGED
+  deriving stock (Show, Eq, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+-- | Mirror of the @SendPasswordResetEmailReq@ in both apps. Field names are the wire contract.
+-- @resetLink@ carries a one-time secret: never log it.
+data SendPasswordResetEmailReq = SendPasswordResetEmailReq
+  { email :: Text,
+    kind :: Maybe PasswordEmailKind,
+    resetLink :: Maybe Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+type SendPasswordResetEmailAPI =
+  "internal"
+    :> "sendPasswordResetEmail"
+    :> Capture "merchantShortId" Text
+    :> Capture "city" City.City
+    :> Header "api-key" Text
+    :> ReqBody '[JSON] SendPasswordResetEmailReq
+    :> Post '[JSON] APISuccess
+
+sendPasswordResetEmailClient :: Text -> City.City -> Maybe Text -> SendPasswordResetEmailReq -> Euler.EulerClient APISuccess
+sendPasswordResetEmailClient = Euler.client (Proxy @SendPasswordResetEmailAPI)
+
+-- | For a driver-app merchant: @merchantShortId@ is its own (X_PARTNER) short id.
+callBPPInternalSendPasswordResetEmail ::
+  ( CoreMetrics m,
+    HasFlowEnv m r '["dataServers" ::: [DSN.DataServer]],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  City.City ->
+  SendPasswordResetEmailReq ->
+  m APISuccess
+callBPPInternalSendPasswordResetEmail merchantShortId city req = do
+  dataServers <- asks (.dataServers)
+  let mbDataServer = find (\s -> s.name == DSN.DRIVER_OFFER_BPP) dataServers
+  dataServer <- maybe (throwError $ InternalError "DRIVER_OFFER_BPP data server not found") pure mbDataServer
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  callApiUnwrappingApiError (identity @Error) Nothing Nothing (Just internalEndPointHashMap) dataServer.url (sendPasswordResetEmailClient merchantShortId city (Just dataServer.token) req) "callBPPInternalSendPasswordResetEmail" (Proxy :: Proxy Raw)
+
+-- | For a rider-app merchant: @merchantShortId@ is its own (X) short id.
+callBAPInternalSendPasswordResetEmail ::
+  ( CoreMetrics m,
+    HasFlowEnv m r '["dataServers" ::: [DSN.DataServer]],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  City.City ->
+  SendPasswordResetEmailReq ->
+  m APISuccess
+callBAPInternalSendPasswordResetEmail merchantShortId city req = do
+  dataServers <- asks (.dataServers)
+  let mbDataServer = find (\s -> s.name == DSN.APP_BACKEND) dataServers
+  dataServer <- maybe (throwError $ InternalError "APP_BACKEND data server not found") pure mbDataServer
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  callApiUnwrappingApiError (identity @Error) Nothing Nothing (Just internalEndPointHashMap) dataServer.url (sendPasswordResetEmailClient merchantShortId city (Just dataServer.token) req) "callBAPInternalSendPasswordResetEmail" (Proxy :: Proxy Raw)

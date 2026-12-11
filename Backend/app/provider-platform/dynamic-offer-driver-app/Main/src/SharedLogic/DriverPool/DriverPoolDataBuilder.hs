@@ -8,6 +8,7 @@ where
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.List as DL
 import Data.Ord (Down (..))
+import qualified Data.Set as Set
 import qualified Domain.Types.DriverBankAccount as Fields
 import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified Domain.Types.FleetOwnerInformation as Fields
@@ -93,14 +94,18 @@ rebuildDriverPoolDataIfStale driverId = do
         mbLatest = listToMaybe $ DL.sortOn (Down . (.lastUpdatedAt)) copies
     whenJust mbDriverInfo $ \driverInfo ->
       whenJust mbLatest $ \latest -> do
-        let isStale :: DriverPoolData -> Bool
-            isStale dpd = dpd.enabled /= driverInfo.enabled || dpd.blocked /= driverInfo.blocked || dpd.subscribed /= driverInfo.subscribed
+        -- Soft tiers compared as sets: search only checks membership, so order and duplicates don't
+        -- matter, and Nothing and Just [] both mean no soft block (search reads fromMaybe []), so old
+        -- Just [] rows don't log a false "differs" error.
+        let softTiers = Set.fromList . fromMaybe []
+            isStale :: DriverPoolData -> Bool
+            isStale dpd = dpd.enabled /= driverInfo.enabled || dpd.blocked /= driverInfo.blocked || dpd.subscribed /= driverInfo.subscribed || softTiers dpd.softBlockStiers /= softTiers driverInfo.softBlockStiers
         when (any isStale copies) $ do
-          logError $ "rebuildDriverPoolDataIfStale: LTS enabled/blocked/subscribed differs from DB, rebuilding for driver " <> driverId.getId
+          logError $ "rebuildDriverPoolDataIfStale: LTS enabled/blocked/subscribed/softBlockStiers differs from DB, rebuilding for driver " <> driverId.getId
           now <- getClockTimeInMs
           Redis.withLTSRedis $ Redis.del key
           void $ Redis.runOnAllPeerLTSRedis $ Redis.del key
-          setDriverPoolDataByCloud deploymentCloudType latest {enabled = driverInfo.enabled, blocked = driverInfo.blocked, subscribed = driverInfo.subscribed, lastUpdatedAt = Just now}
+          setDriverPoolDataByCloud deploymentCloudType latest {enabled = driverInfo.enabled, blocked = driverInfo.blocked, subscribed = driverInfo.subscribed, softBlockStiers = driverInfo.softBlockStiers, lastUpdatedAt = Just now}
 
 -- | Build DriverPoolData from DB tables for drivers that don't have a Redis key yet.
 -- Always fetches: driver_information, vehicle, person, fleet_driver_association
@@ -140,7 +145,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
   let fleetOwnerIdMap = HashMap.fromList $ map (\fa -> (cast fa.driverId, fa.fleetOwnerId)) allFleetAssocs
       fleetAssocs = if isPrepaidEnabled || onlinePayment then allFleetAssocs else []
       faMap = HashMap.fromList $ map (\fa -> (cast fa.driverId, fa)) fleetAssocs
-      fleetOwnerPersonIds = DL.nub $ map (\fa -> Id @Person.Person fa.fleetOwnerId) fleetAssocs
+      fleetOwnerPersonIds = DL.nub $ map (\fa -> Id @Person.Person fa.fleetOwnerId) allFleetAssocs
 
   bankAccounts <-
     if onlinePayment
@@ -150,20 +155,21 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
 
   fleetOwnerInfos <- if null fleetOwnerPersonIds then pure [] else QFOI.findAllByPrimaryKeys fleetOwnerPersonIds
   let fleetOwnerFOIMap = HashMap.fromList $ map (\foi -> (foi.fleetOwnerPersonId, foi)) fleetOwnerInfos
+      companyOwnershipMap = HashMap.fromList $ map (\fa -> (cast fa.driverId, QFDA.companyOwnershipOfFleet (HashMap.lookup (Id @Person.Person fa.fleetOwnerId) fleetOwnerFOIMap))) allFleetAssocs
 
   walletBalances <- Migrations.fetchWalletBalances personIds
 
   now <- getClockTimeInMs
   nowUtc <- getCurrentTime
-  pure $ mapMaybe (buildOne now nowUtc diMap vMap pMap baMap faMap fleetOwnerIdMap fleetOwnerFOIMap walletBalances) driverIds
+  pure $ mapMaybe (buildOne now nowUtc diMap vMap pMap baMap faMap fleetOwnerIdMap companyOwnershipMap fleetOwnerFOIMap walletBalances) driverIds
   where
-    buildOne now nowUtc diMap vMap pMap baMap faMap fleetOwnerIdMap fleetOwnerFOIMap walletBalances did = do
+    buildOne now nowUtc diMap vMap pMap baMap faMap fleetOwnerIdMap companyOwnershipMap fleetOwnerFOIMap walletBalances did = do
       di <- HashMap.lookup did diMap
       v <- HashMap.lookup did vMap
       p <- HashMap.lookup did pMap
       let fa = HashMap.lookup did faMap
-      let effectiveBa = case fa of
-            Just assoc -> HashMap.lookup (Id @Person.Person assoc.fleetOwnerId) baMap
+      let effectiveBa = case fa >>= \assoc -> QFDA.financeFleetOwnerIdFor (QFDA.companyOwnershipOfFleet (HashMap.lookup (Id @Person.Person assoc.fleetOwnerId) fleetOwnerFOIMap)) assoc.fleetOwnerId of
+            Just fleetOwnerId -> HashMap.lookup (Id @Person.Person fleetOwnerId) baMap
             Nothing -> HashMap.lookup (cast did :: Id Person.Person) baMap
       let fleetOwnerEnableCashRide = fa >>= \assoc -> HashMap.lookup (Id @Person.Person assoc.fleetOwnerId) fleetOwnerFOIMap >>= (.enableCashRide)
           cashRideEnabled = QFDA.effectiveEnableCashRide nowUtc di.enableCashRide fa fleetOwnerEnableCashRide
@@ -175,6 +181,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             mode = di.mode,
             onRide = di.onRide,
             onRideTripCategory = show <$> di.onRideTripCategory,
+            onNudgeRide = di.onNudgeRide,
             hasAdvanceBooking = Just di.hasAdvanceBooking,
             latestScheduledBooking = di.latestScheduledBooking,
             latestScheduledPickup = di.latestScheduledPickup,
@@ -217,6 +224,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             mYManufacturing = v.mYManufacturing,
             safetyPlusEnabled = Just False,
             fleetOwnerId = HashMap.lookup did fleetOwnerIdMap,
+            companyOwnership = HashMap.lookup did companyOwnershipMap,
             driverTripEndLocation = di.driverTripEndLocation,
             hasRideStarted = di.hasRideStarted,
             airConditionScore = di.airConditionScore,

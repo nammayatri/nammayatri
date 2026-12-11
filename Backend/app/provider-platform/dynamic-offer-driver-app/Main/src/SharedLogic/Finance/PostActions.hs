@@ -27,6 +27,7 @@ import qualified Environment
 import Kernel.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CH
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fork, logError)
@@ -42,10 +43,14 @@ import Storage.Beam.IncentiveJourney ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 
 -- | What the hook needs beyond the finance kernel: taking a driver offline below the wallet floor
---   changes driver mode (ClickHouse fleet counters + IJ onlineMinutes closed-session publish).
+--   changes driver mode (ClickHouse fleet counters + IJ onlineMinutes closed-session publish;
+--   atlas_kafka for ping-based onlineMinutes banking on OFFLINE).
 type PostActionsEnv r =
   ( HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    HasField "kafkaClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "kafkaClickhouseEnv" r CH.ClickhouseEnv,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   )
 

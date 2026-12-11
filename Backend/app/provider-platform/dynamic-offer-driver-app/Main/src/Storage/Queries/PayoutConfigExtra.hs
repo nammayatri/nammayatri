@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.PayoutConfigExtra where
 
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as Common
@@ -8,14 +5,12 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.PayoutConfig as DPC
 import qualified Domain.Types.VehicleCategory as DVC
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, getCurrentTime)
 import qualified Sequelize as Se
 import Storage.Beam.PayoutConfig as Beam
-import Storage.Queries.OrphanInstances.PayoutConfig
+import Storage.Queries.OrphanInstances.PayoutConfig ()
 
 -- Extra code goes here --
 

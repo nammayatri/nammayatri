@@ -28,7 +28,8 @@ module Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate
     RCActivationSource (..),
     removeVehicle,
     deactivateRC,
-    endAllRCAssociationsAndRemoveVehicle,
+    endRCAssociationsAndRemoveVehicle,
+    RCScope (..),
     deleteRC,
     getAllLinkedRCs,
     LinkedRC (..),
@@ -56,6 +57,7 @@ import qualified Domain.Types.DocumentVerificationConfig as ODC
 import qualified Domain.Types.DriverFlowStatus as DDFS
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverRCAssociation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeVerification as Domain
 import qualified Domain.Types.IdfyVerification as Domain
 import qualified Domain.Types.Image as Image
@@ -79,8 +81,10 @@ import Kernel.External.Encryption
 import Kernel.External.Types (Language (..), SchedulerFlow, ServiceFlow, VerificationFlow)
 import qualified Kernel.External.Verification.Types as VT
 import Kernel.Prelude hiding (find)
+import qualified Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Documents as Documents
@@ -96,7 +100,8 @@ import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import qualified SharedLogic.Analytics as Analytics
 import SharedLogic.DriverOnboarding
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
 import qualified SharedLogic.FleetDriverSettings as FDS
@@ -108,8 +113,8 @@ import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import Storage.DocumentVault (DocumentVault)
 import qualified Storage.Queries.DriverInformation as DIQuery
 import Storage.Queries.DriverRCAssociation (buildRcHM)
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
@@ -234,7 +239,17 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
 
   let isTtenCertificate = isJust req.udinNumber
-  documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just ODC.VehicleRegistrationCertificate, vehicleCategory = Just (fromMaybe DVC.CAR req.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show ODC.VehicleRegistrationCertificate))
+  documentVerificationConfig <-
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = fromMaybe personId mbFleetOwnerId,
+            docsRequired = DocConfigs.Vehicle,
+            documentType = Just ODC.VehicleRegistrationCertificate,
+            vehicleCategory = Just (fromMaybe DVC.CAR req.vehicleCategory)
+          }
+      >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show ODC.VehicleRegistrationCertificate))
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   unless isTtenCertificate $ do
     let regexRules = getRegexRulesFromDocumentConfig documentVerificationConfig
@@ -345,9 +360,12 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
         Nothing <$ case req.vehicleDetails of
           Just vDetails@DriverVehicleDetails {..} -> do
             merchantOpCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
-            vehicleDetails <-
-              CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel vehicleModelYear
-                |<|>| CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel Nothing
+            let rcFleetOwnerId = mbFleetOwnerId <|> (if isFleetRole person.role then Just personId else Nothing)
+            onboardingType <- FDA.findVehicleOnboardingType ((.getId) <$> rcFleetOwnerId) personId
+            let vehicleType = Just (DFO.onboardingVehicleType onboardingType)
+            makeModelRows <- CQVD.findAllByMakeAndModelForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel
+            let rowFor year rowVehicleType = DL.find (\row -> row.year == year && row.vehicleType == rowVehicleType) makeModelRows
+                vehicleDetails = rowFor vehicleModelYear vehicleType <|> rowFor Nothing vehicleType <|> rowFor vehicleModelYear Nothing <|> rowFor Nothing Nothing
             let mbVehicleVariant =
                   (vehicleDetails <&> (.vehicleVariant)) <|> transporterConfig.missingMappingFallbackVariant
             void $ onVerifyRCHandler person (buildRCVerificationResponse vehicleDetails vehicleColour vehicleManufacturer vehicleModel req.vehicleCategory req.vehicleClass) req.vehicleCategory mbAirConditioned req.imageId req.imageId2 mbVehicleVariant vehicleDoors vehicleSeatBelts req.dateOfRegistration vDetails.vehicleModelYear mbOxygen mbVentilator Nothing (Just imageExtractionValidation) (Just encryptedRC) req.imageId Nothing Nothing (not autoApproved)
@@ -513,7 +531,7 @@ mkMorthVerificationEntity person requestId docType documentNumber status issueDa
         updatedAt = now
       }
 
-onVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Person.Person -> Maybe VerificationReqRecord -> VT.RCVerificationResponse -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Int -> Maybe Text -> Maybe VT.VerificationService -> Maybe DVC.VehicleCategory -> m AckResponse
+onVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, CH.HasClickhouseEnv CH.ATLAS_KAFKA m, HasKafkaProducer r, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg), HasField "documentVault" r (Maybe DocumentVault)) => Person.Person -> Maybe VerificationReqRecord -> VT.RCVerificationResponse -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Int -> Maybe Text -> Maybe VT.VerificationService -> Maybe DVC.VehicleCategory -> m AckResponse
 onVerifyRC person mbVerificationReq rcVerificationResponse mbRemPriorityList mbImageExtractionValidation mbEncryptedRC imageId mbImageId2 mbRetryCnt mbReqStatus mbServiceName mbVehicleCategoryFromSyncRequest = do
   if maybe False (\req -> req.imageExtractionValidation == Domain.Skipped && compareRegistrationDates rcVerificationResponse.registrationDate req.issueDateOnDoc) mbVerificationReq
     then do
@@ -534,7 +552,7 @@ onVerifyRC person mbVerificationReq rcVerificationResponse mbRemPriorityList mbI
       void $ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned (maybe imageId (.documentImageId1) mbVerificationReq) mbImageId2' Nothing Nothing Nothing Nothing Nothing mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation' mbEncryptedRC' imageId mbRetryCnt mbReqStatus False
       return Ack
 
-onVerifyRCHandler :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Person.Person -> VT.RCVerificationResponse -> Maybe DVC.VehicleCategory -> Maybe Bool -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe DV.VehicleVariant -> Maybe Int -> Maybe Int -> Maybe UTCTime -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe Int -> Maybe Text -> Bool -> m ()
+onVerifyRCHandler :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, CH.HasClickhouseEnv CH.ATLAS_KAFKA m, HasKafkaProducer r, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg), HasField "documentVault" r (Maybe DocumentVault)) => Person.Person -> VT.RCVerificationResponse -> Maybe DVC.VehicleCategory -> Maybe Bool -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe DV.VehicleVariant -> Maybe Int -> Maybe Int -> Maybe UTCTime -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe Int -> Maybe Text -> Bool -> m ()
 onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned mbDocumentImageId mbDocumentImageId2 mbVehicleVariant mbVehicleDoors mbVehicleSeatBelts mbDateOfRegistration mbVehicleModelYear mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation mbEncryptedRC imageId mbRetryCnt mbReqStatus' isDriverProvidedVehicleDetails = do
   let mbGrossVehicleWeight = rcVerificationResponse.grossVehicleWeight
       mbUnladdenWeight = rcVerificationResponse.unladdenWeight
@@ -551,7 +569,17 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
       rcInput = createRCInput mbVehicleCategory mbFleetOwnerId mbDocumentImageId mbDocumentImageId2 mbDateOfRegistration mbVehicleModelYear mbGrossVehicleWeight mbUnladdenWeight
       expiryFailures = getExpiryFailures transporterConfig rcInput now
       allFailures = failures <> expiryFailures
-  rcDocumentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just ODC.VehicleRegistrationCertificate, vehicleCategory = Just (fromMaybe DVC.CAR mbVehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show ODC.VehicleRegistrationCertificate))
+  rcDocumentVerificationConfig <-
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = person.merchantOperatingCityId,
+            requestorId = maybe person.id Id mbFleetOwnerId,
+            docsRequired = DocConfigs.Vehicle,
+            documentType = Just ODC.VehicleRegistrationCertificate,
+            vehicleCategory = Just (fromMaybe DVC.CAR mbVehicleCategory)
+          }
+      >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show ODC.VehicleRegistrationCertificate))
   let nonTransportRejected = rcDocumentVerificationConfig.allowNonTransportVehicle == Just False && rcInput.rcVehicleType == Just VT.NonTransport
   mVehicleRC <- do
     case mbVehicleVariant of
@@ -560,7 +588,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
           (return Nothing)
           ((Just <$>) . createVehicleRC nonTransportRejected person.merchantId person.merchantOperatingCityId rcInput vehicleVariant allFailures)
           (encrypt `mapM` rcVerificationResponse.registrationNumber)
-      Nothing -> buildRC person.merchantId person.merchantOperatingCityId rcInput allFailures
+      Nothing -> buildRC person.merchantId person.merchantOperatingCityId rcDocumentVerificationConfig rcInput allFailures
   if isNothing mbVehicleVariant && mbRemPriorityList /= Just [] && isJust mbRemPriorityList && (mVehicleRC <&> (.verificationStatus)) == Just Documents.MANUAL_VERIFICATION_REQUIRED
     then do
       flip (maybe (logError "imageExtrationValidation flag or encryptedRC or registrationNumber is null in onVerifyRCHandler. Not proceeding with alternate service providers !!!!!!!!!" >> initiateRCCreation transporterConfig mVehicleRC now mbFleetOwnerId allFailures)) ((,,,) <$> mbImageExtractionValidation <*> mbEncryptedRC <*> mbRemPriorityList <*> rcVerificationResponse.registrationNumber) $
@@ -708,6 +736,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
           rc <- RCQuery.findByRCAndExpiry vehicleRC.certificateNumber vehicleRC.fitnessExpiry >>= fromMaybeM (RCNotFound (fromMaybe "" rcVerificationResponse.registrationNumber))
           -- RC images are uploaded before the RC exists; the vehicle link is written once the row is known.
           ImageQuery.updateRcIdByIds (Just rc.id.getId) (vehicleRC.documentImageId : maybeToList vehicleRC.documentImageId2)
+          void $ withTryCatch "initiateRCCreation:dropImagesProcessingAccess" $ dropImagesProcessingAccess (vehicleRC.documentImageId : maybeToList vehicleRC.documentImageId2)
           saveRCVersionMetadata rc
           -- Create reminders only for non-INVALID RCs
           unless isInvalid $ do
@@ -971,24 +1000,29 @@ deactivateRC isTaxiBoothRequest transporterConfig rc driverId = do
   when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
   return ()
 
-endAllRCAssociationsAndRemoveVehicle :: OnboardingFlow m r => DTC.TransporterConfig -> Id Person.Person -> m ()
-endAllRCAssociationsAndRemoveVehicle transporterConfig driverId = do
-  -- Capture the ACTIVE RC links first: ACTIVE_VEHICLE_COUNT is keyed by the RC's fleet owner,
-  -- and once the associations are ended we can no longer resolve which owners to decrement.
-  activeAssocs <- DAQuery.findAllActiveByDriverIds [driverId]
-  removeVehicle False driverId -- throws RCVehicleOnRide rather than unlinking under a live ride
-  DAQuery.endAllRCAssociationsForDriver driverId
-  now <- getCurrentTime
-  processingChangeOffline driverId transporterConfig
-  DIQuery.updateActivityWithDriverFlowStatus False (Just DCommon.OFFLINE) (Just DDFS.OFFLINE) Nothing (Just now) (cast driverId)
-  -- deactivateRC -- the sibling teardown doing the same removeVehicle + end-association work --
-  -- decrements here. This path never did, so with overwriteAssociation enabled every driver
-  -- re-association deleted the vehicle while leaving the fleet owner's count inflated, in one
-  -- direction only and with nothing to correct it.
-  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ do
-    rcs <- RCQuery.findAllById (map (.rcId) activeAssocs)
-    forM_ rcs $ \rc ->
-      Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
+data RCScope = DriverOwnRC | FleetRC Text | All
+  deriving (Eq, Show)
+
+endRCAssociationsAndRemoveVehicle :: OnboardingFlow m r => DTC.TransporterConfig -> RCScope -> Id Person.Person -> m ()
+endRCAssociationsAndRemoveVehicle transporterConfig rcScope driverId = do
+  linkedAssocs <- DAQuery.findAllLinkedByDriverId driverId
+  linkedRcs <- RCQuery.findAllById (map (.rcId) linkedAssocs)
+  let inScope rc = case rcScope of
+        DriverOwnRC -> isNothing rc.fleetOwnerId
+        FleetRC fleetOwnerId -> rc.fleetOwnerId == Just fleetOwnerId
+        All -> True
+      scopedRcIds = map (.id) (filter inScope linkedRcs)
+      scopedAssocs = filter (\assoc -> rcScope == All || assoc.rcId `elem` scopedRcIds) linkedAssocs
+      activeScopedRcs = filter (\rc -> any (\assoc -> assoc.rcId == rc.id && assoc.isRcActive) scopedAssocs) linkedRcs
+      removesVehicle = rcScope == All || not (null activeScopedRcs)
+  when removesVehicle $ removeVehicle False driverId
+  forM_ scopedAssocs $ \assoc -> DAQuery.endAssociationForRC driverId assoc.rcId
+  when removesVehicle $ do
+    now <- getCurrentTime
+    processingChangeOffline driverId transporterConfig
+    DIQuery.updateActivityWithDriverFlowStatus False (Just DCommon.OFFLINE) (Just DDFS.OFFLINE) Nothing (Just now) (cast driverId)
+  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $
+    forM_ activeScopedRcs $ \rc -> Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
 
 removeVehicle :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Bool -> Id Person.Person -> m ()
 removeVehicle isTaxiBoothRequest driverId = do
@@ -1009,6 +1043,8 @@ forceDriverOffline ::
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
     Metrics.CoreMetrics m,
+    CH.HasClickhouseEnv CH.ATLAS_KAFKA m,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
   DTC.TransporterConfig ->
@@ -1104,10 +1140,22 @@ validateRCActivation source appSupportsTakeoverPhoto driverInfo transporterConfi
         RCTakeover.withHolderUnlinkMark mbStaged . void $ deactivateFunc oldDriverId
         pure mbStaged
 
-    -- Same end state as deactivateRC: a previous holder left without a vehicle must not stay online.
+    -- Same end state as deactivateRC: a previous holder left without a vehicle must not stay online,
+    -- and must not keep an active RC link either. Deleting the vehicle row while the holder's link
+    -- stays active strands them: activating that RC is a no-op (RCAlreadyActive), so the vehicle is
+    -- never recreated, and deleting it is refused ("Deactivate Vehicle first to delete!").
     -- Taxi-booth requests skip removeVehicle's ride check, so a holder on a ride is not set OFFLINE here.
     removeVehicleAndGoOffline oldDriverId = do
+      -- Read the links before the vehicle goes: the analytics decrement needs each RC's fleet owner.
+      activeAssocs <- DAQuery.findAllActiveByDriverIds [oldDriverId]
       removeVehicle isTaxiBoothRequest oldDriverId
+      forM_ activeAssocs $ \assoc -> do
+        DAQuery.deactivateRCForDriver False oldDriverId assoc.rcId
+        logInfo $ "Deactivated RC link of previous vehicle holder: driverId=" <> oldDriverId.getId <> ", rcId=" <> assoc.rcId.getId <> ", takenForRcId=" <> rc.id.getId
+      when (transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics && not (null activeAssocs)) $ do
+        holderRcs <- RCQuery.findAllById (map (.rcId) activeAssocs)
+        forM_ holderRcs $ \holderRc ->
+          Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig holderRc.fleetOwnerId oldDriverId
       isOnRide <- DIQuery.findByDriverIdActiveRide (cast oldDriverId)
       when (isNothing isOnRide) $ do
         offlineAt <- getCurrentTime
@@ -1181,10 +1229,11 @@ getAllLinkedRCs (driverId, _, _) = do
   where
     getCombinedRcData activeRcs rc = do
       rcNo <- decrypt rc.certificateNumber
+      ownership <- rcDims driverId rc
       return $
         LinkedRC
           { rcActive = fromMaybe False $ HM.lookup rc.id.getId activeRcs <&> (.isRcActive),
-            rcDetails = makeRCAPIEntity rc rcNo,
+            rcDetails = makeRCAPIEntity ownership rc rcNo,
             isFleetRC = isJust rc.fleetOwnerId,
             isValid = Nothing
           }

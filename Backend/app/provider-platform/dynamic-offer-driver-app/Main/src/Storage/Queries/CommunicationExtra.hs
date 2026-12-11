@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.CommunicationExtra where
 
 import qualified Data.Aeson as Aeson
@@ -12,15 +9,13 @@ import qualified Domain.Types.Communication
 import qualified Domain.Types.Person
 import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, getCurrentTime)
 import qualified Sequelize as Se
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.Communication as Beam
-import Storage.Queries.OrphanInstances.Communication
+import Storage.Queries.OrphanInstances.Communication ()
 
 findBySenderIdWithLimitOffset ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>

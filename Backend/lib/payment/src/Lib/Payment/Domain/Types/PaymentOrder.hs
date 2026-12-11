@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=ambiguous-fields #-}
 
 module Lib.Payment.Domain.Types.PaymentOrder where
 
@@ -113,7 +112,7 @@ data PaymentOrderAPIEntity = PaymentOrderAPIEntity
 
 type PaymentOrder = PaymentOrderE 'AsEncrypted
 
-data PaymentServiceType = Normal | FRFSBooking | FRFSBusBooking | BBPS | FRFSMultiModalBooking | FRFSPassPurchase | ParkingBooking | Wallet | STCL | RideBooking | OnlineRideHailing | RideHailing | BookingDeposit
+data PaymentServiceType = Normal | FRFSBooking | FRFSBusBooking | BBPS | FRFSMultiModalBooking | FRFSPassPurchase | ParkingBooking | STCL | RideBooking | OnlineRideHailing | RideHailing | BookingDeposit
   deriving (Generic, Eq, Ord, Enum, Bounded, FromJSON, ToJSON, Show, Read, ToSchema, ToParamSchema)
 
 $(mkBeamInstancesForEnum ''PaymentServiceType)

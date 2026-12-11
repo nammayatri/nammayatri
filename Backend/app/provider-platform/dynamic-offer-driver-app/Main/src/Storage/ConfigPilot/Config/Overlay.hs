@@ -1,6 +1,5 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.ConfigPilot.Config.Overlay (OverlayDimensions (..)) where
 
@@ -8,14 +7,12 @@ import qualified Domain.Types.Overlay as DT
 import qualified Domain.Types.VehicleCategory
 import qualified Kernel.External.Types
 import Kernel.Prelude
-import qualified Kernel.Prelude
 import Kernel.Types.Id
 import qualified Lib.ConfigPilot.Interface.Getter as LCP
 import Lib.ConfigPilot.Interface.Types
 import qualified Lib.Yudhishthira.Types as LYT
 import Lib.Yudhishthira.Types.ConfigPilot (ConfigType (..))
 import Storage.Beam.Yudhishthira ()
-import qualified Storage.CachedQueries.Merchant.Overlay as SQ
 import qualified Storage.Queries.Overlay as QOverlay
 
 data OverlayDimensions = OverlayDimensions

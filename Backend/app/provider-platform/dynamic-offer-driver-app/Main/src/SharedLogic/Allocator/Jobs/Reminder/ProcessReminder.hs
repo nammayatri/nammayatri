@@ -65,6 +65,7 @@ import qualified SharedLogic.Allocator as Allocator
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.DriverOnboarding as SDO
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, dropRcImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Types as SOnboardingFlags
@@ -78,6 +79,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.ReminderConfig (ReminderConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import Storage.DocumentVault (DocumentVault)
 import qualified Storage.Queries.BusinessLicense as QBL
 import qualified Storage.Queries.DriverInformation as QDriverInfo
 import qualified Storage.Queries.DriverInformationExtra as QDIExtra
@@ -462,6 +464,7 @@ processDocumentExpiryReminder reminder driver reminderConfig merchantId merchant
                   SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire (SGuard.TargetVehicleById rcId) $ do
                     invalidateRCAndRemoveVehicleForReminder rcId reminder.driverId merchantOpCityId expiryReason
                     invalidateExpiredDocument reminder.documentType reminder.entityId merchantId reminder.driverId expiryReason
+                    void $ withTryCatch "processDocumentExpiryReminder:dropRcImagesProcessingAccess" $ dropRcImagesProcessingAccess rcId
                     logInfo $ "Invalidated RC " <> reminder.entityId <> " (type: " <> documentTypeName <> ") for driver " <> reminder.driverId.getId <> " due to expiry"
                 else do
                   let target = if SDO.isFleetRole driver.role then SGuard.TargetFleetOwner reminder.driverId else SGuard.TargetDriver reminder.driverId
@@ -525,13 +528,15 @@ invalidateRCAndRemoveVehicleForReminder rcId driverId merchantOpCityId reason = 
     QVRC.updateApproved (Just False) rcId
   QVRCExtra.updateVerificationStatusAndRejectReason Documents.INVALID (documentRejectReasonText reason) (Just (show (DocumentReason_Text reason))) rc.documentImageId
   QImage.updateVerificationStatusAndFailureReason Documents.INVALID (ImageNotValid (documentRejectReasonText reason)) rc.documentImageId
+  void $ withTryCatch "invalidateRCAndRemoveVehicleForReminder:dropImagesProcessingAccess" $ dropImagesProcessingAccess (rc.documentImageId : maybeToList rc.documentImageId2)
 
 -- | Invalidate an expired document by setting its verification status to INVALID.
 -- For vehicle types, entityId is rcId: invalidate only the doc-specific row for that document type and its image (RC itself is done by invalidateRCAndRemoveVehicleForReminder).
 invalidateExpiredDocument ::
   ( EsqDBFlow m r,
     MonadFlow m,
-    CacheFlow m r
+    CacheFlow m r,
+    HasField "documentVault" r (Maybe DocumentVault)
   ) =>
   DVC.DocumentType ->
   Text ->
@@ -548,6 +553,7 @@ invalidateExpiredDocument documentType entityId _merchantId _driverId reason = d
       Kernel.Prelude.whenJust mbDL $ \dl -> do
         QDL.updateVerificationStatusAndRejectReason Documents.INVALID expiryReason (Just (show (DocumentReason_Text reason))) dl.documentImageId1
         void $ uncurry (liftA2 (,)) $ TE.both (maybe (return ()) (QImage.updateVerificationStatusAndFailureReason Documents.INVALID (ImageNotValid expiryReason))) (Just dl.documentImageId1, dl.documentImageId2)
+        void $ withTryCatch "invalidateExpiredDocument:dropImagesProcessingAccess" $ dropImagesProcessingAccess (dl.documentImageId1 : maybeToList dl.documentImageId2)
     DVC.VehicleRegistrationCertificate -> pure ()
     DVC.VehicleInsurance -> do
       let rcId = Id @DVRC.VehicleRegistrationCertificate entityId

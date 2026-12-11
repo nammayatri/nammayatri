@@ -14,6 +14,7 @@
 
 module Domain.Action.UI.Select
   ( DSelectReq (..),
+    EstimateSelectedOffer (..),
     DSelectRes (..),
     DSelectResultRes (..),
     SelectListRes (..),
@@ -88,7 +89,9 @@ import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Payment.Domain.Action as Fields
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
+import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.SessionizerMetrics.Types.Event
+import qualified Lib.Types.SpecialLocation as DSpecialLocation
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.LocationAddressEnrichment as LAE
 import SharedLogic.MerchantPaymentMethod
@@ -166,6 +169,9 @@ data DSelectReq = DSelectReq
     preferSafetyPlus :: Maybe Bool,
     driverPreference :: Maybe [Text],
     selectedOfferId :: Maybe Text,
+    -- | The offer each selected estimate is booked with. When given, an estimate missing from it is booked without an
+    -- offer; when absent, every selected estimate takes 'selectedOfferId'.
+    selectedOffers :: Maybe [EstimateSelectedOffer],
     numberOfPassengers :: Maybe Int,
     numberOfCheckInBags :: Maybe Int,
     numberOfCabinBags :: Maybe Int,
@@ -174,6 +180,13 @@ data DSelectReq = DSelectReq
     -- themselves when they searched. See 'updateSuggestedLocationAddresses'.
     suggestedPickupAddress :: Maybe LocationAddress,
     suggestedDropAddress :: Maybe LocationAddress
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data EstimateSelectedOffer = EstimateSelectedOffer
+  { estimateId :: Id DEstimate.Estimate,
+    offerId :: Text
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -192,6 +205,7 @@ validateDSelectReq DSelectReq {..} =
         validateObject "customerExtraFeeWithCurrency" obj $ \obj' ->
           validateField "amount" obj'.amount $ InRange @HighPrecMoney 1.0 100000.0,
       validateField "negativeFareAdjustment" negativeFareAdjustment $ InMaybe $ InRange @Money minNegativeFareAdjustment 0,
+      validateField "selectedOffers" selectedOffers $ InMaybe $ UniqueField @"estimateId",
       validatePassengerLuggageCounts (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags),
       whenJust negativeFareAdjustmentWithCurrency $ \obj ->
         validateObject "negativeFareAdjustmentWithCurrency" obj $ \obj' ->
@@ -297,6 +311,8 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
   let searchRequestId = estimate.requestId
   remainingEstimates <- catMaybes <$> (QEstimate.findById `mapM` filter ((/=) estimate.id) (fromMaybe [] otherSelectedEstimates))
   unless (all (\e -> e.requestId == searchRequestId) remainingEstimates) $ throwError (InvalidRequest "All selected estimate should belong to same search request")
+  whenJust selectedOffers $ \estimateOffers ->
+    unless (all ((`elem` ((.id) <$> (estimate : remainingEstimates))) . (.estimateId)) estimateOffers) $ throwError (InvalidRequest "selectedOffers names an estimate that is not selected")
   validatePassengerLuggageFit numberOfPassengers numberOfCheckInBags numberOfCabinBags (estimate : remainingEstimates)
   let remainingEstimateBppIds = remainingEstimates <&> (.bppEstimateId)
   isValueAddNP <- CQVNP.isValueAddNP estimate.providerId
@@ -307,6 +323,9 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
       (keptPassengers, keptCheckInBags, keptCabinBags) = if isPassengerLuggageKept then (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags) else (Nothing, Nothing, Nothing)
   when ((keptPassengers, keptCheckInBags, keptCabinBags) /= (searchRequest.numberOfPassengers, searchRequest.numberOfCheckInBags, searchRequest.numberOfCabinBags)) $
     QSearchRequest.updatePassengerLuggage keptPassengers keptCheckInBags keptCabinBags searchRequest.id
+  -- Rescheduling goes through static quotes only (confirm), where the old booking stays until its
+  -- replacement is confirmed; a driver-offer select would have to give the old booking up first.
+  when (isJust searchRequest.rescheduledFromBookingId) $ throwError RescheduleNotSupportedForTripType
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
   when (disabilityDisable == Just True) $ QSearchRequest.updateDisability searchRequest.id Nothing
   -- Do this before anything is dispatched to the provider: from here on the address is
@@ -372,25 +391,44 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
     QLoc.updateInstructionsAndExtrasById receiverLocationAddress.instructions receiverLocationAddress.extras receiverLocationId
     QSearchRequest.updateInitiatedBy (Just $ Trip.DeliveryParty validDeliveryDetails.initiatedAs) searchRequestId
   QP.updateLastUsedVehicleServiceTiersAndCategories lastUsedVehicleServiceTiers lastUsedVehicleCategories personId
-  QSearchRequest.updateMultipleByRequestId searchRequestId autoAssignEnabled (fromMaybe False autoAssignEnabledV2) isAdvancedBookingEnabled
+  mbPickupZone :: Maybe DSpecialLocation.SpecialLocation <- QSpecialLocation.findSpecialLocationByLatLong' (LatLong searchRequest.fromLocation.lat searchRequest.fromLocation.lon)
+  let isDriverSelectionEnabledInZone = fromMaybe True (mbPickupZone >>= (.isDriverSelectionEnabled))
+  let finalAutoAssignEnabled = autoAssignEnabled || not isDriverSelectionEnabledInZone
+      finalAutoAssignEnabledV2 = if isDriverSelectionEnabledInZone then autoAssignEnabledV2 else Just True
+  QSearchRequest.updateMultipleByRequestId searchRequestId finalAutoAssignEnabled (fromMaybe False finalAutoAssignEnabledV2) isAdvancedBookingEnabled
   QPFS.updateStatus searchRequest.riderId DPFS.WAITING_FOR_DRIVER_OFFERS {estimateId = estimateId, otherSelectedEstimates, validTill = searchRequest.validTill, providerId = Just estimate.providerId, tripCategory = estimate.tripCategory, searchRequestId = Just searchRequest.id}
   QEstimate.updateStatus DEstimate.DRIVER_QUOTE_REQUESTED estimateId
+  -- Each estimate is priced with its own offer. It keeps that offer only when the offer is listed for its tier, so a tier
+  -- the offer does not cover is booked without it.
   selectedEstimateDiscounts <- forM (estimate : remainingEstimates) $ \selectedEstimate -> do
-    discount <- case selectedOfferId of
-      Nothing -> pure Nothing
-      Just offerId -> do
+    let requestedOfferId = case selectedOffers of
+          Just estimateOffers -> (.offerId) <$> find (\estimateOffer -> estimateOffer.estimateId == selectedEstimate.id) estimateOffers
+          Nothing -> selectedOfferId
+    -- An offer whose terms or pricing cannot be read is not booked, since it cannot be checked against the tier.
+    mbOfferTerms <- forM requestedOfferId $ \offerId ->
+      withTryCatch "selectOfferTerms" (SOffer.fixedPriceTerms offerId) >>= \case
+        Left err -> Nothing <$ logError ("Failed to look up the fixed-price terms of offer " <> offerId <> ", so it is not booked: " <> show err)
+        Right terms -> pure (Just (offerId, terms))
+    let offerTerms = join mbOfferTerms >>= snd
+        offerIncludedCharges = (.includedCharges) <$> offerTerms
+        offerRedemptionMethod = offerTerms >>= (.driverRedemptionMethod)
+    (estimateOfferId, discount) <- case join mbOfferTerms of
+      Nothing -> pure (Nothing, Nothing)
+      Just (offerId, _) -> do
         fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback selectedEstimate.id.getId DFareBreakup.ESTIMATE (pure [])
         let (fareCtx, offerBaseAmount) = SOffer.offerFareCtx selectedEstimate.fareSettlementType selectedEstimate.estimatedTotalFare.amount fareBreakups
             offerBasePrice = mkPrice (Just selectedEstimate.estimatedTotalFare.currency) offerBaseAmount
-        offerResult <- withTryCatch "selectOfferDiscount" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId personId merchantOperatingCityId DOrder.RideHailing (show selectedEstimate.vehicleServiceTierType) offerBasePrice offerId fareCtx Nothing Nothing (Just searchRequest)
+        offerResult <- withTryCatch "selectOfferDiscount" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId personId merchantOperatingCityId DOrder.RideHailing (show selectedEstimate.vehicleServiceTierType) offerBasePrice offerId offerIncludedCharges fareCtx Nothing Nothing (Just searchRequest)
         case offerResult of
           Left err -> do
-            logError $ "Failed to compute selected offer discount for estimateId " <> selectedEstimate.id.getId <> ": " <> show err
-            pure Nothing
-          Right mbOffer -> pure $ mfilter (> 0) ((.discountAmount) . snd <$> mbOffer)
-    QEstimate.updateSelectedOfferId selectedOfferId discount selectedEstimate.id
-    pure (selectedEstimate.bppEstimateId, discount)
-  let estimateOfferDiscounts = [PaymentCharge.EstimateOfferDiscount bppEstimateId.getId discount | (bppEstimateId, Just discount) <- selectedEstimateDiscounts]
+            logError $ "Failed to compute selected offer discount for estimateId " <> selectedEstimate.id.getId <> ", so it is booked without the offer: " <> show err
+            pure (Nothing, Nothing)
+          Right mbOffer -> pure (offerId <$ mbOffer, mfilter (> 0) ((.discountAmount) . snd <$> mbOffer))
+    let estimateIncludedCharges = offerIncludedCharges <* estimateOfferId
+    QEstimate.updateSelectedOfferId estimateOfferId discount estimateIncludedCharges selectedEstimate.id
+    pure (selectedEstimate.bppEstimateId, discount, estimateIncludedCharges, offerRedemptionMethod)
+  -- A fixed price that saves nothing at select still goes to the driver side, so the driver side re-prices it at ride end.
+  let estimateOfferDiscounts = [PaymentCharge.EstimateOfferDiscount bppEstimateId.getId discount includedCharges (show <$> redemptionMethod) | (bppEstimateId, mbDiscount, includedCharges, redemptionMethod) <- selectedEstimateDiscounts, discount <- maybeToList (mbDiscount <|> (0 <$ includedCharges))]
   QDOffer.updateStatus DDO.INACTIVE estimateId
   when (isJust mbCustomerExtraFee || isJust mbNegativeFareAdjustment || isJust req.paymentMethodId || isJust req.paymentInstrument) $ do
     void $ QSearchRequest.updateCustomerExtraFeeAndPaymentMethod searchRequest.id mbCustomerExtraFee mbNegativeFareAdjustment req.paymentMethodId req.paymentInstrument
@@ -424,6 +462,7 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
         customerGender = person.gender,
         customerExtraFee = (.amountInt) <$> mbCustomerExtraFee,
         customerExtraFeeWithCurrency = mkPriceAPIEntity <$> mbCustomerExtraFee,
+        autoAssignEnabled = finalAutoAssignEnabled,
         ..
       }
   where

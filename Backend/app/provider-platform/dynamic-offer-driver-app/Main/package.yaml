@@ -164,14 +164,11 @@ library:
     - -Widentities
     - -fhide-source-paths
     - -Werror
-    - -Wwarn=ambiguous-fields
   when:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -180,9 +177,7 @@ library:
           - -j4
       else:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O2
           - -j4
   dependencies:
@@ -212,9 +207,7 @@ executables:
       - condition: flag(Local)
         then:
           ghc-options:
-            - -Wno-ambiguous-fields
             - -Wno-incomplete-uni-patterns
-            - -Wno-incomplete-record-updates
             - -O0
             - -funfolding-use-threshold20
             - -fno-cse
@@ -223,9 +216,7 @@ executables:
             - -j4
         else:
           ghc-options:
-            - -Wno-ambiguous-fields
             - -Wno-incomplete-uni-patterns
-            - -Wno-incomplete-record-updates
             - -O2
             - -j4
     dependencies:
@@ -235,6 +226,19 @@ executables:
       - beckn-services
 
 tests:
+  permit-test:
+    main: Main.hs
+    source-dirs: test-permit
+    ghc-options:
+      - -Wall
+      - -Werror
+      - -threaded
+    dependencies:
+      - dynamic-offer-driver-app
+      - bytestring
+      - mobility-core
+      - hspec
+      - time
   driver-app-test:
     main: Main.hs
     source-dirs: test
@@ -242,9 +246,7 @@ tests:
       - -threaded
       - -rtsopts
       - -with-rtsopts=-N
-      - -Wno-ambiguous-fields
       - -Wno-incomplete-uni-patterns
-      - -Wno-incomplete-record-updates
     dependencies:
       - dynamic-offer-driver-app
       - mobility-core
@@ -255,3 +257,4 @@ tests:
       - tasty-hunit
       - text
       - bytestring
+      - time

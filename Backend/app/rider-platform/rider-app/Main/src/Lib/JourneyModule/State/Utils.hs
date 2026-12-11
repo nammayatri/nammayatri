@@ -115,6 +115,7 @@ getTaxiAllStatuses journeyLeg mbBooking mbRide mbEstimate = do
       DTaxiBooking.CONFIRMED -> JLTypes.InPlan
       DTaxiBooking.AWAITING_REASSIGNMENT -> JLTypes.Assigning
       DTaxiBooking.REALLOCATED -> JLTypes.Cancelled
+      DTaxiBooking.RESCHEDULED -> JLTypes.Cancelled
       DTaxiBooking.COMPLETED -> JLTypes.Completed
       DTaxiBooking.CANCELLED -> JLTypes.Cancelled
       DTaxiBooking.TRIP_ASSIGNED -> JLTypes.Booked
@@ -195,11 +196,17 @@ setJourneyLegTrackingStatus journeyLeg subLegOrder trackingStatus trackingStatus
 
 getTaxiJourneyLegTrackingStatus :: (CacheFlow m r, EncFlow m r, EsqDBFlow m r, MonadFlow m) => JourneyBookingStatus -> DRouteDetails.RouteDetails -> m TrackingStatus
 getTaxiJourneyLegTrackingStatus taxiJourneyLegStatus journeyRouteDetails = do
-  let shouldResetToInPlan = \case
-        Initial _ -> True
+  -- A leg already Finished whose cab is cancelled or never searched stays Finished (markJourneyComplete cancels the
+  -- taxi legs, then marks every leg Finished); a cab still being searched or booked always resets.
+  let isFinished = journeyRouteDetails.trackingStatus == Just Finished
+      shouldResetToInPlan = \case
+        Initial _ -> not isFinished
+        TaxiEstimate DTaxiEstimate.CANCELLED -> not isFinished
+        TaxiEstimate DTaxiEstimate.COMPLETED -> not isFinished
         TaxiEstimate _ -> True
+        TaxiBooking DTaxiBooking.CANCELLED -> not isFinished
         TaxiBooking _ -> True
-        TaxiRide DTaxiRide.CANCELLED -> True
+        TaxiRide DTaxiRide.CANCELLED -> not isFinished
         _ -> False
   case taxiJourneyLegStatus of
     TaxiRide DTaxiRide.INPROGRESS -> do

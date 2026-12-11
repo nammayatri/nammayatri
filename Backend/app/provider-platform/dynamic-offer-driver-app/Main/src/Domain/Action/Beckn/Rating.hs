@@ -46,8 +46,11 @@ import qualified Lib.DriverCoins.Coins as DC
 import qualified Lib.DriverCoins.Types as DCT
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.LowRating as LowRating
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (mkRideFacts)
 import SharedLogic.VehicleServiceTier (recomputeSelectedServiceTiers)
 import Storage.Beam.IssueManagement ()
+import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -66,6 +69,7 @@ data DRatingReq = DRatingReq
     ratingValue :: Int,
     feedbackDetails :: [Maybe Text],
     shouldFavDriver :: Maybe Bool,
+    shouldBlacklistDriver :: Maybe Bool,
     riderPhoneNum :: Maybe Text,
     filePath :: Maybe Text,
     riderName :: Maybe Text
@@ -85,10 +89,42 @@ handler merchantId req ride = do
       isSafe = Just $ isNothing issueId
   mbBooking <- QRB.findById req.bookingId
   driver <- SQP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
   case mbBooking of
     Just booking -> do
+      let isBlacklisting = req.shouldBlacklistDriver == Just True && transporterConfig.enableBlacklistDriverOnRating == Just True
+      whenJust (getId <$> booking.riderId) $ \riderId -> do
+        when isBlacklisting $ do
+          -- Blacklisting is non-critical: a failure here must not stop the rating from being recorded.
+          res <- withTryCatch "blacklistDriverOnRating" $ do
+            mbCorrelationRes <- RDC.findByRiderIdAndDriverId (Id riderId) ride.driverId
+            case mbCorrelationRes of
+              Just correlationRes -> do
+                when correlationRes.favourite $ do
+                  RDC.updateFavouriteDriverForRider False (Id riderId) ride.driverId
+                  SQD.decFavouriteRiderCount ride.driverId
+                RDC.updateBlackListedDriverForRider (Just True) (Id riderId) ride.driverId
+              Nothing -> do
+                -- The rider's phone is only needed to create the correlation row.
+                riderPhoneNum <- req.riderPhoneNum & fromMaybeM (InternalError "Rider phone number is required to blacklist a driver")
+                now <- getCurrentTime
+                encPhoneNumber <- encrypt riderPhoneNum
+                let riderDriverCorr =
+                      RDCD.RiderDriverCorrelation
+                        { riderDetailId = Id riderId,
+                          driverId = ride.driverId,
+                          merchantId = merchantId,
+                          merchantOperatingCityId = booking.merchantOperatingCityId,
+                          createdAt = now,
+                          updatedAt = now,
+                          favourite = False,
+                          blackListed = Just True,
+                          mobileNumber = encPhoneNumber
+                        }
+                RDC.create riderDriverCorr
+          whenLeft res $ \err -> logError $ "Failed to blacklist driver " <> ride.driverId.getId <> " for rider " <> riderId <> " on rating: " <> show err
       whenJust (liftA3 (,,) req.shouldFavDriver (getId <$> booking.riderId) req.riderPhoneNum) $ \(shouldFavDriver', riderId, riderPhoneNum) -> do
-        when shouldFavDriver' $ do
+        when (shouldFavDriver' && not isBlacklisting) $ do
           mbCorrelationRes <- RDC.findByRiderIdAndDriverId (Id riderId) ride.driverId
           case mbCorrelationRes of
             Just correlationRes -> do
@@ -129,7 +165,6 @@ handler merchantId req ride = do
 
   rating' <- B.runInReplica $ QRating.checkIfRatingExistsForDriver ride.driverId
   driverStats <- runInReplica $ QDriverStats.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
-  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
   -- backfilling rating for the old driver entries
   (ratingCount, ratingsSum) <- do
     if ((not $ null rating') && (isNothing driverStats.totalRatings) && (isNothing driverStats.totalRatingScore) && (isNothing driverStats.isValidRating))
@@ -146,7 +181,7 @@ handler merchantId req ride = do
   -- Serialize create/update for one ride so two overlapping ratings do not both
   -- read the same old value and publish wrong deltas. Primary read under the lock;
   -- driver_stats is re-read so a waiter sees the score the previous holder wrote.
-  (newRating, shouldIncrementCount, ratingCountForBehaviour) <-
+  newRating <-
     Redis.withWaitAndLockRedis (ratingRideLockKey ride.id) 10 5000 $ do
       rating <- QRating.findRatingForRide ride.id
       (netRatingValue, shouldIncrementCount) <- case rating of
@@ -163,12 +198,12 @@ handler merchantId req ride = do
               newRatingValue = ratingValue
           QRating.updateRating newRatingValue feedbackDetails isSafe issueId wasOfferedAssistance req.shouldFavDriver mediaId rideRating.id driverId
           pure (newRatingValue - oldRatingValue, False)
-      freshDriverStats <- QDriverStats.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
-      -- Prefer the locked re-read. Fall back to the values computed before the lock when
-      -- this request just backfilled an empty driver_stats row and the re-read is still empty.
-      let freshRatingCount = freshDriverStats.totalRatings <|> ratingCount
-          freshRatingsSum = freshDriverStats.totalRatingScore <|> ratingsSum
-      avgRating <-
+      statsResult <- withTryCatch "rating driver_stats update" $ do
+        freshDriverStats <- QDriverStats.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
+        -- Prefer the locked re-read. Fall back to the values computed before the lock when
+        -- this request just backfilled an empty driver_stats row and the re-read is still empty.
+        let freshRatingCount = freshDriverStats.totalRatings <|> ratingCount
+            freshRatingsSum = freshDriverStats.totalRatingScore <|> ratingsSum
         calculateAverageRating
           driverId
           merchant.minimumDriverRatesCount
@@ -178,11 +213,17 @@ handler merchantId req ride = do
           freshRatingsSum
           transporterConfig
           ride.id.getId
-      pure (avgRating, shouldIncrementCount, fromMaybe 0 freshRatingCount)
+      -- Low-rating window, first rating of a ride only (edits are not counted). After the
+      -- driver_stats update, so a judge run never sees a window holding this rating with stats
+      -- that don't; and also when that update throws (its error is re-raised below), because a
+      -- retry would be an edit and the ride's first rating would never be counted. Called
+      -- directly: it never throws and does a few Redis calls; the rider already has the reply.
+      -- No booking (logged above) = not counted.
+      when shouldIncrementCount $
+        whenJust mbBooking $ \booking ->
+          RecordOffence.recordRating (mkRideFacts ride booking.vehicleServiceTier) (ratingValue <= LowRating.lowRatingThresholdOf transporterConfig)
+      either throwM pure statsResult
   syncServiceTiersOnRatingChange driverStats newRating driverId ride.merchantOperatingCityId
-  fork "driver rating behaviour" $ do
-    let newRatingCount = ratingCountForBehaviour + (if shouldIncrementCount then 1 else 0)
-    LowRating.recordDriverRating transporterConfig driverId ride.merchantOperatingCityId ride.id ratingValue shouldIncrementCount newRating newRatingCount
 
 syncServiceTiersOnRatingChange ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>

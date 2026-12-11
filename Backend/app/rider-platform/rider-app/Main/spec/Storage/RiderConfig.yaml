@@ -75,58 +75,46 @@ RiderConfig:
       enum: "STRAIGHT_LINE,MAPS"
     ExternalSOSFlow:
       enum: "ERSS,GJ112,Trinity"
-    SharedCabCallMode:
-      enum: "MASKED,DIRECT"
-    SharedCabConfig:
+    # Corporate shuttle per-city timings, all in seconds before the rider boards (their stop's time on their trip), and
+    # the seats on one shuttle. Every field but confirmBeforeSec and planner is required: a city without this config cannot plan or show shuttle
+    # rides.
+    CorporateShuttleConfig:
       derive: "Eq"
-      enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig
-      allocationWindowSec: Maybe Int
-      atStopRadiusM: Maybe Int
-      arrivingSoonRadiusM: Maybe Int # rider's "arriving soon" push when the allocated cab is within this of the board stop; null = 100
-      onTheWayM: Maybe Int # rider's "on the way" push once the allocated cab has moved this far since the rider was told of it; null = 500
-      standTimerSec: Maybe Int
-      movingTimerSec: Maybe Int
-      maxAttempts: Maybe Int
-      maxNoShows: Maybe Int
-      fallbackAfterSec: Maybe Int
-      findingTimeoutSec: Maybe Int
-      tickSec: Maybe Int
-      ltsMaxAgeSec: Maybe Int
-      autoEndAfterDropSec: Maybe Int
-      degradedTimeoutSec: Maybe Int
-      offRouteSec: Maybe Int
-      checkInLeadSec: Maybe Int # seconds before the off-route pause the driver is asked to confirm the route; 0 = off, null = 60
-      boardProximityM: Maybe Int
-      boardAttemptsPer10Min: Maybe Int
-      noLocationSpotBookingsPerVehiclePerDay: Maybe Int
-      maxCabSpeedMps: Maybe Int
-      callEnabled: Maybe Bool # masked rider/driver call; null or Just False is off
-      callMode: Maybe SharedCabCallMode # with calls on, MASKED dials the ExoPhone, DIRECT each other's own number; null = MASKED
-      chatEnabled: Maybe Bool # per-booking rider/driver chat; null or Just False is off
-      driverAcceptEnabled: Maybe Bool # a driver accepts or declines each newly allocated rider; null or Just False is off
-      offerTimeoutSec: Maybe Int
-      offerRetryTimeoutSec: Maybe Int
-      interestWindowSec: Maybe Int
-      demandStopsPerRoute: Maybe Int
-      maxDemandRoutes: Maybe Int
-      nearbyDemandRadiusM: Maybe Int
-      maxNearbyDemandStands: Maybe Int
-      pickEnabled: Maybe Bool # the rider picks a specific cab; null or Just False is off
-      maxSkipsAndCancels: Maybe Int # rider skips, and separately rider cancels, allowed per search; null = 15
-      skipCancelCountTtlSec: Maybe Int # seconds a search's skip and cancel counts last; null = 18000 (5 h)
-      skipMinEtaSec: Maybe Int # the assigned cab's ETA to the board stop must be over this for the rider to skip it; null = 120
-      riderSkipTtlSec: Maybe Int # seconds a cab the rider skipped stays excluded once the booking is in fallback; null = 120
-      demandNudgeEnabled: Maybe Bool
-      nudgeIntervalSec: Maybe Int
-      nudgeWindowSec: Maybe Int
-      nudgeMinRequestsPerRider: Maybe Int
-      nudgeMinRiders: Maybe Int
-      nudgeSessionSeenSec: Maybe Int
-      nudgeMaxLookupsPerCity: Maybe Int
-      nudgeIdleRadiusM: Maybe Int
-      nudgeMergeRadiusM: Maybe Int
-      nudgeMaxOptionsPerDriver: Maybe Int
-      nudgeMaxIdleDriversPerRoute: Maybe Int
+      showRideBeforeSec: Int # X: the ride card shows from this long before boarding; the session's plan is fixed this long before its first departure
+      driverDetailsBeforeSec: Int # K: the driver and vehicle from the ticket booking show from this long before boarding
+      changeWindowSec: Int # Y: cancel and reschedule close this long before boarding (at most showRideBeforeSec); tickets are issued after it
+      seatsPerShuttle: Int # riders one shuttle carries: the planner fills to it, and reschedule offers a trip only below it
+      requireSubscription: Bool # true: only riders with a subscription covering the date are planned; false: the interest form alone confirms the rider
+      bannerEnabled: Bool # show the corporate shuttle banner on the home screen (GET /shuttle/banner)
+      bannerForUnverifiedRiders: Bool # also show it to riders without a verified work email, inviting them to verify it
+      bannerCompanyIds: "Maybe [Text]" # pass organisation ids whose employees see it; null: every onboarded company
+      allowNewStops: Bool # true: a rider may pick any location, planned into a new stop that needs approval; false: riders pick one of the company's stops in GIMS
+      stopSnapMeters: Int # a location this close to a GIMS stop counts as at that stop
+      nearestStopsCount: Int # how many nearby stops a rider away from every stop is offered
+      confirmBeforeSec: Maybe Int # 7200: a session ops have not confirmed on FR or DR by this long before its first departure is confirmed on planner.defaultPlan (at most showRideBeforeSec)
+      planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
+    # Corporate shuttle: what the route planner goes by, for the base routes (the next time they are planned and saved) and
+    # for each session's fixed (FR) and dynamic (DR) routes once its cancellation window closes.
+    ShuttlePlannerConfig:
+      derive: "Eq"
+      maxWalkMeters: Maybe Int # 300: the furthest anyone walks to their pickup point
+      isolatedMeters: Maybe Int # 6000: someone with nobody else living this close gets no route
+      maxRideMinutes: Maybe Int # 40: the longest a route takes from its first stop to the office, or from it to the last
+      stopWaitSec: Maybe Int # 60: how long the shuttle waits at each stop
+      minRidersPerShuttle: Maybe Int # 4: the fewest riders a shuttle runs with
+      autoSeats: Maybe Int # 3: riders one auto carries
+      minRidersPerAuto: Maybe Int # 2: the fewest riders an auto runs with
+      seatFare: Maybe HighPrecMoney # 40: the seat fare of every route
+      defaultPlan: Maybe Text # FR: the plan (FR or DR) a session is confirmed on when ops have not chosen one by confirmBeforeSec
+      minRidersToRun: Maybe Int # 1: FR: a route left with fewer riders than this is not run that session
+      maxPickupShiftMinutes: Maybe Int # 15: DR: how far a rider's pickup time may move from the base plan's
+      bufferWarnMinutes: Maybe Int # 15: a ride this many minutes longer than driving straight there is flagged
+      bufferMaxMinutes: Maybe Int # 20: a ride this many minutes longer than driving straight there is over the limit
+      testMode: Maybe Bool # false: allows short test windows and resetting a session from the control centre; never on in production
+    ParkingConfig:
+      derive: "Eq"
+      advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)
+      holdSeconds: Maybe Int # how long an unpaid parking booking holds its space; null = 300
     ExternalSOSTriggerSource:
       enum: "FRONTEND,DASHBOARD"
     ExternalSOSConfig:
@@ -191,6 +179,12 @@ RiderConfig:
     kaptureQueue: Text # deprecated
     kaptureConfig: IssueManagement.Common.KaptureConfig
     enableXyneSupportBot: Maybe Bool
+    maxFavouriteBusRoutes: Maybe Int
+    busCardLiveEtaThresholdSecs: Maybe Int
+    busCardScheduleEtaThresholdSecs: Maybe Int
+    busCardSecondPushDelaySecs: Maybe Int
+    busCardTickIntervalSecs: Maybe Int
+    favouriteBusCardEnabled: Maybe Bool
     emailOtpConfig: Maybe Email.Types.EmailOTPConfig
     emailMagicLinkConfig: Maybe Email.Types.EmailMagicLinkConfig
     emailBusinessVerificationConfig: Maybe Email.Types.EmailBusinessVerificationConfig
@@ -227,7 +221,7 @@ RiderConfig:
     busApproachingNotificationTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
     frfsKeepJourneyConfirmedUntilDeparture: Maybe Bool
     frfsDriverDetailsLeadTimeSeconds: Maybe Seconds
-    sharedCabConfig: "Maybe SharedCabConfig" # shared-cab per-city settings; a missing field takes the code default
+    corporateShuttleConfig: "Maybe CorporateShuttleConfig" # corporate shuttle timings (X, K, Y) and seats; null: the city has no corporate shuttle
     journeyOptionsSortingType: Maybe JourneyOptionsSortingType
     maxAllowedPublicTransportLegs: Int
     driverReferredSearchReqExpiry: Maybe Seconds
@@ -281,6 +275,7 @@ RiderConfig:
     qrTicketRestrictionStartTime: Maybe TimeOfDay
     qrTicketRestrictionEndTime: Maybe TimeOfDay
     ticketingPermissionConfig: Maybe Value
+    parkingConfig: "Maybe ParkingConfig" # a missing field takes the code default
     userServiceTierOrderConfig: "[VehicleServiceTierOrderConfig]"
     defaultServiceTierOrderConfig: "[ServiceTierType]"
     specialLocationTierOrderConfig: "Maybe [SpecialLocationTierOrderConfig]"
@@ -312,6 +307,7 @@ RiderConfig:
     flowStatusFeedbackWindowSec: Maybe Seconds
     flowStatusUnpaidJourneyWindowSec: Maybe Seconds
     flowStatusStaleJourneyLookbackSec: Maybe Seconds
+    flowStatusCancellationInfoWindowSec: Maybe Seconds
     serviceTierRelationshipCfg: "Maybe [ServiceTierRelationshipCfg]"
     busScanRouteCalculationEnabledModes: "Maybe Bool"
     trackVehicleKeyExpiry: Maybe Int
@@ -332,11 +328,15 @@ RiderConfig:
     enableOnlinePaymentRide: Maybe Bool
     enableEditLocationWithoutRide: Maybe Bool
     enableRentalStopUpdates: Maybe Bool
+    enableOneWayStopEdits: Maybe Bool # Riders can add, edit, reorder and remove stops on dynamic one-way rides once a driver is assigned; Nothing = off
+    maxStopsOnOneWayRide: Maybe Int # Most stops (reached + unreached) a one-way ride can have after a stop change; Nothing = 2. Keep equal to transporterConfig.maxStopsOnOneWayRide on the driver app: if the rider value is higher, the driver app refuses the change only after the rider has a fare preview request
+    minDistanceBetweenStops: Maybe Meters # One-way stop changes: a new stop closer than this (straight line) to the point before or after it on the trip is refused; Nothing = 10 m, 0 = no check
     enableShareNumberWithDriver: Maybe Bool
     pushConsentToBpp: Maybe Bool
     nearbyBusMaxTimeThreshold: Maybe Int
     specialVehicleNotificationConfigs: "Maybe [SpecialVehicleNotificationConfig]"
     offerListCacheVersion: Maybe Text
+    dynamicLinkTagValidityHours: Maybe Int
     frfsMetricsApiKey: Maybe Text
     subwayRestrictionStartTime: Maybe TimeOfDay
     subwayRestrictionEndTime: Maybe TimeOfDay
@@ -351,6 +351,8 @@ RiderConfig:
     sosTrackingLink: Maybe Text
     maxLiveVehiclesPerRoute: Int
     maxAlternateRouteVehicles: Int
+    routeServiceabilityMaxPublicTransportLegs: Maybe Int
+    dropSchedulesPastSourceStop: Maybe Bool
     includeVehiclesWithNoEta: Maybe Bool
     invoiceEmailEnabled: Maybe Bool
     # Better route point suggestion: detect a point already on the search route that
@@ -416,6 +418,7 @@ RiderConfig:
     manualChargeApprovalMinCustomerVersion: Maybe Text
     smsOtpAllowedCountryCodes: "Maybe [Text]" # Mobile country codes (e.g. "+91") that may receive an OTP over SMS. Nothing = no restriction
     enablePersonCallIdentity: Maybe Bool # When True, Twilio in-app calls use the per-person call identity (person.call_identity) and the TwiML endpoint checks the caller and whether calling is still allowed. Nothing = per-ride identities, no checks
+    earlyRideEndSafetyCheckThreshold: Maybe Meters
 
   beamType:
     ivrTriggerDelay: Maybe Seconds
@@ -450,7 +453,8 @@ RiderConfig:
     nearByDriverRingBucketCfg: Maybe Value
     studentPassVerifyConfig: Maybe Value
     passExtraConfig: Maybe Value
-    sharedCabConfig: Maybe Value
+    corporateShuttleConfig: Maybe Value
+    parkingConfig: Maybe Value
     fareCacheRentalsConfig : Maybe Value
     fareCacheInterCitySearchLocations : Maybe Value
     userServiceTierOrderConfig: Maybe Value
@@ -524,7 +528,8 @@ RiderConfig:
     nearByDriverRingBucketCfg: nearByDriverRingBucketCfg >>= Kernel.Utils.JSON.valueToMaybe|E
     studentPassVerifyConfig: studentPassVerifyConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     passExtraConfig: passExtraConfig >>= Kernel.Utils.JSON.valueToMaybe|E
-    sharedCabConfig: sharedCabConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    corporateShuttleConfig: corporateShuttleConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    parkingConfig: parkingConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     fareCacheRentalsConfig : fareCacheRentalsConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Kernel.Utils.JSON.valueToMaybe|E
     userServiceTierOrderConfig: fromMaybe [] (userServiceTierOrderConfig >>= Kernel.Utils.JSON.valueToMaybe)|E
@@ -590,7 +595,8 @@ RiderConfig:
     nearByDriverRingBucketCfg: nearByDriverRingBucketCfg >>= Just . Data.Aeson.toJSON|E
     studentPassVerifyConfig: studentPassVerifyConfig >>= Just . Data.Aeson.toJSON|E
     passExtraConfig: passExtraConfig >>= Just . Data.Aeson.toJSON|E
-    sharedCabConfig: sharedCabConfig >>= Just . Data.Aeson.toJSON|E
+    corporateShuttleConfig: corporateShuttleConfig >>= Just . Data.Aeson.toJSON|E
+    parkingConfig: parkingConfig >>= Just . Data.Aeson.toJSON|E
     fareCacheRentalsConfig : fareCacheRentalsConfig >>= Just . Data.Aeson.toJSON|E
     fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Just . Data.Aeson.toJSON|E
     userServiceTierOrderConfig: (Just . Data.Aeson.toJSON)|I
@@ -729,7 +735,7 @@ RiderConfig:
     nearByDriverRingBucketCfg: "json"
     studentPassVerifyConfig: "json"
     passExtraConfig: "json"
-    sharedCabConfig: "json"
+    corporateShuttleConfig: "json"
     fareCacheRentalsConfig : "json"
     fareCacheInterCitySearchLocations : "json"
     userServiceTierOrderConfig : "json"
@@ -739,6 +745,7 @@ RiderConfig:
     blockedUntilInMins: int
     frfsDriverDetailsLeadTimeSeconds: int
     ticketingPermissionConfig: "json"
+    parkingConfig: "json"
     busTrackingConfig: "json"
     busTierSortingConfig: "json"
     specialVehicleNotificationConfigs: "json"

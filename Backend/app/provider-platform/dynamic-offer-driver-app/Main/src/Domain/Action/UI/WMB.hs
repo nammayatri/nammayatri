@@ -36,6 +36,8 @@ import qualified Domain.Types.FleetBadge as Fields
 import qualified Domain.Types.FleetBadgeType as DFBT
 import Domain.Types.FleetConfig
 import Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.FleetDriverAssociation as DFDA
+import qualified Domain.Types.FleetDriverAssociation as DFleetDriverAssociation (FleetDriverAssociation (..))
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantPushNotification as Fields
@@ -71,6 +73,7 @@ import SharedLogic.WMB
 import qualified SharedLogic.WMB as WMB
 import Storage.Beam.DashboardAlert ()
 import Storage.Beam.SchedulerJob ()
+import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.CachedQueries.Route as QR
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -215,7 +218,7 @@ postWmbQrStart (mbDriverId, merchantId, merchantOperatingCityId) req = do
   -- The link is created ACTIVE, so the fleet owner's ACTIVE_DRIVER_COUNT must go up with it.
   -- Hung off onCreated rather than done unconditionally here: a driver starting their second
   -- trip under the same fleet already has the association, and incrementing again would inflate.
-  FDV.createFleetDriverAssociationIfNotExists driverId vehicleRouteMapping.fleetOwnerId Nothing DVehCategory.BUS True Nothing (Just merchantId) (Just merchantOperatingCityId) $
+  FDV.createFleetDriverAssociationIfNotExists driverId vehicleRouteMapping.fleetOwnerId Nothing DVehCategory.BUS True DFDA.Driver Nothing (Just merchantId) (Just merchantOperatingCityId) $
     when wmbTransporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $
       Analytics.incrementFleetOwnerAnalyticsActiveDriverCount wmbTransporterConfig (Just vehicleRouteMapping.fleetOwnerId.getId) driverId
   let qrStartTransporterConfig = wmbTransporterConfig
@@ -500,9 +503,11 @@ postFleetConsentDecline ::
 postFleetConsentDecline (mbDriverId, _merchantId, merchantOperatingCityId) = do
   driverId <- fromMaybeM (DriverNotFoundWithId) mbDriverId
   fleetDriverAssociation <- FDV.findByDriverId driverId False >>= fromMaybeM (InactiveFleetDriverAssociationNotFound driverId.getId)
-  when (isJust fleetDriverAssociation.requestReason) $ throwError $ InvalidRequest "Cannot decline a driver-initiated request"
+  when (FDV.fleetLinkRequestedBy fleetDriverAssociation == DFDA.Driver) $ throwError $ InvalidRequest "Cannot decline a driver-initiated request"
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
-  SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetDriverAssociation.fleetOwnerId) (cast driverId)) SGuard.DeactivateFromFleet (SGuard.TargetDriver (cast driverId)) $
+  SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetDriverAssociation.fleetOwnerId) (cast driverId)) SGuard.DeactivateFromFleet (SGuard.TargetDriver (cast driverId)) $ do
+    -- Recorded before the link is ended: the update writes the whole (still pending) row.
+    FDV.updateByPrimaryKey (fleetDriverAssociation {consentGiven = Just False})
     FDV.endFleetDriverAssociation fleetDriverAssociation.fleetOwnerId driverId
   SOnboardingComms.resetOnboardingAsIfNoFleet transporterConfig driverId
   fork "Driver fleet unlink notification" $ do
@@ -517,17 +522,21 @@ postFleetConsent ::
     ) ->
     Flow APISuccess
   )
-postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
+postFleetConsent (mbDriverId, merchantId, merchantOperatingCityId) = do
   driverId <- fromMaybeM (DriverNotFoundWithId) mbDriverId
   driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   mbActiveAssociation <- FDV.findByDriverId driverId True
-  whenJust mbActiveAssociation $ \_ -> throwError (FleetConsentAlreadyGiven driverId.getId)
+  whenJust mbActiveAssociation $ \_ -> unless (merchant.overwriteAssociation == Just True) $ throwError (FleetConsentAlreadyGiven driverId.getId)
   fleetDriverAssociation <- FDV.findByDriverId driverId False >>= fromMaybeM (InactiveFleetDriverAssociationNotFound driverId.getId)
+  whenJust mbActiveAssociation $ \activeAssociation -> when (activeAssociation.fleetOwnerId == fleetDriverAssociation.fleetOwnerId) $ throwError (FleetConsentAlreadyGiven driverId.getId)
 
-  when (isJust fleetDriverAssociation.requestReason) $ throwError $ InvalidRequest "Cannot consent to driver-initiated request. Fleet owner must approve first"
+  when (FDV.fleetLinkRequestedBy fleetDriverAssociation == DFDA.Driver) $ throwError $ InvalidRequest "Cannot consent to driver-initiated request. Fleet owner must approve first"
   onboardingVehicleCategory <- fleetDriverAssociation.onboardingVehicleCategory & fromMaybeM DriverOnboardingVehicleCategoryNotFound
   fleetOwner <- QPerson.findById (Id fleetDriverAssociation.fleetOwnerId) >>= fromMaybeM (FleetOwnerNotFound fleetDriverAssociation.fleetOwnerId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
+  -- Read before the guard below ends the driver's other links and sets onboardingAs to FLEET_DRIVER.
+  wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig driverId
 
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver fleetOwner.id (cast driverId)) SGuard.ActivateToFleet (SGuard.TargetDriver (cast driverId)) $ do
     pendingInvite <- FDV.findPendingById fleetDriverAssociation.id >>= fromMaybeM (InactiveFleetDriverAssociationNotFound driverId.getId)
@@ -535,12 +544,13 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
     when (isJust mbActiveRide) $ throwError (InvalidRequest "Driver has active rides. Please complete or cancel all rides before adding to fleet")
     SA.endDriverAssociationsKeepingInviteFrom merchantOperatingCityId transporterConfig driver (Just fleetOwner.id)
     -- A fleet driver drives the fleet's vehicle when the city blocks own RCs for fleet drivers.
-    when (transporterConfig.blockDriverOwnRCForFleetDrivers == Just True) $
-      DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig driverId
-    FDV.updateByPrimaryKey (pendingInvite {isActive = True})
+    when (transporterConfig.blockDriverOwnRCForFleetDrivers == Just True || merchant.overwriteAssociation == Just True) $
+      DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig DomainRC.All driverId
+    FDV.updateByPrimaryKey (pendingInvite {DFleetDriverAssociation.isActive = True, consentGiven = Just True})
     SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DDI.FLEET_DRIVER
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOperatingCityId
-    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById driverId
+    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+      whenM (isJust <$> FDV.resolveFinanceFleetOwnerId driverId (Just pendingInvite.fleetOwnerId)) $ QDBA.deleteById driverId
     Analytics.handleDriverAnalyticsAndFlowStatus
       transporterConfig
       fleetDriverAssociation.driverId
@@ -560,6 +570,9 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
   mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId DriverPush_Driver_FleetConsent Nothing Nothing driver.language Nothing
   whenJust mbMerchantPN $ \merchantPN -> do
     TN.notifyDriver merchantOperatingCityId merchantPN.fcmNotificationType (TN.pushContentOfRow merchantPN [("fleetOwnerName", fleetOwner.firstName)]) driver driver.deviceToken
+  when wasIndividual $
+    fork "Fleet subscription activated notification" $
+      SA.notifyOnFleetSubscriptionActivated merchantOperatingCityId driver fleetOwner.id.getId
   pure Success
 
 driverRequestLockKey :: Text -> Text

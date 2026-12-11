@@ -322,7 +322,8 @@ mkBackendHandle merchantId mocId ctx =
           verifyBeforeCancellingOldBooking = Nothing,
           numberOfLuggages = Nothing,
           doMultimodalSearch = Nothing,
-          shouldCacheRoute = Nothing
+          shouldCacheRoute = Nothing,
+          rescheduledFromBookingId = Nothing
         }
 
     -- Flexi's search request since the EasyBooking swap (see searchFlexi
@@ -363,6 +364,7 @@ mkBackendHandle merchantId mocId ctx =
           preferSafetyPlus = Nothing,
           driverPreference = Nothing,
           selectedOfferId = Nothing,
+          selectedOffers = Nothing,
           numberOfPassengers = Nothing,
           numberOfCheckInBags = Nothing,
           numberOfCabinBags = Nothing,
@@ -393,6 +395,7 @@ mkBackendHandle merchantId mocId ctx =
           androidId = Nothing,
           firebaseAppInstanceId = Nothing,
           liveActivityToken = Nothing,
+          busEtaPushToStartToken = Nothing,
           dateOfBirth = Nothing,
           profilePicture = Nothing,
           verificationChannel = Nothing,

@@ -23,17 +23,16 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = (TokenAuth :> "insurance" :> Capture "referenceId" Kernel.Prelude.Text :> Get '[JSON] SharedLogic.CallBAPInternal.InsuranceAPIEntity)
+type API = TokenAuth :> "insurance" :> Capture "referenceId" Kernel.Prelude.Text :> Get '[JSON] SharedLogic.CallBAPInternal.InsuranceAPIEntity
 
 handler :: Environment.FlowServer API
 handler = getInsurance
 
 getInsurance ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Prelude.Text ->
-    Environment.FlowHandler SharedLogic.CallBAPInternal.InsuranceAPIEntity
-  )
-getInsurance a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Insurance.getInsurance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Prelude.Text ->
+  Environment.FlowHandler SharedLogic.CallBAPInternal.InsuranceAPIEntity
+getInsurance auth referenceId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Insurance.getInsurance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) referenceId

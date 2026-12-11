@@ -1,6 +1,3 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module AddVehicleUnitTests where
 
 import qualified "dynamic-offer-driver-app" API.Types.ProviderPlatform.Fleet.Endpoints.Driver as Common

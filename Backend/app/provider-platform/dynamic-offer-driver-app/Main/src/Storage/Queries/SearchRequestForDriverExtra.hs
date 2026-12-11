@@ -1,6 +1,7 @@
 module Storage.Queries.SearchRequestForDriverExtra where
 
-import Data.List (partition)
+import Data.List (nub, partition)
+import qualified Data.Map as M
 import qualified Data.Text.Encoding as TE
 import qualified Data.Time as T
 import Domain.Types.Common as Domain
@@ -14,7 +15,6 @@ import Kernel.Prelude
 import Kernel.Storage.Hedis
 import qualified Kernel.Storage.Hedis.Queries as Hedis
 import Kernel.Types.Common
-import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Types.Version (DeviceType (..))
 import Kernel.Utils.Common
@@ -24,6 +24,7 @@ import qualified Storage.Beam.SearchRequestForDriver as BeamSRFD
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Storage.Queries.OrphanInstances.SearchRequestForDriver ()
 import qualified Storage.Queries.Person as QP
+import Tools.Error
 import qualified Tools.Fields as Fields
 
 -- Extra code goes here --
@@ -41,20 +42,21 @@ createWithoutDriverLookup :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Sear
 createWithoutDriverLookup = createWithKV
 
 createMany :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, HedisFlow m r) => [SearchRequestForDriver] -> m ()
-createMany = traverse_ createOne
-  where
-    createOne :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, HedisFlow m r) => SearchRequestForDriver -> m ()
-    createOne srd = do
-      now <- getCurrentTime
-      (personOS, merchantOpCityId) <- getDriverMobileType (Domain.driverId srd)
-      transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
-      isDriverValid <- isDriverValidToCache (transporterConfig <&> TC.cachedDevicesOSForSearchRequest) personOS
-      when (isDriverValid && srd.status == Domain.Active) $ do
-        let driverId = getId $ Domain.driverId srd
-        clearOldSrfdIds driverId
-        void $ Hedis.withCrossAppRedis $ Hedis.zAddExp (searchReqestForDriverkey driverId) (getId $ Domain.id srd) (round $ utcToMilliseconds now) (fromInteger searchReqestForDriverkeyExpiry)
-      createWithKV srd
+createMany = createManyWithPersons M.empty
 
+-- | 'createMany' for callers that already hold the drivers' 'Person' rows (keyed by driver id),
+-- so the per-row person lookup is skipped. A driver missing from the map is looked up as before.
+createManyWithPersons :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, HedisFlow m r) => M.Map Text Person -> [SearchRequestForDriver] -> m ()
+createManyWithPersons persons srds = do
+  rows <- withDriverCachedFlag persons srds
+  forM_ rows $ \(srd, isDriverValid) -> do
+    now <- getCurrentTime
+    when (isDriverValid && srd.status == Domain.Active) $ do
+      let driverId = getId $ Domain.driverId srd
+      clearOldSrfdIds driverId
+      void $ Hedis.withCrossAppRedis $ Hedis.zAddExp (searchReqestForDriverkey driverId) (getId $ Domain.id srd) (round $ utcToMilliseconds now) (fromInteger searchReqestForDriverkeyExpiry)
+    createWithKV srd
+  where
     clearOldSrfdIds :: (MonadFlow m, HedisFlow m r) => Text -> m ()
     clearOldSrfdIds driverId = do
       now <- getCurrentTime
@@ -69,16 +71,11 @@ setInactiveBySTId mbSrfds searchTryId = do
       Just srfds -> pure srfds
       Nothing -> findAllWithKVAndConditionalDB [Se.And [Se.Is BeamSRFD.searchTryId (Se.Eq searchTryId), Se.Is BeamSRFD.status (Se.Eq Domain.Active)]] Nothing
   now <- getCurrentTime
-  fork "updating SRFD cache in BG" $
-    mapM_
-      ( \s -> do
-          (personOS, merchantOpCityId) <- getDriverMobileType (Domain.driverId s)
-          transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
-          isDriverValid <- isDriverValidToCache (transporterConfig <&> TC.cachedDevicesOSForSearchRequest) personOS
-          when isDriverValid do
-            void $ Hedis.withCrossAppRedis $ Hedis.zRem (searchReqestForDriverkey $ getId $ Domain.driverId s) [getId $ Domain.id s]
-      )
-      srfds -- this will remove the key from redis
+  fork "updating SRFD cache in BG" $ do
+    rows <- withDriverCachedFlag M.empty srfds
+    forM_ rows $ \(s, isDriverValid) ->
+      when isDriverValid do
+        void $ Hedis.withCrossAppRedis $ Hedis.zRem (searchReqestForDriverkey $ getId $ Domain.driverId s) [getId $ Domain.id s] -- this will remove the key from redis
   updateWithKV
     [Se.Set BeamSRFD.status Domain.Inactive, Se.Set BeamSRFD.updatedAt (Just now)]
     [Se.Is BeamSRFD.searchTryId (Se.Eq searchTryId)]
@@ -109,15 +106,10 @@ retractByIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe SearchReque
 retractByIds _ [] = pure ()
 retractByIds mbResponse srfds = do
   now <- getCurrentTime
-  mapM_
-    ( \s -> do
-        (personOS, merchantOpCityId) <- getDriverMobileType (Domain.driverId s)
-        transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
-        isDriverValid <- isDriverValidToCache (transporterConfig <&> TC.cachedDevicesOSForSearchRequest) personOS
-        when isDriverValid do
-          void $ Hedis.withCrossAppRedis $ Hedis.zRem (searchReqestForDriverkey $ getId $ Domain.driverId s) [getId $ Domain.id s]
-    )
-    srfds -- this will remove the key from redis
+  rows <- withDriverCachedFlag M.empty srfds
+  forM_ rows $ \(s, isDriverValid) ->
+    when isDriverValid do
+      void $ Hedis.withCrossAppRedis $ Hedis.zRem (searchReqestForDriverkey $ getId $ Domain.driverId s) [getId $ Domain.id s] -- this will remove the key from redis
   updateWithKV
     ( [ Se.Set BeamSRFD.status Domain.Inactive,
         Se.Set BeamSRFD.updatedAt (Just now)
@@ -174,8 +166,42 @@ deleteByDriverId (Id personId) = do
 getDriverMobileType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe DeviceType, Id MerchantOperatingCity)
 getDriverMobileType personId = do
   person <- QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
-  let personOs :: Maybe DeviceType = person.clientDevice <&> (.deviceType)
-  pure (personOs, person.merchantOperatingCityId)
+  pure $ driverMobileType person
+
+-- | Pairs each row with whether its driver's requests are kept in the Redis sorted set
+-- ('isDriverValidToCache'). The city's TransporterConfig is read once per city, not once per
+-- row. A driver found in @persons@ (keyed by driver id) is not looked up again.
+withDriverCachedFlag ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  M.Map Text Person ->
+  [SearchRequestForDriver] ->
+  m [(SearchRequestForDriver, Bool)]
+withDriverCachedFlag _ [] = pure []
+withDriverCachedFlag persons srfds = do
+  -- A driver whose person can't be found does not stop the rest of the batch: the failure is
+  -- logged and his row is still saved. His device is unknown, so the row is reported as cached
+  -- (indexed in the Redis set, and removed from it on retract): 'findByDriver' reads only that set
+  -- for a cached device, so a row left out of it would be hidden once the person read recovers.
+  -- For a device that is not cached the set is never read and the entry just expires.
+  devices <-
+    forM srfds $ \srfd ->
+      withTryCatch "driverMobileType" (maybe (getDriverMobileType (Domain.driverId srfd)) (pure . driverMobileType) (M.lookup (getId $ Domain.driverId srfd) persons)) >>= \case
+        Right device -> pure (Just device)
+        Left err -> do
+          logWarning $ "Could not resolve device of driver " <> getId (Domain.driverId srfd) <> ", indexing his search request in case his device is cached: " <> show err
+          pure Nothing
+  cachedOSByCity <-
+    fmap M.fromList . forM (nub $ map (getId . snd) $ catMaybes devices) $ \cityId -> do
+      mbConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = cityId}) Nothing
+      pure (cityId, mbConfig <&> TC.cachedDevicesOSForSearchRequest)
+  forM (zip srfds devices) $ \(srfd, mbDevice) -> do
+    isDriverValid <- case mbDevice of
+      Nothing -> pure True
+      Just (personOS, cityId) -> isDriverValidToCache (join $ M.lookup cityId.getId cachedOSByCity) personOS
+    pure (srfd, isDriverValid)
+
+driverMobileType :: Person -> (Maybe DeviceType, Id MerchantOperatingCity)
+driverMobileType person = (person.clientDevice <&> (.deviceType), person.merchantOperatingCityId)
 
 isDriverValidToCache :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe [DeviceType] -> Maybe DeviceType -> m Bool
 isDriverValidToCache validDeviceTypes driverDeviceType = do

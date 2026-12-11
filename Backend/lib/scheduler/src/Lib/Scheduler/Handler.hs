@@ -11,8 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE RankNTypes #-}
-{-# LANGUAGE TypeApplications #-}
 
 module Lib.Scheduler.Handler
   ( SchedulerHandle (..),
@@ -142,9 +140,13 @@ runnerIterationRedis SchedulerHandle {..} runTask = do
           logDebug $ "Blacklisted job IDs: " <> show (map (\(AnyJob Job {..}, _) -> id.getId) blacklistedTasks)
         pure (nonBlacklistedTasks', map snd readyTasks) -- Delete all (both blacklisted and non-blacklisted)
   mapM_ (runTask . fst) nonBlacklistedTasks
-  fork "removingFromStream" . unless (null recordIdsToDelete) $ do
-    void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xAck key groupName recordIdsToDelete
-    void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xDel key recordIdsToDelete
+  -- Fork only when there is something to ack/delete. Most iterations come back empty
+  -- (XREADGROUP BLOCK times out), and forking anyway started a thread per iteration
+  -- that did nothing (~90% of these forks in prod).
+  unless (null recordIdsToDelete) $
+    fork "removingFromStream" $ do
+      void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xAck key groupName recordIdsToDelete
+      void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xDel key recordIdsToDelete
   where
     isBlacklisted :: [Text] -> (AnyJob t, BS.ByteString) -> Bool
     isBlacklisted blackList (AnyJob Job {..}, _) =

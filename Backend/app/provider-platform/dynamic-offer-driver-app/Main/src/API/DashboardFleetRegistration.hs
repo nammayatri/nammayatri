@@ -33,7 +33,7 @@ where
 import qualified API.Dashboard.Fleet.Registration as DReg
 import qualified Domain.Action.Dashboard.Fleet.Registration as DP
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DashboardReg
-import qualified Domain.Types.FleetOwnerInformation as FOI
+import qualified Domain.Types.FleetOwnership as FOI
 import qualified "lib-dashboard" Domain.Types.Merchant as DM
 import qualified Domain.Types.Person.Type as Fields
 import Environment
@@ -107,7 +107,8 @@ fleetOwnerVerify req = withFlowHandlerAPI' $ do
   runInDashboardDb $ DashboardRegistration.assertFleetLoginRole person
   merchant <- resolveDashboardMerchant req.merchantId req.city
   void $ DP.fleetOwnerVerify req
-  token <- runInDashboardDb $ DashboardReg.generateToken person.id
+  let allowMultiSession = fromMaybe False person.allowMultiSession
+  token <- runInDashboardDb $ DashboardReg.generateToken allowMultiSession person.id
   when (person.verified /= Just True && (merchant.verifyFleetWhileLogin == Just True) && not (fromMaybe False merchant.requireAdminApprovalForFleetOnboarding)) $
     runInDashboardDb $
       QP.updatePersonVerifiedStatus person.id True
@@ -122,8 +123,11 @@ fleetOwnerRegister req = withFlowHandlerAPI' $ do
   -- database, a rejection there would leave it behind with no dashboard login.
   (dashboardMerchant, fleetOwnerRole) <- runInDashboardDb $ DashboardReg.validateFleetOwnerRegistration req'
   res <- DP.fleetOwnerRegister req (Just enabled)
-  runInDashboardDb $ DashboardReg.createFleetOwnerDashboardOnly fleetOwnerRole dashboardMerchant req' (Id res.personId)
-  token <- runInDashboardDb $ DashboardReg.generateToken (Id res.personId)
+  -- Mint the session token honouring the created fleet owner's allowMultiSession flag, same as
+  -- login. Using the row returned by the create avoids a read-after-write round-trip.
+  token <- runInDashboardDb $ do
+    fleetOwner <- DashboardReg.createFleetOwnerDashboardOnly fleetOwnerRole dashboardMerchant req' (Id res.personId)
+    DashboardReg.generateToken (fromMaybe False fleetOwner.allowMultiSession) fleetOwner.id
   pure $ FleetOwnerRegisterResp "Success" (Just token)
 
 buildFleetOwnerRegisterReq :: DP.FleetOwnerRegisterReq -> DashboardReg.FleetRegisterReq
@@ -140,4 +144,5 @@ castFleetType = \case
   Just FOI.RENTAL_FLEET -> Just DashboardReg.RENTAL_FLEET
   Just FOI.NORMAL_FLEET -> Just DashboardReg.NORMAL_FLEET
   Just FOI.BUSINESS_FLEET -> Just DashboardReg.BUSINESS_FLEET
+  Just FOI.NORMAL_PRIVATE_VEHICLE_FLEET -> Just DashboardReg.NORMAL_PRIVATE_VEHICLE_FLEET
   _ -> Nothing

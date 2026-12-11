@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Per-batch toll check during a ride (Lib.LocationUpdates.withoutPreviousBatchSegment).
 --
 -- Each location batch reaches the toll check with the previous batch's last two points in front of

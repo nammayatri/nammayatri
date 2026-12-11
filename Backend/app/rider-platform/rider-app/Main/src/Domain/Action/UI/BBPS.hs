@@ -1,4 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 {-# OPTIONS_GHC -Wno-unused-local-binds #-}
 
 module Domain.Action.UI.BBPS
@@ -15,10 +14,7 @@ where
 import qualified API.Types.UI.BBPS
 import qualified API.Types.UI.BBPS as API
 import Control.Monad.Extra (maybeM)
-import Data.OpenApi (ToSchema)
-import qualified Data.Text as T
 import Domain.Types.BBPS
-import qualified Domain.Types.BBPS
 import qualified Domain.Types.BBPS as DBBPS
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Merchant as Merchant
@@ -26,37 +22,29 @@ import qualified Domain.Types.MerchantOperatingCity as MerchantOperatingCity
 import qualified Domain.Types.Person
 import qualified Domain.Types.Person as DP
 import Environment
-import qualified Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption
 import qualified Kernel.External.Payment.Interface
 import qualified Kernel.External.Payment.Interface.Types as Payment
-import qualified Kernel.External.Payment.Types as Payment
-import Kernel.External.Wallet as Wallet
 import qualified Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
-import Kernel.Utils.Error
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
 import qualified Lib.Payment.Domain.Types.Refunds as Fields
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
-import Servant hiding (throwError)
 import SharedLogic.External.BbpsService.Flow
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.Queries.BBPS as QBBPS
 import qualified Storage.Queries.BBPSConfig as QBBPSC
 import qualified Storage.Queries.Person as QP
-import qualified Tools.ActorInfo as ActorInfo
-import Tools.Auth
 import Tools.Error
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as TWallet
 
 postBbpsSession ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -125,9 +113,8 @@ postBbpsCreateOrder (mbPersonId, merchantId) req = do
       commonMerchantOperatingCityId = Kernel.Types.Id.cast @MerchantOperatingCity.MerchantOperatingCity @DPayment.MerchantOperatingCity person.merchantOperatingCityId
       commonPersonId = Kernel.Types.Id.cast @DP.Person @DPayment.Person personId
       createOrderCall = Payment.createOrder person.merchantId person.merchantOperatingCityId Nothing Payment.BBPS (Just person.id.getId) person.clientSdkVersion Nothing
-      createWalletCall = TWallet.createWallet person.merchantId person.merchantOperatingCityId
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  mCreateOrderRes <- DPayment.createOrderService commonMerchantId (Just $ Kernel.Types.Id.cast person.merchantOperatingCityId) commonPersonId Nothing Nothing Payment.BBPS isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False
+  mCreateOrderRes <- DPayment.createOrderService commonMerchantId (Just $ Kernel.Types.Id.cast person.merchantOperatingCityId) commonPersonId Nothing Nothing Payment.BBPS isMetroTestTransaction createOrderReq createOrderCall False Nothing False
   case mCreateOrderRes of
     Just createOrderRes -> do
       let bbpsInfo =

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "dea4148f-9bf8-4344-ac20-b991f2638869",
     "name": "Incentive Journey MG Campaign OptIn Flow",
-    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: Local open-session onlineMinutes flush (backdate OnlineHours + list \u2192 poll ij:bm). CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
+    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: Local OFFLINE onlineMinutes bank (backdate OnlineHours + OFFLINE → poll ij:bm; wall-clock if CH empty) then ONLINE again. List fork does not bank open ONLINE. CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -85,51 +85,6 @@
           ]
         }
       }
-    },
-    {
-      "name": "Switch City (Dashboard)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "var d = pm.response.json();",
-              "pm.environment.set('dashboard_token', d.authToken);",
-              "console.log('Switched to', d.merchantId, d.city);",
-              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
-            ],
-            "type": "text/javascript"
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"merchantId\": \"{{dashboard_merchant_id}}\", \"city\": \"{{city}}\"}"
-        },
-        "url": {
-          "raw": "{{dashboard_base_url}}/user/switchMerchantAndCity",
-          "host": [
-            "{{dashboard_base_url}}"
-          ],
-          "path": [
-            "user",
-            "switchMerchantAndCity"
-          ]
-        }
-      },
-      "response": []
     },
     {
       "name": "Add Vehicle (Dashboard)",
@@ -224,7 +179,7 @@
     {
       "name": "Set Driver Payout VPA (Dashboard)",
       "request": {
-        "description": "Cash/NetOff prefers driver wallet when enableDriverWallet + finance_account_config.transfer_in_enabled (ref IncentiveJourneyCash; no VPA). This VPA step covers the bank/UPI payout fallback (VERIFIED_BY_USER). MANUALLY_ADDED leaves AwardSkipped/RewardPending on the payout path. verify=false skips Juspay validation.",
+        "description": "Cash/NetOff prefers driver wallet when enableDriverWallet + finance_account_config.transfer_in_enabled (ref IncentiveBonus / MinimumGuaranteeBonus; no VPA). This VPA step covers the bank/UPI payout fallback (VERIFIED_BY_USER). MANUALLY_ADDED leaves AwardSkipped/RewardPending on the payout path. verify=false skips Juspay validation.",
         "method": "POST",
         "header": [
           {
@@ -850,7 +805,7 @@
               "  pm.expect(d.driverTags, 'driverTags').to.be.an('object');",
               "  pm.expect(d.driverTags, 'missing ' + tagKey).to.have.property(tagKey);",
               "  var v = d.driverTags[tagKey];",
-              "  // Wire: OptIn;daily (no milestone timeBounds \u2192 daily Redis suffix). Expiry not in convertTags value.",
+              "  // Wire: OptIn;daily (no milestone timeBounds → daily Redis suffix). Expiry not in convertTags value.",
               "  var text = (typeof v === 'string') ? v : JSON.stringify(v);",
               "  pm.expect(text, 'tag value').to.be.a('string');",
               "  pm.expect(text.indexOf('OptIn;daily') === 0, 'expected OptIn;daily prefix, got ' + text).to.eql(true);",
@@ -921,6 +876,14 @@
               "  pm.expect(hit.campaignUserLinkType).to.eql('OptIn');",
               "  pm.expect(hit.optInStatus).to.eql('OptedIn');",
               "  pm.expect(hit.optedInAt, 'optedInAt').to.be.ok;",
+              "});",
+              "pm.test(\"list-after-optin streakEnd reward from CJM\", function () {",
+              "  pm.expect(hit, 'hit').to.be.ok;",
+              "  pm.expect(hit.streakEndRewardType).to.eql('NetOffEarnings');",
+              "  pm.expect(hit.periodDays).to.eql(1);",
+              "  pm.expect(hit.streakEndRewardValue).to.eql(600);",
+              "  pm.expect(hit.streakEndRewardMetadata, 'streakEndRewardMetadata').to.be.ok;",
+              "  pm.expect(hit.streakEndRewardMetadata.mgAmountSlabs).to.be.an('array').that.is.not.empty;",
               "});"
             ]
           }
@@ -980,6 +943,18 @@
               "pm.test(\"history-after-optin controlFeatures payloads\", function () {",
               "  pm.expect(hit, 'hit').to.be.ok;",
               "  assertMgControlFeatures(hit.controlFeatures, \"history-after-optin\");",
+              "});",
+              "pm.test(\"history-after-optin streakEnd reward once in campaigns\", function () {",
+              "  pm.expect(hit, 'hit').to.be.ok;",
+              "  pm.expect(hit.streakEndRewardType == null, 'streak not on history row').to.be.true;",
+              "  var camps = d.campaigns || [];",
+              "  var camp = camps.find(function (c) { return c.cohortJourneyMappingId === hit.cohortJourneyMappingId; });",
+              "  pm.expect(camp, 'campaigns entry for cjm').to.be.ok;",
+              "  pm.expect(camp.streakEndRewardType).to.eql('NetOffEarnings');",
+              "  pm.expect(camp.periodDays).to.eql(1);",
+              "  pm.expect(camp.streakEndRewardValue).to.eql(600);",
+              "  pm.expect(camp.streakEndRewardMetadata, 'streakEndRewardMetadata').to.be.ok;",
+              "  pm.expect(camp.streakEndRewardMetadata.mgAmountSlabs).to.be.an('array').that.is.not.empty;",
               "});"
             ]
           }
@@ -1016,7 +991,7 @@
               "pm.test('vehicleServiceTiers 200', function () { pm.response.to.have.status(200); });",
               "var d = pm.response.json();",
               "pm.test('MG AutoAssign locks driver toggle (autoAcceptLockedByFleet)', function () {",
-              "  // allowDriverToToggle=false on CJM AutoAssign \u2192 getDriverFleetAutoAssignConfig \u2192 locked",
+              "  // allowDriverToToggle=false on CJM AutoAssign → getDriverFleetAutoAssignConfig → locked",
               "  pm.expect(d.autoAcceptLockedByFleet).to.eql(true);",
               "});"
             ]
@@ -1186,7 +1161,7 @@
       }
     },
     {
-      "name": "Backdate OnlineHours for open-session flush (Local)",
+      "name": "Backdate OnlineHours for OFFLINE bank (Local)",
       "request": {
         "method": "POST",
         "header": [
@@ -1221,19 +1196,17 @@
               "var curKey = pm.collectionVariables.get('_test_current_period_key') || '';",
               "var day = curKey.indexOf('Day:') === 0 ? curKey.slice(4) : curKey;",
               "var base = (pm.environment.get('mockServerUrl') || '').replace(/\\/$/, '');",
-              "pm.test('open-flush hook vars present', function () {",
+              "pm.test('offline-bank hook vars present', function () {",
               "  pm.expect(driverId).to.be.ok;",
               "  pm.expect(day).to.be.ok;",
               "  pm.expect(base).to.be.ok;",
               "});",
-              "// Bank needs elapsed >= 60s; backdate lastOnlineAt so list flush credits without real wait.",
+              "// Closed-session bank uses [lastOnlineAt, now]; backdate so OFFLINE credits without real wait.",
               "var lastOnlineAt = new Date(Date.now() - 120 * 1000).toISOString();",
               "var hoursKey = 'driver-offer:OnlineHours:{' + driverId + '}';",
               "var hoursVal = JSON.stringify({ day: day, totalOnline: 0, lastOnlineAt: lastOnlineAt });",
-              "var debounceKey = 'ij:online:flush:' + driverId;",
               "var ops = [];",
               "['cluster', 'standalone'].forEach(function (target) {",
-              "  ops.push({ url: base + '/mock/redis/del', body: { key: debounceKey, target: target } });",
               "  ops.push({ url: base + '/mock/redis/set', body: { key: hoursKey, value: hoursVal, target: target, ttl: 345600 } });",
               "});",
               "var i = 0;",
@@ -1242,9 +1215,9 @@
               "  var op = ops[i++];",
               "  pm.sendRequest({ url: op.url, method: 'POST', header: { 'Content-Type': 'application/json' }, body: { mode: 'raw', raw: JSON.stringify(op.body) } }, function (err, res) {",
               "    if (err || !res || res.code >= 400) {",
-              "      console.log('open-flush redis op failed', op.url, err || (res && res.code), res && res.text && res.text());",
+              "      console.log('offline-bank redis op failed', op.url, err || (res && res.code), res && res.text && res.text());",
               "    } else {",
-              "      console.log('open-flush redis op ok', op.body.key, op.body.target);",
+              "      console.log('offline-bank redis op ok', op.body.key, op.body.target);",
               "    }",
               "    next();",
               "  });",
@@ -1279,47 +1252,58 @@
       ]
     },
     {
-      "name": "GET list triggers open onlineMinutes flush (UI)",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "token",
-            "value": "{{driver_token}}"
-          }
-        ],
-        "url": {
-          "raw": "{{baseURL_namma_P}}/incentive/journey/list",
-          "host": [
-            "{{baseURL_namma_P}}"
-          ],
-          "path": [
-            "incentive",
-            "journey",
-            "list"
-          ]
-        }
-      },
+      "name": "Driver setActivity OFFLINE (bank onlineMinutes)",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('List 200 (open-session flush fork)', function () { pm.response.to.have.status(200); });",
-              "var d = pm.response.json();",
-              "var hit = (d.journeys || []).find(function (j) { return j.journeyId === pm.environment.get('ij_mg_journey_id'); });",
-              "pm.test('MG journey present while ONLINE (flush may bank into ij:bm)', function () {",
-              "  pm.expect(hit).to.be.ok;",
-              "});",
-              "// Do not assert currentMetrics.onlineMinutes here \u2014 list fork is async; Redis poll is SoT."
+              "pm.test('OFFLINE 200 (closed-session onlineMinutes bank)', function () { pm.response.to.have.status(200); });"
             ]
           }
         }
-      ]
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": ""
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/setActivity?active=false&mode=%22OFFLINE%22",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "setActivity"
+          ],
+          "query": [
+            {
+              "key": "active",
+              "value": "false"
+            },
+            {
+              "key": "mode",
+              "value": "%22OFFLINE%22"
+            }
+          ]
+        }
+      }
     },
     {
-      "name": "Poll Redis current-period onlineMinutes after list flush (Local)",
+      "name": "Poll Redis current-period onlineMinutes after OFFLINE bank (Local)",
       "request": {
         "method": "POST",
         "header": [
@@ -1373,17 +1357,17 @@
               "        var v = keys[key];",
               "        if (v != null && v !== '') n = parseInt(v, 10) || 0;",
               "      } catch (e) {}",
-              "      console.log('open-flush onlineMinutes attempt', attempt, 'value=', n, 'key=', key);",
+              "      console.log('offline-bank onlineMinutes attempt', attempt, 'value=', n, 'key=', key);",
               "      if (n >= 1) {",
-              "        pm.test('List flush banked open-session onlineMinutes into ij:bm', function () {",
+              "        pm.test('OFFLINE banked onlineMinutes into ij:bm', function () {",
               "          pm.expect(n, 'onlineMinutes').to.be.at.least(1);",
               "        });",
               "        return;",
               "      }",
               "    }",
               "    if (attempt >= MAX_ATTEMPTS) {",
-              "      pm.test('open-session onlineMinutes Redis poll failed', function () {",
-              "        throw new Error('Expected ij:bm onlineMinutes>=1 for ' + curKey + ' after list flush (backdated OnlineHours). Attempts=' + MAX_ATTEMPTS);",
+              "      pm.test('OFFLINE onlineMinutes Redis poll failed', function () {",
+              "        throw new Error('Expected ij:bm onlineMinutes>=1 for ' + curKey + ' after OFFLINE bank (backdated OnlineHours). Attempts=' + MAX_ATTEMPTS);",
               "      });",
               "      return;",
               "    }",
@@ -1391,7 +1375,7 @@
               "    poll();",
               "  });",
               "}",
-              "pm.test('open-flush poll vars present', function () {",
+              "pm.test('offline-bank poll vars present', function () {",
               "  pm.expect(base).to.be.ok;",
               "  pm.expect(driverId).to.be.ok;",
               "  pm.expect(cjmId).to.be.ok;",
@@ -1402,6 +1386,57 @@
           }
         }
       ]
+    },
+    {
+      "name": "Driver setActivity ONLINE (restore after bank)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('ONLINE restore 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": ""
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/setActivity?active=true&mode=%22ONLINE%22",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "setActivity"
+          ],
+          "query": [
+            {
+              "key": "active",
+              "value": "true"
+            },
+            {
+              "key": "mode",
+              "value": "%22ONLINE%22"
+            }
+          ]
+        }
+      }
     },
     {
       "name": "Rider Auth",
@@ -2344,7 +2379,7 @@
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:done:' + driverId + ':' + cjmId, target: 'standalone' } });",
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:' + driverId + ':' + cjmId + ':catchup', target: 'cluster' } });",
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:' + driverId + ':' + cjmId + ':catchup', target: 'standalone' } });",
-              "// Closed-day settle needs rates + MG: rrReceived/rrAccepted \u2192 acceptance; onlineMinutes \u2192 mgAmountSlabs",
+              "// Closed-day settle needs rates + MG: rrReceived/rrAccepted → acceptance; onlineMinutes → mgAmountSlabs",
               "// TTL matches prod campaignBehaviorTtlSeconds = 45 * 24 * 3600",
               "var ijBmTtlSec = 45 * 24 * 3600;",
               "[['rrReceived','1'], ['rrAccepted','1'], ['onlineMinutes','180']].forEach(function (pair) {",
@@ -2443,7 +2478,7 @@
       ]
     },
     {
-      "name": "Poll stats history \u2014 closed period behaviour Completed",
+      "name": "Poll stats history — closed period behaviour Completed",
       "request": {
         "method": "GET",
         "header": [
@@ -2530,7 +2565,7 @@
               "          pm.expect(closedRow.status).to.be.oneOf(['Completed','Rewarded']);",
               "          pm.expect(closedRow.periodKey).to.eql(closed);",
               "          pm.expect(closedRow.rewardType).to.eql('NetOffEarnings');",
-              "          // onlineMinutes=180 \u2192 mgAmountSlabs fromValue 180 \u2192 MG 1000; accept 100%; earnings 0 \u2192 Cash 1000",
+              "          // onlineMinutes=180 → mgAmountSlabs fromValue 180 → MG 1000; accept 100%; earnings 0 → Cash 1000",
               "          pm.expect(closedRow.rewardValue).to.eql(1000);",
               "        });",
               "        return;",
@@ -2640,7 +2675,7 @@
               "  pm.expect(d.periodDays).to.eql(1);",
               "  pm.expect(d.streakEndRewardType).to.eql('NetOffEarnings');",
               "  pm.expect(d.periodKey).to.eql(closed);",
-              "  // Closed 1-day slice: onlineMinutes 180 \u2192 MG 1000; earnings 0 \u2192 streak Cash 1000 (may already be dispatched by list settle).",
+              "  // Closed 1-day slice: onlineMinutes 180 → MG 1000; earnings 0 → streak Cash 1000 (may already be dispatched by list settle).",
               "  pm.expect(d.expectedPayout).to.eql(1000);",
               "  pm.expect(d.eligible).to.eql(true);",
               "  pm.expect(d.verdict).to.be.oneOf(['ReadyToAward', 'AwardDispatched', 'AwardSkippedByDispatcher']);",
@@ -3069,7 +3104,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Rider cancel 200', function () { pm.response.to.have.status(200); });",
-              "console.log('Rider cancelled assigned ride \u2014 customer-at-fault expected: no dafCancel / no dxCancel');",
+              "console.log('Rider cancelled assigned ride — customer-at-fault expected: no dafCancel / no dxCancel');",
               "// Allow Beckn on_cancel + BehaviourMetricTick / Redis bump to land",
               "var wait = 5000; var t0 = Date.now(); while (Date.now() - t0 < wait) {}"
             ]
@@ -3729,7 +3764,7 @@
           "  var yest = new Date(Date.UTC(y, m, d));",
           "  yest.setUTCDate(yest.getUTCDate() - 1);",
           "  var yestDay = yest.getUTCFullYear() + '-' + String(yest.getUTCMonth() + 1).padStart(2, '0') + '-' + String(yest.getUTCDate()).padStart(2, '0');",
-          "  // streakRange=2 starting yesterday \u2192 today has a previous closed Day key for list-API settle",
+          "  // streakRange=2 starting yesterday → today has a previous closed Day key for list-API settle",
           "  pm.collectionVariables.set('_test_start_date', yestDay + 'T00:00:00.000Z');",
           "  // Exclusive campaign end = startDate + streakRange (Daily). validTill == endDate is allowed.",
           "  var endExclusive = new Date(Date.UTC(yest.getUTCFullYear(), yest.getUTCMonth(), yest.getUTCDate()));",

@@ -31,68 +31,65 @@ type API =
       :> Get
            '[JSON]
            API.Types.UI.Sos.SosDetailsRes
-      :<|> TokenAuth
-      :> "sos"
-      :> "create"
-      :> ReqBody '[JSON] API.Types.UI.Sos.SosReq
-      :> Post
-           '[JSON]
-           API.Types.UI.Sos.SosRes
-      :<|> TokenAuth
-      :> "sos"
-      :> "markRideAsSafe"
-      :> Capture
-           "sosId"
-           (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos)
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.Sos.MarkAsSafeReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-      :<|> "sos"
-      :> "rideDetails"
-      :> Capture
-           "rideShortId"
-           (Kernel.Types.Id.ShortId Domain.Types.Ride.Ride)
-      :> Get
-           '[JSON]
-           API.Types.UI.Sos.RideDetailsForDriverRes
   )
+    :<|> TokenAuth
+    :> "sos"
+    :> "create"
+    :> ReqBody '[JSON] API.Types.UI.Sos.SosReq
+    :> Post
+         '[JSON]
+         API.Types.UI.Sos.SosRes
+    :<|> TokenAuth
+    :> "sos"
+    :> "markRideAsSafe"
+    :> Capture
+         "sosId"
+         (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos)
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.Sos.MarkAsSafeReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
+    :<|> "sos"
+    :> "rideDetails"
+    :> Capture
+         "rideShortId"
+         (Kernel.Types.Id.ShortId Domain.Types.Ride.Ride)
+    :> Get
+         '[JSON]
+         API.Types.UI.Sos.RideDetailsForDriverRes
 
 handler :: Environment.FlowServer API
 handler = getSosGetDetails :<|> postSosCreate :<|> postSosMarkRideAsSafe :<|> getSosRideDetails
 
 getSosGetDetails ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
-    Environment.FlowHandler API.Types.UI.Sos.SosDetailsRes
-  )
-getSosGetDetails a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.getSosGetDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
+  Environment.FlowHandler API.Types.UI.Sos.SosDetailsRes
+getSosGetDetails auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.getSosGetDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 postSosCreate ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    API.Types.UI.Sos.SosReq ->
-    Environment.FlowHandler API.Types.UI.Sos.SosRes
-  )
-postSosCreate a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Sos.postSosCreate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  API.Types.UI.Sos.SosReq ->
+  Environment.FlowHandler API.Types.UI.Sos.SosRes
+postSosCreate auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosCreate (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postSosMarkRideAsSafe ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
-    API.Types.UI.Sos.MarkAsSafeReq ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
-postSosMarkRideAsSafe a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Sos.postSosMarkRideAsSafe (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos ->
+  API.Types.UI.Sos.MarkAsSafeReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postSosMarkRideAsSafe auth sosId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Sos.postSosMarkRideAsSafe (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) sosId req
 
-getSosRideDetails :: (Kernel.Types.Id.ShortId Domain.Types.Ride.Ride -> Environment.FlowHandler API.Types.UI.Sos.RideDetailsForDriverRes)
-getSosRideDetails a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosRideDetails a1
+getSosRideDetails :: Kernel.Types.Id.ShortId Domain.Types.Ride.Ride -> Environment.FlowHandler API.Types.UI.Sos.RideDetailsForDriverRes
+getSosRideDetails rideShortId = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosRideDetails rideShortId

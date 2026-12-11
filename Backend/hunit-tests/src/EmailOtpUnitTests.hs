@@ -1,6 +1,3 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module EmailOtpUnitTests where
 
 import Data.Maybe (fromMaybe)

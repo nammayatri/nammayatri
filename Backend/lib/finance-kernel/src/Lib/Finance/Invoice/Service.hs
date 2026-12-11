@@ -4,7 +4,6 @@
   Concrete invoice operations for domain use.
   Uses generated Beam queries internally.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Invoice.Service
   ( -- * Invoice operations
@@ -387,7 +386,8 @@ createInvoiceWithLayout layout input entryIds = do
                     merchantOperatingCityId = input.merchantOperatingCityId,
                     isVat = isVat,
                     issuedToTaxNo = input.issuedToTaxNo,
-                    issuedByTaxNo = input.issuedByTaxNo
+                    issuedByTaxNo = input.issuedByTaxNo,
+                    taxRateOverride = Nothing
                   }
           void $ createIndirectTaxEntry indirectTaxInput
         | toAccount.counterpartyType == Just GOVERNMENT_DIRECT -> do
@@ -445,7 +445,7 @@ createIndirectTaxEntry input = do
                     fromMaybe 0 defaultBreakdown.sgstAmount,
                     fromMaybe 0 defaultBreakdown.igstAmount
                   )
-      computedTaxRate = if input.taxableValue > 0 then realToFrac (taxAmount / input.taxableValue) * 100.0 else 0.0
+      computedTaxRate = fromMaybe (if input.taxableValue > 0 then realToFrac (taxAmount / input.taxableValue) * 100.0 else 0.0) input.taxRateOverride
       saleType = if input.isVat then Nothing else Just (if isJust input.gstinOfParty then B2B else B2C)
       taxTxn =
         IndirectTaxTransaction

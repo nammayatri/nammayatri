@@ -77,6 +77,3 @@ TDSDistributionPdfFile:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <TDSFileValidationStatus>
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <TDSFileIssue>
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <TDSRecipientType>
-
-  extraOperations:
-    - EXTRA_QUERY_FILE

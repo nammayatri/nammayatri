@@ -6,13 +6,11 @@ module API.Types.ProviderPlatform.Management.Endpoints.VehicleInfo where
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Servant
-import Servant.Client
 
 data UpdateVehicleInfoReq = UpdateVehicleInfoReq {rcNo :: Kernel.Prelude.Text, newInfo :: [VehicleInfoPostData]}
   deriving stock (Generic)
@@ -33,21 +31,9 @@ data VehicleInfoPostData = VehicleInfoPostData {questionId :: Kernel.Prelude.Tex
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("vehicleInfo" :> (GetVehicleInfoList :<|> PostVehicleInfoUpdate))
+type GetVehicleInfoList = Capture "rcNo" Kernel.Prelude.Text :> "list" :> Get '[JSON] VehicleExtraInformation
 
-type GetVehicleInfoList = (Capture "rcNo" Kernel.Prelude.Text :> "list" :> Get '[JSON] VehicleExtraInformation)
-
-type PostVehicleInfoUpdate = ("update" :> ReqBody '[JSON] UpdateVehicleInfoReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-data VehicleInfoAPIs = VehicleInfoAPIs
-  { getVehicleInfoList :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient VehicleExtraInformation,
-    postVehicleInfoUpdate :: UpdateVehicleInfoReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkVehicleInfoAPIs :: (Client EulerHS.Types.EulerClient API -> VehicleInfoAPIs)
-mkVehicleInfoAPIs vehicleInfoClient = (VehicleInfoAPIs {..})
-  where
-    getVehicleInfoList :<|> postVehicleInfoUpdate = vehicleInfoClient
+type PostVehicleInfoUpdate = "update" :> ReqBody '[JSON] UpdateVehicleInfoReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data VehicleInfoUserActionType
   = GET_VEHICLE_INFO_LIST

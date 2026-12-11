@@ -112,5 +112,7 @@ safetyWebhookHandler merchantShortId mbOpCity secret val = do
           xyneTicketBody = Nothing,
           xyneSenderName = Nothing,
           xyneExternalId = Nothing,
-          xyneBotLabel = Nothing
+          xyneBotLabel = Nothing,
+          xyneCustomerRating = Nothing,
+          xyneAirportType = Nothing
         }

@@ -25,22 +25,20 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  ( TokenAuth :> "specialLocation" :> "list" :> QueryParam "isOrigin" Kernel.Prelude.Bool :> Header "If-None-Match" Data.Text.Text
-      :> Get
-           '[JSON]
-           (Headers '[Header "ETag" Data.Text.Text] [Lib.Queries.SpecialLocation.SpecialLocationFull])
-  )
+  TokenAuth :> "specialLocation" :> "list" :> QueryParam "isOrigin" Kernel.Prelude.Bool :> Header "If-None-Match" Data.Text.Text
+    :> Get
+         '[JSON]
+         (Headers '[Header "ETag" Data.Text.Text] [Lib.Queries.SpecialLocation.SpecialLocationFull])
 
 handler :: Environment.FlowServer API
 handler = getSpecialLocationList
 
 getSpecialLocationList ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-    Kernel.Prelude.Maybe Data.Text.Text ->
-    Environment.FlowHandler (Headers '[Header "ETag" Data.Text.Text] [Lib.Queries.SpecialLocation.SpecialLocationFull])
-  )
-getSpecialLocationList a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.SpecialLocation.getSpecialLocationList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Prelude.Maybe Data.Text.Text ->
+  Environment.FlowHandler (Headers '[Header "ETag" Data.Text.Text] [Lib.Queries.SpecialLocation.SpecialLocationFull])
+getSpecialLocationList auth isOrigin ifNoneMatch = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SpecialLocation.getSpecialLocationList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) isOrigin ifNoneMatch

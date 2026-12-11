@@ -83,7 +83,7 @@ sendScheduledRideNotificationsToRider Job {id, jobInfo} = withLogTag ("JobId-" <
   ride <- QR.findOneByBookingId bookingId >>= fromMaybeM (RideDoesNotExist bookingId.getId)
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
   let maybeAppId = (HM.lookup RentalAppletID . exotelMap) =<< riderConfig.exotelAppIdMapping
-  when (booking.status `notElem` [DB.CANCELLED, DB.REALLOCATED]) $
+  unless (booking.status `elem` (DB.CANCELLED : DB.replacedBookingStatuses)) $
     sendCommunicationToCustomer $
       SendCommunicationToCustomerReq
         { rideId = Just ride.id,

@@ -95,7 +95,10 @@ module Domain.Action.Dashboard.Fleet.Driver
   )
 where
 
+import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as AddVehicleReq (AddVehicleReq (..))
 import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as Common
+import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as FleetDriverEarningsStatsRes (FleetDriverEarningsStatsRes (..))
+import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as FleetDriverMetricsStatsRes (FleetDriverMetricsStatsRes (..))
 import qualified API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2 as RegV2
 import qualified "this" API.Types.ProviderPlatform.Management.DriverRegistration as Common hiding (AddDriversResp, ProcessedDriverInfo)
 import "this" API.Types.ProviderPlatform.Management.Ride (CancellationReasonCode (..))
@@ -169,11 +172,13 @@ import Domain.Types.FleetBookingInformation ()
 import qualified Domain.Types.FleetBookingInformation as Fields
 import qualified Domain.Types.FleetConfig as DFC
 import Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetMemberAssociation as Fields
 import qualified Domain.Types.FleetOperatorAssociation as Fields
 import qualified Domain.Types.FleetOperatorStats as Fields
 import Domain.Types.FleetOwnerInformation as FOI
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.FleetPoolingPriority (FleetPoolingPriority (..), isSupportedPoolingPriorityArea)
 import qualified Domain.Types.FleetRCAssociation as Fields
 import qualified Domain.Types.FleetRouteAssociation as Fields
@@ -221,7 +226,7 @@ import qualified Kernel.Utils.Predicates as P
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Kernel.Utils.Validation
 import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance.Domain.Types.Account (CounterpartyType (..))
 import qualified Lib.Finance.Domain.Types.Account as FinanceAccount
 import qualified Lib.Finance.Storage.Queries.Account as QFinanceAccount
@@ -237,12 +242,15 @@ import qualified SharedLogic.DriverFlowStatus as SDF
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.Common as SOnbCommon
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as OF
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as SVehicleDocs
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.Finance.Wallet as FWallet
@@ -274,7 +282,6 @@ import qualified Storage.Clickhouse.Person as CHPerson
 import qualified Storage.Clickhouse.Ride as CQRide
 import Storage.Clickhouse.RideDetails (findIdsByFleetOwner)
 import qualified Storage.Clickhouse.VehicleRegistrationCertificate as CHVRC
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.Booking as QRB
@@ -391,7 +398,7 @@ postDriverFleetAddVehicleHelper isBulkUpload callerMayAutoApprove merchantShortI
     if isBulkUpload
       then Just <$> createBulkRcPlaceholderImage getEntityData.id merchant.id merchantOpCityId
       else pure Nothing
-  let vehicleReq = maybe req (\imageId -> (req :: Common.AddVehicleReq) {Common.imageId = Just (cast imageId)}) mbPlaceholderImageId
+  let vehicleReq = maybe req (\imageId -> (req :: Common.AddVehicleReq) {AddVehicleReq.imageId = Just (cast imageId)}) mbPlaceholderImageId
   -- An admin's add is approved on the spot only where the city allows it and there is an image to approve through, as for a single document register.
   let autoApproved = callerMayAutoApprove && transporterConfig.autoApproveOnAdminUpload == Just True && isJust vehicleReq.imageId
   let register = case (getEntityData.role, getMbFleetOwnerId) of
@@ -1292,7 +1299,6 @@ postDriverFleetRemoveDriver merchantShortId opCity requestorId driverId mbFleetO
   case (mbEntityRole, mbEntityId) of
     (Just DP.FLEET_OWNER, Just entityId) -> do
       when (merchant.overwriteAssociation == Just True && isNothing operatorCode) $ throwError (InvalidRequest "operatorCode is required")
-      DCommon.checkFleetOwnerVerification entityId merchant.fleetOwnerEnabledCheck
       mbNewOperator <- forM operatorCode $ SA.resolveOperatorByCode merchantOpCityId
 
       Redis.withWaitAndLockRedis (driverAssociationC personId) 10 50000 $ do
@@ -1304,7 +1310,7 @@ postDriverFleetRemoveDriver merchantShortId opCity requestorId driverId mbFleetO
             ensureRequestorHoldsDriver mbNewOperator personId =<< SA.checkFleetDriverAssociationIgnoringActive (Id entityId) personId
           -- The vehicle goes only if the driver was in this fleet; a pending invite doesn't make it the fleet's.
           when (isJust mbActive) $
-            DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig personId
+            DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig (DomainRC.FleetRC entityId) personId
           FDV.endFleetDriverAssociation entityId personId
           whenJust mbNewOperator $ linkDriverToNewOperator merchant merchantOpCity transporterConfig personId
           pure mbActive
@@ -2277,7 +2283,7 @@ getDriverFleetDriverListStats merchantShortId opCity requestorId mbFrom mbTo mbF
         let statsList = map (buildEarningsResponse transporterConfig) earningsStats
         forM statsList $ \(driverId, statRes) -> do
           let driverName = fromMaybe "Unknown" $ Map.lookup driverId nameMap
-          let statRes' = statRes {Common.driverName = driverName} :: Common.FleetDriverEarningsStatsRes
+          let statRes' = statRes {FleetDriverEarningsStatsRes.driverName = driverName} :: Common.FleetDriverEarningsStatsRes
           pure $ Common.EarningsList statRes'
       Common.METRICS_LIST -> do
         metricsStats <-
@@ -2288,7 +2294,7 @@ getDriverFleetDriverListStats merchantShortId opCity requestorId mbFrom mbTo mbF
         let statsList = map (buildMetricsResponse transporterConfig fromDay toDay) metricsStats
         forM statsList $ \(driverId, statRes) -> do
           let driverName = fromMaybe "Unknown" $ Map.lookup driverId nameMap
-          let statRes' = statRes {Common.driverName = driverName} :: Common.FleetDriverMetricsStatsRes
+          let statRes' = statRes {FleetDriverMetricsStatsRes.driverName = driverName} :: Common.FleetDriverMetricsStatsRes
           pure $ Common.MetricsList statRes'
 
   let count = length driverStats
@@ -2518,10 +2524,19 @@ postDriverFleetVehicleEdit merchantShortId opCity requestorId _mbFleetOwnerId _m
   rcIdText <- mbRcId & fromMaybeM (InvalidRequest "rcId is required")
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  vrcConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DDoc.VehicleRegistrationCertificate, vehicleCategory = Nothing}) Nothing
+  rc <- RCQuery.findById (Id rcIdText) >>= fromMaybeM (RCNotFound rcIdText)
+  vehicleRequestorId <- SStatus.rcRequestorId rc
+  vrcConfigs <-
+    DocConfigs.findDocConfigs
+      DocConfigs.DocConfigContext
+        { merchantOperatingCityId = merchantOpCityId,
+          requestorId = vehicleRequestorId,
+          docsRequired = DocConfigs.Vehicle,
+          documentType = Just DDoc.VehicleRegistrationCertificate,
+          vehicleCategory = Nothing
+        }
   when (any (\cfg -> cfg.isImageValidationRequired || cfg.doStrictVerifcation) vrcConfigs) $
     throwError (InvalidRequest "Fleet vehicle edit requires isImageValidationRequired and doStrictVerifcation to be false")
-  rc <- RCQuery.findById (Id rcIdText) >>= fromMaybeM (RCNotFound rcIdText)
   currentCert <- decrypt rc.certificateNumber
   unless (currentCert == vehicleNoGuard) $ throwError (InvalidRequest "vehicleNo does not match RC certificate on record")
   mbRequestor <- B.runInReplica $ QPerson.findById (Id requestorId)
@@ -2563,6 +2578,7 @@ postDriverFleetVehicleEdit merchantShortId opCity requestorId _mbFleetOwnerId _m
             DVRC.updatedAt = now
           }
   RCQuery.updateByPrimaryKey updRc
+  void $ withTryCatch "postDriverFleetVehicleEdit:dropImagesProcessingAccess" $ dropImagesProcessingAccess (rc.documentImageId : maybeToList rc.documentImageId2)
   saveRCVersionMetadata updRc
   QVehicleExtra.updateVehicleFromRcEdit vehicleNoGuard displayCert mbMake mbModel mbColor year
   logTagInfo "dashboard -> fleetVehicleEdit" (rc.id.getId <> " " <> vehicleNoGuard)
@@ -2637,6 +2653,7 @@ postDriverUpdateFleetOwnerInfo merchantShortId opCity driverId req = do
       fleetTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
       SGuard.withOnboardingAction fleetTransporterConfig SGuard.None SGuard.Approve (SGuard.TargetFleetOwner personId) $
         QPerson.updatePersonRole personId (DRegV2.castFleetTypeToRole newFleetType)
+      fork "resyncFleetDriversToLTS" $ QFDAExtra.resyncFleetDriversToLTS personId
 
   QPerson.updateFleetOwnerDetails personId updDriver
   when emailChanged $ SSL.unlinkIdentitiesWithOtherEmail personId req.email
@@ -2772,7 +2789,8 @@ getFleetOrOperatorInfo person = do
             addressState = Nothing,
             addressDocumentType = Nothing,
             approved = Just True,
-            enableCashRide = Nothing
+            enableCashRide = Nothing,
+            companyOwnership = Nothing
           }
     Just fleetOwnerInfo -> do
       fleetConfig <- QFC.findByPrimaryKey personId
@@ -2892,6 +2910,7 @@ getFleetOrOperatorInfo person = do
             addressDocumentType = DDriver.castToCommon <$> addressDocumentType,
             disabledReasonFlag = castDisabledReasonFlag <$> disabledReasonFlag,
             enableCashRide = Just (fromMaybe True enableCashRide),
+            companyOwnership = Just (DCommon.castDriverCompanyOwnership (DFO.fleetCompanyOwnershipOf (Just fleetType))),
             ..
           }
 
@@ -2965,11 +2984,11 @@ postDriverFleetVerifyJoiningOtp merchantShortId opCity fleetOwnerId mbAuthId mbR
     Just authId -> do
       smsCfg <- asks (.smsCfg)
       deviceToken <- fromMaybeM DeviceTokenNotFound $ req.deviceToken
-      SOnboardingComms.setOnboardingAs transporterConfig (fleetRequestorActor mbRequestorId fleetOwner mbOperator) person DI.FLEET_DRIVER
+      SOnboardingComms.guardFleetMovesDriver transporterConfig (fleetRequestorActor mbRequestorId fleetOwner mbOperator) person
       SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
         SA.endDriverAssociations merchantOpCityId transporterConfig person
         when (merchant.overwriteAssociation == Just True) $
-          DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
+          DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig DomainRC.All person.id
         void $ DRBReg.verify authId True fleetOwnerId (mbOperator <&> (.id)) transporterConfig Common.AuthVerifyReq {otp = req.otp, deviceToken = deviceToken, isOnboardingFlow = Nothing}
         whenJust mbOperator $ \referredOperator ->
           DOR.makeDriverReferredByOperator merchantOpCityId person.id referredOperator.id
@@ -2995,10 +3014,10 @@ postDriverFleetVerifyJoiningOtp merchantShortId opCity fleetOwnerId mbAuthId mbR
 
   pure Success
 
--- | Who is making a fleet-dashboard request: the operator or fleet owner, or None for an admin.
+-- | Who is making a fleet-dashboard request: the fleet (an operator acts for the fleet it adds to), or None for an admin.
 fleetRequestorActor :: Maybe Text -> DP.Person -> Maybe DP.Person -> SGuard.Actor
 fleetRequestorActor mbRequestorId fleetOwner mbOperator = case mbOperator of
-  Just operator -> SGuard.ActorFleet operator.id
+  Just _ -> SGuard.ActorFleet fleetOwner.id
   Nothing
     | maybe True (== fleetOwner.id.getId) mbRequestorId -> SGuard.ActorFleet fleetOwner.id
     | otherwise -> SGuard.None
@@ -3007,16 +3026,19 @@ linkExistingDriverToFleet :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTC
 linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorActor fleetOwnerId person = do
   checkAssoc <- B.runInReplica $ QFDV.findByDriverIdAndFleetOwnerId person.id fleetOwnerId True
   when (isJust checkAssoc) $ throwError (InvalidRequest "Driver already associated with fleet")
+  -- Read before endDriverAssociations below ends any link the driver has to another fleet.
+  wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig person.id
 
-  -- onboarded operator required only for new drivers
-  SOnboardingComms.setOnboardingAs transporterConfig requestorActor person DI.FLEET_DRIVER
+  SOnboardingComms.guardFleetMovesDriver transporterConfig requestorActor person
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
     SA.endDriverAssociations merchantOpCityId transporterConfig person
     when (merchant.overwriteAssociation == Just True) $
-      DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
+      DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig DomainRC.All person.id
     QFDV.createFleetDriverAssociationWithLTSSync person.id (Id fleetOwnerId) Nothing (Just person.merchantId) (Just person.merchantOperatingCityId)
+    SOnboardingComms.setOnboardingAsWithoutLock transporterConfig person DI.FLEET_DRIVER
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver person.id merchantOpCityId
-    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById person.id
+    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+      whenM (isJust <$> QFDV.resolveFinanceFleetOwnerId person.id (Just fleetOwnerId)) $ QDBA.deleteById person.id
     Analytics.handleDriverAnalyticsAndFlowStatus
       transporterConfig
       person.id
@@ -3027,6 +3049,9 @@ linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorA
       ( \driverInfo -> do
           DDriverMode.incrementFleetOperatorStatusKeyForDriver DP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
       )
+  when wasIndividual $
+    fork "Fleet subscription activated notification" $
+      SA.notifyOnFleetSubscriptionActivated merchantOpCityId person fleetOwnerId
 
 -- | The code in a fleet driver's shared link is their consent, so they are linked as active with no consent SMS.
 postDriverFleetOnboardingLinkConsent ::
@@ -3045,7 +3070,8 @@ postDriverFleetOnboardingLinkConsent merchantShortId opCity fleetOwnerId mbReque
   let driverId = cast @Common.Driver @DP.Person req.driverId
   person <- QP.findById driverId >>= fromMaybeM (PersonDoesNotExist driverId.getId)
   unless (person.merchantId == merchant.id && person.merchantOperatingCityId == merchantOpCityId) $ throwError (PersonDoesNotExist driverId.getId)
-  mbCodeOwner <- TempAppCode.redeemTempAppCode DReg.shareLinkTempAppCodeCfg req.code
+  redeemCfg <- DReg.getRedeemTempAppCodeCfg DReg.shareLinkTempAppCodeCfg
+  mbCodeOwner <- TempAppCode.redeemTempAppCode redeemCfg req.code
   unless (mbCodeOwner == Just driverId.getId) $ throwError (InvalidRequest "This onboarding link is invalid or code has expired")
   driverInfo <- QDriverInfo.findById driverId >>= fromMaybeM DriverInfoNotFound
   unless (driverInfo.onboardingAs == Just DI.FLEET_DRIVER) $ throwError (InvalidRequest "Driver is no longer onboarding as a fleet driver")
@@ -3758,7 +3784,7 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
             now <- getCurrentTime
             when (now > associatedTill) $
               throwError (InvalidRequest "FleetOperatorAssociation expired")
-          linkDriverToFleetOwner merchant moc transporterConfig (SGuard.ActorFleet operator.id) fleetOwner (Just operator.id) req_
+          linkDriverToFleetOwner merchant moc transporterConfig (SGuard.ActorFleet fleetOwner.id) fleetOwner (Just operator.id) req_
 
     processDriverByAdmin :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> DriverDetails -> Flow (Id DP.Person)
     processDriverByAdmin merchant moc transporterConfig req_ = do
@@ -3790,17 +3816,18 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
     linkDriverToFleetOwner :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> SGuard.Actor -> DP.Person -> Maybe (Id DP.Person) -> DriverDetails -> Flow (Id DP.Person) -- TODO: create single query to update all later
     linkDriverToFleetOwner merchant moc transporterConfig requestorActor fleetOwner mbOperatorId req_ = do
       (person, isNew) <- fetchOrCreatePerson moc req_
+      mbLink <- if isNew then pure Nothing else QFDV.findByDriverIdAndFleetOwnerIdWithStatus person.id fleetOwner.id.getId
       checkAndUpdateAddDriverLimit moc.id transporterConfig person.id
-      (if isNew then pure False else DDriver.checkFleetDriverAssociation fleetOwner.id person.id)
-        >>= \isAssociated -> unless isAssociated $ do
-          SOnboardingComms.setOnboardingAs transporterConfig requestorActor person DI.FLEET_DRIVER
-          SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver fleetOwner.id person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
-            unless isNew $ do
-              SA.endDriverAssociations moc.id transporterConfig person
-              when (merchant.overwriteAssociation == Just True) $
-                DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
+      case mbLink of
+        Just fda
+          | not fda.isActive && QFDV.fleetLinkRequestedBy fda == DFDA.Driver && isNothing fda.consentGiven ->
+            acceptDriverRequest merchant moc.id transporterConfig person fda Nothing
+        _ -> unless (maybe False (.isActive) mbLink) $ do
+          SOnboardingComms.guardFleetMovesDriver transporterConfig requestorActor person
+          SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver fleetOwner.id person.id) SGuard.InviteToFleet (SGuard.TargetDriver person.id) $ do
             let onboardedOperatorId = if isNew then mbOperatorId else Nothing
-            FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
+            FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False DFDA.Fleet Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
+            when isNew $ SOnboardingComms.setOnboardingAsWithoutLock transporterConfig person DI.FLEET_DRIVER
             whenJust req_.badgeType $ createOrUpdateFleetBadge merchant moc person req_ fleetOwner
             fork "Sending onboarding link SMS to Driver" $
               SOnbCommon.sendOnboardingLinkSms moc transporterConfig person (Just fleetOwner)
@@ -4540,45 +4567,53 @@ postDriverFleetApproveDriver merchantShortId opCity fleetOwnerId req = do
   driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
 
   fleetDriverAssociation <- QFDV.findByDriverIdAndFleetOwnerId driverId fleetOwnerId False >>= fromMaybeM (InvalidRequest "No pending fleet association found")
-  when (isNothing fleetDriverAssociation.requestReason) $ throwError $ InvalidRequest "Cannot approve or reject fleet-initiated request. Driver must consent first."
+  when (QFDV.fleetLinkRequestedBy fleetDriverAssociation == DFDA.Fleet) $ throwError $ InvalidRequest "Cannot approve or reject fleet-initiated request. Driver must consent first."
 
-  (pnType, messageBuilder) <- case req.approve of
-    Just True -> do
-      SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) driverId) SGuard.ActivateToFleet (SGuard.TargetDriver driverId) $ do
-        void $ QFDV.findPendingById fleetDriverAssociation.id >>= fromMaybeM (InvalidRequest "No pending fleet association found")
-        SA.endDriverAssociationsKeepingInviteFrom merchantOpCityId transporterConfig driver (Just (Id fleetOwnerId))
-        QFDV.approveFleetDriverAssociation driverId (Id fleetOwnerId) req.reason
-        SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DI.FLEET_DRIVER
-        when (merchant.overwriteAssociation == Just True) $ do
-          DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig driverId
-        fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOpCityId
-        when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
-          QDBA.deleteById driverId
-        Analytics.handleDriverAnalyticsAndFlowStatus
-          transporterConfig
-          driverId
-          Nothing
-          ( \_ -> do
-              Analytics.incrementFleetOwnerAnalyticsActiveDriverCount transporterConfig (Just fleetOwnerId) driverId
-          )
-          ( \driverInfo ->
-              DDriverMode.incrementFleetOperatorStatusKeyForDriver DP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
-          )
-      pure (DriverPush_Driver_FleetRequestApproved, \pn -> pn.body)
+  case req.approve of
+    Just True -> acceptDriverRequest merchant merchantOpCityId transporterConfig driver fleetDriverAssociation req.reason
     _ -> do
       SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) driverId) SGuard.UnlinkFromFleet (SGuard.TargetDriver driverId) $
-        QFDV.rejectFleetDriverAssociation driverId (Id fleetOwnerId) req.reason
+        QFDV.rejectFleetDriverAssociation fleetDriverAssociation.id driverId (Id fleetOwnerId) req.reason
       SOnboardingComms.resetOnboardingAsIfNoFleet transporterConfig driverId
-      pure
-        ( DriverPush_Driver_FleetRequestRejected,
-          \pn -> pn.body <> maybe "" (" " <>) req.reason
-        )
-
-  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId pnType Nothing Nothing driver.language Nothing
-  whenJust mbMerchantPN $ \merchantPN -> do
-    let notification = Notification.mkNotifReq driverId.getId (Notification.prebuiltPushContent merchantPN.title (messageBuilder merchantPN))
-    Notification.notifyDriverOnEvents merchantOpCityId driverId driver.deviceToken notification merchantPN.fcmNotificationType
+      mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Driver_FleetRequestRejected Nothing Nothing driver.language Nothing
+      whenJust mbMerchantPN $ \merchantPN -> do
+        let notification = Notification.mkNotifReq driverId.getId (Notification.prebuiltPushContent merchantPN.title (merchantPN.body <> maybe "" (" " <>) req.reason))
+        Notification.notifyDriverOnEvents merchantOpCityId driverId driver.deviceToken notification merchantPN.fcmNotificationType
   pure Success
+
+acceptDriverRequest :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> DP.Person -> DFDA.FleetDriverAssociation -> Maybe Text -> Flow ()
+acceptDriverRequest merchant merchantOpCityId transporterConfig driver fleetDriverAssociation reason = do
+  let driverId = driver.id
+      fleetOwnerId = fleetDriverAssociation.fleetOwnerId
+  -- Read before endDriverAssociationsKeepingInviteFrom below ends any link to another fleet.
+  wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig driverId
+  SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) driverId) SGuard.ActivateToFleet (SGuard.TargetDriver driverId) $ do
+    void $ QFDV.findPendingById fleetDriverAssociation.id >>= fromMaybeM (InvalidRequest "No pending fleet association found")
+    SA.endDriverAssociationsKeepingInviteFrom merchantOpCityId transporterConfig driver (Just (Id fleetOwnerId))
+    QFDV.approveFleetDriverAssociation fleetDriverAssociation.id driverId (Id fleetOwnerId) reason
+    SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DI.FLEET_DRIVER
+    when (merchant.overwriteAssociation == Just True) $ do
+      DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig DomainRC.All driverId
+    fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOpCityId
+    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+      whenM (isJust <$> QFDV.resolveFinanceFleetOwnerId driverId (Just fleetOwnerId)) $ QDBA.deleteById driverId
+    Analytics.handleDriverAnalyticsAndFlowStatus
+      transporterConfig
+      driverId
+      Nothing
+      ( \_ -> do
+          Analytics.incrementFleetOwnerAnalyticsActiveDriverCount transporterConfig (Just fleetOwnerId) driverId
+      )
+      ( \driverInfo ->
+          DDriverMode.incrementFleetOperatorStatusKeyForDriver DP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
+      )
+  when wasIndividual $
+    fork "Fleet subscription activated notification" $
+      SA.notifyOnFleetSubscriptionActivated merchantOpCityId driver fleetOwnerId
+  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Driver_FleetRequestApproved Nothing Nothing driver.language Nothing
+  whenJust mbMerchantPN $ \merchantPN -> do
+    let notification = Notification.mkNotifReq driverId.getId (Notification.prebuiltPushContent merchantPN.title merchantPN.body)
+    Notification.notifyDriverOnEvents merchantOpCityId driverId driver.deviceToken notification merchantPN.fcmNotificationType
 
 postDriverFleetDriverChangeFleetOwner ::
   ShortId DM.Merchant ->
@@ -4605,10 +4640,12 @@ postDriverFleetDriverChangeFleetOwner merchantShortId opCity driverId req = do
     -- system total drifts down on every reassignment. Guarded on linkAsActive because an
     -- inactive row is not part of ACTIVE_DRIVER_COUNT, and hung off onCreated so a pre-existing
     -- link cannot double-count.
-    FDV.createFleetDriverAssociationIfNotExists personId newFleetOwner.id Nothing (fromMaybe DVC.CAR driverInfo.onboardingVehicleCategory) linkAsActive req.reason (Just merchant.id) (Just moc.id) $
+    FDV.createFleetDriverAssociationIfNotExists personId newFleetOwner.id Nothing (fromMaybe DVC.CAR driverInfo.onboardingVehicleCategory) linkAsActive (maybe DFDA.Fleet (const DFDA.Driver) req.reason) req.reason (Just merchant.id) (Just moc.id) $
       when (linkAsActive && transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics) $
         Analytics.incrementFleetOwnerAnalyticsActiveDriverCount transporterConfig (Just newFleetOwner.id.getId) personId
     when linkAsActive $ fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver personId moc.id
+    when (linkAsActive && transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+      whenM (isJust <$> QFDV.resolveFinanceFleetOwnerId personId (Just newFleetOwner.id.getId)) $ QDBA.deleteById personId
   fork "Fleet owner change notification" $
     SOnboardingComms.notifyOnFleetOwnerChange moc.id person newFleetOwner mbOldFleetOwner
   pure Success
@@ -4778,15 +4815,23 @@ postDriverFleetDriverUpdate merchantShortId opCity driverId requestorId req = do
                   }
           FOI.updateFleetOwnerInfo updFleetOwnerInfo
           -- Keep person.role in sync with fleet_type so role-based config lookups don't drift.
-          when (newFleetType /= fleetOwnerInfo.fleetType) $
+          when (newFleetType /= fleetOwnerInfo.fleetType) $ do
             QPerson.updatePersonRole personId (DRegV2.castFleetTypeToRole newFleetType)
+            fork "resyncFleetDriversToLTS" $ QFDAExtra.resyncFleetDriversToLTS personId
         _ -> pure ()
 
   -- ADR: onboardingAs write from dashboard. Direct DI write, then sync-with-FDA which
   -- overrides to FLEET_DRIVER whenever an active FDA exists. Fleet membership stays the
   -- source of truth; dashboard write is authoritative only when driver has no active FDA.
   whenJust req.onboardingAs $ \reqOnboardingAs ->
-    SOnboardingComms.setOnboardingAs transporterConfig SGuard.None driver (castCommonOnboardingAsToDomain reqOnboardingAs)
+    SOnboardingComms.chooseOnboardingAs transporterConfig SGuard.None driver (castCommonOnboardingAsToDomain reqOnboardingAs)
+  whenJust req.onboardingType $ \reqOnboardingType -> do
+    newOnboardingType <- fromMaybeM (InvalidRequest "Invalid onboardingType") (DFO.onboardingTypeFromText (T.unpack reqOnboardingType))
+    when (DFO.isFleetOnboardingType newOnboardingType) $ throwError $ InvalidRequest "onboardingType must be an individual type"
+    driverInfo <- QDriverInfo.findById personId >>= fromMaybeM DriverInfoNotFound
+    when (isNothing req.onboardingAs && driverInfo.onboardingAs /= Just DI.INDIVIDUAL) $
+      SOnboardingComms.setOnboardingAs transporterConfig SGuard.None driver DI.INDIVIDUAL
+    QDriverInfo.updateOnboardingType (Just newOnboardingType) (cast personId)
 
   pure Success
 
@@ -5338,8 +5383,6 @@ getDriverVehicleInfo merchantShortId opCity mbDashboardLanguage mbVehicleNo mbRc
                   }
       }
 
----------------------------------------------------------------------
-
 defaultAutoAssignConfig :: DFC.AutoAssignConfig
 defaultAutoAssignConfig = DFC.AutoAssignConfig {defaultOn = False, allowDriverToToggle = True, disableDriverAreaAndDistancePreference = False}
 
@@ -5369,7 +5412,8 @@ getDriverFleetConfig merchantShortId opCity requestorId mbFleetOwnerId = do
         allowDriverToToggleAutoAssign = autoAssign.allowDriverToToggle,
         allowCancellationByDriver = maybe True (.allowCancellationByDriver) mbFleetConfig,
         ignoreDriverAreaAndDistancePreference = autoAssign.disableDriverAreaAndDistancePreference,
-        fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority)
+        fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority),
+        preferencePolicy = Just $ DPP.addDefaultCashRideLock (mbFleetConfig >>= (.preferencePolicy))
       }
 
 postDriverFleetConfigUpdate ::
@@ -5383,47 +5427,47 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
   whenJust req.fleetPoolingPriority $ validatePoolingPrioritySpecialLocations merchantOpCityId
   mbExisting <- QFC.findByPrimaryKey fleetOwner.id
-  let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
-      autoAssign =
-        DFC.AutoAssignConfig
-          { defaultOn = fromMaybe current.defaultOn req.autoAssignDefaultOn,
-            allowDriverToToggle = fromMaybe current.allowDriverToToggle req.allowDriverToToggleAutoAssign,
-            disableDriverAreaAndDistancePreference = fromMaybe current.disableDriverAreaAndDistancePreference req.ignoreDriverAreaAndDistancePreference
-          }
-      nonEmptyPriority (FleetPoolingPriority priorities) = if Map.null priorities then Nothing else Just (FleetPoolingPriority priorities)
-      poolingPriority stored = maybe stored nonEmptyPriority req.fleetPoolingPriority
-  case mbExisting of
-    Just existing ->
-      QFC.updateByPrimaryKey
-        existing
-          { DFC.autoAssign = Just autoAssign,
-            DFC.allowCancellationByDriver = fromMaybe existing.allowCancellationByDriver req.allowCancellationByDriver,
-            DFC.fleetPoolingPriority = poolingPriority existing.fleetPoolingPriority,
-            DFC.merchantId = existing.merchantId <|> Just merchant.id,
-            DFC.merchantOperatingCityId = existing.merchantOperatingCityId <|> Just merchantOpCityId
-          }
-    Nothing -> do
-      now <- getCurrentTime
-      QFC.create
-        DFC.FleetConfig
-          { allowAutomaticRoundTripAssignment = False,
-            allowEndingMidRoute = False,
-            allowStartRideFromQR = False,
-            blacklistCoinEvents = Nothing,
-            directlyStartFirstTripAssignment = True,
-            endRideDistanceThreshold = 100,
-            fleetOwnerId = fleetOwner.id,
-            rideEndApproval = False,
-            unlinkDriverAndVehicleOnTripTermination = True,
-            autoAssign = Just autoAssign,
-            allowCancellationByDriver = fromMaybe True req.allowCancellationByDriver,
-            fleetPoolingPriority = poolingPriority Nothing,
-            merchantId = Just merchant.id,
-            merchantOperatingCityId = Just merchantOpCityId,
-            createdAt = now,
-            updatedAt = now
-          }
-  -- ConfigPilot caches each city's fleet configs (in-memory and Redis); a direct write must clear them.
+  DPP.saveFleetPolicy merchant.id merchantOpCityId fleetOwner.id req.preferencePolicy $ do
+    let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
+        autoAssign =
+          DFC.AutoAssignConfig
+            { defaultOn = fromMaybe current.defaultOn req.autoAssignDefaultOn,
+              allowDriverToToggle = fromMaybe current.allowDriverToToggle req.allowDriverToToggleAutoAssign,
+              disableDriverAreaAndDistancePreference = fromMaybe current.disableDriverAreaAndDistancePreference req.ignoreDriverAreaAndDistancePreference
+            }
+        nonEmptyPriority (FleetPoolingPriority priorities) = if Map.null priorities then Nothing else Just (FleetPoolingPriority priorities)
+        poolingPriority stored = maybe stored nonEmptyPriority req.fleetPoolingPriority
+    case mbExisting of
+      Just existing -> do
+        QFC.updateDriverControls
+          (Just autoAssign)
+          (fromMaybe existing.allowCancellationByDriver req.allowCancellationByDriver)
+          (poolingPriority existing.fleetPoolingPriority)
+          (existing.merchantId <|> Just merchant.id)
+          (existing.merchantOperatingCityId <|> Just merchantOpCityId)
+          fleetOwner.id
+      Nothing -> do
+        now <- getCurrentTime
+        QFC.create
+          DFC.FleetConfig
+            { allowAutomaticRoundTripAssignment = False,
+              allowEndingMidRoute = False,
+              allowStartRideFromQR = False,
+              blacklistCoinEvents = Nothing,
+              directlyStartFirstTripAssignment = True,
+              endRideDistanceThreshold = 100,
+              fleetOwnerId = fleetOwner.id,
+              rideEndApproval = False,
+              unlinkDriverAndVehicleOnTripTermination = True,
+              autoAssign = Just autoAssign,
+              allowCancellationByDriver = fromMaybe True req.allowCancellationByDriver,
+              fleetPoolingPriority = poolingPriority Nothing,
+              preferencePolicy = Nothing,
+              merchantId = Just merchant.id,
+              merchantOperatingCityId = Just merchantOpCityId,
+              createdAt = now,
+              updatedAt = now
+            }
   invalidateConfigInMem LYT.FleetConfig
   pure Success
 
@@ -5440,7 +5484,6 @@ validatePoolingPrioritySpecialLocations merchantOpCityId priority = do
     areaSpecialLocationId area = SL.pickupSpecialZoneIdFromArea area <|> SL.dropSpecialZoneIdFromArea area
     inCity = maybe False (\loc -> ((.getId) <$> loc.merchantOperatingCityId) == Just merchantOpCityId.getId)
 
--- | The fleet's driver and their vehicle; per-driver auto-assign needs the vehicle, since it applies to that vehicle's tiers.
 getFleetAutoAssignDriver :: ShortId DM.Merchant -> Context.City -> Text -> Id Common.Driver -> Maybe Text -> Flow (Id DMOC.MerchantOperatingCity, DP.Person, DP.Person, [DVST.VehicleServiceTier])
 getFleetAutoAssignDriver merchantShortId opCity requestorId driverId mbFleetOwnerId = do
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId

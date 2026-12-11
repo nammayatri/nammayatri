@@ -23,6 +23,8 @@ getPOrgConfigFromTypeAndJson config = \case
   WALLET_QR_TYPE -> WalletQRType <$> parseCfgJSON config WALLET_QR_TYPE
   ACCOUNT_LINK -> AccountLink <$> parseCfgJSON config ACCOUNT_LINK
   API_ACCESS -> ApiAccess <$> parseCfgJSON config API_ACCESS
+  FLEET_SYNC -> FleetSync <$> parseCfgJSON config FLEET_SYNC
+  OFFER_ENROLLMENT -> OfferEnrollment <$> parseCfgJSON config OFFER_ENROLLMENT
   where
     parseCfgJSON cfg cfgType = do
       case A.fromJSON cfg of
