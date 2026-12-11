@@ -22,6 +22,7 @@ module Tools.Notifications
     FeedbackBadgeEntityData (..),
     CancelNotificationEntityData (..),
     RideAssignedNotificationData (..),
+    OfferFareSplit (..),
     EditDestinationPayload (..),
     UnhygienicVehicleWarningData (..),
     VehicleUnsafeWarningData (..),
@@ -141,7 +142,7 @@ import Domain.Types.RegistrationToken as RegToken
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.SearchTry
 import Domain.Types.ServiceTierType
-import Domain.Types.TranslationKey (legacyOrKeyName, parseKey)
+import Domain.Types.TranslationKey (TranslatedText, legacyOrKeyName, parseKey)
 import Domain.Types.TranslationKeys (DriverPushKey (..), PushWord (..), TranslationKey (..))
 import Domain.Types.Trip as Trip
 import qualified Domain.Types.TripTransaction as DTT
@@ -624,7 +625,21 @@ mkNotificationEntity merchantOpCityId category mbRideId dataSend =
 -- auto-accepted ride, so the app needs the flag at notification time rather than waiting
 -- for the ride screen to mount.
 data RideAssignedNotificationData = RideAssignedNotificationData
-  { isAutoAccepted :: Bool
+  { isAutoAccepted :: Bool,
+    offerFareSplit :: Maybe OfferFareSplit
+  }
+  deriving (Generic, ToJSON, Show)
+
+-- | What the driver collects from the customer and from the booth on a cash ride whose fixed-price offer
+-- discount is paid by hand, shown to the driver as an overlay when the ride is assigned.
+data OfferFareSplit = OfferFareSplit
+  { title :: TranslatedText,
+    subtitle :: TranslatedText,
+    customerAmount :: HighPrecMoney,
+    customerLabel :: TranslatedText,
+    boothAmount :: HighPrecMoney,
+    boothLabel :: TranslatedText,
+    currency :: Currency
   }
   deriving (Generic, ToJSON, Show)
 
