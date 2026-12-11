@@ -431,11 +431,14 @@ getTicketPlaceBookings ::
   Maybe Kernel.Prelude.UTCTime ->
   Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService) ->
   Maybe API.Types.UI.TicketService.ParkingEntryStatus ->
+  Maybe Kernel.Prelude.Text ->
+  Maybe (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory) ->
+  Maybe Kernel.Prelude.Bool ->
   Domain.Types.TicketBooking.BookingStatus ->
   Environment.Flow API.Types.UI.TicketService.TicketPlaceBookingList
-getTicketPlaceBookings merchantShortId opCity placeId mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry status = do
+getTicketPlaceBookings merchantShortId opCity placeId mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry mbVehicleNumber mbCategoryId mbLive status = do
   m <- findMerchantByShortId merchantShortId
-  Domain.Action.UI.TicketService.getTicketPlaceBookingsDashboard m.id merchantShortId opCity placeId mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry status
+  Domain.Action.UI.TicketService.getTicketPlaceBookingsDashboard m.id merchantShortId opCity placeId mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry mbVehicleNumber mbCategoryId mbLive status
 
 operatingCity :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.Flow DMOC.MerchantOperatingCity
 operatingCity merchantShortId opCity =

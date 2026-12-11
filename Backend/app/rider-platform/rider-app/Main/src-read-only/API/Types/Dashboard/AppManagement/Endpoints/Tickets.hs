@@ -782,12 +782,24 @@ type GetTicketPlaceBookings =
                                                                    :> ( QueryParam
                                                                           "entryStatus"
                                                                           API.Types.UI.TicketService.ParkingEntryStatus
-                                                                          :> ( MandatoryQueryParam
-                                                                                 "status"
-                                                                                 Domain.Types.TicketBooking.BookingStatus
-                                                                                 :> Get
-                                                                                      ('[JSON])
-                                                                                      API.Types.UI.TicketService.TicketPlaceBookingList
+                                                                          :> ( QueryParam
+                                                                                 "vehicleNumber"
+                                                                                 Kernel.Prelude.Text
+                                                                                 :> ( QueryParam
+                                                                                        "categoryId"
+                                                                                        (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory)
+                                                                                        :> ( QueryParam
+                                                                                               "live"
+                                                                                               Kernel.Prelude.Bool
+                                                                                               :> ( MandatoryQueryParam
+                                                                                                      "status"
+                                                                                                      Domain.Types.TicketBooking.BookingStatus
+                                                                                                      :> Get
+                                                                                                           ('[JSON])
+                                                                                                           API.Types.UI.TicketService.TicketPlaceBookingList
+                                                                                                  )
+                                                                                           )
+                                                                                    )
                                                                              )
                                                                       )
                                                                )
@@ -1367,7 +1379,7 @@ data TicketsAPIs = TicketsAPIs
     getAllTicketBookings :: (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Domain.Types.TicketBooking.BookingStatus) -> EulerHS.Types.EulerClient [API.Types.UI.TicketService.TicketBookingAPIEntityV2]))),
     postTicketBookingCashCollect :: (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
     postTicketPlacesDirectBook :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (API.Types.UI.TicketService.DirectTicketBookingReq -> EulerHS.Types.EulerClient API.Types.UI.TicketService.DirectTicketBookingResp))),
-    getTicketPlaceBookings :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService) -> (Kernel.Prelude.Maybe (API.Types.UI.TicketService.ParkingEntryStatus) -> (Domain.Types.TicketBooking.BookingStatus -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketPlaceBookingList)))))))),
+    getTicketPlaceBookings :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService) -> (Kernel.Prelude.Maybe (API.Types.UI.TicketService.ParkingEntryStatus) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Domain.Types.TicketBooking.BookingStatus -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketPlaceBookingList))))))))))),
     getTicketServiceOccupancy :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> EulerHS.Types.EulerClient TicketServiceOccupancyResp)),
     getTicketPlaceRevenue :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient [TicketServiceRevenue]))),
     getTicketCityRevenue :: (Kernel.Prelude.Maybe (Domain.Types.TicketPlace.PlaceType) -> (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient [TicketServiceRevenue]))),

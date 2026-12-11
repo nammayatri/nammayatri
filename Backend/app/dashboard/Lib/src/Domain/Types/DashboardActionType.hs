@@ -35,6 +35,7 @@ data DashboardActionType
   | SPECIAL_ZONE_UPDATE
   | SPECIAL_ZONE_LOOKUP
   | DASHBOARD_USER_BULK_CREATE
+  | DASHBOARD_USER_SET_CLUSTERS
   | DASHBOARD_USER_PT_LIST
   deriving (Show, Read, Generic, ToJSON, FromJSON, ToSchema, Eq, Ord)
 

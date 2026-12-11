@@ -1263,9 +1263,12 @@ getTicketPlaceBookingsDashboard ::
   Maybe UTCTime ->
   Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService) ->
   Maybe ParkingEntryStatus ->
+  Maybe Text ->
+  Maybe (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory) ->
+  Maybe Bool ->
   Domain.Types.TicketBooking.BookingStatus ->
   Environment.Flow API.Types.UI.TicketService.TicketPlaceBookingList
-getTicketPlaceBookingsDashboard merchantId merchantShortId opCity placeId mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry status = do
+getTicketPlaceBookingsDashboard merchantId merchantShortId opCity placeId mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry mbVehicleNumber mbCategoryId mbLive status = do
   mbPlace <- QTicketPlace.findById placeId
   case mbPlace of
     Just place
@@ -1278,7 +1281,7 @@ getTicketPlaceBookingsDashboard merchantId merchantShortId opCity placeId mbLimi
         unless (place.merchantOperatingCityId == city.id) $ throwError $ InvalidRequest "Parking cluster not found"
         -- Only `Booked` has anything to list (unpaid and failed rows are not stays), so any other status is answered at once.
         if status == DTTB.Booked
-          then getParkingPlaceBookings place mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry
+          then getParkingPlaceBookings place mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry mbVehicleNumber mbCategoryId mbLive
           else pure emptyParkingBookings
     _ -> getTicketPlaceBookings (Nothing, merchantId) placeId mbLimit mbOffset status
 
@@ -1293,7 +1296,8 @@ emptyParkingBookings =
   TicketPlaceBookingList {bookings = [], parkingCounts = Just ParkingBookingCounts {booked = 0, entered = 0, notEntered = 0}, summary = Common.Summary {totalCount = 0, count = 0}}
 
 -- | Paid parking stays of a cluster whose window overlaps [from, to) (default: today in the city), newest first.
--- The counts cover the whole range and zone, whatever `entryStatus` narrows the rows to. An extension is part of its stay,
+-- Narrowed by the zone, the plate, the vehicle type and `live` (only the stays covering now), each on its own and all that are sent
+-- together. The counts follow all of those, whatever `entryStatus` narrows the rows to. An extension is part of its stay,
 -- not a row of its own. Called for `Booked` only (see `getTicketPlaceBookingsDashboard`).
 getParkingPlaceBookings ::
   Domain.Types.TicketPlace.TicketPlace ->
@@ -1303,8 +1307,11 @@ getParkingPlaceBookings ::
   Maybe UTCTime ->
   Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService) ->
   Maybe ParkingEntryStatus ->
+  Maybe Text ->
+  Maybe (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory) ->
+  Maybe Bool ->
   Environment.Flow API.Types.UI.TicketService.TicketPlaceBookingList
-getParkingPlaceBookings place mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry = do
+getParkingPlaceBookings place mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry mbVehicleNumber mbCategoryId mbLive = do
   tz <- cityTimeZone place.merchantOperatingCityId
   now <- getCurrentTime
   let dayStart d = addUTCTime (negate (secondsToNominalDiffTime tz)) (UTCTime d 0)
@@ -1327,12 +1334,14 @@ getParkingPlaceBookings place mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry = do
     let roots = filter (\r -> isNothing r.parentBookingServiceId && r.status `elem` [DTB.Confirmed, DTB.Verified]) candidates
     found <- parkingStaysOfRoots roots
     pure [(zone, root, stay) | (root, Just stay) <- found, stay.stayStart < to, stay.stayEnd > from]
-  let isEntered (_, root, _) = root.status == DTB.Verified
-      counts = ParkingBookingCounts {booked = length stays, entered = length (filter isEntered stays), notEntered = length (filter (not . isEntered) stays)}
+  let stayFilter = TWB.StayFilter {plate = normalizePlate <$> mbVehicleNumber, category = mbCategoryId, liveAt = if mbLive == Just True then Just now else Nothing}
+      matching = [s | s@(_, root, stay) <- stays, TWB.stayMatches stayFilter (normalizePlate <$> root.vehicleNumber) root.serviceCategoryId stay.stayStart stay.stayEnd]
+      isEntered (_, root, _) = root.status == DTB.Verified
+      counts = ParkingBookingCounts {booked = length matching, entered = length (filter isEntered matching), notEntered = length (filter (not . isEntered) matching)}
       shown = case mbEntry of
-        Just Entered -> filter isEntered stays
-        Just NotEntered -> filter (not . isEntered) stays
-        Nothing -> stays
+        Just Entered -> filter isEntered matching
+        Just NotEntered -> filter (not . isEntered) matching
+        Nothing -> matching
       newestFirst = sortOn (\(_, _, stay) -> Down stay.stayStart) shown
       afterOffset = drop (fromMaybe 0 mbOffset) newestFirst
       page = maybe afterOffset (`take` afterOffset) mbLimit
