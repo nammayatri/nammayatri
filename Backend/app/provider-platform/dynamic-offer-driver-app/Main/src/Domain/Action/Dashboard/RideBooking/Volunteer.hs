@@ -162,7 +162,7 @@ postVolunteerAssignStartOtpRide _ _ _mbRequestorId Common.AssignCreateAndStartOt
           volunteerRideAlreadyExistsMessage booking.id existingRide rideDetails
   Redis.whenWithLockRedis (SRide.confirmLockKey booking.id) 60 $ do
     ride <- DRide.otpRideCreate requestor rideOtp booking Nothing
-    let driverReq = RideStart.DriverStartRideReq {rideOtp, point, requestor, odometer = Nothing}
+    let driverReq = RideStart.DriverStartRideReq {rideOtp, point, requestor, odometer = Nothing, noShowBookingIds = Nothing}
     fork "sending dashboard sms - start ride" $ do
       mride <- runInReplica $ QRide.findById ride.id >>= fromMaybeM (RideDoesNotExist ride.id.getId)
       Sms.sendDashboardSms booking.providerId booking.merchantOperatingCityId Sms.BOOKING (Just mride) mride.driverId (Just booking) 0
