@@ -64,6 +64,7 @@ parseScheduledRideConfig merchantOperatingCityId mbVal = do
             avgSpeedKmph = Nothing,
             maxHoldsPerDriver = 1,
             enableScheduledRideActivationChecks = Just True,
+            activationCheckTripCategories = Nothing,
             driverActivationWindow = Nothing,
             scheduledRideVisibilityStages = Nothing,
             enableScheduledRidePenaltyOrReward = Nothing,
