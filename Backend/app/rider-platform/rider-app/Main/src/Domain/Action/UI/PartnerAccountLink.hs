@@ -235,8 +235,15 @@ linkPerson cfg st person = do
     RegistrationToken.create regToken
     -- One live token per rider per partner: a new link replaces the old token.
     oldTokens <- RegistrationToken.findAllByPersonIdAndPartnerOrgId person.id st.partnerOrgId
-    for_ (filter ((/= regToken.id) . (.id)) oldTokens) $ \t -> Redis.del (authTokenCacheKey t.token)
+    let replaced = filter ((/= regToken.id) . (.id)) oldTokens
+        evict = for_ replaced $ \t -> Redis.del (authTokenCacheKey t.token)
+    evict
     RegistrationToken.deleteByPersonIdAndPartnerOrgIdExceptNew person.id st.partnerOrgId regToken.id
+    -- Evicted again after the row is gone: a request with the old token that read the row
+    -- between the first evict and the delete would have cached it again. This shrinks the
+    -- window to a request already in flight; closing it fully needs a re-check in
+    -- Tools.Auth.verifyPerson, which is shared by every rider API.
+    evict
     fork "PartnerAccountLink:webhook" $
       sendWebhook st cfg WebhookReq {request_id = st.requestId, access_token = regToken.token}
   pure (st :: LinkState) {step = API.DONE, otp = Nothing}
