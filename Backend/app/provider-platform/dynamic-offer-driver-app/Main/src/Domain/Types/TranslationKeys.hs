@@ -485,6 +485,8 @@ data DriverPushKey
     DriverPush_Prepaid_RechargeSuccess
   | DriverPush_Prepaid_BalanceUpdated
   | DriverPush_Prepaid_LowBalance
+  | -- Backend-set status (Plasma's bulk go-online)
+    DriverPush_BulkOnline_SetOnline
   | -- Safety (sent to the driver's emergency contacts)
     DriverPush_Safety_SosResolvedSafe
   | DriverPush_Safety_LiveTrackingStopped
@@ -620,6 +622,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Prepaid_RechargeSuccess,
            DriverPush_Prepaid_BalanceUpdated,
            DriverPush_Prepaid_LowBalance,
+           DriverPush_BulkOnline_SetOnline,
            DriverPush_Safety_SosResolvedSafe,
            DriverPush_Safety_LiveTrackingStopped
          ]
@@ -743,6 +746,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Prepaid_RechargeSuccess -> Nothing
     DriverPush_Prepaid_BalanceUpdated -> Nothing
     DriverPush_Prepaid_LowBalance -> Nothing
+    DriverPush_BulkOnline_SetOnline -> Nothing
     DriverPush_Safety_SosResolvedSafe -> Just "SOS_RESOLVED_SAFE"
     DriverPush_Safety_LiveTrackingStopped -> Just "LIVE_TRACKING_STOPPED"
     DriverPush_ConfigAlert requestType audience -> Just ("CONFIG_ALERT_" <> configAlertRequestText requestType <> "_" <> keyName audience)
@@ -831,6 +835,7 @@ pushNotificationType = \case
   DriverPush_Prepaid_RechargeSuccess -> Just FCM.PREPAID_RECHARGE_SUCCESS
   DriverPush_Prepaid_BalanceUpdated -> Just FCM.PREPAID_BALANCE_UPDATE
   DriverPush_Prepaid_LowBalance -> Just FCM.DRIVER_UNSUBSCRIBED
+  DriverPush_BulkOnline_SetOnline -> Just FCM.DRIVER_SET_ONLINE
   DriverPush_Safety_SosResolvedSafe -> Just FCM.SOS_RESOLVED
   DriverPush_Safety_LiveTrackingStopped -> Just FCM.SOS_RESOLVED
   DriverPush_City_Updated -> Just FCM.NEW_MESSAGE

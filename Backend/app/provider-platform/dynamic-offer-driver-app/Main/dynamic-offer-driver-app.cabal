@@ -58,6 +58,7 @@ library
       API.Internal.BlackListedDrivers
       API.Internal.BulkLocPickupUpdate
       API.Internal.BulkLocUpdate
+      API.Internal.BulkSetDriverActivity
       API.Internal.Cac
       API.Internal.CallCustomerFCM
       API.Internal.CancellationDues
@@ -345,6 +346,7 @@ library
       Domain.Action.Internal.BlackListedDrivers
       Domain.Action.Internal.BulkLocPickupUpdate
       Domain.Action.Internal.BulkLocUpdate
+      Domain.Action.Internal.BulkSetDriverActivity
       Domain.Action.Internal.Cac
       Domain.Action.Internal.CallCustomerFCM
       Domain.Action.Internal.CancellationDues
@@ -610,6 +612,7 @@ library
       SharedLogic.AirportEntryFee
       SharedLogic.Allocator
       SharedLogic.Allocator.Jobs.AggregatedCommissionInvoiceCreation.AggregatedCommissionInvoiceCreation
+      SharedLogic.Allocator.Jobs.BulkSetDriverActivity
       SharedLogic.Allocator.Jobs.Cautio.InstallationStatus
       SharedLogic.Allocator.Jobs.CheckBetterDriverSearchProximity
       SharedLogic.Allocator.Jobs.CongestionCharge.CongestionChargeAvg
