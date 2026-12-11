@@ -226,14 +226,19 @@ postPartnerOrgAccountLinkPageSignup linkSecret req = withLinkLock linkSecret $ d
 linkPerson :: DPOC.AccountLinkConfig -> LinkState -> SP.Person -> Flow LinkState
 linkPerson cfg st person = do
   when person.blocked $ throwError AccountLinkPersonBlocked
-  regToken <- buildPartnerToken st cfg person
-  RegistrationToken.create regToken
-  -- One live token per rider per partner: a new link replaces the old token.
-  oldTokens <- RegistrationToken.findAllByPersonIdAndPartnerOrgId person.id st.partnerOrgId
-  for_ (filter ((/= regToken.id) . (.id)) oldTokens) $ \t -> Redis.del (authTokenCacheKey t.token)
-  RegistrationToken.deleteByPersonIdAndPartnerOrgIdExceptNew person.id st.partnerOrgId regToken.id
-  fork "PartnerAccountLink:webhook" $
-    sendWebhook st cfg WebhookReq {request_id = st.requestId, access_token = regToken.token}
+  -- The link lock covers one link only. Two links for the same rider and partner could
+  -- otherwise interleave: each creates its token, then deletes "every token but mine",
+  -- and the partner is left holding a deleted token. One link per rider and partner at
+  -- a time; the other gets AccountLinkBusy and the rider taps again.
+  withRiderPartnerLock person.id st.partnerOrgId $ do
+    regToken <- buildPartnerToken st cfg person
+    RegistrationToken.create regToken
+    -- One live token per rider per partner: a new link replaces the old token.
+    oldTokens <- RegistrationToken.findAllByPersonIdAndPartnerOrgId person.id st.partnerOrgId
+    for_ (filter ((/= regToken.id) . (.id)) oldTokens) $ \t -> Redis.del (authTokenCacheKey t.token)
+    RegistrationToken.deleteByPersonIdAndPartnerOrgIdExceptNew person.id st.partnerOrgId regToken.id
+    fork "PartnerAccountLink:webhook" $
+      sendWebhook st cfg WebhookReq {request_id = st.requestId, access_token = regToken.token}
   pure (st :: LinkState) {step = API.DONE, otp = Nothing}
 
 buildPartnerToken :: LinkState -> DPOC.AccountLinkConfig -> SP.Person -> Flow SR.RegistrationToken
@@ -366,6 +371,13 @@ withLinkLock linkSecret action = do
   acquired <- Redis.tryLockRedis (lockKey linkSecret) 10
   unless acquired $ throwError AccountLinkBusy
   action `finally` Redis.unlockRedis (lockKey linkSecret)
+
+withRiderPartnerLock :: Id SP.Person -> Id PartnerOrganization -> Flow a -> Flow a
+withRiderPartnerLock personId orgId action = do
+  let key = "PartnerAccountLink:riderLock:" <> personId.getId <> ":" <> orgId.getId
+  acquired <- Redis.tryLockRedis key 10
+  unless acquired $ throwError AccountLinkBusy
+  action `finally` Redis.unlockRedis key
 
 findPerson :: LinkState -> Flow (Maybe SP.Person)
 findPerson st = do
