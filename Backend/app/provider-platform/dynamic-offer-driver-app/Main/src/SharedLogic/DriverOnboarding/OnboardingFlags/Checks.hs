@@ -293,7 +293,7 @@ resolveFleetOwner verb personId = do
       else pure FleetCtx {fcId = personId, fcInfo = info, fcRcAssociations = False, fcDriverAssociations = False, fcOperatorAssociations = False}
 
 fleetExitVerbs :: [ActionVerb]
-fleetExitVerbs = [UnlinkFromFleet, DeactivateFromFleet]
+fleetExitVerbs = [UnlinkFromFleet, DeactivateFromFleet, UnlinkVehicle]
 
 -- | Only the teardown verbs care, so the ride lookups stay off every other path.
 liveRideVerbs :: [ActionVerb]
