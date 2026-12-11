@@ -26,6 +26,7 @@ import qualified Domain.Types.DriverQuote as Fields
 import qualified Domain.Types.DriverRidePayoutBankAccount as DDPBA
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DTMM
+import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.Person
 import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.Ride as DRide
@@ -61,6 +62,7 @@ import qualified Lib.Finance.Domain.Types.Account as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified "location-updates" Lib.LocationUpdates as LocUpd
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPR
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified Lib.Types.SpecialLocation as SL
@@ -271,7 +273,12 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
 
   if booking.isScheduled
     then Notify.driverScheduledRideAcceptanceAlert booking.merchantOperatingCityId Notification.SCHEDULED_RIDE_NOTIFICATION notificationTitle (messageForScheduled transporterConfig.timeDiffFromUtc booking) driver driver.deviceToken
-    else Notify.notifyDriverWithProviders booking.merchantOperatingCityId notificationType notificationTitle (message transporterConfig.timeDiffFromUtc booking) driver driver.deviceToken (Just ride.id) (Notify.RideAssignedNotificationData {isAutoAccepted = fromMaybe False booking.isAutoAccepted})
+    else do
+      offerFareSplit <-
+        try (mkOfferFareSplit booking) >>= \case
+          Right split -> pure split
+          Left (err :: SomeException) -> logWarning ("Offer fare split left out of the assignment push: " <> show err) >> pure Nothing
+      Notify.notifyDriverWithProviders booking.merchantOperatingCityId notificationType notificationTitle (message transporterConfig.timeDiffFromUtc booking) driver driver.deviceToken (Just ride.id) (Notify.RideAssignedNotificationData {isAutoAccepted = fromMaybe False booking.isAutoAccepted, offerFareSplit})
 
   fork "DriverScoreEventHandler OnNewRideAssigned" $
     DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnNewRideAssigned {merchantId = merchantId, driverId = ride.driverId, currency = ride.currency, distanceUnit = booking.distanceUnit}
@@ -532,6 +539,28 @@ safeApplyVehicleBalanceForPayout pr = do
           let currentBalance = fromMaybe 0 rcAccount.vehicleBalance
               newBalance = currentBalance + fee
           QDRPB.updateByPrimaryKey (rcAccount {DDPBA.vehicleBalance = Just newBalance})
+
+-- | On a cash ride, not settled at a booth, whose fixed-price offer discount the driver is paid by hand: what the
+-- driver collects from the customer (the fare less the discount) and from the booth (the discount), as the
+-- ride-completed screen splits it.
+mkOfferFareSplit :: Monad m => DBooking.Booking -> m (Maybe Notify.OfferFareSplit)
+mkOfferFareSplit booking = case booking.discountAmount of
+  Just discount
+    | isJust booking.fixedPriceIncludedCharges && discount > 0 && booking.fixedPriceRedemptionMethod /= Just DOffer.CREDIT_TO_WALLET,
+      isNothing booking.fareSettlementType,
+      DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument ->
+      pure $
+        Just
+          Notify.OfferFareSplit
+            { title = "Collect your fare in 2 steps",
+              subtitle = "This ride includes a customer discount",
+              customerAmount = roundAmountByCurrency' booking.currency (max 0 (booking.estimatedFare - discount)),
+              customerLabel = "from customer",
+              boothAmount = roundAmountByCurrency' booking.currency discount,
+              boothLabel = "from the airport booth",
+              currency = booking.currency
+            }
+  _ -> pure Nothing
 
 buildRideDetails ::
   DBooking.Booking ->

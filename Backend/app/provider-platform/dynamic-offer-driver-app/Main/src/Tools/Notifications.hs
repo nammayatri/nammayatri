@@ -484,7 +484,21 @@ mkNotificationEntity merchantOpCityId category mbRideId dataSend =
 -- auto-accepted ride, so the app needs the flag at notification time rather than waiting
 -- for the ride screen to mount.
 data RideAssignedNotificationData = RideAssignedNotificationData
-  { isAutoAccepted :: Bool
+  { isAutoAccepted :: Bool,
+    offerFareSplit :: Maybe OfferFareSplit
+  }
+  deriving (Generic, ToJSON, Show)
+
+-- | What the driver collects from the customer and from the booth on a cash ride whose fixed-price offer
+-- discount is paid by hand, shown to the driver as an overlay when the ride is assigned.
+data OfferFareSplit = OfferFareSplit
+  { title :: Text,
+    subtitle :: Text,
+    customerAmount :: HighPrecMoney,
+    customerLabel :: Text,
+    boothAmount :: HighPrecMoney,
+    boothLabel :: Text,
+    currency :: Currency
   }
   deriving (Generic, ToJSON, Show)
 
