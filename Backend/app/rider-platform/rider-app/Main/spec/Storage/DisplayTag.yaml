@@ -1,0 +1,64 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Value: Data.Aeson
+
+DisplayTag:
+  tableName: display_tag
+
+  types:
+    DisplayTagEntityType:
+      enum: "PassEntity, RouteEntity"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+
+    DisplayTagColors:
+      backgroundColor: Maybe Text
+      textColor: Maybe Text
+      borderColor: Maybe Text
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
+    DisplayTagStyle:
+      light: DisplayTagColors
+      dark: Maybe DisplayTagColors
+      borderRadius: Maybe Int
+      borderWidth: Maybe Int
+      paddingHorizontal: Maybe Int
+      paddingVertical: Maybe Int
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <DisplayTagEntityType>
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <DisplayTagEntityType>
+
+  fields:
+    id: Id DisplayTag
+    entityType: DisplayTagEntityType
+    tag: Text
+    label: Text
+    style: Maybe DisplayTagStyle
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+
+  beamType:
+    style: Maybe Value
+
+  fromTType:
+    style: (style >>= Kernel.Utils.JSON.valueToMaybe)|E
+
+  toTType:
+    style: (Data.Aeson.toJSON <$> style)|E
+
+  constraints:
+    id: PrimaryKey
+
+  sqlType:
+    style: jsonb
+
+  queries:
+    findAllByMerchantOperatingCityIdAndEntityType:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantOperatingCityId, entityType]
+    deleteById:
+      kvFunction: deleteWithKV
+      where: id

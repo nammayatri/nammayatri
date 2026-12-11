@@ -20,6 +20,11 @@ imports:
   PassEnum: Domain.Types.PassType
   PassCategory: Domain.Types.PassCategory
   Benefit: Domain.Types.Pass
+  PassRule: Domain.Types.Pass
+  DisplayTag: Domain.Types.DisplayTag
+  DisplayTagEntityType: Domain.Types.DisplayTag
+  DisplayTagStyle: Domain.Types.DisplayTag
+  PassRuleAPIEntity: API.Types.UI.Pass
   PassDocumentType: Domain.Types.Pass
   ServiceTierType: BecknV2.FRFS.Enums
   VehicleCategory: BecknV2.FRFS.Enums
@@ -36,6 +41,7 @@ importPackageOverrides:
   Domain.Types.Pass: "rider-app"
   Domain.Types.PassType: "rider-app"
   Domain.Types.PassCategory: "rider-app"
+  Domain.Types.DisplayTag: "rider-app"
   API.Types.UI.Pass: "rider-app"
   IssueManagement.Domain.Types.MediaFile: "shared-services"
   IssueManagement.Common.UI.Issue: "shared-services"
@@ -82,6 +88,9 @@ types:
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
+    tags: "Maybe [Text]"
+    rules: "Maybe [PassRule]"
+    termsUrl: Maybe Text
     derive: "'HideSecrets"
 
   # Partial patch — every field optional, absent means "leave as is".
@@ -115,18 +124,21 @@ types:
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
+    tags: "Maybe [Text]"
+    rules: "Maybe [PassRule]"
+    termsUrl: Maybe Text
     derive: "'HideSecrets"
 
   PassCatalogItem:
     id: Id Pass
     passTypeId: Id PassType
-    passTypeTitle: Text
-    passCategoryName: Text
-    code: Text
-    name: Maybe Text
-    description: Maybe Text
+    passTypeTitle: TranslatedText
+    passCategoryName: TranslatedText
+    code: "!Text"
+    name: Maybe TranslatedText
+    description: Maybe TranslatedText
     amount: HighPrecMoney
-    benefitDescription: Text
+    benefitDescription: TranslatedText
     benefit: Maybe Benefit
     applicableVehicleServiceTiers: "[ServiceTierType]"
     vehicleType: VehicleCategory
@@ -150,6 +162,37 @@ types:
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
+    tags: "Maybe [!Text]"
+    rules: "Maybe [PassRuleAPIEntity]"
+    termsUrl: "Maybe !Text"
+
+  DisplayTagLabel:
+    language: Language
+    label: "!Text"
+
+  DisplayTagUsage:
+    entityId: "!Text"
+    code: "Maybe !Text"
+    name: "Maybe !Text"
+    enable: Bool
+
+  DisplayTagItem:
+    id: Id DisplayTag
+    entityType: DisplayTagEntityType
+    tag: "!Text"
+    label: "!Text"
+    labels: "[DisplayTagLabel]"
+    style: Maybe DisplayTagStyle
+    usedBy: "[DisplayTagUsage]"
+
+  DisplayTagUpsertReq:
+    entityType: DisplayTagEntityType
+    tag: Text
+    label: Text
+    labels: "Maybe [DisplayTagLabel]"
+    style: Maybe DisplayTagStyle
+    isNew: Maybe Bool
+    derive: "'HideSecrets"
 
   PassCreateResp:
     passId: Id Pass
@@ -157,11 +200,11 @@ types:
   PassTypeItem:
     id: Id PassType
     passCategoryId: Id PassCategory
-    passCategoryName: Text
-    name: Maybe Text
-    catchline: Maybe Text
-    title: Text
-    description: Maybe Text
+    passCategoryName: TranslatedText
+    name: Maybe TranslatedText
+    catchline: Maybe TranslatedText
+    title: TranslatedText
+    description: Maybe TranslatedText
     order: Int
     passEnum: Maybe PassEnum
     maxPhotoChangeLimit: Maybe Int
@@ -199,8 +242,8 @@ types:
 
   PassCategoryItem:
     id: Id PassCategory
-    name: Text
-    description: Text
+    name: TranslatedText
+    description: TranslatedText
     order: Maybe Int
     enable: Bool
 
@@ -224,12 +267,12 @@ types:
   PurchasedPassPaymentTripsResp:
     purchasedPassPaymentId: Id PurchasedPassPayment
     purchasedPassId: Id PurchasedPass
-    passCode: Text
+    passCode: "!Text"
     status: StatusType
     startDate: Day
     endDate: Day
-    sourceStopCode: Maybe Text
-    destinationStopCode: Maybe Text
+    sourceStopCode: "Maybe !Text"
+    destinationStopCode: "Maybe !Text"
     unlimitedTripCount: Bool
     maximumTripCount: Maybe Int
     remainingTripCount: Maybe Int
@@ -247,15 +290,15 @@ types:
     derive: "'HideSecrets"
 
   EntityChangeLogEntry:
-    operationId: Text
-    operationType: Text
-    status: Text
+    operationId: "!Text"
+    operationType: "!Text"
+    status: "!Text"
     delta: Maybe Int
-    valueBefore: Maybe Text
-    valueAfter: Maybe Text
-    reason: Maybe Text
-    actorType: Text
-    actorId: Maybe Text
+    valueBefore: "Maybe !Text"
+    valueAfter: "Maybe !Text"
+    reason: Maybe TranslatedText
+    actorType: "!Text"
+    actorId: "Maybe !Text"
     createdAt: UTCTime
 
 apis:
@@ -429,6 +472,39 @@ apis:
         type: PassCatalogItem
       migrate:
         capability: city-operations.pass.read
+
+  - GET:
+      endpoint: /catalog/displayTag/list
+      name: ListDisplayTag
+      auth: ApiAuthV2
+      mandatoryQuery:
+        - entityType: DisplayTagEntityType
+      response:
+        type: "[DisplayTagItem]"
+      migrate:
+        capability: city-operations.pass.read
+
+  - POST:
+      endpoint: /catalog/displayTag/upsert
+      name: UpsertDisplayTag
+      auth: ApiAuthV2
+      request:
+        type: DisplayTagUpsertReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.pass.write
+
+  - DELETE:
+      endpoint: /catalog/displayTag/{displayTagId}/delete
+      name: DeleteDisplayTag
+      auth: ApiAuthV2
+      params:
+        displayTagId: Id DisplayTag
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.pass.write
 
   - GET:
       endpoint: /catalog/passType/list

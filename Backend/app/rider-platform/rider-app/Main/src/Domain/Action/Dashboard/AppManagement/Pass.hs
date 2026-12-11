@@ -20,6 +20,9 @@ module Domain.Action.Dashboard.AppManagement.Pass
     listPassCategory,
     createPassCategory,
     updatePassCategory,
+    listDisplayTag,
+    upsertDisplayTag,
+    deleteDisplayTag,
     getPurchasedPassPaymentTrips,
     adjustPurchasedPassPaymentTrips,
     terminatePurchasedPassPayment,
@@ -33,8 +36,10 @@ import qualified "this" API.Types.UI.Pass
 import Data.List (nub)
 import qualified Data.Text as T
 import qualified Data.Time
+import qualified Domain.Action.Dashboard.AppManagement.DisplayTagTranslation as DisplayTagTranslation
 import qualified "this" Domain.Action.UI.Pass as DPass
 import qualified Domain.Action.UI.Payment as UIPayment
+import qualified "this" Domain.Types.DisplayTag as DDisplayTag
 import qualified "this" Domain.Types.EntityValueLog as DEntityValueLog
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -45,6 +50,7 @@ import qualified "this" Domain.Types.PassType
 import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.PurchasedPass
 import qualified Domain.Types.PurchasedPassPayment
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Common.UI.Issue as IssueCommon
@@ -65,13 +71,16 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
+import qualified SharedLogic.DisplayTag as SDisplayTag
 import qualified SharedLogic.EntityValueLog as SEntityValueLog
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.PassRestore as PassRestore
 import qualified SharedLogic.Payment as SPayment
+import qualified Storage.CachedQueries.DisplayTag as CQDisplayTag
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.PassCategory as CQPassCategory
 import qualified Storage.CachedQueries.PassType as CQPassType
+import qualified Storage.Queries.DisplayTag as QDisplayTag
 import qualified Storage.Queries.EntityValueLog as QEntityValueLog
 import qualified Storage.Queries.Pass as QPass
 import qualified Storage.Queries.PassCategory as QPassCategory
@@ -589,7 +598,7 @@ entityHistory entityType entityId mbLimit mbOffset = do
           delta = entry.delta,
           valueBefore = entry.valueBefore,
           valueAfter = entry.valueAfter,
-          reason = entry.reason,
+          reason = textAsReceived <$> entry.reason,
           actorType = show entry.actorType,
           actorId = entry.actorId,
           createdAt = entry.createdAt
@@ -633,11 +642,11 @@ mkPassTypeItem category passType =
   API.Types.Dashboard.AppManagement.Pass.PassTypeItem
     { id = passType.id,
       passCategoryId = passType.passCategoryId,
-      passCategoryName = category.name,
-      name = passType.name,
-      catchline = passType.catchline,
-      title = passType.title,
-      description = passType.description,
+      passCategoryName = textAsReceived category.name,
+      name = textAsReceived <$> passType.name,
+      catchline = textAsReceived <$> passType.catchline,
+      title = textAsReceived passType.title,
+      description = textAsReceived <$> passType.description,
       order = passType.order,
       passEnum = passType.passEnum,
       maxPhotoChangeLimit = passType.maxPhotoChangeLimit,
@@ -649,8 +658,106 @@ mkPassCategoryItem :: Domain.Types.PassCategory.PassCategory -> API.Types.Dashbo
 mkPassCategoryItem category =
   API.Types.Dashboard.AppManagement.Pass.PassCategoryItem
     { id = category.id,
-      name = category.name,
-      description = category.description,
+      name = textAsReceived category.name,
+      description = textAsReceived category.description,
       order = category.order,
       enable = DPass.isEnabledCategory category
     }
+
+listDisplayTag :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DDisplayTag.DisplayTagEntityType -> Environment.Flow [API.Types.Dashboard.AppManagement.Pass.DisplayTagItem]
+listDisplayTag merchantShortId opCity entityType = do
+  merchantOperatingCity <- DPass.findMerchantOperatingCity merchantShortId opCity
+  displayTags <- sortOn (.tag) <$> QDisplayTag.findAllByMerchantOperatingCityIdAndEntityType merchantOperatingCity.id entityType
+  usages <- displayTagUsages merchantOperatingCity.id entityType
+  translations <- DisplayTagTranslation.findDisplayTagTranslations merchantOperatingCity.id entityType (map (.tag) displayTags)
+  pure $
+    displayTags <&> \displayTag ->
+      API.Types.Dashboard.AppManagement.Pass.DisplayTagItem
+        { id = displayTag.id,
+          entityType = displayTag.entityType,
+          tag = displayTag.tag,
+          label = displayTag.label,
+          labels =
+            sortOn (.language) $
+              [ API.Types.Dashboard.AppManagement.Pass.DisplayTagLabel {language, label}
+                | (tag, language, label) <- translations,
+                  tag == displayTag.tag
+              ],
+          style = displayTag.style,
+          usedBy = [usage | (tag, usage) <- usages, tag == displayTag.tag]
+        }
+
+upsertDisplayTag :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> API.Types.Dashboard.AppManagement.Pass.DisplayTagUpsertReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess
+upsertDisplayTag merchantShortId opCity req = do
+  merchantOperatingCity <- DPass.findMerchantOperatingCity merchantShortId opCity
+  tag <- fromMaybeM (InvalidRequest "Tag cannot be empty") (SDisplayTag.normalizeDisplayTag req.tag)
+  when (T.length tag > SDisplayTag.maxDisplayTagLength) $
+    throwError (InvalidRequest $ "Tag " <> tag <> " is longer than " <> show SDisplayTag.maxDisplayTagLength <> " characters")
+  label <- SDisplayTag.validateDisplayTagLabel req.label
+  labels <- validateDisplayTagLabels (fromMaybe [] req.labels)
+  style <- mapM SDisplayTag.validateDisplayTagStyle req.style
+  withCatalogLock ("DisplayTagUpsert:" <> merchantOperatingCity.id.getId <> ":" <> show req.entityType <> ":" <> tag) $ do
+    existing <- find ((== tag) . (.tag)) <$> QDisplayTag.findAllByMerchantOperatingCityIdAndEntityType merchantOperatingCity.id req.entityType
+    now <- getCurrentTime
+    when (isJust existing && req.isNew == Just True) $
+      throwError (InvalidRequest $ "Display tag " <> tag <> " already exists")
+    case existing of
+      Just displayTag -> QDisplayTag.updateByPrimaryKey displayTag {DDisplayTag.label = label, DDisplayTag.style = style, DDisplayTag.updatedAt = now}
+      Nothing -> do
+        displayTagId <- generateGUID
+        QDisplayTag.create
+          DDisplayTag.DisplayTag
+            { id = displayTagId,
+              entityType = req.entityType,
+              tag,
+              label,
+              style,
+              merchantId = merchantOperatingCity.merchantId,
+              merchantOperatingCityId = merchantOperatingCity.id,
+              createdAt = now,
+              updatedAt = now
+            }
+    DisplayTagTranslation.syncDisplayTagTranslations merchantOperatingCity.id (SDisplayTag.displayTagMessageKey req.entityType tag) labels
+    CQDisplayTag.clearCache merchantOperatingCity.id req.entityType
+  pure Kernel.Types.APISuccess.Success
+
+deleteDisplayTag :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DDisplayTag.DisplayTag -> Environment.Flow Kernel.Types.APISuccess.APISuccess
+deleteDisplayTag merchantShortId opCity displayTagId = do
+  merchantOperatingCity <- DPass.findMerchantOperatingCity merchantShortId opCity
+  displayTag <- QDisplayTag.findByPrimaryKey displayTagId >>= fromMaybeM (InvalidRequest $ "Display tag " <> displayTagId.getId <> " not found")
+  unless (displayTag.merchantOperatingCityId == merchantOperatingCity.id) $
+    throwError (InvalidRequest $ "Display tag " <> displayTag.tag <> " does not belong to city " <> show opCity)
+  usages <- displayTagUsages merchantOperatingCity.id displayTag.entityType
+  let usedBy = [usage | (tag, usage) <- usages, tag == displayTag.tag]
+  unless (null usedBy) $
+    throwError (InvalidRequest $ "Display tag " <> displayTag.tag <> " is used by " <> T.intercalate ", " (map (\usage -> fromMaybe usage.entityId usage.code) usedBy) <> ", remove it from them first")
+  QDisplayTag.deleteById displayTag.id
+  DisplayTagTranslation.deleteDisplayTagTranslations merchantOperatingCity.id (SDisplayTag.displayTagMessageKey displayTag.entityType displayTag.tag)
+  CQDisplayTag.clearCache merchantOperatingCity.id displayTag.entityType
+  pure Kernel.Types.APISuccess.Success
+
+validateDisplayTagLabels :: [API.Types.Dashboard.AppManagement.Pass.DisplayTagLabel] -> Environment.Flow [(Lang.Language, Kernel.Prelude.Text)]
+validateDisplayTagLabels rawLabels = do
+  labels <- forM (filter (\entry -> entry.language /= Lang.ENGLISH && not (T.null (T.strip entry.label))) rawLabels) $ \entry ->
+    (entry.language,) <$> SDisplayTag.validateDisplayTagLabel entry.label
+  let languages = map fst labels
+  when (length (nub languages) /= length languages) $
+    throwError (InvalidRequest "Each language can have only one tag label")
+  pure labels
+
+displayTagUsages :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> DDisplayTag.DisplayTagEntityType -> Environment.Flow [(Kernel.Prelude.Text, API.Types.Dashboard.AppManagement.Pass.DisplayTagUsage)]
+displayTagUsages _ DDisplayTag.RouteEntity = pure []
+displayTagUsages merchantOperatingCityId DDisplayTag.PassEntity = do
+  passes <- QPass.findAllByMerchantOperatingCityId merchantOperatingCityId
+  pure
+    [ ( tag,
+        API.Types.Dashboard.AppManagement.Pass.DisplayTagUsage
+          { entityId = passRow.id.getId,
+            code = Just passRow.code,
+            name = passRow.name,
+            enable = passRow.enable
+          }
+      )
+      | passRow <- passes,
+        tag <- fromMaybe [] passRow.tags
+    ]

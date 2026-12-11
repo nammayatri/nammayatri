@@ -48,6 +48,9 @@ data Pass = Pass
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
     purchaseEligibilityJsonLogic :: [Data.Aeson.Value],
     redeemEligibilityJsonLogic :: [Data.Aeson.Value],
+    rules :: Kernel.Prelude.Maybe [Domain.Types.Pass.PassRule],
+    tags :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    termsUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
     verificationValidity :: Kernel.Types.Common.Seconds,
@@ -68,6 +71,8 @@ data PassDocumentType
   = ProfilePicture
   | Aadhaar
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+data PassRule = PassRule {description :: Kernel.Prelude.Text, title :: Kernel.Prelude.Text} deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''PassDocumentType)
 

@@ -46,12 +46,14 @@ import Control.Monad.Extra (mapMaybeM, whenJustM)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as AKey
 import qualified Data.Aeson.KeyMap as AKeyMap
+import Data.Char (isAlphaNum, isSpace)
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, partition, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
 import qualified Data.Text as T
 import qualified Data.Time as DT
+import qualified Domain.Types.DisplayTag as DDisplayTag
 import qualified Domain.Types.EntityValueLog as DEntityValueLog
 import qualified Domain.Types.FRFSPassTicketStatistics as Fields
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
@@ -69,7 +71,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKey (textAsReceived)
 import Domain.Utils (mapConcurrently)
 import qualified Environment
 import qualified EulerHS.Prelude as EHS
@@ -110,6 +112,7 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import qualified Lib.Payment.Storage.Queries.Refunds as QRefunds
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.DisplayTag as SDisplayTag
 import qualified SharedLogic.External.Nandi.Types
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSUtils as FRFSUtils
@@ -136,10 +139,12 @@ import qualified Storage.CachedQueries.PassType as CQPassType
 import qualified Storage.CachedQueries.Translations as QT
 import Storage.ConfigPilot.Config.PassCategory (PassCategoryDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
-import qualified Storage.Queries.EntityValueLog as QEntityValueLog
-import qualified Storage.Queries.FRFSPassTicketStatistics as QFRFSPassTicketStatistics
 -- Storage.Queries.Pass re-exports Storage.Queries.PassExtra, so this alias covers
 -- both the generated CRUD and the hand-written Extra queries.
+
+import qualified Storage.Queries.DisplayTag as QDisplayTag
+import qualified Storage.Queries.EntityValueLog as QEntityValueLog
+import qualified Storage.Queries.FRFSPassTicketStatistics as QFRFSPassTicketStatistics
 import qualified Storage.Queries.Pass as QPass
 import qualified Storage.Queries.PassCategoryExtra as QPassCategory
 import qualified Storage.Queries.PassDetails as QPassDetails
@@ -642,19 +647,19 @@ buildPassCategoryAPIEntity :: DPassCategory.PassCategory -> PassAPI.PassCategory
 buildPassCategoryAPIEntity category =
   PassAPI.PassCategoryAPIEntity
     { id = category.id,
-      name = category.name,
-      description = category.description
+      name = textAsReceived category.name,
+      description = textAsReceived category.description
     }
 
 buildPassTypeAPIEntity :: DPassType.PassType -> PassAPI.PassTypeAPIEntity
 buildPassTypeAPIEntity passType =
   PassAPI.PassTypeAPIEntity
     { id = passType.id,
-      name = passType.name,
-      catchline = passType.catchline,
-      title = passType.title,
+      name = textAsReceived <$> passType.name,
+      catchline = textAsReceived <$> passType.catchline,
+      title = textAsReceived passType.title,
       passEnum = passType.passEnum,
-      description = passType.description
+      description = textAsReceived <$> passType.description
     }
 
 -- Pass catalog CRUD. Dashboard-authored, but the logic lives here with the rest
@@ -682,13 +687,13 @@ mkPassCatalogItem passType mbCategoryName passRow =
   DashPass.PassCatalogItem
     { id = passRow.id,
       passTypeId = passRow.passTypeId,
-      passTypeTitle = passType.title,
-      passCategoryName = fromMaybe "" mbCategoryName,
+      passTypeTitle = textAsReceived passType.title,
+      passCategoryName = textAsReceived (fromMaybe T.empty mbCategoryName),
       code = passRow.code,
-      name = passRow.name,
-      description = passRow.description,
+      name = textAsReceived <$> passRow.name,
+      description = textAsReceived <$> passRow.description,
       amount = passRow.amount,
-      benefitDescription = passRow.benefitDescription,
+      benefitDescription = textAsReceived passRow.benefitDescription,
       benefit = passRow.benefit,
       applicableVehicleServiceTiers = passRow.applicableVehicleServiceTiers,
       vehicleType = passRow.vehicleType,
@@ -711,7 +716,10 @@ mkPassCatalogItem passType mbCategoryName passRow =
       minDaysToSuggestRenewal = passRow.minDaysToSuggestRenewal,
       timeOverlappingFrfsBookingsLimit = passRow.timeOverlappingFrfsBookingsLimit,
       dynamicDayCount = passRow.dynamicDayCount,
-      dayCountRecommendations = passRow.dayCountRecommendations
+      dayCountRecommendations = passRow.dayCountRecommendations,
+      tags = passRow.tags,
+      rules = map (\rule -> PassAPI.PassRuleAPIEntity {title = textAsReceived rule.title, description = textAsReceived rule.description}) <$> passRow.rules,
+      termsUrl = passRow.termsUrl
     }
 
 getPassCatalog :: Id.ShortId DM.Merchant -> Context.City -> Id.Id DPass.Pass -> Environment.Flow DashPass.PassCatalogItem
@@ -733,6 +741,9 @@ createPassCatalog merchantShortId opCity req = do
     throwError (InvalidRequest $ "Pass type " <> req.passTypeId.getId <> " does not belong to city " <> show opCity)
   assertPassCodeFree req.code merchantOperatingCity.id
   mbOverrideConfig <- mapM parseOverrideBenefitConfig req.overrideBenefitConfigJson
+  rules <- mapM validatePassRules req.rules
+  tags <- mapM (validatePassTags merchantOperatingCity.id) req.tags
+  termsUrl <- mapM validatePassTermsUrl req.termsUrl
   when (req.frfsPriceOverrideApplicable == Just True && isNothing mbOverrideConfig) $
     throwError (InvalidRequest "overrideBenefitConfigJson is required when frfsPriceOverrideApplicable is true")
   passId <- generateGUID
@@ -766,6 +777,9 @@ createPassCatalog merchantShortId opCity req = do
             timeOverlappingFrfsBookingsLimit = req.timeOverlappingFrfsBookingsLimit,
             dynamicDayCount = req.dynamicDayCount,
             dayCountRecommendations = req.dayCountRecommendations,
+            tags,
+            rules,
+            termsUrl = join termsUrl,
             purchaseEligibilityJsonLogic = [],
             redeemEligibilityJsonLogic = [],
             frfsCancelLimit = req.frfsCancelLimit,
@@ -798,6 +812,9 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
   whenJust (mfilter (/= passRow.code) req.code) $ \newCode ->
     assertPassCodeFree newCode merchantOperatingCity.id
   mbOverrideConfig <- mapM parseOverrideBenefitConfig req.overrideBenefitConfigJson
+  mbRules <- mapM validatePassRules req.rules
+  mbTags <- mapM (validatePassTags merchantOperatingCity.id) req.tags
+  mbTermsUrl <- mapM validatePassTermsUrl req.termsUrl
   let overrideApplicable = req.frfsPriceOverrideApplicable <|> passRow.frfsPriceOverrideApplicable
       hasOverrideConfig = isJust (mbOverrideConfig <|> passRow.overrideBenefitConfigJson)
   when ((isJust req.frfsPriceOverrideApplicable || isJust req.overrideBenefitConfigJson) && overrideApplicable == Just True && not hasOverrideConfig) $
@@ -834,6 +851,9 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
             DPass.timeOverlappingFrfsBookingsLimit = req.timeOverlappingFrfsBookingsLimit <|> passRow.timeOverlappingFrfsBookingsLimit,
             DPass.dynamicDayCount = req.dynamicDayCount <|> passRow.dynamicDayCount,
             DPass.dayCountRecommendations = req.dayCountRecommendations <|> passRow.dayCountRecommendations,
+            DPass.tags = mbTags <|> passRow.tags,
+            DPass.rules = mbRules <|> passRow.rules,
+            DPass.termsUrl = fromMaybe passRow.termsUrl mbTermsUrl,
             DPass.updatedAt = now
           }
   validateValidityDays updatedPass
@@ -930,8 +950,44 @@ mkFrfsOverrideConfig benefit =
       maxTicketQuantityPerOverride = benefit.maxTicketQuantityPerOverride,
       enforceStopPair = benefit.enforceStopPair,
       allowRoundTrip = benefit.allowRoundTrip,
-      allowCheaperStopPairs = benefit.allowCheaperStopPairs
+      allowCheaperStopPairs = benefit.allowCheaperStopPairs,
+      breakoffTripCount = FRFSPassOverride.breakoffTripCountFor benefit
     }
+
+buildPassRuleAPIEntities ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id.Id DMOC.MerchantOperatingCity ->
+  Lang.Language ->
+  Id.Id DPass.Pass ->
+  Maybe [DPass.PassRule] ->
+  m (Maybe [PassAPI.PassRuleAPIEntity])
+buildPassRuleAPIEntities moid language passId =
+  mapM $ \rules ->
+    forM rules $ \rule -> do
+      let ruleKey field = mkPassMessageKey passId ("rules." <> passRuleKey rule <> "." <> field)
+      title <- QT.findTranslatedTextByOpsKey moid language (ruleKey "title") rule.title
+      description <- QT.findTranslatedTextByOpsKey moid language (ruleKey "description") rule.description
+      pure PassAPI.PassRuleAPIEntity {title, description}
+
+buildPassTagAPIEntities ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id.Id DMOC.MerchantOperatingCity ->
+  Lang.Language ->
+  Maybe [Text] ->
+  m (Maybe [PassAPI.PassTagAPIEntity])
+buildPassTagAPIEntities moid language =
+  mapM $ \tags -> do
+    displayTags <- SDisplayTag.findDisplayTagsByTags moid DDisplayTag.PassEntity tags
+    forM displayTags $ \displayTag -> do
+      label <- QT.findTranslatedTextByOpsKey moid language (SDisplayTag.displayTagMessageKey displayTag.entityType displayTag.tag) displayTag.label
+      pure
+        PassAPI.PassTagAPIEntity
+          { tag = displayTag.tag,
+            label,
+            backgroundColor = displayTag.style >>= (.light.backgroundColor),
+            textColor = displayTag.style >>= (.light.textColor),
+            style = displayTag.style
+          }
 
 findMerchantOperatingCity :: Id.ShortId DM.Merchant -> Context.City -> Environment.Flow DMOC.MerchantOperatingCity
 findMerchantOperatingCity merchantShortId opCity =
@@ -975,6 +1031,60 @@ validateValidityDays passRow = do
       throwError (InvalidRequest "dayCountRecommendations need dynamicDayCount to be true")
     unless (all (\days -> days >= 1 && maybe False (days <=) passRow.maxValidDays) recommendations) $
       throwError (InvalidRequest "dayCountRecommendations must be between 1 and maxValidDays")
+
+validatePassRules :: [DPass.PassRule] -> Environment.Flow [DPass.PassRule]
+validatePassRules rules = do
+  when (any (\rule -> T.null (T.strip rule.title) || T.null (T.strip rule.description)) rules) $
+    throwError (InvalidRequest "Every pass rule needs a title and a description")
+  when (length rules > maxPassRules) $
+    throwError (InvalidRequest $ "A pass can have at most " <> show maxPassRules <> " rules")
+  when (any (\rule -> T.length rule.title > maxPassRuleTitleLength || T.length rule.description > maxPassRuleDescriptionLength) rules) $
+    throwError (InvalidRequest $ "Pass rule titles can be at most " <> show maxPassRuleTitleLength <> " characters and descriptions " <> show maxPassRuleDescriptionLength)
+  let ruleKeys = map passRuleKey rules
+  whenJust (find (T.null . passRuleKey) rules) $ \rule ->
+    throwError (InvalidRequest $ "Pass rule title " <> rule.title <> " needs at least one letter or digit")
+  whenJust (find (\key -> length (filter (== key) ruleKeys) > 1) ruleKeys) $ \key ->
+    throwError (InvalidRequest $ "Pass rule titles must differ in their letters and digits, more than one reads as " <> key)
+  pure rules
+
+maxPassRules :: Int
+maxPassRules = 10
+
+maxPassRuleTitleLength :: Int
+maxPassRuleTitleLength = 60
+
+maxPassRuleDescriptionLength :: Int
+maxPassRuleDescriptionLength = 200
+
+passRuleKey :: DPass.PassRule -> Text
+passRuleKey rule = T.intercalate "-" . T.words . T.toLower $ T.map (\c -> if isAlphaNum c then c else ' ') rule.title
+
+maxPassTags :: Int
+maxPassTags = 2
+
+validatePassTags :: Id.Id DMOC.MerchantOperatingCity -> [Text] -> Environment.Flow [Text]
+validatePassTags merchantOperatingCityId rawTags = do
+  let tags = nub (mapMaybe SDisplayTag.normalizeDisplayTag rawTags)
+  when (length tags > maxPassTags) $
+    throwError (InvalidRequest $ "A pass can have at most " <> show maxPassTags <> " tags")
+  displayTags <- QDisplayTag.findAllByMerchantOperatingCityIdAndEntityType merchantOperatingCityId DDisplayTag.PassEntity
+  whenJust (find (`notElem` map (.tag) displayTags) tags) $ \unknownTag ->
+    throwError (InvalidRequest $ "Display tag " <> unknownTag <> " does not exist in this city")
+  pure tags
+
+maxPassTermsUrlLength :: Int
+maxPassTermsUrlLength = 500
+
+validatePassTermsUrl :: Text -> Environment.Flow (Maybe Text)
+validatePassTermsUrl rawUrl = forM (SDisplayTag.nonBlank rawUrl) $ \url -> do
+  let lowerUrl = T.toLower url
+      afterScheme = T.stripPrefix "https://" lowerUrl <|> T.stripPrefix "http://" lowerUrl
+      host = T.takeWhile (`notElem` ("/?#" :: String)) <$> afterScheme
+  when (T.length url > maxPassTermsUrlLength) $
+    throwError (InvalidRequest $ "Terms url can be at most " <> show maxPassTermsUrlLength <> " characters")
+  unless (maybe False (not . T.null) host && not (T.any isSpace url)) $
+    throwError (InvalidRequest "Terms url must be a full http(s) url like https://example.com/terms")
+  pure url
 
 findPassInCity :: Id.Id DPass.Pass -> Id.Id DMOC.MerchantOperatingCity -> Context.City -> Environment.Flow DPass.Pass
 findPassInCity passId merchantOperatingCityId opCity = do
@@ -1043,12 +1153,12 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
-  nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "benefitDescription")
-  descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "description")
-  let name = maybe pass.name (Just . (.message)) nameTranslation
-  let benefitDescription = maybe pass.benefitDescription (.message) benefitTranslation
-  let description = maybe pass.description (Just . (.message)) descriptionTranslation
+  name <- QT.findOptionalTranslatedTextByOpsKey moid language (mkPassMessageKey pass.id "name") pass.name
+  benefitDescription <- QT.findTranslatedTextByOpsKey moid language (mkPassMessageKey pass.id "benefitDescription") pass.benefitDescription
+  description <- QT.findOptionalTranslatedTextByOpsKey moid language (mkPassMessageKey pass.id "description") pass.description
+  rules <- buildPassRuleAPIEntities moid language pass.id pass.rules
+  tags <- buildPassTagAPIEntities moid language pass.tags
+  maxSwitchCount <- getMaxSwitchCount pass.passTypeId
 
   offer <-
     withTryCatch
@@ -1106,7 +1216,12 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
         timeOverlappingFrfsBookingsLimit = pass.timeOverlappingFrfsBookingsLimit,
         dynamicDayCount = pass.dynamicDayCount,
         dayCountRecommendations = pass.dayCountRecommendations,
-        routePassConfig = mbRoutePassConfig
+        routePassConfig = mbRoutePassConfig,
+        passTypeId = Just pass.passTypeId,
+        tags,
+        rules,
+        termsUrl = pass.termsUrl,
+        maxSwitchCount = Just maxSwitchCount
       }
 
 -- Build Pass API Entity from PurchasedPass snapshot (for viewing purchased passes)
@@ -1115,9 +1230,11 @@ buildPassAPIEntityFromPurchasedPass ::
   Maybe Lang.Language ->
   Id.Id DP.Person ->
   DPurchasedPass.PurchasedPass ->
+  Int ->
   Maybe DPurchasedPassPayment.PurchasedPassPayment ->
+  Maybe DPass.Pass ->
   m PassAPI.PassAPIEntity
-buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment = do
+buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass maxSwitchCount mbPayment mbPass = do
   -- Reconstruct Pass.Benefit from flattened benefitType and benefitValue
   let benefit = case (purchasedPass.benefitType, purchasedPass.benefitValue) of
         (Nothing, _) -> Nothing
@@ -1127,15 +1244,13 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
         _ -> Nothing
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
-  let passId = Id.cast purchasedPass.id :: Id.Id DPass.Pass
+  let passId = maybe (Id.cast purchasedPass.id) (.id) mbPass
   let moid = purchasedPass.merchantOperatingCityId
-  nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "benefitDescription")
-  descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "description")
-
-  let name = maybe purchasedPass.passName (Just . (.message)) nameTranslation
-  let benefitDescription = maybe purchasedPass.benefitDescription (.message) benefitTranslation
-  let description = maybe purchasedPass.passDescription (Just . (.message)) descriptionTranslation
+  name <- QT.findOptionalTranslatedTextByOpsKey moid language (mkPassMessageKey passId "name") purchasedPass.passName
+  benefitDescription <- QT.findTranslatedTextByOpsKey moid language (mkPassMessageKey passId "benefitDescription") purchasedPass.benefitDescription
+  description <- QT.findOptionalTranslatedTextByOpsKey moid language (mkPassMessageKey passId "description") purchasedPass.passDescription
+  rules <- maybe (pure Nothing) (\pass -> buildPassRuleAPIEntities moid language pass.id pass.rules) mbPass
+  tags <- buildPassTagAPIEntities moid language (mbPass >>= (.tags))
   let routeOriginalAmount = do
         payment <- mbPayment
         farePerTicket <- payment.maximumOverrideableFarePerTicket
@@ -1180,7 +1295,12 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
         timeOverlappingFrfsBookingsLimit = Nothing,
         dynamicDayCount = Nothing,
         dayCountRecommendations = Nothing,
-        routePassConfig = Nothing
+        routePassConfig = Nothing,
+        passTypeId = Just purchasedPass.passTypeId,
+        tags,
+        rules,
+        termsUrl = mbPass >>= (.termsUrl),
+        maxSwitchCount = Just maxSwitchCount
       }
 
 -- Build PurchasedPass API Entity
@@ -1215,13 +1335,14 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         [DPurchasedPass.Active, DPurchasedPass.PreBooked]
         today
   let mbLivePayment = listToMaybe liveTerms
-  mbPayment <-
+  (mbPayment, mbLatestPayment) <-
     case mbLivePayment of
-      Just live -> pure (Just live)
-      Nothing ->
-        listToMaybe . sortOn (Down . (.endDate)) . filter ((== DPurchasedPass.Expired) . (.status))
-          <$> QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+      Just live -> pure (Just live, Just live)
+      Nothing -> do
+        payments <- sortOn (Down . (.endDate)) <$> QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+        pure (find ((== DPurchasedPass.Expired) . (.status)) payments, listToMaybe payments)
   mbOverridePass <- maybe (pure Nothing) CQPass.findById (mbPayment >>= (.passId))
+  mbCatalogPass <- if isJust mbOverridePass then pure mbOverridePass else maybe (pure Nothing) CQPass.findById (mbLatestPayment >>= (.passId))
   mbBenefit <- case (mbPayment, mbOverridePass) of
     (Just payment, Just overridePass) -> FRFSPassOverride.benefitForPayment payment overridePass
     _ -> pure Nothing
@@ -1231,7 +1352,8 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
   let unlimitedTripCount = maybe False FRFSPassOverride.isUnlimitedBenefit mbBenefit
   mbRoutePass <- maybe (pure Nothing) (buildRoutePassAPIEntity mbOverridePass) mbPayment
 
-  passAPIEntity <- buildPassAPIEntityFromPurchasedPass mbLanguage person.id purchasedPass mbPayment
+  maxSwitchCount <- getMaxSwitchCount purchasedPass.passTypeId
+  passAPIEntity <- buildPassAPIEntityFromPurchasedPass mbLanguage person.id purchasedPass maxSwitchCount mbPayment mbCatalogPass
   let passDetailsEntity =
         PassAPI.PassDetailsAPIEntity
           { category = buildPassCategoryAPIEntity passCategory,
@@ -1246,7 +1368,6 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         activatedAt <- purchasedPass.activatedAt
         pure $ DT.addUTCTime (secondsToNominalDiffTime reUploadWindow) activatedAt
 
-  maxSwitchCount <- getMaxSwitchCount purchasedPass.passTypeId
   mbLastVerified <- QPassVerifyTransaction.findLastVerifiedVehicleNumberByPurchasePassId purchasedPass.id
   let lastVerifiedVehicleNumber = fmap fst mbLastVerified
   let isAutoVerified = (mbLastVerified >>= snd) == Just True
@@ -2129,7 +2250,7 @@ mkPurchasedPassPaymentAPIEntity refundMap availableTripCount mbBenefit routePass
           endDate = purchasedPassPayment.endDate,
           status = computedStatus,
           amount = purchasedPassPayment.amount,
-          passName = purchasedPassPayment.passName,
+          passName = textAsReceived <$> purchasedPassPayment.passName,
           passCode = purchasedPassPayment.passCode,
           passType = purchasedPassPayment.passEnum,
           createdAt = purchasedPassPayment.createdAt,

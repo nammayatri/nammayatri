@@ -171,6 +171,7 @@
           $bap/Tools/ConfigPilot.hs
           $bap/Domain/Action/Dashboard/Translation.hs
           $bap/Domain/Action/Dashboard/NammaTag.hs
+          $bap/Domain/Action/Dashboard/AppManagement/DisplayTagTranslation.hs
           "
           fail=0
           for f in "$@"; do

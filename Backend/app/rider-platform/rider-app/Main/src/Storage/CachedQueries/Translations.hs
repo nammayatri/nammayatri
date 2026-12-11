@@ -1,4 +1,4 @@
-module Storage.CachedQueries.Translations (findTextByKey, findTextByKeyWithFallback, findTextByKeyOrOpsText, findByOpsKey, findByOpsKeyInTable, findTranslatedText, findOptionalTranslatedText, findTranslatedTextOrOpsText, findTranslatedTextByOpsKey, clearCache) where
+module Storage.CachedQueries.Translations (findTextByKey, findTextByKeyWithFallback, findTextByKeyOrOpsText, findByOpsKey, findByOpsKeyInTable, findTranslatedText, findOptionalTranslatedText, findTranslatedTextOrOpsText, findTranslatedTextByOpsKey, findOptionalTranslatedTextByOpsKey, clearCache) where
 
 import Control.Applicative ((<|>))
 import qualified Data.Text
@@ -110,6 +110,9 @@ findTranslatedTextOrOpsText cityId language key text = textReadByKey <$> findTex
 -- | 'findByOpsKey' as the translatable text of an API field; the given text when the key has no row.
 findTranslatedTextByOpsKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> Text -> Text -> m TranslatedText
 findTranslatedTextByOpsKey cityId language key fallback = textReadByKey . maybe fallback (.message) <$> findByOpsKey cityId language key
+
+findOptionalTranslatedTextByOpsKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> Text -> Maybe Text -> m (Maybe TranslatedText)
+findOptionalTranslatedTextByOpsKey cityId language key fallback = fmap textReadByKey . (<|> fallback) . fmap (.message) <$> findByOpsKey cityId language key
 
 -- | The row of a key that ops typed into a config row (cancellation reasons, pass texts, tier
 -- names stored as text): config pilot first, else the table. Text the code owns has a
