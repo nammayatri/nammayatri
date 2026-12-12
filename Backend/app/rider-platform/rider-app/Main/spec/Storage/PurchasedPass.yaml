@@ -15,6 +15,8 @@ imports:
   Version: Kernel.Types.Version
   OverrideBenefitConfig: Domain.Types.PassOverrideConfig
   Value: Data.Aeson
+  StudentPassDetails: Domain.Types.StudentPassDetails
+  RoutePair: Domain.Types.StudentPassDetails
 
 PurchasedPass:
   tableName: purchased_pass
@@ -164,24 +166,32 @@ PurchasedPassPayment:
     destinationStopCode: Maybe Text
     maximumOverrideableFarePerTicket: Maybe HighPrecMoney
     validityDays: Maybe Int
+    studentPassDetailsId: Maybe (Id StudentPassDetails)
+    studentRoutePairs: "Maybe [RoutePair]"
+    studentApplicableRouteIds: "Maybe [Text]"
+    studentNumberOfStages: Maybe Int
 
   beamType:
     benefitDescription: Maybe Text
     clientSdkVersion: Maybe Text
     overrideBenefitConfigJson: Maybe Value
+    studentRoutePairs: Maybe Value
 
   fromTType:
     benefitDescription: Kernel.Prelude.fromMaybe ""|I
     clientSdkVersion: mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientSdkVersion)|EM
     overrideBenefitConfigJson: (overrideBenefitConfigJson >>= Kernel.Utils.JSON.valueToMaybe)|E
+    studentRoutePairs: (studentRoutePairs >>= Kernel.Utils.JSON.valueToMaybe)|E
 
   toTType:
     benefitDescription: Kernel.Prelude.Just|I
     clientSdkVersion: Kernel.Utils.Version.versionToText <$> clientSdkVersion|E
     overrideBenefitConfigJson: (Data.Aeson.toJSON <$> overrideBenefitConfigJson)|E
+    studentRoutePairs: (Data.Aeson.toJSON <$> studentRoutePairs)|E
 
   sqlType:
     overrideBenefitConfigJson: jsonb
+    studentRoutePairs: jsonb
 
   constraints:
     id: PrimaryKey

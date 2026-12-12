@@ -12,6 +12,7 @@ import qualified Domain.Types.PassOverrideConfig
 import qualified Domain.Types.PassType
 import qualified Domain.Types.Person
 import qualified Domain.Types.PurchasedPass
+import qualified Domain.Types.StudentPassDetails
 import qualified IssueManagement.Domain.Types.MediaFile
 import Kernel.Prelude
 import qualified Kernel.Types.Common
@@ -49,6 +50,10 @@ data PurchasedPassPayment = PurchasedPassPayment
     sourceStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     startDate :: Data.Time.Calendar.Day,
     status :: Domain.Types.PurchasedPass.StatusType,
+    studentApplicableRouteIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    studentNumberOfStages :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    studentPassDetailsId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails),
+    studentRoutePairs :: Kernel.Prelude.Maybe [Domain.Types.StudentPassDetails.RoutePair],
     validityDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime

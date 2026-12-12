@@ -39,6 +39,7 @@ data PassT f = PassT
     order :: B.C f Kernel.Prelude.Int,
     overrideBenefitConfigJson :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     maxSwitchCount :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    passExtraConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     passTypeId :: B.C f Kernel.Prelude.Text,
     purchaseEligibilityJsonLogic :: B.C f [Data.Aeson.Value],
     redeemEligibilityJsonLogic :: B.C f [Data.Aeson.Value],

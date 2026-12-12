@@ -158,3 +158,9 @@ ALTER TABLE atlas_app.pass ADD COLUMN day_count_recommendations integer[] ;
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.pass ADD COLUMN pass_extra_config jsonb ;

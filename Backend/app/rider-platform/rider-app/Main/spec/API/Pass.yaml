@@ -23,6 +23,8 @@ imports:
   MediaFile: IssueManagement.Domain.Types.MediaFile
   IssueMediaUploadReq: IssueManagement.Common.UI.Issue
   IssueMediaUploadRes: IssueManagement.Common.UI.Issue
+  StudentPassDetails: Domain.Types.StudentPassDetails
+  RoutePair: Domain.Types.StudentPassDetails
 
 module: Pass
 types:
@@ -47,6 +49,33 @@ types:
     variableTripCount: Bool
     tripCountRecommendations: "[Int]"
     allowRoundTripPurchase: Bool
+    derive: "Show"
+
+  StudentPassConfigAPIEntity:
+    maxRoutePairs: Int
+    derive: "Show"
+
+  StudentPassRouteCheckReq:
+    passId: Id Pass
+    sourceStopCode: Text
+    destinationStopCode: Text
+    derive: "Show"
+
+  StudentPassRouteCheckResp:
+    serviceable: Bool
+    numberOfStages: Maybe Int
+    routeCodes: "[!Text]"
+    reverseServiceable: Bool
+    derive: "Show"
+
+  StudentPassRoutesReq:
+    passId: Id Pass
+    routePairs: "[RoutePair]"
+    derive: "Show"
+
+  StudentPassRoutesResp:
+    amount: HighPrecMoney
+    numberOfStages: Int
     derive: "Show"
 
   RoutePassAPIEntity:
@@ -111,6 +140,7 @@ types:
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: Maybe [Int]
     routePassConfig: Maybe RoutePassConfigAPIEntity
+    studentPassConfig: Maybe StudentPassConfigAPIEntity
     derive: "Show"
 
   PassInfoAPIEntity:
@@ -385,3 +415,21 @@ apis:
         type: SetPassPrefSrcAndDestReq
       response:
         type: APISuccess
+
+  - POST:
+      endpoint: /studentPass/routes/check
+      auth: TokenAuth
+      request:
+        type: StudentPassRouteCheckReq
+      response:
+        type: StudentPassRouteCheckResp
+
+  - POST:
+      endpoint: /studentPass/{studentPassDetailsId}/routes
+      auth: TokenAuth
+      params:
+        studentPassDetailsId: Id StudentPassDetails
+      request:
+        type: StudentPassRoutesReq
+      response:
+        type: StudentPassRoutesResp

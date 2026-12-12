@@ -51,6 +51,10 @@ instance FromTType' Beam.PurchasedPassPayment Domain.Types.PurchasedPassPayment.
             sourceStopCode = sourceStopCode,
             startDate = startDate,
             status = status,
+            studentApplicableRouteIds = studentApplicableRouteIds,
+            studentNumberOfStages = studentNumberOfStages,
+            studentPassDetailsId = Kernel.Types.Id.Id <$> studentPassDetailsId,
+            studentRoutePairs = studentRoutePairs >>= Kernel.Utils.JSON.valueToMaybe,
             validityDays = validityDays,
             createdAt = createdAt,
             updatedAt = updatedAt
@@ -87,6 +91,10 @@ instance ToTType' Beam.PurchasedPassPayment Domain.Types.PurchasedPassPayment.Pu
         Beam.sourceStopCode = sourceStopCode,
         Beam.startDate = startDate,
         Beam.status = status,
+        Beam.studentApplicableRouteIds = studentApplicableRouteIds,
+        Beam.studentNumberOfStages = studentNumberOfStages,
+        Beam.studentPassDetailsId = Kernel.Types.Id.getId <$> studentPassDetailsId,
+        Beam.studentRoutePairs = Data.Aeson.toJSON <$> studentRoutePairs,
         Beam.validityDays = validityDays,
         Beam.createdAt = createdAt,
         Beam.updatedAt = updatedAt

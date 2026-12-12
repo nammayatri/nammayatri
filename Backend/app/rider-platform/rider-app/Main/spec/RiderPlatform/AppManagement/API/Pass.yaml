@@ -73,6 +73,7 @@ types:
     frfsPriceOverrideApplicable: Maybe Bool
     frfsCancelLimit: Maybe Int
     overrideBenefitConfigJson: Maybe Value
+    passExtraConfig: Maybe Value
     minTripsAllowingOverlap: Maybe Int
     minDaysToSuggestRenewal: Maybe Int
     timeOverlappingFrfsBookingsLimit: Maybe Int
@@ -102,6 +103,7 @@ types:
     frfsPriceOverrideApplicable: Maybe Bool
     frfsCancelLimit: Maybe Int
     overrideBenefitConfigJson: Maybe Value
+    passExtraConfig: Maybe Value
     minTripsAllowingOverlap: Maybe Int
     minDaysToSuggestRenewal: Maybe Int
     timeOverlappingFrfsBookingsLimit: Maybe Int
@@ -133,6 +135,7 @@ types:
     frfsPriceOverrideApplicable: Maybe Bool
     frfsCancelLimit: Maybe Int
     overrideBenefitConfigJson: Maybe Value
+    passExtraConfig: Maybe Value
     minTripsAllowingOverlap: Maybe Int
     minDaysToSuggestRenewal: Maybe Int
     timeOverlappingFrfsBookingsLimit: Maybe Int

@@ -12,6 +12,7 @@ import qualified Domain.Types.PassCategory
 import qualified Domain.Types.PassType
 import qualified Domain.Types.PurchasedPass
 import qualified Domain.Types.PurchasedPassPayment
+import qualified Domain.Types.StudentPassDetails
 import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Domain.Types.MediaFile
@@ -77,6 +78,7 @@ data PassAPIEntity = PassAPIEntity
     originalAmount :: Kernel.Types.Common.HighPrecMoney,
     routePassConfig :: Data.Maybe.Maybe RoutePassConfigAPIEntity,
     savings :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
+    studentPassConfig :: Data.Maybe.Maybe StudentPassConfigAPIEntity,
     timeOverlappingFrfsBookingsLimit :: Data.Maybe.Maybe Kernel.Prelude.Int,
     vehicleServiceTierType :: [BecknV2.FRFS.Enums.ServiceTierType],
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory
@@ -253,5 +255,25 @@ data RoutePassConfigAPIEntity = RoutePassConfigAPIEntity
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data SetPassPrefSrcAndDestReq = SetPassPrefSrcAndDestReq {prefDest :: Data.Text.Text, prefSrc :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassConfigAPIEntity = StudentPassConfigAPIEntity {maxRoutePairs :: Kernel.Prelude.Int}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassRouteCheckReq = StudentPassRouteCheckReq {destinationStopCode :: Data.Text.Text, passId :: Kernel.Types.Id.Id Domain.Types.Pass.Pass, sourceStopCode :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassRouteCheckResp = StudentPassRouteCheckResp {numberOfStages :: Data.Maybe.Maybe Kernel.Prelude.Int, reverseServiceable :: Kernel.Prelude.Bool, routeCodes :: [Data.Text.Text], serviceable :: Kernel.Prelude.Bool}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassRoutesReq = StudentPassRoutesReq {passId :: Kernel.Types.Id.Id Domain.Types.Pass.Pass, routePairs :: [Domain.Types.StudentPassDetails.RoutePair]}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassRoutesResp = StudentPassRoutesResp {amount :: Kernel.Types.Common.HighPrecMoney, numberOfStages :: Kernel.Prelude.Int}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

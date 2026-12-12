@@ -1,0 +1,114 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  UTCTime: Data.Time
+  Value: Data.Aeson
+  LatLong: Kernel.External.Maps.Types
+  EncryptedHashedField: Kernel.External.Encryption
+  DbHash: Kernel.External.Encryption
+
+StudentPassDetails:
+  tableName: student_pass_details
+
+  types:
+    StudentPassDetailsStatus:
+      enum: "NOT_FOUND, FOUND, INELIGIBLE, LINKED"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+
+    RoutePair:
+      srcStopName: Text
+      srcStopId: Text
+      destStopName: Text
+      destStopId: Text
+      srcLatLong: Maybe LatLong
+      destLatLong: Maybe LatLong
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <StudentPassDetailsStatus>
+    - Custom Kernel.Utils.TH.mkHttpInstancesForEnum <StudentPassDetailsStatus>
+
+  fields:
+    id: Id StudentPassDetails
+    personId: Id Person
+    mobileNumber: EncryptedHashedField e Text
+    lookupStatus: StudentPassDetailsStatus
+    studentName: Maybe Text
+    gender: Maybe Text
+    emailId: Maybe (EncryptedHashedField e Text)
+    communicationPostalAddress: Maybe Text
+    communicationAddressDistrict: Maybe Text
+    communicationAddressVillage: Maybe Text
+    currentStatusOfStudent: Maybe Text
+    instituteId: Maybe Text
+    instituteName: Maybe Text
+    academicYearOfJoining: Maybe Text
+    routePairs: "[RoutePair]"
+    applicableRouteIds: "Maybe [Text]"
+    numberOfStages: Maybe Int
+    lastFetchedAt: UTCTime
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  beamType:
+    routePairs: Maybe Value
+
+  beamFields:
+    emailId:
+      emailIdEncrypted: Maybe Text
+      emailIdHash: Maybe DbHash
+
+  fromTType:
+    routePairs: |-
+      fromMaybe [] ((\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< routePairs)|E
+    emailId: EncryptedHashed <$> (Encrypted <$> emailIdEncrypted) <*> emailIdHash|E
+
+  toTType:
+    routePairs: Just (Kernel.Prelude.toJSON routePairs)|E
+    emailIdEncrypted: (emailId <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
+    emailIdHash: (emailId <&> Kernel.External.Encryption.hash)|E
+
+  constraints:
+    id: PrimaryKey
+    personId: SecondaryKey
+    mobileNumberHash: "!SecondaryKey"
+
+  sqlType:
+    routePairs: jsonb
+    lookupStatus: text
+    emailIdEncrypted: character varying(255)
+    emailIdHash: bytea
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+
+    findAllByMobileNumberHash:
+      kvFunction: findAllWithKV
+      where: mobileNumberHash|B
+
+    findAllByPersonId:
+      kvFunction: findAllWithKV
+      where: personId
+
+    findAllByPersonIdAndLookupStatus:
+      kvFunction: findAllWithKV
+      where:
+        and: [personId, lookupStatus]
+
+    updateLookupStatus:
+      kvFunction: updateOneWithKV
+      params: [lookupStatus, updatedAt]
+      where: id
+
+  extraIndexes:
+    - columns: [personId, lookupStatus]
+
+  extraOperations:
+    - GENERATE_INDEXES
+
+  excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]

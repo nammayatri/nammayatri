@@ -17,6 +17,7 @@ import qualified Domain.Types.Pass
 import qualified Domain.Types.Person
 import qualified Domain.Types.PurchasedPass
 import qualified Domain.Types.PurchasedPassPayment
+import qualified Domain.Types.StudentPassDetails
 import qualified Environment
 import EulerHS.Prelude
 import qualified IssueManagement.Common.UI.Issue
@@ -236,9 +237,31 @@ type API =
     :> Post
          '[JSON]
          Kernel.Types.APISuccess.APISuccess
+    :<|> TokenAuth
+    :> "studentPass"
+    :> "routes"
+    :> "check"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.Pass.StudentPassRouteCheckReq
+    :> Post
+         '[JSON]
+         API.Types.UI.Pass.StudentPassRouteCheckResp
+    :<|> TokenAuth
+    :> "studentPass"
+    :> Capture
+         "studentPassDetailsId"
+         (Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails)
+    :> "routes"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.Pass.StudentPassRoutesReq
+    :> Post
+         '[JSON]
+         API.Types.UI.Pass.StudentPassRoutesResp
 
 handler :: Environment.FlowServer API
-handler = getMultimodalPassAvailablePasses :<|> postMultimodalPassSelect :<|> postMultimodalPassCalculateFare :<|> postMultimodalPassV2Select :<|> getMultimodalPassList :<|> postMultimodalPassVerify :<|> postMultimodalPassSwitchDeviceId :<|> getMultimodalPassTransactions :<|> getMultimodalPassFrfsStatistics :<|> postMultimodalPassActivateToday :<|> postMultimodalPassUploadProfilePicture :<|> postMultimodalPassUploadProfilePictureV1 :<|> getMultimodalPassPhoto :<|> postMultimodalPassSetPrefSrcAndDest
+handler = getMultimodalPassAvailablePasses :<|> postMultimodalPassSelect :<|> postMultimodalPassCalculateFare :<|> postMultimodalPassV2Select :<|> getMultimodalPassList :<|> postMultimodalPassVerify :<|> postMultimodalPassSwitchDeviceId :<|> getMultimodalPassTransactions :<|> getMultimodalPassFrfsStatistics :<|> postMultimodalPassActivateToday :<|> postMultimodalPassUploadProfilePicture :<|> postMultimodalPassUploadProfilePictureV1 :<|> getMultimodalPassPhoto :<|> postMultimodalPassSetPrefSrcAndDest :<|> postStudentPassRoutesCheck :<|> postStudentPassRoutes
 
 getMultimodalPassAvailablePasses ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -373,3 +396,20 @@ postMultimodalPassSetPrefSrcAndDest ::
   API.Types.UI.Pass.SetPassPrefSrcAndDestReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postMultimodalPassSetPrefSrcAndDest auth purchasedPassId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassSetPrefSrcAndDest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassId req
+
+postStudentPassRoutesCheck ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  API.Types.UI.Pass.StudentPassRouteCheckReq ->
+  Environment.FlowHandler API.Types.UI.Pass.StudentPassRouteCheckResp
+postStudentPassRoutesCheck auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postStudentPassRoutesCheck (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
+
+postStudentPassRoutes ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails ->
+  API.Types.UI.Pass.StudentPassRoutesReq ->
+  Environment.FlowHandler API.Types.UI.Pass.StudentPassRoutesResp
+postStudentPassRoutes auth studentPassDetailsId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postStudentPassRoutes (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) studentPassDetailsId req

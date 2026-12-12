@@ -1677,3 +1677,69 @@ instance IsHTTPError RescheduleError where
     RescheduleInProgress -> E409
 
 instance IsAPIError RescheduleError
+
+data StudentPassError
+  = StudentPassOtpNotVerified
+  | StudentPassInvalidOtp
+  | StudentPassOtpAttemptsExceeded
+  | StudentPassMobileLimitReached Int
+  | StudentPassDetailsNotFound Text
+  | StudentPassRecordAlreadyLinked
+  | StudentNotEligible
+  | StudentPassRoutesNotSet
+  | StudentPassTooManyRoutePairs Int
+  | StudentPassRouteUnserviceable Text Text
+  | StudentPassActivationLimitReached Int
+  | StudentPassRouteNotAdherent
+  | StudentVerificationServiceError Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''StudentPassError
+
+instance IsBaseError StudentPassError where
+  toMessage = \case
+    StudentPassOtpNotVerified -> Just "Verify the OTP sent to this mobile number first."
+    StudentPassInvalidOtp -> Just "The OTP is incorrect."
+    StudentPassOtpAttemptsExceeded -> Just "Too many incorrect OTP attempts. Request a new OTP."
+    StudentPassMobileLimitReached limit -> Just $ "At most " <> show limit <> " mobile numbers can be checked for a student pass."
+    StudentPassDetailsNotFound detailsId -> Just $ "Student pass details not found: " <> detailsId
+    StudentPassRecordAlreadyLinked -> Just "This student record is already linked to another account."
+    StudentNotEligible -> Just "The student is not eligible for a student pass."
+    StudentPassRoutesNotSet -> Just "Save the student pass routes first."
+    StudentPassTooManyRoutePairs limit -> Just $ "Between 1 and " <> show limit <> " routes can be saved."
+    StudentPassRouteUnserviceable src dest -> Just $ "No direct bus runs from " <> src <> " to " <> dest <> "."
+    StudentPassActivationLimitReached limit -> Just $ "The student pass can be activated at most " <> show limit <> " times a day."
+    StudentPassRouteNotAdherent -> Just "This bus is not on the student pass routes."
+    StudentVerificationServiceError reason -> Just $ "Student verification failed: " <> reason
+
+instance IsHTTPError StudentPassError where
+  toErrorCode = \case
+    StudentPassOtpNotVerified -> "STUDENT_PASS_OTP_NOT_VERIFIED"
+    StudentPassInvalidOtp -> "STUDENT_PASS_INVALID_OTP"
+    StudentPassOtpAttemptsExceeded -> "STUDENT_PASS_OTP_ATTEMPTS_EXCEEDED"
+    StudentPassMobileLimitReached _ -> "STUDENT_PASS_MOBILE_LIMIT_REACHED"
+    StudentPassDetailsNotFound _ -> "STUDENT_PASS_DETAILS_NOT_FOUND"
+    StudentPassRecordAlreadyLinked -> "STUDENT_PASS_RECORD_ALREADY_LINKED"
+    StudentNotEligible -> "STUDENT_NOT_ELIGIBLE"
+    StudentPassRoutesNotSet -> "STUDENT_PASS_ROUTES_NOT_SET"
+    StudentPassTooManyRoutePairs _ -> "STUDENT_PASS_TOO_MANY_ROUTE_PAIRS"
+    StudentPassRouteUnserviceable _ _ -> "STUDENT_PASS_ROUTE_UNSERVICEABLE"
+    StudentPassActivationLimitReached _ -> "STUDENT_PASS_ACTIVATION_LIMIT_REACHED"
+    StudentPassRouteNotAdherent -> "STUDENT_PASS_ROUTE_NOT_ADHERENT"
+    StudentVerificationServiceError _ -> "STUDENT_VERIFICATION_SERVICE_ERROR"
+  toHttpCode = \case
+    StudentPassOtpNotVerified -> E403
+    StudentPassInvalidOtp -> E400
+    StudentPassOtpAttemptsExceeded -> E429
+    StudentPassMobileLimitReached _ -> E400
+    StudentPassDetailsNotFound _ -> E400
+    StudentPassRecordAlreadyLinked -> E400
+    StudentNotEligible -> E400
+    StudentPassRoutesNotSet -> E400
+    StudentPassTooManyRoutePairs _ -> E400
+    StudentPassRouteUnserviceable _ _ -> E400
+    StudentPassActivationLimitReached _ -> E400
+    StudentPassRouteNotAdherent -> E400
+    StudentVerificationServiceError _ -> E503
+
+instance IsAPIError StudentPassError

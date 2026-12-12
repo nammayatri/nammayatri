@@ -32,6 +32,8 @@ module Domain.Action.UI.Pass
     passEntityType,
     isEnabledCategory,
     isEnabledPassType,
+    postStudentPassRoutesCheck,
+    postStudentPassRoutes,
   )
 where
 
@@ -66,6 +68,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig as Fields
 import qualified Domain.Types.Station as Fields
+import qualified Domain.Types.StudentPassDetails as DSPD
 import Domain.Types.TranslationKey (textAsReceived)
 import qualified Domain.Types.Translations as Fields
 import Domain.Utils (mapConcurrently)
@@ -119,6 +122,7 @@ import qualified SharedLogic.Pass.Eligibility as SLE
 import qualified SharedLogic.PaymentVendorSplits as PaymentVendorSplits
 import qualified SharedLogic.PersonPTStats as SPUS
 import qualified SharedLogic.RoutePassPricing as RoutePassPricing
+import qualified SharedLogic.StudentPass as StudentPass
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.Payment ()
@@ -428,6 +432,10 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
             destinationStopCode = (.destinationStopCode) <$> mbRouteTerm,
             maximumOverrideableFarePerTicket = (.referenceFare) <$> mbRouteTerm,
             validityDays,
+            studentPassDetailsId = Nothing,
+            studentRoutePairs = Nothing,
+            studentApplicableRouteIds = Nothing,
+            studentNumberOfStages = Nothing,
             createdAt = now,
             updatedAt = now
           }
@@ -685,6 +693,7 @@ mkPassCatalogItem passType mbCategoryName passRow =
       frfsPriceOverrideApplicable = passRow.frfsPriceOverrideApplicable,
       frfsCancelLimit = passRow.frfsCancelLimit,
       overrideBenefitConfigJson = A.toJSON <$> passRow.overrideBenefitConfigJson,
+      passExtraConfig = A.toJSON <$> passRow.passExtraConfig,
       minTripsAllowingOverlap = passRow.minTripsAllowingOverlap,
       minDaysToSuggestRenewal = passRow.minDaysToSuggestRenewal,
       timeOverlappingFrfsBookingsLimit = passRow.timeOverlappingFrfsBookingsLimit,
@@ -713,6 +722,7 @@ createPassCatalog merchantShortId opCity req = do
   mbOverrideConfig <- mapM parseOverrideBenefitConfig req.overrideBenefitConfigJson
   when (req.frfsPriceOverrideApplicable == Just True && isNothing mbOverrideConfig) $
     throwError (InvalidRequest "overrideBenefitConfigJson is required when frfsPriceOverrideApplicable is true")
+  mbPassExtraConfig <- mapM parsePassExtraConfig req.passExtraConfig
   passId <- generateGUID
   now <- getCurrentTime
   let passRow =
@@ -745,6 +755,7 @@ createPassCatalog merchantShortId opCity req = do
             frfsCancelLimit = req.frfsCancelLimit,
             frfsPriceOverrideApplicable = req.frfsPriceOverrideApplicable,
             overrideBenefitConfigJson = mbOverrideConfig,
+            passExtraConfig = mbPassExtraConfig,
             merchantId = merchant.id,
             merchantOperatingCityId = merchantOperatingCity.id,
             createdAt = now,
@@ -772,6 +783,7 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
   whenJust (mfilter (/= passRow.code) req.code) $ \newCode ->
     assertPassCodeFree newCode merchantOperatingCity.id
   mbOverrideConfig <- mapM parseOverrideBenefitConfig req.overrideBenefitConfigJson
+  mbPassExtraConfig <- mapM parsePassExtraConfig req.passExtraConfig
   let overrideApplicable = req.frfsPriceOverrideApplicable <|> passRow.frfsPriceOverrideApplicable
       hasOverrideConfig = isJust (mbOverrideConfig <|> passRow.overrideBenefitConfigJson)
   when ((isJust req.frfsPriceOverrideApplicable || isJust req.overrideBenefitConfigJson) && overrideApplicable == Just True && not hasOverrideConfig) $
@@ -798,6 +810,7 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
             DPass.passConfig = (DPass.PassConfig <$> req.maxSwitchCount) <|> passRow.passConfig,
             DPass.frfsPriceOverrideApplicable = overrideApplicable,
             DPass.overrideBenefitConfigJson = mbOverrideConfig <|> passRow.overrideBenefitConfigJson,
+            DPass.passExtraConfig = mbPassExtraConfig <|> passRow.passExtraConfig,
             DPass.frfsCancelLimit = req.frfsCancelLimit <|> passRow.frfsCancelLimit,
             DPass.minTripsAllowingOverlap = req.minTripsAllowingOverlap <|> passRow.minTripsAllowingOverlap,
             DPass.minDaysToSuggestRenewal = req.minDaysToSuggestRenewal <|> passRow.minDaysToSuggestRenewal,
@@ -936,6 +949,15 @@ parseOverrideBenefitConfig configJson = do
     [] -> throwError (InvalidRequest "overrideBenefitConfigJson has no override_benefits entry")
     _ -> throwError (InvalidRequest "overrideBenefitConfigJson must have exactly one override_benefits entry")
 
+parsePassExtraConfig :: A.Value -> Environment.Flow DPassOverrideConfig.PassExtraConfig
+parsePassExtraConfig configJson = do
+  config <- case A.fromJSON configJson of
+    A.Success parsed -> pure parsed
+    A.Error err -> throwError (InvalidRequest $ "passExtraConfig does not parse: " <> T.pack err)
+  case DPassOverrideConfig.passExtraConfigErrors config of
+    [] -> pure config
+    errors -> throwError (InvalidRequest $ "passExtraConfig is invalid: " <> T.intercalate ", " errors)
+
 validateValidityDays :: DPass.Pass -> Environment.Flow ()
 validateValidityDays passRow = do
   when (passRow.dynamicDayCount == Just True && maybe True (< 1) passRow.maxValidDays) $
@@ -1020,6 +1042,7 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
       else pure Nothing
   let mbFrfsOverrideConfig = mkFrfsOverrideConfig . DPassOverrideConfig.entryBenefit <$> mbOverrideEntry
       mbRoutePassConfig = mkRoutePassConfig <$> (mbOverrideEntry >>= DPassOverrideConfig.entryPricing)
+      mbStudentPassConfig = (\config -> PassAPI.StudentPassConfigAPIEntity {maxRoutePairs = config.maxRoutePairs}) <$> (pass.passExtraConfig >>= DPassOverrideConfig.extraStudentPassConfig)
 
   return $
     PassAPI.PassAPIEntity
@@ -1047,7 +1070,8 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
         timeOverlappingFrfsBookingsLimit = pass.timeOverlappingFrfsBookingsLimit,
         dynamicDayCount = pass.dynamicDayCount,
         dayCountRecommendations = pass.dayCountRecommendations,
-        routePassConfig = mbRoutePassConfig
+        routePassConfig = mbRoutePassConfig,
+        studentPassConfig = mbStudentPassConfig
       }
 
 -- Build Pass API Entity from PurchasedPass snapshot (for viewing purchased passes)
@@ -1115,7 +1139,8 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
         timeOverlappingFrfsBookingsLimit = Nothing,
         dynamicDayCount = Nothing,
         dayCountRecommendations = Nothing,
-        routePassConfig = Nothing
+        routePassConfig = Nothing,
+        studentPassConfig = Nothing
       }
 
 -- Build PurchasedPass API Entity
@@ -2377,3 +2402,20 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
         validityDays = routeTerm.validityDays,
         serviceTier = routeTerm.serviceTier
       }
+
+postStudentPassRoutesCheck ::
+  ( Kernel.Prelude.Maybe (Id.Id DP.Person),
+    Id.Id DM.Merchant
+  ) ->
+  PassAPI.StudentPassRouteCheckReq ->
+  Environment.Flow PassAPI.StudentPassRouteCheckResp
+postStudentPassRoutesCheck = StudentPass.checkStudentPassRoute
+
+postStudentPassRoutes ::
+  ( Kernel.Prelude.Maybe (Id.Id DP.Person),
+    Id.Id DM.Merchant
+  ) ->
+  Id.Id DSPD.StudentPassDetails ->
+  PassAPI.StudentPassRoutesReq ->
+  Environment.Flow PassAPI.StudentPassRoutesResp
+postStudentPassRoutes = StudentPass.saveStudentPassRoutes

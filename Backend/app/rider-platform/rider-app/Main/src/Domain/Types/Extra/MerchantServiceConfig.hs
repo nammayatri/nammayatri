@@ -7,6 +7,7 @@ import qualified Kernel.External.AadhaarVerification as AadhaarVerification
 import Kernel.External.AadhaarVerification.Interface.Types
 import qualified Kernel.External.Call as Call
 import Kernel.External.Call.Interface.Types
+import Kernel.External.Encryption (EncKind (AsEncrypted), EncryptedField)
 import qualified Kernel.External.EventTracking as EventTracking
 import qualified Kernel.External.EventTracking.Interface.Types as EventTrackingInterface
 import Kernel.External.FleetEngine.Config (FleetEngineCfg)
@@ -44,6 +45,23 @@ data PartnerSdkProvider = Aarokya
   deriving stock (Eq, Ord, Show, Read, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
+data StudentVerificationProvider = UMIS
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
+data UMISConfig = UMISConfig
+  { baseUrl :: BaseUrl,
+    apiKey :: EncryptedField 'AsEncrypted Text,
+    maxMobileNumbersPerPerson :: Int,
+    otpExpirySeconds :: Int,
+    otpMaxAttempts :: Int
+  }
+  deriving stock (Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
+instance Show UMISConfig where
+  show _ = "UMISConfig"
+
 data ServiceName
   = MapsService Maps.MapsService
   | SmsService Sms.SmsService
@@ -73,6 +91,7 @@ data ServiceName
   | EventTrackingService EventTracking.EventTrackingService
   | FleetEngineService FleetEngineProvider
   | PartnerSdkService PartnerSdkProvider
+  | StudentVerificationService StudentVerificationProvider
   | -- | Keys for Juspay's encrypted payout APIs. Optional: when a city has this row, Juspay payout
     -- orders are created encrypted; when it has none, through the plain API.
     JuspayPayoutEncryptionService
@@ -112,6 +131,7 @@ instance Show ServiceName where
   show (EventTrackingService s) = "EventTracking_" <> show s
   show (FleetEngineService s) = "FleetEngine_" <> show s
   show (PartnerSdkService s) = "PartnerSdk_" <> show s
+  show (StudentVerificationService s) = "StudentVerification_" <> show s
   show JuspayPayoutEncryptionService = "JuspayPayoutEncryption"
   show (AppAttestationService s) = "AppAttestation_" <> show s
   show (CaptchaService s) = "Captcha_" <> show s
@@ -233,6 +253,10 @@ instance Read ServiceName where
                  | r1 <- stripPrefix "PartnerSdk_" r,
                    (v1, r2) <- readsPrec (app_prec + 1) r1
                ]
+            ++ [ (StudentVerificationService v1, r2)
+                 | r1 <- stripPrefix "StudentVerification_" r,
+                   (v1, r2) <- readsPrec (app_prec + 1) r1
+               ]
             ++ [ (JuspayPayoutEncryptionService, r1)
                  | r1 <- stripPrefix "JuspayPayoutEncryption" r
                ]
@@ -278,6 +302,7 @@ data ServiceConfigD (s :: UsageSafety)
   | EventTrackingServiceConfig !EventTrackingInterface.EventTrackingServiceConfig
   | FleetEngineServiceConfig !FleetEngineCfg
   | PartnerSdkServiceConfig !PartnerSdk.PartnerSdkConfig
+  | StudentVerificationServiceConfig !UMISConfig
   | JuspayPayoutEncryptionServiceConfig !Payout.JuspayPayoutEncryptionConfig
   | AppAttestationServiceConfig !AppAttestation.PlayIntegrityConfig
   | CaptchaServiceConfig !AppAttestation.CaptchaConfig
@@ -322,6 +347,7 @@ instance Show (ServiceConfigD 'Safe) where
   show (EventTrackingServiceConfig cfg) = "EventTrackingServiceConfig " <> show cfg
   show (FleetEngineServiceConfig cfg) = "FleetEngineServiceConfig " <> show cfg
   show (PartnerSdkServiceConfig cfg) = "PartnerSdkServiceConfig " <> show cfg
+  show (StudentVerificationServiceConfig cfg) = "StudentVerificationServiceConfig " <> show cfg
   show (JuspayPayoutEncryptionServiceConfig cfg) = "JuspayPayoutEncryptionServiceConfig " <> show cfg
   show (AppAttestationServiceConfig cfg) = "AppAttestationServiceConfig " <> show cfg
   show (CaptchaServiceConfig cfg) = "CaptchaServiceConfig " <> show cfg
@@ -355,6 +381,7 @@ instance Show (ServiceConfigD 'Unsafe) where
   show (SettlementServiceConfig cfg) = "SettlementServiceConfig " <> show cfg
   show (EventTrackingServiceConfig cfg) = "EventTrackingServiceConfig " <> show cfg
   show (PartnerSdkServiceConfig cfg) = "PartnerSdkServiceConfig " <> show cfg
+  show (StudentVerificationServiceConfig cfg) = "StudentVerificationServiceConfig " <> show cfg
   show (JuspayPayoutEncryptionServiceConfig cfg) = "JuspayPayoutEncryptionServiceConfig " <> show cfg
   show (AppAttestationServiceConfig cfg) = "AppAttestationServiceConfig " <> show cfg
   show (CaptchaServiceConfig cfg) = "CaptchaServiceConfig " <> show cfg

@@ -1,285 +1,235 @@
 module SharedLogic.StudentPass
-  ( RouteDetail (..),
-    RoutePair (..),
-    processRouteDetails,
+  ( RoutePair (..),
+    RoutePairCheck (..),
+    studentPassIntegratedBPPConfig,
+    checkRoutePair,
+    processRoutePairs,
+    uniqueRoutePairs,
+    studentPassAmount,
+    loadStudentPass,
+    isAllowedStudentStatus,
+    checkStudentPassRoute,
+    saveStudentPassRoutes,
+    studentPassConfigFromPass,
     verifyStudentPass,
   )
 where
 
+import qualified API.Types.UI.Pass as PassAPI
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified Data.List as L
+import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
-import qualified Data.Time
-import Domain.Types.FRFSRouteDetails (gtfsIdtoDomainCode)
-import qualified Domain.Types.FRFSRouteFareProduct as Fields
-import qualified Domain.Types.FRFSRouteStopStageFare as Fields
+import qualified Domain.Types.FRFSStageFare as DFRFSStageFare
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
+import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Pass as DPass
+import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
+import qualified Domain.Types.PassType as DPassType
 import qualified Domain.Types.PassVerifyTransaction as DPassVerifyTransaction
-import qualified Domain.Types.RiderConfig as DRiderConfig
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RouteStopMapping as Fields
 import qualified Domain.Types.Station as Fields
+import Domain.Types.StudentPassDetails (RoutePair (..))
+import qualified Domain.Types.StudentPassDetails as DSPD
 import qualified Environment
-import EulerHS.Prelude hiding (id)
-import qualified Kernel.External.Maps.Google.MapsClient.Types as GT
+import EulerHS.Prelude hiding (id, pass)
 import Kernel.External.Maps.Types (LatLong (..))
-import qualified Kernel.External.MultiModal.Interface as KMultiModal
-import Kernel.External.MultiModal.Interface.Types (GeneralVehicleType (..), GetTransitRoutesReq (..), MultiModalLeg, SortingType (..))
-import qualified Kernel.External.MultiModal.OpenTripPlanner.Types as OTPTypes
-import qualified Kernel.Prelude
-import Kernel.Types.Common (Meters (..), highPrecMetersToMeters)
+import Kernel.Types.Common (HighPrecMoney, Meters (..), highPrecMetersToMeters)
 import qualified Kernel.Types.Id as Id
-import qualified Kernel.Types.TimeBound as DTB
-import Kernel.Types.TryException (withTryCatch)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
-import Kernel.Utils.Common (fromMaybeM, getCurrentTime, logInfo)
+import Kernel.Utils.Common (fromMaybeM, getCurrentTime, throwError)
 import qualified Kernel.Utils.Common as Utils
-import Lib.ConfigPilot.Interface.Types (getConfig)
+import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
+import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
-import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
-import qualified Storage.Queries.FRFSRouteFareProduct as QFRFSRouteFareProduct
-import qualified Storage.Queries.FRFSRouteStopStageFare as QFRFSRouteStopStageFare
+import qualified Storage.CachedQueries.Pass as CQPass
+import qualified Storage.CachedQueries.PassType as CQPassType
+import qualified Storage.Queries.FRFSStageFare as QFRFSStageFare
+import qualified Storage.Queries.StudentPassDetails as QStudentPassDetails
 import Tools.Error
-import qualified Tools.MultiModal as TMultiModal
 
-data RouteDetail = RouteDetail
-  { srcStopId :: Kernel.Prelude.Text,
-    srcStopName :: Kernel.Prelude.Text,
-    destStopId :: Kernel.Prelude.Text,
-    destStopName :: Kernel.Prelude.Text
+data RoutePairCheck = RoutePairCheck
+  { forwardRouteCodes :: [Text],
+    reverseRouteCodes :: [Text],
+    numberOfStages :: Int
   }
-  deriving (Show, Eq, Generic)
+  deriving (Show, Eq)
 
-data RoutePair = RoutePair
-  { srcStopName :: Kernel.Prelude.Text,
-    srcStopId :: Kernel.Prelude.Text,
-    destStopName :: Kernel.Prelude.Text,
-    destStopId :: Kernel.Prelude.Text,
-    srcLatLong :: LatLong,
-    destLatLong :: LatLong
-  }
-  deriving (Show, Eq, Generic)
+studentPassConfigFromPass :: Utils.MonadFlow m => DPass.Pass -> m DPassOverrideConfig.StudentPassConfig
+studentPassConfigFromPass pass =
+  (pass.passExtraConfig >>= DPassOverrideConfig.extraStudentPassConfig)
+    & fromMaybeM (InvalidRequest $ "Pass has no student pass config: " <> pass.id.getId)
 
-processRouteDetails ::
-  Id.Id DMOC.MerchantOperatingCity ->
-  [RouteDetail] ->
-  Environment.Flow (Kernel.Prelude.Maybe [Kernel.Prelude.Text], [RoutePair], Kernel.Prelude.Maybe Int)
-processRouteDetails _ [] = pure (Nothing, [], Nothing)
-processRouteDetails moid routeDetails = do
-  let dedupedRouteDetails = L.nubBy (\a b -> a.srcStopId == b.srcStopId && a.destStopId == b.destStopId) routeDetails
-  integratedBPPConfigs <- SIBC.findAllIntegratedBPPConfig moid Enums.BUS DIBC.MULTIMODAL
-  case Kernel.Prelude.listToMaybe integratedBPPConfigs of
-    Nothing -> pure (Nothing, [], Nothing)
-    Just integratedBPPConfig -> do
-      riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = moid.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist moid.getId)
-      (allRouteIds, allRoutePairs, totalStages) <- foldM (processOneRouteDetail riderConfig integratedBPPConfig) ([], [], 0) dedupedRouteDetails
-      pure (Just (L.nub allRouteIds), allRoutePairs, Just totalStages)
+studentPassIntegratedBPPConfig :: Id.Id DMOC.MerchantOperatingCity -> Environment.Flow DIBC.IntegratedBPPConfig
+studentPassIntegratedBPPConfig moid = SIBC.findIntegratedBPPConfig Nothing moid Enums.BUS DIBC.MULTIMODAL
 
-processOneRouteDetail ::
-  DRiderConfig.RiderConfig ->
-  DIBC.IntegratedBPPConfig ->
-  ([Kernel.Prelude.Text], [RoutePair], Int) ->
-  RouteDetail ->
-  Environment.Flow ([Kernel.Prelude.Text], [RoutePair], Int)
-processOneRouteDetail riderConfig integratedBPPConfig (accRouteIds, accRoutePairs, accStages) rd = do
-  let srcStopCode = rd.srcStopId
-      destStopCode = rd.destStopId
-  srcMappings <- OTPRest.getRouteStopMappingByStopCode srcStopCode integratedBPPConfig
-  destMappings <- OTPRest.getRouteStopMappingByStopCode destStopCode integratedBPPConfig
-  let destRouteSet = map (.routeCode) destMappings
-      commonRoutes = L.nub $ filter (`elem` destRouteSet) (map (.routeCode) srcMappings)
+-- Direct routes only, the same check route pass uses; Nothing when no bus runs from src to dest.
+checkRoutePair :: DIBC.IntegratedBPPConfig -> Text -> Text -> Environment.Flow (Maybe RoutePairCheck)
+checkRoutePair integratedBPPConfig srcStopCode destStopCode
+  | srcStopCode == destStopCode = throwError (InvalidRequest "Source and destination stops must be different")
+  | otherwise = do
+    forwardSpans <- FRFSUtils.stopPairStageSpans integratedBPPConfig srcStopCode destStopCode
+    case FRFSUtils.mostCommonStage forwardSpans of
+      Nothing -> pure Nothing
+      Just stage -> do
+        reverseSpans <- FRFSUtils.stopPairStageSpans integratedBPPConfig destStopCode srcStopCode
+        pure . Just $
+          RoutePairCheck
+            { forwardRouteCodes = L.nub (map (.routeCode) forwardSpans),
+              reverseRouteCodes = L.nub (map (.routeCode) reverseSpans),
+              numberOfStages = max 1 stage
+            }
 
-  mbSrcStationLatLong <- tryStationLatLong integratedBPPConfig srcStopCode
-  mbDestStationLatLong <- tryStationLatLong integratedBPPConfig destStopCode
-  let mbSrcMappingPt = (.stopPoint) <$> Kernel.Prelude.listToMaybe srcMappings
-      mbDestMappingPt = (.stopPoint) <$> Kernel.Prelude.listToMaybe destMappings
+uniqueRoutePairs :: [RoutePair] -> [RoutePair]
+uniqueRoutePairs = L.nubBy (\a b -> a.srcStopId == b.srcStopId && a.destStopId == b.destStopId)
 
-  (routeIdsForPair, stages, srcLatLong, destLatLong) <- case commonRoutes of
-    (routeCode : _) -> do
-      mbStages <- tryStagesFromStageFare integratedBPPConfig commonRoutes srcStopCode destStopCode
-      (s, srcLL, destLL) <- case mbStages of
-        Just stages -> do
-          srcLL <- (mbSrcStationLatLong <|> mbSrcMappingPt) & fromMaybeM (InternalError $ "Missing coordinates for stop " <> srcStopCode)
-          destLL <- (mbDestStationLatLong <|> mbDestMappingPt) & fromMaybeM (InternalError $ "Missing coordinates for stop " <> destStopCode)
-          pure (stages, srcLL, destLL)
-        Nothing -> stagesAndCoordsFromTrip integratedBPPConfig routeCode srcStopCode destStopCode mbSrcStationLatLong mbDestStationLatLong
-      pure (commonRoutes, s, srcLL, destLL)
-    [] -> do
-      logInfo $ "StudentPass route OTP fallback for srcStop=" <> srcStopCode <> " destStop=" <> destStopCode
-      srcLL <- (mbSrcStationLatLong <|> mbSrcMappingPt) & fromMaybeM (InvalidRequest $ "Missing coordinates for stop " <> srcStopCode)
-      destLL <- (mbDestStationLatLong <|> mbDestMappingPt) & fromMaybeM (InvalidRequest $ "Missing coordinates for stop " <> destStopCode)
-      (otpRouteIds, otpStages) <- stagesViaOTP riderConfig integratedBPPConfig srcStopCode destStopCode srcLL destLL
-      pure (otpRouteIds, otpStages, srcLL, destLL)
-  let forwardPair =
-        RoutePair
-          { srcStopName = rd.srcStopName,
-            srcStopId = srcStopCode,
-            destStopName = rd.destStopName,
-            destStopId = destStopCode,
-            srcLatLong = srcLatLong,
-            destLatLong = destLatLong
-          }
-      reversePair =
-        RoutePair
-          { srcStopName = rd.destStopName,
-            srcStopId = destStopCode,
-            destStopName = rd.srcStopName,
-            destStopId = srcStopCode,
-            srcLatLong = destLatLong,
-            destLatLong = srcLatLong
-          }
-  pure (accRouteIds <> routeIdsForPair, accRoutePairs <> [forwardPair, reversePair], accStages + stages)
+processRoutePairs :: DIBC.IntegratedBPPConfig -> [RoutePair] -> Environment.Flow ([Text], [RoutePair], Int)
+processRoutePairs integratedBPPConfig routePairs = do
+  results <- forM (uniqueRoutePairs routePairs) $ \pair -> do
+    pairCheck <-
+      checkRoutePair integratedBPPConfig pair.srcStopId pair.destStopId
+        >>= fromMaybeM (StudentPassRouteUnserviceable pair.srcStopId pair.destStopId)
+    srcLatLong <- stopLatLong integratedBPPConfig pair.srcStopId
+    destLatLong <- stopLatLong integratedBPPConfig pair.destStopId
+    let forwardPair =
+          RoutePair
+            { srcStopName = pair.srcStopName,
+              srcStopId = pair.srcStopId,
+              destStopName = pair.destStopName,
+              destStopId = pair.destStopId,
+              srcLatLong = Just srcLatLong,
+              destLatLong = Just destLatLong
+            }
+        reversePair =
+          RoutePair
+            { srcStopName = pair.destStopName,
+              srcStopId = pair.destStopId,
+              destStopName = pair.srcStopName,
+              destStopId = pair.srcStopId,
+              srcLatLong = Just destLatLong,
+              destLatLong = Just srcLatLong
+            }
+        savedPairs = forwardPair : [reversePair | not (null pairCheck.reverseRouteCodes)]
+    pure (pairCheck.forwardRouteCodes <> pairCheck.reverseRouteCodes, savedPairs, pairCheck.numberOfStages)
+  pure
+    ( L.nub (concatMap (\(routeCodes, _, _) -> routeCodes) results),
+      concatMap (\(_, pairs, _) -> pairs) results,
+      sum (map (\(_, _, stages) -> stages) results)
+    )
 
-tryStagesFromStageFare ::
-  DIBC.IntegratedBPPConfig ->
-  [Kernel.Prelude.Text] ->
-  Kernel.Prelude.Text ->
-  Kernel.Prelude.Text ->
-  Environment.Flow (Maybe Int)
-tryStagesFromStageFare _ [] _ _ = pure Nothing
-tryStagesFromStageFare integratedBPPConfig (routeCode : rest) srcStopCode destStopCode = do
-  fareProducts <- QFRFSRouteFareProduct.findByRouteCode routeCode integratedBPPConfig.id
-  case find (\fp -> fp.timeBounds == DTB.Unbounded) fareProducts of
-    Nothing -> tryStagesFromStageFare integratedBPPConfig rest srcStopCode destStopCode
-    Just fareProduct -> do
-      mbSrc <- QFRFSRouteStopStageFare.findByRouteAndStopCode fareProduct.farePolicyId routeCode srcStopCode
-      mbDest <- QFRFSRouteStopStageFare.findByRouteAndStopCode fareProduct.farePolicyId routeCode destStopCode
-      case (mbSrc, mbDest) of
-        (Just s, Just d) -> pure $ Just $ max 1 (abs (d.stage - s.stage))
-        _ -> tryStagesFromStageFare integratedBPPConfig rest srcStopCode destStopCode
-
-stagesAndCoordsFromTrip ::
-  DIBC.IntegratedBPPConfig ->
-  Kernel.Prelude.Text ->
-  Kernel.Prelude.Text ->
-  Kernel.Prelude.Text ->
-  Maybe LatLong ->
-  Maybe LatLong ->
-  Environment.Flow (Int, LatLong, LatLong)
-stagesAndCoordsFromTrip integratedBPPConfig routeCode srcStopCode destStopCode mbSrcStationLatLong mbDestStationLatLong = do
-  trip <- OTPRest.getExampleTrip integratedBPPConfig routeCode >>= fromMaybeM (InvalidRequest "Could not fetch trip details for route")
-  -- A trip's stops are platforms, so a station code matches through the platforms under it.
-  srcStopCodes <- OTPRest.getEquivalentStopCodes srcStopCode integratedBPPConfig
-  destStopCodes <- OTPRest.getEquivalentStopCodes destStopCode integratedBPPConfig
-  srcTripStop <- OTPRest.findTripStopByStopCode trip srcStopCodes & fromMaybeM (InvalidRequest ("Source stop not found in trip: " <> srcStopCode))
-  destTripStop <- OTPRest.findTripStopByStopCode trip destStopCodes & fromMaybeM (InvalidRequest ("Destination stop not found in trip: " <> destStopCode))
-  stages <- case (OTPRest.extractStageFromTripStop srcTripStop, OTPRest.extractStageFromTripStop destTripStop) of
-    (Just s, Just d) -> pure $ max 1 (abs (d - s))
-    _ -> Utils.throwError $ InvalidRequest "Stage Calculation Failed"
-  let srcLL = fromMaybe (LatLong {lat = srcTripStop.lat, lon = srcTripStop.lon}) mbSrcStationLatLong
-      destLL = fromMaybe (LatLong {lat = destTripStop.lat, lon = destTripStop.lon}) mbDestStationLatLong
-  pure (stages, srcLL, destLL)
-
-stagesViaOTP ::
-  DRiderConfig.RiderConfig ->
-  DIBC.IntegratedBPPConfig ->
-  Kernel.Prelude.Text ->
-  Kernel.Prelude.Text ->
-  LatLong ->
-  LatLong ->
-  Environment.Flow ([Kernel.Prelude.Text], Int)
-stagesViaOTP riderConfig integratedBPPConfig srcStopCode destStopCode srcLL destLL = do
-  transitServiceReq <- TMultiModal.getTransitServiceReq integratedBPPConfig.merchantId integratedBPPConfig.merchantOperatingCityId
-
-  departureTime <- nextPeakHourIST
-  let transitRoutesReq =
-        GetTransitRoutesReq
-          { origin = GT.WayPointV2 {location = GT.LocationV2 {latLng = GT.LatLngV2 {latitude = srcLL.lat, longitude = srcLL.lon}}},
-            destination = GT.WayPointV2 {location = GT.LocationV2 {latLng = GT.LatLngV2 {latitude = destLL.lat, longitude = destLL.lon}}},
-            arrivalTime = Nothing,
-            departureTime = Just departureTime,
-            mode = Nothing,
-            transitPreferences = Nothing,
-            transportModes = Just [Just (OTPTypes.TransportMode "BUS")],
-            minimumWalkDistance = riderConfig.minimumWalkDistance,
-            permissibleModes = [Bus, Walk],
-            maxAllowedPublicTransportLegs = riderConfig.maxAllowedPublicTransportLegs,
-            sortingType = Fastest,
-            walkSpeed = Nothing
-          }
-
-  eOtpResponse <- withTryCatch "stagesViaOTP:getTransitRoutes" (KMultiModal.getTransitRoutes Nothing (Just integratedBPPConfig.merchantOperatingCityId.getId) transitServiceReq transitRoutesReq)
-  otpResponse <- case eOtpResponse of
-    Right (Just r) -> pure r
-    _ -> Utils.throwError $ InvalidRequest $ "No routes found between stops " <> srcStopCode <> " and " <> destStopCode
-  perItinerary <- forM otpResponse.routes $ \route -> do
-    let busLegs = filter (\leg -> leg.mode == Bus) route.legs
-    case busLegs of
-      [] -> pure Nothing
-      _ -> do
-        legResults <- mapM (computeLegStages integratedBPPConfig) busLegs
-        let computedLegs = catMaybes legResults
-            partialStages = sum computedLegs
-            cleanStages = if all isJust legResults then Just partialStages else Nothing
-            itineraryRouteIds = collectBusLegRouteIds busLegs
-        pure $ Just (cleanStages, partialStages, itineraryRouteIds)
-  let usable = catMaybes perItinerary
-      allRouteIds = L.nub $ concatMap (\(_, _, rids) -> rids) usable
-      cleanStagesList = [s | (Just s, _, _) <- usable]
-      partialStagesList = [p | (Nothing, p, _) <- usable]
-  chosenStages <- case (cleanStagesList, partialStagesList) of
-    (s : rest, _) -> pure (Kernel.Prelude.minimum (s : rest))
-    ([], p : rest) -> pure (Kernel.Prelude.minimum (p : rest)) -- failing-bucket fallback: under-counts on purpose, see docstring
-    ([], []) -> Utils.throwError $ InvalidRequest $ "No routes found between stops " <> srcStopCode <> " and " <> destStopCode
-  pure (allRouteIds, max 1 chosenStages)
-
-nextPeakHourIST :: Environment.Flow Data.Time.UTCTime
-nextPeakHourIST = do
-  now <- getCurrentTime
-  let istOffset = 19800 :: Data.Time.NominalDiffTime -- +05:30
-      nowIST = Data.Time.addUTCTime istOffset now
-      today = Data.Time.utctDay nowIST
-      tomorrow = Data.Time.addDays 1 today
-      nineHrs = Data.Time.secondsToDiffTime (9 * 3600)
-      tomorrowNineIST = Data.Time.UTCTime tomorrow nineHrs
-  pure $ Data.Time.addUTCTime (negate istOffset) tomorrowNineIST
-
-computeLegStages :: DIBC.IntegratedBPPConfig -> MultiModalLeg -> Environment.Flow (Maybe Int)
-computeLegStages integratedBPPConfig leg = do
-  let mbLegRouteCode = (Kernel.Prelude.listToMaybe leg.routeDetails >>= (.gtfsId)) <&> gtfsIdtoDomainCode
-      mbFromCode = (leg.fromStopDetails >>= (.stopCode)) <|> ((leg.fromStopDetails >>= (.gtfsId)) <&> gtfsIdtoDomainCode)
-      mbToCode = (leg.toStopDetails >>= (.stopCode)) <|> ((leg.toStopDetails >>= (.gtfsId)) <&> gtfsIdtoDomainCode)
-  case (mbLegRouteCode, mbFromCode, mbToCode) of
-    (Just legRouteCode, Just fromCode, Just toCode) -> do
-      mbTrip <- OTPRest.getExampleTrip integratedBPPConfig legRouteCode
-      -- A trip's stops are platforms, so a station code matches through the platforms under it.
-      fromCodes <- OTPRest.getEquivalentStopCodes fromCode integratedBPPConfig
-      toCodes <- OTPRest.getEquivalentStopCodes toCode integratedBPPConfig
-      pure $ do
-        trip <- mbTrip
-        srcStop <- OTPRest.findTripStopByStopCode trip fromCodes
-        destStop <- OTPRest.findTripStopByStopCode trip toCodes
-        s <- OTPRest.extractStageFromTripStop srcStop
-        d <- OTPRest.extractStageFromTripStop destStop
-        pure (max 1 (abs (d - s)))
-    _ -> pure Nothing
-
-collectBusLegRouteIds :: [MultiModalLeg] -> [Kernel.Prelude.Text]
-collectBusLegRouteIds busLegs =
-  L.nub $
-    [ gtfsIdtoDomainCode gtfsId
-      | leg <- busLegs,
-        rd <- leg.routeDetails,
-        Just gtfsId <- [rd.gtfsId]
-    ]
-
-tryStationLatLong :: DIBC.IntegratedBPPConfig -> Kernel.Prelude.Text -> Environment.Flow (Maybe LatLong)
-tryStationLatLong integratedBPPConfig stopCode = do
+stopLatLong :: DIBC.IntegratedBPPConfig -> Text -> Environment.Flow LatLong
+stopLatLong integratedBPPConfig stopCode = do
   mbStation <- OTPRest.getStationByGtfsIdAndStopCode stopCode integratedBPPConfig
-  pure $ do
-    station <- mbStation
-    lat <- station.lat
-    lon <- station.lon
-    pure $ LatLong {lat = lat, lon = lon}
+  let mbStationLatLong = do
+        station <- mbStation
+        lat <- station.lat
+        lon <- station.lon
+        pure LatLong {lat, lon}
+  case mbStationLatLong of
+    Just latLong -> pure latLong
+    Nothing -> do
+      mappings <- OTPRest.getRouteStopMappingByStopCode stopCode integratedBPPConfig
+      ((.stopPoint) <$> listToMaybe mappings) & fromMaybeM (InvalidRequest $ "Missing coordinates for stop " <> stopCode)
+
+loadStudentPass :: Id.Id DM.Merchant -> Id.Id DPass.Pass -> Environment.Flow DPass.Pass
+loadStudentPass merchantId passId = do
+  pass <- CQPass.findById passId >>= fromMaybeM (PassNotFound passId.getId)
+  unless (pass.merchantId == merchantId) $ throwError (PassNotFound passId.getId)
+  passType <- CQPassType.findById pass.passTypeId >>= fromMaybeM (PassTypeNotFound pass.passTypeId.getId)
+  unless (passType.passEnum == Just DPassType.StudentPass) $ throwError (InvalidRequest $ "Not a student pass: " <> passId.getId)
+  pure pass
+
+isAllowedStudentStatus :: DPassOverrideConfig.StudentPassConfig -> Maybe Text -> Bool
+isAllowedStudentStatus config = maybe False (\status -> normalise status `elem` map normalise config.allowedStudentStatuses)
+  where
+    normalise = T.toLower . T.strip
+
+checkStudentPassRoute ::
+  (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) ->
+  PassAPI.StudentPassRouteCheckReq ->
+  Environment.Flow PassAPI.StudentPassRouteCheckResp
+checkStudentPassRoute (mbPersonId, merchantId) req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
+  rateLimitOptions <- asks (.searchRateLimitOptions)
+  checkSlidingWindowLimitWithOptions ("StudentPassRouteCheck:PersonId:" <> personId.getId) rateLimitOptions
+  pass <- loadStudentPass merchantId req.passId
+  integratedBPPConfig <- studentPassIntegratedBPPConfig pass.merchantOperatingCityId
+  checkRoutePair integratedBPPConfig req.sourceStopCode req.destinationStopCode <&> \case
+    Nothing ->
+      PassAPI.StudentPassRouteCheckResp
+        { serviceable = False,
+          numberOfStages = Nothing,
+          routeCodes = [],
+          reverseServiceable = False
+        }
+    Just pairCheck ->
+      PassAPI.StudentPassRouteCheckResp
+        { serviceable = True,
+          numberOfStages = Just pairCheck.numberOfStages,
+          routeCodes = pairCheck.forwardRouteCodes,
+          reverseServiceable = not (null pairCheck.reverseRouteCodes)
+        }
+
+saveStudentPassRoutes ::
+  (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) ->
+  Id.Id DSPD.StudentPassDetails ->
+  PassAPI.StudentPassRoutesReq ->
+  Environment.Flow PassAPI.StudentPassRoutesResp
+saveStudentPassRoutes (mbPersonId, merchantId) detailsId req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
+  rateLimitOptions <- asks (.searchRateLimitOptions)
+  checkSlidingWindowLimitWithOptions ("StudentPassRoutes:PersonId:" <> personId.getId) rateLimitOptions
+  details <- QStudentPassDetails.findById detailsId >>= fromMaybeM (StudentPassDetailsNotFound detailsId.getId)
+  unless (details.merchantId == merchantId) $ throwError (StudentPassDetailsNotFound detailsId.getId)
+  unless (details.personId == personId) $
+    throwError $
+      if details.lookupStatus == DSPD.LINKED
+        then StudentPassRecordAlreadyLinked
+        else StudentPassDetailsNotFound detailsId.getId
+  unless (details.lookupStatus `elem` [DSPD.FOUND, DSPD.LINKED]) $ throwError StudentNotEligible
+  pass <- loadStudentPass merchantId req.passId
+  config <- studentPassConfigFromPass pass
+  unless (isAllowedStudentStatus config details.currentStatusOfStudent) $ do
+    QStudentPassDetails.updateLookupStatus DSPD.INELIGIBLE detailsId
+    throwError StudentNotEligible
+  let pairs = uniqueRoutePairs req.routePairs
+  when (null pairs || length pairs > config.maxRoutePairs) $
+    throwError (StudentPassTooManyRoutePairs config.maxRoutePairs)
+  integratedBPPConfig <- studentPassIntegratedBPPConfig details.merchantOperatingCityId
+  (routeIds, savedPairs, stages) <- processRoutePairs integratedBPPConfig pairs
+  otherLinked <- QStudentPassDetails.findAllByPersonIdAndLookupStatus personId DSPD.LINKED
+  forM_ (filter ((/= detailsId) . (.id)) otherLinked) $ \row ->
+    QStudentPassDetails.updateLookupStatus DSPD.FOUND row.id
+  now <- getCurrentTime
+  QStudentPassDetails.updateByPrimaryKey
+    details
+      { DSPD.routePairs = savedPairs,
+        DSPD.applicableRouteIds = Just routeIds,
+        DSPD.numberOfStages = Just stages,
+        DSPD.lookupStatus = DSPD.LINKED,
+        DSPD.updatedAt = now
+      }
+  amount <- studentPassAmount config stages
+  pure PassAPI.StudentPassRoutesResp {amount, numberOfStages = stages}
+
+-- The row with the highest stage not above numberOfStages; above every row, the highest row applies.
+studentPassAmount :: DPassOverrideConfig.StudentPassConfig -> Int -> Environment.Flow HighPrecMoney
+studentPassAmount config numberOfStages = do
+  stageFares <- QFRFSStageFare.findAllByFarePolicyId (Id.Id config.stageFarePolicyId)
+  let applicable = reverse (L.sortOn (.stage) (filter ((<= numberOfStages) . (.stage)) stageFares))
+  ((.amount) <$> listToMaybe applicable :: Maybe HighPrecMoney)
+    & fromMaybeM (InvalidRequest $ "No student pass fare for " <> show numberOfStages <> " stages")
 
 verifyStudentPass ::
   Meters ->
   Int ->
-  [Kernel.Prelude.Text] ->
+  [Text] ->
   [LatLong] ->
-  Maybe Kernel.Prelude.Text ->
+  Maybe Text ->
   [NandiTypes.RouteStopMappingInMemoryServer] ->
   DPassVerifyTransaction.PassVerifiedStatus
 verifyStudentPass thresholdMeters minMatchingStops studentRouteIds studentStops mbBusRouteCode routeStopMapping =

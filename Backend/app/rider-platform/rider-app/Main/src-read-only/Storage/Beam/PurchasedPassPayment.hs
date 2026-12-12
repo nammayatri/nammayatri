@@ -44,6 +44,10 @@ data PurchasedPassPaymentT f = PurchasedPassPaymentT
     sourceStopCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     startDate :: B.C f Data.Time.Calendar.Day,
     status :: B.C f Domain.Types.PurchasedPass.StatusType,
+    studentApplicableRouteIds :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
+    studentNumberOfStages :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    studentPassDetailsId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    studentRoutePairs :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     validityDays :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     updatedAt :: B.C f Kernel.Prelude.UTCTime

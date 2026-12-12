@@ -78,3 +78,11 @@ ALTER TABLE atlas_app.purchased_pass_payment ADD COLUMN source_stop_code text ;
 ALTER TABLE atlas_app.purchased_pass_payment ADD COLUMN override_benefit_config_json jsonb ;
 ALTER TABLE atlas_app.purchased_pass_payment ADD COLUMN maximum_overrideable_fare_per_ticket double precision ;
 ALTER TABLE atlas_app.purchased_pass_payment ADD COLUMN destination_stop_code text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.purchased_pass_payment ADD COLUMN student_route_pairs jsonb ;
+ALTER TABLE atlas_app.purchased_pass_payment ADD COLUMN student_pass_details_id character varying(36) ;
+ALTER TABLE atlas_app.purchased_pass_payment ADD COLUMN student_number_of_stages integer ;
+ALTER TABLE atlas_app.purchased_pass_payment ADD COLUMN student_applicable_route_ids text[] ;

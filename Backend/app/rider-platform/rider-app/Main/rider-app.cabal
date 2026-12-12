@@ -1480,6 +1480,7 @@ library
       Domain.Types.StationsExtraInformation
       Domain.Types.StopFare
       Domain.Types.StopInformation
+      Domain.Types.StudentPassDetails
       Domain.Types.SvpJourney
       Domain.Types.TicketBooking
       Domain.Types.TicketBookingPeopleCategory
@@ -1661,6 +1662,7 @@ library
       Storage.Beam.StationsExtraInformation
       Storage.Beam.StopFare
       Storage.Beam.StopInformation
+      Storage.Beam.StudentPassDetails
       Storage.Beam.SvpJourney
       Storage.Beam.TicketBooking
       Storage.Beam.TicketBookingPeopleCategory
@@ -1925,6 +1927,7 @@ library
       Storage.Queries.StationsExtraInformation
       Storage.Queries.StopFare
       Storage.Queries.StopInformation
+      Storage.Queries.StudentPassDetails
       Storage.Queries.SvpJourney
       Storage.Queries.TicketBooking
       Storage.Queries.TicketBookingPeopleCategory

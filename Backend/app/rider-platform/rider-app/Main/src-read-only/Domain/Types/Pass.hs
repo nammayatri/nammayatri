@@ -41,6 +41,7 @@ data Pass = Pass
     order :: Kernel.Prelude.Int,
     overrideBenefitConfigJson :: Kernel.Prelude.Maybe Domain.Types.PassOverrideConfig.OverrideBenefitConfig,
     passConfig :: Kernel.Prelude.Maybe Domain.Types.Pass.PassConfig,
+    passExtraConfig :: Kernel.Prelude.Maybe Domain.Types.PassOverrideConfig.PassExtraConfig,
     passTypeId :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
     purchaseEligibilityJsonLogic :: [Data.Aeson.Value],
     redeemEligibilityJsonLogic :: [Data.Aeson.Value],

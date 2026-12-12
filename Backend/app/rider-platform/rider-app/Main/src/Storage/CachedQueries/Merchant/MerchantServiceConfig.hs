@@ -213,6 +213,7 @@ getServiceName msc = case msc.serviceConfig of
   FleetEngineServiceConfig _ -> FleetEngineService GoogleFleetEngine
   PartnerSdkServiceConfig partnerSdkCfg -> case partnerSdkCfg of
     PartnerSdk.AarokyaPartnerSdkConfig _ -> PartnerSdkService Aarokya
+  StudentVerificationServiceConfig _ -> StudentVerificationService UMIS
   JuspayPayoutEncryptionServiceConfig _ -> JuspayPayoutEncryptionService
   AppAttestationServiceConfig _ -> AppAttestationService AppAttestation.PlayIntegrity
   CaptchaServiceConfig _ -> CaptchaService AppAttestation.SiteVerify

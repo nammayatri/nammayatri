@@ -78,6 +78,7 @@ updateCatalogFields DPass.Pass {..} = do
       Se.Set Beam.name name,
       Se.Set Beam.order order,
       Se.Set Beam.overrideBenefitConfigJson (toJSON <$> overrideBenefitConfigJson),
+      Se.Set Beam.passExtraConfig (toJSON <$> passExtraConfig),
       Se.Set Beam.maxSwitchCount ((.maxSwitchCount) <$> passConfig),
       Se.Set Beam.passTypeId (getId passTypeId),
       Se.Set Beam.purchaseEligibilityJsonLogic purchaseEligibilityJsonLogic,
