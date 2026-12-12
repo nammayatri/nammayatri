@@ -40,6 +40,7 @@ instance ConfigDimensions RideEditChargeConfigDimensions where
   configDBFetch a = Just (findAllCurrent (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG RideEditChargeConfig)
       (Id a.merchantOperatingCityId)

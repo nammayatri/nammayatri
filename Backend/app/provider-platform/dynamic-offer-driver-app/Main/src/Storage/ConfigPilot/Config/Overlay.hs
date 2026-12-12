@@ -36,6 +36,7 @@ instance ConfigDimensions OverlayDimensions where
   configDBFetch a = Just (QOverlay.findAllByMerchantOpCityId (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG Overlay)
       (Id a.merchantOperatingCityId)

@@ -35,8 +35,10 @@ import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Common
 import Kernel.Types.Id as ID
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
+import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.Allocator
 import SharedLogic.Merchant (findMerchantByShortId)
 import Storage.Beam.SchedulerJob ()
@@ -58,6 +60,7 @@ postOverlayCreate merchantShortId opCity req = do
   unless (null overlayPresent) $ throwError $ OverlayKeyAndUdfAlreadyPresent ("overlayKey : " <> req.overlayKey <> " and " <> "udf : " <> show req.udf1)
   overlays <- mapM (buildOverlay merchant.id merchantOpCityId req) req.contents
   SQMO.createMany overlays
+  invalidateConfigInMem LYT.Overlay
   pure Success
   where
     buildOverlay :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DAO.CreateOverlayReq -> DAO.OverlayContent -> Flow DTMO.Overlay
@@ -87,6 +90,7 @@ postOverlayDelete merchantShortId opCity req = do
   when (null overlayPresent) $ throwError $ OverlayKeyAndUdfNotFound ("overlayKey : " <> req.overlayKey <> " and " <> "udf : " <> show req.udf1)
   SQMO.deleteByOverlayKeyMerchantOpCityIdUdf merchantOpCityId req.overlayKey req.udf1
   mapM_ (\language -> CMP.clearMerchantIdPNKeyLangaugeUdf merchantOpCityId req.overlayKey language req.udf1 req.vehicleCategory) availableLanguages
+  invalidateConfigInMem LYT.Overlay
   pure Success
 
 -- ============================================

@@ -1647,7 +1647,6 @@ postMerchantServiceUsageConfigMapsUpdate merchantShortId opCity req = do
                                   }
   _ <- CQMSUC.updateMerchantServiceUsageConfig updMerchantServiceUsageConfig
   CQMSUC.clearCache merchantOpCityId
-  invalidateConfigInMem LYT.MerchantServiceUsageConfigDriver
   logTagInfo "dashboard -> mapsServiceUsageConfigUpdate : " (show merchant.id)
   pure Success
 
@@ -1675,7 +1674,6 @@ postMerchantServiceUsageConfigSmsUpdate merchantShortId opCity req = do
                                   }
   _ <- CQMSUC.updateMerchantServiceUsageConfig updMerchantServiceUsageConfig
   CQMSUC.clearCache merchantOpCityId
-  invalidateConfigInMem LYT.MerchantServiceUsageConfigDriver
   logTagInfo "dashboard -> postMerchantServiceUsageConfigSmsUpdate : " (show merchant.id)
   pure Success
 
@@ -5200,7 +5198,7 @@ configureMessageProviderFailover merchantOperatingCity req = do
           whatsappProviderPriorityList = reorderList merchantServiceUsageConfig.whatsappProvidersPriorityList
       let updatedConfig = merchantServiceUsageConfig {DMSUC.smsProvidersPriorityList = messageProviderPriorityList, DMSUC.whatsappProvidersPriorityList = whatsappProviderPriorityList}
       CQMSUC.updateMerchantServiceUsageConfig updatedConfig
-  pure ()
+  CQMSUC.clearCache merchantOperatingCity.id
 
 nonEmpty :: [a] -> Maybe [a]
 nonEmpty [] = Nothing

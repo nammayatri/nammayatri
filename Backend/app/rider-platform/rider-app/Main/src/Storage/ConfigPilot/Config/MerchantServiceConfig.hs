@@ -61,6 +61,7 @@ instance ConfigDimensions MerchantServiceConfigDimensions where
   configFallback a = (\svc -> maybeToList <$> CQMSC.findByMerchantOpCityIdAndService (Id a.merchantId) (Id a.merchantOperatingCityId) svc) <$> a.serviceName
   getConfigList a =
     CR.resolveConfigList
+      CR.ByDimensions
       a
       (LYT.RIDER_CONFIG MerchantServiceConfig)
       (Id a.merchantOperatingCityId)

@@ -37,6 +37,7 @@ instance ConfigDimensions MerchantPaymentMethodDimensions where
           Just cId -> maybeToList <$> SQ.findById (Id cId)
           Nothing -> SQ.findAllByMerchantOperatingCityId (Id a.merchantOperatingCityId)
      in LCP.resolveConfigList
+          LCP.ByDimensions
           a
           (LYT.RIDER_CONFIG MerchantPaymentMethod)
           (Id a.merchantOperatingCityId)

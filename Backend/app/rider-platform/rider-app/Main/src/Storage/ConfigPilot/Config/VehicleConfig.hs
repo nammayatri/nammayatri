@@ -33,6 +33,7 @@ instance ConfigDimensions VehicleConfigDimensions where
   configDBFetch a = Just (QVC.findAllByBecknConfigId (Id a.becknConfigId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.ByDimensions
       a
       (LYT.RIDER_CONFIG VehicleConfig)
       (Id a.merchantOperatingCityId)

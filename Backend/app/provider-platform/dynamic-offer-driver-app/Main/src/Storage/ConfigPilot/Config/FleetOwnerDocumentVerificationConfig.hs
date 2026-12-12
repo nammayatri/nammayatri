@@ -46,6 +46,7 @@ instance ConfigDimensions FleetOwnerDocumentVerificationConfigDimensions where
         else pure fleetCfgs
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG FleetOwnerDocumentVerificationConfig)
       (Id a.merchantOperatingCityId)
