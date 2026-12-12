@@ -222,7 +222,8 @@ mkRide merchantId ride = do
       counterPartyRideId = Nothing,
       createdAt = ride.createdAt,
       merchantId = maybe merchantId cast ride.merchantId,
-      driverId = cast <$> (Just ride.driverId)
+      driverId = cast <$> (Just ride.driverId),
+      airportType = Nothing
     }
 
 castMOCityById :: Id Common.MerchantOperatingCity -> Flow (Maybe Common.MerchantOperatingCity)
