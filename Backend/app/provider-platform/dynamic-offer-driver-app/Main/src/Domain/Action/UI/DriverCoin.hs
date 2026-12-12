@@ -31,6 +31,7 @@ import qualified Domain.Types.PayoutConfig as Fields
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Plan as DPlan
 import Domain.Types.PurchaseHistory
+import qualified Domain.Types.TranslationKeys as TK
 import qualified Domain.Types.Translations as Fields
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
@@ -186,7 +187,11 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbO
       rows <- B.runInReplica $ CHistory.totalCoinEarnHistory driverId (Just (pageSize + 1)) (Just offset)
       pure (take (fromInteger pageSize) rows, Just (length rows > fromInteger pageSize))
     Nothing -> pure (coinSummary, Nothing)
-  let coinTransactionHistory = map (toTransactionHistoryItem displayNameByEvent) historyRows
+  mbCampaignBonusLabel <-
+    if any hasCampaignBonusLabel historyRows
+      then Just . fromMaybe (TK.coinLabelText TK.CampaignBonus) <$> CQTranslations.findTextByKey (Just merchantOpCityId) (fromMaybe ENGLISH driver.language) (TK.Coins_Label TK.CampaignBonus)
+      else pure Nothing
+  let coinTransactionHistory = map (toTransactionHistoryItem mbCampaignBonusLabel displayNameByEvent) historyRows
   coinsExpiring <- B.runInReplica $ CHistory.getExpiringCoinsInXDay driverId transporterConfig.coinExpireTime timeDiffFromUtc
   let totalExpiringCoins = sum $ map (\coinHistory -> coinHistory.coins - coinHistory.coinsUsed) coinsExpiring
       expiringDays_ = fromIntegral (nominalDiffTimeToSeconds transporterConfig.coinExpireTime) `div` 86400
@@ -211,12 +216,19 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbO
     maxTransactionPageSize :: Integer
     maxTransactionPageSize = 50
 
-    toTransactionHistoryItem :: Map.Map DriverCoinsFunctionType Text -> CoinHistory -> CoinTransactionHistoryItem
-    toTransactionHistoryItem displayNameByEvent historyItem =
+    -- Campaign milestone rows store the label in English (a row without one keeps its own or its event's name);
+    -- the driver sees it in their language, one read for all rows.
+    hasCampaignBonusLabel :: CoinHistory -> Bool
+    hasCampaignBonusLabel historyItem = case historyItem.eventFunction of
+      IncentiveJourneyMilestoneCompleted _ -> isJust historyItem.displayName
+      _ -> False
+
+    toTransactionHistoryItem :: Maybe Text -> Map.Map DriverCoinsFunctionType Text -> CoinHistory -> CoinTransactionHistoryItem
+    toTransactionHistoryItem mbCampaignBonusLabel displayNameByEvent historyItem =
       CoinTransactionHistoryItem
         { coins = historyItem.coins,
           eventFunction = historyItem.eventFunction,
-          displayName = historyItem.displayName <|> Map.lookup historyItem.eventFunction displayNameByEvent,
+          displayName = (if hasCampaignBonusLabel historyItem then mbCampaignBonusLabel else Nothing) <|> historyItem.displayName <|> Map.lookup historyItem.eventFunction displayNameByEvent,
           createdAt = historyItem.createdAt,
           bulkUploadTitle = historyItem.bulkUploadTitle
         }
@@ -527,7 +539,7 @@ getCoinsInfo (driverId, merchantId, merchantOpCityId) = do
     mapM
       ( \activeConfg -> do
           let id = Text.strip (activeConfg.eventName <> "_" <> (show activeConfg.eventFunction))
-          translation <- CQTranslations.findByOpsKey (Just merchantOpCityId) language id >>= fromMaybeM (CoinInfoTranslationNotFound id (show language))
+          translation <- CQTranslations.findByUntypedKey (Just merchantOpCityId) language id >>= fromMaybeM (CoinInfoTranslationNotFound id (show language))
           case Text.splitOn " | " translation.message of
             [title, description] ->
               pure $

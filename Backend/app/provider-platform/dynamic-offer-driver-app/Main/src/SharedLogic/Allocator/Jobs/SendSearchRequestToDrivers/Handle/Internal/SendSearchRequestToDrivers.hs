@@ -337,6 +337,7 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
   farePolicyByTier <- liftIO $ newIORef M.empty
   walletFloorByTier <- liftIO $ newIORef M.empty
   pushTemplateByLanguage <- liftIO $ newIORef M.empty
+  tierNameByLanguageAndTier <- liftIO $ newIORef M.empty
   forM_ driverPoolZipSearchRequests $ \(dPoolRes, sReqFD) -> do
     let language = fromMaybe Maps.ENGLISH dPoolRes.driverPoolResult.language
     let needTranslation = language `elem` transporterConfig.languagesToBeTranslated
@@ -358,7 +359,9 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
           lookupOncePerKey walletFloorByTier tripQuoteDetail.vehicleServiceTier $
             getScheduledRideMinWalletFloorFromSnapshot tripQuoteDetail.estimateOrQuoteId
     mbScheduledRideMinWalletBalance <- getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime flagNow getWalletFloor dPoolRes.driverPoolResult.driverId.getId
-    mbTierName <- USRD.translatedTierName language searchReq sReqFD
+    mbTierName <-
+      lookupOncePerKey tierNameByLanguageAndTier (language, sReqFD.vehicleServiceTier, sReqFD.vehicleServiceTierName) $
+        USRD.translatedTierName language searchReq sReqFD
     let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
     Notify.cachePayloadForIOS sReqFD.clientDevice (USRD.mkSentEntityKey sReqFD.id) entityData entityData.searchRequestValidTill
     -- Notify.notifyOnNewSearchRequestAvailable searchReq.merchantOperatingCityId sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData

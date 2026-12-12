@@ -322,7 +322,7 @@ walletItemGrouper :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.Merch
 walletItemGrouper mocId language mbGroups = do
   let groups = [(key, refs) | SubItems.FareBreakupNode key (SubItems.FareTags refs) <- fromMaybe [] mbGroups]
       groupKeyOfRef = Map.fromListWith (\_ firstKey -> firstKey) [(ref, key) | (key, refs) <- groups, ref <- refs]
-  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) <$> CQTranslations.findTranslatedTextByOpsKey (Just mocId) language key key)
+  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) <$> CQTranslations.findTranslatedTextByUntypedKey (Just mocId) language key key)
   pure $ \ref -> do
     key <- Map.lookup ref groupKeyOfRef <|> Map.lookup (Map.findWithDefault ref ref legacyReferenceTypes) groupKeyOfRef
     (key,) <$> Map.lookup key names
@@ -736,6 +736,7 @@ allWalletReferences =
     walletReferenceDiscounts,
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
+    walletReferenceNudgePayout,
     walletReferenceCustomerCancellationCharges,
     walletReferenceCommission,
     walletReferenceCancellationCommission,
@@ -815,6 +816,7 @@ referenceTypeToItemName isVat storedRef
   | ref == walletReferenceDiscounts = "Discounts Incl. " <> taxLabel
   | ref == walletReferenceMinimumGuaranteeBonus = "Minimum Guarantee Bonus"
   | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
+  | ref == walletReferenceNudgePayout = "Nudge Ride Payout"
   | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
   | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
   | ref == walletReferenceCommission = "Commission"

@@ -723,10 +723,10 @@ getDriverBlockReasonList _ _ = do
   DBR.findAll >>= mapM convertToCommon
 
 -- | Block reasons are ops-configured rows: their text is looked up by the row's reasonCode
---   as the ops key, with the stored text as the fallback.
+--   as an untyped key, with the stored text as the fallback.
 convertToCommon :: DBR.DriverBlockReason -> Flow Common.BlockReason
 convertToCommon res = do
-  blockReason <- traverse (CQTranslations.findTranslatedTextByOpsKey Nothing ENGLISH res.reasonCode.getId) res.blockReason
+  blockReason <- traverse (CQTranslations.findTranslatedTextByUntypedKey Nothing ENGLISH res.reasonCode.getId) res.blockReason
   pure
     Common.BlockReason
       { reasonCode = cast res.reasonCode,

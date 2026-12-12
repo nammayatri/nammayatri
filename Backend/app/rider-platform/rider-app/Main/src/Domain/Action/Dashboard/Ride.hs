@@ -423,7 +423,7 @@ rideInfo merchantId mbLanguage reqRideId = do
   person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
   mbOfferInfo <- getRideOfferInfo mbLanguage booking ride person
   translatedTierName <- forM booking.serviceTierName $ \tierName -> case mbLanguage of
-    Just language -> CQTranslations.findTranslatedTextOrOpsText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
+    Just language -> CQTranslations.findTranslatedTextByKeyOrUntypedKey booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
     Nothing -> pure (textAsReceived tierName)
   mbBCReason <-
     if ride.status == DRide.CANCELLED
