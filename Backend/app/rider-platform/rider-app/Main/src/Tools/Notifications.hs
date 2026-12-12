@@ -2785,6 +2785,29 @@ sendWhatsAppTemplateIfOptedIn person messageKey variables = do
             Just merchantMessage -> logInfo $ "whatsapp.skipped key=" <> show messageKey <> " riderId=" <> person.id.getId <> " reason=emptyTemplateId templateId=" <> show merchantMessage.templateId
             Nothing -> logInfo $ "whatsapp.skipped key=" <> show messageKey <> " riderId=" <> person.id.getId <> " reason=noMerchantMessageRow"
 
+sendWhatsAppTemplate ::
+  ServiceFlow m r =>
+  Person.Person ->
+  DMM.MessageKey ->
+  [Maybe Text] ->
+  m ()
+sendWhatsAppTemplate person messageKey variables = do
+  mbMobileNumber <- mapM decrypt person.mobileNumber
+  mbMerchantMessage <- CMM.findByMerchantOperatingCityIdAndMessageKeyLanguage person.merchantOperatingCityId messageKey person.language Nothing
+  case ((<>) <$> person.mobileCountryCode <*> mbMobileNumber, mbMerchantMessage) of
+    (Nothing, _) -> logInfo $ "whatsapp.skipped key=" <> show messageKey <> " riderId=" <> person.id.getId <> " reason=noPhone"
+    (Just phoneNumber, Just merchantMessage)
+      | not (T.null merchantMessage.templateId) -> do
+        result <-
+          Whatsapp.whatsAppSendMessageWithTemplateIdAPI
+            person.merchantId
+            person.merchantOperatingCityId
+            (Whatsapp.SendWhatsAppMessageWithTemplateIdApIReq phoneNumber merchantMessage.templateId variables Nothing (Just merchantMessage.containsUrlButton) merchantMessage.mediaUrl)
+        if result._response.status == "success"
+          then logInfo $ "whatsapp.sent key=" <> show messageKey <> " riderId=" <> person.id.getId
+          else logError $ "whatsapp.failed key=" <> show messageKey <> " riderId=" <> person.id.getId <> " status=" <> result._response.status
+    _ -> logInfo $ "whatsapp.skipped key=" <> show messageKey <> " riderId=" <> person.id.getId <> " reason=noTemplate"
+
 -- | On FRFS shuttle booking confirmation (payment fulfillment success), send the reassurance:
 -- push `SHUTTLE_TRACKING_ON_START` (carries journeyId) + opt-in WhatsApp `shuttle_booking_confirmation`
 -- ("thanks for booking, live tracking appears once your trip starts"). Gated on the booking's service

@@ -814,6 +814,9 @@ rideAssignedReqHandler req = do
           fork "Sending Dashboard Ride Flow Booking Details" $ do
             sendRideBookingDetailsViaWhatsapp booking.riderId ride booking riderConfig
 
+      unless (booking.isDashboardRequest == Just True || isBetterDriverSwap || maybe False Trip.isRideOtpTrip booking.tripCategory || ride.enableOtpLessRide == Just True) $
+        fork "Sending booking otp whatsapp" $ sendBookingOtpViaWhatsapp booking ride.otp
+
       -- Notify sender of delivery booking
       when (booking.tripCategory == Just (Trip.Delivery Trip.OneWayOnDemandDynamicOffer)) $ do
         fork "Sending Delivery Details SMS to Sender And Receiver" $ do
@@ -2205,6 +2208,19 @@ sendBookingCancelledMessageViaWhatsapp personId riderConfig = do
   merchantMessage <- CMM.findByMerchantOperatingCityIdAndMessageKeyLanguage person.merchantOperatingCityId messageKey person.language Nothing >>= fromMaybeM (MerchantMessageNotFound person.merchantOperatingCityId.getId (show messageKey))
   result <- Whatsapp.whatsAppSendMessageWithTemplateIdAPI person.merchantId person.merchantOperatingCityId (Whatsapp.SendWhatsAppMessageWithTemplateIdApIReq phoneNumber merchantMessage.templateId [Just riderConfig.appUrl] Nothing Nothing merchantMessage.mediaUrl) -- Accepts at most 7 variables using GupShup
   when (result._response.status /= "success") $ throwError (InternalError "Unable to send Dashboard Cancelled Booking Whatsapp message")
+
+sendBookingOtpViaWhatsapp ::
+  ( ServiceFlow m r,
+    HasFlowEnv m r '["smsCfg" ::: SmsConfig]
+  ) =>
+  DRB.Booking ->
+  Text ->
+  m ()
+sendBookingOtpViaWhatsapp booking otp = do
+  mbTemplate <- MessageBuilder.buildBookingOtpWhatsappForCategory booking otp
+  whenJust mbTemplate $ \(messageKey, variables) -> do
+    person <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+    Notify.sendWhatsAppTemplate person messageKey variables
 
 updateAndNotifyDriverArrivalStatus :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, MonadFlow m, ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DRB.Booking -> DRide.Ride -> DRide.DriverArrivalStatus -> m ()
 updateAndNotifyDriverArrivalStatus booking ride newStatus =

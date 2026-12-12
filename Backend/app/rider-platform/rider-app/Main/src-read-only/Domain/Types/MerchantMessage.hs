@@ -76,6 +76,8 @@ data MessageKey
   | DASHBOARD_FORCE_PASSWORD_RESET_EMAIL
   | DASHBOARD_FORGOT_PASSWORD_EMAIL
   | DASHBOARD_PASSWORD_CHANGED_EMAIL
+  | WHATSAPP_BOOKING_OTP_RENTAL
+  | WHATSAPP_BOOKING_OTP_INTERCITY
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Bounded, Enum)
 
 type MerchantMessage = MerchantMessageD 'Safe
