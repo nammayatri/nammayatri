@@ -1019,8 +1019,15 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
   mbRC <- RCQuery.findLastVehicleRCWrapper req.registrationNo
   whenJust mbRC $ \rc -> do
     when (rc.isBlocked == Just True) $ throwError RCBlocked
-    when (DCommon.checkFleetOwnerRole requestor.role) $
+    when (DCommon.checkFleetOwnerRole requestor.role) $ do
+      -- Check before writing: the RC must not move to this fleet when the request is rejected.
+      Driver.checkRCAssociationForFleet personId.getId rc
       RCQuery.updateFleetOwnerId mbFleetOwnerId rc.id
+      -- An RC with no fleet that a driver already has active was never counted by any fleet,
+      -- so it joins this fleet's active vehicle count here.
+      when (isNothing rc.fleetOwnerId && transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics) $
+        QRCAssociation.findActiveAssociationByRC rc.id True >>= mapM_ \activeAssoc ->
+          Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId activeAssoc.driverId
     createRCAssociationIfNotExists personId requestor.role rc transporterConfig now
     throwError $ InvalidRequest "RC already exists for this vehicle number, please activate."
 
