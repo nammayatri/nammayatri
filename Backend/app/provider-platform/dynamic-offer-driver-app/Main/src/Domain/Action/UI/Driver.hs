@@ -181,6 +181,7 @@ import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Invoice as Domain
 import qualified Domain.Types.Invoice as INV
 import qualified Domain.Types.Location as DLoc
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantMessage as DTM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -1480,6 +1481,9 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
   vehicleMB <- QVehicle.findById person.id
   mbVehicleDims <- mapM vehicleDims vehicleMB
+  -- What the driver sees: their rows with the fleet's and campaigns' locks applied.
+  mbLocked <- forM vehicleMB $ \vehicle -> snd <$> DPP.withPreferenceLocks merchantOpCityId (DPP.DriverRecords person driverInfo vehicle)
+  let shownTags = maybe person.driverTag (.driverTag) mbLocked
   DriverSpecificSubscriptionData {mbDriverPlan = driverPlan, ..} <- getDriverSpecificSubscriptionDataWithSubsConfig (person.id, transporterConfig.merchantId, merchantOpCityId) transporterConfig driverInfo vehicleMB serviceName
   fleetPaysSubscription <- if serviceName == Plan.YATRI_SUBSCRIPTION then DAPlan.isFleetPayingSubscription person.id transporterConfig else pure False
   now <- getCurrentTime
@@ -1515,7 +1519,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         cityServiceTiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
         let (ac, mbTier, supported) = getDriverDefaultSupportedServiceTier vehicle driverInfo transporterConfig supportedServiceTiers cityServiceTiers now
         fork "backfillSelectedServiceTiers" $
-          backfillSelectedServiceTiers vehicle.selectedServiceTiers vehicle driverInfo transporterConfig person.merchantOperatingCityId
+          backfillSelectedServiceTiers (ownValue vehicle.selectedServiceTiers) vehicle driverInfo transporterConfig person.merchantOperatingCityId
         return (ac, (.serviceTierType) <$> mbTier, supported)
   onRideFlag <-
     if driverInfo.onRide && driverInfo.onboardingVehicleCategory /= Just DVC.BUS
@@ -1527,7 +1531,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
               return False
             else return driverInfo.onRide
       else return driverInfo.onRide
-  let driverTags = Yudhishthira.convertTags $ fromMaybe [] person.driverTag
+  let driverTags = Yudhishthira.convertTags $ fromMaybe [] shownTags
   let mbDriverSafetyTag = Yudhishthira.accessTagKey (LYT.TagName "SafetyCohort") driverTags
       mbDriverSafetyScore = Yudhishthira.accessTagKey (LYT.TagName "SafetyScore") driverTags
       mbDriverOverchargingTag = Yudhishthira.accessTagKey (LYT.TagName "DriverChargingBehaviour") driverTags
@@ -1589,9 +1593,9 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         canDowngradeToSedan = driverInfo.canDowngradeToSedan,
         canDowngradeToHatchback = driverInfo.canDowngradeToHatchback,
         canDowngradeToTaxi = driverInfo.canDowngradeToTaxi,
-        canSwitchToRental = driverInfo.canSwitchToRental,
-        canSwitchToInterCity = driverInfo.canSwitchToInterCity,
-        canSwitchToIntraCity = driverInfo.canSwitchToIntraCity,
+        canSwitchToRental = maybe (ownValue driverInfo.canSwitchToRental) (.canSwitchToRental) mbLocked,
+        canSwitchToInterCity = maybe (ownValue driverInfo.canSwitchToInterCity) (.canSwitchToInterCity) mbLocked,
+        canSwitchToIntraCity = maybe (ownValue driverInfo.canSwitchToIntraCity) (.canSwitchToIntraCity) mbLocked,
         mode = driverInfo.mode,
         payerVpa = driverPlan >>= (.payerVpa),
         blockStateModifier = driverInfo.blockStateModifier,
@@ -1742,14 +1746,16 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
     if rebuildsTiers || isJust req.enableCashRide
       then
         Just
-          <$> DPP.enforceFleetPolicy
-            personId
+          <$> DPP.enforcePreferenceLocks
+            person
             merchantOpCityId
             DPP.noPreferenceUpdate
               { DPP.toggles = (DDPP.CashRide, req.enableCashRide) : if rebuildsTiers then tripTypeToggles else [],
                 DPP.rebuildsTiers
               }
       else pure Nothing
+  -- A locked trip type sent back unchanged keeps the driver's own value.
+  let sentTripType preference sent = maybe sent (\locks -> DPP.valueToSave locks preference sent) mbFleetPolicy
   -- Compute vehicle-related fields (use existing values if no vehicle or no request)
   (canDowngradeToSedan, canDowngradeToHatchback, canDowngradeToTaxi, canSwitchToRental, canSwitchToInterCity, canSwitchToIntraCity, availableUpiApps) <-
     case mVehicle of
@@ -1760,12 +1766,12 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
           ( fromMaybe driverInfo.canDowngradeToSedan req.canDowngradeToSedan,
             fromMaybe driverInfo.canDowngradeToHatchback req.canDowngradeToHatchback,
             fromMaybe driverInfo.canDowngradeToTaxi req.canDowngradeToTaxi,
-            fromMaybe driverInfo.canSwitchToRental req.canSwitchToRental,
-            fromMaybe driverInfo.canSwitchToInterCity req.canSwitchToInterCity,
-            fromMaybe driverInfo.canSwitchToIntraCity req.canSwitchToIntraCity,
+            fromMaybe (ownValue driverInfo.canSwitchToRental) (sentTripType DDPP.Rental req.canSwitchToRental),
+            fromMaybe (ownValue driverInfo.canSwitchToInterCity) (sentTripType DDPP.InterCity req.canSwitchToInterCity),
+            fromMaybe (ownValue driverInfo.canSwitchToIntraCity) (sentTripType DDPP.IntraCity req.canSwitchToIntraCity),
             req.availableUpiApps <|> driverInfo.availableUpiApps
           )
-      _ -> pure (driverInfo.canDowngradeToSedan, driverInfo.canDowngradeToHatchback, driverInfo.canDowngradeToTaxi, driverInfo.canSwitchToRental, driverInfo.canSwitchToInterCity, driverInfo.canSwitchToIntraCity, driverInfo.availableUpiApps)
+      _ -> pure (driverInfo.canDowngradeToSedan, driverInfo.canDowngradeToHatchback, driverInfo.canDowngradeToTaxi, ownValue driverInfo.canSwitchToRental, ownValue driverInfo.canSwitchToInterCity, ownValue driverInfo.canSwitchToIntraCity, driverInfo.availableUpiApps)
   whenJust mVehicle $ \vehicle -> do
     when (isJust req.canDowngradeToSedan || isJust req.canDowngradeToHatchback || isJust req.canDowngradeToTaxi || isJust req.canSwitchToRental || isJust req.canSwitchToInterCity) $ do
       let selectedServiceTiers =
@@ -1811,7 +1817,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
               DV.EV_SUV -> [DVST.EV_SUV, DVST.SUV] <> [DVST.SEDAN | canDowngradeToSedan] <> [DVST.COMFY | canDowngradeToSedan] <> [DVST.HATCHBACK | canDowngradeToHatchback] <> [DVST.TAXI | canDowngradeToTaxi] <> [DVST.ECO | canDowngradeToHatchback]
               DV.SHARED_CAB -> [DVST.SHARED_CAB]
       -- a shared-cab tier switched on for another variant survives these toggles
-      QVehicle.updateSelectedServiceTiers (selectedServiceTiers <> [DVST.SHARED_CAB | vehicle.variant /= DV.SHARED_CAB, DVST.SHARED_CAB `elem` vehicle.selectedServiceTiers]) person.id
+      QVehicle.updateSelectedServiceTiers (selectedServiceTiers <> [DVST.SHARED_CAB | vehicle.variant /= DV.SHARED_CAB, DVST.SHARED_CAB `elem` ownValue vehicle.selectedServiceTiers]) person.id
   let nomineeOrAddressChanged = isJust req.nomineeName || isJust req.nomineeRelationship || isJust req.nomineeDob || isJust req.address || isJust req.addressDocumentType || isJust req.addressState
   mbIdentityInfo <-
     if nomineeOrAddressChanged
@@ -1956,6 +1962,7 @@ buildOperatorInfo person = do
 
 makeDriverInformationRes :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, BeamFlow m r, HasKafkaProducer r) => Id DMOC.MerchantOperatingCity -> DriverEntityRes -> DriverInformation -> DM.Merchant -> Maybe DR.DriverReferral -> DriverStats -> DDGR.CachedGoHomeRequest -> Maybe [LYT.TagNameValueExpiry] -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DR.DriverReferral -> Maybe Text -> Maybe FDA.FleetDriverAssociation -> Maybe FDA.FleetDriverAssociation -> Maybe Bool -> m DriverInformationRes
 makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo merchant referralCode driverStats dghInfo personTags currentDues manualDues operatorReferral operatorId mbInactiveFda mbActiveFda mbFleetInfo = do
+  mbLockedFda <- DPP.lockCashRide driverInfo mbActiveFda
   (activeFleet, fleetRequest, fleetOwnerName') <-
     if mbFleetInfo == Just True || driverInfo.onboardingAs == Just DriverInfo.FLEET_DRIVER
       then do
@@ -1999,6 +2006,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
     Nothing -> return Nothing
   merchantOperatingCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist merchantOpCityId.getId)
   mbVehicle <- QVehicle.findById id
+  hasSharedCabTier <- maybe (pure False) (`DPP.hasTierSelected` DVST.SHARED_CAB) mbVehicle
   let vehicleCategory = fromMaybe DVC.AUTO_CATEGORY ((.category) =<< mbVehicle)
   mbPayoutConfig <- getOneConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Just vehicleCategory, isPayoutEnabled = Nothing}) Nothing
   cancellationRateData <- SCR.getCancellationRateData merchantOpCityId id
@@ -2108,7 +2116,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           recentFleetInfo = activeFleet <|> fleetRequest <|> lastEndedFleet,
           fleetRequest = fleetRequest,
           fleetOwnerId = (.fleetOwnerId) <$> mbActiveFda,
-          enableCashRide = Just $ QFDA.effectiveEnableCashRide now driverInfo.enableCashRide mbActiveFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
+          enableCashRide = Just $ QFDA.effectiveEnableCashRide now (ownValue driverInfo.enableCashRide) mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
           onboardingAs = case activeFleet of
             Just _ -> Just DriverInfo.FLEET_DRIVER
             Nothing -> driverInfo.onboardingAs <|> merchantConfig.defaultOnboardingAs,
@@ -2134,7 +2142,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           preferredMapProvider = driverInfo.preferredMapProvider,
           behaviourWarnings = if null activeProfileWarnings then Nothing else Just activeProfileWarnings,
           -- module-qualified: VehicleVariant's SHARED_CAB is also in scope
-          activeRideType = if maybe False ((DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)) mbVehicle then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
+          activeRideType = if hasSharedCabTier then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
           publicTransportVersion = Nothing,
           onNudgeRide = nudgeRideActive,
           ..

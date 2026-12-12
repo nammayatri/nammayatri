@@ -108,6 +108,7 @@ import qualified Domain.Types.FareParameters as Fare
 import qualified Domain.Types.IdfyVerification as Fields
 import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Location as DLoc
+import Domain.Types.Lockable (lockable)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
@@ -979,9 +980,9 @@ buildVehicleFromRideDetailsSnapshot booking ride rideDetails =
       vehicleClass = fromMaybe "" rideDetails.vehicleClass,
       variant = fromMaybe (Variant.castServiceTierToVariant booking.vehicleServiceTier) rideDetails.vehicleVariant,
       capacity = ride.vehicleServiceTierSeatingCapacity,
-      selectedServiceTiers = [booking.vehicleServiceTier],
-      selectedAutoAcceptTiers = Nothing,
-      airConditioned = Nothing,
+      selectedServiceTiers = lockable [booking.vehicleServiceTier],
+      selectedAutoAcceptTiers = lockable Nothing,
+      airConditioned = lockable Nothing,
       category = Nothing,
       downgradeReason = Nothing,
       energyType = Nothing,

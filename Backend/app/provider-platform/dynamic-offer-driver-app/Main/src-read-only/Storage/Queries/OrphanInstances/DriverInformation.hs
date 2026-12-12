@@ -5,6 +5,7 @@ module Storage.Queries.OrphanInstances.DriverInformation where
 
 import qualified Data.Aeson
 import qualified Domain.Types.DriverInformation
+import qualified Domain.Types.Lockable
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import qualified Kernel.External.Maps
@@ -46,9 +47,9 @@ instance FromTType' Beam.DriverInformation Domain.Types.DriverInformation.Driver
             canDowngradeToHatchback = canDowngradeToHatchback,
             canDowngradeToSedan = canDowngradeToSedan,
             canDowngradeToTaxi = canDowngradeToTaxi,
-            canSwitchToInterCity = Kernel.Prelude.fromMaybe Kernel.Prelude.False canSwitchToInterCity,
-            canSwitchToIntraCity = Kernel.Prelude.fromMaybe Kernel.Prelude.True canSwitchToIntraCity,
-            canSwitchToRental = Kernel.Prelude.fromMaybe Kernel.Prelude.False canSwitchToRental,
+            canSwitchToInterCity = Domain.Types.Lockable.lockable (Kernel.Prelude.fromMaybe Kernel.Prelude.False canSwitchToInterCity),
+            canSwitchToIntraCity = Domain.Types.Lockable.lockable (Kernel.Prelude.fromMaybe Kernel.Prelude.True canSwitchToIntraCity),
+            canSwitchToRental = Domain.Types.Lockable.lockable (Kernel.Prelude.fromMaybe Kernel.Prelude.False canSwitchToRental),
             compAadhaarImagePath = compAadhaarImagePath,
             dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown,
             dailyExtraKms = dailyExtraKms,
@@ -61,7 +62,7 @@ instance FromTType' Beam.DriverInformation Domain.Types.DriverInformation.Driver
             driverId = Kernel.Types.Id.Id driverId,
             driverTripEndLocation = Storage.Queries.Transformers.Ride.mkLatLong driverTripEndLocationLat driverTripEndLocationLon,
             drunkAndDriveViolationCount = drunkAndDriveViolationCount,
-            enableCashRide = enableCashRide,
+            enableCashRide = Domain.Types.Lockable.lockable enableCashRide,
             enableForAirport = Kernel.Prelude.fromMaybe Domain.Types.DriverInformation.ENABLED enableForAirport,
             enabled = enabled,
             enabledAt = enabledAt,
@@ -167,9 +168,9 @@ instance ToTType' Beam.DriverInformation Domain.Types.DriverInformation.DriverIn
         Beam.canDowngradeToHatchback = canDowngradeToHatchback,
         Beam.canDowngradeToSedan = canDowngradeToSedan,
         Beam.canDowngradeToTaxi = canDowngradeToTaxi,
-        Beam.canSwitchToInterCity = Kernel.Prelude.Just canSwitchToInterCity,
-        Beam.canSwitchToIntraCity = Kernel.Prelude.Just canSwitchToIntraCity,
-        Beam.canSwitchToRental = Kernel.Prelude.Just canSwitchToRental,
+        Beam.canSwitchToInterCity = Kernel.Prelude.Just (Domain.Types.Lockable.ownValue canSwitchToInterCity),
+        Beam.canSwitchToIntraCity = Kernel.Prelude.Just (Domain.Types.Lockable.ownValue canSwitchToIntraCity),
+        Beam.canSwitchToRental = Kernel.Prelude.Just (Domain.Types.Lockable.ownValue canSwitchToRental),
         Beam.compAadhaarImagePath = compAadhaarImagePath,
         Beam.dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown,
         Beam.dailyExtraKms = dailyExtraKms,
@@ -184,7 +185,7 @@ instance ToTType' Beam.DriverInformation Domain.Types.DriverInformation.DriverIn
         Beam.driverTripEndLocationLat = Kernel.Prelude.fmap Kernel.External.Maps.Types.lat driverTripEndLocation,
         Beam.driverTripEndLocationLon = Kernel.Prelude.fmap Kernel.External.Maps.Types.lon driverTripEndLocation,
         Beam.drunkAndDriveViolationCount = drunkAndDriveViolationCount,
-        Beam.enableCashRide = enableCashRide,
+        Beam.enableCashRide = Domain.Types.Lockable.ownValue enableCashRide,
         Beam.enableForAirport = Kernel.Prelude.Just enableForAirport,
         Beam.enabled = enabled,
         Beam.enabledAt = enabledAt,

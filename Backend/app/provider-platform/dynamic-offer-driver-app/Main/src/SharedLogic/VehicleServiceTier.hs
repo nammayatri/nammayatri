@@ -24,6 +24,7 @@ import qualified Domain.Types.Common as DTC
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.DriverStats as DDriverStats
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TransporterConfig as DTPC
@@ -72,7 +73,7 @@ selectVehicleTierForDriverWithUsageRestriction mode driverInfo vehicle vehicleSe
           airConditionedCheck =
             (vehicleServiceTier.vehicleCategory == Just VC.AMBULANCE)
               || ( (compareNumber vehicleServiceTier.airConditionedThreshold driverInfo.airConditionScore)
-                     && (isNothing vehicleServiceTier.airConditionedThreshold || vehicle.airConditioned /= Just False)
+                     && (isNothing vehicleServiceTier.airConditionedThreshold || ownValue vehicle.airConditioned /= Just False)
                  )
           driverRatingCheck = compareNumber' False (mbDriverStats >>= (.rating)) vehicleServiceTier.driverRating
           vehicleRatingCheck = compareNumber' (fromMaybe False vehicleServiceTier.allowNullVehicleRating) vehicle.vehicleRating vehicleServiceTier.vehicleRating
@@ -99,7 +100,7 @@ selectVehicleTierForDriverWithUsageRestriction mode driverInfo vehicle vehicleSe
     filterVehicleTier vehicleServiceTier = case mode of
       AutoSelectedVariants -> vehicle.variant `elem` vehicleServiceTier.autoSelectedVehicleVariant && isCohortEligible
       AllowedVariants -> vehicle.variant `elem` vehicleServiceTier.allowedVehicleVariant && isCohortEligible
-      SelectedServiceTiers -> vehicleServiceTier.serviceTierType `elem` vehicle.selectedServiceTiers || isDefaultTier
+      SelectedServiceTiers -> vehicleServiceTier.serviceTierType `elem` ownValue vehicle.selectedServiceTiers || isDefaultTier
       where
         isCohortEligible = isTierEligibleForDriver now driverTag tierConfigsMap vehicleServiceTier.serviceTierType
         isDefaultTier =
@@ -199,6 +200,20 @@ recomputeSelectedServiceTiers ::
   Id DMOC.MerchantOperatingCity ->
   m ()
 recomputeSelectedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId = do
+  tiers <- recomputedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId
+  QVehicle.updateSelectedServiceTiers tiers personId
+
+-- | What 'recomputeSelectedServiceTiers' writes.
+recomputedServiceTiers ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Maybe DI.DriverInformation ->
+  Maybe DV.Vehicle ->
+  Maybe DDriverStats.DriverStats ->
+  Maybe [DVST.VehicleServiceTier] ->
+  Id DP.Person ->
+  Id DMOC.MerchantOperatingCity ->
+  m [DTC.ServiceTierType]
+recomputedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId = do
   driverInfo <- maybe (QDI.findById personId >>= fromMaybeM DriverInfoNotFound) pure mbDriverInfo
   vehicle <- maybe (QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)) pure mbVehicle
   driverStats <- maybe (QDriverStats.findById personId) (pure . Just) mbDriverStats
@@ -212,7 +227,7 @@ recomputeSelectedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityService
             not restricted
         ]
       eligibleRatingGated = eligibleRatingGatedTiers driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions now
-  QVehicle.updateSelectedServiceTiers (nub (keptSelected <> eligibleRatingGated)) personId
+  pure $ nub (keptSelected <> eligibleRatingGated)
 
 -- | Tiers that define a vehicleRating threshold are eligibility-driven, not
 -- opt-in: membership is decided purely by the current checks (allowed variant,
@@ -342,12 +357,12 @@ resultingTripTypeSwitches driverInfo driverVehicleServiceTierTypes mbRental mbIn
   (rental, interCity, intraCity)
   where
     eligible = [serviceTier | (serviceTier, isUsageRestricted) <- driverVehicleServiceTierTypes, not isUsageRestricted]
-    wantsInterCity = fromMaybe driverInfo.canSwitchToInterCity mbInterCity
-    wantsRental = fromMaybe driverInfo.canSwitchToRental mbRental
+    wantsInterCity = fromMaybe (ownValue driverInfo.canSwitchToInterCity) mbInterCity
+    wantsRental = fromMaybe (ownValue driverInfo.canSwitchToRental) mbRental
     interCity = wantsInterCity && any (fromMaybe True . (.isIntercityEnabled)) eligible
     rental = wantsRental && any (fromMaybe True . (.isRentalsEnabled)) eligible
     isCar = any (\(st, _) -> st.vehicleCategory == Just VC.CAR) driverVehicleServiceTierTypes
-    intraCity = not (isCar && (interCity || rental)) || fromMaybe driverInfo.canSwitchToIntraCity mbIntraCity
+    intraCity = not (isCar && (interCity || rental)) || fromMaybe (ownValue driverInfo.canSwitchToIntraCity) mbIntraCity
 
 -- | Serializes checkAndAutoDisableWalletGatedTiers's own concurrent invocations for one driver, since two can otherwise race and undo each other's write.
 selectedServiceTiersLockKey :: Id DP.Person -> Text
@@ -360,8 +375,8 @@ checkAndAutoDisableWalletGatedTiers driverId merchantOpCityId =
   Redis.withWaitAndLockRedisWithTimeout (selectedServiceTiersLockKey driverId) 5 10 50000 $ do
     mbVehicle <- QVehicle.findById driverId
     whenJust mbVehicle $ \vehicle -> do
-      let selectedAutoAcceptTiers = fromMaybe [] vehicle.selectedAutoAcceptTiers
-          tiersToCheck = nub (vehicle.selectedServiceTiers <> selectedAutoAcceptTiers)
+      let selectedAutoAcceptTiers = fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)
+          tiersToCheck = nub (ownValue vehicle.selectedServiceTiers <> selectedAutoAcceptTiers)
       unless (null tiersToCheck) $ do
         -- One fetch for the whole city's tier configs, not one per selected tier.
         -- The wallet read happens at most once, only if something is gated.
@@ -385,6 +400,6 @@ checkAndAutoDisableWalletGatedTiers driverId merchantOpCityId =
             let instantOnlyWalletIneligibleTiers = [t | (t, DC.AutoAcceptOnly) <- walletIneligibleTiers]
                 allWalletIneligibleTiers = map fst walletIneligibleTiers
             QVehicle.updateSelectedServiceTiersAndAutoAcceptTiers
-              (filter (`notElem` instantOnlyWalletIneligibleTiers) vehicle.selectedServiceTiers)
+              (filter (`notElem` instantOnlyWalletIneligibleTiers) (ownValue vehicle.selectedServiceTiers))
               (filter (`notElem` allWalletIneligibleTiers) selectedAutoAcceptTiers)
               driverId

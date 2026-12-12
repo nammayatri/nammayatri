@@ -4,6 +4,7 @@
 module Storage.Queries.OrphanInstances.FleetDriverAssociation where
 
 import qualified Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.Lockable
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -23,7 +24,7 @@ instance FromTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociat
             createdAt = createdAt,
             docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
             driverId = Kernel.Types.Id.Id driverId,
-            enableCashRide = enableCashRide,
+            enableCashRide = Domain.Types.Lockable.lockable enableCashRide,
             fleetOwnerId = fleetOwnerId,
             id = Kernel.Types.Id.Id id,
             isActive = isActive,
@@ -46,7 +47,7 @@ instance ToTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociatio
         Beam.createdAt = createdAt,
         Beam.docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
         Beam.driverId = Kernel.Types.Id.getId driverId,
-        Beam.enableCashRide = enableCashRide,
+        Beam.enableCashRide = Domain.Types.Lockable.ownValue enableCashRide,
         Beam.fleetOwnerId = fleetOwnerId,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.isActive = isActive,

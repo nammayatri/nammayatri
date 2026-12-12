@@ -14,6 +14,7 @@ import Domain.Types.FleetDriverAssociation
 import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetOwnerInformation as Fields
 import qualified Domain.Types.FleetOwnership as DFO
+import Domain.Types.Lockable (lockable, ownValue)
 import Domain.Types.Merchant (Merchant)
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person
@@ -121,7 +122,7 @@ effectiveEnableCashRide ::
   Maybe Bool ->
   Bool
 effectiveEnableCashRide now driverFlag mbFda fleetOwnerFlag = case mfilter (isActiveFleetAssociation now) mbFda of
-  Just fda -> fromMaybe True fleetOwnerFlag && fromMaybe True fda.enableCashRide
+  Just fda -> fromMaybe True fleetOwnerFlag && fromMaybe True (ownValue fda.enableCashRide)
   Nothing -> fromMaybe True driverFlag
 
 createFleetDriverAssociationIfNotExists ::
@@ -164,7 +165,7 @@ createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorI
                   fleetOwnerId = fleetOwnerId.getId,
                   associatedOn = Just now,
                   onboardingVehicleCategory = Just onboardingVehicleCategory,
-                  enableCashRide = Nothing,
+                  enableCashRide = lockable Nothing,
                   onboardedOperatorId,
                   docsVerificationStatusUpdatedAt = mbDriverInfo >>= (.docsVerificationStatusUpdatedAt),
                   createdAt = now,
@@ -175,7 +176,7 @@ createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorI
                   ..
                 }
         createWithKV newAssociation
-        let mbDriverCashRide = if isActive then Nothing else mbDriverInfo >>= (.enableCashRide)
+        let mbDriverCashRide = if isActive then Nothing else mbDriverInfo >>= ownValue . (.enableCashRide)
         syncFleetLinkToLTS now driverId fleetOwnerId mbDriverCashRide (Just newAssociation)
         onCreated
 
@@ -213,7 +214,7 @@ createFleetDriverAssociationWithLTSSync driverId fleetOwnerId onboardedOperatorI
               responseReason = Nothing,
               requestedBy = Just DFDA.Fleet,
               consentGiven = Nothing,
-              enableCashRide = Nothing,
+              enableCashRide = lockable Nothing,
               docsVerificationStatusUpdatedAt = mbDriverInfo >>= (.docsVerificationStatusUpdatedAt),
               merchantId,
               merchantOperatingCityId,
@@ -326,7 +327,7 @@ updateEnableCashRideForAssociations enableCashRide batchSize assocs = do
   ownerFlag <- fleetOwnerEnableCashRideFlags assocs
   syncEnableCashRideToLTS
     batchSize
-    [(a.driverId, effectiveEnableCashRide now Nothing (Just a {DFDA.enableCashRide = enableCashRide}) (join $ M.lookup a.fleetOwnerId ownerFlag)) | a <- assocs]
+    [(a.driverId, effectiveEnableCashRide now Nothing (Just a {DFDA.enableCashRide = lockable enableCashRide}) (join $ M.lookup a.fleetOwnerId ownerFlag)) | a <- assocs]
 
 updateEnableCashRideForDriversWithSync ::
   (MonadFlow m, Forkable m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
@@ -755,7 +756,7 @@ endFleetDriverAssociation fleetOwnerId (Id driverId) = do
       [Se.Set BeamFDVA.associatedTill $ Just now, Se.Set BeamFDVA.isActive False]
       [Se.And [Se.Is BeamFDVA.fleetOwnerId (Se.Eq fleetOwnerId), Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now), Se.Is BeamFDVA.driverId (Se.Eq driverId)]]
     mbDriverInfo <- QDIE.findById (Id driverId)
-    let effective = effectiveEnableCashRide now (mbDriverInfo >>= (.enableCashRide)) Nothing Nothing
+    let effective = effectiveEnableCashRide now (mbDriverInfo >>= ownValue . (.enableCashRide)) Nothing Nothing
     LTSSync.syncDriverPoolDataToLTS (Id driverId) $
       LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
 
@@ -1193,7 +1194,7 @@ revokeFleetDriverAssociation associationId driverId fleetOwnerId = do
       ]
       [Se.And [Se.Is BeamFDVA.id $ Se.Eq associationId.getId, Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
     mbDriverInfo <- QDIE.findById driverId
-    let effective = effectiveEnableCashRide now (mbDriverInfo >>= (.enableCashRide)) Nothing Nothing
+    let effective = effectiveEnableCashRide now (mbDriverInfo >>= ownValue . (.enableCashRide)) Nothing Nothing
     LTSSync.syncDriverPoolDataToLTS (cast driverId) $
       LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
 

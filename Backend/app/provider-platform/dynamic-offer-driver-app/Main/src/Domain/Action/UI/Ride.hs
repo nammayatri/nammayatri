@@ -101,6 +101,7 @@ import qualified SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideAssigned
 import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.CallBAP as BP
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.Ride
@@ -416,8 +417,8 @@ otpRideCreate driver otpCode booking clientId = do
     else do
       let isVehicleVariantNotAllowed = vehicle.variant `notElem` vehicleServiceTierItem.allowedVehicleVariant
       when isVehicleVariantNotAllowed $ throwError $ InvalidRequest "Wrong Vehicle Variant"
-      let isVehicleServiceNotAllowed = booking.vehicleServiceTier `notElem` vehicle.selectedServiceTiers
-      when isVehicleServiceNotAllowed $ throwError $ InvalidRequest "Wrong Vehicle Service Tier"
+      isVehicleServiceAllowed <- DPLocks.hasTierSelected vehicle booking.vehicleServiceTier
+      unless isVehicleServiceAllowed $ throwError $ InvalidRequest "Wrong Vehicle Service Tier"
   when (booking.status `elem` [DRB.COMPLETED, DRB.CANCELLED]) $ throwError (BookingInvalidStatus $ show booking.status)
   driverInfo <- QDI.findById (cast driver.id) >>= fromMaybeM DriverInfoNotFound
   mFleetOwnerId <- QFDA.findByDriverId driver.id True

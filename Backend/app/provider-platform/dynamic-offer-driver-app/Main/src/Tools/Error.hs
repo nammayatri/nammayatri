@@ -606,8 +606,9 @@ instance IsAPIError RideCancellationError
 data FleetDriverSettingsError
   = AreaPreferenceDisabledByFleet
   | NoAutoAcceptTierForVehicle
-  | PreferenceLockedByFleet
-  | ServiceTierLockedByFleet
+  | -- One generic code for every locked preference, carrying the driver-facing message. A new
+    -- DriverPreference reuses it, so neither the backend case nor the app needs a per-preference branch.
+    DriverPreferenceLocked Text
   | InvalidPreferencePolicy Text
   deriving (Eq, Show, IsBecknAPIError)
 
@@ -617,22 +618,19 @@ instance IsBaseError FleetDriverSettingsError where
   toMessage = \case
     AreaPreferenceDisabledByFleet -> Just "Area preference is disabled by your fleet"
     NoAutoAcceptTierForVehicle -> Just "The driver's vehicle serves no tier with auto-accept in this city"
-    PreferenceLockedByFleet -> Just "Your fleet manages this setting"
-    ServiceTierLockedByFleet -> Just "Your fleet manages this tier"
+    DriverPreferenceLocked msg -> Just msg
     InvalidPreferencePolicy reason -> Just reason
 
 instance IsHTTPError FleetDriverSettingsError where
   toErrorCode = \case
     AreaPreferenceDisabledByFleet -> "AREA_PREFERENCE_DISABLED_BY_FLEET"
     NoAutoAcceptTierForVehicle -> "NO_AUTO_ACCEPT_TIER_FOR_VEHICLE"
-    PreferenceLockedByFleet -> "PREFERENCE_LOCKED_BY_FLEET"
-    ServiceTierLockedByFleet -> "SERVICE_TIER_LOCKED_BY_FLEET"
+    DriverPreferenceLocked _ -> "DRIVER_PREFERENCE_LOCKED"
     InvalidPreferencePolicy _ -> "INVALID_PREFERENCE_POLICY"
   toHttpCode = \case
     AreaPreferenceDisabledByFleet -> E400
     NoAutoAcceptTierForVehicle -> E400
-    PreferenceLockedByFleet -> E400
-    ServiceTierLockedByFleet -> E400
+    DriverPreferenceLocked _ -> E400
     InvalidPreferencePolicy _ -> E400
 
 instance IsAPIError FleetDriverSettingsError

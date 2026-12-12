@@ -365,7 +365,6 @@ let AllocatorJobType =
       | CancelUnassignedScheduledBooking
       | CompleteStaleNudgeRide
       | CoinAutoWithdraw
-      | ApplyPreferencePolicy
       >
 
 let jobRetryOnExceptionMapx =
@@ -386,7 +385,6 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.ProcessEndRideFinance, mapValue = True }
       , { mapKey = AllocatorJobType.WalletIntegrityCheck, mapValue = True }
       , { mapKey = AllocatorJobType.ChargeWalletPenalty, mapValue = True }
-      , { mapKey = AllocatorJobType.ApplyPreferencePolicy, mapValue = True }
       , { mapKey = AllocatorJobType.SendScheduledSearchRequestToDriver
         , mapValue = True
         }

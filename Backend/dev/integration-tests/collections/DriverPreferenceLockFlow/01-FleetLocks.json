@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "FleetPreferencePolicy - fleet driver preference locks",
-    "description": "Fleet locks/hides driver booking preferences (PR #17842): policy save + validation, the apply job, the tier screen's preferenceControls, and every driver write that a lock blocks or allows.",
+    "name": "DriverPreferenceLock - fleet locks",
+    "description": "Fleet locks/hides driver booking preferences (PR #17842): policy save + validation, locks applied when read (no job), the tier screen's preferenceControls, and every driver write that a lock blocks or allows.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -112,7 +112,8 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('fleet_token', pm.response.json().authToken);"
             ]
           }
         }
@@ -161,6 +162,38 @@
           }
         ],
         "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleetOperatorInfo?mobileNumber={{_test_fleet_mobile}}&mobileCountryCode={{country_code_encoded}}"
+      }
+    },
+    {
+      "name": "03b - Enable Fleet Owner",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/account/verifyAccount",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{fleet_owner_id}}\",\n  \"status\": \"Approved\"\n}"
+        }
       }
     },
     {
@@ -256,31 +289,7 @@
       }
     },
     {
-      "name": "07 - Enable Driver",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable"
-      }
-    },
-    {
-      "name": "08 - Fleet Adds Driver",
+      "name": "08 - Driver Asks to Join Fleet",
       "event": [
         {
           "listen": "test",
@@ -301,18 +310,50 @@
           },
           {
             "key": "token",
-            "value": "{{dashboard_token}}"
+            "value": "{{driver_token}}"
           }
         ],
-        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/driver/{{driver_id}}/changeFleetOwner",
+        "url": "{{baseURL_namma_P}}/driver/linkToFleet",
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"newFleetOwnerId\": \"{{fleet_owner_id}}\"\n}"
+          "raw": "{\n  \"fleetOwnerId\": \"{{fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\"\n}"
         }
       }
     },
     {
-      "name": "09 - Driver Accepts Fleet",
+      "name": "09 - Fleet Approves Driver",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{fleet_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/approveDriver",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"approve\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "09b - Enable Driver",
       "event": [
         {
           "listen": "test",
@@ -329,10 +370,10 @@
         "header": [
           {
             "key": "token",
-            "value": "{{driver_token}}"
+            "value": "{{dashboard_token}}"
           }
         ],
-        "url": "{{baseURL_namma_P}}/fleet/consent"
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable"
       }
     },
     {
@@ -431,7 +472,7 @@
       }
     },
     {
-      "name": "13 - Tier Screen: wait for the policy job (protected tiers)",
+      "name": "13 - Tier Screen: the locks apply at once (protected tiers)",
       "event": [
         {
           "listen": "test",
@@ -441,17 +482,10 @@
               "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
               "var d = pm.response.json();",
               "var st = (d.preferenceControls || []).filter(function (c) { return c.preference === 'ServiceTier'; })[0] || {};",
-              "var tries = Number(pm.collectionVariables.get('_poll_tries') || 0);",
-              "if ((!st.lockedTiers || st.lockedTiers.length === 0) && tries < 30) {",
-              "  pm.collectionVariables.set('_poll_tries', tries + 1);",
-              "  var t0 = Date.now(); while (Date.now() - t0 < 2000) {}  // newman has no async sleep",
-              "  pm.execution.setNextRequest(pm.info.requestName);",
-              "} else {",
-              "  pm.collectionVariables.set('_poll_tries', 0);",
-              "  pm.test('job applied: ServiceTier locked with protected tiers', function () { pm.expect(st.locked).to.eql(true); pm.expect(st.lockedTiers).to.be.an('array').that.is.not.empty; });",
-              "  pm.collectionVariables.set('_protected_tier', st.lockedTiers[0]);",
-              "  pm.collectionVariables.set('_tier_screen', JSON.stringify(d));",
-              "}"
+              "// Locks are applied when read, so the screen shows them on the first read after the save: no job to wait for.",
+              "pm.test('ServiceTier locked with protected tiers', function () { pm.expect(st.locked).to.eql(true); pm.expect(st.lockedTiers).to.be.an('array').that.is.not.empty; });",
+              "pm.collectionVariables.set('_protected_tier', (st.lockedTiers || [])[0]);",
+              "pm.collectionVariables.set('_tier_screen', JSON.stringify(d));"
             ]
           }
         }
@@ -518,7 +552,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
-              "pm.test('errorCode is SERVICE_TIER_LOCKED_BY_FLEET', function () { pm.expect(pm.response.json().errorCode).to.eql('SERVICE_TIER_LOCKED_BY_FLEET'); });"
+              "pm.test('errorCode is DRIVER_PREFERENCE_LOCKED', function () { pm.expect(pm.response.json().errorCode).to.eql('DRIVER_PREFERENCE_LOCKED'); });"
             ]
           }
         }
@@ -583,7 +617,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
-              "pm.test('errorCode is PREFERENCE_LOCKED_BY_FLEET', function () { pm.expect(pm.response.json().errorCode).to.eql('PREFERENCE_LOCKED_BY_FLEET'); });"
+              "pm.test('errorCode is DRIVER_PREFERENCE_LOCKED', function () { pm.expect(pm.response.json().errorCode).to.eql('DRIVER_PREFERENCE_LOCKED'); });"
             ]
           }
         }
@@ -708,14 +742,16 @@
       }
     },
     {
-      "name": "21 - Cash Ride: re-sending the current value is allowed",
+      "name": "21 - Cash Ride: re-sending the current value is blocked too",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+              "// As on main, a fleet driver's cash-ride write is rejected even when it changes nothing.",
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is INVALID_REQUEST', function () { pm.expect(pm.response.json().errorCode).to.eql('INVALID_REQUEST'); });"
             ]
           }
         }
@@ -806,7 +842,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
-              "pm.test('errorCode is SERVICE_TIER_LOCKED_BY_FLEET', function () { pm.expect(pm.response.json().errorCode).to.eql('SERVICE_TIER_LOCKED_BY_FLEET'); });"
+              "pm.test('errorCode is DRIVER_PREFERENCE_LOCKED', function () { pm.expect(pm.response.json().errorCode).to.eql('DRIVER_PREFERENCE_LOCKED'); });"
             ]
           }
         }

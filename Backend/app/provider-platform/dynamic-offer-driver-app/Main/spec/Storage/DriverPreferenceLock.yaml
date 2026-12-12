@@ -1,0 +1,60 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  PreferencePolicy: Domain.Types.DriverPreferencePolicy
+
+# A single driver-preference lock contributed by one "locker" (a fleet or a campaign).
+# Resolution for a driver fetches all rows whose lockerId matches one of the driver's
+# fleet/campaign memberships, keeps the window-active ones, and merges them by `priority`
+# (highest wins per preference). Replaces the old embedded FleetConfig.preferencePolicy and
+# the campaign control_features policy as the single, normalized home for preference locks.
+DriverPreferenceLock:
+  tableName: driver_preference_lock
+
+  types:
+    LockerType:
+      enum: "Fleet, Campaign"
+
+  fields:
+    id: Id DriverPreferenceLock
+    lockerType: LockerType
+    lockerId: Text
+    policy: PreferencePolicy
+    priority: Int
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+
+  beamType:
+    policy: Data.Aeson.Value
+
+  toTType:
+    policy: Data.Aeson.toJSON policy|E
+
+  fromTType:
+    policy: Kernel.Prelude.fromMaybe (Domain.Types.DriverPreferencePolicy.PreferencePolicy [] []) (Domain.Types.DriverPreferencePolicy.decodeStoredPolicy policy)|E
+
+  sqlType:
+    lockerType: character varying (255)
+    lockerId: character varying (255)
+    policy: jsonb
+    priority: integer
+
+  default:
+    priority: "0"
+
+  constraints:
+    id: PrimaryKey
+    lockerId: "!SecondaryKey"
+
+  queries:
+    findAllByLockerId:
+      kvFunction: findAllWithKV
+      where: lockerId
+    findByLockerTypeAndLockerId:
+      kvFunction: findOneWithKV
+      where:
+        and: [lockerType, lockerId]
+
+  excludedFields:
+    - merchantOperatingCityId
+    - merchantId

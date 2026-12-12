@@ -34,6 +34,8 @@ import qualified Dashboard.Common
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.Time (Day)
+import qualified Domain.Types.DriverPreferenceLock as DPL
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DTV
@@ -52,6 +54,7 @@ import qualified Lib.IncentiveJourney.Domain.Action.Dashboard.Provider as LibPro
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3 as DBulkAssign
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
+import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as CQJourney
@@ -63,6 +66,7 @@ import SharedLogic.Allocator
   ( AllocatorJobType (..),
     BulkUserCohortMappingUploadJobData (..),
   )
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.FleetDriverSettings as FDS
 import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.IncentiveJourney.CampaignControlsCache as CampaignControlsCache
@@ -73,6 +77,7 @@ import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.DriverPreferenceLock as QDPL
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVeh
 import qualified Tools.Fields as Fields
@@ -323,16 +328,25 @@ postIncentiveJourneyCohortJourneyCreate ::
   Kernel.Types.Beckn.Context.City ->
   Common.CreateCohortJourneyMappingReq ->
   Environment.Flow Common.CreateCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyCreate merchantShortId =
-  LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId)
+postIncentiveJourneyCohortJourneyCreate merchantShortId opCity req = do
+  mbPolicy <- DPP.validateCampaignPolicy (Mg.parseControlFeatures req.controlFeatures)
+  -- The create makes the campaign's id, so its lock row can only follow it. If the row's save fails, the error is
+  -- reported and the campaign locks nothing (the row is the only record of what it locks) until it is saved again.
+  res <- LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId) opCity req
+  saveCampaignLock merchantShortId opCity res.cohortJourneyMappingId mbPolicy
+  pure res
 
 postIncentiveJourneyCohortJourneyRoll ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
   Common.RollCohortJourneyMappingReq ->
   Environment.Flow Common.RollCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyRoll merchantShortId =
-  LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId)
+postIncentiveJourneyCohortJourneyRoll merchantShortId opCity req = do
+  -- The rolled campaign's lock, read from its row: the cached controls can be a minute old.
+  mbPolicy <- fmap (.policy) <$> QDPL.findByLockerTypeAndLockerId DPL.Campaign req.cohortJourneyMappingId.getId
+  res <- LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId) opCity req
+  saveCampaignLock merchantShortId opCity res.cohortJourneyMappingId mbPolicy
+  pure res
 
 putIncentiveJourneyCohortJourneyUpdate ::
   ShortId DM.Merchant ->
@@ -340,9 +354,28 @@ putIncentiveJourneyCohortJourneyUpdate ::
   Common.UpdateCohortJourneyMappingReq ->
   Environment.Flow APISuccess
 putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity req = do
+  -- An update without controlFeatures keeps the stored ones, and so the lock. With them, the lock row is saved first:
+  -- if the update then fails, the campaign locks what was asked for instead of the update landing with the old lock.
+  whenJust req.controlFeatures $ \features -> do
+    mbPolicy <- DPP.validateCampaignPolicy (Mg.parseControlFeatures (Just features))
+    saveCampaignLock merchantShortId opCity req.cohortJourneyMappingId mbPolicy
   res <- LibProvider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity req
   CampaignControlsCache.refreshCampaignControls (cast req.cohortJourneyMappingId)
   pure res
+
+-- | The campaign's lock row: what it locks (its controlFeatures only say when). Campaign priority beats a fleet's.
+saveCampaignLock ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Id Dashboard.Common.CohortJourneyMapping ->
+  Maybe DDPP.PreferencePolicy ->
+  Environment.Flow ()
+saveCampaignLock merchantShortId opCity cjmId mbPolicy = do
+  merchant <- SMerchant.findMerchantByShortId (ShortId merchantShortId.getShortId)
+  cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign cjmId.getId campaignLockPriority mbPolicy
+  where
+    campaignLockPriority = 100
 
 getIncentiveJourneyCohortJourneyList ::
   ShortId DM.Merchant ->

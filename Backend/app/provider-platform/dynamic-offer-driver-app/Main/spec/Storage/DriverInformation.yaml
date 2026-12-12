@@ -22,6 +22,7 @@ imports:
   UpgradedTier: Domain.Types.UpgradedTier
   InitiatedBy: Domain.Types.InitiatedBy
   OnboardingType: Domain.Types.FleetOwnership
+  Lockable: Domain.Types.Lockable
 DriverInformation:
   tableName: driver_information
   types:
@@ -97,12 +98,12 @@ DriverInformation:
     canDowngradeToHatchback: Bool
     isPetModeEnabled: Bool
     canDowngradeToTaxi: Bool
-    canSwitchToRental: Bool
-    canSwitchToInterCity: Bool
-    canSwitchToIntraCity: Bool
+    canSwitchToRental: Lockable Bool
+    canSwitchToInterCity: Lockable Bool
+    canSwitchToIntraCity: Lockable Bool
     enableForAirport: AirportRestrictionType
     airportBlockExpiryTime: Maybe UTCTime
-    enableCashRide: Maybe Bool
+    enableCashRide: Lockable (Maybe Bool)
     mode: Maybe DriverMode
     aadhaarVerified: Bool
     autoPayStatus: Maybe DriverAutoPayStatus
@@ -229,6 +230,7 @@ DriverInformation:
       dlNumberHash: Maybe DbHash
 
   beamType:
+    enableCashRide: Maybe Bool
     canSwitchToRental: Maybe Bool
     canSwitchToInterCity: Maybe Bool
     canSwitchToIntraCity: Maybe Bool
@@ -255,9 +257,10 @@ DriverInformation:
     onboardingAs: character varying (255)
 
   fromTType:
-    canSwitchToRental: Kernel.Prelude.fromMaybe Kernel.Prelude.False|I
-    canSwitchToInterCity: Kernel.Prelude.fromMaybe Kernel.Prelude.False|I
-    canSwitchToIntraCity: Kernel.Prelude.fromMaybe Kernel.Prelude.True|I
+    enableCashRide: Domain.Types.Lockable.lockable|I
+    canSwitchToRental: Domain.Types.Lockable.lockable (Kernel.Prelude.fromMaybe Kernel.Prelude.False canSwitchToRental)|E
+    canSwitchToInterCity: Domain.Types.Lockable.lockable (Kernel.Prelude.fromMaybe Kernel.Prelude.False canSwitchToInterCity)|E
+    canSwitchToIntraCity: Domain.Types.Lockable.lockable (Kernel.Prelude.fromMaybe Kernel.Prelude.True canSwitchToIntraCity)|E
     enableForAirport: Kernel.Prelude.fromMaybe Domain.Types.DriverInformation.ENABLED|I
     isSpecialLocWarrior: Kernel.Prelude.fromMaybe Kernel.Prelude.False|I
     isPetModeEnabled: Kernel.Prelude.fromMaybe Kernel.Prelude.False|I
@@ -280,9 +283,10 @@ DriverInformation:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< driverBankAccountDetails|E
 
   toTType:
-    canSwitchToRental: Kernel.Prelude.Just|I
-    canSwitchToInterCity: Kernel.Prelude.Just|I
-    canSwitchToIntraCity: Kernel.Prelude.Just|I
+    enableCashRide: Domain.Types.Lockable.ownValue|I
+    canSwitchToRental: Kernel.Prelude.Just (Domain.Types.Lockable.ownValue canSwitchToRental)|E
+    canSwitchToInterCity: Kernel.Prelude.Just (Domain.Types.Lockable.ownValue canSwitchToInterCity)|E
+    canSwitchToIntraCity: Kernel.Prelude.Just (Domain.Types.Lockable.ownValue canSwitchToIntraCity)|E
     enableForAirport: Kernel.Prelude.Just|I
     isPetModeEnabled: Kernel.Prelude.Just|I
     isSpecialLocWarrior: Kernel.Prelude.Just|I

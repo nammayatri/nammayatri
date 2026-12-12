@@ -53,6 +53,7 @@ import qualified Domain.Types.HyperVergeVerification as Fields
 import qualified Domain.Types.IdfyVerification as DIV
 import qualified Domain.Types.Image as Image
 import qualified Domain.Types.InitiatedBy as DIB
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
@@ -613,9 +614,11 @@ postDriverUpdateAirCondition ::
 postDriverUpdateAirCondition (mbPersonId, _, merchantOperatingCityId) API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest {..} = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   let acUpdate = DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AirConditioned, Just isAirConditioned)]}
-  void $ DPP.enforceFleetPolicy personId merchantOperatingCityId acUpdate
+  person <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  locks <- DPP.enforcePreferenceLocks person merchantOperatingCityId acUpdate
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
-  SDO.checkAndUpdateAirConditioned False isAirConditioned personId merchantOperatingCityId cityVehicleServiceTiers Nothing True
+  whenJust (DPP.valueToSave locks DDPP.AirConditioned (Just isAirConditioned)) $ \acOn ->
+    SDO.checkAndUpdateAirConditioned False acOn personId merchantOperatingCityId cityVehicleServiceTiers Nothing True
   now <- getCurrentTime
   QDI.updateLastACStatusCheckedAt (Just now) personId
   return Success
@@ -629,9 +632,11 @@ getDriverVehicleServiceTiers ::
   )
 getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-  person <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  driverInfo <- runInReplica $ QDI.findById personId >>= fromMaybeM DriverInfoNotFound
-  vehicle <- runInReplica $ QVehicle.findById personId >>= fromMaybeM (VehicleDoesNotExist personId.getId)
+  storedPerson <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  storedInfo <- runInReplica $ QDI.findById personId >>= fromMaybeM DriverInfoNotFound
+  storedVehicle <- runInReplica $ QVehicle.findById personId >>= fromMaybeM (VehicleDoesNotExist personId.getId)
+  (fleetPolicy, locked) <- DPP.withPreferenceLocks merchantOpCityId (DPP.DriverRecords storedPerson storedInfo storedVehicle)
+  let DPP.DriverRecords person driverInfo vehicle = locked.records
   baseCityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
   -- Resolve driver location only when special-zone tier names are configured;
   -- otherwise this endpoint should avoid an extra LTS call on every preferences refresh.
@@ -645,7 +650,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
   let serviceTierACThresholds = map (\(VehicleServiceTier {..}, _) -> airConditionedThreshold) driverVehicleServiceTierTypes
   let isACCheckEnabledForCity = any isJust serviceTierACThresholds
   let isACAllowedForDriver = SDO.checkIfACAllowedForDriver driverInfo (catMaybes serviceTierACThresholds)
-  let isACWorkingForVehicle = vehicle.airConditioned /= Just False
+  let isACWorkingForVehicle = locked.airConditioned /= Just False
   let isACWorking = isACAllowedForDriver && isACWorkingForVehicle
   autoAcceptLockedByFleet <- maybe False (not . (.allowDriverToToggle)) <$> FleetDriverSettings.getDriverFleetAutoAssignConfig personId merchantOpCityId
   tierOptions <-
@@ -665,7 +670,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
           { name = translatedName,
             shortDescription = translatedShortDescription,
             longDescription = translatedLongDescription,
-            isSelected = (serviceTierType `elem` vehicle.selectedServiceTiers) || (isNonACDefault && isNonOxygenDefault),
+            isSelected = (serviceTierType `elem` locked.selectedServiceTiers) || (isNonACDefault && isNonOxygenDefault),
             isDefault = (vehicleCategory /= Just DVC.AMBULANCE) && ((vehicle.variant `elem` defaultForVehicleVariant) || isNonACDefault), -- No default in Ambulance
             isUsageRestricted = Just usageRestricted,
             priority = Just priority,
@@ -676,7 +681,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
                 API.Types.UI.DriverOnboardingV2.AutoAcceptanceInfo
                   { minWalletBalanceRequired = cfg.minWalletBalance,
                     mode = Just cfg.mode,
-                    isSelected = Just $ serviceTierType `elem` fromMaybe [] vehicle.selectedAutoAcceptTiers
+                    isSelected = Just $ serviceTierType `elem` locked.selectedAutoAcceptTiers
                   },
             ..
           }
@@ -723,14 +728,13 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
 
   airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
-  fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
   let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
       { tiers = tierOptions,
-        canSwitchToRental = if canSwitchToRental' then Just driverInfo.canSwitchToRental else Nothing,
-        canSwitchToInterCity = if canSwitchToInterCity' then Just driverInfo.canSwitchToInterCity else Nothing,
-        canSwitchToIntraCity = if canSwitchToIntraCity' then Just driverInfo.canSwitchToIntraCity else Nothing,
+        canSwitchToRental = if canSwitchToRental' then Just locked.canSwitchToRental else Nothing,
+        canSwitchToInterCity = if canSwitchToInterCity' then Just locked.canSwitchToInterCity else Nothing,
+        canSwitchToIntraCity = if canSwitchToIntraCity' then Just locked.canSwitchToIntraCity else Nothing,
         enableForAirport = effectiveAirport,
         airConditioned = mbAirConditioned,
         autoAcceptLockedByFleet = Just autoAcceptLockedByFleet,
@@ -771,14 +775,14 @@ computeAutoAcceptSignal hasAutoAssignTag vehicle driverServiceTier mbTierRequest
         -- What the client explicitly asked for via the autoAcceptance.isSelected toggle (absent on old clients).
         let mbRequestedAutoAccept = mbTierRequest >>= (.autoAcceptance) >>= (.isSelected)
             -- An active base-tier turn-off always wins over a stale autoAcceptance.isSelected:true.
-            wasBaseSelectedBefore = driverServiceTier.serviceTierType `elem` vehicle.selectedServiceTiers
+            wasBaseSelectedBefore = driverServiceTier.serviceTierType `elem` ownValue vehicle.selectedServiceTiers
             driverIsActivelyDeselectingBaseTier = wasBaseSelectedBefore && maybe False (not . (.isSelected)) mbTierRequest
             wantsAutoAccept = case cfg.mode of
               DC.AutoAcceptOnly -> maybe True (.isSelected) mbTierRequest
               DC.AutoAcceptOptional -> case mbRequestedAutoAccept of
                 Just requested -> requested && not driverIsActivelyDeselectingBaseTier
                 -- Old client, omitted the field: preserve prior state, don't derive it from base-tier selection.
-                Nothing -> driverServiceTier.serviceTierType `elem` fromMaybe [] vehicle.selectedAutoAcceptTiers
+                Nothing -> driverServiceTier.serviceTierType `elem` fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)
             -- AutoAcceptOnly's base tier mirrors wantsAutoAccept -- the VST can't exist without silent-assignment.
             shouldForceBaseTier = case cfg.mode of
               DC.AutoAcceptOnly -> wantsAutoAccept
@@ -800,8 +804,9 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
   -- Todo: Handle oxygen,ventilator here also. For now, frontend can handle
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
-  void $
-    DPP.enforceFleetPolicy personId merchantOperatingCityId $
+  driver <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  locks <-
+    DPP.enforcePreferenceLocks driver merchantOperatingCityId $
       DPP.noPreferenceUpdate
         { DPP.toggles =
             [ (DDPP.AirConditioned, (.isWorking) <$> airConditioned),
@@ -814,7 +819,12 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
             [DPP.TierUpdate t.serviceTierType t.isSelected (t.autoAcceptance >>= (.isSelected)) | t <- tiers]
         }
 
-  whenJust airConditioned $ \ac -> SDO.checkAndUpdateAirConditioned False ac.isWorking personId merchantOperatingCityId cityVehicleServiceTiers Nothing False
+  -- The app sends the whole screen back, locked values included: save only what the driver owns.
+  let sentRental = DPP.valueToSave locks DDPP.Rental canSwitchToRental
+      sentInterCity = DPP.valueToSave locks DDPP.InterCity canSwitchToInterCity
+      sentIntraCity = DPP.valueToSave locks DDPP.IntraCity canSwitchToIntraCity
+  whenJust (DPP.valueToSave locks DDPP.AirConditioned ((.isWorking) <$> airConditioned)) $ \acOn ->
+    SDO.checkAndUpdateAirConditioned False acOn personId merchantOperatingCityId cityVehicleServiceTiers Nothing False
   driverInfo <- QDI.findById personId >>= fromMaybeM DriverInfoNotFound
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
 
@@ -825,6 +835,12 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
 
     -- Needs the driver's own tags for auto-accept opt-in; duplicates a fetch fetchVehicleTierForDriverWithUsageRestriction does internally, accepted for one cheap KV lookup.
     person <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+    -- Tiers (and auto-accept) a lock adds were sent back as shown; they keep the driver's own choice.
+    (_, locked) <- DPP.withPreferenceLocks merchantOperatingCityId (DPP.DriverRecords person driverInfo vehicle)
+    let lockAddedTiers =
+          filter (`notElem` ownValue vehicle.selectedServiceTiers) locked.selectedServiceTiers
+            <> filter (`notElem` fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)) locked.selectedAutoAcceptTiers
+        ownTiers = filter (\tier -> tier.serviceTierType `notElem` lockAddedTiers) tiers
     now <- getCurrentTime
     let hasAutoAssignTag tier =
           Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show tier) (Yudhishthira.filterExpiredTags' now (fromMaybe [] person.driverTag))
@@ -835,9 +851,9 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
     driverVehicleServiceTierTypes <- fetchVehicleTierForDriverWithUsageRestriction AllowedVariants (Just driverInfo) (Just vehicle) Nothing (Just cityVehicleServiceTiers) personId merchantOperatingCityId
     tierResults <-
       driverVehicleServiceTierTypes `forM` \(driverServiceTier, isUsageRestricted) -> do
-        let isAlreadySelected = driverServiceTier.serviceTierType `elem` vehicle.selectedServiceTiers
+        let isAlreadySelected = driverServiceTier.serviceTierType `elem` ownValue vehicle.selectedServiceTiers
             isDefault = vehicle.variant `elem` driverServiceTier.defaultForVehicleVariant
-            mbServiceTierDriverRequest = find (\tier -> tier.serviceTierType == driverServiceTier.serviceTierType) tiers
+            mbServiceTierDriverRequest = find (\tier -> tier.serviceTierType == driverServiceTier.serviceTierType) ownTiers
             isSelectedByDriver = maybe isAlreadySelected (.isSelected) mbServiceTierDriverRequest
             AutoAcceptSignal {wantsAutoAccept, shouldForceBaseTier} = computeAutoAcceptSignal hasAutoAssignTag vehicle driverServiceTier mbServiceTierDriverRequest
             -- shouldForceBaseTier is gated below by isUsageRestricted+wallet like every other path -- never a bypass.
@@ -869,7 +885,7 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
     let ratingGatedTiers = [t.serviceTierType | (t, isUsageRestricted) <- driverVehicleServiceTierTypes, not isUsageRestricted, isJust t.vehicleRating]
         selectedServiceTierTypes = DL.nub $ mapMaybe fst tierResults <> ratingGatedTiers
         -- Auto-assign the fleet gave stays on while the driver keeps the tier; the base tier follows their choice.
-        fleetKeptAutoAcceptTiers = [tier | fleetLocksAutoAssign, tier <- fromMaybe [] vehicle.selectedAutoAcceptTiers, hasAutoAssignTag tier, tier `elem` selectedServiceTierTypes]
+        fleetKeptAutoAcceptTiers = [tier | fleetLocksAutoAssign, tier <- fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers), hasAutoAssignTag tier, tier `elem` selectedServiceTierTypes]
         selectedAutoAcceptTierTypes = DL.nub $ mapMaybe snd tierResults <> fleetKeptAutoAcceptTiers
     QVehicle.updateSelectedServiceTiers selectedServiceTierTypes personId
     QVehicle.updateSelectedAutoAcceptTiers selectedAutoAcceptTierTypes personId
@@ -880,7 +896,7 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
             ( \canSwitchToInterCityForAnyServiceTierSoFar (selectedServiceTier, isUsageRestricted) ->
                 if isUsageRestricted
                   then canSwitchToInterCityForAnyServiceTierSoFar
-                  else canSwitchToInterCityForAnyServiceTierSoFar || (fromMaybe driverInfo.canSwitchToInterCity canSwitchToInterCity && fromMaybe True selectedServiceTier.isIntercityEnabled)
+                  else canSwitchToInterCityForAnyServiceTierSoFar || (fromMaybe (ownValue driverInfo.canSwitchToInterCity) sentInterCity && fromMaybe True selectedServiceTier.isIntercityEnabled)
             )
             False
             driverVehicleServiceTierTypes
@@ -889,14 +905,14 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
             ( \canSwitchToRentalsForAnyServiceTierSoFar (selectedServiceTier, isUsageRestricted) ->
                 if isUsageRestricted
                   then canSwitchToRentalsForAnyServiceTierSoFar
-                  else canSwitchToRentalsForAnyServiceTierSoFar || (fromMaybe driverInfo.canSwitchToRental canSwitchToRental && fromMaybe True selectedServiceTier.isRentalsEnabled)
+                  else canSwitchToRentalsForAnyServiceTierSoFar || (fromMaybe (ownValue driverInfo.canSwitchToRental) sentRental && fromMaybe True selectedServiceTier.isRentalsEnabled)
             )
             False
             driverVehicleServiceTierTypes
 
         canSwitchToIntraCity' =
           if any (\(st, _) -> st.vehicleCategory == Just DVC.CAR) driverVehicleServiceTierTypes && (canSwitchToInterCity' || canSwitchToRental')
-            then fromMaybe driverInfo.canSwitchToIntraCity canSwitchToIntraCity
+            then fromMaybe (ownValue driverInfo.canSwitchToIntraCity) sentIntraCity
             else True
 
     QDI.updateRentalInterCityAndIntraCitySwitch canSwitchToRental' canSwitchToInterCity' canSwitchToIntraCity' personId

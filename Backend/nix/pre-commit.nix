@@ -204,6 +204,69 @@
       });
     };
 
+    driver-preference-locks = {
+      enable = true;
+      name = "driver-preference-locks";
+      description = "Driver preference columns and tags can be locked by a fleet or campaign, so code reads them through SharedLogic.DriverPreferenceLocks and a driver's own change is checked by enforcePreferenceLocks";
+      types = [ "file" ];
+      pass_filenames = true;
+      files = "Backend/app/provider-platform/dynamic-offer-driver-app/Main/src/(Domain|SharedLogic)/.*\\.hs$";
+      entry = lib.getExe (pkgs.writeShellApplication {
+        name = "driver-preference-locks";
+        text = ''
+          src=Backend/app/provider-platform/dynamic-offer-driver-app/Main/src
+          # The compiler stops a plain read of a preference column (Domain.Types.Lockable). Left to check: taking the value out
+          # of that type on purpose, a query that writes one, and a preference tag by name.
+          direct_use='(^|[^A-Za-z0-9_])(ownValue|lockable)([^A-Za-z0-9_]|$)|update(SelectedServiceTiers|SelectedAutoAcceptTiers|AutoAcceptTiers|RentalInterCityAndIntraCitySwitch|EnableCashRide)|[uU]pdateAirConditioned|updateDriverInformation[[:space:]]|"(AutoAssign|AreaPreferenceEnabled|DistancePreferenceEnabled)"|(autoAssign|areaPreferenceEnabled|distancePreferenceEnabled)TagName'
+          # How many lines of a file may use them directly, and why. Uses that decide or show something don't belong here.
+          allowed="
+          SharedLogic/DriverPreferenceLocks.hs any applies the locks
+          SharedLogic/DriverPreferencePolicy.hs any checks changes against the locks, writes join defaults
+          SharedLogic/DriverPool/DriverPoolDataBuilder.hs any puts the locks into the pool data
+          SharedLogic/DriverPool/LTSDataSync.hs any syncs the pool data
+          SharedLogic/DriverPool/DriverPoolMigrations.hs any backfills the pool data
+          SharedLogic/DriverPool/AreaPreference.hs any defines the area and distance tags
+          Domain/Action/Dashboard/Fleet/Driver.hs 4 ops: the fleet's own settings
+          Domain/Action/Dashboard/Management/Driver.hs 6 ops: changes to a driver
+          Domain/Action/Dashboard/RideBooking/Driver.hs 5 backfills an empty tier list, locked association
+          Domain/Action/UI/Driver.hs 14 saves the driver's own changes after the check
+          Domain/Action/UI/DriverAreaPreference.hs 2 saves the driver's own changes after the check
+          Domain/Action/UI/DriverOnboardingV2.hs 15 locked rows in the GET, saves the driver's own changes after the check, keeps own tiers a lock added
+          Domain/Action/UI/Registration.hs 4 a new driver's row
+          Domain/Types/Lockable.hs 6 defines the type
+          SharedLogic/Allocator/Jobs/SendSearchRequestToDrivers/Handle/Internal/DriverPoolUnified.hs 1 reads the pool data
+          SharedLogic/BehaviourManagement/ConsequenceDispatcher.hs 4 system: auto-accept penalty
+          SharedLogic/CallBAP.hs 3 a vehicle built from a ride
+          SharedLogic/DriverOnboarding.hs 9 a new vehicle's row, writes AC after the caller's check
+          SharedLogic/FleetDriverSettings.hs 17 system: the fleet's auto-assign settings
+          SharedLogic/VehicleServiceTier.hs 11 system: recomputes tiers, low-wallet removal
+          "
+          fail=0
+          for f in "$@"; do
+            budget=$(printf '%s\n' "$allowed" | awk -v f="''${f#"$src"/}" '$1 == f { print $2 }')
+            if [ "$budget" = any ]; then continue; fi
+            hits=$(grep -nE -- "$direct_use" "$f" | grep -vE '^[0-9]+:[[:space:]]*(--|import[[:space:]])' || true)
+            if [ -z "$hits" ]; then continue; fi
+            count=$(printf '%s\n' "$hits" | wc -l)
+            if [ "$count" -gt "''${budget:-0}" ]; then
+              echo "ERROR: $f uses driver preferences directly on $((count)) lines, ''${budget:-0} allowed:"
+              echo "$hits"
+              fail=1
+            fi
+          done
+          if [ "$fail" -ne 0 ]; then
+            echo
+            echo "A fleet or campaign may lock these preferences, so the driver's own row can be wrong:"
+            echo "  • to show or decide something, read through SharedLogic.DriverPreferenceLocks (findWithPreferenceLocks / withPreferenceLocks / hasTierSelected), not ownValue"
+            echo "  • before saving a driver's own change, call SharedLogic.DriverPreferencePolicy.enforcePreferenceLocks"
+            echo "  • to write back to the DB, or for a change by ops or the system, use the plain row and raise the file's number,"
+            echo "    with the reason, in the driver-preference-locks hook of Backend/nix/pre-commit.nix"
+            exit 1
+          fi
+        '';
+      });
+    };
+
     pre-push-build = {
       enable = true;
       name = "pre-push-build";

@@ -159,6 +159,7 @@ import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.DriverLocation as DDL
 import qualified Domain.Types.DriverOperatorAssociation as Fields
 import qualified Domain.Types.DriverPanCard as DPanCard
+import qualified Domain.Types.DriverPreferenceLock as DPL
 import Domain.Types.DriverRCAssociation
 import qualified Domain.Types.DriverReferral as Fields
 import qualified Domain.Types.DriverRidePayoutBankAccount as DRPB
@@ -184,6 +185,7 @@ import qualified Domain.Types.FleetRCAssociation as Fields
 import qualified Domain.Types.FleetRouteAssociation as Fields
 import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Location as DLoc
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPushNotification as Fields
@@ -250,6 +252,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as SVehicleDocs
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
@@ -293,6 +296,7 @@ import qualified Storage.Queries.DriverLicense as QDriverLicense
 import qualified Storage.Queries.DriverOperatorAssociation as DOV
 import qualified Storage.Queries.DriverOperatorAssociationExtra as QDOAExtra
 import qualified Storage.Queries.DriverPanCard as QPanCard
+import qualified Storage.Queries.DriverPreferenceLock as QDPL
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.DriverRCAssociation as QRCAssociation
 import qualified Storage.Queries.DriverRCAssociationExtra as DRCAE
@@ -1768,8 +1772,9 @@ getDriverFleetDriverAssociation merchantShortId opCity mbIsActive mbLimit mbOffs
     filterDriversByServiceTier Nothing drivers = pure drivers
     filterDriversByServiceTier (Just tierText) (fdaList, personList, driverInfoList) = do
       vehicles <- QVehicle.findAllByDriverIds (map (.id) personList)
-      let vehicleMap = Map.fromList [(v.driverId, v) | v <- vehicles]
-          keepFunc (_fda, person, _info) = maybe False (\v -> any (\st -> show st == tierText) v.selectedServiceTiers) (Map.lookup person.id vehicleMap)
+      lockedDrivers <- DPLocks.findAllWithPreferenceLocks (DPLocks.driverRecords personList driverInfoList vehicles)
+      let tiersByDriver = Map.fromList [(locked.records.vehicle.driverId, locked.selectedServiceTiers) | locked <- lockedDrivers]
+          keepFunc (_fda, person, _info) = maybe False (any (\st -> show st == tierText)) (Map.lookup person.id tiersByDriver)
           filteredTriples = filter keepFunc (zip3 fdaList personList driverInfoList)
       pure $ unzip3 filteredTriples
 
@@ -1781,6 +1786,7 @@ getDriverFleetDriverAssociation merchantShortId opCity mbIsActive mbLimit mbOffs
           from = fromMaybe defaultFrom mbFrom
           to = fromMaybe now mbTo
       forM (zip driverListWithInfo fdaList) $ \((driver, driverInfo'), fda) -> do
+        mbLockedFda <- DPLocks.lockCashRide driverInfo' (Just fda)
         let fleetOwnerId = fda.fleetOwnerId
         let (fleetOwnerName, fleetName) = fromMaybe ("", Nothing) (Map.lookup fleetOwnerId fleetOwnerNameMap)
         driverRCAssociation <- QRCAssociation.findAllActiveAndInactiveAssociationsByDriverId driver.id
@@ -1932,7 +1938,7 @@ getDriverFleetDriverAssociation merchantShortId opCity mbIsActive mbLimit mbOffs
                   responseReason = responseReason,
                   driverDob = driverDob,
                   failedRules = failedRules,
-                  enableCashRide = Just (fromMaybe True fda.enableCashRide)
+                  enableCashRide = Just (fromMaybe True (mbLockedFda >>= ownValue . (.enableCashRide)))
                 }
         pure ls
     getVehicleDetails ::
@@ -2024,6 +2030,10 @@ getDriverFleetVehicleAssociation merchantShortId opCity mbLimit mbOffset mbVehic
       allPersons <- if null allDriverIds then pure [] else mapM QPerson.findById allDriverIds
       let vehicleMap = Map.fromList [(vId, v) | (vId, mv) <- zip allDriverIds allVehicles, Just v <- [mv]]
       let personMap = Map.fromList [(pId, p) | (pId, mp) <- zip allDriverIds allPersons, Just p <- [mp]]
+      -- The drivers' service tiers with their locks applied, read for the whole page at once.
+      allDriverInfos <- if null allDriverIds then pure [] else QDriverInfo.findAllByDriverIds (map (.getId) allDriverIds)
+      lockedDrivers <- DPLocks.findAllWithPreferenceLocks (DPLocks.driverRecords (Map.elems personMap) allDriverInfos (Map.elems vehicleMap))
+      let lockedTiersByDriver = Map.fromList [(locked.records.vehicle.driverId, locked.selectedServiceTiers) | locked <- lockedDrivers]
 
       -- Group persons by merchant operating city and batch fetch service tiers
       let merchantOpCityIds = nub $ catMaybes [Map.lookup dId personMap >>= \p -> Just p.merchantOperatingCityId | dId <- allDriverIds]
@@ -2109,9 +2119,10 @@ getDriverFleetVehicleAssociation merchantShortId opCity mbLimit mbOffset mbVehic
                 mbPerson = Map.lookup (Id @DP.Person driverIdText) personMap
             case (mbVehicle, mbPerson) of
               (Just vehicle, Just person) -> do
+                let selectedTiers = Map.findWithDefault [] vehicle.driverId lockedTiersByDriver
                 let cityVehicleServiceTiers = fromMaybe [] $ Map.lookup person.merchantOperatingCityId serviceTiersByCity
-                let serviceTiers = map (\st -> maybe (show st) (.name) (find (\vst -> vst.serviceTierType == st) cityVehicleServiceTiers)) vehicle.selectedServiceTiers
-                    mbServiceTier = find (\vst -> maybe False (`elem` vehicle.selectedServiceTiers) (Just vst.serviceTierType)) cityVehicleServiceTiers
+                let serviceTiers = map (\st -> maybe (show st) (.name) (find (\vst -> vst.serviceTierType == st) cityVehicleServiceTiers)) selectedTiers
+                    mbServiceTier = find (\vst -> maybe False (`elem` selectedTiers) (Just vst.serviceTierType)) cityVehicleServiceTiers
                     iconURL = mbServiceTier >>= (.vehicleIconUrl) >>= \url -> Just $ show url
                 pure (serviceTiers, iconURL)
               _ -> pure ([], Nothing)
@@ -5104,7 +5115,8 @@ postDriverFleetScheduledBookingAssign merchantShortId opCity fleetOwnerId Common
   unless (fleetDriverAssociation.fleetOwnerId == fleetOwnerId) $ throwError (InvalidRequest "Driver does not belong to this fleet owner")
   -- Driver's selected service tiers must include booking's service tier (drivers can downgrade variant)
   vehicle <- QVehicle.findById driverPersonId >>= fromMaybeM (VehicleNotFound driverPersonId.getId)
-  unless (booking.vehicleServiceTier `elem` vehicle.selectedServiceTiers) $ throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
+  servesTier <- DPLocks.hasTierSelected vehicle booking.vehicleServiceTier
+  unless servesTier $ throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
   void $ UIDriver.acceptScheduledBooking (driverPersonId, merchant.id, merchantOpCityId) clientId (Id bookingId) (Just DRide.AssignedByFleetOwner)
   pure Success
 
@@ -5153,7 +5165,8 @@ postDriverFleetScheduledBookingReassign merchantShortId _opCity fleetOwnerId Com
 
   -- 2b. New driver's selected service tiers must include booking's service tier (drivers can downgrade variant)
   newDriverVehicle <- QVehicle.findById newDriverPersonId >>= fromMaybeM (VehicleNotFound newDriverPersonId.getId)
-  unless (oldBooking.vehicleServiceTier `elem` newDriverVehicle.selectedServiceTiers) $ throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
+  servesTier <- DPLocks.hasTierSelected newDriverVehicle oldBooking.vehicleServiceTier
+  unless servesTier $ throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
   newDriver <- QPerson.findById newDriverPersonId >>= fromMaybeM (PersonNotFound newDriverPersonId.getId)
 
   -- 3. Validate ride status
@@ -5405,6 +5418,7 @@ getDriverFleetConfig ::
 getDriverFleetConfig merchantShortId opCity requestorId mbFleetOwnerId = do
   (_, _, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
   mbFleetConfig <- QFC.findByPrimaryKey fleetOwner.id
+  mbLockRow <- QDPL.findByLockerTypeAndLockerId DPL.Fleet fleetOwner.id.getId
   let autoAssign = fromMaybe defaultAutoAssignConfig (mbFleetConfig >>= (.autoAssign))
   pure $
     Common.FleetDriverControlsConfigRes
@@ -5413,7 +5427,7 @@ getDriverFleetConfig merchantShortId opCity requestorId mbFleetOwnerId = do
         allowCancellationByDriver = maybe True (.allowCancellationByDriver) mbFleetConfig,
         ignoreDriverAreaAndDistancePreference = autoAssign.disableDriverAreaAndDistancePreference,
         fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority),
-        preferencePolicy = Just $ DPP.addDefaultCashRideLock (mbFleetConfig >>= (.preferencePolicy))
+        preferencePolicy = Just (DPLocks.fleetDriverPolicy mbLockRow)
       }
 
 postDriverFleetConfigUpdate ::
@@ -5426,50 +5440,53 @@ postDriverFleetConfigUpdate ::
 postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId req = do
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
   whenJust req.fleetPoolingPriority $ validatePoolingPrioritySpecialLocations merchantOpCityId
+  whenJust req.preferencePolicy DPP.validatePreferencePolicy
   mbExisting <- QFC.findByPrimaryKey fleetOwner.id
-  DPP.saveFleetPolicy merchant.id merchantOpCityId fleetOwner.id req.preferencePolicy $ do
-    let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
-        autoAssign =
-          DFC.AutoAssignConfig
-            { defaultOn = fromMaybe current.defaultOn req.autoAssignDefaultOn,
-              allowDriverToToggle = fromMaybe current.allowDriverToToggle req.allowDriverToToggleAutoAssign,
-              disableDriverAreaAndDistancePreference = fromMaybe current.disableDriverAreaAndDistancePreference req.ignoreDriverAreaAndDistancePreference
-            }
-        nonEmptyPriority (FleetPoolingPriority priorities) = if Map.null priorities then Nothing else Just (FleetPoolingPriority priorities)
-        poolingPriority stored = maybe stored nonEmptyPriority req.fleetPoolingPriority
-    case mbExisting of
-      Just existing -> do
-        QFC.updateDriverControls
-          (Just autoAssign)
-          (fromMaybe existing.allowCancellationByDriver req.allowCancellationByDriver)
-          (poolingPriority existing.fleetPoolingPriority)
-          (existing.merchantId <|> Just merchant.id)
-          (existing.merchantOperatingCityId <|> Just merchantOpCityId)
-          fleetOwner.id
-      Nothing -> do
-        now <- getCurrentTime
-        QFC.create
-          DFC.FleetConfig
-            { allowAutomaticRoundTripAssignment = False,
-              allowEndingMidRoute = False,
-              allowStartRideFromQR = False,
-              blacklistCoinEvents = Nothing,
-              directlyStartFirstTripAssignment = True,
-              endRideDistanceThreshold = 100,
-              fleetOwnerId = fleetOwner.id,
-              rideEndApproval = False,
-              unlinkDriverAndVehicleOnTripTermination = True,
-              autoAssign = Just autoAssign,
-              allowCancellationByDriver = fromMaybe True req.allowCancellationByDriver,
-              fleetPoolingPriority = poolingPriority Nothing,
-              preferencePolicy = Nothing,
-              merchantId = Just merchant.id,
-              merchantOperatingCityId = Just merchantOpCityId,
-              createdAt = now,
-              updatedAt = now
-            }
+  let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
+      autoAssign =
+        DFC.AutoAssignConfig
+          { defaultOn = fromMaybe current.defaultOn req.autoAssignDefaultOn,
+            allowDriverToToggle = fromMaybe current.allowDriverToToggle req.allowDriverToToggleAutoAssign,
+            disableDriverAreaAndDistancePreference = fromMaybe current.disableDriverAreaAndDistancePreference req.ignoreDriverAreaAndDistancePreference
+          }
+      nonEmptyPriority (FleetPoolingPriority priorities) = if Map.null priorities then Nothing else Just (FleetPoolingPriority priorities)
+      poolingPriority stored = maybe stored nonEmptyPriority req.fleetPoolingPriority
+  case mbExisting of
+    Just existing ->
+      QFC.updateDriverControls
+        (Just autoAssign)
+        (fromMaybe existing.allowCancellationByDriver req.allowCancellationByDriver)
+        (poolingPriority existing.fleetPoolingPriority)
+        (existing.merchantId <|> Just merchant.id)
+        (existing.merchantOperatingCityId <|> Just merchantOpCityId)
+        fleetOwner.id
+    Nothing -> do
+      now <- getCurrentTime
+      QFC.create
+        DFC.FleetConfig
+          { allowAutomaticRoundTripAssignment = False,
+            allowEndingMidRoute = False,
+            allowStartRideFromQR = False,
+            blacklistCoinEvents = Nothing,
+            directlyStartFirstTripAssignment = True,
+            endRideDistanceThreshold = 100,
+            fleetOwnerId = fleetOwner.id,
+            rideEndApproval = False,
+            unlinkDriverAndVehicleOnTripTermination = True,
+            autoAssign = Just autoAssign,
+            allowCancellationByDriver = fromMaybe True req.allowCancellationByDriver,
+            fleetPoolingPriority = poolingPriority Nothing,
+            merchantId = Just merchant.id,
+            merchantOperatingCityId = Just merchantOpCityId,
+            createdAt = now,
+            updatedAt = now
+          }
   invalidateConfigInMem LYT.FleetConfig
+  -- The fleet's preference lock lives in driver_preference_lock (priority below any campaign's).
+  DPP.saveDriverPrefLock merchant.id merchantOpCityId DPL.Fleet fleetOwner.id.getId fleetLockPriority req.preferencePolicy
   pure Success
+  where
+    fleetLockPriority = 10
 
 validatePoolingPrioritySpecialLocations :: Id DMOC.MerchantOperatingCity -> FleetPoolingPriority -> Flow ()
 validatePoolingPrioritySpecialLocations merchantOpCityId priority = do
@@ -5504,12 +5521,12 @@ getDriverFleetDriverAutoAssign ::
   Flow Common.DriverAutoAssignStatusRes
 getDriverFleetDriverAutoAssign merchantShortId opCity requestorId driverId mbFleetOwnerId = do
   (merchantOpCityId, fleetOwner, driver, cityTiers) <- getFleetAutoAssignDriver merchantShortId opCity requestorId driverId mbFleetOwnerId
-  vehicle <- QVehicle.findById driver.id >>= fromMaybeM (VehicleNotFound driver.id.getId)
+  locked <- DPLocks.findWithPreferenceLocks driver.id >>= fromMaybeM (VehicleNotFound driver.id.getId)
   mbAutoAssign <- QFDAExtra.getFleetAutoAssignConfig fleetOwner.id.getId merchantOpCityId
   now <- getCurrentTime
-  let tags = Yudhishthira.filterExpiredTags' now (fromMaybe [] driver.driverTag)
-      eligibleTiers = FDS.vehicleAutoAcceptTiers cityTiers vehicle
-      enabledTiers = [tier | tier <- eligibleTiers, tier `elem` fromMaybe [] vehicle.selectedAutoAcceptTiers, show tier `elem` FDS.autoAssignedTiers tags]
+  let tags = Yudhishthira.filterExpiredTags' now (fromMaybe [] locked.driverTag)
+      eligibleTiers = FDS.vehicleAutoAcceptTiers cityTiers locked.records.vehicle
+      enabledTiers = [tier | tier <- eligibleTiers, tier `elem` locked.selectedAutoAcceptTiers, show tier `elem` FDS.autoAssignedTiers tags]
   pure $
     Common.DriverAutoAssignStatusRes
       { enabled = not (null enabledTiers),

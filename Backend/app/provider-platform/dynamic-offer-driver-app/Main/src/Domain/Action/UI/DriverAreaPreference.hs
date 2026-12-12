@@ -53,9 +53,10 @@ getDriverAreaPreferenceGetInfo (mbPersonId, _, merchantOpCityId) = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   minCells <- getMinCells merchantOpCityId
   fleetDisablesPreference <- isAreaPreferenceDisabledByFleet merchantOpCityId personId
-  fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
+  fleetPolicy <- DPP.getDriverPreferenceLocks person merchantOpCityId
   let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy
-  pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells person.driverTag
+  mbLocked <- DPP.findWithPreferenceLocks personId
+  pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells (maybe person.driverTag (.driverTag) mbLocked)
 
 postDriverAreaPreferenceUpdateInfo ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -71,9 +72,9 @@ postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
   when (fleetDisablesPreference && req.enabled == Just True) $
     throwError AreaPreferenceDisabledByFleet
   let sentEnabled = req.enabled <|> (True <$ req.selection)
-  fleetPolicy <-
-    DPP.enforceFleetPolicy personId merchantOpCityId DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AreaPreference, sentEnabled)]}
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  fleetPolicy <-
+    DPP.enforcePreferenceLocks person merchantOpCityId DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AreaPreference, sentEnabled)]}
   minCells <- getMinCells merchantOpCityId
   mbPref <- mapM (validateSelection merchantOpCityId minCells) req.selection
   let existingTags = fromMaybe [] person.driverTag
@@ -84,7 +85,8 @@ postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
               retained = filter (\t -> maybe True (`notElem` clearedNames) (tagNameOf t)) existingTags
               newTags = [LYT.TagNameValueExpiry (name <> "#" <> value) | (name, value) <- AreaPref.tagNamesForSelection pref]
            in retained <> newTags
-      updatedTags = maybe tagsAfterSelection (`setEnabledTag` tagsAfterSelection) req.enabled
+      -- A locked on/off sent back unchanged keeps the driver's own setting.
+      updatedTags = maybe tagsAfterSelection (`setEnabledTag` tagsAfterSelection) (DPP.valueToSave fleetPolicy DDPP.AreaPreference req.enabled)
   QPerson.updateDriverTag (if null updatedTags then Nothing else Just updatedTags) personId
   let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy
   pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells (Just updatedTags)

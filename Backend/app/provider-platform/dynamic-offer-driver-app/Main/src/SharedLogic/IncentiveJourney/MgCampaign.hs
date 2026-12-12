@@ -13,15 +13,21 @@ module SharedLogic.IncentiveJourney.MgCampaign
     clearMgOptedInOnDriverInfo,
     MgPerkSource (..),
     resolveMgPerkSource,
+    resolveMgPerkSourceForPerson,
     resolveMgPerkSourceAt,
     resolveMgPerkSourceFromDriverTags,
     extractIjCampaignMemberships,
+    isIjCampaignTag,
+    campaignControlsFromTags,
+    membershipsFromTags,
     mgForbidsDriverCancellation,
     mgPoolingPriorityValue,
     mgAutoAssignValue,
     mgAutoAssignConfig,
     mgAutoAssignMinFare,
     mgAutoAssignConfigFromSnapshot,
+    mgPreferencePolicyValue,
+    isAssuredLabelActive,
     -- Legacy alias used by older call sites during transition.
     syncMgCampaignSnapshot,
   )
@@ -69,7 +75,8 @@ data MgPerkSource
         perksActive :: Bool,
         cancelPerkActive :: Bool,
         autoAssignPerkActive :: Bool,
-        poolingPerkActive :: Bool
+        poolingPerkActive :: Bool,
+        preferencePolicyPerkActive :: Bool
       }
   deriving (Show)
 
@@ -280,6 +287,13 @@ membershipsFromTags =
             _ -> []
       )
 
+-- | Controls of the enabled campaigns in these tags.
+campaignControlsFromTags :: BeamFlow m r => UTCTime -> [LYT.TagNameValueExpiry] -> m [CampaignControls]
+campaignControlsFromTags now tags = do
+  mbControls <- forM (membershipsFromTags (YUtils.filterExpiredTags' now tags)) $ \membership ->
+    getCampaignControls (Id membership.cjmId)
+  pure $ filter (.enabled) (catMaybes mbControls)
+
 -- | Resolve from converted driverTags JSON (allocator hot path). Merges multi-campaign tags.
 resolveMgPerkSourceFromDriverTags ::
   (BeamFlow m r, EsqDBFlow m r, CacheFlow m r, MonadFlow m) =>
@@ -343,7 +357,10 @@ resolveFromControls localTime membership optedIn = \case
                 autoAssign = controls.autoAssign,
                 autoAssignEnableIn = controls.autoAssignEnableIn,
                 poolingPriority = controls.poolingPriority,
-                poolingEnableIn = controls.poolingEnableIn
+                poolingEnableIn = controls.poolingEnableIn,
+                preferencePolicy = controls.preferencePolicy,
+                preferencePolicyEnableIn = controls.preferencePolicyEnableIn,
+                showAssuredLabel = controls.showAssuredLabel
               }
           -- Membership (fleet slot) once startDate <= now; enableIn gates each perk separately.
           membershipActive =
@@ -354,21 +371,23 @@ resolveFromControls localTime membership optedIn = \case
           cancelPerkActive = membershipActive && windowOk snap.cancelEnableIn
           autoAssignPerkActive = membershipActive && windowOk snap.autoAssignEnableIn
           poolingPerkActive = membershipActive && windowOk snap.poolingEnableIn
+          preferencePolicyPerkActive = membershipActive && windowOk snap.preferencePolicyEnableIn
        in CampaignMember
             { snapshot = snap,
               perksActive = membershipActive,
               cancelPerkActive = cancelPerkActive,
               autoAssignPerkActive = autoAssignPerkActive,
-              poolingPerkActive = poolingPerkActive
+              poolingPerkActive = poolingPerkActive,
+              preferencePolicyPerkActive = preferencePolicyPerkActive
             }
 
--- | Merge multi-campaign perk sources: cancel forbidden if any forbids; first AA / pooling wins.
+-- | Merge multi-campaign perk sources: cancel forbidden if any forbids; first AA / pooling / preference policy wins.
 mergePerkSources :: MgPerkSource -> MgPerkSource -> MgPerkSource
 mergePerkSources UseNoCampaign other = other
 mergePerkSources other UseNoCampaign = other
 mergePerkSources
-  (CampaignMember a activeA cancelA aaA poolA)
-  (CampaignMember b activeB cancelB aaB poolB) =
+  (CampaignMember a activeA cancelA aaA poolA prefA)
+  (CampaignMember b activeB cancelB aaB poolB prefB) =
     let active = activeA || activeB
         allowCancel =
           case (cancelA, cancelB) of
@@ -376,6 +395,8 @@ mergePerkSources
             (True, False) -> a.allowCancellationByDriver
             (False, True) -> b.allowCancellationByDriver
             (False, False) -> True
+        -- Only an in-window campaign's policy: a closed one's locks must not leak through.
+        policyFrom = listToMaybe [s | (True, s) <- [(prefA, a), (prefB, b)], isJust s.preferencePolicy]
         snap :: Mg.MgCampaignSnapshot
         snap =
           a
@@ -384,14 +405,19 @@ mergePerkSources
               MgCampaignSnapshot.poolingPriority = (if poolA then a.poolingPriority else Nothing) <|> (if poolB then b.poolingPriority else Nothing) <|> a.poolingPriority <|> b.poolingPriority,
               MgCampaignSnapshot.cancelEnableIn = if cancelA then a.cancelEnableIn else if cancelB then b.cancelEnableIn else a.cancelEnableIn,
               MgCampaignSnapshot.autoAssignEnableIn = if aaA then a.autoAssignEnableIn else if aaB then b.autoAssignEnableIn else a.autoAssignEnableIn,
-              MgCampaignSnapshot.poolingEnableIn = if poolA then a.poolingEnableIn else if poolB then b.poolingEnableIn else a.poolingEnableIn
+              MgCampaignSnapshot.poolingEnableIn = if poolA then a.poolingEnableIn else if poolB then b.poolingEnableIn else a.poolingEnableIn,
+              MgCampaignSnapshot.preferencePolicy = policyFrom >>= (.preferencePolicy),
+              MgCampaignSnapshot.preferencePolicyEnableIn =
+                maybe a.preferencePolicyEnableIn (.preferencePolicyEnableIn) policyFrom,
+              MgCampaignSnapshot.showAssuredLabel = a.showAssuredLabel || b.showAssuredLabel
             }
      in CampaignMember
           { snapshot = snap,
             perksActive = active,
             cancelPerkActive = cancelA || cancelB,
             autoAssignPerkActive = aaA || aaB,
-            poolingPerkActive = poolA || poolB
+            poolingPerkActive = poolA || poolB,
+            preferencePolicyPerkActive = prefA || prefB
           }
 
 resolveMgPerkSourceAt :: UTCTime -> Maybe DI.DriverInformation -> MgPerkSource
@@ -410,25 +436,48 @@ resolveMgPerkSource ::
 resolveMgPerkSource merchantOpCityId mbInfo = do
   case mbInfo of
     Nothing -> pure UseNoCampaign
-    Just info -> do
-      mbPerson <- QPerson.findById info.driverId
-      transporterConfig <-
-        getOneConfig
-          (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
-          Nothing
-      now <- getCurrentTime
-      localTime <- case transporterConfig of
-        Just tc -> getLocalCurrentTime tc.timeDiffFromUtc
-        Nothing -> pure now
-      case mbPerson >>= (.driverTag) of
-        Just tags -> do
-          -- Drop expired IJCampaign tags (Assigned must be written with UCM/streak expiry).
-          let memberships = membershipsFromTags (YUtils.filterExpiredTags' now tags)
-          sources <- forM memberships $ \membership -> do
-            mbControls <- getCampaignControls (Id membership.cjmId)
-            pure $ resolveFromControls localTime membership True mbControls
-          pure $ foldl' mergePerkSources UseNoCampaign sources
-        Nothing -> pure UseNoCampaign
+    Just info -> QPerson.findById info.driverId >>= resolveMgPerkSourceForPerson merchantOpCityId
+
+-- | For a caller that already read the driver.
+resolveMgPerkSourceForPerson ::
+  (MonadFlow m, BeamFlow m r, EsqDBFlow m r, CacheFlow m r, EsqDBReplicaFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
+  Maybe Person.Person ->
+  m MgPerkSource
+resolveMgPerkSourceForPerson merchantOpCityId mbPerson = do
+  transporterConfig <-
+    getOneConfig
+      (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
+      Nothing
+  now <- getCurrentTime
+  localTime <- case transporterConfig of
+    Just tc -> getLocalCurrentTime tc.timeDiffFromUtc
+    Nothing -> pure now
+  case mbPerson >>= (.driverTag) of
+    Just tags -> do
+      -- Drop expired IJCampaign tags (Assigned must be written with UCM/streak expiry).
+      let memberships = membershipsFromTags (YUtils.filterExpiredTags' now tags)
+      sources <- forM memberships $ \membership -> do
+        mbControls <- getCampaignControls (Id membership.cjmId)
+        pure $ resolveFromControls localTime membership True mbControls
+      pure $ foldl' mergePerkSources UseNoCampaign sources
+    Nothing -> pure UseNoCampaign
+
+isAssuredLabelActive :: MgPerkSource -> Bool
+isAssuredLabelActive = \case
+  UseNoCampaign -> False
+  CampaignMember {snapshot, autoAssignPerkActive, poolingPerkActive} ->
+    snapshot.showAssuredLabel
+      && ( (autoAssignPerkActive && isJust snapshot.autoAssign)
+             || (poolingPerkActive && isJust snapshot.poolingPriority)
+         )
+
+mgPreferencePolicyValue :: MgPerkSource -> Maybe A.Value
+mgPreferencePolicyValue = \case
+  UseNoCampaign -> Nothing
+  CampaignMember {preferencePolicyPerkActive, snapshot}
+    | preferencePolicyPerkActive -> snapshot.preferencePolicy
+    | otherwise -> Nothing
 
 mgForbidsDriverCancellation :: MgPerkSource -> Maybe Bool
 mgForbidsDriverCancellation = \case

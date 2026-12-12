@@ -4,6 +4,7 @@
 module Storage.Queries.OrphanInstances.Vehicle where
 
 import qualified Data.Aeson
+import qualified Domain.Types.Lockable
 import qualified Domain.Types.Vehicle
 import qualified Domain.Types.VehicleVariant
 import Kernel.Beam.Functions
@@ -20,7 +21,7 @@ instance FromTType' Beam.Vehicle Domain.Types.Vehicle.Vehicle where
     pure $
       Just
         Domain.Types.Vehicle.Vehicle
-          { airConditioned = airConditioned,
+          { airConditioned = Domain.Types.Lockable.lockable airConditioned,
             capacity = capacity,
             category = Domain.Types.VehicleVariant.getVehicleCategory category variant,
             color = color,
@@ -37,8 +38,8 @@ instance FromTType' Beam.Vehicle Domain.Types.Vehicle.Vehicle where
             registrationCategory = registrationCategory,
             registrationNo = registrationNo,
             ruleBasedUpgradeTiers = (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< ruleBasedUpgradeTiers,
-            selectedAutoAcceptTiers = selectedAutoAcceptTiers,
-            selectedServiceTiers = selectedServiceTiers,
+            selectedAutoAcceptTiers = Domain.Types.Lockable.lockable selectedAutoAcceptTiers,
+            selectedServiceTiers = Domain.Types.Lockable.lockable selectedServiceTiers,
             size = size,
             variant = variant,
             vehicleClass = vehicleClass,
@@ -56,7 +57,7 @@ instance FromTType' Beam.Vehicle Domain.Types.Vehicle.Vehicle where
 instance ToTType' Beam.Vehicle Domain.Types.Vehicle.Vehicle where
   toTType' (Domain.Types.Vehicle.Vehicle {..}) = do
     Beam.VehicleT
-      { Beam.airConditioned = airConditioned,
+      { Beam.airConditioned = Domain.Types.Lockable.ownValue airConditioned,
         Beam.capacity = capacity,
         Beam.category = category,
         Beam.color = color,
@@ -73,8 +74,8 @@ instance ToTType' Beam.Vehicle Domain.Types.Vehicle.Vehicle where
         Beam.registrationCategory = registrationCategory,
         Beam.registrationNo = registrationNo,
         Beam.ruleBasedUpgradeTiers = Kernel.Prelude.toJSON <$> ruleBasedUpgradeTiers,
-        Beam.selectedAutoAcceptTiers = selectedAutoAcceptTiers,
-        Beam.selectedServiceTiers = selectedServiceTiers,
+        Beam.selectedAutoAcceptTiers = Domain.Types.Lockable.ownValue selectedAutoAcceptTiers,
+        Beam.selectedServiceTiers = Domain.Types.Lockable.ownValue selectedServiceTiers,
         Beam.size = size,
         Beam.variant = variant,
         Beam.vehicleClass = vehicleClass,

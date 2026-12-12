@@ -32,6 +32,7 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.GtfsDataServer.Domain.Types.RouteStopMapping as Fields
 import qualified Lib.GtfsDataServer.Types as Fields
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.Queries.DepotManager as QDM
@@ -321,7 +322,8 @@ requireSharedCabDriver personId = do
   driver <- QP.findById personId >>= fromMaybeM (DriverNotFound personId.getId)
   unless (driver.role == DP.DRIVER) $ throwError (InvalidRequest ("Person " <> personId.getId <> " is not a driver"))
   vehicle <- QVehicle.findById personId >>= fromMaybeM (DriverWithoutVehicle personId.getId)
-  unless (DVST.SHARED_CAB `elem` DV.selectedServiceTiers vehicle) $
+  hasSharedCabTier <- DPLocks.hasTierSelected vehicle DVST.SHARED_CAB
+  unless hasSharedCabTier $
     throwError (InvalidRequest ("Vehicle variant " <> show vehicle.variant <> " has no shared-cab tier"))
 
 -- | The stop code without OTP's feed prefix.

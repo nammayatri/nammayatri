@@ -1,16 +1,23 @@
 module SharedLogic.DriverPreferencePolicy
   ( PolicyFlow,
-    FleetPolicyForDriver (..),
+    DriverPreferenceLocks (..),
     DriverPreferenceUpdate (..),
     TierUpdate (..),
     noPreferenceUpdate,
-    getFleetPolicyForDriver,
-    enforceFleetPolicy,
+    DriverRecords (..),
+    LockedDriver (..),
+    getDriverPreferenceLocks,
+    withPreferenceLocks,
+    findWithPreferenceLocks,
+    hasTierSelected,
+    lockCashRide,
+    valueToSave,
+    enforcePreferenceLocks,
     preferenceControls,
     isLockedOrHidden,
-    addDefaultCashRideLock,
-    saveFleetPolicy,
-    freshChainKey,
+    saveDriverPrefLock,
+    validatePreferencePolicy,
+    validateCampaignPolicy,
     withDriverTierLock,
     applyFleetPolicy,
   )
@@ -19,13 +26,15 @@ where
 import qualified Dashboard.Common as DC
 import qualified Data.Aeson as A
 import qualified Data.List as DL
+import qualified Data.Text as T
 import qualified Data.Vector as V
 import Domain.Types.Common (ServiceTierType)
 import qualified Domain.Types.DriverInformation as DI
+import qualified Domain.Types.DriverPreferenceLock as DPL
 import Domain.Types.DriverPreferencePolicy
-import qualified Domain.Types.FleetConfig as Fields
-import qualified Domain.Types.FleetDriverAssociation as DFDA
+import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import Domain.Types.Lockable (lockable, ownValue)
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
@@ -34,7 +43,6 @@ import qualified Domain.Types.TransporterConfig as Fields
 import qualified Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleRegistrationCertificate as Fields
 import qualified Domain.Types.VehicleServiceTier as DVST
-import Kernel.External.Types (SchedulerFlow)
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
@@ -43,21 +51,20 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance (CounterpartyType (..))
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
-import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
-import SharedLogic.Allocator (AllocatorJobType (..), ApplyPreferencePolicyJobData (..))
+import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
+import SharedLogic.DriverPreferenceLocks
 import SharedLogic.Finance.WalletAccount (getWalletBalanceByOwner)
-import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
 import qualified SharedLogic.VehicleServiceTier as SVST
 import Storage.Beam.IncentiveJourney ()
-import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.FleetConfig as QFC
+import qualified Storage.Queries.DriverPreferenceLock as QDPL
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
@@ -76,12 +83,6 @@ type PolicyFlow m r =
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r
   )
-
-data FleetPolicyForDriver = FleetPolicyForDriver
-  { driverInfo :: Maybe DI.DriverInformation,
-    fleetAssociation :: Maybe DFDA.FleetDriverAssociation,
-    policy :: PreferencePolicy
-  }
 
 data DriverPreferenceUpdate = DriverPreferenceUpdate
   { toggles :: [(DriverPreference, Maybe Bool)],
@@ -103,50 +104,33 @@ noPreferenceUpdate =
       tagName = Nothing
     }
 
-getFleetPolicyForDriver ::
-  (MonadFlow m, IJBeamFlow.BeamFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, CacheFlow m r) =>
-  Id Person ->
-  Id MerchantOperatingCity ->
-  m FleetPolicyForDriver
-getFleetPolicyForDriver driverId cityId = do
-  -- Individual drivers stop at this one read.
-  mbDriverInfo <- QDI.findById driverId
-  let isFleetDriver = (mbDriverInfo >>= (.onboardingAs)) == Just DI.FLEET_DRIVER
-  mbAssociation <- if isFleetDriver then QFDA.findByDriverId driverId True else pure Nothing
-  case mbAssociation of
-    Nothing -> pure $ FleetPolicyForDriver mbDriverInfo Nothing (PreferencePolicy [] [])
-    Just association -> do
-      campaign <- MgCampaign.resolveMgPerkSource cityId mbDriverInfo
-      mbFleetConfig <-
-        mfilter ((== Just cityId) . (.merchantOperatingCityId)) <$> QFC.findByPrimaryKey (Id association.fleetOwnerId)
-      let fleetPolicy = addDefaultCashRideLock (mbFleetConfig >>= (.preferencePolicy))
-          governs p = case campaign of
-            MgCampaign.CampaignMember {} -> p == CashRide
-            MgCampaign.UseNoCampaign -> True
-      pure $
-        FleetPolicyForDriver mbDriverInfo mbAssociation $
-          PreferencePolicy (filter governs fleetPolicy.hidden) (filter (governs . (.preference)) fleetPolicy.rules)
-
-enforceFleetPolicy ::
+enforcePreferenceLocks ::
   PolicyFlow m r =>
-  Id Person ->
+  Person ->
   Id MerchantOperatingCity ->
   DriverPreferenceUpdate ->
-  m FleetPolicyForDriver
-enforceFleetPolicy driverId cityId update = do
-  fleetPolicy <- getFleetPolicyForDriver driverId cityId
+  m DriverPreferenceLocks
+enforcePreferenceLocks driver cityId update = do
+  fleetPolicy <- getDriverPreferenceLocks driver cityId
   let mbDriverInfo = fleetPolicy.driverInfo
       lockOf p = find (\rule -> rule.preference == p && rule.mode == Locked) fleetPolicy.policy.rules
       tripTypes = [Rental, InterCity, IntraCity]
       sentTripType = any (isJust . sentValue) tripTypes
+      hasLocks = any ((/= CashRide) . (.preference)) fleetPolicy.policy.rules || not (null fleetPolicy.policy.hidden)
   -- Main's rule for active fleet drivers outside the policy gate (onboarding_as not FLEET_DRIVER).
   when (isJust (sentValue CashRide) && isNothing fleetPolicy.fleetAssociation) $
     QFDA.findByDriverId driverId True >>= mapM_ (\_ -> throwError cashRideManagedByFleet)
+  -- A change is judged against what the driver has with the locks applied: their own rows may differ.
+  mbVehicle <- if hasLocks then QVehicle.findById driverId else pure Nothing
+  mbEffective <- forM (DriverRecords driver <$> mbDriverInfo <*> mbVehicle) (applyPreferenceLocks fleetPolicy)
+  let mbEffectiveInfo = maybe mbDriverInfo (\locked -> Just locked.records.driverInfo) mbEffective
+      mbEffectiveVehicle = (\locked -> locked.records.vehicle) <$> mbEffective
+      effectiveDriver = maybe driver (\locked -> locked.records.person) mbEffective
   toggles <-
     if update.resolvesTripTypes && sentTripType && any (isJust . lockOf) tripTypes
       then do
-        served <- maybe (pure []) (servedTiers driverId cityId mbDriverInfo) =<< QVehicle.findById driverId
-        let (rental, interCity, intraCity) = case mbDriverInfo of
+        served <- maybe (pure []) (servedTiers driverId cityId mbEffectiveInfo) mbEffectiveVehicle
+        let (rental, interCity, intraCity) = case mbEffectiveInfo of
               Just info ->
                 SVST.resultingTripTypeSwitches info served (sentValue Rental) (sentValue InterCity) $ sentValue IntraCity
               Nothing -> (False, False, False)
@@ -160,10 +144,10 @@ enforceFleetPolicy driverId cityId update = do
     (True, _) -> pure True
     (_, Nothing) -> pure False
     (_, Just rule) -> case p of
-      ServiceTier -> breaksAutoAssignLock mbDriverInfo rule
+      ServiceTier -> breaksAutoAssignLock effectiveDriver mbEffectiveInfo mbEffectiveVehicle rule
       CashRide -> pure True -- main rejects any cash-ride write by a fleet driver, even a no-change resend
       _ -> do
-        current <- currentValue fleetPolicy p
+        current <- currentValue effectiveDriver mbEffectiveInfo mbEffectiveVehicle p
         let restricted =
               p == AirConditioned && sent p == Just False
                 && maybe False ((/= DI.NoRestriction) . (.acUsageRestrictionType)) mbDriverInfo
@@ -172,29 +156,33 @@ enforceFleetPolicy driverId cityId update = do
               _ -> False
         pure $ maybe False (\c -> sent p /= Just c && not towardLock && not restricted) current
   whenJust (listToMaybe blocked) $ \preference -> do
-    logInfo $ "Rejected a driver change to fleet-governed preference " <> show preference
+    logInfo $ "Rejected a driver change to locked preference " <> show preference
+    let byCampaign = fleetPolicy.campaignMember && preference /= CashRide
+        manager = if byCampaign then "campaign" else "fleet"
+        -- The driver-facing reject text is data-driven: the lock rule's ops message when it opts to
+        -- show it, else a default. One generic error code (DRIVER_PREFERENCE_LOCKED) for every
+        -- preference, so neither this case nor the app needs a per-preference branch for a new one.
+        mbRule = lockOf preference
+        lockMsg = if maybe False (.showToDriver) mbRule then mbRule >>= (.message) else Nothing
+        defaultMsg = "Your " <> manager <> " manages this setting"
     case preference of
-      ServiceTier -> throwError ServiceTierLockedByFleet
       CashRide -> throwError cashRideManagedByFleet
-      AreaPreference -> throwError AreaPreferenceDisabledByFleet
-      _ -> throwError PreferenceLockedByFleet
+      AreaPreference | not byCampaign -> throwError AreaPreferenceDisabledByFleet
+      _ -> throwError $ DriverPreferenceLocked (fromMaybe defaultMsg lockMsg)
   pure fleetPolicy
   where
+    driverId = driver.id
     sentValue p = join (lookup p update.toggles)
     cashRideManagedByFleet = InvalidRequest "Cash ride preference is managed by your fleet"
-    currentValue fleetPolicy = \case
-      AirConditioned -> fmap ((/= Just False) . (.airConditioned)) <$> QVehicle.findById driverId
-      Rental -> pure $ (.canSwitchToRental) <$> fleetPolicy.driverInfo
-      InterCity -> pure $ (.canSwitchToInterCity) <$> fleetPolicy.driverInfo
-      IntraCity -> pure $ (.canSwitchToIntraCity) <$> fleetPolicy.driverInfo
-      AreaPreference -> do
-        person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-        Just . AreaPref.isAreaPreferenceEnabled <$> Yudhishthira.filterExpiredTags (fromMaybe [] person.driverTag)
+    currentValue (effectiveDriver :: Person) (mbInfo :: Maybe DI.DriverInformation) (mbVehicle :: Maybe DV.Vehicle) = \case
+      AirConditioned -> pure $ (\vehicle -> ownValue vehicle.airConditioned /= Just False) <$> mbVehicle
+      Rental -> pure $ ownValue . (.canSwitchToRental) <$> mbInfo
+      InterCity -> pure $ ownValue . (.canSwitchToInterCity) <$> mbInfo
+      IntraCity -> pure $ ownValue . (.canSwitchToIntraCity) <$> mbInfo
+      AreaPreference -> Just . AreaPref.isAreaPreferenceEnabled <$> Yudhishthira.filterExpiredTags (fromMaybe [] effectiveDriver.driverTag)
       _ -> pure Nothing
-    breaksAutoAssignLock mbInfo rule = do
-      person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-      liveTags <- Yudhishthira.filterExpiredTags (fromMaybe [] person.driverTag)
-      mbVehicle <- QVehicle.findById driverId
+    breaksAutoAssignLock (effectiveDriver :: Person) mbInfo (mbVehicle :: Maybe DV.Vehicle) (rule :: PreferenceRule) = do
+      liveTags <- Yudhishthira.filterExpiredTags (fromMaybe [] effectiveDriver.driverTag)
       served <- maybe (pure []) (servedTiers driverId cityId mbInfo) mbVehicle
       let protected =
             [ tier.serviceTierType
@@ -203,8 +191,8 @@ enforceFleetPolicy driverId cityId update = do
                 Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show tier.serviceTierType) liveTags
             ]
           changesProtectedTier vehicle tierUpdate =
-            let isSelectedNow = tierUpdate.tier `elem` vehicle.selectedServiceTiers
-                isAutoAcceptNow = tierUpdate.tier `elem` fromMaybe [] vehicle.selectedAutoAcceptTiers
+            let isSelectedNow = tierUpdate.tier `elem` ownValue vehicle.selectedServiceTiers
+                isAutoAcceptNow = tierUpdate.tier `elem` fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)
                 turnsOffAutoAccept = isAutoAcceptNow && tierUpdate.autoAccept == Just False
                 turnsOff = (isSelectedNow && not tierUpdate.isSelected) || turnsOffAutoAccept
                 changesAutoAccept = maybe False (/= isAutoAcceptNow) tierUpdate.autoAccept
@@ -217,12 +205,12 @@ enforceFleetPolicy driverId cityId update = do
           || maybe False (\vehicle -> any (changesProtectedTier vehicle) update.tierUpdates) mbVehicle
 
 preferenceControls ::
-  FleetPolicyForDriver ->
+  DriverPreferenceLocks ->
   [LYT.TagNameValueExpiry] ->
   [(DVST.VehicleServiceTier, Bool)] ->
   [PreferenceControl]
 preferenceControls fleetPolicy liveTags driverTiers =
-  [ PreferenceControl p (isJust lock) (p `elem` fleetPolicy.policy.hidden) (lock >>= (.value)) lockedTiers
+  [ PreferenceControl p (isJust lock) (p `elem` fleetPolicy.policy.hidden) (lock >>= (.value)) lockedTiers (lock >>= (.message)) (maybe False (.showToDriver) lock)
     | p <- [minBound .. maxBound],
       let lock = find (\rule -> rule.preference == p && rule.mode == Locked) fleetPolicy.policy.rules
           lockedTiers =
@@ -235,44 +223,54 @@ preferenceControls fleetPolicy liveTags driverTiers =
               <$ guard (p == ServiceTier)
   ]
 
-isLockedOrHidden :: DriverPreference -> FleetPolicyForDriver -> Bool
+isLockedOrHidden :: DriverPreference -> DriverPreferenceLocks -> Bool
 isLockedOrHidden p fleetPolicy =
   p `elem` fleetPolicy.policy.hidden
     || any (\rule -> rule.preference == p && rule.mode == Locked) fleetPolicy.policy.rules
 
-addDefaultCashRideLock :: Maybe PreferencePolicy -> PreferencePolicy
-addDefaultCashRideLock mbPolicy =
-  stored {rules = stored.rules <> [cashRideLock | CashRide `notElem` map (.preference) stored.rules]}
-  where
-    stored = fromMaybe (PreferencePolicy [] []) mbPolicy
-    cashRideLock = PreferenceRule {preference = CashRide, mode = Locked, value = Nothing}
+-- | What to save for a preference the driver sent. When a lock with a value governs it, the guard let through only
+-- the lock's own value (the app sends the screen back as shown), so the driver's own value is kept: saving the lock's
+-- value would make it the driver's choice and outlive the lock.
+valueToSave :: DriverPreferenceLocks -> DriverPreference -> Maybe Bool -> Maybe Bool
+valueToSave locks p sent = if isJust (lockedToggle locks p) then Nothing else sent
 
-saveFleetPolicy ::
-  (EsqDBFlow m r, CacheFlow m r, SchedulerFlow r, HasField "blackListedJobs" r [Text]) =>
+-- | Upsert the lock row of a fleet or campaign. Dispatch and the driver APIs read it from there, so no driver is written.
+-- Higher priority wins when a driver is under several. Validate the policy before writing anything else of the caller's.
+saveDriverPrefLock ::
+  (EsqDBFlow m r, CacheFlow m r, MonadFlow m) =>
   Id DM.Merchant ->
   Id MerchantOperatingCity ->
-  Id Person ->
+  DPL.LockerType ->
+  Text ->
+  Int ->
   Maybe PreferencePolicy ->
-  m a ->
-  m a
-saveFleetPolicy merchantId cityId fleetOwnerId mbNew otherWrites = do
-  whenJust (mbNew >>= listToMaybe . policyErrors) $ throwError . InvalidPreferencePolicy
-  result <- otherWrites
-  whenJust mbNew $ \new -> do
-    QFC.updatePreferencePolicy (Just new) fleetOwnerId
-    -- Queued on every save (not only on change) so resubmitting recovers a failed queue; the key keeps one fresh chain.
-    when (any (\rule -> rule.mode == Locked && isJust rule.value) new.rules) $
-      whenM (Redis.tryLockRedis chainKey 3600) $
-        withTryCatch "saveFleetPolicy:createJob" queueJob >>= either queueFailed pure
-  pure result
+  m ()
+saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
+  mbExisting <- QDPL.findByLockerTypeAndLockerId lockerType lockerId
+  -- Without a policy an existing row is emptied, not left as it was: the row is the only record of what the locker locks.
+  whenJust (maybe (PreferencePolicy [] [] <$ mbExisting) Just mbNew) $ \new -> do
+    now <- getCurrentTime
+    rowId <- maybe generateGUID (pure . (.id)) mbExisting
+    let row =
+          DPL.DriverPreferenceLock
+            { id = rowId,
+              lockerType = lockerType,
+              lockerId = lockerId,
+              policy = new,
+              priority = priority,
+              merchantId = merchantId,
+              merchantOperatingCityId = cityId,
+              createdAt = maybe now (.createdAt) mbExisting,
+              updatedAt = now
+            }
+    maybe (QDPL.create row) (const (QDPL.updateByPrimaryKey row)) mbExisting
+  markLockerChanged lockerId
+
+validatePreferencePolicy :: MonadFlow m => PreferencePolicy -> m ()
+validatePreferencePolicy policy =
+  whenJust (listToMaybe (policyErrors policy)) $ throwError . InvalidPreferencePolicy
   where
-    chainKey = freshChainKey fleetOwnerId.getId
-    queueFailed err = do
-      Redis.unlockRedis chainKey
-      throwError (InternalError $ "Could not queue the policy apply: " <> show err)
-    queueJob =
-      JC.createJobIn @_ @'ApplyPreferencePolicy (Just merchantId) (Just cityId) 0 $
-        ApplyPreferencePolicyJobData fleetOwnerId.getId merchantId cityId Nothing 1
+    policyErrors :: PreferencePolicy -> [Text]
     policyErrors new =
       ["Duplicate rule for " <> show p | let ps = map (.preference) new.rules, p <- DL.nub (ps DL.\\ DL.nub ps)]
         <> [show p <> " can't be hidden" | p <- new.hidden, p /= AreaPreference]
@@ -289,9 +287,34 @@ saveFleetPolicy merchantId cityId fleetOwnerId mbNew otherWrites = do
                let isServiceTier = rule.preference == ServiceTier,
                (v == AutoAssignTiers) /= isServiceTier
            ]
+        <> [ "Rental, InterCity and IntraCity can't all be locked off: a driver needs a trip type"
+             | all (\p -> any (\rule -> rule.preference == p && rule.mode == Locked && rule.value == Just (ToggleValue False)) new.rules) [Rental, InterCity, IntraCity]
+           ]
+        <> [ show rule.preference <> ": showToDriver needs a non-empty message"
+             | rule <- new.rules,
+               rule.showToDriver,
+               maybe True T.null rule.message
+           ]
 
-freshChainKey :: Text -> Text
-freshChainKey fleetOwnerId = "PreferencePolicy:FreshChain:FleetOwnerId-" <> fleetOwnerId
+-- | The policy a campaign's controls carry, with the rules only a campaign has.
+validateCampaignPolicy :: MonadFlow m => Mg.ParsedControlFeatures -> m (Maybe PreferencePolicy)
+validateCampaignPolicy controls = do
+  -- The label shows only while one of these perks is active ('MgCampaign.isAssuredLabelActive').
+  when (controls.showAssuredLabel && isNothing controls.autoAssign && isNothing controls.poolingPriority) $
+    throwError $ InvalidRequest "ShowAssuredLabel needs a perk: AutoAssign or PoolingPriority"
+  forM controls.preferencePolicy $ \config -> case A.fromJSON config of
+    A.Error err -> throwError $ InvalidPreferencePolicy (T.pack err)
+    A.Success policy -> do
+      whenJust (listToMaybe (campaignErrors policy)) $ throwError . InvalidPreferencePolicy
+      validatePreferencePolicy policy
+      pure policy
+  where
+    -- Dispatch reads cash ride from the fleet, so a campaign can't govern it.
+    campaignErrors policy =
+      [ "A campaign can't lock or hide CashRide"
+        | CashRide `elem` policy.hidden || any ((== CashRide) . (.preference)) policy.rules
+      ]
+        <> ["A campaign's rules must be Locked" | any ((/= Locked) . (.mode)) policy.rules]
 
 withDriverTierLock :: PolicyFlow m r => Id Person -> m a -> m a
 withDriverTierLock driverId action = attempt (10 :: Int)
@@ -303,29 +326,20 @@ withDriverTierLock driverId action = attempt (10 :: Int)
         Left _ | triesLeft > 1 -> liftIO (threadDelay 500000) >> attempt (triesLeft - 1)
         Left _ -> throwError (InternalError $ "Driver lock busy: " <> driverId.getId)
 
-servedTiers ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
-  Id Person ->
-  Id MerchantOperatingCity ->
-  Maybe DI.DriverInformation ->
-  DV.Vehicle ->
-  m [(DVST.VehicleServiceTier, Bool)]
-servedTiers driverId cityId mbInfo vehicle =
-  SVST.fetchVehicleTierForDriverWithUsageRestriction SVST.AllowedVariants mbInfo (Just vehicle) Nothing Nothing driverId $
-    cityId
-
-applyFleetPolicy :: PolicyFlow m r => Bool -> FleetPolicyForDriver -> Person -> m Bool
+-- | Writes the fleet's join defaults to a driver who joins it.
+applyFleetPolicy :: PolicyFlow m r => Bool -> DriverPreferenceLocks -> Person -> m Bool
 applyFleetPolicy onJoin fleetPolicy driver = do
-  let rules = [rule | rule <- fleetPolicy.policy.rules, rule.mode == Locked || onJoin]
+  -- Other locks are applied when read, not written. Cash ride is written: it lives on the fleet association, not on the driver.
+  let rules = [rule | rule <- fleetPolicy.policy.rules, (onJoin && rule.mode == DefaultOnJoin) || (rule.mode == Locked && rule.preference == CashRide)]
       valueOf p = find ((== p) . (.preference)) rules >>= (.value)
       toggle p = case valueOf p of Just (ToggleValue v) -> Just v; _ -> Nothing
-  acChanged <- case toggle AirConditioned of
-    Just False -> turnAcOff
-    _ -> pure False
+  -- Only a campaign's AC lock turns AC on; a fleet's only turns it off.
+  acChanged <-
+    maybe (pure False) writeAc (mfilter (\acOn -> not acOn || fleetPolicy.campaignMember) (toggle AirConditioned))
   tiersChanged <- if valueOf ServiceTier == Just AutoAssignTiers then addAutoAssignTiers else pure False
   tripTypesChanged <-
     if any (isJust . toggle) [Rental, InterCity, IntraCity]
-      then writeTripTypes rules (toggle Rental) (toggle InterCity) (toggle IntraCity)
+      then writeTripTypes fleetPolicy.policy.rules (toggle Rental) (toggle InterCity) (toggle IntraCity)
       else pure False
   areaChanged <- maybe (pure False) (writePreferenceTag AreaPref.areaPreferenceEnabledTagName) (toggle AreaPreference)
   tripDistanceChanged <-
@@ -337,16 +351,26 @@ applyFleetPolicy onJoin fleetPolicy driver = do
   where
     cityId = driver.merchantOperatingCityId
     driverId = driver.id
-    turnAcOff =
+    writeAc acOn =
       QVehicle.findById driver.id >>= \case
-        Just vehicle | vehicle.airConditioned /= Just False -> do
+        Just vehicle | (ownValue vehicle.airConditioned /= Just False) /= acOn -> do
           driverInfo <- QDI.findById driver.id
           cityTiers <- CQVST.findAllByMerchantOpCityId cityId Nothing
-          QRC.findLastVehicleRCWrapper vehicle.registrationNo >>= mapM_ (QRC.updateAirConditioned (Just False) . (.id))
-          let vehicleWithoutAc = vehicle {DV.airConditioned = Just False}
-          SVST.recomputeSelectedServiceTiers driverInfo (Just vehicleWithoutAc) Nothing (Just cityTiers) driverId cityId
-          QVehicle.updateAirConditioned (Just False) Nothing driver.id
-          pure True
+          let thresholds =
+                [ t | tier <- cityTiers, vehicle.variant `elem` tier.allowedVehicleVariant, Just t <- [tier.airConditionedThreshold]
+                ]
+              -- No AC threshold for the variant means it has no AC tier (non-AC hatchback, auto): never turn AC on.
+              restricted info =
+                null thresholds || info.acUsageRestrictionType /= DI.NoRestriction
+                  || not (SDO.checkIfACAllowedForDriver info thresholds)
+          if acOn && maybe True restricted driverInfo
+            then False <$ logInfo ("AC on skipped for driver " <> driver.id.getId <> ": no AC tier or AC restricted")
+            else do
+              QRC.findLastVehicleRCWrapper vehicle.registrationNo
+                >>= mapM_ (QRC.updateAirConditioned (Just acOn) . (.id))
+              let acVehicle = vehicle {DV.airConditioned = lockable (Just acOn)}
+              SVST.recomputeSelectedServiceTiers driverInfo (Just acVehicle) Nothing (Just cityTiers) driverId cityId
+              True <$ QVehicle.updateAirConditioned (lockable (Just acOn)) Nothing driver.id
         _ -> pure False
     addAutoAssignTiers = do
       driverInfo <- QDI.findById driver.id
@@ -367,10 +391,10 @@ applyFleetPolicy onJoin fleetPolicy driver = do
               isAutoAcceptOnly tier = fmap (.mode) tier.autoAcceptanceConfig == Just DC.AutoAcceptOnly
               autoAcceptOnly = [tier.serviceTierType | tier <- autoAcceptTiers, isAutoAcceptOnly tier]
               selectable = filter (\t -> t `elem` allowed || t `notElem` autoAcceptOnly) autoAcceptTierTypes
-              selected = DL.nub (vehicle.selectedServiceTiers <> selectable)
-              autoAcceptNow = fromMaybe [] vehicle.selectedAutoAcceptTiers
+              selected = DL.nub (ownValue vehicle.selectedServiceTiers <> selectable)
+              autoAcceptNow = fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)
               withAutoAccept = DL.nub (autoAcceptNow <> allowed)
-              tiersChanged = selected /= vehicle.selectedServiceTiers || withAutoAccept /= autoAcceptNow
+              tiersChanged = selected /= ownValue vehicle.selectedServiceTiers || withAutoAccept /= autoAcceptNow
           tags <- currentTags
           let isTagged t = Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show t) tags
               onTag = filter (not . isTagged) autoAcceptTierTypes
@@ -397,10 +421,10 @@ applyFleetPolicy onJoin fleetPolicy driver = do
           let (newRental, newInterCity, newIntraCity) =
                 SVST.resultingTripTypeSwitches info served rental interCity intraCity
               isLockedWithoutValue p = any (\rule -> rule.preference == p && isNothing rule.value) rules
-              finalRental = if isLockedWithoutValue Rental then info.canSwitchToRental else newRental
-              finalInterCity = if isLockedWithoutValue InterCity then info.canSwitchToInterCity else newInterCity
-              finalIntraCity = if isLockedWithoutValue IntraCity then info.canSwitchToIntraCity else newIntraCity
-              current = (info.canSwitchToRental, info.canSwitchToInterCity, info.canSwitchToIntraCity)
+              finalRental = if isLockedWithoutValue Rental then ownValue info.canSwitchToRental else newRental
+              finalInterCity = if isLockedWithoutValue InterCity then ownValue info.canSwitchToInterCity else newInterCity
+              finalIntraCity = if isLockedWithoutValue IntraCity then ownValue info.canSwitchToIntraCity else newIntraCity
+              current = (ownValue info.canSwitchToRental, ownValue info.canSwitchToInterCity, ownValue info.canSwitchToIntraCity)
               isChanged = (finalRental, finalInterCity, finalIntraCity) /= current
               isAllOff = not finalRental && not finalInterCity && not finalIntraCity
               shouldWrite = isChanged && not isAllOff

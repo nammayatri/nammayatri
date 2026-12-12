@@ -10,12 +10,14 @@ module Lib.IncentiveJourney.Window
     mkPeakWindowKey,
     isJourneyWindowActive,
     isWithinTimeBound,
+    nextPeakStart,
+    currentPeak,
     onlineMinuteCreditSegments,
     onlineMinutesInsideOutsideIntervals,
   )
 where
 
-import Data.List (sortOn)
+import Data.List (nub, sort, sortOn)
 import qualified Data.Text as T
 import Data.Time (Day, DiffTime, TimeOfDay (..), UTCTime (UTCTime), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay, utctDayTime)
 import Data.Time.Calendar.WeekDate (toWeekDate)
@@ -50,6 +52,23 @@ isWithinTimeBound localTime (Just tb) =
   case mkPeakWindowKey localTime tb of
     TimeBoundWindow _ -> True
     DayWindow -> False
+
+-- | The next peak start after @localTime@; one merely continuing a window (after midnight) counts too, a harmless rerun.
+nextPeakStart :: UTCTime -> TB.TimeBound -> Maybe UTCTime
+nextPeakStart localTime tb =
+  listToMaybe [t | day <- days, t <- sort [UTCTime day (timeOfDayToTime start) | (start, _) <- peaksOnLocalDay tb day], t > localTime]
+  where
+    today = utctDay localTime
+    days = case tb of
+      TB.BoundedByDay listed -> sort (nub (filter (>= today) (map fst listed)))
+      _ -> [today .. addDays 7 today]
+
+-- | Start and end of the peak @localTime@ is in. A peak that crosses midnight counts as two, one on each side.
+currentPeak :: UTCTime -> TB.TimeBound -> Maybe (UTCTime, UTCTime)
+currentPeak localTime tb = do
+  (startTod, endTod) <- findActivePeak tb localTime
+  let onLocalDay = UTCTime (utctDay localTime) . timeOfDayToTime
+  pure (onLocalDay startTod, onLocalDay endTod)
 
 -- | Split a closed online session [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
 -- Unbounded / missing bounds: one segment per local calendar day (fixes midnight attribution).
