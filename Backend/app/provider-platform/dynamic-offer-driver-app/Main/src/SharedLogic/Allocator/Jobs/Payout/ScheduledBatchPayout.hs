@@ -356,7 +356,8 @@ processOneWalletPayout transporterConfig merchantId merchantOpCityId personId mb
               { payoutType = PR.SCHEDULED,
                 -- the sweep's rule/config floor; the class minimum applies when absent
                 mbMinimumPayoutOverride = Just minPayoutAmount,
-                throwOnBelowMinimum = False
+                throwOnBelowMinimum = False,
+                mbCreditPayout = Nothing
               }
       runWalletPayout ctx params
   case result of

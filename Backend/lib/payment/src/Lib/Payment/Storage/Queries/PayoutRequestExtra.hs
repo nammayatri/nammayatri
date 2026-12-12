@@ -72,3 +72,8 @@ findExcludedByMocAndTime mocId mbFrom mbTo limit offset =
     (Se.Desc Beam.createdAt)
     limit
     offset
+
+-- | The payout requests for any of the paid items (entityRefId), read through the entityRefId secondary key.
+findAllByEntityRefIds :: BeamFlow m r => [Text] -> m [PayoutRequest]
+findAllByEntityRefIds [] = pure []
+findAllByEntityRefIds entityRefIds = findAllWithKV [Se.Is Beam.entityRefId $ Se.In (Just <$> entityRefIds)]

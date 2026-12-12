@@ -4,6 +4,8 @@ module Domain.Action.Dashboard.AppManagement.DriverWallet
     getDriverWalletWalletTransactionHistory,
     getDriverWalletWalletLedgerHistory,
     postDriverWalletWalletPayout,
+    postDriverWalletWalletCredit,
+    getDriverWalletWalletOfferPayoutList,
     postDriverWalletWalletTopup,
     postDriverWalletWalletAirportCashRecharge,
     getDriverWalletWalletPayoutHistory,
@@ -12,6 +14,8 @@ where
 
 import qualified API.Types.Dashboard.AppManagement.DriverWallet as DDashboardDriverWallet
 import qualified API.Types.UI.DriverWallet as DriverWallet
+import qualified Data.Text as T
+import qualified Domain.Action.Dashboard.OfferPayoutList as OfferPayoutList
 import qualified Domain.Action.UI.DriverWallet as DDriverWallet
 import qualified Domain.Action.UI.Plan as Plan
 import qualified Domain.Types.Merchant
@@ -19,13 +23,21 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Environment
 import Kernel.External.Types (Language)
-import qualified Kernel.Prelude
+import Kernel.Prelude
 import qualified Kernel.Types.APISuccess as APISuccess
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
+import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
+import qualified SharedLogic.Finance.OfferCredit as OfferCredit
+import SharedLogic.Finance.Wallet (walletReferenceOfferAmount)
+import qualified SharedLogic.Finance.WalletCredit as WalletCredit
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.Payment as SPayment
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import Tools.Error
 
 getDriverWalletWalletBalance ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -57,11 +69,64 @@ postDriverWalletWalletPayout ::
   Kernel.Types.Beckn.Context.City ->
   Kernel.Types.Id.Id DP.Person ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.Flow APISuccess.APISuccess
-postDriverWalletWalletPayout merchantShortId opCity driverId _mbRequestorId = do
+postDriverWalletWalletPayout merchantShortId opCity driverId mbCreditEntryId mbRequestorId = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
-  DDriverWallet.postWalletPayout (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId)
+  case T.strip <$> mbCreditEntryId of
+    Nothing -> DDriverWallet.postWalletPayout (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId)
+    Just creditEntryId -> do
+      when (T.null creditEntryId) $ throwError (InvalidRequest "creditEntryId is empty")
+      logInfo $ "Paying out wallet credit " <> creditEntryId <> " from the wallet of " <> driverId.getId <> ", requested by " <> fromMaybe "" mbRequestorId
+      DDriverWallet.postWalletCreditPayout (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) (Kernel.Types.Id.Id creditEntryId)
+
+-- | Credit the wallet of the driver or fleet owner in the path, funded by the platform, once per reference: a
+--   repeated request returns the existing credit, whatever amount it gives. The reference type decides the checks
+--   and the default amount.
+postDriverWalletWalletCredit ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Types.Id.Id DP.Person ->
+  Kernel.Prelude.Text ->
+  DDashboardDriverWallet.WalletCreditReq ->
+  Environment.Flow DDashboardDriverWallet.WalletCreditResp
+postDriverWalletWalletCredit merchantShortId opCity walletOwnerId requestorId req = do
+  let mbRequestedAmount = SPayment.roundToTwoDecimalPlaces <$> req.amount
+      referenceId = T.strip req.referenceId
+      mbReason = mfilter (not . T.null) (T.strip <$> req.reason)
+  whenJust mbRequestedAmount $ \requestedAmount ->
+    when (requestedAmount <= 0) $ throwError (InvalidRequest "Amount must be greater than 0")
+  when (T.null referenceId) $ throwError (InvalidRequest "referenceId is required")
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  credit <-
+    if req.referenceType == walletReferenceOfferAmount
+      then OfferCredit.offerAmountCredit merchant merchantOpCityId transporterConfig walletOwnerId (Kernel.Types.Id.Id referenceId) mbRequestedAmount mbReason
+      else throwError (InvalidRequest $ "Unsupported referenceType: " <> req.referenceType)
+  logInfo $ "Crediting " <> show credit.amount <> " for " <> credit.referenceType <> " " <> credit.referenceId <> " to the wallet of " <> credit.walletOwnerId.getId <> ", requested by " <> requestorId
+  result <- WalletCredit.creditWalletOnce transporterConfig credit
+  pure
+    DDashboardDriverWallet.WalletCreditResp
+      { walletOwnerId = result.walletOwnerId,
+        ledgerEntryId = result.ledgerEntryId.getId,
+        amount = result.amount,
+        alreadyCredited = result.alreadyCredited
+      }
+
+getDriverWalletWalletOfferPayoutList ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Prelude.Maybe DDashboardDriverWallet.OfferPayoutStatus ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Environment.Flow DDashboardDriverWallet.OfferPayoutListRes
+getDriverWalletWalletOfferPayoutList = OfferPayoutList.getOfferPayoutList
 
 postDriverWalletWalletTopup ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
