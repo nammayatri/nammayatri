@@ -68,12 +68,18 @@ makeCacheVersionKey merchantOpCityId = "driver-offer:CachedQueries:FareProduct:C
 findAllUnboundedFareProductForVariants :: (CacheFlow m r, Esq.EsqDBFlow m r) => Id MerchantOperatingCity -> [SearchSource] -> DTC.TripCategory -> SL.Area -> m [FareProduct]
 findAllUnboundedFareProductForVariants merchantOpCityId searchSources tripCategory area = do
   version <- getCacheVersion merchantOpCityId
+  findAllUnboundedFareProductForVariantsAtVersion version merchantOpCityId searchSources tripCategory area
+
+-- | Same as 'findAllUnboundedFareProductForVariants', under a cache version the caller has
+-- already read (see 'getCacheVersion'), so several lookups of one search read it once.
+findAllUnboundedFareProductForVariantsAtVersion :: (CacheFlow m r, Esq.EsqDBFlow m r) => Integer -> Id MerchantOperatingCity -> [SearchSource] -> DTC.TripCategory -> SL.Area -> m [FareProduct]
+findAllUnboundedFareProductForVariantsAtVersion version merchantOpCityId searchSources tripCategory area = do
   fareProducts <-
     Hedis.withCrossAppRedis (Hedis.safeGet $ makeUnboundedFareProductForVariantsByMerchantIdAndAreaKey version merchantOpCityId searchSources tripCategory area) >>= \case
       Just a -> pure a
       Nothing -> cacheAllUnboundedFareProductForVariantsByMerchantIdAndArea version merchantOpCityId searchSources tripCategory area /=<< runInMasterDb (Queries.findAllUnboundedFareProductForVariants merchantOpCityId area tripCategory Domain.Unbounded True searchSources)
   if null fareProducts && Queries.isInterCityWithCity tripCategory
-    then findAllUnboundedFareProductForVariants merchantOpCityId searchSources (Queries.removeCityFromTripCategory tripCategory) area
+    then findAllUnboundedFareProductForVariantsAtVersion version merchantOpCityId searchSources (Queries.removeCityFromTripCategory tripCategory) area
     else pure fareProducts
 
 cacheAllUnboundedFareProductForVariantsByMerchantIdAndArea :: (CacheFlow m r) => Integer -> Id MerchantOperatingCity -> [SearchSource] -> DTC.TripCategory -> SL.Area -> [FareProduct] -> m ()
@@ -89,6 +95,11 @@ makeUnboundedFareProductForVariantsByMerchantIdAndAreaKey version merchantOpCity
 findAllUnboundedFareProductForArea :: (CacheFlow m r, Esq.EsqDBFlow m r) => Id MerchantOperatingCity -> [SearchSource] -> SL.Area -> m [FareProduct]
 findAllUnboundedFareProductForArea merchantOpCityId searchSources area = do
   version <- getCacheVersion merchantOpCityId
+  findAllUnboundedFareProductForAreaAtVersion version merchantOpCityId searchSources area
+
+-- | 'findAllUnboundedFareProductForArea' under a cache version the caller has already read.
+findAllUnboundedFareProductForAreaAtVersion :: (CacheFlow m r, Esq.EsqDBFlow m r) => Integer -> Id MerchantOperatingCity -> [SearchSource] -> SL.Area -> m [FareProduct]
+findAllUnboundedFareProductForAreaAtVersion version merchantOpCityId searchSources area =
   Hedis.withCrossAppRedis (Hedis.safeGet $ makeUnboundedFareProductByMerchantIdAndAreaKey version merchantOpCityId searchSources area) >>= \case
     Just a -> pure a
     Nothing -> cacheAllUnboundedFareProductByMerchantIdAndArea version merchantOpCityId searchSources area /=<< runInMasterDb (Queries.findAllUnboundedFareProductForArea merchantOpCityId area Domain.Unbounded True searchSources)
@@ -165,13 +176,18 @@ makeUnboundedFareProductByMerchantVariantAreaKey version merchantOpCityId search
 findAllBoundedByMerchantVariantArea :: (CacheFlow m r, Esq.EsqDBFlow m r) => Id MerchantOperatingCity -> [SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> m [FareProduct]
 findAllBoundedByMerchantVariantArea merchantOpCityId searchSources tripCategory serviceTier area = do
   version <- getCacheVersion merchantOpCityId
+  findAllBoundedByMerchantVariantAreaAtVersion version merchantOpCityId searchSources tripCategory serviceTier area
+
+-- | 'findAllBoundedByMerchantVariantArea' under a cache version the caller has already read.
+findAllBoundedByMerchantVariantAreaAtVersion :: (CacheFlow m r, Esq.EsqDBFlow m r) => Integer -> Id MerchantOperatingCity -> [SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> m [FareProduct]
+findAllBoundedByMerchantVariantAreaAtVersion version merchantOpCityId searchSources tripCategory serviceTier area = do
   fareProducts <-
     Hedis.withCrossAppRedis (Hedis.safeGet $ makeBoundedFareProductByMerchantVariantAreaKey version merchantOpCityId searchSources tripCategory serviceTier area) >>= \case
       Just a -> pure a
       Nothing -> cacheBoundedFareProductByMerchantVariantArea version merchantOpCityId searchSources tripCategory serviceTier area /=<< runInMasterDb (Queries.findAllBoundedByMerchantOpCityIdVariantArea merchantOpCityId area serviceTier tripCategory Domain.Unbounded True searchSources)
   -- Same city-agnostic fallback as 'findAllUnboundedFareProductForVariants'.
   if null fareProducts && Queries.isInterCityWithCity tripCategory
-    then findAllBoundedByMerchantVariantArea merchantOpCityId searchSources (Queries.removeCityFromTripCategory tripCategory) serviceTier area
+    then findAllBoundedByMerchantVariantAreaAtVersion version merchantOpCityId searchSources (Queries.removeCityFromTripCategory tripCategory) serviceTier area
     else pure fareProducts
 
 cacheBoundedFareProductByMerchantVariantArea :: (CacheFlow m r) => Integer -> Id MerchantOperatingCity -> [SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> [FareProduct] -> m ()
