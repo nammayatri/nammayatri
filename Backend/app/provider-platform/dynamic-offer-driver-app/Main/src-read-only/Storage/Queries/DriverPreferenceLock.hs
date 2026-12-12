@@ -23,8 +23,8 @@ create = createWithKV
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.DriverPreferenceLock.DriverPreferenceLock] -> m ()
 createMany = traverse_ create
 
-findAllByLockerId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m [Domain.Types.DriverPreferenceLock.DriverPreferenceLock]
-findAllByLockerId lockerId = do findAllWithKV [Se.Is Beam.lockerId $ Se.Eq lockerId]
+findAllByLockerIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Kernel.Prelude.Text] -> m [Domain.Types.DriverPreferenceLock.DriverPreferenceLock]
+findAllByLockerIds lockerId = do findAllWithKV [Se.Is Beam.lockerId $ Se.In lockerId]
 
 findByLockerTypeAndLockerId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>

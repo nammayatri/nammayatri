@@ -1,7 +1,7 @@
 CREATE TABLE atlas_driver_offer_bpp.driver_preference_lock ();
 
 ALTER TABLE atlas_driver_offer_bpp.driver_preference_lock ADD COLUMN id character varying(36) NOT NULL;
-ALTER TABLE atlas_driver_offer_bpp.driver_preference_lock ADD COLUMN locker_id character varying (255) NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.driver_preference_lock ADD COLUMN locker_id character varying (36) NOT NULL;
 ALTER TABLE atlas_driver_offer_bpp.driver_preference_lock ADD COLUMN locker_type character varying (255) NOT NULL;
 ALTER TABLE atlas_driver_offer_bpp.driver_preference_lock ADD COLUMN merchant_id character varying(36) NOT NULL;
 ALTER TABLE atlas_driver_offer_bpp.driver_preference_lock ADD COLUMN merchant_operating_city_id character varying(36) NOT NULL;

@@ -35,8 +35,8 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Servant.SignatureAuth
 import Servant hiding (throwError)
-import Storage.Beam.SystemConfigs ()
 import qualified SharedLogic.CallBAP as CallBAP
+import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error ()
 import qualified Tools.Fields as Fields

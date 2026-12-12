@@ -35,7 +35,7 @@ DriverPreferenceLock:
 
   sqlType:
     lockerType: character varying (255)
-    lockerId: character varying (255)
+    lockerId: character varying (36)
     policy: jsonb
     priority: integer
 
@@ -47,9 +47,10 @@ DriverPreferenceLock:
     lockerId: "!SecondaryKey"
 
   queries:
-    findAllByLockerId:
+    findAllByLockerIds:
       kvFunction: findAllWithKV
-      where: lockerId
+      where:
+        in: [lockerId]
     findByLockerTypeAndLockerId:
       kvFunction: findOneWithKV
       where:

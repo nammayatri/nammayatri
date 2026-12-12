@@ -37,7 +37,9 @@ import qualified SharedLogic.FleetDriverSettings as FleetDriverSettings
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.GeohashArea as CQGA
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.DriverInformation as QDriverInfo
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.Vehicle as QVehicle
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -53,10 +55,15 @@ getDriverAreaPreferenceGetInfo (mbPersonId, _, merchantOpCityId) = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   minCells <- getMinCells merchantOpCityId
   fleetDisablesPreference <- isAreaPreferenceDisabledByFleet merchantOpCityId personId
-  fleetPolicy <- DPP.getDriverPreferenceLocks person merchantOpCityId
+  mbDriverInfo <- QDriverInfo.findById personId
+  mbVehicle <- QVehicle.findById personId
+  -- The locks once, and the driver's tags with them applied.
+  fleetPolicy <- DPP.resolveDriverLocks person mbDriverInfo merchantOpCityId
+  shownTags <- case DPP.DriverRecords person <$> mbDriverInfo <*> mbVehicle of
+    Just records -> (.driverTag) <$> DPP.applyPreferenceLocks fleetPolicy records
+    Nothing -> pure person.driverTag
   let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy
-  mbLocked <- DPP.findWithPreferenceLocks personId
-  pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells (maybe person.driverTag (.driverTag) mbLocked)
+  pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells shownTags
 
 postDriverAreaPreferenceUpdateInfo ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),

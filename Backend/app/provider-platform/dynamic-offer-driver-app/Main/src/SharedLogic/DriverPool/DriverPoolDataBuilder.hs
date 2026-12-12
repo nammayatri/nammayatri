@@ -11,11 +11,10 @@ import qualified Data.List as DL
 import Data.Ord (Down (..))
 import qualified Data.Set as Set
 import qualified Domain.Types.DriverBankAccount as Fields
-import qualified Domain.Types.DriverPreferencePolicy as DDPP
+import qualified Domain.Types.DriverStats as DDriverStats
 import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetOwnerInformation as Fields
-import Domain.Types.Lockable (lockable, ownValue)
-import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Domain.Types.Lockable (ownValue)
 import Domain.Types.Person (Driver)
 import qualified Domain.Types.Person as Person
 import qualified Domain.Types.Vehicle as Fields
@@ -30,6 +29,7 @@ import qualified SharedLogic.DriverPool.LTSDataSync as LTSSync
 import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified Storage.Queries.DriverBankAccount as QDBA
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QP
@@ -80,8 +80,8 @@ getOrBuildDriverPoolDataBatch onlinePayment isPrepaidEnabled driverIds = do
   upToDate <- refreshPreferenceLocks onlinePayment isPrepaidEnabled migratedEntries
   pure $ upToDate <> builtFromDB
 
--- | Cached entries with their preference locks brought up to date: when a lock window opened, or a lock was saved,
--- after the entry's locks were last worked out. Only drivers in a fleet or campaign can need it.
+-- | Cached entries, with the locks of the stale ones worked out again from the DB. No lookup is made for the rest:
+-- a lock save marks its drivers stale, and an entry knows when its campaign lock window opens or closes.
 refreshPreferenceLocks ::
   ( BeamFlow m r,
     MonadFlow m,
@@ -95,34 +95,18 @@ refreshPreferenceLocks ::
   m [DriverPoolData]
 refreshPreferenceLocks onlinePayment isPrepaidEnabled entries = do
   now <- getCurrentTime
-  cityLocksMap <- HashMap.fromList <$> forM (DL.nub (mapMaybe (.merchantOperatingCityId) entries)) (\cityId -> (cityId,) <$> DPLocks.getCityLocks cityId)
-  staleEntries <- filterM (hasStaleLocks now cityLocksMap) entries
+  let isStale entry = entry.locksOutdated == Just True || maybe False (<= now) entry.lockedUntil
+      staleEntries = filter isStale entries
   if null staleEntries
     then pure entries
     else do
       fresh <- buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled (map (.driverId) staleEntries)
       let freshMap = HashMap.fromList [(dpd.driverId, dpd) | dpd <- fresh]
-      forM_ staleEntries $ \entry -> whenJust (HashMap.lookup entry.driverId freshMap) (saveRefreshedLocks entry)
+      -- Off the dispatch path: this read already has the fresh values, and a save that doesn't land is retried by the
+      -- next read.
+      fork "saveRefreshedLocks" $
+        forM_ staleEntries $ \entry -> whenJust (HashMap.lookup entry.driverId freshMap) (saveRefreshedLocks entry)
       pure $ map (\entry -> maybe entry (`withLocksFrom` entry) (HashMap.lookup entry.driverId freshMap)) entries
-
-hasStaleLocks ::
-  (BeamFlow m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
-  UTCTime ->
-  HashMap.HashMap (Id DMOC.MerchantOperatingCity) DPLocks.CityLocks ->
-  DriverPoolData ->
-  m Bool
-hasStaleLocks now cityLocksMap entry = case entry.merchantOperatingCityId >>= \cityId -> (cityId,) <$> HashMap.lookup cityId cityLocksMap of
-  Nothing -> pure False
-  Just (cityId, cityLocks) ->
-    case (DPLocks.applicableLockChanges cityLocks (isJust entry.fleetOwnerId) entry.driverTag, entry.locksCheckedAt) of
-      ([], checkedAt) -> pure (isJust checkedAt)
-      (_, Nothing) -> pure True
-      (changes, Just checkedAt)
-        | entry.locksOutdated == Just True -> pure True
-        | maybe False (<= now) entry.lockedUntil -> pure True
-        -- Other pods cache a campaign's controls for 60 s, so a check within that time of a save may have missed it.
-        | any (\changedAt -> checkedAt < addUTCTime 90 changedAt) changes -> pure True
-        | otherwise -> maybe False ((checkedAt <) . fst) <$> DPLocks.currentLockWindow cityId entry.driverTag
 
 -- | Skipped if the entry changed since it was read; the next read tries again.
 saveRefreshedLocks ::
@@ -161,8 +145,24 @@ withLocksFrom fresh entry =
       enableCashRide = fresh.enableCashRide,
       lockedUntil = fresh.lockedUntil,
       locksCheckedAt = fresh.locksCheckedAt,
-      locksOutdated = fresh.locksOutdated
+      locksOutdated = fresh.locksOutdated,
+      -- The lockers come from it: left out of date, the entry would ask for a rebuild on every read.
+      fleetOwnerId = fresh.fleetOwnerId
     }
+
+-- | What working out a driver's locks gave, when the build tried: the locks applied, or a failure to retry later.
+data LockOutcome
+  = LocksApplied UTCTime DPLocks.DriverPreferenceLocks DPLocks.LockedDriver
+  | LocksFailed UTCTime
+
+lockedOf :: LockOutcome -> Maybe (DPLocks.DriverPreferenceLocks, DPLocks.LockedDriver)
+lockedOf = \case
+  LocksApplied _ locks locked -> Just (locks, locked)
+  LocksFailed _ -> Nothing
+
+-- | A failed lock read is tried again after this long, not on every read.
+lockRetrySeconds :: NominalDiffTime
+lockRetrySeconds = 60
 
 rebuildDriverPoolDataIfStale ::
   ( MonadFlow m,
@@ -237,13 +237,15 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
       storedFaMap = HashMap.fromList $ map (\fa -> (cast fa.driverId, fa)) fleetAssocs
       fleetOwnerPersonIds = DL.nub $ map (\fa -> Id @Person.Person fa.fleetOwnerId) allFleetAssocs
 
+  walletBalances <- Migrations.fetchWalletBalances personIds
+
   -- Where a lock governs a preference, the entry gets the locked value instead of the driver's own.
-  lockedMap <- lockedDrivers storedPMap storedDiMap storedVMap fleetOwnerIdMap
-  let lockedRecords = fmap (\(_, _, locked) -> locked.records) lockedMap
+  lockedMap <- lockedDrivers storedPMap storedDiMap storedVMap allFleetAssocs
+  let lockedRecords = HashMap.mapMaybe (fmap (\(_, locked) -> locked.records) . lockedOf) lockedMap
       pMap = HashMap.union (fmap (\records -> records.person) lockedRecords) storedPMap
       diMap = HashMap.union (fmap (\records -> records.driverInfo) lockedRecords) storedDiMap
       vMap = HashMap.union (fmap (\records -> records.vehicle) lockedRecords) storedVMap
-      faMap = HashMap.mapWithKey (lockCashRide lockedMap) storedFaMap
+      faMap = HashMap.mapWithKey (\did association -> maybe association (\(locks, _) -> DPLocks.withLockedCashRide locks association) (HashMap.lookup did lockedMap >>= lockedOf)) storedFaMap
 
   bankAccounts <-
     if onlinePayment
@@ -255,29 +257,35 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
   let fleetOwnerFOIMap = HashMap.fromList $ map (\foi -> (foi.fleetOwnerPersonId, foi)) fleetOwnerInfos
       companyOwnershipMap = HashMap.fromList $ map (\fa -> (cast fa.driverId, QFDA.companyOwnershipOfFleet (HashMap.lookup (Id @Person.Person fa.fleetOwnerId) fleetOwnerFOIMap))) allFleetAssocs
 
-  walletBalances <- Migrations.fetchWalletBalances personIds
-
   now <- getClockTimeInMs
   nowUtc <- getCurrentTime
   pure $ mapMaybe (buildOne now nowUtc lockedMap diMap vMap pMap baMap faMap fleetOwnerIdMap companyOwnershipMap fleetOwnerFOIMap walletBalances) driverIds
   where
-    lockedDrivers pMap diMap vMap fleetOwnerIdMap = do
+    lockedDrivers pMap diMap vMap fleetLinks = do
       let candidates = [(did, DPLocks.DriverRecords p di v) | did <- driverIds, Just p <- [HashMap.lookup did pMap], Just di <- [HashMap.lookup did diMap], Just v <- [HashMap.lookup did vMap]]
-          cityOf (records :: DPLocks.DriverRecords) = fromMaybe records.person.merchantOperatingCityId records.driverInfo.merchantOperatingCityId
-      cityLocksMap <- HashMap.fromList <$> forM (DL.nub (map (cityOf . snd) candidates)) (\cityId -> (cityId,) <$> DPLocks.getCityLocks cityId)
-      let mayBeLocked (did, records) =
-            maybe False (\cityLocks -> not . null $ DPLocks.applicableLockChanges cityLocks (HashMap.member did fleetOwnerIdMap) records.person.driverTag) (HashMap.lookup (cityOf records) cityLocksMap)
-      fmap (HashMap.fromList . catMaybes) . forM (filter mayBeLocked candidates) $ \(did, records) -> do
-        checkedAt <- getCurrentTime
-        -- A driver whose locks can't be worked out keeps their own values: dispatch must not fail on it.
-        withTryCatch "buildDriverPoolDataFromDB:locks" (DPLocks.withPreferenceLocks records.person.merchantOperatingCityId records) >>= \case
-          Right (locks, locked) -> pure $ Just (did, (checkedAt, locks, locked))
-          Left err -> Nothing <$ logError ("Preference locks not applied for driver " <> did.getId <> ": " <> show err)
-    lockCashRide :: HashMap.HashMap (Id Driver) (UTCTime, DPLocks.DriverPreferenceLocks, DPLocks.LockedDriver) -> Id Driver -> DFDA.FleetDriverAssociation -> DFDA.FleetDriverAssociation
-    lockCashRide lockedMap did association =
-      case HashMap.lookup did lockedMap >>= \(_, locks, _) -> DPLocks.lockedToggle locks DDPP.CashRide of
-        Just allowed -> association {DFDA.enableCashRide = lockable (Just allowed)}
-        Nothing -> association
+      checkedAt <- getCurrentTime
+      -- Drivers whose locks can't be worked out keep their own values: dispatch must not fail on it.
+      -- A driver who may be locked but whose locks couldn't be read gets a retry time, so the next reads don't rebuild them.
+      let linkMap = HashMap.fromList [(cast assoc.driverId, assoc.fleetOwnerId) | assoc <- fleetLinks]
+          mayBeLocked (did, records :: DPLocks.DriverRecords) = not (null (DPLocks.driverLockers (HashMap.lookup did linkMap) records.person.driverTag))
+      mbLocksByDriver <-
+        withTryCatch "buildDriverPoolDataFromDB:locks" (DPLocks.findAllPreferenceLocks (Just fleetLinks) (map snd candidates)) >>= \case
+          Right found -> pure (Just found)
+          Left err -> Nothing <$ logError ("Preference locks not applied: " <> show err)
+      let locksByDriver = fromMaybe HashMap.empty mbLocksByDriver
+      -- The locked drivers' stats in one read, so applying the locks doesn't read them per driver.
+      stats <- if HashMap.null locksByDriver then pure [] else QDriverStats.findAllByDriverIdList (map cast (HashMap.keys locksByDriver))
+      let statsMap = HashMap.fromList [(stat.driverId.getId, stat) | (stat :: DDriverStats.DriverStats) <- stats]
+          prefetchFor (records :: DPLocks.DriverRecords) =
+            DPLocks.LockPrefetch {driverStats = Just (HashMap.lookup records.person.id.getId statsMap)}
+      fmap (HashMap.fromList . catMaybes) . forM candidates $ \candidate@(did, records) ->
+        case (mbLocksByDriver, HashMap.lookup records.person.id locksByDriver) of
+          (Nothing, _) -> pure $ if mayBeLocked candidate then Just (did, LocksFailed checkedAt) else Nothing
+          (Just _, Nothing) -> pure Nothing
+          (Just _, Just locks) ->
+            withTryCatch "buildDriverPoolDataFromDB:applyLocks" (fst <$> DPLocks.applyPreferenceLocksWith (prefetchFor records) locks records) >>= \case
+              Right locked -> pure $ Just (did, LocksApplied checkedAt locks locked)
+              Left err -> Just (did, LocksFailed checkedAt) <$ logError ("Preference locks not applied for driver " <> did.getId <> ": " <> show err)
     buildOne now nowUtc lockedMap diMap vMap pMap baMap faMap fleetOwnerIdMap companyOwnershipMap fleetOwnerFOIMap walletBalances did = do
       di <- HashMap.lookup did diMap
       v <- HashMap.lookup did vMap
@@ -353,7 +361,13 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             lastUpdatedAt = Just now,
             -- Redis-only field, no driver_information column to recover it from on a cold rebuild.
             lastRideEndedAt = Nothing,
-            lockedUntil = HashMap.lookup did lockedMap >>= \(_, locks, _) -> snd <$> locks.window,
-            locksCheckedAt = (\(checkedAt, _, _) -> checkedAt) <$> HashMap.lookup did lockedMap,
+            lockedUntil =
+              HashMap.lookup did lockedMap >>= \case
+                LocksApplied _ locks _ -> locks.recheckAt
+                LocksFailed checkedAt -> Just (addUTCTime lockRetrySeconds checkedAt),
+            locksCheckedAt =
+              HashMap.lookup did lockedMap <&> \case
+                LocksApplied checkedAt _ _ -> checkedAt
+                LocksFailed checkedAt -> checkedAt,
             locksOutdated = Nothing
           }
