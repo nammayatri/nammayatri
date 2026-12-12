@@ -24,7 +24,6 @@ instance FromTType' Beam.UserCohortMapping Lib.IncentiveJourney.Domain.Types.Use
             optInPeriod = optInPeriod,
             optedInAt = optedInAt,
             optedInBy = optedInBy,
-            termsAcceptedAt = termsAcceptedAt,
             updatedAt = updatedAt,
             userId = Kernel.Types.Id.Id userId,
             validTill = validTill
@@ -40,7 +39,6 @@ instance ToTType' Beam.UserCohortMapping Lib.IncentiveJourney.Domain.Types.UserC
         Beam.optInPeriod = optInPeriod,
         Beam.optedInAt = optedInAt,
         Beam.optedInBy = optedInBy,
-        Beam.termsAcceptedAt = termsAcceptedAt,
         Beam.updatedAt = updatedAt,
         Beam.userId = Kernel.Types.Id.getId userId,
         Beam.validTill = validTill
