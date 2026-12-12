@@ -33,6 +33,7 @@ import qualified API.Action.UI.DriverIncentiveCoins as DriverIncentiveCoins
 import qualified API.Action.UI.DriverOnboardingV2 as DriverOnboardingV2
 import qualified API.Action.UI.DriverProfile as DriverProfile
 import qualified API.Action.UI.DriverProfileQuestions as DriverProfileQuestions
+import qualified API.Action.UI.DriverRideRequestStats as DriverRideRequestStats
 import qualified API.Action.UI.DriverSafetySettings as DriverSafetySettings
 import qualified API.Action.UI.DriverTag as DriverTag
 import qualified API.Action.UI.DriverWallet as DriverWallet
@@ -224,6 +225,7 @@ type API =
            :<|> PaymentCustomer.API
            :<|> SearchRoute.API
            :<|> OnlineTime.API
+           :<|> DriverRideRequestStats.API
            :<|> Dispatcher.API
            :<|> PublicTransport.API
            :<|> TicketVerify.API
@@ -323,6 +325,7 @@ handler =
     :<|> PaymentCustomer.handler
     :<|> SearchRoute.handler
     :<|> OnlineTime.handler
+    :<|> DriverRideRequestStats.handler
     :<|> Dispatcher.handler
     :<|> PublicTransport.handler
     :<|> TicketVerify.handler

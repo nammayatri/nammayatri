@@ -15,6 +15,7 @@
 
 module Storage.Clickhouse.SearchRequestForDriver where
 
+import Data.Either (fromRight)
 import qualified Data.HashMap.Strict as HM
 import Data.Hashable (Hashable)
 import qualified Data.List.NonEmpty as NE
@@ -271,8 +272,18 @@ findSearchRequestStatsByDay ::
   UTCTime ->
   UTCTime ->
   m [(Day, Maybe DI.SearchRequestForDriverResponse, Int)]
-findSearchRequestStatsByDay driverId from to = do
-  CH.findAll $
+findSearchRequestStatsByDay driverId from to =
+  fromRight [] <$> findSearchRequestStatsByDayEither driverId from to
+
+-- | Same as findSearchRequestStatsByDay, but a ClickHouse failure is returned instead of an empty list.
+findSearchRequestStatsByDayEither ::
+  CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
+  Id DP.Person ->
+  UTCTime ->
+  UTCTime ->
+  m (Either Text [(Day, Maybe DI.SearchRequestForDriverResponse, Int)])
+findSearchRequestStatsByDayEither driverId from to = do
+  CH.findAllEither $
     CH.select_
       ( \(srfdId, day, response) -> do
           CH.groupBy (day, response) $ \(dayAgg, responseAgg) -> do
