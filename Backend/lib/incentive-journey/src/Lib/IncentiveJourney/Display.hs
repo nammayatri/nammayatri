@@ -16,26 +16,19 @@ module Lib.IncentiveJourney.Display
     milestoneCompletedOverlayKey,
     milestoneWaivedOverlayKey,
 
-    -- * Milestone target / template text
-    aggregatedDisplayConditionValue,
-    buildMilestoneTargetDescription,
-    resolveOverlayMilestoneDescription,
+    -- * Overlay template text (reward only)
     applyMilestoneOverlayTemplates,
     milestoneOrderInJourney,
     displayMilestoneRewardAmount,
-    formatRidesCompleted,
-    formatEarningsCompleted,
-    formatDistanceCompleted,
-    formatDurationCompleted,
-    formatTicketsBooked,
   )
 where
 
-import Data.List (findIndex, partition)
+import Data.List (partition)
 import qualified Data.Text as T
 import Kernel.Prelude
 import qualified Lib.IncentiveJourney.Domain.Action.Evaluate as Eval
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
+import qualified Lib.IncentiveJourney.Domain.Types.Common as DIJC
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as DIJ
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone as DIJM
 
@@ -69,97 +62,26 @@ milestoneWaivedOverlayKey = "INCENTIVE_JOURNEY_MILESTONE_WAIVED_OFF"
 overlayTemplateText :: Text -> Text
 overlayTemplateText txt = "{#" <> txt <> "#}"
 
-formatRidesCompleted :: Int -> Maybe Text -> Text
-formatRidesCompleted n mbQualifier =
-  let rideWord = if n == 1 then "ride" else "rides"
-   in case mbQualifier of
-        Nothing -> show n <> " " <> rideWord <> " completed"
-        Just qualifier -> show n <> " " <> qualifier <> " " <> rideWord <> " completed"
-
-formatEarningsCompleted :: Int -> Text
-formatEarningsCompleted n = "Rs " <> show n <> " earned"
-
-formatDistanceCompleted :: Int -> Text
-formatDistanceCompleted meters
-  | meters >= 1000 && meters `mod` 1000 == 0 =
-    show (meters `div` 1000) <> " km covered"
-  | otherwise =
-    show meters <> " m covered"
-
-formatDurationCompleted :: Int -> Text
-formatDurationCompleted seconds
-  | seconds >= 3600 && seconds `mod` 3600 == 0 =
-    show (seconds `div` 3600) <> " hr completed"
-  | seconds >= 60 && seconds `mod` 60 == 0 =
-    show (seconds `div` 60) <> " min completed"
-  | otherwise =
-    show seconds <> " sec completed"
-
-formatTicketsBooked :: Int -> Text
-formatTicketsBooked n =
-  let ticketWord = if n == 1 then "ticket" else "tickets"
-   in show n <> " " <> ticketWord <> " booked"
-
-aggregatedDisplayConditionValue :: DIJM.IncentiveJourneyMilestone -> [DIJM.IncentiveJourneyMilestone] -> Int
-aggregatedDisplayConditionValue milestone allMilestones =
-  case findIndex ((== milestone.id) . (.id)) allMilestones of
-    Nothing -> milestone.conditionValue
-    Just idx ->
-      sum
-        [ m.conditionValue
-          | (i, m) <- zip [0 :: Int ..] allMilestones,
-            i <= idx,
-            m.conditionType == milestone.conditionType
-        ]
-
-buildMilestoneTargetDescription :: DIJM.IncentiveJourneyMilestone -> Int -> Text
-buildMilestoneTargetDescription milestone displayConditionValue =
-  case milestone.conditionType of
-    DIJM.RideCompleted -> formatRidesCompleted displayConditionValue Nothing
-    DIJM.Earnings -> formatEarningsCompleted displayConditionValue
-    DIJM.Distance -> formatDistanceCompleted displayConditionValue
-    DIJM.RideDuration -> formatDurationCompleted displayConditionValue
-    DIJM.BookingTicket -> formatTicketsBooked displayConditionValue
-    DIJM.CancellationRate -> "Cancellation rate ≤ " <> show displayConditionValue <> "%"
-    DIJM.AcceptanceRate -> "Acceptance rate ≥ " <> show displayConditionValue <> "%"
-    DIJM.OnlineMinutes -> "Online " <> show displayConditionValue <> " minutes"
-    DIJM.JSONLogic -> jsonLogicDriverOverlayText
-
--- | Fallback when JSONLogic milestone has no name/description.
-jsonLogicDriverOverlayText :: Text
-jsonLogicDriverOverlayText = "Complete the required goals to earn your reward"
-
-nonEmptyText :: Maybe Text -> Maybe Text
-nonEmptyText = \case
-  Just t | not (T.null (T.strip t)) -> Just (T.strip t)
-  _ -> Nothing
-
-resolveOverlayMilestoneDescription ::
-  DIJM.IncentiveJourneyMilestone ->
-  [DIJM.IncentiveJourneyMilestone] ->
-  Text
-resolveOverlayMilestoneDescription milestone journeyMilestones =
-  -- Same for all condition types (incl. JSONLogic): name → description → type fallback.
-  case nonEmptyText milestone.name of
-    Just n -> n
-    Nothing ->
-      case nonEmptyText milestone.description of
-        Just desc -> desc
-        Nothing ->
-          let displayValue = aggregatedDisplayConditionValue milestone journeyMilestones
-           in buildMilestoneTargetDescription milestone displayValue
-
 milestoneOrderInJourney :: DIJM.IncentiveJourneyMilestone -> [DIJM.IncentiveJourneyMilestone] -> Int
 milestoneOrderInJourney milestone _journeyMilestones = milestone.order
 
-applyMilestoneOverlayTemplates :: DIJ.IncentiveJourney -> Text -> DIJM.IncentiveJourneyMilestone -> [DIJM.IncentiveJourneyMilestone] -> Int -> Text -> Text
-applyMilestoneOverlayTemplates journey milestoneTarget milestone _journeyMilestones displayReward =
-  T.replace (overlayTemplateText "journeyName") journey.name
-    . T.replace (overlayTemplateText "milestoneName") (fromMaybe milestoneTarget milestone.name)
-    . T.replace (overlayTemplateText "milestoneDescription") milestoneTarget
-    . T.replace (overlayTemplateText "milestoneOrder") (show milestone.order)
-    . T.replace (overlayTemplateText "rewardAmount") (show displayReward)
-    . T.replace (overlayTemplateText "rewardType") (show milestone.rewardType)
+-- | Overlay copy only fills what the driver earned: {#rewardAmount#} and {#rewardType#}.
+applyMilestoneOverlayTemplates :: DIJM.IncentiveJourneyMilestone -> Int -> Text -> Text
+applyMilestoneOverlayTemplates milestone displayReward =
+  T.replace (overlayTemplateText "rewardAmount") (show displayReward)
+    . T.replace (overlayTemplateText "rewardType") (displayRewardTypeLabel milestone.rewardType)
+
+-- | Driver-facing reward label for overlay copy (not the raw enum Show).
+displayRewardTypeLabel :: DIJC.MilestoneRewardType -> Text
+displayRewardTypeLabel = \case
+  DIJC.Coins -> "Points"
+  DIJC.Cash -> "Cash"
+  DIJC.NetOffEarnings -> "Cash"
+  DIJC.SubscriptionWaiveOff -> "Subscription Waive Off"
+  DIJC.WalletMoney -> "Wallet Money"
+  DIJC.Coupons -> "Coupons"
+  DIJC.PoolingPriority -> "Pooling Priority"
+  DIJC.NoReward -> "Reward"
 
 displayMilestoneRewardAmount :: Int -> DIJM.IncentiveJourneyMilestone -> Int
 displayMilestoneRewardAmount awarded milestone =

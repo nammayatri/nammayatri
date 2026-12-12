@@ -137,48 +137,52 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
   -- Assigned journeys take precedence over Incentive# for any valid ride (any trip category),
   -- including when coins are fraud-blocked (cash / NetOff / MG progress must still accumulate).
   -- Ride-level SETNX so kafka/retries cannot re-eval the same ride.
+  -- Nudge rides (bookingType = NudgeRide) are not real customer trips: skip journey only.
   when validRideTaken $ do
     hasJourneys <- SLJourney.hasAssignedJourneys driverId
     if hasJourneys
-      then do
-        parkingCharge <-
-          case ride.fareParametersId of
-            Just fpId -> maybe 0 (fromMaybe 0 . (.parkingCharge)) <$> QFareParameters.findById fpId
-            Nothing -> pure 0
-        let fareAmount = fromMaybe 0 ride.fare
-            earningsDelta = roundToIntegral (getHighPrecMoney fareAmount)
-            -- MG net base: final fare with toll kept. Parking stripped per-CJM in
-            -- accumulateCurrentMetricsEarnings via streakEndRewardMetadata.includeExtraCharges.
-            netEarningsDelta = max 0 earningsDelta
-            parkingChargeDelta = max 0 $ roundToIntegral (getHighPrecMoney parkingCharge)
-            distanceDelta = maybe 0 getMeters ride.chargeableDistance
-            rideTimeDelta =
-              fromMaybe 0 $
-                (\start end -> max 0 (roundToIntegral (diffUTCTime end start)))
-                  <$> ride.tripStartTime
-                  <*> ride.tripEndTime
-            rideDeltas =
-              IncentiveMetrics.RideIncentiveDeltas
-                { ridesDelta = 1,
-                  earningsDelta,
-                  netEarningsDelta,
-                  parkingChargeDelta,
-                  distanceMetersDelta = distanceDelta,
-                  rideTimeSecondsDelta = rideTimeDelta
-                }
-        IJ.withJourneyEvalIdempotency IJ.DriverActor ride.id.getId $
-          SLJourney.evaluateDriverJourney
-            driverId
-            booking.providerId
-            booking.merchantOperatingCityId
-            thresholdConfig
-            vehCategory
-            (Just booking.vehicleServiceTier)
-            (Just ride.id.getId)
-            mbPickupSpecialLocationId
-            mbDropSpecialLocationId
-            timeBoundReferenceUtc
-            rideDeltas
+      then
+        if booking.bookingType == SRB.NudgeRide
+          then logInfo $ "Skipping incentive journey for nudge ride " <> ride.id.getId
+          else do
+            parkingCharge <-
+              case ride.fareParametersId of
+                Just fpId -> maybe 0 (fromMaybe 0 . (.parkingCharge)) <$> QFareParameters.findById fpId
+                Nothing -> pure 0
+            let fareAmount = fromMaybe 0 ride.fare
+                earningsDelta = roundToIntegral (getHighPrecMoney fareAmount)
+                -- MG net base: final fare with toll kept. Parking stripped per-CJM in
+                -- accumulateCurrentMetricsEarnings via streakEndRewardMetadata.includeExtraCharges.
+                netEarningsDelta = max 0 earningsDelta
+                parkingChargeDelta = max 0 $ roundToIntegral (getHighPrecMoney parkingCharge)
+                distanceDelta = maybe 0 getMeters ride.chargeableDistance
+                rideTimeDelta =
+                  fromMaybe 0 $
+                    (\start end -> max 0 (roundToIntegral (diffUTCTime end start)))
+                      <$> ride.tripStartTime
+                      <*> ride.tripEndTime
+                rideDeltas =
+                  IncentiveMetrics.RideIncentiveDeltas
+                    { ridesDelta = 1,
+                      earningsDelta,
+                      netEarningsDelta,
+                      parkingChargeDelta,
+                      distanceMetersDelta = distanceDelta,
+                      rideTimeSecondsDelta = rideTimeDelta
+                    }
+            IJ.withJourneyEvalIdempotency IJ.DriverActor ride.id.getId $
+              SLJourney.evaluateDriverJourney
+                driverId
+                booking.providerId
+                booking.merchantOperatingCityId
+                thresholdConfig
+                vehCategory
+                (Just booking.vehicleServiceTier)
+                (Just ride.id.getId)
+                mbPickupSpecialLocationId
+                mbDropSpecialLocationId
+                timeBoundReferenceUtc
+                rideDeltas
       else unless shouldBlockCoins $ do
         when isDynamicOffer $
           DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.DynamicOfferTrip False) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
