@@ -53,6 +53,7 @@ import qualified Domain.Types.Overlay as DOverlay
 import qualified Domain.Types.PayoutConfig as Fields
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan (Plan (..), PlanBaseAmount (..))
+import Domain.Types.TranslationKeys (TranslationKey (IncentiveJourney_RewardType))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DTV
@@ -126,6 +127,7 @@ import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.Overlay as CMP
 import qualified Storage.CachedQueries.PlanExtra as CQP
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDriverInfo
@@ -276,28 +278,31 @@ sendMilestoneCompletedOverlay ::
   [DIJM.IncentiveJourneyMilestone] ->
   Int ->
   m ()
-sendMilestoneCompletedOverlay merchantOpCityId driverId journey milestone journeyMilestones awarded = do
+sendMilestoneCompletedOverlay merchantOpCityId driverId journey milestone _journeyMilestones awarded = do
   driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  let language = fromMaybe ENGLISH driver.language
   mOverlay <-
     CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory
       merchantOpCityId
       IJ.milestoneCompletedOverlayKey
-      (fromMaybe ENGLISH driver.language)
+      language
       Nothing
       Nothing
       Nothing
   whenJust mOverlay $ \overlay -> do
-    let milestoneTarget = IJ.resolveOverlayMilestoneDescription milestone journeyMilestones
-        displayReward = IJ.displayMilestoneRewardAmount awarded milestone
-        applyTemplates = IJ.applyMilestoneOverlayTemplates journey milestoneTarget milestone journeyMilestones displayReward
+    rewardTypeLabel <-
+      fromMaybe (IJ.englishDefaultRewardTypeLabel milestone.rewardType)
+        <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (IncentiveJourney_RewardType milestone.rewardType)
+    let displayReward = IJ.displayMilestoneRewardAmount awarded milestone
+        applyTemplates = IJ.applyMilestoneOverlayTemplates journey milestone displayReward rewardTypeLabel
+        -- Keep DB actions / link (e.g. OPEN_LINK → incentive history). Do not overwrite with the overlay key.
         overlay' =
           overlay
             { DOverlay.title = fmap applyTemplates overlay.title,
               DOverlay.description = fmap applyTemplates overlay.description,
               DOverlay.okButtonText = fmap applyTemplates overlay.okButtonText,
               DOverlay.cancelButtonText = fmap applyTemplates overlay.cancelButtonText,
-              DOverlay.toastMessage = fmap applyTemplates overlay.toastMessage,
-              DOverlay.actions = [IJ.milestoneCompletedOverlayKey]
+              DOverlay.toastMessage = fmap applyTemplates overlay.toastMessage
             }
     sendOverlay merchantOpCityId driver $ mkOverlayReq overlay'
 
@@ -309,27 +314,30 @@ sendMilestoneWaivedOverlay ::
   DIJM.IncentiveJourneyMilestone ->
   [DIJM.IncentiveJourneyMilestone] ->
   m ()
-sendMilestoneWaivedOverlay merchantOpCityId driverId journey milestone journeyMilestones = do
+sendMilestoneWaivedOverlay merchantOpCityId driverId journey milestone _journeyMilestones = do
   driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  let language = fromMaybe ENGLISH driver.language
   mOverlay <-
     CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory
       merchantOpCityId
       IJ.milestoneWaivedOverlayKey
-      (fromMaybe ENGLISH driver.language)
+      language
       Nothing
       Nothing
       Nothing
   whenJust mOverlay $ \overlay -> do
-    let milestoneTarget = IJ.resolveOverlayMilestoneDescription milestone journeyMilestones
-        applyTemplates = IJ.applyMilestoneOverlayTemplates journey milestoneTarget milestone journeyMilestones 0
+    rewardTypeLabel <-
+      fromMaybe (IJ.englishDefaultRewardTypeLabel milestone.rewardType)
+        <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (IncentiveJourney_RewardType milestone.rewardType)
+    let applyTemplates = IJ.applyMilestoneOverlayTemplates journey milestone 0 rewardTypeLabel
+        -- Keep DB actions / link (e.g. OPEN_LINK → incentive history). Do not overwrite with the overlay key.
         overlay' =
           overlay
             { DOverlay.title = fmap applyTemplates overlay.title,
               DOverlay.description = fmap applyTemplates overlay.description,
               DOverlay.okButtonText = fmap applyTemplates overlay.okButtonText,
               DOverlay.cancelButtonText = fmap applyTemplates overlay.cancelButtonText,
-              DOverlay.toastMessage = fmap applyTemplates overlay.toastMessage,
-              DOverlay.actions = [IJ.milestoneWaivedOverlayKey]
+              DOverlay.toastMessage = fmap applyTemplates overlay.toastMessage
             }
     sendOverlay merchantOpCityId driver $ mkOverlayReq overlay'
 
