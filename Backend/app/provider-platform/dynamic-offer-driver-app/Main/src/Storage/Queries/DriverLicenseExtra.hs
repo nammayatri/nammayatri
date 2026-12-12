@@ -127,6 +127,11 @@ findByImageId (Id imageId1) = findOneWithKV [Se.Or [Se.Is BeamDL.documentImageId
 findAllByImageId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Image] -> m [DriverLicense]
 findAllByImageId imageIds = findAllWithKV [Se.Or [Se.Is BeamDL.documentImageId1 $ Se.In $ map (.getId) imageIds, Se.Is BeamDL.documentImageId2 $ Se.In $ map (Just . (.getId)) imageIds]]
 
+updateDriverDobByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe UTCTime -> Id DP.Person -> m ()
+updateDriverDobByDriverId driverDob driverId = do
+  _now <- getCurrentTime
+  updateWithKV [Se.Set BeamDL.driverDob driverDob, Se.Set BeamDL.updatedAt _now] [Se.Is BeamDL.driverId $ Se.Eq driverId.getId]
+
 updateVerificationStatusAndRejectReason ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   (Kernel.Types.Documents.VerificationStatus -> Text -> Maybe Text -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
