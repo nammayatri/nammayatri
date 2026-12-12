@@ -20,7 +20,7 @@ import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.PurchasedPass
 import qualified "this" Domain.Types.PurchasedPassPayment
 import qualified Environment
-import EulerHS.Prelude hiding (sortOn)
+import EulerHS.Prelude
 import qualified "shared-services" IssueManagement.Common.UI.Issue
 import qualified "shared-services" IssueManagement.Domain.Types.MediaFile
 import qualified Kernel.External.Types

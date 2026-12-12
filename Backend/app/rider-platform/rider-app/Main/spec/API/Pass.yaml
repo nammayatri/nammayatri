@@ -20,8 +20,6 @@ imports:
   CumulativeOfferResp: SharedLogic.Offer
   Refunds: Lib.Payment.Domain.Types.Refunds
   RefundStatus: Kernel.External.Payment.Interface
-  VerificationStatus: Domain.Types.PassDetails
-  Value: Data.Aeson
   MediaFile: IssueManagement.Domain.Types.MediaFile
   IssueMediaUploadReq: IssueManagement.Common.UI.Issue
   IssueMediaUploadRes: IssueManagement.Common.UI.Issue
@@ -30,16 +28,16 @@ module: Pass
 types:
   PassCategoryAPIEntity:
     id: Id PassCategory
-    name: Text
-    description: Text
+    name: TranslatedText
+    description: TranslatedText
     derive: "Show"
 
   PassTypeAPIEntity:
     id: Id PassType
-    name: Maybe Text
-    catchline: Maybe Text
-    title: Text
-    description: Maybe Text
+    name: Maybe TranslatedText
+    catchline: Maybe TranslatedText
+    title: TranslatedText
+    description: Maybe TranslatedText
     passEnum: Maybe PassEnum
     derive: "Show"
 
@@ -52,10 +50,10 @@ types:
     derive: "Show"
 
   RoutePassAPIEntity:
-    sourceStopCode: Maybe Text
-    destinationStopCode: Maybe Text
-    sourceStopName: Maybe Text
-    destinationStopName: Maybe Text
+    sourceStopCode: "Maybe !Text"
+    destinationStopCode: "Maybe !Text"
+    sourceStopName: "Maybe !Text"
+    destinationStopName: "Maybe !Text"
     derive: "Show"
 
   PassCalculateFareReq:
@@ -93,7 +91,7 @@ types:
     originalAmount: HighPrecMoney
     savings: Maybe HighPrecMoney
     benefit: Maybe Benefit
-    benefitDescription: Text
+    benefitDescription: TranslatedText
     vehicleServiceTierType: "[ServiceTierType]"
     vehicleType: VehicleCategory
     maxTrips: Maybe Int
@@ -102,16 +100,11 @@ types:
     frfsCancelLimit: Maybe Int
     documentsRequired: "[PassDocumentType]"
     eligibility: Bool
-    name: Maybe Text
-    description: Maybe Text
-    code: Text
+    name: Maybe TranslatedText
+    description: Maybe TranslatedText
+    code: "!Text"
     offer: Maybe CumulativeOfferResp
     autoApply: Bool
-    minFare: Maybe HighPrecMoney
-    maxFare: Maybe HighPrecMoney
-    verificationStatus: Maybe VerificationStatus
-    formVerificationConfig: Maybe Value
-    referenceNumber: Maybe Int
     minTripsAllowingOverlap: Maybe Int
     minDaysToSuggestRenewal: Maybe Int
     timeOverlappingFrfsBookingsLimit: Maybe Int
@@ -156,13 +149,13 @@ types:
 
   PurchasedPassAPIEntity:
     id: Id PurchasedPass
-    passNumber: Text
+    passNumber: "!Text"
     passEntity: PassDetailsAPIEntity
     tripsLeft: Maybe Int
     availableTripCount: Maybe Int
     unlimitedTripCount: Bool
     purchasedPassPaymentId: Maybe (Id PurchasedPassPayment)
-    lastVerifiedVehicleNumber: Maybe Text
+    lastVerifiedVehicleNumber: "Maybe !Text"
     isAutoVerified: Bool
     status: StatusType
     purchaseDate: Day
@@ -174,7 +167,7 @@ types:
     expiryDate: Day
     deviceMismatch: Bool
     deviceSwitchAllowed: Bool
-    profilePicture: Maybe Text
+    profilePicture: "Maybe !Text"
     passPhotoMediaId: Maybe (Id MediaFile)
     futureRenewals: [PurchasedPassTransactionAPIEntity]
     overlappingPasses: [PurchasedPassTransactionAPIEntity]
@@ -192,7 +185,7 @@ types:
     id: Id Refunds
     amount: HighPrecMoney
     status: RefundStatus
-    arn: Maybe Text
+    arn: "Maybe !Text"
     completedAt: Maybe UTCTime
     updatedAt: UTCTime
     createdAt: UTCTime
@@ -201,8 +194,8 @@ types:
   PurchasedPassTransactionAPIEntity:
     id: Id PurchasedPassPayment
     purchasedPassPaymentId: Id PurchasedPassPayment
-    passName: Maybe Text
-    passCode: Text
+    passName: Maybe TranslatedText
+    passCode: "!Text"
     createdAt: UTCTime
     startDate: Day
     endDate: Day

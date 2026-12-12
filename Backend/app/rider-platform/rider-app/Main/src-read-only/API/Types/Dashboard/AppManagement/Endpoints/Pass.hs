@@ -15,6 +15,7 @@ import qualified "this" Domain.Types.PassType
 import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.PurchasedPass
 import qualified "this" Domain.Types.PurchasedPassPayment
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified "shared-services" IssueManagement.Common.UI.Issue
 import qualified "shared-services" IssueManagement.Domain.Types.MediaFile
@@ -37,7 +38,7 @@ data EntityChangeLogEntry = EntityChangeLogEntry
     delta :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     operationId :: Kernel.Prelude.Text,
     operationType :: Kernel.Prelude.Text,
-    reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    reason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     status :: Kernel.Prelude.Text,
     valueAfter :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     valueBefore :: Kernel.Prelude.Maybe Kernel.Prelude.Text
@@ -50,31 +51,27 @@ data PassCatalogItem = PassCatalogItem
     applicableVehicleServiceTiers :: [BecknV2.FRFS.Enums.ServiceTierType],
     autoApply :: Kernel.Prelude.Bool,
     benefit :: Kernel.Prelude.Maybe Domain.Types.Pass.Benefit,
-    benefitDescription :: Kernel.Prelude.Text,
+    benefitDescription :: Domain.Types.TranslationKey.TranslatedText,
     code :: Kernel.Prelude.Text,
     dayCountRecommendations :: Kernel.Prelude.Maybe [Kernel.Prelude.Int],
-    description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    description :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     documentsRequired :: [Domain.Types.Pass.PassDocumentType],
     dynamicDayCount :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enable :: Kernel.Prelude.Bool,
-    formVerificationConfig :: Kernel.Prelude.Maybe Data.Aeson.Value,
     frfsCancelLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     frfsPriceOverrideApplicable :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     id :: Kernel.Types.Id.Id Domain.Types.Pass.Pass,
-    maxFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     maxSwitchCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxValidDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxValidTrips :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minDaysToSuggestRenewal :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    minFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     minTripsAllowingOverlap :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    name :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     order :: Kernel.Prelude.Int,
     overrideBenefitConfigJson :: Kernel.Prelude.Maybe Data.Aeson.Value,
-    passCategoryName :: Kernel.Prelude.Text,
+    passCategoryName :: Domain.Types.TranslationKey.TranslatedText,
     passTypeId :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
-    passTypeTitle :: Kernel.Prelude.Text,
-    pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    passTypeTitle :: Domain.Types.TranslationKey.TranslatedText,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
     verificationValidity :: Kernel.Types.Common.Seconds
@@ -94,10 +91,10 @@ data PassCategoryCreateResp = PassCategoryCreateResp {passCategoryId :: Kernel.T
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassCategoryItem = PassCategoryItem
-  { description :: Kernel.Prelude.Text,
+  { description :: Domain.Types.TranslationKey.TranslatedText,
     enable :: Kernel.Prelude.Bool,
     id :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory,
-    name :: Kernel.Prelude.Text,
+    name :: Domain.Types.TranslationKey.TranslatedText,
     order :: Kernel.Prelude.Maybe Kernel.Prelude.Int
   }
   deriving stock (Generic)
@@ -127,21 +124,17 @@ data PassCreateReq = PassCreateReq
     documentsRequired :: [Domain.Types.Pass.PassDocumentType],
     dynamicDayCount :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enable :: Kernel.Prelude.Bool,
-    formVerificationConfig :: Kernel.Prelude.Maybe Data.Aeson.Value,
     frfsCancelLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     frfsPriceOverrideApplicable :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    maxFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     maxSwitchCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxValidDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxValidTrips :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minDaysToSuggestRenewal :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    minFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     minTripsAllowingOverlap :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     order :: Kernel.Prelude.Int,
     overrideBenefitConfigJson :: Kernel.Prelude.Maybe Data.Aeson.Value,
     passTypeId :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
-    pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
     verificationValidity :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds
@@ -179,18 +172,18 @@ data PassTypeCreateResp = PassTypeCreateResp {passTypeId :: Kernel.Types.Id.Id D
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassTypeItem = PassTypeItem
-  { catchline :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+  { catchline :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    description :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     enable :: Kernel.Prelude.Bool,
     id :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
     maxPhotoChangeLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    name :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     order :: Kernel.Prelude.Int,
     passCategoryId :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory,
-    passCategoryName :: Kernel.Prelude.Text,
+    passCategoryName :: Domain.Types.TranslationKey.TranslatedText,
     passEnum :: Kernel.Prelude.Maybe Domain.Types.PassType.PassEnum,
     photoReUploadTimeLimit :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
-    title :: Kernel.Prelude.Text
+    title :: Domain.Types.TranslationKey.TranslatedText
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -225,21 +218,17 @@ data PassUpdateReq = PassUpdateReq
     documentsRequired :: Kernel.Prelude.Maybe [Domain.Types.Pass.PassDocumentType],
     dynamicDayCount :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enable :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    formVerificationConfig :: Kernel.Prelude.Maybe Data.Aeson.Value,
     frfsCancelLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     frfsPriceOverrideApplicable :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    maxFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     maxSwitchCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxValidDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxValidTrips :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minDaysToSuggestRenewal :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    minFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     minTripsAllowingOverlap :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     order :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     overrideBenefitConfigJson :: Kernel.Prelude.Maybe Data.Aeson.Value,
     passTypeId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassType.PassType),
-    pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: Kernel.Prelude.Maybe BecknV2.FRFS.Enums.VehicleCategory,
     verificationValidity :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds

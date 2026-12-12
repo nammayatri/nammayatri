@@ -63,7 +63,6 @@ types:
     applicableVehicleServiceTiers: "[ServiceTierType]"
     vehicleType: VehicleCategory
     documentsRequired: "[PassDocumentType]"
-    pricingTiers: Maybe Value
     maxValidTrips: Maybe Int
     maxValidDays: Maybe Int
     verificationValidity: Maybe Seconds
@@ -71,9 +70,6 @@ types:
     enable: Bool
     autoApply: Bool
     maxSwitchCount: Maybe Int
-    minFare: Maybe HighPrecMoney
-    maxFare: Maybe HighPrecMoney
-    formVerificationConfig: Maybe Value
     frfsPriceOverrideApplicable: Maybe Bool
     frfsCancelLimit: Maybe Int
     overrideBenefitConfigJson: Maybe Value
@@ -96,7 +92,6 @@ types:
     applicableVehicleServiceTiers: "Maybe [ServiceTierType]"
     vehicleType: Maybe VehicleCategory
     documentsRequired: "Maybe [PassDocumentType]"
-    pricingTiers: Maybe Value
     maxValidTrips: Maybe Int
     maxValidDays: Maybe Int
     verificationValidity: Maybe Seconds
@@ -104,9 +99,6 @@ types:
     enable: Maybe Bool
     autoApply: Maybe Bool
     maxSwitchCount: Maybe Int
-    minFare: Maybe HighPrecMoney
-    maxFare: Maybe HighPrecMoney
-    formVerificationConfig: Maybe Value
     frfsPriceOverrideApplicable: Maybe Bool
     frfsCancelLimit: Maybe Int
     overrideBenefitConfigJson: Maybe Value
@@ -120,18 +112,17 @@ types:
   PassCatalogItem:
     id: Id Pass
     passTypeId: Id PassType
-    passTypeTitle: Text
-    passCategoryName: Text
-    code: Text
-    name: Maybe Text
-    description: Maybe Text
+    passTypeTitle: TranslatedText
+    passCategoryName: TranslatedText
+    code: "!Text"
+    name: Maybe TranslatedText
+    description: Maybe TranslatedText
     amount: HighPrecMoney
-    benefitDescription: Text
+    benefitDescription: TranslatedText
     benefit: Maybe Benefit
     applicableVehicleServiceTiers: "[ServiceTierType]"
     vehicleType: VehicleCategory
     documentsRequired: "[PassDocumentType]"
-    pricingTiers: Maybe Value
     maxValidTrips: Maybe Int
     maxValidDays: Maybe Int
     verificationValidity: Seconds
@@ -139,9 +130,6 @@ types:
     enable: Bool
     autoApply: Bool
     maxSwitchCount: Maybe Int
-    minFare: Maybe HighPrecMoney
-    maxFare: Maybe HighPrecMoney
-    formVerificationConfig: Maybe Value
     frfsPriceOverrideApplicable: Maybe Bool
     frfsCancelLimit: Maybe Int
     overrideBenefitConfigJson: Maybe Value
@@ -157,11 +145,11 @@ types:
   PassTypeItem:
     id: Id PassType
     passCategoryId: Id PassCategory
-    passCategoryName: Text
-    name: Maybe Text
-    catchline: Maybe Text
-    title: Text
-    description: Maybe Text
+    passCategoryName: TranslatedText
+    name: Maybe TranslatedText
+    catchline: Maybe TranslatedText
+    title: TranslatedText
+    description: Maybe TranslatedText
     order: Int
     passEnum: Maybe PassEnum
     maxPhotoChangeLimit: Maybe Int
@@ -199,8 +187,8 @@ types:
 
   PassCategoryItem:
     id: Id PassCategory
-    name: Text
-    description: Text
+    name: TranslatedText
+    description: TranslatedText
     order: Maybe Int
     enable: Bool
 
@@ -224,12 +212,12 @@ types:
   PurchasedPassPaymentTripsResp:
     purchasedPassPaymentId: Id PurchasedPassPayment
     purchasedPassId: Id PurchasedPass
-    passCode: Text
+    passCode: "!Text"
     status: StatusType
     startDate: Day
     endDate: Day
-    sourceStopCode: Maybe Text
-    destinationStopCode: Maybe Text
+    sourceStopCode: "Maybe !Text"
+    destinationStopCode: "Maybe !Text"
     unlimitedTripCount: Bool
     maximumTripCount: Maybe Int
     remainingTripCount: Maybe Int
@@ -247,15 +235,15 @@ types:
     derive: "'HideSecrets"
 
   EntityChangeLogEntry:
-    operationId: Text
-    operationType: Text
-    status: Text
+    operationId: "!Text"
+    operationType: "!Text"
+    status: "!Text"
     delta: Maybe Int
-    valueBefore: Maybe Text
-    valueAfter: Maybe Text
-    reason: Maybe Text
-    actorType: Text
-    actorId: Maybe Text
+    valueBefore: "Maybe !Text"
+    valueAfter: "Maybe !Text"
+    reason: Maybe TranslatedText
+    actorType: "!Text"
+    actorId: "Maybe !Text"
     createdAt: UTCTime
 
 apis:

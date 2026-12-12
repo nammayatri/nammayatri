@@ -44,7 +44,6 @@ Pass:
     vehicleType: VehicleCategory
     purchaseEligibilityJsonLogic: "[Value]"
     redeemEligibilityJsonLogic: "[Value]"
-    pricingTiers: Maybe Value
     maxValidTrips: Maybe Int
     maxValidDays: Maybe Int
     verificationValidity: Seconds
@@ -57,9 +56,6 @@ Pass:
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     passConfig: Maybe PassConfig
-    minFare: Maybe HighPrecMoney
-    maxFare: Maybe HighPrecMoney
-    formVerificationConfig: Maybe Value
     overrideBenefitConfigJson: Maybe OverrideBenefitConfig
     minTripsAllowingOverlap: Maybe Int
     minDaysToSuggestRenewal: Maybe Int
@@ -98,8 +94,6 @@ Pass:
     documentsRequired: text[]
     purchaseEligibilityJsonLogic: jsonb[]
     redeemEligibilityJsonLogic: jsonb[]
-    pricingTiers: jsonb
-    formVerificationConfig: jsonb
     overrideBenefitConfigJson: jsonb
     dayCountRecommendations: integer[]
 
