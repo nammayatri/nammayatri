@@ -696,19 +696,22 @@ WHERE tc.merchant_operating_city_id = c.id
 -- 14. IJ Cash/NetOff wallet for NAMMA_YATRI_PARTNER Bangalore (Local_NY_Bangalore).
 -- Local-only: S3 master_to_local often ships enableDriverWallet=false and omits
 -- finance_account_config. sync_config re-applies this file after import.
+-- No cash-ride wallet minimum (master_to_local v21 sets it to 1): with the wallet on, it would
+-- drop every fresh test driver (wallet 0) from the nearby driver pool.
 -- ────────────────────────────────────────────────────────────────────────
 UPDATE atlas_driver_offer_bpp.transporter_config tc
-SET driver_wallet_config = jsonb_set(
+SET driver_wallet_config = (jsonb_set(
       COALESCE(tc.driver_wallet_config::jsonb, '{}'::jsonb),
       '{enableDriverWallet}',
       'true'::jsonb
-    )::json
+    ) - 'minWalletAmountForCashRides')::json
   , updated_at = now()
 FROM atlas_driver_offer_bpp.merchant_operating_city c
 WHERE tc.merchant_operating_city_id = c.id
   AND c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
   AND c.city = 'Bangalore'
-  AND coalesce((tc.driver_wallet_config::jsonb ->> 'enableDriverWallet')::boolean, false) = false;
+  AND ( coalesce((tc.driver_wallet_config::jsonb ->> 'enableDriverWallet')::boolean, false) = false
+        OR tc.driver_wallet_config::jsonb ? 'minWalletAmountForCashRides' );
 
 INSERT INTO atlas_driver_offer_bpp.finance_account_config
   (id, merchant_id, merchant_operating_city_id, account_type, counterparty_type, sub_ledger,
@@ -784,3 +787,16 @@ SET logic = regexp_replace(logic, '"minWalletAmountForCashRides":\s*[0-9.]+', '"
   , updated_at = now()
 WHERE domain = 'DRIVER-CONFIG_TransporterConfig'
   AND logic ~ '"minWalletAmountForCashRides":\s*[0-9]';
+
+-- ────────────────────────────────────────────────────────────────────────
+-- 16. BRIDGE_CABS_PARTNER Amsterdam: a fleet may link a self-employed driver (rental fleet invite,
+-- 04-RentalFleetJoinRequests JC-12). Since #18141 this needs allow_fleet_to_link_individual_driver.
+-- ────────────────────────────────────────────────────────────────────────
+UPDATE atlas_driver_offer_bpp.transporter_config tc
+SET allow_fleet_to_link_individual_driver = true
+  , updated_at = now()
+FROM atlas_driver_offer_bpp.merchant_operating_city c
+WHERE tc.merchant_operating_city_id = c.id
+  AND c.merchant_short_id = 'BRIDGE_CABS_PARTNER'
+  AND c.city = 'Amsterdam'
+  AND tc.allow_fleet_to_link_individual_driver IS DISTINCT FROM true;
