@@ -612,11 +612,11 @@ library
       SharedLogic.External.Nandi.Types
       SharedLogic.FareBreakdown
       SharedLogic.FareBreakupInfo
+      SharedLogic.FareUpdateReason
       SharedLogic.FavouriteBusCard
       SharedLogic.FavouriteBusCardCompute
       SharedLogic.FavouriteBusCardSender
       SharedLogic.FavouriteBusSchedule
-      SharedLogic.FareUpdateReason
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout
       SharedLogic.Finance.Rails
