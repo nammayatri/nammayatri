@@ -14,9 +14,7 @@
 
 module API.Beckn.Status (API, handler) where
 
-import qualified Beckn.ACL.OnStatus as ACL
 import qualified Beckn.ACL.Status as ACL
-import qualified Beckn.OnDemand.Transformer.OndcScheduledRide.OnStatus as OSROnStatus
 import qualified Beckn.OnDemand.Utils.Callback as Callback
 import qualified Beckn.OnDemand.Utils.Common as Utils
 import qualified Beckn.Types.Core.Taxi.API.OnStatus as OnStatus
@@ -36,12 +34,11 @@ import qualified Kernel.Types.Beckn.Domain as Domain
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Servant.SignatureAuth
-import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Servant hiding (throwError)
 import Storage.Beam.SystemConfigs ()
-import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified SharedLogic.CallBAP as CallBAP
 import qualified Tools.ActorInfo as ActorInfo
-import Tools.Error
+import Tools.Error ()
 import qualified Tools.Fields as Fields
 import TransactionLogs.PushLogs
 
@@ -75,15 +72,7 @@ status transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerB
         void $ pushLogs "status" (toJSON reqV2) dStatusRes.booking.providerId.getId "MOBILITY"
       internalEndPointHashMap <- asks (.internalEndPointHashMap)
       msgId <- Utils.getMessageId context
-      onStatusReq' <- ACL.buildOnStatusReqV2 dStatusRes.transporter dStatusRes.booking dStatusRes.info (Just msgId)
-      -- ONDC scheduled-ride pilot: single call, see
-      -- Beckn.OnDemand.Transformer.OndcScheduledRide.OnStatus.ondcScheduledRideStatusReqBuild.
-      transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = dStatusRes.booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist dStatusRes.booking.merchantOperatingCityId.getId)
-      let isOndcScheduledRideSupportEnabled = fromMaybe False transporterConfig.enableOndcScheduledRideSupport
-      onStatusReq <-
-        if isOndcScheduledRideSupportEnabled
-          then OSROnStatus.ondcScheduledRideStatusReqBuild dStatusRes onStatusReq'
-          else pure onStatusReq'
+      onStatusReq <- CallBAP.prepareOnStatusReqV2 dStatusRes.transporter dStatusRes.booking dStatusRes.info (Just msgId)
       logDebug $ "BPP_STATUS_API_DEBUG: Built on_status request with messageId: " <> msgId <> " for booking: " <> dStatusRes.booking.id.getId
       Callback.withCallback dStatusRes.transporter "on_status" OnStatus.onStatusAPIV2 callbackUrl internalEndPointHashMap (errHandler onStatusReq.onStatusReqContext) $
         pure onStatusReq

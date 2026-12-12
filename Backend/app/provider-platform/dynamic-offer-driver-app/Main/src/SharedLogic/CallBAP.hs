@@ -19,6 +19,10 @@ module SharedLogic.CallBAP
     sendRideEnroutePickupStatusToBAP,
     notifyDriverOnScheduledRideAssigned,
     sendRideStartedUpdateToBAP,
+    sendStoredInvoiceOnStatus,
+    StoredInvoiceOnStatus (..),
+    StoredInvoiceOnStatusFlow,
+    prepareOnStatusReqV2,
     sendRideCompletedUpdateToBAP,
     sendBookingCancelledUpdateToBAP,
     sendDriverArrivalUpdateToBAP,
@@ -59,6 +63,7 @@ module SharedLogic.CallBAP
 where
 
 import qualified AWS.S3 as S3
+import qualified Control.Monad.Catch as Catch
 import qualified Beckn.ACL.OnCancel as ACL
 import qualified Beckn.ACL.OnSelect as ACL
 import qualified Beckn.ACL.OnStatus as ACL
@@ -152,12 +157,16 @@ import Kernel.Utils.InternalAPICallLogging as ApiCallLogger
 import Kernel.Utils.Monitoring.Prometheus.Servant (SanitizedUrl)
 import Kernel.Utils.Servant.SignatureAuth
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.Finance.Domain.Types.Invoice as FinanceInvoice
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
 import qualified Lib.Types.SpecialLocation as SL
 import Network.URI (parseURI, uriQuery)
 import Servant (JSON, Post, ReqBody, (:>))
 import qualified SharedLogic.Allocator as Alloc
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.GatewayDispatch as GatewayDispatch
 import qualified SharedLogic.MerchantPaymentMethod as DMPM
@@ -178,6 +187,7 @@ import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.IdfyVerification as QIV
 import qualified Storage.Queries.Image as QImage
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRideDetails
 import qualified Storage.Queries.RiderDetails as QRD
 import Storage.Queries.RiderDriverCorrelation as SQR
@@ -931,6 +941,158 @@ sendRideStartedUpdateToBAP booking ride tripStartLocation = do
   let rideStartedMsgV2 = rideStartedMsgV2' {Spec.onStatusReqMessage = patchedOnStatusReqMessage}
   fork "FleetEngine: trip enroute to dropoff on ride started" $ FleetEngine.notifyRideStarted booking ride
   void $ callOnStatusV2 rideStartedMsgV2 retryConfig merchant.id
+
+-- | on_status body shared by the status reply and the invoice push, including the scheduled-ride override.
+prepareOnStatusReqV2 ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    EncFlow m r,
+    CacheFlow m r,
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl]
+  ) =>
+  DM.Merchant ->
+  DRB.Booking ->
+  ACL.OnStatusBuildReq ->
+  Maybe Text ->
+  m Spec.OnStatusReq
+prepareOnStatusReqV2 merchant booking info mbMessageId = do
+  onStatusReq <- ACL.buildOnStatusReqV2 merchant booking info mbMessageId
+  let dStatusRes = ACL.DStatusRes {transporter = merchant, booking, info}
+  transporterConfig <-
+    getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+      >>= fromMaybeM (TransporterConfigDoesNotExist booking.merchantOperatingCityId.getId)
+  if fromMaybe False transporterConfig.enableOndcScheduledRideSupport
+    then OSROnStatus.ondcScheduledRideStatusReqBuild dStatusRes onStatusReq
+    else pure onStatusReq
+
+data StoredInvoiceOnStatus = InvoiceOnStatusSent | InvoiceOnStatusWaiting | InvoiceOnStatusSkipped
+  deriving (Eq, Show)
+
+type StoredInvoiceOnStatusFlow m r c =
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EsqDBReplicaFlow m r,
+    EncFlow m r,
+    MonadFlow m,
+    MonadTime m,
+    MonadCatch m,
+    CoreMetrics m,
+    HasHttpClientOptions r c,
+    HasShortDurationRetryCfg r c,
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
+    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
+    Hedis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    HasField "s3Env" r (S3.S3Env m)
+  )
+
+-- | Unsolicited on_status once the invoice PDF is stored, so an external BAP gets the
+--   presigned URL without calling status. A value-add BAP (our rider-app) already
+--   finished the ride and rejects a late completed or cancelled on_status, so that
+--   push is skipped. Waiting while the booking link or the ride row is not visible
+--   yet (the PDF job is enqueued just before that link is written).
+sendStoredInvoiceOnStatus ::
+  forall m r c.
+  StoredInvoiceOnStatusFlow m r c =>
+  Id FinanceInvoice.Invoice ->
+  UTCTime ->
+  (DRB.Booking -> DRide.Ride -> Text -> m ACL.OnStatusBuildReq) ->
+  (DRB.Booking -> Maybe DRide.Ride -> Text -> m ACL.OnStatusBuildReq) ->
+  m StoredInvoiceOnStatus
+sendStoredInvoiceOnStatus invoiceId jobCreatedAt onCompleted onCancelled = do
+  now <- getCurrentTime
+  let stillWaiting = diffUTCTime now jobCreatedAt < invoiceOnStatusWaitCap
+      waitOrSkip = if stillWaiting then InvoiceOnStatusWaiting else InvoiceOnStatusSkipped
+  mbInv <- QFInvoice.findById invoiceId
+  case mbInv >>= (.referenceId) of
+    Nothing -> pure InvoiceOnStatusSkipped
+    Just bookingIdText -> do
+      mbBooking <- QRB.findById (Id bookingIdText)
+      case mbBooking of
+        Nothing -> pure InvoiceOnStatusSkipped
+        Just booking -> do
+          -- Our rider-app is a value-add BAP and does not accept this callback.
+          valueAddBap <- CValueAddNP.isValueAddNP booking.bapId
+          if valueAddBap
+            then pure InvoiceOnStatusSkipped
+            else
+              -- Not linked yet: either Nothing, or still the earlier cancellation invoice of a
+              -- reallocated booking. EndRide writes the link right after enqueueing, so wait
+              -- (bounded by the cap) instead of dropping the push.
+              if booking.financeInvoiceId /= Just invoiceId.getId
+                then pure waitOrSkip
+                else do
+                  mbUrl <- InvoiceDocument.presignStoredInvoicePdf invoiceId
+                  case mbUrl of
+                    Nothing -> pure waitOrSkip
+                    Just url -> do
+                      mbRide <- QRide.findOneByBookingId booking.id
+                      case mbRide of
+                        Just ride
+                          | ride.status == DRide.COMPLETED -> deliver booking =<< onCompleted booking ride url
+                          | ride.status == DRide.CANCELLED ->
+                              if booking.status `elem` [DRB.REALLOCATED, DRB.RESCHEDULED]
+                                then pure InvoiceOnStatusSkipped
+                                else deliver booking =<< onCancelled booking (Just ride) url
+                          -- Booking is already completed; the ride row has not caught up.
+                          | booking.status == DRB.COMPLETED -> pure waitOrSkip
+                          -- A newer ride in NEW / UPCOMING / INPROGRESS will never carry this invoice.
+                          | otherwise -> pure InvoiceOnStatusSkipped
+                        Nothing
+                          | booking.status == DRB.CANCELLED -> deliver booking =<< onCancelled booking Nothing url
+                          | otherwise -> pure waitOrSkip
+  where
+    invoiceOnStatusWaitCap :: NominalDiffTime
+    invoiceOnStatusWaitCap = 120
+    sentKey = "InvoiceOnStatusSent:" <> invoiceId.getId
+    inflightKey = "InvoiceOnStatusInflight:" <> invoiceId.getId
+    -- Covers callOnStatusV2 on the short retry config (3 retries, 4s + 8s + 16s) plus the
+    -- request itself, so a live send is not claimed twice. A dead worker leaves only this
+    -- key, and the job waits until it expires.
+    inflightTtl = 120
+    sentTtl = 24 * 3600
+    keyPresent key = isJust <$> (Hedis.get key :: m (Maybe Bool))
+    deliver booking info = do
+      alreadySent <- keyPresent sentKey
+      if alreadySent
+        then pure InvoiceOnStatusSent
+        else do
+          claimed <- Hedis.setNxExpire inflightKey inflightTtl True
+          if claimed
+            then
+              (do
+                 -- The sent marker can land between the first read and this claim.
+                 sentWhileClaiming <- keyPresent sentKey
+                 if sentWhileClaiming
+                   then do
+                     void $ Hedis.del inflightKey
+                     pure InvoiceOnStatusSent
+                   else send)
+                `Catch.onException` void (Hedis.del inflightKey)
+            else do
+              -- setNxExpire returns False for an existing key and for a swallowed Redis error.
+              inFlight <- keyPresent inflightKey
+              if inFlight
+                then pure InvoiceOnStatusWaiting
+                else do
+                  sentNow <- keyPresent sentKey
+                  if sentNow
+                    then pure InvoiceOnStatusSent
+                    else throwError $ InternalError $ "Invoice on_status claim failed for " <> invoiceId.getId
+      where
+        send = do
+          merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+          onStatusReq <- prepareOnStatusReqV2 merchant booking info Nothing
+          retryConfig <- asks (.shortDurationRetryCfg)
+          void $ callOnStatusV2 onStatusReq retryConfig merchant.id
+          marked <- Hedis.setNxExpire sentKey sentTtl True
+          sent <- if marked then pure True else keyPresent sentKey
+          unless sent $ throwError $ InternalError $ "Invoice on_status sent marker failed for " <> invoiceId.getId
+          void $ Hedis.del inflightKey
+          pure InvoiceOnStatusSent
 
 sendRideEstimatedEndTimeRangeUpdateToBAP ::
   ( CacheFlow m r,
