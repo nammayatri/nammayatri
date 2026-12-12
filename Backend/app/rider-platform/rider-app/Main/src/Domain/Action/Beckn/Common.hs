@@ -54,7 +54,6 @@ import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantConfig as Fields
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
-import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.MerchantPushNotification as Fields
 import qualified Domain.Types.OfferEntity as DOfferEntity
 import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
@@ -109,10 +108,7 @@ import qualified Lib.JourneyModule.State.Utils as JMState
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Action as Payout
 import qualified Lib.Payment.Domain.Types.Common as DLP
-import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Domain.Types.PayoutOrder as Fields
-import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
-import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Yudhishthira.Tools.DebugLog as LYDL
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
@@ -126,10 +122,7 @@ import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
 import qualified SharedLogic.BehaviourManagement.CustomerCancellationRate as CCR
 import SharedLogic.Booking
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPP as CallBPP
-import qualified SharedLogic.CallBPPInternal as CallBPPInternal
-import qualified SharedLogic.CancellationFee as CancellationFee
 import SharedLogic.DriverNumber (getDriverMobileNumber)
 import qualified SharedLogic.EarlyRideEndSafetyCheck as EarlyRideEndSafetyCheck
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
@@ -138,7 +131,6 @@ import qualified SharedLogic.Finance.Rails as FinanceRails
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.Insurance as SI
-import qualified SharedLogic.InvoiceEmailSchedule as SInvoiceEmailSchedule
 import SharedLogic.JobScheduler
 import qualified SharedLogic.MerchantConfig as SMC
 import qualified SharedLogic.MessageBuilder as MessageBuilder
@@ -146,6 +138,9 @@ import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Payment as SPayment
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
 import qualified SharedLogic.Referral as Referral
+import qualified SharedLogic.RiderPayment.Purpose.Cancellation as Cancellation
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
+import qualified SharedLogic.RiderPayment.Purpose.RideFare as RideFare
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
 import qualified SharedLogic.SharedRoute.Passengers as Passengers
@@ -653,88 +648,26 @@ rideAssignedReqHandler req = do
         if isNothing booking.selectedOfferId
           then pure Nothing
           else QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
-      let bookingDiscountAmount = maybe 0 (.discountAmount) mbBookingOfferEntity
-          -- What Stripe must take off is larger than the offer's face value:
-          -- discounting the fare also removes the payment charge that sat on it.
-          -- amountSaved carries that combined reduction (payoutAmount is a separate
-          -- payout, not a discount). The face value still drives the fare maths
-          -- below, so the two must not be conflated.
-          bookingCaptureDiscount = maybe bookingDiscountAmount (\e -> max 0 (e.amountSaved - e.payoutAmount)) mbBookingOfferEntity
-          bookingPayoutAmount = maybe 0 (.payoutAmount) mbBookingOfferEntity
-      -- Create payment intent for online payments, capture orderId for invoice creation
-      _mbPaymentIntentResp <- case req'.onlinePaymentParameters of
-        Just OnlinePaymentParameters {driverAccountId = onlineDriverAccountId, ..} -> do
-          let createPaymentIntentServiceReq =
-                DPayment.CreatePaymentIntentServiceReq
-                  { amount = booking.estimatedFare.amount,
-                    discountAmount = bookingCaptureDiscount,
-                    offerId = Id <$> booking.selectedOfferId,
-                    applicationFeeAmount,
-                    currency = booking.estimatedFare.currency,
-                    customer = customerPaymentId,
-                    paymentMethod = paymentMethodId,
-                    receiptEmail = email,
-                    driverAccountId = onlineDriverAccountId
-                  }
-          -- Lookup existing order for retry handling via Redis-stored ledger entry IDs
-          mbExistingOrderId <- SPayment.getOrderIdForRide ride.id
-          estimatedBreakups <- traverse (buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) (fromMaybe [] req'.fareBreakups)
-          -- Online Ride Assigned branch (inside Just OnlinePaymentParameters case) → isOnline=True.
-          -- Same recipient/supplier resolution the ride-end paths do. Without it this ctx
-          -- carries the buildRiderFinanceCtx defaults (issuedToName = Nothing), and since a
-          -- re-price here voids the ride-end invoice and writes a fresh one, the invoice the
-          -- PDF actually renders ends up with no recipient and no supplier.
-          riderPerson <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-          let assignedRiderName = riderPerson.firstName
-              ledgerCtx =
-                RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
-                  (RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId merchantOperatingCityId.getId booking.estimatedFare.currency True booking.riderId.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
-                    { issuedToName = assignedRiderName
-                    }
-          let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount (SOffer.offerEntityIncludedCharges mbBookingOfferEntity) bookingPayoutAmount applicationFeeAmount ledgerCtx
-          logDebug $ "makePaymentIntent (ride-assigned): breakups=" <> show estimatedBreakups <> " discount=" <> show bookingDiscountAmount <> " payout=" <> show bookingPayoutAmount <> " platformFee=" <> show applicationFeeAmount <> " -> ledgerInfo=" <> show ledgerInfo
-          -- Wrap makePaymentIntent in retry, capture result for orderId
-          mbPaymentResp <-
-            handle (\e -> SPayment.paymentErrorHandler booking e >> throwError (InvalidRequest "Payment failed, booking cancelled")) $
-              withShortRetry $
-                SPayment.makePaymentIntent booking.merchantId merchantOperatingCityId booking.paymentMode booking.riderId (Just ride.id) mbExistingOrderId DOrder.RideHailing createPaymentIntentServiceReq (Just ledgerInfo) False
-          -- Check if PI is in a capturable state — only STARTED (requires_capture) and CHARGED (already captured) are valid
-          whenJust mbPaymentResp $ \paymentResp -> do
-            mbOrder <- QPaymentOrder.findById paymentResp.orderId
-            whenJust mbOrder $ \order ->
-              when (order.status `notElem` [Payment.STARTED, Payment.CHARGED]) $ do
-                let reason = case order.status of
-                      Payment.PENDING_VBV -> "Your card requires additional authentication. Please use a different payment method."
-                      Payment.CANCELLED -> "Payment was cancelled. Please try again."
-                      Payment.AUTHENTICATION_FAILED -> "Card authentication failed. Please use a different payment method."
-                      Payment.AUTHORIZATION_FAILED -> "Card authorization failed. Please use a different payment method."
-                      Payment.JUSPAY_DECLINED -> "Payment was declined. Please use a different payment method."
-                      _ -> "Payment could not be processed. Please try again with a different payment method."
-                logError $ "Payment intent in non-capturable status " <> show order.status <> ", cancelling ride. PI: " <> paymentResp.paymentIntentId
-                handle (\(e :: SomeException) -> logError $ "cancelPaymentIntent failed for ride: " <> ride.id.getId <> ", booking: " <> booking.id.getId <> ", error: " <> show e) $
-                  SPayment.cancelPaymentIntent booking.merchantId merchantOperatingCityId booking.paymentMode ride.id
-                let paymentError = toException (Payment.CardError (Payment.StripeErrorInfo {errorCode = Just (show order.status), errorMessage = Just reason}))
-                SPayment.paymentErrorHandler booking paymentError
-                throwError $ InvalidRequest "Payment non-capturable, booking cancelled"
-          pure mbPaymentResp
-        Nothing -> do
-          let pickupAddress = listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]
-          -- Deferred: ~15 serial ledger/invoice DB ops; its failure was already
-          -- swallowed inline (logged, assignment proceeds), so forking loses nothing.
-          deferPostAssignmentWork "assign:cashRideLedger" $ do
-            cashRiderPerson <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-            let ledgerCtx =
-                  RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
-                    (RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId booking.estimatedFare.currency False booking.riderId.getId ride.id.getId Nothing Nothing pickupAddress)
-                      { issuedToName = cashRiderPerson.firstName
-                      }
-            estimatedBreakups <- traverse (buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) (fromMaybe [] req'.fareBreakups)
-            let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount (SOffer.offerEntityIncludedCharges mbBookingOfferEntity) bookingPayoutAmount applicationFeeAmount ledgerCtx
-            result <- RidePaymentFinance.createRidePaymentLedger ledgerCtx ledgerInfo.taxRegime ledgerInfo.gstRates ledgerInfo.rideFare ledgerInfo.gstAmount ledgerInfo.tollFare ledgerInfo.tollVatAmount ledgerInfo.parkingCharge ledgerInfo.parkingChargeVat (ledgerInfo.airportEntryFee, ledgerInfo.airportEntryFeeTax) ledgerInfo.platformFee ledgerInfo.offerDiscountAmount ledgerInfo.offerChargesDiscount ledgerInfo.cashbackPayoutAmount (ledgerInfo.paymentCharge, ledgerInfo.paymentChargeVat) (ledgerInfo.cancellationCharge, ledgerInfo.cancellationTax)
-            case result of
-              Right _ -> logInfo $ "Cash ride assigned: created PENDING BAP ledger + invoice for ride: " <> ride.id.getId
-              Left err -> logError $ "Cash ride ledger create failed at assign: " <> show err
-          pure Nothing
+      -- The fare Charge: hold the estimated lines; online, authorize the shortfall on the saved card
+      -- (SharedLogic.RiderPayment.Purpose.RideFare). A card the gateway will not capture cancels the booking.
+      estimatedBreakups <- traverse (buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) (fromMaybe [] req'.fareBreakups)
+      riderPerson <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+      let fareAssign =
+            RideFare.authorizeAtAssign
+              RideFare.AssignInput
+                { booking,
+                  ride,
+                  rider = riderPerson,
+                  mbMerchant,
+                  driverAccountId = (.driverAccountId) <$> req'.onlinePaymentParameters,
+                  estimatedBreakups,
+                  bookingOfferEntity = mbBookingOfferEntity,
+                  applicationFeeAmount
+                }
+      case req'.onlinePaymentParameters of
+        Just _ -> fareAssign
+        -- Cash: ~15 serial ledger/invoice DB ops whose failure was already swallowed inline, so forking loses nothing.
+        Nothing -> deferPostAssignmentWork "assign:cashRideLedger" fareAssign
       triggerRideCreatedEvent RideEventData {ride = ride, personId = booking.riderId, merchantId = booking.merchantId}
       fork "event_tracking: driver_assigned" $
         ET.trackEvent booking.merchantId booking.merchantOperatingCityId (ET.DriverAssigned (getId booking.riderId))
@@ -1074,14 +1007,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   let onlinePayment = SPayment.isOnlinePayment mbMerchant booking
   mbOfferStatsInput <- if onlinePayment then pure Nothing else Just <$> SPayment.buildOfferStatsInput person
   mbRideOfferEntity <- SOffer.processRideOffer mbOfferStatsInput booking person updRide offerBasePrice fareCtx tripEndLocation
-  let rideDiscountAmount = maybe 0 (.discountAmount) mbRideOfferEntity
-      -- What Stripe must take off is larger than the offer's face value:
-      -- discounting the fare also removes the payment charge that sat on it.
-      -- amountSaved carries that combined reduction (payoutAmount is a separate
-      -- payout, not a discount). The face value still drives the fare maths
-      -- below, so the two must not be conflated.
-      rideCaptureDiscount = maybe rideDiscountAmount (\e -> max 0 (e.amountSaved - e.payoutAmount)) mbRideOfferEntity
-      ridePayoutAmount = maybe 0 (.payoutAmount) mbRideOfferEntity
+  let ridePayoutAmount = maybe 0 (.payoutAmount) mbRideOfferEntity
   minTripDistanceForReferralCfg <- asks (.minTripDistanceForReferralCfg)
   let shouldUpdateRideComplete =
         case minTripDistanceForReferralCfg of
@@ -1119,89 +1045,22 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
     fork "computing offers namma tag" $
       addOffersNammaTags updRide person
 
-  -- we should create job for collecting money from customer
+  -- The fare Charge settles: cash on the spot, online through the settle job after the city's delay
+  -- (SharedLogic.RiderPayment.Purpose.RideFare).
   let ridePaymentChargeAmount = SPayment.paymentChargeForAppFee ridePaymentCharge ridePaymentChargeBearer
       applicationFeeAmount' = fromMaybe 0 rideCommission + ridePaymentChargeAmount
-
-  if not onlinePayment
-    then do
-      let riderName = person.firstName
-          cashLedgerCtx =
-            RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
-              (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency False person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
-                { issuedToName = riderName
-                }
-      let cashLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount (SOffer.offerEntityIncludedCharges mbRideOfferEntity) ridePayoutAmount applicationFeeAmount' cashLedgerCtx
-      upsertRes <-
-        RidePaymentFinance.upsertCoreRidePaymentLedger
-          cashLedgerCtx
-          cashLedgerInfo.taxRegime
-          cashLedgerInfo.gstRates
-          cashLedgerInfo.rideFare
-          cashLedgerInfo.gstAmount
-          cashLedgerInfo.tollFare
-          cashLedgerInfo.tollVatAmount
-          cashLedgerInfo.parkingCharge
-          cashLedgerInfo.parkingChargeVat
-          (cashLedgerInfo.airportEntryFee, cashLedgerInfo.airportEntryFeeTax)
-          cashLedgerInfo.platformFee
-          cashLedgerInfo.offerDiscountAmount
-          cashLedgerInfo.offerChargesDiscount
-          cashLedgerInfo.fixedPriceIncludedCharges
-          cashLedgerInfo.cashbackPayoutAmount
-          cashLedgerInfo.cancellationCharge
-          cashLedgerInfo.cancellationTax
-          (cashLedgerInfo.paymentCharge, cashLedgerInfo.paymentChargeVat)
-      -- Cash settles the ids given to it, where the online capture re-queries every unsettled entry
-      -- on the ride. So the carried cancellation entries must be listed here or they stay PENDING.
-      let settleableIds = upsertRes.coreEntryIds <> upsertRes.cancellationEntryIds
-      unless (null settleableIds) $ do
-        settleResult <- RidePaymentFinance.settleRidePaymentLedger cashLedgerCtx settleableIds RidePaymentFinance.settledReasonRidePayment
-        case settleResult of
-          Right () -> do
-            paidInvoiceTypes <- RidePaymentFinance.markRideInvoicePaid ride.id.getId
-            SInvoiceEmailSchedule.schedulePaidInvoiceEmails booking.merchantId booking.merchantOperatingCityId ride.id paidInvoiceTypes
-            logInfo $ "Cash ride BAP ledger settled for ride: " <> ride.id.getId <> " invoiceId=" <> show upsertRes.invoiceId
-          Left err -> logError $ "Cash ride settle failed: " <> show err
-    else do
-      -- Online Ride End branch → isOnline=True.
-      let riderNameOnline = person.firstName
-          ledgerCtx =
-            RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
-              (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency True person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
-                { issuedToName = riderNameOnline
-                }
-      let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount (SOffer.offerEntityIncludedCharges mbRideOfferEntity) ridePayoutAmount applicationFeeAmount' ledgerCtx
-      logDebug $ "makePaymentIntent (ride-completed): breakups=" <> show breakups <> " discount=" <> show rideDiscountAmount <> " payout=" <> show ridePayoutAmount <> " platformFee=" <> show applicationFeeAmount' <> " -> ledgerInfo=" <> show ledgerInfo
-      let scheduleAfter = riderConfig.executePaymentDelay
-          executePaymentIntentJobData = ExecutePaymentIntentJobData {personId = person.id, rideId = ride.id, fare = totalFare, applicationFeeAmount = applicationFeeAmount'}
-      logDebug $ "Update payment intent for order: " <> ride.id.getId
-      (customerPaymentId, paymentMethodId) <- SPayment.getCustomerAndPaymentMethod booking person
-      driverAccountId <- ride.driverAccountId & fromMaybeM (RideFieldNotPresent "driverAccountId")
-      email <- mapM decrypt person.email
-      let createPaymentIntentServiceReq =
-            DPayment.CreatePaymentIntentServiceReq
-              { amount = totalFare.amount + maybe 0.0 (.amount) ride.tipAmount,
-                discountAmount = rideCaptureDiscount,
-                offerId = Id <$> booking.selectedOfferId,
-                applicationFeeAmount = applicationFeeAmount',
-                currency = totalFare.currency,
-                customer = customerPaymentId,
-                paymentMethod = paymentMethodId,
-                receiptEmail = email,
-                driverAccountId
-              }
-      -- Lookup existing order for retry handling via Redis ledger entry IDs
-      mbExistingOrderId <- SPayment.getOrderIdForRide ride.id
-      eitherResp <- withTryCatch "makePaymentIntent:rideCompleted" $ withShortRetry (SPayment.makePaymentIntent person.merchantId person.merchantOperatingCityId booking.paymentMode person.id (Just ride.id) mbExistingOrderId DOrder.RideHailing createPaymentIntentServiceReq (Just ledgerInfo) False)
-      case eitherResp of
-        Left err -> do
-          logError $ "makePaymentIntent failed, scheduling job so that it can mark this as Dues: " <> show err
-          createJobIn @_ @'ExecutePaymentIntent (Just booking.merchantId) (Just booking.merchantOperatingCityId) scheduleAfter (executePaymentIntentJobData :: ExecutePaymentIntentJobData)
-        Right Nothing -> SPayment.zeroEffectivePaymentDueToOffer booking.merchantId booking.merchantOperatingCityId ride.id person booking.selectedOfferId totalFare.currency discountApplicableFareAmountTaxIncl rideDiscountAmount ledgerInfo booking
-        Right (Just _paymentIntentResp) -> do
-          logDebug $ "Scheduling execute payment intent job for order: " <> show scheduleAfter
-          createJobIn @_ @'ExecutePaymentIntent (Just booking.merchantId) (Just booking.merchantOperatingCityId) scheduleAfter (executePaymentIntentJobData :: ExecutePaymentIntentJobData)
+  RideFare.settleAtRideEnd
+    RideFare.RideEndInput
+      { booking,
+        ride = updRide,
+        rider = person,
+        mbMerchant,
+        totalFare,
+        breakups,
+        rideOfferEntity = mbRideOfferEntity,
+        discountApplicableFareAmountTaxIncl,
+        applicationFeeAmount = applicationFeeAmount'
+      }
 
   -- Schedule the cashback-payout job after the ledger leg has been created above.
   SOffer.scheduleCashbackPayoutJob booking updRide person.id ridePayoutAmount
@@ -1224,8 +1083,8 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   when (isJust paymentStatus && booking.paymentStatus /= Just DRB.PAID) $ QRB.updatePaymentStatus booking.id (fromJust paymentStatus)
   whenJust paymentUrl $ QRB.updatePaymentUrl booking.id
   QRide.updateMultiple updRide.id updRide
-  -- A completed ride returns the deposit; only a fee-bearing cancellation captures it.
-  void $ withTryCatch "rideCompleted:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
+  -- A completed ride returns the deposit; only a fee-bearing cancellation keeps it.
+  void $ withTryCatch "rideCompleted:returnDeposit" $ Deposit.returnDeposit booking
   fork "Increment completed count + evaluate rewards" $ do
     void $ CCR.incrementCompletedCount booking.riderId 1
     RewardsConsumer.recordValidRideAndEvaluateRewardsIfEnabled
@@ -1492,7 +1351,7 @@ cancellationTransaction ::
   m ()
 cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonCode cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge bapCollectsFee cancellationSettlement = do
   -- Before the deposit settlement below releases any hold.
-  abandonedPayScreen <- BookingDeposit.isUnpaidDepositAbandon booking cancellationSource
+  abandonedPayScreen <- Deposit.isUnpaidAbandon booking cancellationSource
   bookingCancellationReason <- mkBookingCancellationReason booking (mbRide <&> (.id)) cancellationSource mbFaultParty mbReasonCode
   merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   fork "incrementing fraud counters" $ do
@@ -1525,9 +1384,9 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
   depositApplied <-
     if isJust booking.bookingDepositAmount
       then case cancellationFee of
-        Just _ -> BookingDeposit.captureBookingDeposit booking
+        Just _ -> Deposit.forfeit booking
         Nothing -> do
-          void $ withTryCatch "cancellationTransaction:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
+          void $ withTryCatch "cancellationTransaction:returnDeposit" $ Deposit.returnDeposit booking
           pure (0 :: HighPrecMoney)
       else pure 0
   let cancellationBearer = (.bearer) <$> cancellationSettlement.paymentChargeDetails
@@ -1545,96 +1404,30 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
       SafetyCQSos.updateStatusToNotResolvedIfPendingByRideId (cast ride.id)
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (InternalError "RiderConfig not found")
   fork "Cancellation Settlement" $ do
-    whenJust cancellationFee $ \fee -> do
-      logDebug $ "[CancellationSettlement] cancellationFee present: " <> show fee.amount <> " immediateCharge=" <> show immediateCharge <> " bapCollectsFee=" <> show bapCollectsFee <> " mbRide=" <> show (fmap (.id) mbRide)
-      personD <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-      merchantD <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
-      merchantOpCity <- CQMOC.findById booking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound booking.merchantOperatingCityId.getId)
-      case (bapCollectsFee, mbRide) of
-        (True, Just ride) -> do
-          -- creating cancellation execution payment intent which charges cancellation fee from users stripe account
-          let currentPaymentInstrument = fromMaybe DMPM.Cash booking.paymentInstrument
-              pickupAddress = listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]
-              ledgerCtx =
-                RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
-                  (RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId fee.currency True booking.riderId.getId ride.id.getId Nothing Nothing pickupAddress)
-                    { issuedToName = personD.firstName
-                    }
-              cancellationTaxRegime = RidePaymentFinance.ledgerTaxRegime booking.riderTaxRates [] ledgerCtx
-              cancellationGstRates = RidePaymentFinance.gstRatesFromConfig (booking.riderTaxRates >>= (.riderPayable.cancellationFee))
-          logDebug $ "[CancellationSettlement] immediateCharge=" <> show immediateCharge <> " paymentInstrument=" <> show currentPaymentInstrument
-          mobileNumber <- mapM decrypt personD.mobileNumber >>= fromMaybeM (PersonFieldNotPresent "mobileNumber")
-          let countryCode = fromMaybe "+91" personD.mobileCountryCode
-              syncCancellationLedger action =
-                void $
-                  withTryCatch "syncCancellationLedger" $
-                    CallBPPInternal.customerCancellationDuesSync
-                      merchantD.driverOfferApiKey
-                      merchantD.driverOfferBaseUrl
-                      merchantD.driverOfferMerchantId
-                      mobileNumber
-                      countryCode
-                      merchantOpCity.city
-                      action
-                      ride.bppRideId.getId
-          -- Only the slice the deposit did not cover is collected externally. The deposit is
-          -- applied to the base first, then to the tax.
+    personD <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+    case (cancellationFee, mbRide) of
+      (Just fee, Just ride)
+        | bapCollectsFee -> do
+          -- Only the slice the deposit did not cover is collected: the deposit is applied to the base first, then to the tax.
           let cancellationTaxFull = maybe 0 (.amount) cancellationFeeTax
-              cancellationBaseFull = fee.amount
-              cancellationBase = max 0 (cancellationBaseFull - depositApplied)
-              cancellationTax = max 0 (cancellationTaxFull - max 0 (depositApplied - cancellationBaseFull))
-          if cancellationBase + cancellationTax <= 0
-            then do
-              logInfo $ "[CancellationSettlement] cancellation charge fully covered by booking deposit for rideId=" <> ride.id.getId
-              -- Nothing left to collect: clear any pending ride-payment entries, mark the fee
-              -- settled, and sync the settlement so the BPP does not track it as dues.
-              if ride.onlinePayment
-                then void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
-                else void $ RidePaymentFinance.voidRidePaymentEntriesAndInvoice ride.id.getId
-              QRide.updateCancellationFeeStatus (Just DRide.CLEARED) ride.id
-              syncCancellationLedger CallBPPInternal.SettleCancellationLedger
-            else
-              if immediateCharge
-                then case currentPaymentInstrument of
-                  DMPM.Card _ ->
-                    CancellationFee.settleCancellationFeeViaStripe booking ride personD cancellationBase cancellationTax customerPaymentCharge cancellationApplicationFee fee.currency syncCancellationLedger
-                  _ -> do
-                    -- Cash/UPI: void any unsettled ride-fare entries before creating cancellation entries
-                    void $ RidePaymentFinance.voidRidePaymentEntriesAndInvoice ride.id.getId
-                    -- Create pending cancellation entries then mark as DUE for later collection
-                    cashLedgerResp <- RidePaymentFinance.createPendingCancellationFeeLedger ledgerCtx cancellationTaxRegime cancellationGstRates cancellationBase cancellationTax customerPaymentCharge
-                    case cashLedgerResp of
-                      Right (_mbInvoiceId, pendingEntryIds) ->
-                        RidePaymentFinance.markEntriesAsDue pendingEntryIds
-                      _ -> return ()
-                    syncCancellationLedger CallBPPInternal.DueCancellationLedger
-                else do
-                  -- Manual due: do NOT capture. Cancel/void the ride payment, create a pending
-                  -- cancellation due and sync it to the BPP; the rider clears it before the next ride.
-                  logDebug $ "[CancellationSettlement] immediateCharge=false, creating manual cancellation due for rideId=" <> ride.id.getId
-                  if ride.onlinePayment
-                    then void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
-                    else void $ RidePaymentFinance.voidRidePaymentEntriesAndInvoice ride.id.getId
-                  dueLedgerResp <- RidePaymentFinance.createPendingCancellationFeeLedger ledgerCtx cancellationTaxRegime cancellationGstRates cancellationBase cancellationTax customerPaymentCharge
-                  case dueLedgerResp of
-                    Right (_mbInvoiceId, pendingEntryIds) ->
-                      RidePaymentFinance.markEntriesAsDue pendingEntryIds
-                    _ -> return ()
-                  syncCancellationLedger CallBPPInternal.DueCancellationLedger
-        (_, Just ride) -> do
-          when ride.onlinePayment $ do
-            logInfo $ "Cancel payment intent due to rider configs: rideId: " <> ride.id.getId
-            void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
-        -- Ledger entries are voided inside cancelPaymentIntent
-        _ -> pure ()
-    when (isNothing cancellationFee) $
-      whenJust mbRide $ \ride -> do
-        if ride.onlinePayment
-          then do
-            logInfo $ "Cancel payment intent as no cancellation fees found: rideId: " <> ride.id.getId
-            void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
-          else void $ RidePaymentFinance.voidRidePaymentEntriesAndInvoice ride.id.getId
-  -- Ledger entries are voided inside cancelPaymentIntent (online) or voidRidePaymentEntriesAndInvoice (cash)
+              cancellationBase = max 0 (fee.amount - depositApplied)
+              cancellationTax = max 0 (cancellationTaxFull - max 0 (depositApplied - fee.amount))
+          Cancellation.collectFee
+            Cancellation.FeeInput
+              { booking,
+                ride,
+                rider = personD,
+                cancellationBase,
+                cancellationTax,
+                customerPaymentCharge,
+                applicationFeeAmount = cancellationApplicationFee,
+                currency = fee.currency,
+                immediateCharge
+              }
+        -- the BPP collects the fee itself: the ride's own fare Charge is released
+        | otherwise -> RideFare.cancelFare booking ride
+      (Nothing, Just ride) -> RideFare.cancelFare booking ride
+      _ -> pure ()
 
   fork "Update namma tags and cancellation rate for customer cancellation" $ do
     when (cancellationSource == DBCR.ByUser) $ do

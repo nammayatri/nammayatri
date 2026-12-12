@@ -37,9 +37,9 @@ import Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Validation (runRequestValidation)
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPP as CallBPP
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.Queries.Booking as QBooking
@@ -77,7 +77,7 @@ postBookingCancelAllStuck merchantShortId opCity req = do
   _ <- mapM QBPL.makeAllInactiveByBookingId allStuckBookingIds
   rideItemBookings <- catMaybes <$> mapM QBooking.findById (stuckRideItems <&> (.bookingId))
   for_ (filter (isJust . (.bookingDepositAmount)) (stuckBookings <> rideItemBookings)) $ \bkng ->
-    void . withTryCatch "postBookingCancelAllStuck:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit bkng
+    void . withTryCatch "postBookingCancelAllStuck:returnDeposit" $ Deposit.returnDeposit bkng
   for_ (bcReasons <> bcReasonsWithRides) QBCR.upsert
   _ <- QPFS.updateToIdleMultiple stuckPersonIds now
   void $ QPFS.clearCache `mapM` stuckPersonIds
@@ -169,7 +169,7 @@ bookingSync merchant merchantOpCityId reqBookingId = do
         when (bookingNewStatus == DBooking.CANCELLED) $ QBCR.upsert cancellationReason
       -- Completed rides return the deposit too: only a fee-bearing cancellation captures it.
       when (isJust booking.bookingDepositAmount && bookingNewStatus `elem` [DBooking.COMPLETED, DBooking.CANCELLED]) $
-        void . withTryCatch "bookingSync:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
+        void . withTryCatch "bookingSync:returnDeposit" $ Deposit.returnDeposit booking
       let updBooking = booking{DBooking.status = bookingNewStatus}
           dStatusReq = DStatusReq {booking = updBooking, merchant, city}
       becknStatusReq <- buildStatusReqV2 dStatusReq
@@ -180,7 +180,7 @@ bookingSync merchant merchantOpCityId reqBookingId = do
       QBooking.updateStatus booking.riderId bookingId DBooking.CANCELLED
       -- Ops unstick with no ride ever created: platform fault, and this write never reaches
       -- cancellationTransaction.
-      void $ withTryCatch "bookingSyncNoRide:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
+      void $ withTryCatch "bookingSyncNoRide:returnDeposit" $ Deposit.returnDeposit booking
       QBCR.upsert cancellationReason
       let updBooking = booking{DBooking.status = DBooking.CANCELLED}
           dStatusReq = DStatusReq {booking = updBooking, merchant, city}

@@ -40,11 +40,11 @@ import Kernel.Utils.Common
 import Kernel.Utils.Validation (runRequestValidation)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.SessionizerMetrics.Types.Event
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.Confirm as SConfirm
 import SharedLogic.PassengerLuggage (validatePassengerLuggageCounts, validatePassengerLuggageOnTier)
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Reschedule as SReschedule
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import qualified Storage.CachedQueries.BppDetails as CQBPP
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QRideB
@@ -153,7 +153,7 @@ cancelBooking booking = do
     _ <- QBPL.makeAllInactiveByBookingId booking.id
     QBCR.upsert bookingCancellationReason
   SharedCancel.releaseCancellationLock booking.transactionId
-  void $ withTryCatch "confirmFailed:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
+  void $ withTryCatch "confirmFailed:returnDeposit" $ Deposit.returnDeposit booking
   Notify.notifyOnBookingCancelled booking DBCR.ByApplication bppDetails Nothing otherRelatedParties
   where
     buildBookingCancellationReason = do

@@ -473,6 +473,7 @@ library
       Domain.Types.Extra.RefundRequest
       Domain.Types.Extra.RentalDetails
       Domain.Types.Extra.Ride
+      Domain.Types.Extra.RiderCharge
       Domain.Types.Extra.RiderConfig
       Domain.Types.Extra.RiderPreferences
       Domain.Types.Extra.ShuttleInterest
@@ -590,15 +591,11 @@ library
       SharedLogic.BetterRoutePointCache
       SharedLogic.BetterRoutePointSearch
       SharedLogic.Booking
-      SharedLogic.BookingDeposit
-      SharedLogic.BookingDepositLedger
-      SharedLogic.BookingDepositStatus
       SharedLogic.CallBPP
       SharedLogic.CallBPPInternal
       SharedLogic.CallFRFSBPP
       SharedLogic.CallIGMBPP
       SharedLogic.Cancel
-      SharedLogic.CancellationFee
       SharedLogic.Confirm
       SharedLogic.CorporateMembership
       SharedLogic.CorporateShuttle.Config
@@ -701,6 +698,17 @@ library
       SharedLogic.RideFeedback.Actions
       SharedLogic.RideFeedback.Types
       SharedLogic.RiderConsentPush
+      SharedLogic.RiderPayment.Charge
+      SharedLogic.RiderPayment.Policy
+      SharedLogic.RiderPayment.Purpose.Cancellation
+      SharedLogic.RiderPayment.Purpose.Deposit
+      SharedLogic.RiderPayment.Purpose.RideFare
+      SharedLogic.RiderPayment.Purpose.Tip
+      SharedLogic.RiderPayment.RefundToSource
+      SharedLogic.RiderPayment.TopUp
+      SharedLogic.RiderPayment.Wallet
+      SharedLogic.RiderPayment.Webhook
+      SharedLogic.RiderPayment.WithheldConfirm
       SharedLogic.RoutePassPricing
       SharedLogic.ScheduledNotifications
       SharedLogic.Scheduler.Jobs.BookingDepositExpiry
@@ -862,6 +870,7 @@ library
       Storage.ConfigPilot.Config.MerchantServiceUsageConfig
       Storage.ConfigPilot.Config.PassCategory
       Storage.ConfigPilot.Config.PayoutConfig
+      Storage.ConfigPilot.Config.RiderChargePolicy
       Storage.ConfigPilot.Config.RiderConfig
       Storage.ConfigPilot.Config.RideRelatedNotificationConfig
       Storage.ConfigPilot.Config.Translation
@@ -2264,6 +2273,7 @@ test-suite rider-app-test
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
+      RiderPaymentTests
       StopDistanceTests
       TimeWindowBookingTests
       Paths_rider_app

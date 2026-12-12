@@ -18,7 +18,6 @@ import qualified Domain.Action.UI.BBPS as BBPS
 import qualified Domain.Action.UI.FRFSTicketService as FRFSTicketService
 import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
-import qualified Domain.Action.UI.Payment as DPaymentAction
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -42,11 +41,12 @@ import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
-import qualified SharedLogic.BookingDepositLedger as BookingDepositLedger
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import qualified SharedLogic.Finance.Rails as FinanceRails
 import SharedLogic.JobScheduler
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
+import qualified SharedLogic.RiderPayment.Wallet as Wallet
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.Queries.Person as QP
 import Tools.Metrics.BAPMetrics (HasBAPMetrics)
@@ -138,7 +138,7 @@ processRefundStatus refundEntry person paymentOrder = do
   let nonTerminalStatuses = [Payment.REFUND_PENDING, Payment.MANUAL_REVIEW]
       paymentServiceType = fromMaybe Payment.FRFSMultiModalBooking paymentOrder.paymentServiceType
       -- A deposit refund call that threw is recorded FAILURE but may have reached the gateway: keep asking it.
-      unknownDepositOutcome = paymentServiceType == Payment.BookingDeposit && BookingDepositLedger.unknownRefundOutcome refundEntry
+      unknownDepositOutcome = paymentServiceType == Payment.BookingDeposit && Wallet.unknownRefundOutcome refundEntry
   if refundEntry.status `elem` nonTerminalStatuses || unknownDepositOutcome
     then do
       let orderStatusCall = Payment.orderStatus person.merchantId person.merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
@@ -174,6 +174,7 @@ processRefundStatus refundEntry person paymentOrder = do
       Payment.BBPS -> do
         paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler merchantId paymentStatusResp
         pure (paymentFulfillStatus, Nothing, Nothing)
-      -- The fallback answers with no domain entity, which would clear the order's booking link.
-      Payment.BookingDeposit -> DPaymentAction.bookingDepositOrderStatusHandler True orderId merchantId paymentStatusResp
+      -- Ride-hailing orders land through the rider payment webhook (the fallback would answer with no
+      -- domain entity and clear the order's booking link). The deposit confirm is suppressed here.
+      Payment.BookingDeposit -> Deposit.onOrderStatus True orderId paymentStatusResp
       _ -> SPayment.fallbackOrderStatusHandler paymentStatusResp

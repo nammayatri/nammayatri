@@ -12,14 +12,16 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | Ends a booking-fee hold on a booking nobody ever resolved.
+-- | The one expiry decision of a booking-deposit Charge (SharedLogic.RiderPayment.Purpose.Deposit):
+--   a payment made inside the pay window is honoured first; a never-staffed booking past its grace is
+--   cancelled and its deposit returned; a stranded hold on a booking that already ended is returned too.
 module SharedLogic.Scheduler.Jobs.BookingDepositExpiry where
 
 import qualified Beckn.ACL.Cancel as CancelACL
 import qualified Data.HashMap.Strict as HM
 import qualified Domain.Action.UI.Cancel as DCancel
-import qualified Domain.Action.UI.Payment as DPaymentAction
 import qualified Domain.Types.Booking as DRB
+import qualified Domain.Types.Extra.RiderCharge as RC
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
@@ -29,10 +31,11 @@ import Kernel.Streaming.Kafka.Producer.Types (KafkaProducerTools)
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Scheduler
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import SharedLogic.JobScheduler
+import qualified SharedLogic.RiderPayment.Charge as Charge
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.Queries.Booking as QRB
@@ -74,30 +77,30 @@ bookingDepositExpiryJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
   mbBooking <- QRB.findById bookingId
   case mbBooking of
     Nothing -> do
-      BookingDeposit.releaseHolds bookingId
+      Deposit.releaseOrphan bookingId
       logInfo $ "BookingDepositExpiry: booking never materialised, released any orphan hold: " <> bookingId.getId
       pure Complete
     Just booking | isNothing booking.bookingDepositAmount -> do
-      logInfo $ "BookingDepositExpiry: booking " <> bookingId.getId <> " carries no booking fee; nothing to expire"
+      logInfo $ "BookingDepositExpiry: booking " <> bookingId.getId <> " carries no booking deposit; nothing to expire"
       pure Complete
     Just booking0 -> do
       -- Honour a payment made inside the pay window before deciding to expire: credit, hold, confirm. A hold
-      -- moves the repair deadline to startTime + holdGraceSeconds, so a booking just paid for is not repaired.
-      void . withTryCatch "bookingDepositExpiry:reconcileBeforeRepair" $ DPaymentAction.reconcileDepositPayment False booking0
+      -- moves the repair deadline to startTime + holdGrace, so a booking just paid for is not repaired.
+      void . withTryCatch "bookingDepositExpiry:reconcileBeforeRepair" $ Deposit.reconcile False booking0
       booking <- fromMaybe booking0 <$> QRB.findById bookingId
-      repaired <- BookingDeposit.expireOrRepairBookingDeposit booking
+      repaired <- Deposit.expireOrRepair booking
       unless repaired $
         when (booking.status `elem` DRB.terminalBookingStatus) $ do
-          holds <- BookingDeposit.findHolds booking.id
-          unless (null holds) $ do
+          mbCharge <- Charge.findForBooking booking.id RC.BookingDeposit
+          stranded <- maybe (pure False) (fmap (not . null . (.pending)) . Charge.holdStateOf) mbCharge
+          when stranded $ do
             logError $ "BookingDepositExpiry: resolving stranded hold on terminal booking " <> bookingId.getId <> " (status " <> show booking.status <> ")"
-            void . withTryCatch "bookingDepositExpiry:refundStrandedHold" $
-              BookingDeposit.refundBookingDeposit booking
+            void . withTryCatch "bookingDepositExpiry:returnStrandedHold" $ Deposit.returnDeposit booking
       when repaired $
         whenJust booking.bppBookingId $ \bppBookingId ->
           void . withTryCatch "bookingDepositExpiry:notifyBpp" $ do
             cancelRes <- DCancel.buildLocalCancelRes booking bppBookingId
             withShortRetry $ CallBPP.cancelV2 booking.merchantId booking.providerUrl =<< CancelACL.buildCancelReqV2 cancelRes Nothing
-      when repaired $ DPaymentAction.reconcileDepositPayment True booking
+      when repaired $ Deposit.reconcile True booking
       -- Never reschedules itself: one hold, one expiry decision.
       pure Complete

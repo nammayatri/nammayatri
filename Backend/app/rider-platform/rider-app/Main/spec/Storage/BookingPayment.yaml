@@ -1,9 +1,24 @@
+# The rider Charge row: one per (booking or ride, purpose). It keys the Charge's plan (amount,
+# funding mode, timing, deadlines) and summarises its lifecycle; the hold ledger entries and the
+# kernel transfer rows stay the authoritative records (SharedLogic.RiderPayment.Charge).
+#
+# History: this table used to hold one row per booking-deposit payment attempt. Those rows read as
+# BookingDeposit Charges; their orders are found through payment_order.domain_entity_id = booking id,
+# so a legacy booking with several attempt rows still resolves (the newest row is the Charge).
+
 imports:
   Booking: Domain.Types.Booking
+  Ride: Domain.Types.Ride
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
   PaymentServiceType: Lib.Payment.Domain.Types.PaymentOrder
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  HighPrecMoney: Kernel.Types.Common
+  Currency: Kernel.Types.Common
+  ChargePurpose: Domain.Types.Extra.RiderCharge
+  ChargeTiming: Domain.Types.Extra.RiderCharge
+  FundingMode: Domain.Types.Extra.RiderCharge
+  ChargeStatus: Domain.Types.Extra.RiderCharge
 
 BookingPayment:
   tableName: booking_payment
@@ -11,9 +26,18 @@ BookingPayment:
   fields:
     id: Id BookingPayment
     bookingId: Id Booking
-    paymentOrderId: Id PaymentOrder
-    paymentServiceType: PaymentServiceType
-    status: BookingPaymentStatus
+    rideId: Maybe (Id Ride) # set once the ride exists; fare, cancellation and tip Charges are keyed on it
+    purpose: ChargePurpose
+    amount: Maybe HighPrecMoney # the planned amount; a fare's estimate at assign, its final figure at ride end
+    currency: Maybe Currency
+    fundingMode: Maybe FundingMode
+    timing: Maybe ChargeTiming
+    chargeStatus: Maybe ChargeStatus # lifecycle summary; Nothing on a legacy row (derive it from the ledger)
+    expiresAt: Maybe UTCTime # BeforeConfirm: when an unfunded Charge ends its booking
+    settleAt: Maybe UTCTime # when the settle job is due
+    paymentOrderId: Maybe (Id PaymentOrder) # the latest top-up order minted for this Charge, if any
+    paymentServiceType: PaymentServiceType # the gateway configuration its orders are created under
+    status: BookingPaymentStatus # the latest top-up order's gateway and refund-to-source state
 
   types:
     BookingPaymentStatus:
@@ -22,7 +46,11 @@ BookingPayment:
   constraints:
     id: PrimaryKey
     bookingId: "!SecondaryKey"
+    rideId: "!SecondaryKey"
     paymentOrderId: "!SecondaryKey"
+
+  default:
+    purpose: "'BookingDeposit'"
 
   extraIndexes:
     - columns: [bookingId, paymentServiceType, createdAt]
@@ -34,6 +62,26 @@ BookingPayment:
     updateStatusById:
       kvFunction: updateWithKV
       params: [status, updatedAt]
+      where: id
+    updateChargeStatusById:
+      kvFunction: updateWithKV
+      params: [chargeStatus, updatedAt]
+      where: id
+    updateAmountById:
+      kvFunction: updateWithKV
+      params: [amount, currency, updatedAt]
+      where: id
+    updatePaymentOrderById:
+      kvFunction: updateWithKV
+      params: [paymentOrderId, status, updatedAt]
+      where: id
+    updateSettleAtById:
+      kvFunction: updateWithKV
+      params: [settleAt, updatedAt]
+      where: id
+    updateBookingAndRideById:
+      kvFunction: updateWithKV
+      params: [bookingId, rideId, updatedAt]
       where: id
 
   extraOperations:

@@ -1,6 +1,5 @@
 module SharedLogic.Payment where
 
-import qualified API.Types.UI.RidePayment as APIRidePayment
 import qualified Beckn.ACL.Cancel as ACL
 import qualified Beckn.ACL.Update as UpdateACL
 import qualified BecknV2.FRFS.Enums as Spec
@@ -11,12 +10,10 @@ import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import BecknV2.OnDemand.Settlement (PaymentChargeDetails (..))
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import qualified Data.HashMap.Strict as HM
-import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Types.Booking as Booking
 import qualified Domain.Types.BookingCancellationReason as SBCR
-import qualified Domain.Types.BookingPayment as DBP
 import qualified Domain.Types.CancellationReason as SCR
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.FRFSRecon as Recon
@@ -48,14 +45,12 @@ import qualified Kernel.Storage.Esqueleto as Esq
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer, KafkaProducerTools)
-import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.CacheFlow
 import Kernel.Types.Id
 import Kernel.Types.Version (Version)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
-import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import Lib.Finance.FinanceM (FinanceCtx (..))
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Finance.Utils.GstBreakdown as GstBreakdown
@@ -67,18 +62,16 @@ import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified Lib.Types.SpecialLocation as SL
-import qualified SharedLogic.BookingDepositLedger as BookingDepositLedger
 import qualified SharedLogic.CallBPP as CallBPP
-import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import qualified SharedLogic.FRFSRefundUpdate as FRFSRefundUpdate
 import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.Finance.Rails as FinanceRails
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
-import qualified SharedLogic.InvoiceEmailSchedule as SInvoiceEmailSchedule
 import SharedLogic.JobScheduler
 import qualified SharedLogic.JobScheduler as JobScheduler
 import SharedLogic.Offer
+import qualified SharedLogic.RiderPayment.RefundToSource as RefundToSource
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
@@ -86,7 +79,6 @@ import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
-import qualified Storage.Queries.BookingPayment as QBookingPayment
 import qualified Storage.Queries.FRFSQuoteCategory as QFRFSQuoteCategory
 import qualified Storage.Queries.FRFSRecon as QRecon
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
@@ -97,7 +89,6 @@ import qualified Storage.Queries.PaymentCustomer as QPaymentCustomer
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPass as QPurchasedPass
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
-import qualified Storage.Queries.RefundRequest as QRefundRequest
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.TicketBooking as QTB
 import Tools.Error
@@ -383,15 +374,6 @@ refundStatusToRequestStatus = \case
   Payment.MANUAL_REVIEW -> DRefundRequest.APPROVED
   Payment.REFUND_REQUIRES_ACTION -> DRefundRequest.APPROVED
 
-refundStatusToBookingPaymentStatus :: DRefunds.Refunds -> DBP.BookingPaymentStatus
-refundStatusToBookingPaymentStatus refund = case refund.status of
-  Payment.REFUND_SUCCESS -> DBP.REFUNDED
-  Payment.REFUND_FAILURE -> DBP.REFUND_FAILED
-  _ -> case refund.isApiCallSuccess of
-    Nothing -> DBP.REFUND_PENDING
-    Just True -> DBP.REFUND_INITIATED
-    Just False -> DBP.REFUND_FAILED
-
 refundStatusHandler ::
   ( EncFlow m r,
     EsqDBFlow m r,
@@ -418,7 +400,9 @@ refundStatusHandler paymentOrder paymentServiceType = do
           DOrder.FRFSMultiModalBooking -> bookingsRefundStatusHandler refundEntry
           DOrder.FRFSPassPurchase -> passesRefundStatusHandler refundEntry
           DOrder.ParkingBooking -> parkingBookingRefundStatusHandler refundEntry
-          DOrder.BookingDeposit -> bookingDepositRefundStatusHandler refundEntry
+          -- a wallet top-up sent back to source (a deposit's or a dues top-up's order)
+          DOrder.BookingDeposit -> RefundToSource.onGatewayRefundStatus paymentOrder refundEntry
+          DOrder.RideHailing -> RefundToSource.onGatewayRefundStatus paymentOrder refundEntry
           _ -> pure ()
     )
     refundsEntry
@@ -548,39 +532,6 @@ refundStatusHandler paymentOrder paymentServiceType = do
             Nothing -> QPT.updateStatusById DPT.RefundPending parkingTransaction.id
             Just True -> QPT.updateStatusById DPT.RefundInitiated parkingTransaction.id
             Just False -> QPT.updateStatusById DPT.RefundFailed parkingTransaction.id
-
-    bookingDepositRefundStatusHandler ::
-      ( EsqDBFlow m r,
-        CacheFlow m r,
-        MonadFlow m,
-        EsqDBReplicaFlow m r,
-        ServiceFlow m r,
-        EncFlow m r,
-        Finance.HasActorInfo m r,
-        MonadMask m
-      ) =>
-      DRefunds.Refunds ->
-      m ()
-    bookingDepositRefundStatusHandler refund = do
-      let newStatus = if BookingDepositLedger.unknownRefundOutcome refund then DBP.REFUND_INITIATED else refundStatusToBookingPaymentStatus refund
-      -- A thrown refund call is not a decline: it is not recorded as a failed transfer either.
-      unless (BookingDepositLedger.unknownRefundOutcome refund) $
-        FinanceRails.updateDepositRefundTransferStatus refund.id.getId (Just (show refund.status)) (FinanceRails.refundStatusToTransferStatus refund.status)
-      depositReqs <- filter (\r -> r.refundPurpose == DRefundRequest.BOOKING_DEPOSIT) <$> QRefundRequest.findAllByOrderId paymentOrder.id
-      case depositReqs of
-        [] -> pure ()
-        _ ->
-          -- Waits for an in-flight refund call on this order, so the request it links is visible here.
-          BookingDepositLedger.withDepositRefundCallLock paymentOrder.id . BookingDepositLedger.withDepositRefundLock paymentOrder.id $
-            QRefundRequest.findByRefundsId (Just refund.id) >>= \mbReq ->
-              whenJust mbReq $ \req ->
-                -- A thrown refund call is not a decline: only CheckRefundStatus's gateway answer may resolve it.
-                when (req.status == DRefundRequest.APPROVED && refund.status `elem` [Payment.REFUND_SUCCESS, Payment.REFUND_FAILURE, Payment.REFUND_CANCELED] && not (BookingDepositLedger.unknownRefundOutcome refund)) $ do
-                  BookingDepositLedger.resolveDepositRefundLegs req.personId paymentOrder.id refund.status
-                  QRefundRequest.updateRefundStatus (refundStatusToRequestStatus refund.status) req.id
-      rows <- QBookingPayment.findAllByOrderId paymentOrder.id
-      forM_ rows $ \row ->
-        when (row.status /= newStatus) $ QBookingPayment.updateStatusById newStatus row.id
 
 initiateRefundWithPaymentStatusRespSync ::
   ( EsqDBFlow m r,
@@ -807,6 +758,21 @@ data RidePaymentLedgerInfo = RidePaymentLedgerInfo
   }
   deriving (Show, Generic)
 
+-- | What the rider owes for these lines: every rider-payable line net of the offer discount. This is
+--   the amount a wallet hold reserves and the amount a shortfall is measured against.
+ledgerInfoRiderTotal :: RidePaymentLedgerInfo -> HighPrecMoney
+ledgerInfoRiderTotal li =
+  max 0 $
+    li.rideFare + li.gstAmount + li.tollFare + li.tollVatAmount + li.parkingCharge + li.parkingChargeVat
+      + li.airportEntryFee
+      + li.airportEntryFeeTax
+      + li.platformFee
+      + li.paymentCharge
+      + li.paymentChargeVat
+      + li.cancellationCharge
+      + li.cancellationTax
+      - li.offerDiscountAmount
+
 -- | Smart constructor for RidePaymentLedgerInfo from numeric fields.
 --   Call sites that can project into [FareBreakup] (ride-completed,
 --   ride-assigned, scheduled PI execution) go through
@@ -947,21 +913,6 @@ getAllOrdersForRide rideId = do
   mbTipOrder <- QPaymentOrder.findByDomainEntityId ("tip:" <> rideId.getId)
   pure $ catMaybes [mbRideOrder, mbTipOrder]
 
-type MakePaymentIntentConstraints m r c =
-  ( MonadFlow m,
-    EncFlow m r,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    ServiceFlow m r,
-    HasShortDurationRetryCfg r c,
-    HasKafkaProducer r,
-    FinanceBeamFlow.BeamFlow m r,
-    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
-    Finance.HasActorInfo m r
-  )
-
--- | The portion of the Stripe payment charge the platform collects via the application
---   fee: added when the CUSTOMER or DRIVER bears it, zero when the PLATFORM bears it.
 -- | The payment charge levied on an amount outside the original fare, split the
 --   way the invoice and ledger need it.
 data LeviedPaymentCharge = LeviedPaymentCharge
@@ -997,226 +948,14 @@ levyPaymentChargeOn mbPaymentCharge amount =
   where
     none = LeviedPaymentCharge 0 0 0 0
 
+-- | The portion of the payment charge the platform collects via the application fee: added when the
+--   CUSTOMER or DRIVER bears it, zero when the PLATFORM bears it.
 paymentChargeForAppFee :: Maybe HighPrecMoney -> Maybe Text -> HighPrecMoney
 paymentChargeForAppFee mbCharge mbBearer =
   case mbBearer of
     Just bearer
       | bearer `elem` ["PAYMENT_CUSTOMER", "PAYMENT_DRIVER"] -> fromMaybe 0 mbCharge
     _ -> 0
-
-makePaymentIntent ::
-  MakePaymentIntentConstraints m r c =>
-  Id Merchant.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  Maybe DMPM.PaymentMode ->
-  Id Person.Person ->
-  Maybe (Id Ride.Ride) ->
-  Maybe (Id DOrder.PaymentOrder) ->
-  DOrder.PaymentServiceType ->
-  DPayment.CreatePaymentIntentServiceReq ->
-  Maybe RidePaymentLedgerInfo ->
-  -- | Collect the whole amount to the platform account instead of routing it to the ride's connected
-  --   account. Pass 'True' only where the collection must not depend on that account being able to
-  --   receive funds (dues settlement, cancellation fees); the counterparty is paid at payout instead.
-  Bool ->
-  m (Maybe DPayment.CreatePaymentIntentServiceResp)
-makePaymentIntent merchantId merchantOpCityId paymentMode personId mbRideId mbExistingOrderId paymentServiceType req mbLedgerInfo platformOnly = do
-  logDebug $ "makePaymentIntent: rideId=" <> show ((.getId) <$> mbRideId) <> " existingOrderId=" <> show ((.getId) <$> mbExistingOrderId) <> " mbLedgerInfo=" <> show mbLedgerInfo
-  let effectiveAmount = req.amount - req.discountAmount
-  -- If offer fully covers the fare, skip payment service (treat as cash/free ride flow)
-  if effectiveAmount <= 0
-    then do
-      logInfo $ "Post-offer amount <= 0, skipping payment intent creation for ride: " <> show ((.getId) <$> mbRideId)
-      pure Nothing
-    else do
-      let commonMerchantId = cast @Merchant.Merchant @DPayment.Merchant merchantId
-          commonMerchantOperatingCityId = cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity merchantOpCityId
-          commonPersonId = cast @Person.Person @DPayment.Person personId
-          createPaymentCall = TPayment.createPayment merchantId merchantOpCityId paymentMode Nothing
-          cancelPaymentCall piId = do
-            cancelResp <- TPayment.cancelPaymentIntent merchantId merchantOpCityId paymentMode piId
-            pure
-              PInterface.CreatePaymentResp
-                { paymentServiceOrderId = cancelResp.paymentIntentId,
-                  clientSecret = cancelResp.clientSecret,
-                  status = Payment.castToTransactionStatus cancelResp.status,
-                  sdkPayload = Nothing,
-                  paymentLinks = Nothing,
-                  -- Synthetic response for the cancel path: the caller only reads the status, and
-                  -- cancelling never re-routes an intent, so there is no routing to report.
-                  chargeRouting = Nothing
-                }
-          incrementAuthCall piId amount applicationFeeAmount =
-            TPayment.updateAmountInPaymentIntent merchantId merchantOpCityId paymentMode piId amount applicationFeeAmount
-      nwAddress <- asks (.nwAddress)
-      -- Build the offer basket so a Juspay-configured createPaymentIntent carries the real SKU basket.
-      -- On Stripe the basket has no wire representation and is dropped by createPayment.
-      offerBasket <- TPayment.mkOfferBasket merchantId merchantOpCityId Nothing paymentServiceType effectiveAmount 1
-      mbCardMetadata <- getCardMetadataForPaymentMethod personId paymentMode req.paymentMethod
-      resolvedPaymentService <- TPayment.resolvePaymentServiceByMode (.createPaymentIntent) merchantOpCityId paymentMode
-      logDebug $ "paymentMode|intent|mode=" <> show paymentMode <> " resolvedService=" <> show resolvedPaymentService <> " customer=" <> req.customer <> " driverAccountId=" <> req.driverAccountId
-      let serviceReq =
-            DPayment.CreatePaymentServiceReq
-              { amount = effectiveAmount,
-                currency = req.currency,
-                customerId = req.customer,
-                customerEmail = fromMaybe "" req.receiptEmail,
-                customerPhone = "",
-                customerFirstName = Nothing,
-                customerLastName = Nothing,
-                paymentMethodId = Just req.paymentMethod,
-                cardBrand = mbCardMetadata >>= (.cardBrand),
-                cardIsin = mbCardMetadata >>= (.cardIsin),
-                cardLastFourDigits = mbCardMetadata >>= (.cardLastFourDigits),
-                cardIssuer = mbCardMetadata >>= (.cardIssuer),
-                cardType = mbCardMetadata >>= (.cardType),
-                driverAccountId = Just req.driverAccountId,
-                applicationFeeAmount = Just req.applicationFeeAmount,
-                chargeRouting = if platformOnly then Just Payment.PlatformOnlyCharge else Nothing,
-                receiptEmail = req.receiptEmail,
-                splitSettlementDetails = Nothing,
-                createMandate = Nothing,
-                mandateMaxAmount = Nothing,
-                mandateFrequency = Nothing,
-                mandateStartDate = Nothing,
-                mandateEndDate = Nothing,
-                metadataGatewayReferenceId = Nothing,
-                optionsGetUpiDeepLinks = Nothing,
-                metadataExpiryInMins = Nothing,
-                basket = offerBasket,
-                paymentRules = Nothing,
-                webhookUrl = Just nwAddress,
-                udf1 = Nothing,
-                udf2 = Nothing,
-                offerId = req.offerId <&> (.getId),
-                discountAmount = Just req.discountAmount,
-                payoutAmount = Nothing,
-                domainEntityId = (.getId) <$> mbRideId,
-                serviceProvider = resolvedPaymentService
-              }
-      mbServiceResp <- DPayment.createPaymentService commonMerchantId (Just commonMerchantOperatingCityId) commonPersonId mbExistingOrderId Nothing paymentServiceType serviceReq createPaymentCall cancelPaymentCall (Just incrementAuthCall)
-      serviceResp <- mbServiceResp & fromMaybeM (InternalError "Payment order expired, please try again")
-      let resp =
-            DPayment.CreatePaymentIntentServiceResp
-              { paymentIntentId = serviceResp.paymentServiceOrderId,
-                orderId = serviceResp.orderId
-              }
-      -- Create or update PENDING core ride ledger entries (RideFare, GST, PlatformFee) after successful payment creation.
-      -- Cancellation entries are handled via cancellationCharge/cancellationTax fields; tip entries are managed separately.
-      whenJust mbLedgerInfo $ \ledgerInfo ->
-        void $
-          RidePaymentFinance.upsertCoreRidePaymentLedger
-            ledgerInfo.financeCtx
-            ledgerInfo.taxRegime
-            ledgerInfo.gstRates
-            ledgerInfo.rideFare
-            ledgerInfo.gstAmount
-            ledgerInfo.tollFare
-            ledgerInfo.tollVatAmount
-            ledgerInfo.parkingCharge
-            ledgerInfo.parkingChargeVat
-            (ledgerInfo.airportEntryFee, ledgerInfo.airportEntryFeeTax)
-            ledgerInfo.platformFee
-            ledgerInfo.offerDiscountAmount
-            ledgerInfo.offerChargesDiscount
-            ledgerInfo.fixedPriceIncludedCharges
-            ledgerInfo.cashbackPayoutAmount
-            ledgerInfo.cancellationCharge
-            ledgerInfo.cancellationTax
-            (ledgerInfo.paymentCharge, ledgerInfo.paymentChargeVat)
-      pure (Just resp)
-
-cancelPaymentIntent ::
-  ( MonadFlow m,
-    EncFlow m r,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    HasShortDurationRetryCfg r c,
-    HasKafkaProducer r,
-    FinanceBeamFlow.BeamFlow m r,
-    Finance.HasActorInfo m r
-  ) =>
-  Id Merchant.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  Maybe DMPM.PaymentMode ->
-  Id Ride.Ride ->
-  m ()
-cancelPaymentIntent merchantId merchantOpCityId paymentMode rideId = do
-  let cancelPaymentIntentCall = TPayment.cancelPaymentIntent merchantId merchantOpCityId paymentMode
-      commonMerchantOperatingCityId = cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity merchantOpCityId
-  -- Cancel at Stripe — tolerate failures (PI may already be cancelled/captured/expired)
-  handle (\(e :: SomeException) -> logError $ "Cancel payment intent failed for ride " <> rideId.getId <> ": " <> show e) $
-    DPayment.cancelPaymentIntentService commonMerchantOperatingCityId (cast @Ride.Ride @DPayment.Ride rideId) cancelPaymentIntentCall
-  -- Void unsettled ledger entries and ride invoice regardless of Stripe cancel result
-  void $ RidePaymentFinance.voidRidePaymentEntriesAndInvoice rideId.getId
-
-chargePaymentIntent ::
-  ( MonadFlow m,
-    EncFlow m r,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    HasShortDurationRetryCfg r c,
-    HasKafkaProducer r,
-    FinanceBeamFlow.BeamFlow m r,
-    Finance.HasActorInfo m r,
-    SchedulerFlow r,
-    HasField "blackListedJobs" r [Text]
-  ) =>
-  Id Merchant.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  Maybe DMPM.PaymentMode ->
-  DOrder.PaymentServiceType ->
-  Payment.PaymentIntentId ->
-  Id Ride.Ride ->
-  Text -> -- settlement reason
-  Id Person.Person ->
-  DPayment.OfferStatsInput -> -- callback to build stats input (called only on success)
-  m Bool
-chargePaymentIntent merchantId merchantOpCityId paymentMode paymentServiceType paymentIntentId rideId settledReason personId offerStatsInput = do
-  let capturePaymentIntentCall = TPayment.capturePaymentIntent merchantId merchantOpCityId paymentMode
-      getPaymentIntentCall = TPayment.getPaymentIntent merchantId merchantOpCityId paymentMode
-      commonMerchantOperatingCityId = cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity merchantOpCityId
-      applyOfferCall = TPayment.offerApply merchantId merchantOpCityId Nothing paymentServiceType Nothing Nothing
-  useDomainOffers <- TPayment.useDomainOffers merchantId merchantOpCityId Nothing paymentServiceType
-  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-  charged <- DPayment.chargePaymentIntentService commonMerchantOperatingCityId paymentServiceType paymentIntentId capturePaymentIntentCall getPaymentIntentCall offerStatsInput useDomainOffers applyOfferCall ride.createdAt
-  ledgerResult <- withTryCatch "chargePaymentIntent:ledger" $ do
-    -- Find all unsettled ledger entries (PENDING or DUE) for this ride
-    unsettledEntries <- RidePaymentFinance.findUnsettledRidePaymentEntries rideId.getId
-    whenJust (NE.nonEmpty unsettledEntries) $ \unsettledEntriesNE -> do
-      let entryIds = map (.id) unsettledEntries
-      if charged
-        then do
-          -- Settle all unsettled entries on successful capture.
-          -- chargePaymentIntent fires only on the online (Stripe) capture path → isOnline=True.
-          let ctx =
-                RidePaymentFinance.buildRiderFinanceCtx
-                  merchantId.getId
-                  merchantOpCityId.getId
-                  (NE.head unsettledEntriesNE).currency
-                  True
-                  personId.getId
-                  rideId.getId
-                  Nothing
-                  Nothing
-                  Nothing
-          result <- RidePaymentFinance.settleRidePaymentLedger ctx entryIds settledReason
-          case result of
-            Right () -> do
-              logInfo $ "Settled " <> show (length entryIds) <> " ledger entries for ride: " <> rideId.getId <> " reason: " <> settledReason
-              -- markRideInvoicePaid now closes both the Ride and (if any) RideCancellation invoice.
-              paidInvoiceTypes <- RidePaymentFinance.markRideInvoicePaid rideId.getId
-              SInvoiceEmailSchedule.schedulePaidInvoiceEmails merchantId merchantOpCityId rideId paidInvoiceTypes
-            Left err -> logError $ "Failed to settle ledger entries for ride " <> rideId.getId <> ": " <> show err
-        else do
-          -- Mark entries as DUE on failed capture so getDueAmount picks them up
-          RidePaymentFinance.markEntriesAsDue entryIds
-          RidePaymentFinance.markRideInvoiceIssued rideId.getId
-          logWarning $ "Marked " <> show (length entryIds) <> " ledger entries as DUE for ride: " <> rideId.getId <> " (capture failed)"
-  case ledgerResult of
-    Left (err :: SomeException) -> logError $ "AUDIT: Payment " <> (if charged then "captured" else "failed") <> " but ledger update failed for ride " <> rideId.getId <> ": " <> show err
-    Right () -> pure ()
-  pure charged
 
 -- | Unified refund wrapper. Uses refundPaymentService under the hood.
 makeRefundPayment ::
@@ -1393,313 +1132,6 @@ updateDefaultPersonPaymentMethodIdWithCard person paymentMethodId mbCard = do
 
 paymentJobExecLockKey :: Text -> Text
 paymentJobExecLockKey rideId = "PaymentJobExec:RideId-" <> rideId
-
--- | Capture pending payment before allowing new ride.
--- Finds rides with uncaptured payment (Initiated or NotInitiated), attempts capture.
--- Success -> allow new ride. Failure -> block ride; user can retry via Get Dues / Clear Dues.
-filterPendingDuesEntries :: [LE.LedgerEntry] -> [Text] -> [LE.LedgerEntry]
-filterPendingDuesEntries entries excludedRefTypes =
-  entries
-    & filter (\e -> e.status == LE.DUE)
-    & filter (\e -> e.referenceType `notElem` excludedRefTypes)
-
-getDuesForPerson ::
-  ( MonadFlow m,
-    EsqDBFlow m r,
-    EsqDBReplicaFlow m r,
-    CacheFlow m r,
-    FinanceBeamFlow.BeamFlow m r
-  ) =>
-  Person.Person ->
-  m APIRidePayment.GetDueAmountResp
-getDuesForPerson person = do
-  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
-  let excludedPurposes = fromMaybe [] (riderConfig >>= (.duesExcludedPaymentPurposes))
-  mbLatestRideBooking <- QRide.findMostRecentRideForRider person.id
-  case mbLatestRideBooking of
-    Nothing -> pure noDues
-    Just (ride, _) -> do
-      pendingEntries <- RidePaymentFinance.findDueRidePaymentEntries ride.id.getId
-      let filteredEntries = filterPendingDuesEntries pendingEntries excludedPurposes
-      case NE.nonEmpty filteredEntries of
-        Nothing -> pure noDues
-        Just filteredEntriesNE -> do
-          let totalAmount = RidePaymentFinance.dueAmountToClear filteredEntries
-              currency = NE.head filteredEntriesNE & (.currency)
-          logInfo $
-            "AUDIT: Get Dues - person_id: " <> person.id.getId
-              <> ", ride_id: "
-              <> ride.id.getId
-              <> ", due_invoices: "
-              <> show (length filteredEntries)
-              <> ", total_amount: "
-              <> show totalAmount
-          pure $
-            APIRidePayment.GetDueAmountResp
-              { rides = [APIRidePayment.DueAmountRide {rideId = ride.id, amount = totalAmount, items = [APIRidePayment.DueItem {reference = ref, amount = amt} | (ref, amt) <- RidePaymentFinance.dueItems filteredEntries]}],
-                totalDueAmount = totalAmount,
-                rideFareDue = RidePaymentFinance.sumByRefType RidePaymentFinance.ridePaymentRefRideFare filteredEntries,
-                gstDue = sum [RidePaymentFinance.sumByRefType (RidePaymentFinance.ridePaymentRefGST taxRegime) filteredEntries | taxRegime <- RidePaymentFinance.taxRegimes],
-                tollFareDue = RidePaymentFinance.sumByRefType RidePaymentFinance.ridePaymentRefTollFare filteredEntries,
-                tollVatDue = sum [RidePaymentFinance.sumByRefType (RidePaymentFinance.ridePaymentRefTollVAT taxRegime) filteredEntries | taxRegime <- RidePaymentFinance.taxRegimes],
-                platformFeeDue = RidePaymentFinance.sumByRefType RidePaymentFinance.ridePaymentRefPlatformFee filteredEntries,
-                currency = Just currency
-              }
-  where
-    noDues =
-      APIRidePayment.GetDueAmountResp
-        { rides = [],
-          totalDueAmount = 0,
-          rideFareDue = 0,
-          gstDue = 0,
-          tollFareDue = 0,
-          tollVatDue = 0,
-          platformFeeDue = 0,
-          currency = Nothing
-        }
-
-getDefaultPaymentMethodForDues ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
-  Person.Person ->
-  m Payment.PaymentMethodId
-getDefaultPaymentMethodForDues p = do
-  let paymentMode = fromMaybe DMPM.LIVE p.paymentMode
-  paymentCustomer <- QPaymentCustomer.findByPersonIdAndPaymentMode (Just p.id) (Just paymentMode) >>= fromMaybeM (InvalidRequest "No payment customer found.")
-  paymentCustomer.defaultPaymentMethodId & fromMaybeM (InvalidRequest "No default payment method found. Please provide a payment method.")
-
-clearDuesForPerson ::
-  ( MakePaymentIntentConstraints m r c,
-    SchedulerFlow r,
-    HasField "blackListedJobs" r [Text],
-    EsqDBReplicaFlow m r,
-    CoreMetrics m,
-    HasRequestId r,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
-    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasFlowEnv m r '["nwAddress" ::: BaseUrl]
-  ) =>
-  Person.Person ->
-  Payment.PaymentMethodId ->
-  m APIRidePayment.ClearDuesResp
-clearDuesForPerson person paymentMethodId = Redis.withWaitAndLockRedis ("ClearDues:PersonId-" <> person.id.getId) 10 5000 $ do
-  duesResp <- getDuesForPerson person
-  when (duesResp.totalDueAmount <= 0 || null duesResp.rides) $
-    throwError $ InvalidRequest "No pending dues to clear"
-  currency <- duesResp.currency & fromMaybeM (InvalidRequest "Currency required when dues present")
-  rideId <- listToMaybe duesResp.rides <&> (.rideId) & fromMaybeM (InvalidRequest "No ride id found")
-  Redis.withWaitAndLockRedis (paymentJobExecLockKey rideId.getId) 10 5000 $ do
-    ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-    pendingEntries <- RidePaymentFinance.findDueRidePaymentEntries rideId.getId
-    booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-    (customerPaymentId, _) <- getCustomerAndPaymentMethod booking person
-    driverAccountId <- ride.driverAccountId & fromMaybeM (RideFieldNotPresent "driverAccountId")
-    email <- mapM decrypt person.email
-    let debtPaymentCharge = paymentChargeForAppFee ride.paymentCharge ride.paymentChargeBearer
-        debtApplicationFeeAmount = fromMaybe 0 ride.commission + debtPaymentCharge
-    let createPaymentIntentServiceReq =
-          DPayment.CreatePaymentIntentServiceReq
-            { amount = duesResp.totalDueAmount,
-              applicationFeeAmount = debtApplicationFeeAmount,
-              discountAmount = 0,
-              offerId = Nothing,
-              currency = currency,
-              customer = customerPaymentId,
-              paymentMethod = paymentMethodId,
-              receiptEmail = email,
-              driverAccountId
-            }
-    -- Creating the intent can fail at the gateway (card, network, or a restricted counterparty
-    -- account). That must surface as a FAILED response the app can render, not an unhandled
-    -- exception: an uncaught throw here 500s the endpoint and leaves the rider with DUE entries and
-    -- no way to act on them, which is exactly how riders end up permanently blocked.
-    eitherIntent <-
-      withTryCatch "clearDuesForPerson:makePaymentIntent" $
-        makePaymentIntent
-          person.merchantId
-          booking.merchantOperatingCityId
-          booking.paymentMode
-          person.id
-          (Just rideId)
-          Nothing
-          DOrder.RideHailing
-          createPaymentIntentServiceReq
-          Nothing
-          True -- platform-only: never route dues through the ride's connected account
-    let gatewayFailure msg =
-          APIRidePayment.ClearDuesResp
-            { orderId = Nothing,
-              status = APIRidePayment.FAILED,
-              amountCleared = 0,
-              currency = currency,
-              ridesCleared = [],
-              errorMessage = Just msg
-            }
-    case eitherIntent of
-      Left (err :: SomeException) -> do
-        logError $
-          "AUDIT: Debt settlement INTENT CREATE FAILED - ride_id: " <> rideId.getId
-            <> ", error: "
-            <> show err
-            <> " (dues remain DUE)"
-        pure $ gatewayFailure (mapPaymentErrorToUserMessage (show err))
-      Right Nothing -> do
-        logError $ "AUDIT: Debt settlement INTENT MISSING - ride_id: " <> rideId.getId
-        pure $ gatewayFailure "Payment order expired, please try again."
-      Right (Just paymentIntentResp) -> do
-        logInfo $
-          "AUDIT: Debt settlement for ride " <> rideId.getId
-            <> ", amount: "
-            <> show duesResp.totalDueAmount
-            <> ", pending_entries: "
-            <> show (length pendingEntries)
-        captureResult <-
-          withTryCatch "clearDuesForPerson:chargePaymentIntent" $ do
-            offerStatsInput <- buildOfferStatsInput person
-            chargePaymentIntent
-              person.merchantId
-              booking.merchantOperatingCityId
-              booking.paymentMode
-              DOrder.RideHailing
-              paymentIntentResp.paymentIntentId
-              rideId
-              RidePaymentFinance.settledReasonDebtSettlement
-              booking.riderId
-              offerStatsInput
-        case captureResult of
-          Right True -> do
-            QRide.markPaymentStatus Ride.Completed rideId
-            whenJust ride.cancellationChargesOnCancel $ \_ -> do
-              mbMerchant <- CQM.findById person.merchantId
-              mbMobileNumber <- mapM decrypt person.mobileNumber
-              case (mbMerchant, mbMobileNumber) of
-                (Just merchant, Just mobileNumber) ->
-                  void $
-                    withTryCatch "clearDuesForPerson:syncCancellationLedger" $
-                      CallBPPInternal.customerCancellationDuesSync
-                        merchant.driverOfferApiKey
-                        merchant.driverOfferBaseUrl
-                        merchant.driverOfferMerchantId
-                        mobileNumber
-                        (fromMaybe "+91" person.mobileCountryCode)
-                        person.currentCity
-                        CallBPPInternal.SettleCancellationLedger
-                        ride.bppRideId.getId
-                _ -> logError $ "clearDuesForPerson: skipping cancellation ledger sync, missing merchant or mobile number for rideId: " <> rideId.getId
-            when (isNothing ride.cancellationChargesOnCancel) $ notifyBppPaymentStatus True rideId
-            logInfo $
-              "AUDIT: Debt settlement CAPTURED - order_id: " <> paymentIntentResp.orderId.getId
-                <> ", amount: "
-                <> show duesResp.totalDueAmount
-                <> ", settled_entries: "
-                <> show (length pendingEntries)
-            pure $
-              APIRidePayment.ClearDuesResp
-                { orderId = Just paymentIntentResp.orderId,
-                  status = APIRidePayment.SUCCESS,
-                  amountCleared = duesResp.totalDueAmount,
-                  currency = currency,
-                  ridesCleared = [rideId],
-                  errorMessage = Nothing
-                }
-          Right False -> do
-            logError $ "AUDIT: Debt settlement FAILED - order_id: " <> paymentIntentResp.orderId.getId <> ", ride_id: " <> rideId.getId
-            pure $
-              APIRidePayment.ClearDuesResp
-                { orderId = Just paymentIntentResp.orderId,
-                  status = APIRidePayment.FAILED,
-                  amountCleared = 0,
-                  currency = currency,
-                  ridesCleared = [],
-                  errorMessage = Just "Payment failed. Please try again."
-                }
-          Left (err :: SomeException) -> do
-            let userFriendlyMessage = mapPaymentErrorToUserMessage (show err)
-            logError $
-              "AUDIT: Debt settlement EXCEPTION - order_id: " <> paymentIntentResp.orderId.getId
-                <> ", ride_id: "
-                <> rideId.getId
-                <> ", error: "
-                <> show err
-                <> " (parent invoices remain unsettled)"
-            pure $
-              APIRidePayment.ClearDuesResp
-                { orderId = Just paymentIntentResp.orderId,
-                  status = APIRidePayment.FAILED,
-                  amountCleared = 0,
-                  currency = currency,
-                  ridesCleared = [],
-                  errorMessage = Just userFriendlyMessage
-                }
-  where
-    mapPaymentErrorToUserMessage :: Text -> Text
-    mapPaymentErrorToUserMessage errMsg
-      | "insufficient" `T.isInfixOf` T.toLower errMsg = "Payment failed due to insufficient funds. Please check your payment method."
-      | "declined" `T.isInfixOf` T.toLower errMsg = "Payment was declined by your bank. Please try a different payment method."
-      | "expired" `T.isInfixOf` T.toLower errMsg = "Payment method has expired. Please update your payment method."
-      | "invalid" `T.isInfixOf` T.toLower errMsg = "Invalid payment method. Please check your payment details."
-      | "timeout" `T.isInfixOf` T.toLower errMsg = "Payment request timed out. Please try again."
-      | "network" `T.isInfixOf` T.toLower errMsg = "Network error occurred. Please check your connection and try again."
-      | otherwise = "Payment failed. Please try again or contact support if the issue persists."
-
-capturePendingPaymentIfExists ::
-  ( SchedulerFlow r,
-    HasField "blackListedJobs" r [Text],
-    EsqDBFlow m r,
-    EsqDBReplicaFlow m r,
-    CacheFlow m r,
-    EncFlow m r,
-    HasShortDurationRetryCfg r c,
-    HasKafkaProducer r,
-    FinanceBeamFlow.BeamFlow m r,
-    Finance.HasActorInfo m r,
-    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasFlowEnv m r '["nwAddress" ::: BaseUrl]
-  ) =>
-  Person.Person ->
-  Id DMOC.MerchantOperatingCity ->
-  m ()
-capturePendingPaymentIfExists person merchantOperatingCityId = do
-  -- Find most recent ride for this rider
-  mbLatestRideBooking <- QRide.findMostRecentRideForRider person.id
-  case mbLatestRideBooking of
-    Nothing -> pure () -- No rides, allow new ride
-    Just (ride, booking) ->
-      Redis.withWaitAndLockRedisWithTimeout (paymentJobExecLockKey ride.id.getId) 10 20 50000 $ do
-        -- 1. If there are already DUE entries (previous capture failed), block immediately
-        existingDues <- RidePaymentFinance.findDueRidePaymentEntries ride.id.getId
-        unless (null existingDues) $ do
-          let dueAmount = sum $ map (.amount) existingDues
-          logError $ "Blocking new ride: rider has " <> show (length existingDues) <> " DUE entries totaling " <> show dueAmount <> " for ride " <> ride.id.getId
-          throwError $ InvalidRequest "You have pending dues from a previous ride. Please clear your dues before booking a new ride."
-
-        -- 2. If there are PENDING entries, attempt capture now
-        pendingEntries <- RidePaymentFinance.findPendingRidePaymentEntries ride.id.getId
-        unless (null pendingEntries) $ do
-          let totalPending = sum $ map (.amount) pendingEntries
-          logInfo $ "Found " <> show (length pendingEntries) <> " PENDING ledger entries totaling " <> show totalPending <> " for ride " <> ride.id.getId <> ", attempting capture"
-
-          mbOrderId <- getOrderIdForRide ride.id
-          whenJust mbOrderId $ \orderId -> do
-            mbOrder <- QPaymentOrder.findById orderId
-            whenJust mbOrder $ \order -> do
-              let paymentIntentId = order.paymentServiceOrderId
-              -- chargePaymentIntent will mark entries as DUE on failure, SETTLED on success
-              offerStatsInput <- buildOfferStatsInput person
-              paymentCharged <- chargePaymentIntent booking.merchantId merchantOperatingCityId booking.paymentMode DOrder.RideHailing paymentIntentId ride.id RidePaymentFinance.settledReasonRidePayment booking.riderId offerStatsInput
-              if paymentCharged
-                then do
-                  logInfo $ "Successfully captured payment for ride " <> ride.id.getId
-                  QRide.markPaymentStatus Ride.Completed ride.id
-                  notifyBppPaymentStatus True ride.id
-                else do
-                  logError $ "Failed to capture payment for ride " <> ride.id.getId
-                  QRide.markPaymentStatus Ride.Failed ride.id
-                  notifyBppPaymentStatus False ride.id
-                  -- chargePaymentIntent already marked entries as DUE, now block
-                  throwError $ InvalidRequest "You have pending dues from a previous ride. Please clear your dues before booking a new ride."
 
 zeroEffectivePaymentDueToOffer ::
   (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, FinanceBeamFlow.BeamFlow m r, HasKafkaProducer r, Finance.HasActorInfo m r, SchedulerFlow r, HasField "blackListedJobs" r [Text]) =>

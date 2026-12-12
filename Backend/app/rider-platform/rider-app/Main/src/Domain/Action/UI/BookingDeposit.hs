@@ -1,3 +1,6 @@
+-- | The booking deposit endpoints: what the app shows while a scheduled booking waits for its deposit,
+--   the pay-now order for the shortfall, and the rider's own refund-to-source request. All money logic
+--   is SharedLogic.RiderPayment.Purpose.Deposit; this module only authorises the caller.
 module Domain.Action.UI.BookingDeposit
   ( getBookingDepositStatus,
     postBookingDepositPaymentIntent,
@@ -5,11 +8,10 @@ module Domain.Action.UI.BookingDeposit
   )
 where
 
-import qualified API.Types.UI.BookingDeposit
-import qualified Domain.Action.UI.Payment as DPayment
+import qualified API.Types.UI.BookingDeposit as API
 import qualified Domain.Types.Booking as DRB
-import qualified Domain.Types.BookingPayment as DBP
 import qualified Domain.Types.BookingStatus as DRB
+import qualified Domain.Types.Extra.RiderCharge as RC
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
@@ -18,150 +20,82 @@ import Kernel.Prelude
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
-import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
-import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
-import qualified SharedLogic.BookingDeposit as BookingDeposit
+import qualified SharedLogic.RiderPayment.Charge as Charge
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import qualified Storage.Queries.Booking as QRB
-import qualified Storage.Queries.BookingPayment as QBookingPayment
 
--- | Shared preamble for both endpoints: authorise the caller, read the fee, and reconcile any in-flight attempt with the gateway.
---   Returns the latest attempt row as it stands after that sync.
+-- | Authorise the caller, read the deposit, and reconcile the latest pay-now order with the gateway.
 validateAndSync ::
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) ->
   Kernel.Types.Id.Id DRB.Booking ->
-  Environment.Flow (DRB.Booking, HighPrecMoney, Maybe DBP.BookingPayment)
+  Environment.Flow (DRB.Booking, HighPrecMoney)
 validateAndSync mbPersonId bookingId = do
   personId <- mbPersonId & fromMaybeM (InvalidRequest "Person id is required")
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
   unless (booking.riderId == personId) $ throwError AccessDenied
   fee <- booking.bookingDepositAmount & fromMaybeM (InvalidRequest "Booking has no booking fee")
-  mbLatestAttempt <- QBookingPayment.findLatestByBookingIdAndServiceType booking.id DOrder.BookingDeposit
-  case mbLatestAttempt of
-    Just row | row.status == DBP.PENDING -> do
-      DPayment.syncBookingDepositOrderStatus booking.merchantId booking.riderId row.paymentOrderId
-      mbRow <- QBookingPayment.findLatestByBookingIdAndServiceType booking.id DOrder.BookingDeposit
-      pure (booking, fee, mbRow)
-    _ -> pure (booking, fee, mbLatestAttempt)
+  Deposit.syncLatestOrder booking
+  pure (booking, fee)
 
-resumeIfWithheld :: DRB.Booking -> Environment.Flow ()
-resumeIfWithheld booking =
-  when (booking.requiresPaymentBeforeConfirm && booking.status == DRB.NEW) $ do
-    triggered <- BookingDeposit.isBookingDepositConfirmTriggered booking.id
-    unless triggered $
-      fork "bookingDeposit:resumeConfirm" $ DPayment.resumeBookingDepositConfirm booking.id
-
--- | Poll endpoint. Reconciles an in-flight payment with the gateway; otherwise read-only -- fee from wallet balance is secured only on explicit actions (confirm, paymentIntent)
+-- | Poll endpoint. Reconciles an in-flight payment with the gateway; otherwise read-only (a held deposit
+--   on a withheld booking does trigger the confirm).
 getBookingDepositStatus ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
       Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
     ) ->
     Kernel.Types.Id.Id DRB.Booking ->
-    Environment.Flow API.Types.UI.BookingDeposit.BookingDepositStatusResp
+    Environment.Flow API.BookingDepositStatusResp
   )
 getBookingDepositStatus (mbPersonId, _merchantId) bookingId = do
-  (booking, fee, mbRow) <- validateAndSync mbPersonId bookingId
-  statusFromRows booking fee mbRow
+  (booking, fee) <- validateAndSync mbPersonId bookingId
+  Deposit.statusResponse booking fee
 
-statusFromRows ::
-  DRB.Booking ->
-  HighPrecMoney ->
-  Maybe DBP.BookingPayment ->
-  Environment.Flow API.Types.UI.BookingDeposit.BookingDepositStatusResp
-statusFromRows booking fee mbRow = do
-  (captured, holds) <- BookingDeposit.depositHoldState booking.id
-  if captured || booking.status `elem` DRB.terminalBookingStatus || isRefundState mbRow
-    then do
-      available <- BookingDeposit.getAvailableBalance booking.merchantOperatingCityId booking.riderId
-      let st
-            | captured = API.Types.UI.BookingDeposit.FORFEITED
-            | Just row <- mbRow, row.status == DBP.REFUNDED = API.Types.UI.BookingDeposit.REFUNDED
-            | Just row <- mbRow, row.status == DBP.REFUND_FAILED = API.Types.UI.BookingDeposit.REFUND_FAILED
-            | isRefundState mbRow = API.Types.UI.BookingDeposit.REFUND_IN_PROGRESS
-            | Just row <- mbRow, row.status == DBP.SUCCESS = API.Types.UI.BookingDeposit.REFUND_IN_PROGRESS
-            | Just row <- mbRow, row.status == DBP.FAILED = API.Types.UI.BookingDeposit.FAILED
-            | otherwise = API.Types.UI.BookingDeposit.REFUNDED
-      pure (mkResp fee available st)
-    else do
-      res <- withTryCatch "getBookingDepositStatus:liveStatus" (liveStatus booking fee holds mbRow)
-      case res of
-        Right resp -> pure resp
-        Left err -> do
-          logError $ "Booking fee live status failed for " <> booking.id.getId <> "; returning RETRY: " <> show err
-          pure (mkResp fee 0 API.Types.UI.BookingDeposit.RETRY)
-  where
-    isRefundState = maybe False (\row -> row.status `elem` [DBP.REFUND_PENDING, DBP.REFUND_INITIATED, DBP.REFUND_FAILED])
-
-liveStatus ::
-  DRB.Booking ->
-  HighPrecMoney ->
-  [LE.LedgerEntry] ->
-  Maybe DBP.BookingPayment ->
-  Environment.Flow API.Types.UI.BookingDeposit.BookingDepositStatusResp
-liveStatus booking fee holds mbRow = do
-  available <- BookingDeposit.getAvailableBalance booking.merchantOperatingCityId booking.riderId
-  case holds of
-    (_ : _) -> do
-      resumeIfWithheld booking
-      pure (mkResp fee available API.Types.UI.BookingDeposit.COVERED)
-    [] -> do
-      (inFlight, attemptFailed) <- BookingDeposit.depositAttemptVerdict mbRow
-      let status
-            | inFlight = API.Types.UI.BookingDeposit.PROCESSING
-            | attemptFailed = API.Types.UI.BookingDeposit.FAILED
-            | otherwise = API.Types.UI.BookingDeposit.PAYABLE
-      pure (mkResp fee available status)
-
-mkResp :: HighPrecMoney -> HighPrecMoney -> API.Types.UI.BookingDeposit.BookingDepositStatus -> API.Types.UI.BookingDeposit.BookingDepositStatusResp
-mkResp fee available status =
-  API.Types.UI.BookingDeposit.BookingDepositStatusResp
-    { requiredAmount = fee,
-      availableBalance = available,
-      feeStatus = status
-    }
-
+-- | How to fund the deposit: covered from the wallet, or a pay-now order for the shortfall.
 postBookingDepositPaymentIntent ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
       Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
     ) ->
     Kernel.Types.Id.Id DRB.Booking ->
     Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-    Environment.Flow API.Types.UI.BookingDeposit.BookingDepositPaymentResp
+    Environment.Flow API.BookingDepositPaymentResp
   )
 postBookingDepositPaymentIntent (mbPersonId, _merchantId) bookingId mbIsMockPayment = do
-  (booking, fee, _) <- validateAndSync mbPersonId bookingId
+  (booking, fee) <- validateAndSync mbPersonId bookingId
   when (booking.status `elem` DRB.terminalBookingStatus) $
     throwError $ RideInvalidStatus $ "Booking " <> booking.id.getId <> " is " <> show booking.status
-  (orderResult, mbAvailableBalance) <- DPayment.createBookingDepositPaymentOrder booking (fromMaybe False mbIsMockPayment)
-  (feeStatus, sdkPayload) <- case orderResult of
-    DPayment.BookingDepositCoveredByBalance -> pure (API.Types.UI.BookingDeposit.COVERED, Nothing)
-    DPayment.BookingDepositOrderReady resp -> pure (API.Types.UI.BookingDeposit.PAYABLE, Just resp)
-    DPayment.BookingDepositOrderProcessing -> pure (API.Types.UI.BookingDeposit.PROCESSING, Nothing)
-    DPayment.BookingDepositOrderUnavailable -> pure (API.Types.UI.BookingDeposit.RETRY, Nothing)
-    DPayment.BookingDepositPayWindowClosed -> throwError $ InvalidRequest "The payment window for this booking has closed"
-  case orderResult of
-    DPayment.BookingDepositCoveredByBalance -> resumeIfWithheld booking
-    _ -> pure ()
+  (result, available) <- Deposit.topUp booking (fromMaybe False mbIsMockPayment)
+  (feeStatus, sdkPayload) <- case result of
+    Deposit.CoveredByBalance -> do
+      when (booking.requiresPaymentBeforeConfirm && booking.status == DRB.NEW) $
+        fork "bookingDeposit:resumeConfirm" $ Deposit.resumeConfirm booking.id
+      pure (API.COVERED, Nothing)
+    Deposit.OrderReady resp -> pure (API.PAYABLE, Just resp)
+    Deposit.OrderProcessing -> pure (API.PROCESSING, Nothing)
+    Deposit.OrderUnavailable -> pure (API.RETRY, Nothing)
+    Deposit.PayWindowClosed -> throwError $ InvalidRequest "The payment window for this booking has closed"
   pure
-    API.Types.UI.BookingDeposit.BookingDepositPaymentResp
+    API.BookingDepositPaymentResp
       { requiredAmount = fee,
-        availableBalance = fromMaybe 0 mbAvailableBalance,
+        availableBalance = available,
         feeStatus = feeStatus,
         sdkPayload = sdkPayload
       }
 
+-- | The rider asks for their deposit back once the booking has ended.
 postBookingDepositRefund ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
       Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
     ) ->
     Kernel.Types.Id.Id DRB.Booking ->
-    Environment.Flow API.Types.UI.BookingDeposit.BookingDepositStatusResp
+    Environment.Flow API.BookingDepositStatusResp
   )
 postBookingDepositRefund (mbPersonId, merchantId) bookingId = do
-  (booking, _fee, _) <- validateAndSync mbPersonId bookingId
+  (booking, _fee) <- validateAndSync mbPersonId bookingId
   unless (booking.status `elem` DRB.terminalBookingStatus) $
     throwError (InvalidRequest $ "Booking is still in status " <> show booking.status <> "; the booking fee can be refunded only after the booking ends")
-  captured <- fst <$> BookingDeposit.depositHoldState booking.id
-  when captured $
+  mbCharge <- Charge.findForBooking booking.id RC.BookingDeposit
+  forfeited <- maybe (pure False) (fmap (.settled) . Charge.holdStateOf) mbCharge
+  when forfeited $
     throwError (InvalidRequest "Booking fee was forfeited; nothing to refund")
-  BookingDeposit.refundBookingDeposit booking
+  Deposit.returnDeposit booking
   getBookingDepositStatus (mbPersonId, merchantId) bookingId

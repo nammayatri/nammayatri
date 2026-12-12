@@ -15,8 +15,8 @@ import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM, throwError)
 import SharedLogic.FavouriteBusCardSender (endCard)
-import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.PersonPTStats as SPersonPTStats
+import qualified SharedLogic.RiderPayment.Purpose.RideFare as RideFare
 import qualified SharedLogic.SocialLogin as SSocialLogin
 import qualified SharedLogic.Utils as SLUtils
 import qualified Storage.Queries.DeletedPerson as QD
@@ -35,7 +35,7 @@ postDeletedPerson ::
 postDeletedPerson (mbPersonId, merchantId) (API.Types.UI.DeletedPerson.DeletedPersonReq {reasonToDelete}) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  dues <- SPayment.getDuesForPerson person
+  dues <- RideFare.duesView person
   when (dues.totalDueAmount > 0) $
     throwError (PersonHasPendingDues dues.totalDueAmount)
   now <- getCurrentTime

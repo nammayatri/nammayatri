@@ -99,6 +99,7 @@ import qualified SharedLogic.Offer as SOffer
 import SharedLogic.PassengerLuggage (validatePassengerLuggageCounts, validatePassengerLuggageFit)
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.Quote
+import qualified SharedLogic.RiderPayment.Purpose.RideFare as RideFare
 import qualified SharedLogic.Settlement as Settlement
 import SharedLogic.Type
 import qualified Storage.CachedQueries.BppDetails as CQBPP
@@ -376,7 +377,7 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
   when merchant.onlinePayment $ do
     whenJust paymentMethodId $ \pmId ->
       SPayment.updateDefaultPersonPaymentMethodId person pmId -- Make payment method as default payment method for customer
-    SPayment.capturePendingPaymentIfExists person merchantOperatingCityId
+    RideFare.guardNewRide person merchantOperatingCityId
 
   merchantPaymentMethod <- maybe (return Nothing) (\pmId -> getOneConfig (MerchantPaymentMethodDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, configId = Just pmId}) (Just (maybeToList <$> QMPM.findById (Id pmId)))) req.paymentMethodId
   let paymentMethodInfo = mkPaymentMethodInfo <$> merchantPaymentMethod

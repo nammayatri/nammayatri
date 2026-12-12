@@ -27,7 +27,6 @@ import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.Settlement as Settlement
 import qualified Data.Text as T
 import qualified Domain.Action.Beckn.Common as Common
-import qualified Domain.Action.UI.Payment as DPaymentAction
 import qualified Domain.SharedLogic.Cancel as SharedCancel
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
@@ -45,9 +44,9 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
@@ -100,8 +99,8 @@ onCancel ValidatedBookingCancelledReq {..} = do
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
   let immediateCharge = isJust cancellationFee && resolveImmediateCapture riderConfig collectionMode castedCancellationSource
   whenJust booking.bookingDepositAmount $ \_ ->
-    void . withTryCatch "onCancel:reconcileDeposit" $ DPaymentAction.reconcileDepositPayment True booking
-  abandonedPayScreen <- BookingDeposit.isUnpaidDepositAbandon booking castedCancellationSource
+    void . withTryCatch "onCancel:reconcileDeposit" $ Deposit.reconcile True booking
+  abandonedPayScreen <- Deposit.isUnpaidAbandon booking castedCancellationSource
   -- a shared-route run: the run's cancel is every seat's (the one validated here, then the others)
   when (Seats.isSeat booking) $
     Seats.cancelFellowSeats booking $ \seat mbSeatRide ->

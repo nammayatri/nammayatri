@@ -1,61 +1,46 @@
 {-
-  Finance integration for rider-side (BAP) ride payments.
+  Finance integration for rider-side (BAP) ride payments: the ledger legs behind every rider Charge
+  (SharedLogic.RiderPayment.Charge) and the invoices built from the same amounts.
 
   ┌────────────────────────────────────────────────────────────────────────────┐
   │ BAP ledger model.                                                          │
-  │ - Online rider-obligation: BuyerAsset → OwnerLiability at create; 2-leg   │
-  │   settle clears A/R via BuyerExternal and drains OwnerLiability. Standard │
-  │   pass-through flow rider → BAP → BPP.                                    │
-  │ - Cash rider-obligation: BuyerControl → OwnerControl (memo only). Settle  │
-  │   is mark-only; Control balances persist as the record of cash that       │
-  │   flowed rider → driver outside BAP's books.                              │
-  │ - OwnerLiability doubles as rider-suspense (online ride) and real platform │
-  │   payable (cashback). OwnerControl is strictly the cash-memo tracker on   │
-  │   BAP (per-rider, never drains).                                          │
+  │ - ViaWallet rider-obligation: a HOLD on the rider wallet, OwnerLiability → │
+  │   BuyerExternal, PENDING. Settling it moves the balance: the wallet drops  │
+  │   by the fare, the external side rises (pass-through rider → BAP → BPP).   │
+  │   A wallet that cannot cover it goes negative: that is the rider's dues.   │
+  │   The money itself arrives separately, as a wallet top-up                 │
+  │   (BuyerAsset → BuyerExternal → OwnerLiability, SharedLogic.RiderPayment.  │
+  │   TopUp), so per ride the external side nets to zero once both are posted. │
+  │ - Cash rider-obligation: BuyerControl → OwnerControl (memo only). Settle   │
+  │   marks and moves the Control balances, the record of cash that flowed    │
+  │   rider → driver outside BAP's books.                                      │
+  │ - OwnerLiability is the rider wallet (SharedLogic.RiderPayment.Wallet):    │
+  │   top-ups and awards credit it, holds debit it.                            │
   ├──────────────────────────────────┬─────────────────────┬───────────────────┤
   │ Ref type                         │ Create              │ Settle            │
   ├──────────────────────────────────┼─────────────────────┼───────────────────┤
-  │ Rider-obligation (online)        │ BuyerAsset →        │ 2-leg capture:    │
-  │   RideFare, GST (net of offer    │ OwnerLiability      │   BuyerExternal → │
-  │   discount), TollFare, TollVAT,  │ (Dr A/R ↑,          │     BuyerAsset    │
-  │   ParkingCharge, ParkingVAT,     │  Cr suspense ↑)     │   OwnerLiability →│
-  │   AirportEntryFee(Tax),          │                     │     BuyerExternal │
-  │   PaymentCharge(VAT),            │                     │                   │
-  │   PlatformFee, Tip               │                     │                   │
-  │                                  │                     │ Net: A/R=0,       │
-  │                                  │                     │ Suspense=0, Ext=0 │
+  │ Rider-obligation (ViaWallet)     │ OwnerLiability →    │ settleEntry:      │
+  │   RideFare, GST (net of offer    │ BuyerExternal       │   wallet ↓,       │
+  │   discount), TollFare, TollVAT,  │ PENDING hold        │   external ↑      │
+  │   ParkingCharge, ParkingVAT,     │                     │                   │
+  │   AirportEntryFee(Tax),          │                     │ (legs written     │
+  │   PaymentCharge(VAT),            │                     │  before the wallet│
+  │   PlatformFee, Tip,              │                     │  model, BuyerAsset│
+  │   CancellationFee, CancellationGST│                    │  → OwnerLiability,│
+  │                                  │                     │  still take the   │
+  │                                  │                     │  old 2-leg capture│
+  │                                  │                     │  on settle)       │
   ├──────────────────────────────────┼─────────────────────┼───────────────────┤
-  │ Rider-obligation (cash)          │ BuyerControl →      │ mark SETTLED      │
-  │   (same refs)                    │ OwnerControl        │ (no legs — no     │
-  │                                  │                     │  cash flowed      │
-  │                                  │                     │  through BAP)     │
+  │ Rider-obligation (cash)          │ BuyerControl →      │ settleEntry       │
+  │   (same refs)                    │ OwnerControl        │ (memo balances)   │
   ├──────────────────────────────────┼─────────────────────┼───────────────────┤
-  │ OfferDiscount (online and cash)  │ BuyerExpense →      │ mark SETTLED      │
-  │                                  │ BuyerExternal       │ (create already   │
-  │                                  │ (Dr Exp ↑,          │  landed the       │
-  │                                  │  Cr Ext ↑ payable)  │  payable)         │
+  │ OfferDiscount (online and cash)  │ BuyerExpense →      │ settleEntry       │
+  │                                  │ BuyerExternal       │                   │
   ├──────────────────────────────────┼─────────────────────┼───────────────────┤
-  │ CashbackPayout                   │ BuyerExpense →      │ mark SETTLED      │
-  │ (BAP actually owes rider)        │ OwnerLiability      │ (actual payout    │
-  │                                  │                     │  is a separate    │
-  │                                  │                     │  wallet flow)     │
-  ├──────────────────────────────────┼─────────────────────┼───────────────────┤
-  │ CancellationFee, CancellationGST │ BuyerAsset →        │ n/a (created      │
-  │ (paid via payment intent)        │ OwnerControl        │ SETTLED directly) │
-  │                                  │ (SETTLED)           │                   │
+  │ CashbackPayout                   │ BuyerExpense →      │ settleEntry       │
+  │ (BAP actually owes rider)        │ OwnerLiability      │ (paid out by a    │
+  │                                  │                     │  kernel transfer) │
   └──────────────────────────────────┴─────────────────────┴───────────────────┘
-
-  Account-role glossary:
-    * 'BuyerAsset'     — Real rider A/R (Asset).
-    * 'BuyerControl'   — Asset-class memo tracker for rider-side cash flow.
-    * 'OwnerControl'   — Asset-class memo tracker for driver-pool obligations.
-                         Credited at create, so its balance goes negative;
-                         magnitude = amount tracked toward driver-pool.
-                         Per-booking, Cr to OwnerControl cancels Dr on
-                         BuyerAsset/BuyerControl so each booking is balance-
-                         sheet neutral.
-    * 'OwnerLiability' — Real "platform owes rider" liability (cashback,
-                         refunds). Never used for ride-fare suspense.
 
   Semantics legend:
     from → to  = Dr from, Cr to (standard double-entry).
@@ -66,7 +51,7 @@
   'createFullyDiscountedRidePaymentLedger') — it's built from the same
   amounts used for the ledger entries (see 'buildRidePaymentInvoiceConfig')
   and linked to those entries via invoice_ledger_link. 'settleRidePaymentLedger'
-  only posts capture-side ledger legs; it does NOT touch invoices.
+  only settles entries (plus the legacy capture legs); it does NOT touch invoices.
 
   On cancel / recreate: 'voidRidePaymentLedger' voids the pending ledger
   entries AND the invoice(s) linked to them, so stale invoices don't persist
@@ -131,9 +116,6 @@ module SharedLogic.Finance.RidePayment
     settleRidePaymentLedger,
     createSettledCashbackPayoutLeg,
     createSettledAwardAccrualLeg,
-    getWalletAccountByOwner,
-    getWalletBalanceByOwner,
-    getPayoutEligibilityData,
     voidRidePaymentLedger,
     voidRidePaymentEntriesAndInvoice,
     createTipLedger,
@@ -160,13 +142,10 @@ module SharedLogic.Finance.RidePayment
     findCashbackPayoutEntries,
     findPendingRidePaymentEntries,
     findUnsettledRidePaymentEntries,
-    findDueRidePaymentEntries,
-    markEntriesAsDue,
-    dueAmountToClear,
-    dueItems,
     isRidePaymentSettled,
     coreRidePaymentRefTypes,
     allRidePaymentRefTypes,
+    riderObligationRefTypes,
     sumByRefType,
   )
 where
@@ -183,8 +162,6 @@ import qualified Domain.Types.EmailTemplate as DET
 import qualified Domain.Types.FareBreakup as DFareBreakup
 import Domain.Types.Invoice (InvoiceType (Ride, RideCancellation))
 import qualified Domain.Types.Invoice as DInvType
-import qualified Domain.Types.MerchantOperatingCity as DMOC
-import qualified Domain.Types.Person
 import qualified "this" Domain.Types.RefundRequest as DRefundRequest
 import Kernel.External.Types (SchedulerFlow)
 import Kernel.Prelude
@@ -192,7 +169,6 @@ import Kernel.Types.Common (Currency, HighPrecMoney)
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common (MonadFlow, logDebug, logError, logInfo)
 import Lib.Finance hiding (PayoutEligibility (..), getPayoutEligibilityData)
-import qualified Lib.Finance.Balance as FinanceBalance
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as Fields
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
@@ -466,12 +442,11 @@ applyBookingProviderFieldsToCtx booking ctx =
 -- 1. Create PENDING ledger entries after payment order creation
 -- ---------------------------------------------------------------------------
 
--- | Create PENDING ledger entries after successful payment order creation.
---   Rider-obligation entries accrue as Asset(BUYER) → Liability(RIDER),
---   i.e. Dr A/R, Cr suspense — both balances rise.
---   BAP-absorbed entries (offer discount, absorbed VAT) use
---   Expense(BUYER) → Asset(BUYER) since they represent real BAP cost, not pass-through.
---   Returns entry IDs for later settlement + invoice ID.
+-- | Create the PENDING ledger entries (the holds) of a ride's fare lines.
+--   ViaWallet (isOnline): each rider-obligation line is a hold on the rider wallet,
+--   OwnerLiability → BuyerExternal; nothing moves until it settles. Cash: BuyerControl → OwnerControl.
+--   BAP-absorbed entries (offer discount, cashback) use Expense(BUYER) legs: real BAP cost, not
+--   pass-through. Returns entry IDs for later settlement + invoice ID.
 createRidePaymentLedger ::
   (BeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
   FinanceCtx ->
@@ -495,7 +470,7 @@ createRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollV
   result <- runFinance ctx $ do
     let (riderSrc, riderDst) =
           if ctx.isOnline
-            then (BuyerAsset, OwnerLiability)
+            then (OwnerLiability, BuyerExternal)
             else (BuyerControl, OwnerControl)
         postRiderObligation amt ref = void $ transferPending riderSrc riderDst amt ref
         rideFareGross = rideFare + gstAmount
@@ -786,11 +761,11 @@ riderObligationRefTypes =
 -- 2. Settle ledger entries after payment capture success
 -- ---------------------------------------------------------------------------
 
--- | Settle PENDING entries after payment capture success.
---   Flips each entry to SETTLED (posting its accrual balance delta), then
---   posts the capture-side legs. For rider-obligation entries
---   ('riderObligationRefTypes') the three-leg pattern applies: cash-in clears
---   A/R, then a pass-through leg clears the rider suspense to external.
+-- | Settle PENDING entries: each flips to SETTLED and posts its balance delta (a wallet hold drains the
+--   wallet into the external side; a cash memo moves the Control balances). Entries written before the
+--   wallet model (BuyerAsset → OwnerLiability, the old online accrual) are recognised by their debit
+--   account and still get the two capture legs they were designed for, so a ride in flight across the
+--   deploy settles to the same net position.
 --
 --   Invoice is NOT created here — it is created (and linked) inside
 --   'createRidePaymentLedger' and voided together with the ledger entries
@@ -813,9 +788,10 @@ settleRidePaymentLedger ctx entryIds settledReason = do
       <> settledReason
       <> ", isOnline="
       <> show isOnline
-  result <- runFinance ctx $
+  result <- runFinance ctx $ do
+    buyerAsset <- account BuyerAsset
     forM_ settledEntries $ \entry ->
-      when (entry.referenceType `elem` riderObligationRefTypes && isOnline) $ do
+      when (entry.referenceType `elem` riderObligationRefTypes && isOnline && entry.fromAccountId == buyerAsset.id) $ do
         transfer_ BuyerExternal BuyerAsset entry.amount entry.referenceType
         transfer_ OwnerLiability BuyerExternal entry.amount entry.referenceType
   case result of
@@ -846,62 +822,6 @@ createSettledCashbackPayoutLeg ctx cashbackPayoutAmount =
         case settleResult of
           Right () -> logInfo $ "Settled cashback payout ledger leg for ride: " <> ctx.referenceId
           Left err -> logError $ "Cashback payout ledger leg settle failed for " <> ctx.referenceId <> ": " <> show err
-
--- ---------------------------------------------------------------------------
--- Wallet account / payout-eligibility helpers
--- ---------------------------------------------------------------------------
-
-getWalletAccountByOwner ::
-  (BeamFlow.BeamFlow m r) =>
-  CounterpartyType ->
-  Text ->
-  m (Maybe Account)
-getWalletAccountByOwner counterpartyType ownerId =
-  findAccountsByCounterparty (Just counterpartyType) (Just ownerId) Liability
-
-getWalletBalanceByOwner ::
-  (BeamFlow.BeamFlow m r) =>
-  CounterpartyType ->
-  Text ->
-  m (Maybe HighPrecMoney)
-getWalletBalanceByOwner counterpartyType ownerId = do
-  mbAcc <- getWalletAccountByOwner counterpartyType ownerId
-  pure $ mbAcc <&> (.balance)
-
--- | Returns the wallet balance and the redeemable ledger entries (see
---   Note [Redeemable payout calculation] in finance-kernel; cashback has no cut-off,
---   so everything unsettled up to now is redeemable) paired with their net effect
---   on this account's balance.
---   When the wallet balance no longer covers the unsettled net (accruals already
---   parked in OwnerPayoutLiability by an in-flight payout) no entries are returned.
-getPayoutEligibilityData ::
-  (BeamFlow.BeamFlow m r, MonadFlow m) =>
-  CounterpartyType ->
-  Id DMOC.MerchantOperatingCity -> -- the city the payout is made for: its class config applies
-  Id Domain.Types.Person.Person ->
-  m (HighPrecMoney, [(LE.LedgerEntry, HighPrecMoney)])
-getPayoutEligibilityData counterparty merchantOperatingCityId personId = do
-  mbAccount <- getWalletAccountByOwner counterparty personId.getId
-  case mbAccount of
-    Nothing -> pure (0, [])
-    Just walletAccount -> do
-      -- The kernel breakdown resolves cutoff policy internally (rider classes have
-      -- none, so everything unsettled up to now is redeemable) — this wrapper only
-      -- adds the per-entry net view cashback needs.
-      breakdown <- FinanceBalance.getBalanceBreakdown merchantOperatingCityId.getId walletAccount []
-      let unsettledEntries = breakdown.redeemableEntries
-          entriesWithNet = map (\e -> (e, Lib.Finance.Ledger.Service.entryNetForAccount walletAccount.id e)) unsettledEntries
-          totalNet = sum (map snd entriesWithNet)
-      when (walletAccount.balance < totalNet) $ do
-        logError $
-          "Wallet balance less than net amount for person: " <> personId.getId
-            <> " wallet balance: "
-            <> show walletAccount.balance
-            <> " unsettled entries net amount: "
-            <> show totalNet
-            <> " unsettled entries: "
-            <> show (map (\e -> (e.id, e.amount)) unsettledEntries)
-      pure (walletAccount.balance, entriesWithNet)
 
 cashbackPayoutLedgerRefs :: PayoutLedgerRefs
 cashbackPayoutLedgerRefs =
@@ -1101,28 +1021,28 @@ markRideInvoicePaid rideId = do
         logInfo $ "Marked invoice " <> inv.id.getId <> " (" <> refType <> ") as Paid for rideId: " <> rideId
         pure $ if inv.status `elem` [FInvoice.Draft, FInvoice.Issued] then Just inv.invoiceType else Nothing
 
--- | Mark the Ride invoice as Issued when capture fails (entries now DUE for collection).
+-- | The fare settled but the wallet could not fund it (the rider owes dues): the Ride invoice is
+--   Issued, not Paid, until a top-up clears it.
 markRideInvoiceIssued ::
   (BeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
   Text -> -- rideId
   m ()
 markRideInvoiceIssued rideId = do
   rideEntries <- findRidePaymentEntries rideId
-  let dueEntry = find (\e -> e.referenceType == ridePaymentRefRideFare && e.status == LE.DUE) rideEntries
-  whenJust dueEntry $ \entry -> do
+  let fareEntry = find (\e -> e.referenceType == ridePaymentRefRideFare && e.status `elem` [LE.SETTLED, LE.DUE]) rideEntries
+  whenJust fareEntry $ \entry -> do
     mbInvoice <- FInvoiceService.getInvoiceForEntry entry.id
-    whenJust mbInvoice $ \inv -> do
-      FInvoiceService.updateInvoiceStatus inv.id FInvoice.Issued
-      logInfo $ "Marked Ride invoice as Issued (DUE) for rideId: " <> rideId
+    whenJust mbInvoice $ \inv ->
+      when (inv.status /= FInvoice.Paid) $ do
+        FInvoiceService.updateInvoiceStatus inv.id FInvoice.Issued
+        logInfo $ "Marked Ride invoice as Issued (unfunded) for rideId: " <> rideId
 
 -- ---------------------------------------------------------------------------
 -- 4. Tip ledger entries
 -- ---------------------------------------------------------------------------
 
--- | Create PENDING tip ledger entries.
---   Accrual only: Asset(BUYER) → Liability(RIDER) in PENDING state.
---   Capture-side legs happen in settleRidePaymentLedger when chargePaymentIntent
---   succeeds. Tip is a pure pass-through to the driver — no BAP commission.
+-- | Hold the tip on the rider wallet (PENDING). Settled with the fare, or on its own once the fare is
+--   paid. A tip is a pure pass-through to the driver — no BAP commission.
 createTipLedger ::
   (BeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
   FinanceCtx ->
@@ -1130,7 +1050,7 @@ createTipLedger ::
   m (Either FinanceError [Id LE.LedgerEntry])
 createTipLedger ctx tipAmount = do
   result <- runFinance ctx $ do
-    transferPending BuyerAsset OwnerLiability tipAmount ridePaymentRefTip
+    transferPending OwnerLiability BuyerExternal tipAmount ridePaymentRefTip
   case result of
     Left err -> do
       logError $ "Failed to create tip ledger: " <> show err
@@ -1304,11 +1224,11 @@ createPendingCancellationFeeLedger ::
   m (Either FinanceError (Maybe (Id FInvoice.Invoice), [Id LE.LedgerEntry]))
 createPendingCancellationFeeLedger ctx taxRegime gstRates cancellationFee cancellationGST (paymentCharge, paymentChargeVat) = do
   result <- runFinance ctx $ do
-    -- Leg 1 only (PENDING): Asset(BUYER) → Liability(OWNER) — matches createRidePaymentLedger direction
-    _ <- transferPending BuyerAsset OwnerLiability cancellationFee ridePaymentRefCancellationFee
-    _ <- transferPending BuyerAsset OwnerLiability cancellationGST (ridePaymentRefCancellationGST taxRegime)
-    _ <- transferPending BuyerAsset OwnerLiability paymentCharge ridePaymentRefPaymentCharge
-    _ <- transferPending BuyerAsset OwnerLiability paymentChargeVat (ridePaymentRefPaymentChargeVAT taxRegime)
+    -- PENDING holds on the rider wallet, the same legs the fare lines take
+    _ <- transferPending OwnerLiability BuyerExternal cancellationFee ridePaymentRefCancellationFee
+    _ <- transferPending OwnerLiability BuyerExternal cancellationGST (ridePaymentRefCancellationGST taxRegime)
+    _ <- transferPending OwnerLiability BuyerExternal paymentCharge ridePaymentRefPaymentCharge
+    _ <- transferPending OwnerLiability BuyerExternal paymentChargeVat (ridePaymentRefPaymentChargeVAT taxRegime)
     -- Invoice (same config as createCancellationFeeLedger)
     invoice
       InvoiceConfig
@@ -1408,12 +1328,6 @@ allRidePaymentRefTypes =
 sumByRefType :: Text -> [LE.LedgerEntry] -> HighPrecMoney
 sumByRefType refType entries = sum [e.amount | e <- entries, e.referenceType == refType]
 
-dueAmountToClear :: [LE.LedgerEntry] -> HighPrecMoney
-dueAmountToClear entries = sum [e.amount | e <- entries, e.referenceType `elem` riderObligationRefTypes]
-
-dueItems :: [LE.LedgerEntry] -> [(Text, HighPrecMoney)]
-dueItems entries = [(ref, sumByRefType ref entries) | ref <- List.nub [e.referenceType | e <- entries, e.referenceType `elem` riderObligationRefTypes]]
-
 -- | Find all ledger entries for a ride (all reference types).
 --   Replaces: QPaymentInvoice.findAllByRideId
 findRidePaymentEntries ::
@@ -1449,28 +1363,6 @@ findUnsettledRidePaymentEntries ::
 findUnsettledRidePaymentEntries rideId = do
   entries <- findRidePaymentEntries rideId
   pure $ filter (\e -> (e.status == LE.PENDING || e.status == LE.DUE)) entries
-
--- | Find DUE ledger entries for a ride (capture was attempted and failed).
-findDueRidePaymentEntries ::
-  (BeamFlow.BeamFlow m r) =>
-  Text -> -- rideId
-  m [LE.LedgerEntry]
-findDueRidePaymentEntries rideId = do
-  entries <- findRidePaymentEntries rideId
-  pure $ filter (\e -> e.status == LE.DUE) entries
-
--- | Mark ledger entries as DUE (capture was attempted and failed).
-markEntriesAsDue ::
-  (BeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
-  [Id LE.LedgerEntry] ->
-  m ()
-markEntriesAsDue entryIds = do
-  forM_ entryIds $ \entryId -> updateEntryStatus entryId LE.DUE
-  -- Mark linked invoices as Issued
-  mbInvoices <- forM entryIds $ \entryId -> FInvoiceService.getInvoiceForEntry entryId
-  let uniqueInvoiceIds = List.nub [inv.id | Just inv <- mbInvoices]
-  forM_ uniqueInvoiceIds $ \invId ->
-    FInvoiceService.updateInvoiceStatus invId FInvoice.Issued
 
 -- | Check if ride payment is settled (captured).
 --   Replaces: checking PaymentInvoice.paymentStatus == CAPTURED

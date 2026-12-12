@@ -16,7 +16,6 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Balance as FinanceBalance
 import qualified Lib.Finance.Core.Types as Finance
-import qualified Lib.Finance.Domain.Types.Account as DA
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import qualified Lib.Finance.Domain.Types.Transfer as DT
 import Lib.Finance.FinanceM (runFinance)
@@ -28,6 +27,7 @@ import qualified Lib.Payment.Payout.Request as PayoutRequest
 import qualified SharedLogic.Finance.Rails as Rails
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
+import qualified SharedLogic.RiderPayment.Wallet as Wallet
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
@@ -76,7 +76,7 @@ findCashbackPayoutAmount personId = do
       logError $ "Skipping cashback payout — missing payout VPA for person: " <> person.id.getId
       pure Nothing
     Just payoutVpa -> do
-      (_walletBalance, unsettledWithNet) <- RidePaymentFinance.getPayoutEligibilityData DA.RIDER person.merchantOperatingCityId personId
+      (_walletBalance, unsettledWithNet) <- Wallet.payoutEligibility person.merchantOperatingCityId personId
       let cashbackEntries =
             filter
               (\(e, _) -> e.referenceType == RidePaymentFinance.ridePaymentRefCashbackPayout)
@@ -146,7 +146,7 @@ submitCashbackPayout CashbackPayoutPlan {..} = do
   -- OwnerPayoutLiability hold, and records the outcome on the finance_transfer row.
   payoutRequest <- PayoutRequest.buildPayoutRequest submission
   PayoutRequest.createPayoutRequest payoutRequest
-  mbAccount <- RidePaymentFinance.getWalletAccountByOwner DA.RIDER person.id.getId
+  mbAccount <- Wallet.findWalletAccount person.id
   case mbAccount of
     Nothing ->
       -- cashbackEntries exist, so the wallet account must too; never submit unledgered

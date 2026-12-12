@@ -108,6 +108,7 @@ data SConfigType (cfg :: ConfigType) where
   SPassCategory :: SConfigType 'PassCategory
   SIntegratedBPPConfig :: SConfigType 'IntegratedBPPConfig
   SIssueConfigRider :: SConfigType 'IssueConfigRider
+  SRiderChargePolicy :: SConfigType 'RiderChargePolicy
   SIssueConfigDriver :: SConfigType 'IssueConfigDriver
   SMonetaryRewardConfig :: SConfigType 'MonetaryRewardConfig
   SDocumentVerificationStagesConfig :: SConfigType 'DocumentVerificationStagesConfig

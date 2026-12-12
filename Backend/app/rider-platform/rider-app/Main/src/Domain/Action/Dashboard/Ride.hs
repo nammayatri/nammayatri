@@ -97,7 +97,6 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrderOffer as QPaymentOrderO
 import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import SharedLogic.DriverNumber (getDriverMobileNumber)
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
@@ -106,6 +105,7 @@ import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Ride
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
@@ -659,7 +659,7 @@ bookingCancel Common.BookingCancelledReq {bookingId = reqBookingId} = do
   _ <- QBPL.makeAllInactiveByBookingId booking.id
   _ <- whenJust mbRide $ \ride -> void $ QRide.updateStatus ride.id DRide.CANCELLED
   void $ QBCReason.upsert bookingCancellationReason
-  void $ withTryCatch "dashboardCancelRide:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
+  void $ withTryCatch "dashboardCancelRide:returnDeposit" $ Deposit.returnDeposit booking
   where
     isBookingCancellable booking =
       booking.status `elem` [DTB.NEW, DTB.CONFIRMED, DTB.AWAITING_REASSIGNMENT, DTB.TRIP_ASSIGNED]

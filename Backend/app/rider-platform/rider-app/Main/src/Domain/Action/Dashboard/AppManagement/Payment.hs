@@ -15,6 +15,7 @@ import qualified Dashboard.Common as Common
 import qualified Domain.Action.UI.RidePayment as DRidePayment
 import qualified "this" Domain.Types.Booking as DBooking
 import qualified Domain.Types.BookingPayment as Fields
+import qualified Domain.Types.Extra.RiderCharge as RC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified "this" Domain.Types.Person as DP
@@ -37,14 +38,14 @@ import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified "payment" Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
 import Lib.Payment.Domain.Types.SupportReferences (SupportReferences)
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.Finance.Rails as FinanceRails
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.RiderPayment.Charge as Charge
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
-import qualified Storage.Queries.BookingPayment as QBookingPayment
 import qualified Storage.Queries.RefundRequest as QRefundRequest
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
@@ -351,14 +352,14 @@ postPaymentRefundRequestBookingInitiate merchantShortId opCity phantomBookingId 
     throwError (InvalidRequest $ "Booking " <> bookingId.getId <> " is still in status " <> show booking.status <> "; deposit can be refunded only after the booking is terminal")
   when (isNothing booking.bookingDepositAmount) $
     throwError (InvalidRequest $ "Booking " <> bookingId.getId <> " has no booking deposit")
-  let refuseIfCaptured = do
-        depositWasCaptured <- fst <$> BookingDeposit.depositHoldState booking.id
-        when depositWasCaptured $
-          throwError (InvalidRequest $ "Booking deposit for " <> bookingId.getId <> " was forfeited (captured to revenue); nothing to refund")
-  refuseIfCaptured
-  BookingDeposit.refundBookingDeposit booking
-  rows <- QBookingPayment.findAllByBookingIdAndServiceType booking.id DPaymentOrder.BookingDeposit
-  reqs <- concat <$> mapM (QRefundRequest.findAllByOrderId . (.paymentOrderId)) rows
+  mbCharge <- Charge.findForBooking booking.id RC.BookingDeposit
+  charge <- mbCharge & fromMaybeM (InvalidRequest $ "Booking " <> bookingId.getId <> " has no booking deposit Charge")
+  depositWasCaptured <- (.settled) <$> Charge.holdStateOf charge
+  when depositWasCaptured $
+    throwError (InvalidRequest $ "Booking deposit for " <> bookingId.getId <> " was forfeited (captured to revenue); nothing to refund")
+  Deposit.returnDeposit booking
+  orders <- Charge.ordersOf charge
+  reqs <- concat <$> mapM (QRefundRequest.findAllByOrderId . (.id)) orders
   let deposits = filter (\r -> r.refundPurpose == DRefundRequest.BOOKING_DEPOSIT) reqs
   -- Prefer a live/actionable row over historical ones; any representative is fine beyond that.
   case find (\r -> r.status `elem` [DRefundRequest.APPROVED, DRefundRequest.FAILED, DRefundRequest.OPEN]) deposits <|> listToMaybe deposits of

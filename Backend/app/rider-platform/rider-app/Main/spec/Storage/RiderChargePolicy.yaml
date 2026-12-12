@@ -1,0 +1,48 @@
+# How a city collects each kind of rider Charge (fare, booking deposit, cancellation fee, tip).
+# One row per (city, purpose) with optional vehicleCategory / isScheduled narrowing; a Nothing
+# dimension matches every value and the most specific matching row wins
+# (SharedLogic.RiderPayment.Policy.resolve). Missing rows fall back to the defaults that reproduce
+# the behaviour from before this table existed, so a city with no rows changes nothing.
+# Managed through Config Pilot (ConfigType RiderChargePolicy).
+
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  VehicleCategory: Domain.Types.VehicleCategory
+  ChargePurpose: Domain.Types.Extra.RiderCharge
+  ChargeTiming: Domain.Types.Extra.RiderCharge
+  FundingMode: Domain.Types.Extra.RiderCharge
+  TopUpShape: Domain.Types.Extra.RiderCharge
+  ShortfallPolicy: Domain.Types.Extra.RiderCharge
+
+RiderChargePolicy:
+  tableName: rider_charge_policy
+
+  fields:
+    id: Id RiderChargePolicy
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    purpose: ChargePurpose
+    vehicleCategory: Maybe VehicleCategory # Nothing = every category
+    isScheduled: Maybe Bool # Nothing = scheduled and immediate rides alike
+    enabled: Bool # a disabled purpose is never charged (e.g. no deposit in this city)
+    fundingMode: Maybe FundingMode # Nothing = ViaWallet when the merchant takes online payment and the rider did not choose cash, else Cash
+    timing: ChargeTiming
+    shortfall: ShortfallPolicy
+    topUpShape: Maybe TopUpShape # how a shortfall is topped up; Nothing = the purpose's default (orders for deposits, card intents otherwise)
+    graceSeconds: Maybe Int # BeforeConfirm: how long an unfunded Charge may wait before its booking is cancelled
+    holdGraceSeconds: Maybe Int # BeforeConfirm: how long after the ride's start a never-staffed booking keeps its hold
+    settleDelaySec: Maybe Int # AtRideEnd / OnEvent: how long after the event the hold is settled and the top-up captured
+    orderExpiryMinutes: Maybe Int # payable window of a PayNowOrder top-up at the gateway
+    autoRefundUnspentTopUp: Bool # after the booking ends, send top-ups the Charge did not consume back to source
+    blockNewRidesWhenNegative: Bool # a rider whose wallet is negative (dues) cannot select a new ride
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+
+  queries:
+    findAllByMerchantOperatingCityId:
+      kvFunction: findAllWithKV
+      where: merchantOperatingCityId

@@ -9,7 +9,6 @@ import Data.Time.Format.ISO8601 (iso8601Show)
 import qualified Domain.Types.Booking
 import qualified Domain.Types.EmailTemplate as DET
 import qualified Domain.Types.FareBreakup
-import qualified Domain.Types.FareBreakupInfo as DFareBreakupInfo
 import qualified Domain.Types.LocationAddress as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -44,7 +43,6 @@ import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import Lib.Finance (FinanceCtx (issuedToName))
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import qualified Lib.Payment.Domain.Action as DPayment
-import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as DPaymentTransaction
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
@@ -61,7 +59,8 @@ import qualified SharedLogic.InvoiceEmailSchedule as SInvoiceEmailSchedule
 import SharedLogic.JobScheduler
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
-import qualified SharedLogic.Settlement as Settlement
+import qualified SharedLogic.RiderPayment.Purpose.RideFare as RideFare
+import qualified SharedLogic.RiderPayment.Purpose.Tip as Tip
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
@@ -292,171 +291,10 @@ postPaymentAddTip ::
     Environment.Flow APISuccess
   )
 postPaymentAddTip (mbPersonId, merchantId) rideId tipRequest = do
-  Redis.withWaitAndLockRedisWithTimeout (SPayment.paymentJobExecLockKey rideId.getId) 10 20 50000 $ do
-    personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-    person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-    ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-    unless (ride.status `elem` [Domain.Types.RideStatus.NEW, Domain.Types.RideStatus.INPROGRESS, Domain.Types.RideStatus.COMPLETED]) $
-      throwError $ RideInvalidStatus ("Cannot tip a ride in status " <> Text.pack (show ride.status))
-    booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-    unless (booking.riderId == personId) $ throwError $ InvalidRequest "Person is not the owner of the ride"
-    when (tipRequest.amount.amount < 0) $ throwError $ InvalidRequest "Tip amount cannot be negative"
-    mbRideOfferEntity <- QOfferEntity.findByEntityIdAndEntityType rideId.getId DOfferEntity.RIDE
-    let rideDiscountAmount = maybe 0 (.discountAmount) mbRideOfferEntity
-        -- What Stripe must take off is larger than the offer's face value:
-        -- discounting the fare also removes the payment charge that sat on it.
-        -- amountSaved carries that combined reduction (payoutAmount is a separate
-        -- payout, not a discount). The face value still drives the fare maths
-        -- below, so the two must not be conflated.
-        rideCaptureDiscount = maybe rideDiscountAmount (\e -> max 0 (e.amountSaved - e.payoutAmount)) mbRideOfferEntity
-        ridePayoutAmount = maybe 0 (.payoutAmount) mbRideOfferEntity
-    let tipAmount = mkPrice (Just tipRequest.amount.currency) tipRequest.amount.amount
-        mbTipAmount = if tipRequest.amount.amount > 0 then Just tipAmount else Nothing
-    merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-    if ride.status /= Domain.Types.RideStatus.COMPLETED
-      then do
-        -- Ride is assigned or in progress: the tip is editable and an amount of 0 removes it.
-        -- The fare is not known yet, so there is nothing to charge and no payment intent to size.
-        -- The tip is folded into totalFare at ride end and captured along with the fare, and the
-        -- RIDE_TIP breakup line is rebuilt there from ride.tipAmount.
-        --
-        -- Tell the BPP *before* recording locally. The driver has to know: they may need to collect
-        -- the tip in cash, and the BPP folds it into the ride-end invoice and ledger. This call
-        -- throws on failure, so notifying first means a BPP outage leaves nothing written on either
-        -- side and the rider just retries — rather than a tip the rider sees and the driver never
-        -- gets. Retrying is safe: populateTipAmount overwrites ride.tipAmount absolutely and moves
-        -- daily_stats by a delta, so it is idempotent.
-        void $ CallBPPInternal.populateTipAmount merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId tipRequest.amount.amount
-        QRide.updateTipByRideId mbTipAmount rideId
-      else do
-        fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback rideId.getId Domain.Types.FareBreakup.RIDE (runInReplica $ QFareBreakup.findAllByEntityIdAndEntityType rideId.getId Domain.Types.FareBreakup.RIDE)
-        when (any (\fb -> fb.description == SFareBreakupInfo.tipFareBreakupTitle) fareBreakups) $ throwError $ InvalidRequest "Tip already added"
-        -- As above: notify the BPP before charging or writing anything. If this throws after the
-        -- card was already charged, the rider has paid for a tip the driver will never see, and the
-        -- duplicate-tip guard above blocks them from retrying. Notifying first makes a BPP failure a
-        -- clean, retryable abort.
-        void $ CallBPPInternal.populateTipAmount merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId tipRequest.amount.amount
-        if not ride.onlinePayment
-          then do
-            -- Cash ride: the rider has no saved card and the ride has no connected driver account,
-            -- so there is nothing to charge. Record the tip and let the BPP tell the driver to
-            -- collect it in cash; the driver-side ledger books it through the Control accounts.
-            QRide.updateTipByRideId (Just tipAmount) rideId
-            SFareBreakupInfo.addFareBreakupInfoItems rideId.getId Domain.Types.FareBreakup.RIDE [DFareBreakupInfo.FareBreakupInfoItem {description = SFareBreakupInfo.tipFareBreakupTitle, amount = tipAmount.amount, currency = tipAmount.currency}] (Just booking.merchantId) (Just booking.merchantOperatingCityId)
-          else do
-            (customerPaymentId, paymentMethodId) <- SPayment.getCustomerAndPaymentMethod booking person
-            driverAccountId <- ride.driverAccountId & fromMaybeM (RideFieldNotPresent "driverAccountId")
-            email <- mapM decrypt person.email
-            -- The gateway charges on the tip capture too, so the tip carries the same
-            -- payment charge the fare does, at the rate the ride was priced at.
-            mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
-            let tipLevied = SPayment.levyPaymentChargeOn mbPaymentCharge tipRequest.amount.amount
-            if ride.paymentStatus == Domain.Types.Ride.Completed
-              then do
-                -- Tip added after payment is captured (Completed status)
-                -- Create a new payment order for the tip and capture immediately
-                let createPaymentIntentServiceReq =
-                      DPayment.CreatePaymentIntentServiceReq
-                        { amount = tipRequest.amount.amount + tipLevied.riderGrossUp,
-                          discountAmount = 0,
-                          offerId = Nothing,
-                          -- No platform commission on a tip, but the gateway fee on it
-                          -- is still real and is recovered here.
-                          applicationFeeAmount = tipLevied.applicationFee,
-                          currency = tipRequest.amount.currency,
-                          customer = customerPaymentId,
-                          paymentMethod = paymentMethodId,
-                          receiptEmail = email,
-                          driverAccountId
-                        }
-                -- Create tip PI with distinct domainEntityId so it doesn't conflict with ride PI in findByDomainEntityId
-                let tipDomainRideId = Kernel.Types.Id.Id @Domain.Types.Ride.Ride ("tip:" <> rideId.getId)
-                mbTipPaymentIntentResp <- SPayment.makePaymentIntent person.merchantId person.merchantOperatingCityId booking.paymentMode person.id (Just tipDomainRideId) Nothing DOrder.RideHailing createPaymentIntentServiceReq Nothing False
-                whenJust mbTipPaymentIntentResp $ \tipPaymentIntentResp -> do
-                  -- Capture tip — settlement happens automatically inside chargePaymentIntent
-                  offerStatsInput <- SPayment.buildOfferStatsInput person
-                  tipPaymentCaptured <- SPayment.chargePaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode DOrder.RideHailing tipPaymentIntentResp.paymentIntentId rideId RidePaymentFinance.settledReasonTipPayment booking.riderId offerStatsInput
-                  if tipPaymentCaptured
-                    then do
-                      QRide.updateTipByRideId (Just tipAmount) rideId
-                      let tipCtx = RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId tipAmount.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-                      void $ RidePaymentFinance.createTipLedger tipCtx tipRequest.amount.amount
-                      RidePaymentFinance.regenerateRideTipInvoice rideId.getId tipRequest.amount.amount
-                    else logError $ "Failed to capture tip payment intent: " <> tipPaymentIntentResp.paymentIntentId
-              else do
-                -- Tip added before payment is captured (NotInitiated or Initiated)
-                -- Update existing payment intent (amount = fare + tip), create separate tip ledger entries
-                totalFare <- ride.totalFare & fromMaybeM (RideFieldNotPresent "totalFare")
-                fareWithTip <- totalFare `addPrice` tipAmount
-                let ridePaymentChargeAmount = SPayment.paymentChargeForAppFee ride.paymentCharge ride.paymentChargeBearer
-                -- The ride's own charge belongs in the app fee here as it does at
-                -- assignment and completion; this path was omitting it, so the
-                -- platform under-collected on any ride tipped before capture.
-                let applicationFeeAmount = fromMaybe 0 ride.commission + ridePaymentChargeAmount + tipLevied.applicationFee
-                let createPaymentIntentServiceReq =
-                      DPayment.CreatePaymentIntentServiceReq
-                        { amount = fareWithTip.amount + tipLevied.riderGrossUp,
-                          discountAmount = rideCaptureDiscount,
-                          offerId = Id <$> booking.selectedOfferId,
-                          applicationFeeAmount,
-                          currency = fareWithTip.currency,
-                          customer = customerPaymentId,
-                          paymentMethod = paymentMethodId,
-                          receiptEmail = email,
-                          driverAccountId
-                        }
-                -- Lookup existing order for retry handling
-                mbExistingOrderId <- SPayment.getOrderIdForRide rideId
-                -- Update the PI amount to include tip. We still pass the current
-                -- ledger info here — the core-entries guard inside makePaymentIntent
-                -- compares newTotal vs. oldTotal, and since tip is not part of
-                -- ledger core (handled separately via createTipLedger), the
-                -- existing core entries won't be disturbed.
-                tipRideFareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback rideId.getId Domain.Types.FareBreakup.RIDE (QFareBreakup.findAllByEntityIdAndEntityType rideId.getId Domain.Types.FareBreakup.RIDE)
-                let tipLedgerCtx =
-                      RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
-                        (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency True person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
-                          { issuedToName = person.firstName
-                          }
-                let tipLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount tipRideFareBreakups rideDiscountAmount (SOffer.offerEntityIncludedCharges mbRideOfferEntity) ridePayoutAmount applicationFeeAmount tipLedgerCtx
-                mbPaymentIntentResp <- SPayment.makePaymentIntent person.merchantId person.merchantOperatingCityId booking.paymentMode person.id (Just rideId) mbExistingOrderId DOrder.RideHailing createPaymentIntentServiceReq (Just tipLedgerInfo) False
-                case mbPaymentIntentResp of
-                  Nothing -> do
-                    logDebug $ "makePaymentIntent (tip-applied): breakups=" <> show tipRideFareBreakups <> " discount=" <> show rideDiscountAmount <> " payout=" <> show ridePayoutAmount <> " platformFee=" <> show applicationFeeAmount <> " -> ledgerInfo=" <> show tipLedgerInfo
-                    -- Create separate PENDING tip ledger entry via dedicated function
-                    let tipCtx = RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId tipAmount.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-                    void $ RidePaymentFinance.createTipLedger tipCtx tipRequest.amount.amount
-                    when (ride.status == Domain.Types.RideStatus.COMPLETED) $ do
-                      let discountApplicableFareAmountTaxIncl = snd (SOffer.offerFareCtx booking.fareSettlementType totalFare.amount tipRideFareBreakups)
-                      SPayment.zeroEffectivePaymentDueToOffer booking.merchantId booking.merchantOperatingCityId rideId person booking.selectedOfferId fareWithTip.currency discountApplicableFareAmountTaxIncl rideDiscountAmount tipLedgerInfo booking
-                      RidePaymentFinance.regenerateRideTipInvoice rideId.getId tipAmount.amount
-                  Just paymentIntentResp -> do
-                    -- Create separate PENDING tip ledger entry via dedicated function
-                    let tipCtx = RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId tipAmount.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-                    void $ RidePaymentFinance.createTipLedger tipCtx tipRequest.amount.amount
-                    -- Capture immediately — old auth was cancelled, new PI needs fresh capture
-                    when (ride.status == Domain.Types.RideStatus.COMPLETED) $ do
-                      offerStatsInput <- SPayment.buildOfferStatsInput person
-                      paymentCaptured <- SPayment.chargePaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode DOrder.RideHailing paymentIntentResp.paymentIntentId rideId RidePaymentFinance.settledReasonRidePayment booking.riderId offerStatsInput
-                      if paymentCaptured
-                        then do
-                          QRide.markPaymentStatus Domain.Types.Ride.Completed rideId
-                          RidePaymentFinance.regenerateRideTipInvoice rideId.getId tipAmount.amount
-                          SPayment.notifyBppPaymentStatus True rideId
-                        else do
-                          QRide.markPaymentStatus Domain.Types.Ride.Failed rideId
-                          SPayment.notifyBppPaymentStatus False rideId
-                          logError $ "Failed to capture payment intent after tip: " <> paymentIntentResp.paymentIntentId
-                QRide.updateTipByRideId (Just tipAmount) rideId
-                let tipFarePrice = mkPriceFromAPIEntity tipRequest.amount
-                SFareBreakupInfo.addFareBreakupInfoItems rideId.getId Domain.Types.FareBreakup.RIDE [DFareBreakupInfo.FareBreakupInfoItem {description = SFareBreakupInfo.tipFareBreakupTitle, amount = tipFarePrice.amount, currency = tipFarePrice.currency}] (Just booking.merchantId) (Just booking.merchantOperatingCityId)
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  Tip.addTip person merchantId rideId tipRequest
   return Success
-
-applicationFeeAmountForTipAmount :: API.Types.UI.RidePayment.AddTipRequest -> HighPrecMoney
-applicationFeeAmountForTipAmount tipRequest = do
-  let cardFixedCharges = HighPrecMoney 0.3
-  let cardPercentageCharges = 0.029 -- 2.9%
-  HighPrecMoney (tipRequest.amount.amount.getHighPrecMoney * cardPercentageCharges) + cardFixedCharges
 
 getPaymentCustomer ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -1070,10 +908,9 @@ getPaymentGetDueAmount ::
 getPaymentGetDueAmount (mbPersonId, _) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  SPayment.getDuesForPerson person
+  RideFare.duesView person
 
--- | SIMPLIFIED: Clear pending dues by creating NEW payment order and DEBT_SETTLEMENT invoice
--- Creates a new order for the total due amount and settles parent invoices on success
+-- | Clear the rider's dues: a wallet top-up of exactly the negative balance (SharedLogic.RiderPayment.Purpose.RideFare).
 postPaymentClearDues ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
       Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
@@ -1084,19 +921,13 @@ postPaymentClearDues ::
 postPaymentClearDues (mbPersonId, _merchantId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  duesResp <- SPayment.getDuesForPerson person
-  when (duesResp.totalDueAmount <= 0 || null duesResp.rides) $
-    throwError $ InvalidRequest "No pending dues to clear"
-  paymentMethodId <- case req.paymentMethodId of
-    Just pmId ->
-      findCustomerCard person pmId >>= \case
-        Nothing -> throwError $ InvalidRequest "Payment method doesn't belong to Customer"
-        Just _ -> return pmId
-    Nothing -> SPayment.getDefaultPaymentMethodForDues person
-  SPayment.clearDuesForPerson person paymentMethodId
+  mbPaymentMethodId <- forM req.paymentMethodId $ \pmId ->
+    findCustomerCard person pmId >>= \case
+      Nothing -> throwError $ InvalidRequest "Payment method doesn't belong to Customer"
+      Just _ -> pure pmId
+  RideFare.clearDues person mbPaymentMethodId False
 
--- | Capture PENDING payment for a ride. Settles ledger entries and updates ride status.
---   Returns error if no pending entries found or caller is not the ride owner.
+-- | Collect a completed ride whose fare is still unsettled, now.
 postPaymentRideCapture ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
       Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
@@ -1107,36 +938,16 @@ postPaymentRideCapture ::
 postPaymentRideCapture (mbPersonId, _merchantId) rideId = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  Redis.withWaitAndLockRedisWithTimeout (SPayment.paymentJobExecLockKey rideId.getId) 10 20 50000 $ do
-    pendingEntries <- RidePaymentFinance.findUnsettledRidePaymentEntries rideId.getId
-    when (null pendingEntries) $
-      throwError $ InvalidRequest "No pending payment found for this ride"
-    ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-    booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-    unless (booking.riderId == personId) $
-      throwError $ InvalidRequest "Person is not the owner of the ride"
-    orderId <- SPayment.getOrderIdForRide rideId >>= fromMaybeM (InvalidRequest "No payment order found for this ride")
-    paymentOrder <- QPaymentOrder.findById orderId >>= fromMaybeM (InvalidRequest "Payment order not found")
-    let paymentIntentId = paymentOrder.paymentServiceOrderId
-    offerStatsInput <- SPayment.buildOfferStatsInput person
-    paymentCharged <-
-      SPayment.chargePaymentIntent
-        booking.merchantId
-        booking.merchantOperatingCityId
-        booking.paymentMode
-        DOrder.RideHailing
-        paymentIntentId
-        ride.id
-        RidePaymentFinance.settledReasonRidePayment
-        booking.riderId
-        offerStatsInput
-    if paymentCharged
-      then do
-        -- Settlement already done inside chargePaymentIntent
-        QRide.markPaymentStatus Domain.Types.Ride.Completed ride.id
-      else do
-        QRide.markPaymentStatus Domain.Types.Ride.Failed ride.id
-        throwError $ InvalidRequest "Payment capture failed. Please try again."
+  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
+  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  unless (booking.riderId == personId) $
+    throwError $ InvalidRequest "Person is not the owner of the ride"
+  pendingEntries <- RidePaymentFinance.findUnsettledRidePaymentEntries rideId.getId
+  when (null pendingEntries) $
+    throwError $ InvalidRequest "No pending payment found for this ride"
+  paid <- RideFare.captureNow ride booking person
+  unless paid $
+    throwError $ InvalidRequest "Payment capture failed. Please try again."
   pure Success
 
 postPaymentVerifyVpa ::

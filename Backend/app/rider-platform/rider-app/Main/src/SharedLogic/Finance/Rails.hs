@@ -19,15 +19,10 @@ module SharedLogic.Finance.Rails
     rideRefundTransferRefType,
     refundStatusToTransferStatus,
     refundRequestStatusToTransferStatus,
-    depositRefundTransferRefType,
-    depositTopupTransferRefType,
-    depositTopupWalletAccount,
-    mkDepositInboundRail,
-    updateDepositTopupTransferStatus,
     mintRideRefundTransfer,
     updateRideRefundTransferStatus,
-    mintDepositRefundTransfer,
-    updateDepositRefundTransferStatus,
+    mintRiderRefundTransfer,
+    updateRiderRefundTransferStatus,
     refundPollPacing,
   )
 where
@@ -38,16 +33,16 @@ import qualified Kernel.External.Payment.Interface.Types as PaymentI
 import qualified Kernel.External.Payout.Interface as IPayout
 import qualified Kernel.External.Payout.Juspay.Types.Payout as JPayout
 import Kernel.Prelude
-import Kernel.Types.Id (Id)
+import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
 import qualified Lib.Finance.AccountConfig as FinanceConfig
 import qualified Lib.Finance.Balance as FinanceBalance
 import qualified Lib.Finance.Core.Types as Finance
-import Lib.Finance.Domain.Types.Account (Account, AccountType (Liability), CounterpartyType (RIDER))
+import Lib.Finance.Domain.Types.Account (AccountType (Liability), CounterpartyType (RIDER))
 import qualified Lib.Finance.Domain.Types.Account as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import qualified Lib.Finance.Domain.Types.Transfer as DT
-import Lib.Finance.FinanceM (FinanceCtx, runFinance)
+import Lib.Finance.FinanceM (runFinance)
 import qualified Lib.Finance.FinanceM as FinM
 import Lib.Finance.Ledger.PayoutSettlement (PayoutLedgerRefs (..), findActivePayoutHold)
 import qualified Lib.Finance.Ledger.Service as LedgerService
@@ -65,6 +60,7 @@ import qualified Lib.Payment.Payout.Request as PayoutRequest
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
+import qualified SharedLogic.RiderPayment.Wallet as Wallet
 import Storage.Beam.Payment ()
 import qualified Tools.Fields as Fields
 
@@ -239,7 +235,7 @@ settleRiderPayoutViaKernel refType refId refs merchantId merchantOpCityId curren
     QTransfer.findByReference refType refId >>= \case
       Just t -> pure (Just t)
       Nothing ->
-        RidePaymentFinance.getWalletAccountByOwner RIDER riderId >>= \case
+        Wallet.findWalletAccount (Id riderId) >>= \case
           Nothing -> do
             logError $ "payout settle " <> refId <> ": no wallet account for rider " <> riderId <> "; nothing ledgered to settle"
             pure Nothing
@@ -306,67 +302,6 @@ payoutOrderFallbackStatus st = case classifyJuspayPayoutStatus (show st) of
 rideRefundTransferRefType :: Text
 rideRefundTransferRefType = "RideRefund"
 
--- | Booking-deposit top-up (rider pays the shortfall through the gateway). The rider keeps its own
---   order creation / reuse / expiry; this INBOUND row is the canonical status of the payment, keyed on
---   the payment order id, and the credit legs post through the kernel when the order is CHARGED.
-depositTopupTransferRefType :: Text
-depositTopupTransferRefType = "BookingDepositTopup"
-
--- | The rider's wallet account for a deposit payment (created here when the rider has none yet).
---   Nothing = the account could not be resolved.
-depositTopupWalletAccount ::
-  (FinanceBeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
-  FinanceCtx ->
-  m (Maybe Account)
-depositTopupWalletAccount ctx =
-  runFinance ctx (FinM.account FinM.OwnerLiability) >>= \case
-    Left err -> do
-      logError $ "deposit topup: wallet account unavailable: " <> show err
-      pure Nothing
-    Right (account, _) -> pure (Just account)
-
--- | Collection rail of the deposit topup, same shape as the driver's: the kernel runs the intent (gate,
---   the order's row, its status); the domain supplies only how the gateway order is created or re-served.
-mkDepositInboundRail :: (Applicative m) => (RailCollectRequest -> m RailCollectResult) -> TransferRail m
-mkDepositInboundRail collect =
-  TransferRail
-    { railKey = DT.JUSPAY_PG,
-      submit = \_ -> pure (RailDeferred "COLLECTION_RAIL"),
-      pollStatus = \_ -> pure Nothing,
-      classifyStatus = \_ -> OutcomePending,
-      collectPayload = Just collect
-    }
-
--- | Status landing for a deposit payment that did not succeed (dead order). Terminal rows are never
---   touched; success is recorded by the credit itself.
-updateDepositTopupTransferStatus ::
-  (FinanceBeamFlow.BeamFlow m r) =>
-  Text -> -- payment order id
-  Maybe Text -> -- raw gateway status
-  DT.TransferStatus ->
-  m ()
-updateDepositTopupTransferStatus orderId mbRaw newStatus =
-  trackingOnly "updateDepositTopupTransferStatus" $
-    QTransfer.findByReference depositTopupTransferRefType orderId >>= \case
-      Nothing -> pure ()
-      Just t ->
-        -- a credited payment stays SUCCEEDED whatever a late or out-of-order gateway status says
-        unless (t.status `elem` [DT.SUCCEEDED, DT.FAILED, DT.REVERSED]) $
-          QTransferExtra.updateStatusById newStatus mbRaw Nothing t.id
-
--- | Transfer rows for these flows are tracking only: a failure writing one is logged and must never
---   fail the payment or refund it describes.
-trackingOnly :: (MonadFlow m) => Text -> m () -> m ()
-trackingOnly label action =
-  withTryCatch label action >>= \case
-    Left err -> logError $ label <> ": transfer tracking skipped: " <> show err
-    Right () -> pure ()
-
--- | Same shape for the booking-deposit refund: the ledger legs stay on the deposit's own
---   BOOKING_DEPOSIT_REFUND path; this row only tracks the gateway attempt.
-depositRefundTransferRefType :: Text
-depositRefundTransferRefType = "BookingDepositRefund"
-
 -- | THE gateway refund-status mapping (canonical, total).
 refundStatusToTransferStatus :: PaymentI.RefundStatus -> DT.TransferStatus
 refundStatusToTransferStatus = \case
@@ -393,10 +328,11 @@ refundRequestStatusToTransferStatus = \case
 mintRideRefundTransfer :: (FinanceBeamFlow.BeamFlow m r) => Text -> Text -> Text -> Currency -> HighPrecMoney -> Text -> m ()
 mintRideRefundTransfer = mintRefundTransfer rideRefundTransferRefType
 
--- | 'mintRideRefundTransfer' for the booking-deposit refund attempt.
-mintDepositRefundTransfer :: (FinanceBeamFlow.BeamFlow m r) => Text -> Text -> Text -> Currency -> HighPrecMoney -> Text -> m ()
-mintDepositRefundTransfer riderId merchantId mocId currency amount refundsId =
-  trackingOnly "mintDepositRefundTransfer" $ mintRefundTransfer depositRefundTransferRefType riderId merchantId mocId currency amount refundsId
+-- | 'mintRideRefundTransfer' for a wallet top-up sent back to source (SharedLogic.RiderPayment.RefundToSource
+--   names the reference type). Tracking only: a failure writing the row never fails the refund.
+mintRiderRefundTransfer :: (FinanceBeamFlow.BeamFlow m r) => Text -> Text -> Text -> Text -> Currency -> HighPrecMoney -> Text -> m ()
+mintRiderRefundTransfer refType riderId merchantId mocId currency amount refundsId =
+  trackingOnly "mintRiderRefundTransfer" $ mintRefundTransfer refType riderId merchantId mocId currency amount refundsId
 
 mintRefundTransfer ::
   (FinanceBeamFlow.BeamFlow m r) =>
@@ -409,7 +345,7 @@ mintRefundTransfer ::
   Text -> -- Refunds row id (gateway requestId)
   m ()
 mintRefundTransfer refType riderId merchantId merchantOpCityId currency amount refundsId =
-  RidePaymentFinance.getWalletAccountByOwner RIDER riderId >>= \case
+  Wallet.findWalletAccount (Id riderId) >>= \case
     Nothing ->
       logInfo $ refType <> " " <> refundsId <> ": no wallet account for rider " <> riderId <> "; transfer tracking skipped"
     Just account ->
@@ -436,10 +372,10 @@ mintRefundTransfer refType riderId merchantId merchantOpCityId currency amount r
 updateRideRefundTransferStatus :: (FinanceBeamFlow.BeamFlow m r) => Text -> Maybe Text -> DT.TransferStatus -> m ()
 updateRideRefundTransferStatus = updateRefundTransferStatus rideRefundTransferRefType
 
--- | 'updateRideRefundTransferStatus' for the booking-deposit refund attempt.
-updateDepositRefundTransferStatus :: (FinanceBeamFlow.BeamFlow m r) => Text -> Maybe Text -> DT.TransferStatus -> m ()
-updateDepositRefundTransferStatus refundsId mbRaw newStatus =
-  trackingOnly "updateDepositRefundTransferStatus" $ updateRefundTransferStatus depositRefundTransferRefType refundsId mbRaw newStatus
+-- | 'updateRideRefundTransferStatus' for a wallet top-up refund attempt, under its own reference type.
+updateRiderRefundTransferStatus :: (FinanceBeamFlow.BeamFlow m r) => Text -> Text -> Maybe Text -> DT.TransferStatus -> m ()
+updateRiderRefundTransferStatus refType refundsId mbRaw newStatus =
+  trackingOnly "updateRiderRefundTransferStatus" $ updateRefundTransferStatus refType refundsId mbRaw newStatus
 
 updateRefundTransferStatus ::
   (FinanceBeamFlow.BeamFlow m r) =>

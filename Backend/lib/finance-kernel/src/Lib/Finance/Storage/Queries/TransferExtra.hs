@@ -271,3 +271,22 @@ findAllByMerchantAndStatus merchantId mbCityId statuses limit offset =
     (Se.Desc Beam.updatedAt)
     limit
     offset
+
+-- | An INBOUND intent whose amount changed before it was captured (a card authorization re-sized
+--   at ride end). The row is what the outcome credits, so it has to carry the captured amount.
+--   Terminal rows are never re-sized.
+updateInboundAmountById ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  HighPrecMoney ->
+  Kernel.Types.Id.Id Domain.Transfer ->
+  m ()
+updateInboundAmountById amount transferId = do
+  now <- getCurrentTime
+  updateWithKV
+    [Se.Set Beam.amount amount, Se.Set Beam.requestedAmount (Just amount), Se.Set Beam.updatedAt now]
+    [ Se.And
+        [ Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId transferId),
+          Se.Is Beam.direction $ Se.Eq Domain.INBOUND,
+          Se.Is Beam.status $ Se.In [Domain.CREATED, Domain.SUBMITTED, Domain.IN_FLIGHT]
+        ]
+    ]

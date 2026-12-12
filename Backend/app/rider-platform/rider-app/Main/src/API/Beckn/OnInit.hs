@@ -34,9 +34,9 @@ import Kernel.Types.Error
 import Kernel.Utils.Common
 import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError
 import Kernel.Utils.Servant.SignatureAuth
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.DummySignatureAuth as DummySig
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.Booking as QRB
 import qualified Tools.ActorInfo as ActorInfo
@@ -88,12 +88,12 @@ onInit authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscrib
               else
                 if isBookingDepositPaymentBeforeConfirm
                   then whenJust booking.bookingDepositAmount $ \fee -> do
-                    reserveRes <- BookingDeposit.reserveBookingDeposit booking fee
+                    reserveRes <- Deposit.reserveAtOnInit booking fee
                     case reserveRes of
-                      BookingDeposit.Reserved ->
-                        handle (errHandler booking) $ DPayment.resumeBookingDepositConfirm booking.id
-                      BookingDeposit.Insufficient ->
-                        logInfo $ "Booking fee not covered by balance for " <> booking.id.getId <> "; withholding confirm until the rider pays"
+                      Deposit.Reserved ->
+                        handle (errHandler booking) $ Deposit.resumeConfirm booking.id
+                      Deposit.Insufficient ->
+                        logInfo $ "Booking deposit not covered by the wallet for " <> booking.id.getId <> "; withholding confirm until the rider tops up"
                   else sendConfirm
       else do
         let cancellationReason = "on_init API failure"

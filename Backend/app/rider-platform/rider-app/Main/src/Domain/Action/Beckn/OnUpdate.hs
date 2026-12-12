@@ -122,13 +122,14 @@ import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.JobScheduler
 import qualified SharedLogic.LocationMapping as SLM
 import SharedLogic.Payment as SPayment
 import qualified SharedLogic.Person as SLP
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
+import qualified SharedLogic.RiderPayment.Purpose.RideFare as RideFare
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import qualified Storage.CachedQueries.Merchant as QCM
@@ -656,8 +657,8 @@ onUpdate' = \case
     -- make all the booking parties inactive during rellocation
     QBPL.makeAllInactiveByBookingId booking.id
     SharedCancel.releaseCancellationLock booking.transactionId
-    fork "estimateRepetition: cancel payment intent" $
-      void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
+    fork "estimateRepetition: release the fare" $
+      RideFare.cancelFare booking ride
     -- Silent reallocation window: for a driver-initiated cancel before arrival on an
     -- auto-assign search whose client opted in at search time, hold the reallocation push for the configured window so a new
     -- driver can pick the trip up while the rider still sees a driver on the way.
@@ -729,12 +730,12 @@ onUpdate' = \case
     void $ QRB.createBooking newBooking
     QRB.addActiveBookingAvailableInCache newBooking.riderId newBooking.id
     void $ QBPL.createMany newBookingParties
-    BookingDeposit.retireReplacedBooking BookingDeposit.DepositBestEffort DRB.REALLOCATED booking newBooking (Just ride.id)
+    Deposit.retireReplacedBooking Deposit.DepositBestEffort DRB.REALLOCATED booking newBooking (Just ride.id)
     void $ QPFS.updateStatus booking.riderId flowStatus
     SharedCancel.releaseCancellationLock booking.transactionId
     -- Same reasoning as the estimate-repetition branch above.
-    fork "quoteRepetition: cancel payment intent and notify customer" $ do
-      void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
+    fork "quoteRepetition: release the fare and notify customer" $ do
+      RideFare.cancelFare booking ride
       Notify.notifyOnEstOrQuoteReallocated cancellationSource booking quote.id.getId
   OUValidatedSafetyAlertReq ValidatedSafetyAlertReq {..} -> do
     logDebug $ "Safety alert triggered for rideId: " <> ride.id.getId
@@ -957,7 +958,7 @@ bookingReallocated booking ride reallocationSource = do
   let flowStatus = if booking.isScheduled then DPFS.IDLE else DPFS.WAITING_FOR_DRIVER_ASSIGNMENT {bookingId = booking.id, validTill = addUTCTime 180 now, fareProductType = Just $ STB.getFareProductType booking.bookingDetails, tripCategory = booking.tripCategory}
   void $ QPFS.updateStatus booking.riderId flowStatus
   SharedCancel.releaseCancellationLock booking.transactionId
-  void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
+  RideFare.cancelFare booking ride
   Notify.notifyOnBookingReallocated booking
 
 -- | What a callback does on a shared-route run: the seats it concerns, and what the run owes once they have it; or

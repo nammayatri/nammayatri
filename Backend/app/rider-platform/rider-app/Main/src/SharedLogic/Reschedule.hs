@@ -59,8 +59,8 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import qualified SharedLogic.BookingDeposit as BookingDeposit
-import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
+import qualified SharedLogic.RiderPayment.Purpose.RideFare as RideFare
 import SharedLogic.Search (InterCitySearchReq (..), OneWaySearchReq (..), RentalSearchReq (..), SearchReq (..), SearchReqLocation (..))
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.Queries.Booking as QRB
@@ -255,10 +255,10 @@ completeRescheduleOnConfirm newBooking = do
       unless (oldBooking.status `elem` DRB.terminalBookingStatus) $ do
         mbRide <- QRide.findActiveByRBId oldBooking.id
         QBPL.makeAllInactiveByBookingId oldBooking.id
-        BookingDeposit.retireReplacedBooking BookingDeposit.DepositMustMove DBS.RESCHEDULED oldBooking newBooking ((.id) <$> mbRide)
+        Deposit.retireReplacedBooking Deposit.DepositMustMove DBS.RESCHEDULED oldBooking newBooking ((.id) <$> mbRide)
         whenJust mbRide $ \ride ->
-          fork "reschedule: cancel old ride's payment intent" $
-            void $ SPayment.cancelPaymentIntent oldBooking.merchantId oldBooking.merchantOperatingCityId oldBooking.paymentMode ride.id
+          fork "reschedule: release the old ride's fare" $
+            RideFare.cancelFare oldBooking ride
         logInfo $ "Reschedule: booking " <> oldBooking.id.getId <> " replaced by " <> newBooking.id.getId
     case res of
       Right () -> releaseRescheduleLock searchRequestId
