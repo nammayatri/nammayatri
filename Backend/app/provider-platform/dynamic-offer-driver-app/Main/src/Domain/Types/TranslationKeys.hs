@@ -47,6 +47,7 @@ import qualified Domain.Types.VehicleCategory as DVehicleCategory
 import qualified IssueManagement.Common as IC
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.Prelude
+import qualified Lib.IncentiveJourney.Domain.Types.Common as DIJC
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Text.Show
 
@@ -99,6 +100,8 @@ data TranslationKey
     FeedbackBadge_Name Text
   | OfferRedemption_Message DOffer.DriverRedemptionMethod
   | OfferRedemption_FareSplit FareSplitText
+  | -- | Driver-facing reward type word on milestone overlays ({#rewardType#}).
+    IncentiveJourney_RewardType DIJC.MilestoneRewardType
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -146,6 +149,7 @@ instance Show TranslationKey where
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
     OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
+    IncentiveJourney_RewardType t -> dotted ["IncentiveJourney", "RewardType", keyName t]
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -180,12 +184,23 @@ instance IsTranslationKey TranslationKey where
         map OnboardingAs_Name [DI.FLEET_DRIVER, DI.INDIVIDUAL],
         map PushValue_Word [minBound .. maxBound],
         map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
-        map OfferRedemption_FareSplit [minBound .. maxBound]
+        map OfferRedemption_FareSplit [minBound .. maxBound],
+        map IncentiveJourney_RewardType incentiveJourneyRewardTypes
       ]
     where
       documentTypes = [minBound .. maxBound]
       serviceTiers = [minBound .. maxBound]
       documentDecisions = [DMM.DOCUMENT_INVALID, DMM.DOCUMENT_VALID]
+      incentiveJourneyRewardTypes =
+        [ DIJC.Coins,
+          DIJC.Cash,
+          DIJC.Coupons,
+          DIJC.WalletMoney,
+          DIJC.SubscriptionWaiveOff,
+          DIJC.PoolingPriority,
+          DIJC.NoReward,
+          DIJC.NetOffEarnings
+        ]
 
   -- The fleet-owner keys read the same rows as the driver keys, so both carry that name.
   legacyKeyName = \case
@@ -233,6 +248,7 @@ instance IsTranslationKey TranslationKey where
     FeedbackBadge_Name _ -> Nothing
     OfferRedemption_Message _ -> Nothing
     OfferRedemption_FareSplit _ -> Nothing
+    IncentiveJourney_RewardType _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =

@@ -277,7 +277,7 @@ No other Beam tables are defined in this library. Side effects touch **external*
 - `INCENTIVE_JOURNEY_MILESTONE_COMPLETED` — after successful milestone award (`onCompleted`)
 - `INCENTIVE_JOURNEY_MILESTONE_WAIVED_OFF` — after dashboard waive
 
-Templates support placeholders via `applyMilestoneOverlayTemplates` (journey name, milestone target text, reward amount, order).
+Templates support placeholders via `applyMilestoneOverlayTemplates`: `{#rewardAmount#}` and `{#rewardType#}` only (what the driver earned).
 
 ---
 
