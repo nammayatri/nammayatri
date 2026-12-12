@@ -10,8 +10,8 @@ module Lib.IncentiveJourney.Window
     mkPeakWindowKey,
     isJourneyWindowActive,
     isWithinTimeBound,
-    onlineMinuteCreditSegments,
     onlineMinutesInsideOutsideIntervals,
+    mergeTouchingIntervals,
   )
 where
 
@@ -51,7 +51,7 @@ isWithinTimeBound localTime (Just tb) =
     TimeBoundWindow _ -> True
     DayWindow -> False
 
--- | Split a closed online session [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
+-- | Split a credited online window [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
 -- Unbounded / missing bounds: one segment per local calendar day (fixes midnight attribution).
 -- Bounded peaks: peak overlaps (InsideTimebound sample) + gaps outside peaks (OutsideTimebound sample).
 -- sampleLocalTime is the segment midpoint so isWithinTimeBound / periodKey match the credited slice.
@@ -78,6 +78,8 @@ onlineMinutesInsideOutside mbTb startLocal endLocal =
     (onlineMinuteCreditSegments mbTb startLocal endLocal)
 
 -- | Sum inside/outside over many credited local intervals (ping gap stream).
+-- Ping gaps are seconds long: touching gaps are merged first so minutes are floored per
+-- continuous stretch, not per gap.
 onlineMinutesInsideOutsideIntervals :: Maybe TB.TimeBound -> [(UTCTime, UTCTime)] -> (Int, Int)
 onlineMinutesInsideOutsideIntervals mbTb =
   foldl'
@@ -86,6 +88,17 @@ onlineMinutesInsideOutsideIntervals mbTb =
          in (ins + i, out + o)
     )
     (0, 0)
+    . mergeTouchingIntervals
+
+-- | Sort and merge overlapping / touching [start, end) intervals.
+mergeTouchingIntervals :: [(UTCTime, UTCTime)] -> [(UTCTime, UTCTime)]
+mergeTouchingIntervals ivals =
+  let go acc [] = reverse acc
+      go [] (x : xs) = go [x] xs
+      go ((cs, ce) : acc) ((s, e) : xs)
+        | s <= ce = go ((cs, max ce e) : acc) xs
+        | otherwise = go ((s, e) : (cs, ce) : acc) xs
+   in go [] (sortOn fst (filter (uncurry (<)) ivals))
 
 segmentsForLocalDay :: Maybe TB.TimeBound -> UTCTime -> UTCTime -> Day -> [(UTCTime, Int)]
 segmentsForLocalDay mbTb startLocal endLocal day =

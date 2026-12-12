@@ -21,35 +21,41 @@
 -- Entry points:
 --   * computeDriverOnlineTime     - one driver, a UTC window (single dashboard endpoint)
 --   * computeManyDriversOnlineTime - many drivers in ONE ClickHouse query (bulk endpoint)
---   * refreshDriverOnlineTimeWithIntervals - Saarthi UI: one CH window → totals + local intervals
---   * pingOnlineIntervalsForPeriodKey - MG closed-period settle: credited local intervals
---   * sessionWindowForOnlineMinutesBanking - toggle OFFLINE: ping [start,end] or wall-clock fallback
+--   * refreshDriverOnlineTimeWithIntervals - Saarthi UI: totals + new local intervals; only
+--                                   pings since the driver's last fetched ping
+--   * unionCampaignPeriodIntervalsStored - per-period interval union the campaign sync counts from
+--   * pingOnlineIntervalsForPeriodKey - MG closed Daily period settle: credited local intervals
 --
--- Campaign incentives: OFFLINE banking and closed-period settle use this ping stream
--- (onlineMinutes). The Redis RealOnlineHours cache is for dashboard/UI refresh totals only —
--- it does not replace toggle-based DriverStats/DailyStats.onlineDuration.
+-- Campaign onlineMinutes come only from this ping stream: Saarthi refresh for the live period,
+-- closed-period settle for payout (the ONLINE/OFFLINE toggle does not write them). It does not
+-- replace toggle-based DriverStats/DailyStats.onlineDuration.
 module SharedLogic.DriverOnlineTime
   ( OnlineTimeResult (..),
     computeDriverOnlineTime,
     computeManyDriversOnlineTime,
     refreshDriverOnlineTimeWithIntervals,
     pingOnlineIntervalsForPeriodKey,
-    sessionWindowForOnlineMinutesBanking,
+    unionCampaignPeriodIntervalsStored,
+    rewindOnlinePingWatermark,
     resolveDateWindow,
     defaultMaxGapSeconds,
   )
 where
 
+import Data.Bifunctor (bimap)
 import qualified Data.Map.Strict as Map
+import qualified Data.Text as T
 import qualified Data.Time as Time
 import qualified Domain.Types.Person as DP
 import qualified Environment
 import Kernel.Prelude
 import qualified Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.IncentiveJourney.Period as Period
+import qualified Lib.IncentiveJourney.Window as Window
 import qualified Storage.Clickhouse.DriverEdaKafka as CHDriverEda
 
 -- | Neutral domain result; each handler maps it into its own API response type.
@@ -60,7 +66,9 @@ data OnlineTimeResult = OnlineTimeResult
     excludedGapSeconds :: Int,
     pingCount :: Int,
     firstPingAt :: Maybe UTCTime,
-    lastPingAt :: Maybe UTCTime
+    lastPingAt :: Maybe UTCTime,
+    -- | When the refresh last recomputed this value (Nothing outside the refresh cache).
+    lastUpdatedAt :: Maybe UTCTime
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
@@ -102,38 +110,17 @@ computeDriverOnlineTime driverId fromDate toDate maxGapSeconds = do
   rows <- CHDriverEda.findDriverStatusPings [cast driverId] fromDate toDate pingFetchLimit
   pure $ computeFromPings maxGapSeconds (map (\(_, ts, st) -> (ts, st)) rows)
 
--- | Toggle OFFLINE banking window: ping gaps for [sessionStart, sessionEnd].
--- On CH success with pings: shrink end so duration = ping online seconds (never above wall-clock).
--- On CH error / empty pings: keep full wall-clock window (legacy fallback).
-sessionWindowForOnlineMinutesBanking ::
-  ( MonadFlow m,
-    CH.HasClickhouseEnv CH.ATLAS_KAFKA m
-  ) =>
-  Id DP.Person ->
-  UTCTime ->
-  UTCTime ->
-  m (UTCTime, UTCTime)
-sessionWindowForOnlineMinutesBanking driverId sessionStart sessionEnd
-  | sessionEnd <= sessionStart = pure (sessionStart, sessionEnd)
-  | otherwise = do
-    let toggleSecs = diffUTCTime sessionEnd sessionStart
-    result <- try @_ @SomeException $ do
-      rows <- CHDriverEda.findDriverStatusPings [cast driverId] sessionStart sessionEnd pingFetchLimit
-      pure $ computeFromPings defaultMaxGapSeconds (map (\(_, ts, st) -> (ts, st)) rows)
-    pure $ case result of
-      Left (_ :: SomeException) -> (sessionStart, sessionEnd)
-      Right pingRes | pingRes.pingCount <= 0 -> (sessionStart, sessionEnd)
-      Right pingRes ->
-        let pingSecs = fromIntegral (max 0 pingRes.onlineSeconds) :: NominalDiffTime
-            creditedSecs = min toggleSecs pingSecs
-         in (sessionStart, addUTCTime creditedSecs sessionStart)
-
--- | Closed-period settle: ping-credited online intervals for [periodStart, periodEnd) as
--- merchant-local times (for Window timeBounds inside/outside split). Nothing on parse
--- failure, CH error, or empty pings so settle keeps the banked bag.
+-- | Closed-period settle → credited local intervals (for the Window timeBounds inside/outside
+-- split; settle writes raise-only). Daily: one full-day CH fetch. Week/Month: the refresh sync
+-- already holds the period's intervals from its covered-from point up to the driver's last
+-- fetched ping, so only the uncovered head (period start → covered-from, e.g. days before the
+-- driver's first refresh) and the tail (last fetched ping → period end) are fetched — the whole
+-- period only when the sync never covered it. Nothing on parse failure or no credited
+-- intervals, so settle keeps the banked bag; a CH error just adds nothing for that range.
 pingOnlineIntervalsForPeriodKey ::
   ( MonadFlow m,
-    CH.HasClickhouseEnv CH.ATLAS_KAFKA m
+    CH.HasClickhouseEnv CH.ATLAS_KAFKA m,
+    Redis.HedisFlow m r
   ) =>
   Id DP.Person ->
   UTCTime -> -- cjm.startDate (local-naive)
@@ -147,33 +134,44 @@ pingOnlineIntervalsForPeriodKey driverId campaignStartDate periodKey timeDiffFro
         let tz = secondsToNominalDiffTime timeDiffFromUtc
             fromUtc = addUTCTime (negate tz) startLocal
             toUtc = addUTCTime (negate tz) endLocalExclusive
-        pingOnlineIntervalsForUtcWindow driverId fromUtc toUtc timeDiffFromUtc
+            clipToPeriod (s, e) =
+              let s' = max s startLocal
+                  e' = min e endLocalExclusive
+               in if s' < e' then Just (s', e') else Nothing
+            -- (intervals, complete): incomplete on CH error or when the row cap was hit, so the
+            -- range is not marked covered and a later settle reads it again.
+            fetchLocal from to
+              | from >= to = pure ([], True)
+              | otherwise = do
+                result <- try @_ @SomeException $ CHDriverEda.findDriverStatusPings [cast driverId] from to pingFetchLimit
+                pure $ case result of
+                  Left _ -> ([], False)
+                  Right rows ->
+                    ( mapMaybe (clipToPeriod . bimap (addUTCTime tz) (addUTCTime tz)) $
+                        creditedOnlineIntervalsUtc defaultMaxGapSeconds (map (\(_, ts, st) -> (ts, st)) rows),
+                      length rows < pingFetchLimit
+                    )
+        ivals <-
+          if "Day:" `T.isPrefixOf` periodKey
+            then fst <$> fetchLocal fromUtc toUtc
+            else do
+              mbCoveredFrom <- campaignPeriodCoveredFrom driverId periodKey
+              mbWatermark <- getOnlinePingWatermark driverId
+              -- One max gap past covered-from so the stretch crossing it is credited (overlap merges).
+              let headTo = maybe toUtc (min toUtc . addUTCTime (fromIntegral defaultMaxGapSeconds - tz)) mbCoveredFrom
+              (headIvals, headComplete) <- fetchLocal fromUtc headTo
+              (tailIvals, _) <-
+                if isJust mbCoveredFrom
+                  then fetchLocal (maybe fromUtc (max fromUtc) mbWatermark) toUtc
+                  else pure ([], True)
+              unionCampaignPeriodIntervals
+                driverId
+                campaignStartDate
+                periodKey
+                (if headComplete then Just startLocal else Nothing)
+                (headIvals <> tailIvals)
+        pure $ if null ivals then Nothing else Just ivals
     _ -> pure Nothing
-
--- | Credited online intervals (merchant-local) from the ping stream in a UTC window.
--- Nothing on CH error / empty pings / no credited gaps.
-pingOnlineIntervalsForUtcWindow ::
-  ( MonadFlow m,
-    CH.HasClickhouseEnv CH.ATLAS_KAFKA m
-  ) =>
-  Id DP.Person ->
-  UTCTime ->
-  UTCTime ->
-  Seconds -> -- timeDiffFromUtc (intervals returned in local time)
-  m (Maybe [(UTCTime, UTCTime)])
-pingOnlineIntervalsForUtcWindow driverId fromUtc toUtc timeDiffFromUtc
-  | toUtc <= fromUtc = pure Nothing
-  | otherwise = do
-    result <- try @_ @SomeException $ do
-      rows <- CHDriverEda.findDriverStatusPings [cast driverId] fromUtc toUtc pingFetchLimit
-      pure $ creditedOnlineIntervalsUtc defaultMaxGapSeconds (map (\(_, ts, st) -> (ts, st)) rows)
-    pure $ case result of
-      Left (_ :: SomeException) -> Nothing
-      Right [] -> Nothing
-      Right ivalsUtc ->
-        let tz = secondsToNominalDiffTime timeDiffFromUtc
-            toLocal (s, e) = (addUTCTime tz s, addUTCTime tz e)
-         in Just (map toLocal ivalsUtc)
 
 -- | Many drivers in a SINGLE ClickHouse query; rows are grouped by driver in-process and each
 -- driver gets its own gap computation. Drivers with no pings in the window map to a zero result.
@@ -185,9 +183,14 @@ computeManyDriversOnlineTime driverIds fromDate toDate maxGapSeconds
     let grouped = foldr (\(d, ts, st) -> Map.insertWith (++) (cast d :: Id DP.Person) [(ts, st)]) Map.empty rows
     pure $ Map.fromList [(pid, computeFromPings maxGapSeconds (Map.findWithDefault [] pid grouped)) | pid <- driverIds]
 
--- | Saarthi /onlineTime/refresh: one CH fetch for the date window → response totals + local
--- credited intervals (same stream). Intervals feed campaign stats sync without a second CH.
--- Past date with cache: frozen totals, no intervals (no mid-period IJ sync).
+-- | Saarthi /onlineTime/refresh → today's response totals + new credited local intervals for
+-- the campaign sync. Past date: computed once, then frozen (no campaign intervals).
+-- Today: incremental across days — only pings after the driver's ping watermark (last ping
+-- fetched by any earlier refresh, possibly yesterday) are fetched, so the tail of a day the
+-- driver did not refresh again is still picked up. Today's totals are extended from their
+-- cache when it continues from the watermark; otherwise today is recomputed from its start.
+-- The campaign gets the new slice: its local start (pings are covered from there on) and its
+-- credited local intervals. Cache, watermark and campaign credit use the default gap policy only.
 -- Caller supplies timeDiffFromUtc + now (no config/clock fetch here).
 refreshDriverOnlineTimeWithIntervals ::
   Id DP.Person ->
@@ -195,24 +198,78 @@ refreshDriverOnlineTimeWithIntervals ::
   Maybe Int ->
   Seconds -> -- timeDiffFromUtc (intervals in merchant-local time)
   UTCTime -> -- now
-  Environment.Flow (Time.Day, OnlineTimeResult, Maybe [(UTCTime, UTCTime)], Bool)
+  Environment.Flow (Time.Day, OnlineTimeResult, Maybe (UTCTime, [(UTCTime, UTCTime)]), Bool)
 refreshDriverOnlineTimeWithIntervals driverId mbDate mbMaxGap timeDiffFromUtc now = do
   let (day, fromDate, toDate, maxGapSeconds, isToday) = resolveDateWindow timeDiffFromUtc now mbDate mbMaxGap
-  mbCached <- getRealOnlineResult driverId day
-  case (isToday, mbCached) of
-    (False, Just cached) -> pure (day, cached, Nothing, isToday)
-    _ -> do
-      rows <- CHDriverEda.findDriverStatusPings [cast driverId] fromDate toDate pingFetchLimit
-      let samples = map (\(_, ts, st) -> (ts, st)) rows
-          result = computeFromPings maxGapSeconds samples
-          ivalsUtc = creditedOnlineIntervalsUtc maxGapSeconds samples
-          tz = secondsToNominalDiffTime timeDiffFromUtc
-          toLocal (s, e) = (addUTCTime tz s, addUTCTime tz e)
-          mbIntervals = case ivalsUtc of
-            [] -> Nothing
-            xs -> Just (map toLocal xs)
-      cacheRealOnlineResult driverId day result
-      pure (day, result, mbIntervals, isToday)
+      tz = secondsToNominalDiffTime timeDiffFromUtc
+      toLocal = bimap (addUTCTime tz) (addUTCTime tz)
+      fetchSamples from
+        | from >= toDate = pure []
+        | otherwise = do
+          rows <- CHDriverEda.findDriverStatusPings [cast driverId] from toDate pingFetchLimit
+          pure $ map (\(_, ts, st) -> (ts, st)) rows
+  if maxGapSeconds /= defaultMaxGapSeconds
+    then do
+      -- Custom maxGapSeconds (request body): one-off totals for the response only. Never reads
+      -- or writes the cache / watermark and never feeds campaign credit.
+      samples <- fetchSamples fromDate
+      pure (day, (computeFromPings maxGapSeconds samples) {lastUpdatedAt = Just now}, Nothing, isToday)
+    else do
+      mbCached <- getRealOnlineResult driverId day
+      if not isToday
+        then case mbCached of
+          Just cached -> pure (day, cached, Nothing, False)
+          Nothing -> do
+            samples <- fetchSamples fromDate
+            let result = (computeFromPings maxGapSeconds samples) {lastUpdatedAt = Just now}
+            cacheRealOnlineResult driverId day result
+            pure (day, result, Nothing, False)
+        else do
+          mbWatermark <- getOnlinePingWatermark driverId
+          let cachedLastPing = mbCached >>= (.lastPingAt)
+              continuesToday = isJust cachedLastPing && mbWatermark == cachedLastPing
+              sliceFrom = case mbWatermark of
+                Just watermark
+                  | watermark < fromDate -> max (addUTCTime (negate maxCatchUp) fromDate) watermark
+                  | continuesToday -> watermark
+                _ -> fromDate
+          -- Slice starts AT the watermark ping so the seam gap is counted exactly once.
+          samples <- fetchSamples sliceFrom
+          -- A long catch-up can hit the row cap (ts ascending) before reaching today: the campaign
+          -- slice and watermark stop at the last fetched ping (the next refresh continues from it),
+          -- and today's totals come from their own fetch so the response is not short.
+          todaySamples <-
+            if sliceFrom < fromDate && length samples >= pingFetchLimit
+              then fetchSamples fromDate
+              else pure $ filter ((>= fromDate) . fst) samples
+          let sliceIvals = creditedOnlineIntervalsUtc maxGapSeconds samples
+              todayBase = if continuesToday && Just sliceFrom == cachedLastPing then mbCached else Nothing
+              todayComputed = computeFromPings maxGapSeconds todaySamples
+              result = (maybe todayComputed (`mergeResults` todayComputed) todayBase) {lastUpdatedAt = Just now}
+              campaignSlice = (addUTCTime tz sliceFrom, map toLocal sliceIvals)
+          cacheRealOnlineResult driverId day result
+          whenJust (fst <$> listToMaybe (reverse samples)) $ setOnlinePingWatermark driverId
+          pure (day, result, Just campaignSlice, True)
+
+-- | Longest catch-up after a driver has not refreshed for a while (covers a monthly period).
+maxCatchUp :: NominalDiffTime
+maxCatchUp = 31 * 86400
+
+-- | Extend the cached running total with an incremental slice fetched from the cached watermark
+-- (inclusive): the watermark ping itself was already counted, hence (slicePingCount - 1).
+mergeResults :: OnlineTimeResult -> OnlineTimeResult -> OnlineTimeResult
+mergeResults cached slice =
+  let onlineS = cached.onlineSeconds + slice.onlineSeconds
+   in OnlineTimeResult
+        { onlineSeconds = onlineS,
+          onlineHours = fromIntegral onlineS / 3600,
+          onRideSeconds = cached.onRideSeconds + slice.onRideSeconds,
+          excludedGapSeconds = cached.excludedGapSeconds + slice.excludedGapSeconds,
+          pingCount = cached.pingCount + max 0 (slice.pingCount - 1),
+          firstPingAt = maybe slice.firstPingAt Just cached.firstPingAt,
+          lastPingAt = maybe cached.lastPingAt Just slice.lastPingAt,
+          lastUpdatedAt = cached.lastUpdatedAt
+        }
 
 -- | Pure gap-sum over a driver's ts-ascending (timestamp, rideStatus) pings.
 computeFromPings :: Int -> [(UTCTime, Maybe CHDriverEda.Status)] -> OnlineTimeResult
@@ -226,7 +283,8 @@ computeFromPings maxGapSeconds samples =
           excludedGapSeconds = round excludedSec,
           pingCount = length samples,
           firstPingAt = fst <$> listToMaybe samples,
-          lastPingAt = case samples of [] -> Nothing; xs -> Just (fst (last xs))
+          lastPingAt = case samples of [] -> Nothing; xs -> Just (fst (last xs)),
+          lastUpdatedAt = Nothing
         }
   where
     step :: (Double, Double, Double) -> ((UTCTime, Maybe CHDriverEda.Status), (UTCTime, Maybe CHDriverEda.Status)) -> (Double, Double, Double)
@@ -277,3 +335,109 @@ cacheRealOnlineResult driverId day res =
 
 getRealOnlineResult :: Id DP.Person -> Time.Day -> Environment.Flow (Maybe OnlineTimeResult)
 getRealOnlineResult driverId day = Redis.safeGet (mkRealOnlineKey driverId day)
+
+-- Last ping fetched by any refresh (UTC), across days: the next refresh fetches only after it.
+
+mkOnlinePingWatermarkKey :: Id DP.Person -> Text
+mkOnlinePingWatermarkKey driverId = "driver-offer:OnlinePingWatermark:{" <> driverId.getId <> "}"
+
+getOnlinePingWatermark :: Redis.HedisFlow m r => Id DP.Person -> m (Maybe UTCTime)
+getOnlinePingWatermark driverId = Redis.safeGet (mkOnlinePingWatermarkKey driverId)
+
+setOnlinePingWatermark :: Redis.HedisFlow m r => Id DP.Person -> UTCTime -> m ()
+setOnlinePingWatermark driverId ts = Redis.setExp (mkOnlinePingWatermarkKey driverId) ts campaignIntervalsKeyExpiry
+
+-- | After a failed campaign sync: move the watermark back (never forward) so the next refresh
+-- re-fetches those pings. Replaying is harmless: the period union is idempotent, campaign
+-- writes are raise-only, and today's totals recompute from midnight when the watermark no
+-- longer matches their cache.
+rewindOnlinePingWatermark :: Redis.HedisFlow m r => Id DP.Person -> UTCTime -> m ()
+rewindOnlinePingWatermark driverId ts = do
+  current <- getOnlinePingWatermark driverId
+  when (maybe True (> ts) current) $ setOnlinePingWatermark driverId ts
+
+-- | Campaign period's credited local intervals so far (merged), keyed by its period key
+-- (Day:/Week:/Month:…). Refresh unions only new pings in and recomputes minutes from the
+-- union: a repeated slice changes nothing, and minutes are floored per continuous stretch
+-- (adding per-refresh deltas would lose up to a minute at every refresh seam).
+-- Stored as a Redis set (SADD is atomic, so refresh and settle can add concurrently without
+-- losing each other's intervals); merged on read. A zero-length member (t, t) marks "every
+-- ping from t on is in the set" (slices are contiguous from there via the ping watermark);
+-- merging drops it, so it never adds minutes.
+-- The same key string can name different windows for different campaigns (Month: anchors
+-- clamp to month end), so the result is clipped to this campaign's own period window.
+-- Settle uses this lenient form: the new intervals count even if the write failed.
+unionCampaignPeriodIntervals ::
+  Redis.HedisFlow m r =>
+  Id DP.Person ->
+  UTCTime -> -- cjm.startDate (local-naive)
+  Text -> -- periodKey
+  Maybe UTCTime -> -- local point from which this delivery covers every ping (Nothing: unknown)
+  [(UTCTime, UTCTime)] -> -- new local intervals inside that period
+  m [(UTCTime, UTCTime)]
+unionCampaignPeriodIntervals driverId campaignStartDate periodKey mbCoveredFrom newIvals =
+  snd <$> unionCampaignPeriodIntervalsChecked driverId campaignStartDate periodKey mbCoveredFrom newIvals
+
+-- | Refresh sync form: throws when the new intervals did not reach Redis (sAddExp only logs a
+-- failed write), so the sync fails and rewinds the watermark instead of the next refresh
+-- skipping pings the set never stored.
+unionCampaignPeriodIntervalsStored ::
+  Redis.HedisFlow m r =>
+  Id DP.Person ->
+  UTCTime ->
+  Text ->
+  Maybe UTCTime ->
+  [(UTCTime, UTCTime)] ->
+  m [(UTCTime, UTCTime)]
+unionCampaignPeriodIntervalsStored driverId campaignStartDate periodKey mbCoveredFrom newIvals = do
+  (stored, ivals) <- unionCampaignPeriodIntervalsChecked driverId campaignStartDate periodKey mbCoveredFrom newIvals
+  unless stored $
+    throwError $ InternalError ("Campaign online intervals not stored for " <> periodKey)
+  pure ivals
+
+-- | (new intervals are in the stored set, clipped union).
+unionCampaignPeriodIntervalsChecked ::
+  Redis.HedisFlow m r =>
+  Id DP.Person ->
+  UTCTime ->
+  Text ->
+  Maybe UTCTime ->
+  [(UTCTime, UTCTime)] ->
+  m (Bool, [(UTCTime, UTCTime)])
+unionCampaignPeriodIntervalsChecked driverId campaignStartDate periodKey mbCoveredFrom newIvals = do
+  let mbStart = Period.periodInclusiveStartFromKey periodKey
+      marker = (\c -> let c' = maybe c (max c) mbStart in (c', c')) <$> mbCoveredFrom
+      -- Merged before storing: one member per continuous stretch, not per ping gap.
+      newMerged = Window.mergeTouchingIntervals newIvals
+      members = maybeToList marker <> newMerged
+  unless (null members) $
+    Redis.sAddExp (mkCampaignIntervalsKey driverId periodKey) members campaignIntervalsKeyExpiry
+  -- newMerged is unioned in locally too: sAddExp only logs a failed write.
+  stored <- Redis.sMembers (mkCampaignIntervalsKey driverId periodKey)
+  let storedMerged = Window.mergeTouchingIntervals stored
+      merged = Window.mergeTouchingIntervals (stored <> newMerged)
+      clipped = case (mbStart, Period.periodExclusiveEndFromKeyForCampaign campaignStartDate periodKey) of
+        (Just startLocal, Just endLocalExclusive) ->
+          mapMaybe
+            ( \(s, e) ->
+                let s' = max s startLocal
+                    e' = min e endLocalExclusive
+                 in if s' < e' then Just (s', e') else Nothing
+            )
+            merged
+        _ -> merged
+  pure (merged == storedMerged, clipped)
+
+-- | Earliest local point from which the period's set holds every ping (see the marker above).
+campaignPeriodCoveredFrom :: Redis.HedisFlow m r => Id DP.Person -> Text -> m (Maybe UTCTime)
+campaignPeriodCoveredFrom driverId periodKey = do
+  members <- Redis.sMembers (mkCampaignIntervalsKey driverId periodKey)
+  pure $ case [s | (s, e) <- members, s == e] of
+    [] -> Nothing
+    markers -> Just (minimum markers)
+
+mkCampaignIntervalsKey :: Id DP.Person -> Text -> Text
+mkCampaignIntervalsKey driverId periodKey = "driver-offer:CampaignOnlineIntervalSet:{" <> driverId.getId <> "}:" <> periodKey
+
+campaignIntervalsKeyExpiry :: Redis.ExpirationTime
+campaignIntervalsKeyExpiry = 3024000 -- 35 days (covers a monthly period)
