@@ -84,6 +84,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
+import "rider-app" SharedLogic.Scheduler.Jobs.SosTicketRetry
 import "rider-app" SharedLogic.Scheduler.Jobs.UnblockCustomer
 import "rider-app" SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
 import "rider-app" SharedLogic.Scheduler.Jobs.UpdateCrisUtsData
@@ -150,6 +151,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env sendCallPoliceApi
           & putJobHandlerInListWrapper flowRt env checkExotelCallStatusAndNotifyBPP
           & putJobHandlerInListWrapper flowRt env sendSafetyCSAlert
+          & putJobHandlerInListWrapper flowRt env sendSosTicketRetry
           & putJobHandlerInListWrapper flowRt env sendCustomerRefund
           & putJobHandlerInListWrapper flowRt env sendScheduledRidePopupToRider
           & putJobHandlerInListWrapper flowRt env executePaymentIntentJob
