@@ -33,6 +33,12 @@ module Domain.Action.UI.Ride.Common
     setRentalStopsVersion,
     makeStop,
     getWaitingChargeInfo,
+    buildDriverRideResItem,
+    effectiveCallingOption,
+    mayDialDirectly,
+    allowsDirectCalling,
+    getRiderNumbers,
+    resolveCallingNumber,
   )
 where
 
@@ -40,7 +46,7 @@ import qualified BecknV2.OnDemand.FareBreakup.Core as Fields
 import BecknV2.OnDemand.FareBreakup.SubItems (FareUIComponent (..), FareUIComponentType (..), FareUISection (..), FareUISubItem (..), computeFareBreakupLines)
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
-import Control.Monad (forM, mfilter, unless)
+import Control.Monad (forM, mfilter, unless, when)
 import Data.Aeson (FromJSON, ToJSON)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Types as A
@@ -59,6 +65,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime, diffUTCTime)
 import qualified Domain.Action.UI.Location as DLocUI
+import qualified Domain.Action.UI.RideDetails as RD
 import qualified Domain.Action.UI.RideEvidence as RideEvidence
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
@@ -83,6 +90,7 @@ import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.OnUpdate (RentalStop (..))
 import qualified Domain.Types.ParcelType as DParcel
 import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Rating as DRating
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as RD
@@ -96,12 +104,14 @@ import Environment (Flow)
 import qualified Environment as Env
 import GHC.Generics (Generic)
 import Kernel.Beam.Functions (runInReplica)
+import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Maps as Maps
 import qualified Kernel.External.Types as KET
 import Kernel.Prelude (MonadMask, asks, finally, readMaybe, roundToIntegral, safeInit, threadDelay)
 import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Storage.InMem as IM
+import qualified Kernel.Types.Beckn.Domain as Domain
 import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Common (BaseUrl, Centesimal, Distance, EncFlow, EsqDBFlow, HighPrecMeters, Meters, Minutes, MonadFlow, Months, Seconds, convertHighPrecMetersToDistance, convertMetersToDistance)
 import Kernel.Types.Confidence (Confidence)
@@ -109,8 +119,8 @@ import qualified Kernel.Types.Distance as Fields
 import Kernel.Types.Id
 import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
-import Kernel.Utils.Common (fromMaybeM, logError, throwError, withTryCatch)
-import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Kernel.Utils.Common (Log, fromMaybeM, logError, logWarning, throwError, withTryCatch)
+import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSL
@@ -131,18 +141,24 @@ import qualified SharedLogic.RideFootnotes as RFN
 import SharedLogic.Settlement (driverTaxRates, netTaxExclusive, netTaxInclusive, netTotalTaxInclusive)
 import SharedLogic.Type (BillingCategory)
 import Storage.Beam.SpecialZone ()
+import qualified Storage.CachedQueries.BapMetadata as CQSM
+import qualified Storage.CachedQueries.Exophone as CQExophone
 import qualified Storage.CachedQueries.Translations as CQTranslations
+import qualified Storage.CachedQueries.ValueAddNP as CQVAN
+import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.FareParameters as SQFP
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.LocationMapping as QLM
+import qualified Storage.Queries.Rating as QR
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.RideDetails as QRD
 import qualified Storage.Queries.RiderDetails as QRiderDetails
 import qualified Storage.Queries.StopInformation as QSI
 import Tools.DynamicLogic (getAppDynamicLogic)
-import Tools.Error (GenericError (InvalidRequest), LocationMappingError (..))
+import Tools.Error (GenericError (InvalidRequest), LocationMappingError (..), VehicleError (VehicleNotFound))
 import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Tools
 import Prelude hiding (id)
@@ -1196,3 +1212,103 @@ mkLocationFromLocationMapping bookingId order = do
   case locMap of
     Nothing -> pure Nothing
     Just locMap_ -> QLoc.findById locMap_.locationId
+
+effectiveCallingOption :: (Monad m, Log m) => DTConf.TransporterConfig -> m DTConf.CallingOption
+effectiveCallingOption transporterConfig = case transporterConfig.callingMode of
+  Nothing -> pure legacyOption
+  Just mode -> case readMaybe (T.unpack mode) of
+    Just option -> pure option
+    Nothing -> do
+      logWarning $ "Unknown calling_mode " <> mode <> ", using AnonymousCall, merchantOperatingCityId: " <> transporterConfig.merchantOperatingCityId.getId
+      pure DTConf.AnonymousCall
+  where
+    legacyOption
+      | transporterConfig.forceDirectCalling == Just True = DTConf.ForceDirectCall
+      | otherwise = fromMaybe DTConf.AnonymousCall transporterConfig.driverCallingOption
+
+mayDialDirectly :: DTConf.CallingOption -> Maybe Bool -> Maybe Bool -> Bool
+mayDialDirectly option snapshot live = case option of
+  DTConf.ForceDirectCall -> True
+  DTConf.DirectCall -> snapshot == Just True && live == Just True
+  DTConf.DualCall -> snapshot == Just True && live == Just True
+  DTConf.AnonymousCall -> False
+
+allowsDirectCalling :: DTConf.CallingOption -> Bool
+allowsDirectCalling option = case option of
+  DTConf.AnonymousCall -> False
+  DTConf.DirectCall -> True
+  DTConf.DualCall -> True
+  DTConf.ForceDirectCall -> True
+
+getRiderNumbers ::
+  (Esq.EsqDBReplicaFlow m r, EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
+  DRB.Booking ->
+  DTConf.CallingOption ->
+  m (Maybe (Text, Text, Bool))
+getRiderNumbers booking option
+  | not (allowsDirectCalling option) = pure Nothing
+  | otherwise =
+    case booking.riderId of
+      Nothing -> pure Nothing
+      Just riderId -> do
+        mbRider <- QRiderDetails.findById riderId
+        case mbRider of
+          Nothing -> pure Nothing
+          Just rider -> do
+            bareNumber <- decrypt rider.mobileNumber
+            when (option == DTConf.ForceDirectCall && rider.consentToShareMobileNumber == Just False) $
+              logWarning $ "ForceDirectCall overriding rider opt-out, merchantOperatingCityId: " <> booking.merchantOperatingCityId.getId
+            pure $ Just (bareNumber, rider.mobileCountryCode, mayDialDirectly option booking.numberShareConsent rider.consentToShareMobileNumber)
+
+resolveCallingNumber ::
+  (Esq.EsqDBReplicaFlow m r, EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
+  DRB.Booking ->
+  DRide.Ride ->
+  DTConf.CallingOption ->
+  Text ->
+  m ResolvedCalling
+resolveCallingNumber booking ride option exoPhone = do
+  let activeRide = ride.status `notElem` [DRide.COMPLETED, DRide.CANCELLED]
+  mbNumbers <-
+    if activeRide
+      then getRiderNumbers booking option
+      else pure Nothing
+  let anonymous = CallingNumberAPIEntity {number = exoPhone, countryCode = Nothing, numberType = ANONYMOUS}
+  pure $ case mbNumbers of
+    Nothing ->
+      ResolvedCalling {riderMobileNumber = Nothing, callingNumber = anonymous}
+    Just (bareNumber, riderCountryCode, dialDirectly) ->
+      ResolvedCalling
+        { riderMobileNumber = Just bareNumber,
+          callingNumber =
+            if dialDirectly
+              then CallingNumberAPIEntity {number = bareNumber, countryCode = Just riderCountryCode, numberType = DIRECT}
+              else anonymous
+        }
+
+buildDriverRideResItem ::
+  Bool ->
+  Id DP.Person ->
+  DI.DriverInformation ->
+  KET.Language ->
+  Maybe EarningsLabels ->
+  Maybe DTConf.TransporterConfig ->
+  (DRide.Ride, DRB.Booking) ->
+  Flow DriverRideRes
+buildDriverRideResItem fetchPassengers driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking) = do
+  rideDetail <- runInReplica $ QRD.findById ride.id >>= fromMaybeM (VehicleNotFound driverId.getId)
+  rideRating <- runInReplica $ QR.findRatingForRide ride.id
+  driverNumber <- RD.getDriverNumber rideDetail
+  mbExophone <- listToMaybe <$> getConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing, exophoneType = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
+  bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id booking.bapId) Domain.MOBILITY
+  callingOption <- maybe (pure DTConf.AnonymousCall) effectiveCallingOption transporterConfig
+  resolvedCalling <- resolveCallingNumber booking ride callingOption (mkExoPhone mbExophone booking)
+  isValueAddNP <- CQVAN.isValueAddNP booking.bapId
+  stopsInfo <- if (fromMaybe False ride.hasStops) then QSI.findAllByRideId ride.id else return []
+  let goHomeReqId = ride.driverGoHomeRequestId
+  bookingCityConfig <-
+    if ((.merchantOperatingCityId) <$> transporterConfig) == Just booking.merchantOperatingCityId
+      then pure transporterConfig
+      else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+  passengers <- runPassengersFor fetchPassengers ride booking
+  mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTConf.showRoutePerRequest) (bookingCityConfig >>= DTConf.enableManualArrival) passengers

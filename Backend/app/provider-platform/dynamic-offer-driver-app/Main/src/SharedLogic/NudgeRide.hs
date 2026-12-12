@@ -1,12 +1,17 @@
+{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
+
 module SharedLogic.NudgeRide
   ( NudgePayoutConfig (..),
     nudgeRideTtlSeconds,
     getPayoutConfigFromCohort,
     createNudgeBookingAndRide,
+    createNudgeBookingAndRideInDB,
     triggerNudgeRidePayout,
   )
 where
 
+import qualified Data.Aeson as Ae
+import qualified Data.Aeson.KeyMap as AKM
 import qualified Domain.Action.UI.Maps as DMaps
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.Common as DTC
@@ -22,6 +27,7 @@ import qualified Domain.Types.Vehicle as DVeh
 import Environment
 import Kernel.External.Maps (LatLong (..))
 import qualified Kernel.External.Maps as Maps
+import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -39,25 +45,19 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRideD
 import qualified Tools.Notifications as TN
 
+-- | Send the demand-nudge overlay to the driver. Booking and Ride are NOT
+-- created here — they are deferred to StartNudge when the driver accepts.
+-- Estimated fare, distance and hotspot coordinates are merged into the
+-- overlay's reqBody so the driver app can display the offer.
 createNudgeBookingAndRide ::
-  Merchant ->
   Person ->
-  DVeh.Vehicle ->
   Id DMOC.MerchantOperatingCity ->
   LatLong ->
   LatLong ->
   DTMO.Overlay ->
-  Maybe Meters -> -- road distance from OSRM; Nothing → haversine fallback
-  Flow (DBooking.Booking, DRide.Ride)
-createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLoc hotspotLoc overlay mbRoadDist = do
-  now <- getCurrentTime
-  bookingId <- Id <$> generateGUID
-  fareParamsId <- Id <$> generateGUID
-  transactionId <- generateGUID
-  quoteId <- generateGUID
-  fromLocId <- Id <$> generateGUID
-  toLocId <- Id <$> generateGUID
-
+  Maybe Meters ->
+  Flow ()
+createNudgeBookingAndRide driver merchantOpCityId driverLoc hotspotLoc overlay mbRoadDist = do
   mbPayoutCfg <- getPayoutConfigFromCohort (cast driver.id)
   let estimatedDistMeters = fromMaybe (highPrecMetersToMeters (distanceBetweenInMeters driverLoc hotspotLoc)) mbRoadDist
       routeDistanceKm = fromIntegral estimatedDistMeters.getMeters / 1000.0 :: Double
@@ -66,7 +66,62 @@ createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLoc hot
           realToFrac (max 0.0 (routeDistanceKm - cfg.bufferDistanceKm)) * cfg.payoutAmountPerKm
         Nothing -> 0
 
-  -- Build FareParameters
+  nudgeId <- generateGUID
+
+  let baseReq = TN.mkOverlayReq overlay :: FCM.FCMOverlayReq
+      baseMap = case baseReq.reqBody of
+        Ae.Object o -> o
+        _ -> AKM.empty
+      enrichedReq =
+        (baseReq :: FCM.FCMOverlayReq)
+          { FCM.reqBody =
+              Ae.Object $
+                AKM.insert "estimatedFare" (Ae.toJSON estimatedFare) $
+                  AKM.insert "estimatedDistanceMeters" (Ae.toJSON estimatedDistMeters.getMeters) $
+                    AKM.insert "hotspotLat" (Ae.toJSON hotspotLoc.lat) $
+                      AKM.insert
+                        "hotspotLon"
+                        (Ae.toJSON hotspotLoc.lon)
+                        baseMap
+          }
+
+  TN.sendDemandNudgeOverlay merchantOpCityId driver enrichedReq $
+    TN.DemandNudgeEntityData
+      { location = hotspotLoc,
+        nudgeId = nudgeId
+      }
+
+-- | Create all DB entities for a nudge ride. Called from the StartNudge
+-- handler once the driver accepts. The supplied rideId (the nudgeId echoed
+-- back from the overlay) is used as the ride's primary key so that subsequent
+-- CompleteNudge / CancelNudge calls can look up the same ride.
+createNudgeBookingAndRideInDB ::
+  Merchant ->
+  Person ->
+  DVeh.Vehicle ->
+  Id DMOC.MerchantOperatingCity ->
+  LatLong -> -- driverLoc (start point)
+  LatLong -> -- hotspotLoc (destination)
+  Id DRide.Ride -> -- pre-generated nudgeId becomes the ride ID
+  Maybe Meters ->
+  Flow (DBooking.Booking, DRide.Ride)
+createNudgeBookingAndRideInDB merchant driver vehicle merchantOpCityId driverLoc hotspotLoc rideId mbRoadDist = do
+  now <- getCurrentTime
+  mbPayoutCfg <- getPayoutConfigFromCohort (cast driver.id)
+  bookingId <- Id <$> generateGUID
+  fareParamsId <- Id <$> generateGUID
+  transactionId <- generateGUID
+  quoteId <- generateGUID
+  fromLocId <- Id <$> generateGUID
+  toLocId <- Id <$> generateGUID
+
+  let estimatedDistMeters = fromMaybe (highPrecMetersToMeters (distanceBetweenInMeters driverLoc hotspotLoc)) mbRoadDist
+      routeDistanceKm = fromIntegral estimatedDistMeters.getMeters / 1000.0 :: Double
+      estimatedFare = case mbPayoutCfg of
+        Just cfg ->
+          realToFrac (max 0.0 (routeDistanceKm - cfg.bufferDistanceKm)) * cfg.payoutAmountPerKm
+        Nothing -> 0
+
   let fareParams =
         DFP.FareParameters
           { id = fareParamsId,
@@ -323,7 +378,16 @@ createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLoc hot
   QBooking.createBooking booking
 
   let otp = "0000"
-  ride <- SLRide.buildRide driver booking Nothing otp Nothing Nothing Nothing now vehicle False (Just True) Nothing Nothing Nothing Nothing Nothing Nothing
+  rideWithAutoId <- SLRide.buildRide driver booking Nothing otp Nothing Nothing Nothing now vehicle False (Just True) Nothing Nothing Nothing Nothing Nothing Nothing
+  -- Override the auto-generated ride ID with the pre-announced nudgeId so that
+  -- CompleteNudge / CancelNudge can look up this ride using the same nudgeId.
+  trackingUrl <- SLRide.buildTrackingUrl rideId
+  let ride =
+        rideWithAutoId
+          { DRide.id = rideId,
+            DRide.trackingUrl = trackingUrl,
+            DRide.nudgeRideMetadata = Just (Ae.object ["isNudgeRide" Ae..= True])
+          }
   rideDetails <- SLRide.buildRideDetails booking ride driver vehicle
   QRide.createRide ride
   QRideD.create rideDetails
@@ -332,13 +396,6 @@ createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLoc hot
   let cleanupTime = addUTCTime (fromIntegral nudgeRideTtlSeconds) now
   QAllJ.createJobByTime @_ @'CompleteStaleNudgeRide (Just merchant.id) (Just merchantOpCityId) cleanupTime $
     CompleteStaleNudgeRideJobData {rideId = ride.id, driverId = driver.id}
-
-  -- Send overlay notification to driver
-  TN.sendDemandNudgeOverlay merchantOpCityId driver (TN.mkOverlayReq overlay) $
-    TN.DemandNudgeEntityData
-      { location = hotspotLoc,
-        nudgeId = ride.id.getId
-      }
 
   pure (booking, ride)
 

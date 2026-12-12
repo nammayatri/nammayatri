@@ -976,7 +976,7 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
               then pure False
               else do
-                when (fromMaybe False ((.onNudgeRide) =<< mbFreshPoolData)) $
+                when (fromMaybe True ((.onNudgeRide) =<< mbFreshPoolData)) $
                   NudgeRide.endNudgeRideForAutoAssign (cast driverId)
                 sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime True driverPoolCfg.autoAssignMaxPickupDistance Nothing dp
                 -- Nested try: a failure after the SRFD row exists must retract it, otherwise the

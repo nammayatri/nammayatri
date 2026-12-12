@@ -11,9 +11,8 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
-import qualified SharedLogic.External.LocationTrackingService.Types as Fields
+import SharedLogic.External.LocationTrackingService.Types (QueueDriverPositionResp (..))
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import Tools.Error
 
 data QueueRankResponse = QueueRankResponse
@@ -27,19 +26,19 @@ data QueueRankResponse = QueueRankResponse
 mkDriverAirportDropKey :: Text -> Text
 mkDriverAirportDropKey did = "Driver:AirportDrop:" <> did
 
--- Driver is prioritized if they have an active fleet association or completed an airport drop within the last 30 min.
+-- Driver is prioritized if they completed an airport drop within the last 30 min.
 checkDriverProgramMembership :: Id DP.Person -> Environment.Flow (Maybe Bool)
 checkDriverProgramMembership driverId = do
-  mbAssoc <- QFDA.findByDriverId driverId True
   mbAirportDrop <- Redis.get (mkDriverAirportDropKey driverId.getId)
-  pure $ Just $ isJust mbAssoc || (mbAirportDrop == Just True)
+  pure $ Just $ mbAirportDrop == Just True
 
 getQueuePosition ::
   (Id DP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Text ->
   Text ->
+  Bool ->
   Environment.Flow QueueRankResponse
-getQueuePosition (driverId, merchantId, merchantOpCityId) specialLocationId vehicleType = do
+getQueuePosition (driverId, merchantId, merchantOpCityId) specialLocationId vehicleType isCampaign = do
   driverInfo <- QDI.findById driverId >>= fromMaybeM DriverInfoNotFound
   now <- getCurrentTime
   enableForAirport <- QDI.resolveAirportRestriction now driverInfo
@@ -53,7 +52,7 @@ getQueuePosition (driverId, merchantId, merchantOpCityId) specialLocationId vehi
             isPrioritized = Nothing
           }
     else do
-      mbIsPrioritized <- checkDriverProgramMembership driverId
+      mbIsPrioritized <- if isCampaign then pure (Just True) else checkDriverProgramMembership driverId
       case mbIsPrioritized of
         Just True -> do
           assigned <- SZQ.assignPickupGateForPrioritizedDriver driverId merchantId merchantOpCityId specialLocationId vehicleType

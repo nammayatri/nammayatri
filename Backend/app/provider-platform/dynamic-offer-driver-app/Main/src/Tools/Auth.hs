@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 module Tools.Auth where
 
@@ -42,6 +43,12 @@ import Servant hiding (throwError)
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.RegistrationToken as QR
 import Tools.Error
+
+instance
+  SanitizedUrl (sub :: Type) =>
+  SanitizedUrl (QueryFlag sym :> sub)
+  where
+  getSanitizedUrl _ = getSanitizedUrl (Proxy :: Proxy sub)
 
 instance
   SanitizedUrl (sub :: Type) =>
