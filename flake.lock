@@ -911,11 +911,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796984233,
-        "narHash": "sha256-CECmot4G6JEZY1OBXby4W9XNvSargpRqUON9CeQLO+4=",
+        "lastModified": 1795695487,
+        "narHash": "sha256-mLxJzbOOXzvOi7bje7QF7hFYBDN+5jrgOQS9yphyzsE=",
         "owner": "nammayatri",
         "repo": "euler-hs",
-        "rev": "f25a843d4b8413da42e261dfedd1018c4ab50474",
+        "rev": "b8fef669db6dd6562ae4172965895735185d7bf4",
         "type": "github"
       },
       "original": {
@@ -6428,11 +6428,11 @@
         "prometheus-haskell": "prometheus-haskell_2"
       },
       "locked": {
-        "lastModified": 1796755514,
-        "narHash": "sha256-agRVHd1nOVgv4jHC2CLe7p+9W0HGhL96dzk3Tnr9rEg=",
+        "lastModified": 1797071834,
+        "narHash": "sha256-u6HnZDhZV6DCIvgeGKpNeocBdUaJwQpwuXdkGqcoWIE=",
         "owner": "nammayatri",
         "repo": "shared-kernel",
-        "rev": "f72c71a549dcacb4b01217a9bf7085963a900a70",
+        "rev": "e2f81d8072329400aef38fcaa2e7441d1704f9e8",
         "type": "github"
       },
       "original": {
