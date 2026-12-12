@@ -522,7 +522,9 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
   driverStats <- runInReplica $ QDriverStats.findById person.id >>= fromMaybeM DriverInfoNotFound
   -- What ops see: the driver's rows with the fleet's and campaigns' locks applied.
-  mbLocked <- forM vehicle $ \v -> snd <$> DPLocks.withPreferenceLocks person.merchantOperatingCityId (DPLocks.DriverRecords person info v)
+  mbWithLocks <- forM vehicle $ \v -> DPLocks.withPreferenceLocks person.merchantOperatingCityId (DPLocks.DriverRecords person info v)
+  let mbLocked = snd <$> mbWithLocks
+      mbLocks = fst <$> mbWithLocks
   selectedServiceTiers <-
     forM (maybe [] (.selectedServiceTiers) mbLocked) $ \serviceTierType -> do
       let mbServiceTier = find (\vst -> vst.serviceTierType == serviceTierType) cityVehicleServiceTiers
@@ -540,8 +542,9 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   let isACAllowedForDriver = checkIfACAllowedForDriver info (catMaybes serviceTierACThresholds)
   let isVehicleACWorking = maybe False (\locked -> locked.airConditioned /= Just False) mbLocked
   cancellationData <- SCR.getCancellationRateData person.merchantOperatingCityId person.id
-  mbActiveFda <- B.runInReplica $ QFleetDriver.findByDriverId person.id True
-  mbLockedFda <- DPLocks.lockCashRide info mbActiveFda
+  -- The locks already read a fleet driver's link and their fleet's lock row: reuse them.
+  mbActiveFda <- maybe (B.runInReplica $ QFleetDriver.findByDriverId person.id True) (pure . Just) (mbLocks >>= (.fleetAssociation))
+  mbLockedFda <- maybe (DPLocks.lockCashRide info mbActiveFda) (\locks -> pure (DPLocks.withLockedCashRide locks <$> mbActiveFda)) mbLocks
   now <- getCurrentTime
   mbActiveFleetOwnerInfo <- maybe (pure Nothing) (\fda -> B.runInReplica $ QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) mbActiveFda
   driverFleetType <- QFleetDriver.findDriverFleetType info

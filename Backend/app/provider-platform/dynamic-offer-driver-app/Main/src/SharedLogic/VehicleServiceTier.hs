@@ -151,7 +151,22 @@ fetchVehicleTierForDriverWithUsageRestriction ::
   Id DP.Person ->
   Id DMOC.MerchantOperatingCity ->
   m [(DVST.VehicleServiceTier, Bool)]
-fetchVehicleTierForDriverWithUsageRestriction mode mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId = do
+fetchVehicleTierForDriverWithUsageRestriction = fetchVehicleTierForDriverWithTags Nothing
+
+-- | 'fetchVehicleTierForDriverWithUsageRestriction' for a caller that already has the driver's tags, so the person is
+-- not read again for them.
+fetchVehicleTierForDriverWithTags ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Maybe (Maybe [LYT.TagNameValueExpiry]) ->
+  ServiceTierFilterMode ->
+  Maybe DI.DriverInformation ->
+  Maybe DV.Vehicle ->
+  Maybe DDriverStats.DriverStats ->
+  Maybe [DVST.VehicleServiceTier] ->
+  Id DP.Person ->
+  Id DMOC.MerchantOperatingCity ->
+  m [(DVST.VehicleServiceTier, Bool)]
+fetchVehicleTierForDriverWithTags mbKnownTags mode mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId = do
   driverInfo <- maybe (QDI.findById personId >>= fromMaybeM DriverInfoNotFound) pure mbDriverInfo
   vehicle <- maybe (QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)) pure mbVehicle
   driverStats <- maybe (QDriverStats.findById personId) (pure . Just) mbDriverStats
@@ -163,7 +178,7 @@ fetchVehicleTierForDriverWithUsageRestriction mode mbDriverInfo mbVehicle mbDriv
   -- need it; the real dispatch-time hard gate is enforced independently regardless.
   driverTag <- case mode of
     SelectedServiceTiers -> pure Nothing
-    _ -> (.driverTag) <$> (QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId))
+    _ -> maybe ((.driverTag) <$> (QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId))) pure mbKnownTags
   mbPermitRegions <- fetchPermitRegionsIfNeeded cityServiceTiers personId
   now <- getCurrentTime
   pure $ selectVehicleTierForDriverWithUsageRestriction mode driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions now
@@ -213,21 +228,39 @@ recomputedServiceTiers ::
   Id DP.Person ->
   Id DMOC.MerchantOperatingCity ->
   m [DTC.ServiceTierType]
-recomputedServiceTiers mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId = do
+recomputedServiceTiers = recomputedServiceTiersWithTags Nothing
+
+-- | 'recomputedServiceTiers' for a caller that already has the driver's tags, so the person is not read again for them.
+recomputedServiceTiersWithTags ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Maybe (Maybe [LYT.TagNameValueExpiry]) ->
+  Maybe DI.DriverInformation ->
+  Maybe DV.Vehicle ->
+  Maybe DDriverStats.DriverStats ->
+  Maybe [DVST.VehicleServiceTier] ->
+  Id DP.Person ->
+  Id DMOC.MerchantOperatingCity ->
+  m [DTC.ServiceTierType]
+recomputedServiceTiersWithTags mbKnownTags mbDriverInfo mbVehicle mbDriverStats mbCityServiceTiers personId merchantOpCityId = do
   driverInfo <- maybe (QDI.findById personId >>= fromMaybeM DriverInfoNotFound) pure mbDriverInfo
   vehicle <- maybe (QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)) pure mbVehicle
   driverStats <- maybe (QDriverStats.findById personId) (pure . Just) mbDriverStats
   cityServiceTiers <- maybe (CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing) pure mbCityServiceTiers
-  driverTag <- (.driverTag) <$> (QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId))
+  driverTag <- maybe ((.driverTag) <$> (QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId))) pure mbKnownTags
   mbPermitRegions <- fetchPermitRegionsIfNeeded cityServiceTiers personId
-  now <- getCurrentTime
-  let keptSelected =
-        [ vst.serviceTierType
-          | (vst, restricted) <- selectVehicleTierForDriverWithUsageRestriction SelectedServiceTiers driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions now,
-            not restricted
-        ]
-      eligibleRatingGated = eligibleRatingGatedTiers driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions now
-  pure $ nub (keptSelected <> eligibleRatingGated)
+  recomputedTiersFrom driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions <$> getCurrentTime
+
+-- | What 'recomputedServiceTiers' works out, from data already read.
+recomputedTiersFrom :: DI.DriverInformation -> DV.Vehicle -> [DVST.VehicleServiceTier] -> Maybe DDriverStats.DriverStats -> Maybe [LYT.TagNameValueExpiry] -> Maybe [Text] -> UTCTime -> [DTC.ServiceTierType]
+recomputedTiersFrom driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions now =
+  nub (keptSelected <> eligibleRatingGated)
+  where
+    keptSelected =
+      [ vst.serviceTierType
+        | (vst, restricted) <- selectVehicleTierForDriverWithUsageRestriction SelectedServiceTiers driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions now,
+          not restricted
+      ]
+    eligibleRatingGated = eligibleRatingGatedTiers driverInfo vehicle cityServiceTiers driverStats driverTag mbPermitRegions now
 
 -- | Tiers that define a vehicleRating threshold are eligibility-driven, not
 -- opt-in: membership is decided purely by the current checks (allowed variant,

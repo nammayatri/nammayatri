@@ -1129,7 +1129,6 @@ library
       Storage.Queries.DriverOperatorAssociationExtra
       Storage.Queries.DriverPanCardExtra
       Storage.Queries.DriverPlanExtra
-      Storage.Queries.DriverPreferenceLockExtra
       Storage.Queries.DriverProfileQuestionsExtra
       Storage.Queries.DriverQuote.Internal
       Storage.Queries.DriverQuoteExtra

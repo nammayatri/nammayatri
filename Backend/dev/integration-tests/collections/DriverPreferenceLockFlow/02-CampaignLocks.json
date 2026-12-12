@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "CampaignPreferencePolicy - campaign driver preference locks",
+    "name": "DriverPreferenceLock - campaign locks",
     "description": "A campaign (MG) locks driver booking preferences (PR #17843): campaign policy save + validation, the member's tier screen preferenceControls, a driver write the campaign lock blocks, the fleet auto-assign switch for a member, and the lock lifting on unassign.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -79,7 +79,8 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('fleet_token', pm.response.json().authToken);"
             ]
           }
         }
@@ -128,6 +129,38 @@
           }
         ],
         "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleetOperatorInfo?mobileNumber={{_test_fleet_mobile}}&mobileCountryCode={{country_code_encoded}}"
+      }
+    },
+    {
+      "name": "03b - Enable Fleet Owner",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/account/verifyAccount",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{fleet_owner_id}}\",\n  \"status\": \"Approved\"\n}"
+        }
       }
     },
     {
@@ -223,31 +256,7 @@
       }
     },
     {
-      "name": "07 - Enable Driver",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable"
-      }
-    },
-    {
-      "name": "08 - Fleet Adds Driver",
+      "name": "08 - Driver Asks to Join Fleet",
       "event": [
         {
           "listen": "test",
@@ -268,18 +277,50 @@
           },
           {
             "key": "token",
-            "value": "{{dashboard_token}}"
+            "value": "{{driver_token}}"
           }
         ],
-        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/driver/{{driver_id}}/changeFleetOwner",
+        "url": "{{baseURL_namma_P}}/driver/linkToFleet",
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"newFleetOwnerId\": \"{{fleet_owner_id}}\"\n}"
+          "raw": "{\n  \"fleetOwnerId\": \"{{fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\"\n}"
         }
       }
     },
     {
-      "name": "09 - Driver Accepts Fleet",
+      "name": "09 - Fleet Approves Driver",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{fleet_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/approveDriver",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"approve\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "09b - Enable Driver",
       "event": [
         {
           "listen": "test",
@@ -296,10 +337,10 @@
         "header": [
           {
             "key": "token",
-            "value": "{{driver_token}}"
+            "value": "{{dashboard_token}}"
           }
         ],
-        "url": "{{baseURL_namma_P}}/fleet/consent"
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable"
       }
     },
     {
@@ -641,7 +682,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
-              "pm.test('errorCode is PREFERENCE_LOCKED_BY_FLEET', function () { pm.expect(pm.response.json().errorCode).to.eql('PREFERENCE_LOCKED_BY_FLEET'); });",
+              "pm.test('errorCode is DRIVER_PREFERENCE_LOCKED', function () { pm.expect(pm.response.json().errorCode).to.eql('DRIVER_PREFERENCE_LOCKED'); });",
               "pm.test('message names the campaign', function () { pm.expect(pm.response.json().errorMessage).to.eql('Your campaign manages this setting'); });"
             ]
           }

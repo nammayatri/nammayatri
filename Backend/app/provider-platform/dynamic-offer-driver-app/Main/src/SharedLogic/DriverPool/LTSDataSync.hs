@@ -9,8 +9,9 @@ module SharedLogic.DriverPool.LTSDataSync
   )
 where
 
-import Data.List (sortOn)
+import Data.List (sort, sortOn)
 import Data.Ord (Down (..))
+import qualified Data.Text as T
 import qualified Data.Time.Calendar as Days
 import Domain.Types.Common (DriverMode)
 import qualified Domain.Types.DriverGoHomeRequest as DDGR
@@ -28,6 +29,7 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Types.Version (CloudType (..), Device, Version)
 import Kernel.Utils.Common
+import qualified Lib.IncentiveJourney.CampaignTag as CampaignTag
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.DriverSupplyCounter as DSC
@@ -105,7 +107,8 @@ data DriverPoolDataUpdate = DriverPoolDataUpdate
     vehicleRating :: SetField (Maybe Double),
     registrationNo :: SetField Text,
     cloudType :: SetField (Maybe CloudType),
-    walletBalance :: SetField (Maybe HighPrecMoney)
+    walletBalance :: SetField (Maybe HighPrecMoney),
+    locksOutdated :: SetField (Maybe Bool)
   }
 
 emptyUpdate :: DriverPoolDataUpdate
@@ -166,7 +169,8 @@ emptyUpdate =
       vehicleRating = Unchanged,
       registrationNo = Unchanged,
       cloudType = Unchanged,
-      walletBalance = Unchanged
+      walletBalance = Unchanged,
+      locksOutdated = Unchanged
     }
 
 -- | Synchronously update driver pool data in Redis/LTS.
@@ -272,7 +276,11 @@ applyUpdate :: Milliseconds -> DriverPoolDataUpdate -> DPD.DriverPoolData -> DPD
 applyUpdate now u d =
   d
     { DPD.lastUpdatedAt = Just now,
-      DPD.locksOutdated = if isJust d.locksCheckedAt && touchesLockableField u then Just True else d.locksOutdated,
+      DPD.locksOutdated = case u.locksOutdated of
+        Set outdated -> outdated
+        Unchanged
+          | lockersChanged u d || (isJust d.locksCheckedAt && touchesLockableField u) -> Just True
+          | otherwise -> d.locksOutdated,
       DPD.active = applyField u.active d.active,
       DPD.mode = applyField u.mode d.mode,
       DPD.onRide = applyField u.onRide d.onRide,
@@ -330,6 +338,22 @@ applyUpdate now u d =
       DPD.cloudType = applyField u.cloudType d.cloudType,
       DPD.walletBalance = applyField u.walletBalance d.walletBalance
     }
+
+-- | Whether an update changes who may lock the driver: their fleet, or the campaigns in their tags. Their locks are
+-- worked out again then, even when none applied before.
+lockersChanged :: DriverPoolDataUpdate -> DPD.DriverPoolData -> Bool
+lockersChanged u d =
+  applyField u.fleetOwnerId d.fleetOwnerId /= d.fleetOwnerId
+    || campaignIds (applyField u.driverTag d.driverTag) /= campaignIds d.driverTag
+  where
+    campaignIds tags =
+      sort
+        [ membership.cjmId
+          | tag <- fromMaybe [] tags,
+            (name : value : _) <- [T.splitOn "#" (LYT.getTagNameValueExpiry tag)],
+            CampaignTag.isIjCampaignTagName name,
+            membership <- CampaignTag.decodeMembershipsFromTag name value
+        ]
 
 -- | Whether an update writes a field the preference locks may govern, or one that decides which locks apply.
 touchesLockableField :: DriverPoolDataUpdate -> Bool

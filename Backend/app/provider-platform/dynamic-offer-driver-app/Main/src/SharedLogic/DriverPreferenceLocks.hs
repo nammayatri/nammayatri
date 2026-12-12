@@ -7,34 +7,44 @@ module SharedLogic.DriverPreferenceLocks
     DriverPreferenceLocks (..),
     DriverRecords (..),
     LockedDriver (..),
-    CityLocks (..),
     getDriverPreferenceLocks,
+    resolveDriverLocks,
     fleetDriverPolicy,
     applyPreferenceLocks,
+    applyPreferenceLocksWith,
+    LockPrefetch (..),
+    noPrefetch,
     withPreferenceLocks,
     findWithPreferenceLocks,
     findAllWithPreferenceLocks,
+    findAllPreferenceLocks,
+    driverRecords,
     hasTierSelected,
+    tierSelectedWith,
     lockCashRide,
+    withLockedCashRide,
     lockedToggle,
-    servedTiers,
-    currentLockWindow,
-    getCityLocks,
-    markCityLocksChanged,
-    applicableLockChanges,
+    lockedRule,
+    acOnAllowed,
+    AutoAssigned (..),
+    autoAssignedTiers,
+    tripTypesUnderLocks,
+    driverLockers,
   )
 where
 
-import qualified Dashboard.Common as DC
 import qualified Data.Aeson as A
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.List as DL
+import qualified Data.Map.Strict as Map
+import Data.Ord (Down (..))
 import Data.Time (UTCTime (..), addDays)
 import qualified Data.Vector as V
 import Domain.Types.Common (ServiceTierType)
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverPreferenceLock as DPL
 import Domain.Types.DriverPreferencePolicy
+import qualified Domain.Types.DriverStats as DDriverStats
 import qualified Domain.Types.FleetDriverAssociation as DFDA
 import Domain.Types.Lockable (lockable, ownValue)
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
@@ -43,19 +53,17 @@ import qualified Domain.Types.TransporterConfig as Fields
 import qualified Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleServiceTier as DVST
 import Kernel.Prelude
-import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import Lib.Finance (CounterpartyType (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import Lib.IncentiveJourney.CampaignTag (CampaignMembership (..))
 import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Window as Window
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
-import SharedLogic.Finance.WalletAccount (getWalletBalanceByOwner)
-import SharedLogic.IncentiveJourney.CampaignControlsCache (CampaignControls (..))
+import SharedLogic.IncentiveJourney.CampaignControlsCache (CampaignControls (..), getCampaignControls)
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
 import qualified SharedLogic.VehicleServiceTier as SVST
 import Storage.Beam.IncentiveJourney ()
@@ -63,11 +71,10 @@ import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverPreferenceLock as QDPL
-import qualified Storage.Queries.DriverPreferenceLockExtra as QDPLExtra
+import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVehicle
-import Tools.Error
 
 type LockFlow m r = (MonadFlow m, EsqDBFlow m r, CacheFlow m r, BeamFlow m r)
 
@@ -75,9 +82,11 @@ data DriverPreferenceLocks = DriverPreferenceLocks
   { driverInfo :: Maybe DI.DriverInformation,
     fleetAssociation :: Maybe DFDA.FleetDriverAssociation,
     policy :: PreferencePolicy,
-    campaignMember :: Bool,
-    -- | When the driver's campaign locks began and end (UTC); Nothing when no campaign locks anything now.
-    window :: Maybe (UTCTime, UTCTime)
+    -- | The preferences whose winning rule is a campaign's (not the fleet's).
+    campaignLocked :: [DriverPreference],
+    -- | When these locks next change on their own (UTC): a campaign lock window the driver is in closes, or one
+    -- opens. Nothing when no campaign lock has a window ahead.
+    recheckAt :: Maybe UTCTime
   }
 
 -- | The three rows the preferences live in.
@@ -118,22 +127,64 @@ getDriverPreferenceLocks ::
   DP.Person ->
   Id MerchantOperatingCity ->
   m DriverPreferenceLocks
-getDriverPreferenceLocks driver cityId = do
-  mbDriverInfo <- QDI.findById driver.id
-  let isFleetDriver = (mbDriverInfo >>= (.onboardingAs)) == Just DI.FLEET_DRIVER
-  mbAssociation <- if isFleetDriver then QFDA.findByDriverId driver.id True else pure Nothing
+getDriverPreferenceLocks driver cityId = QDI.findById driver.id >>= \mbDriverInfo -> resolveDriverLocks driver mbDriverInfo cityId
+
+-- | One driver's locks, for a caller that already has their driver info: their fleet link, their campaigns, and the
+-- lock rows of both, read in one query.
+resolveDriverLocks :: LockFlow m r => DP.Person -> Maybe DI.DriverInformation -> Id MerchantOperatingCity -> m DriverPreferenceLocks
+resolveDriverLocks driver mbDriverInfo cityId = do
+  association <- activeFleetAssociation driver mbDriverInfo
   campaigns <- resolveCampaignLocks cityId driver.driverTag
-  fleetRow <- fmap join . forM mbAssociation $ \assoc ->
-    QDPL.findByLockerTypeAndLockerId DPL.Fleet assoc.fleetOwnerId
-  campaignRows <- catMaybes <$> forM campaigns.lockingCampaigns (QDPL.findByLockerTypeAndLockerId DPL.Campaign)
-  pure
-    DriverPreferenceLocks
-      { driverInfo = mbDriverInfo,
-        fleetAssociation = mbAssociation,
-        policy = mergeLocksByPriority (isJust mbAssociation) (maybeToList fleetRow <> campaignRows),
-        campaignMember = campaigns.isMember,
-        window = campaigns.window
-      }
+  rows <- readLockRows (maybeToList ((.fleetOwnerId) <$> association) <> campaignLockerIds campaigns)
+  pure $ resolveLocks LockInputs {driverInfo = mbDriverInfo, association, campaigns, rows}
+
+-- | What resolving a driver's locks reads besides the driver, so a caller that already has it (or reads it for many
+-- drivers at once) does not read it again.
+data LockInputs = LockInputs
+  { driverInfo :: Maybe DI.DriverInformation,
+    association :: Maybe DFDA.FleetDriverAssociation,
+    campaigns :: CampaignLocks,
+    rows :: Map.Map (DPL.LockerType, Text) DPL.DriverPreferenceLock
+  }
+
+readLockRows :: LockFlow m r => [Text] -> m (Map.Map (DPL.LockerType, Text) DPL.DriverPreferenceLock)
+readLockRows [] = pure Map.empty
+readLockRows lockerIds = rowMap <$> QDPL.findAllByLockerIds (DL.nub lockerIds)
+
+rowMap :: [DPL.DriverPreferenceLock] -> Map.Map (DPL.LockerType, Text) DPL.DriverPreferenceLock
+rowMap rows = Map.fromList [((row.lockerType, row.lockerId), row) | row <- rows]
+
+campaignLockerIds :: CampaignLocks -> [Text]
+campaignLockerIds campaigns = map fst campaigns.openCampaigns <> map fst campaigns.nextOpenings
+
+activeFleetAssociation :: LockFlow m r => DP.Person -> Maybe DI.DriverInformation -> m (Maybe DFDA.FleetDriverAssociation)
+activeFleetAssociation driver mbDriverInfo
+  | (mbDriverInfo >>= (.onboardingAs)) == Just DI.FLEET_DRIVER = QFDA.findByDriverId driver.id True
+  | otherwise = pure Nothing
+
+-- | A campaign's lock row is the only record of what it locks; its controls only say when (the lock window).
+resolveLocks :: LockInputs -> DriverPreferenceLocks
+resolveLocks inputs =
+  let campaigns = inputs.campaigns
+      findLockRow lockerType lockerId = Map.lookup (lockerType, lockerId) inputs.rows
+      fleetRow = inputs.association >>= \assoc -> findLockRow DPL.Fleet assoc.fleetOwnerId
+      openRows = mapMaybe (findLockRow DPL.Campaign . fst) campaigns.openCampaigns
+      closedRows = mapMaybe (findLockRow DPL.Campaign . fst) campaigns.nextOpenings
+      rows = maybeToList fleetRow <> openRows
+      locking found = [row.lockerId | row <- found, locksSomething row.policy]
+      changes =
+        [closesAt | (cjmId, closesAt) <- campaigns.openCampaigns, cjmId `elem` locking openRows]
+          <> [opensAt | (cjmId, opensAt) <- campaigns.nextOpenings, cjmId `elem` locking closedRows]
+   in DriverPreferenceLocks
+        { driverInfo = inputs.driverInfo,
+          fleetAssociation = inputs.association,
+          policy = mergeLocksByPriority (isJust inputs.association) rows,
+          campaignLocked = [rule.preference | (DPL.Campaign, rule) <- winningRules rows],
+          recheckAt = if null changes then Nothing else Just (minimum changes)
+        }
+
+locksSomething :: PreferencePolicy -> Bool
+locksSomething policy = not (null policy.rules && null policy.hidden)
 
 -- | What a fleet's drivers are held to: its lock row's policy plus the cash-ride lock every fleet driver has.
 fleetDriverPolicy :: Maybe DPL.DriverPreferenceLock -> PreferencePolicy
@@ -142,21 +193,32 @@ fleetDriverPolicy = mergeLocksByPriority True . maybeToList
 -- | For each preference the highest-priority row's rule wins. A fleet driver always keeps the implicit cash-ride lock
 -- (dispatch reads cash ride from the fleet association, so a campaign can never govern it).
 mergeLocksByPriority :: Bool -> [DPL.DriverPreferenceLock] -> PreferencePolicy
-mergeLocksByPriority inFleet rows = PreferencePolicy {hidden = mergedHidden, rules = winningRules <> cashRideLock}
+mergeLocksByPriority inFleet rows = PreferencePolicy {hidden = mergedHidden, rules = winning <> cashRideLock}
   where
-    policies = map (.policy) (DL.sortOn (\row -> negate row.priority) rows)
-    winningRules = DL.nubBy (\a b -> a.preference == b.preference) (concatMap (.rules) policies)
+    policies = map (.policy) (byPriority rows)
     mergedHidden = DL.nub (concatMap (.hidden) policies)
     cashRideLock =
       [ PreferenceRule {preference = CashRide, mode = Locked, value = Nothing, message = Nothing, showToDriver = False}
         | inFleet,
-          CashRide `notElem` map (.preference) winningRules
+          CashRide `notElem` map (.preference) winning
       ]
+    winning = map snd (winningRules rows)
+
+-- | For each preference, the rule of the highest-priority row that has one, with that row's locker type.
+winningRules :: [DPL.DriverPreferenceLock] -> [(DPL.LockerType, PreferenceRule)]
+winningRules rows =
+  DL.nubBy (\(_, a) (_, b) -> a.preference == b.preference) $
+    concatMap (\row -> map (row.lockerType,) row.policy.rules) (byPriority rows)
+
+-- | Highest priority first; between rows of the same priority, the newer one first.
+byPriority :: [DPL.DriverPreferenceLock] -> [DPL.DriverPreferenceLock]
+byPriority = DL.sortOn (\row -> (Down row.priority, Down row.createdAt))
 
 data CampaignLocks = CampaignLocks
-  { isMember :: Bool,
-    lockingCampaigns :: [Text],
-    window :: Maybe (UTCTime, UTCTime)
+  { -- | The campaigns whose lock window is open now, each with when it closes (UTC).
+    openCampaigns :: [(Text, UTCTime)],
+    -- | When each of the driver's other campaigns next opens its lock window (UTC), for those that will.
+    nextOpenings :: [(Text, UTCTime)]
   }
 
 resolveCampaignLocks ::
@@ -165,25 +227,42 @@ resolveCampaignLocks ::
   Maybe [LYT.TagNameValueExpiry] ->
   m CampaignLocks
 resolveCampaignLocks cityId mbTags
-  | not (hasCampaignTag mbTags) = pure CampaignLocks {isMember = False, lockingCampaigns = [], window = Nothing}
+  | not (hasCampaignTag mbTags) = pure noCampaignLocks
   | otherwise = do
-    config <- getOneConfig (TransporterConfigDimensions cityId.getId) Nothing
-    now <- getCurrentTime
-    localNow <- maybe (pure now) (\tc -> getLocalCurrentTime tc.timeDiffFromUtc) config
-    campaigns <- MgCampaign.campaignControlsFromTags now (fromMaybe [] mbTags)
-    let isLocking campaign =
-          isJust campaign.preferencePolicy
-            && campaign.campaignStartDate <= localNow
-            && Mg.isControlFeatureActive campaign.preferencePolicyEnableIn localNow campaign.timeBounds
-        locking = filter isLocking campaigns
-        windows = map (campaignWindow localNow) locking
-        toUtc = addUTCTime (diffUTCTime now localNow)
-    pure
-      CampaignLocks
-        { isMember = not (null campaigns),
-          lockingCampaigns = map (.cjmId) locking,
-          window = if null windows then Nothing else Just (toUtc (maximum (map fst windows)), toUtc (minimum (map snd windows)))
-        }
+    clock <- cityClock cityId
+    campaigns <- MgCampaign.campaignControlsFromTags clock.now (fromMaybe [] mbTags)
+    pure (campaignLocksFrom clock campaigns)
+
+noCampaignLocks :: CampaignLocks
+noCampaignLocks = CampaignLocks {openCampaigns = [], nextOpenings = []}
+
+-- | Now, in UTC and in the city's local time (campaign windows are local).
+data CityClock = CityClock {now :: UTCTime, localNow :: UTCTime}
+
+cityClock :: LockFlow m r => Id MerchantOperatingCity -> m CityClock
+cityClock cityId = do
+  config <- getOneConfig (TransporterConfigDimensions cityId.getId) Nothing
+  now <- getCurrentTime
+  localNow <- maybe (pure now) (\tc -> getLocalCurrentTime tc.timeDiffFromUtc) config
+  pure CityClock {now, localNow}
+
+-- | A driver's campaign lock windows, from their enabled campaigns' controls.
+campaignLocksFrom :: CityClock -> [CampaignControls] -> CampaignLocks
+campaignLocksFrom CityClock {now, localNow} campaigns =
+  CampaignLocks
+    { openCampaigns = [(campaign.cjmId, toUtc (snd (campaignWindow localNow campaign))) | campaign <- open],
+      nextOpenings = [(campaign.cjmId, toUtc opensAt) | campaign <- closed, Just opensAt <- [nextOpening campaign]]
+    }
+  where
+    isOpen campaign =
+      campaign.campaignStartDate <= localNow
+        && Mg.isControlFeatureActive campaign.preferencePolicyEnableIn localNow campaign.timeBounds
+    (open, closed) = DL.partition isOpen campaigns
+    nextOpening campaign
+      | campaign.campaignStartDate > localNow = Just campaign.campaignStartDate
+      | campaign.preferencePolicyEnableIn == Mg.TimeBound = campaign.timeBounds >>= Window.nextPeakStart localNow
+      | otherwise = Nothing
+    toUtc = addUTCTime (diffUTCTime now localNow)
 
 -- | The peak a locking campaign is in. An all-day one gets the local day, so its locks are looked at again every
 -- midnight and end with the campaign.
@@ -195,9 +274,6 @@ campaignWindow localNow campaign = (max start campaign.campaignStartDate, end)
       guard (campaign.preferencePolicyEnableIn == Mg.TimeBound)
       bounds <- campaign.timeBounds
       Window.currentPeak localNow bounds
-
-currentLockWindow :: LockFlow m r => Id MerchantOperatingCity -> Maybe [LYT.TagNameValueExpiry] -> m (Maybe (UTCTime, UTCTime))
-currentLockWindow cityId mbTags = (\campaigns -> campaigns.window) <$> resolveCampaignLocks cityId mbTags
 
 hasCampaignTag :: Maybe [LYT.TagNameValueExpiry] -> Bool
 hasCampaignTag = maybe False (any MgCampaign.isIjCampaignTag)
@@ -211,21 +287,15 @@ lockedValueOf :: DriverPreferenceLocks -> DriverPreference -> Maybe PreferenceVa
 lockedValueOf locks = lockedValueIn locks.policy
 
 lockedValueIn :: PreferencePolicy -> DriverPreference -> Maybe PreferenceValue
-lockedValueIn policy p = find (\rule -> rule.preference == p && rule.mode == Locked) policy.rules >>= (.value)
+lockedValueIn policy p = lockedRule policy p >>= (.value)
 
-servedTiers ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
-  Id DP.Person ->
-  Id MerchantOperatingCity ->
-  Maybe DI.DriverInformation ->
-  DV.Vehicle ->
-  m [(DVST.VehicleServiceTier, Bool)]
-servedTiers driverId cityId mbInfo vehicle =
-  SVST.fetchVehicleTierForDriverWithUsageRestriction SVST.AllowedVariants mbInfo (Just vehicle) Nothing Nothing driverId cityId
+-- | The rule that locks this preference, if any.
+lockedRule :: PreferencePolicy -> DriverPreference -> Maybe PreferenceRule
+lockedRule policy p = find (\rule -> rule.preference == p && rule.mode == Locked) policy.rules
 
 withPreferenceLocks :: LockFlow m r => Id MerchantOperatingCity -> DriverRecords -> m (DriverPreferenceLocks, LockedDriver)
 withPreferenceLocks cityId records = do
-  locks <- getDriverPreferenceLocks records.person cityId
+  locks <- resolveDriverLocks records.person (Just records.driverInfo) cityId
   (locks,) <$> applyPreferenceLocks locks records
 
 findWithPreferenceLocks :: LockFlow m r => Id DP.Person -> m (Maybe LockedDriver)
@@ -236,25 +306,70 @@ findWithPreferenceLocks driverId = do
   forM (DriverRecords <$> mbPerson <*> mbInfo <*> mbVehicle) $ \records ->
     snd <$> withPreferenceLocks records.person.merchantOperatingCityId records
 
--- | For many drivers at once: a driver no lock can apply to costs no DB read beyond their person row.
-findAllWithPreferenceLocks :: LockFlow m r => [DI.DriverInformation] -> [DV.Vehicle] -> m [LockedDriver]
-findAllWithPreferenceLocks infos vehicles = do
-  persons <- QPerson.getDriversByIdIn (map (.driverId) vehicles)
-  let personMap = HashMap.fromList [(p.id, p) | p <- persons]
-      infoMap = HashMap.fromList [(i.driverId, i) | i <- infos]
-      drivers = [DriverRecords p i v | v <- vehicles, Just p <- [HashMap.lookup v.driverId personMap], Just i <- [HashMap.lookup v.driverId infoMap]]
-  cityLocksMap <- HashMap.fromList <$> forM (DL.nub (map (\p -> p.merchantOperatingCityId) persons)) (\cityId -> (cityId,) <$> getCityLocks cityId)
-  forM drivers $ \driver -> do
-    let inFleet = driver.driverInfo.onboardingAs == Just DI.FLEET_DRIVER
-        cityId = driver.person.merchantOperatingCityId
-        mayBeLocked = maybe False (\cityLocks -> not . null $ applicableLockChanges cityLocks inFleet driver.person.driverTag) (HashMap.lookup cityId cityLocksMap)
-    if mayBeLocked then snd <$> withPreferenceLocks cityId driver else pure (lockedDriver driver)
+-- | For many drivers at once; a driver no lock can apply to costs no extra read.
+findAllWithPreferenceLocks :: LockFlow m r => [DriverRecords] -> m [LockedDriver]
+findAllWithPreferenceLocks drivers = do
+  locksByDriver <- findAllPreferenceLocks Nothing drivers
+  forM drivers $ \driver -> maybe (pure (lockedDriver driver)) (`applyPreferenceLocks` driver) (HashMap.lookup driver.person.id locksByDriver)
 
--- | Whether a driver takes rides of this tier, by their own choice or because a lock adds it.
+-- | The locks of each driver one may apply to (a fleet or campaign of theirs has a lock); the others are left out.
+-- Each read is made once for all the drivers: their fleet links (unless the caller has them) and their lockers' lock rows.
+findAllPreferenceLocks :: LockFlow m r => Maybe [DFDA.FleetDriverAssociation] -> [DriverRecords] -> m (HashMap.HashMap (Id DP.Person) DriverPreferenceLocks)
+findAllPreferenceLocks mbAssociations drivers = do
+  associations <- case mbAssociations of
+    Just known -> pure known
+    Nothing -> if null drivers then pure [] else QFDA.findAllByDriverIds (map (\driver -> driver.person.id) drivers)
+  let -- newest link last, so it wins (the same rule as findByDriverId)
+      associationMap = HashMap.fromList [(assoc.driverId, assoc) | assoc <- DL.sortOn (.createdAt) associations]
+      linkOf (driver :: DriverRecords) = HashMap.lookup driver.person.id associationMap
+      lockersOf (driver :: DriverRecords) = driverLockers ((.fleetOwnerId) <$> linkOf driver) driver.person.driverTag
+  -- Every locker's rows in one read; a driver none of whose lockers locks anything is left out.
+  rows <- readLockRows (concatMap lockersOf drivers)
+  let locking = [row.lockerId | row <- Map.elems rows, locksSomething row.policy]
+      lockableDrivers = filter (any (`elem` locking) . lockersOf) drivers
+  -- Each city's clock once, and each campaign's controls once, however many drivers share them.
+  let campaignDrivers = filter (\driver -> hasCampaignTag driver.person.driverTag) lockableDrivers
+  clocks <- fmap HashMap.fromList . forM (DL.nub (map (\driver -> driver.person.merchantOperatingCityId) campaignDrivers)) $ \cityId -> (cityId,) <$> cityClock cityId
+  now <- getCurrentTime
+  let campaignIdsOf (driver :: DriverRecords) = MgCampaign.campaignIdsFromTags now (fromMaybe [] driver.person.driverTag)
+  controls <- fmap (HashMap.fromList . catMaybes) . forM (DL.nub (concatMap campaignIdsOf campaignDrivers)) $ \cjmId ->
+    fmap (cjmId,) <$> getCampaignControls (Id cjmId)
+  let campaignsOf (driver :: DriverRecords) = case HashMap.lookup driver.person.merchantOperatingCityId clocks of
+        Just clock
+          | hasCampaignTag driver.person.driverTag ->
+            campaignLocksFrom clock (filter (.enabled) (mapMaybe (`HashMap.lookup` controls) (campaignIdsOf driver)))
+        _ -> noCampaignLocks
+      campaignsByDriver = map (\driver -> (driver, campaignsOf driver)) lockableDrivers
+  let -- the fleet's locks bind only a fleet driver (the same rule as activeFleetAssociation)
+      fleetLinkOf (driver :: DriverRecords) = if driver.driverInfo.onboardingAs == Just DI.FLEET_DRIVER then linkOf driver else Nothing
+  pure $
+    HashMap.fromList
+      [ (driver.person.id, resolveLocks LockInputs {driverInfo = Just driver.driverInfo, association = fleetLinkOf driver, campaigns, rows})
+        | (driver, campaigns) <- campaignsByDriver
+      ]
+
+-- | Each vehicle's driver with their person and info rows; a driver missing either is left out.
+driverRecords :: [DP.Person] -> [DI.DriverInformation] -> [DV.Vehicle] -> [DriverRecords]
+driverRecords persons infos vehicles =
+  [DriverRecords p i v | v <- vehicles, Just p <- [HashMap.lookup v.driverId personMap], Just i <- [HashMap.lookup v.driverId infoMap]]
+  where
+    personMap = HashMap.fromList [(p.id, p) | p <- persons]
+    infoMap = HashMap.fromList [(i.driverId, i) | i <- infos]
+
+-- | 'hasTierSelected' for a caller that already has the driver's locked preferences: no read.
+tierSelectedWith :: DV.Vehicle -> Maybe LockedDriver -> ServiceTierType -> Bool
+tierSelectedWith vehicle mbLocked tier = tier `elem` ownValue vehicle.selectedServiceTiers || maybe False (\locked -> tier `elem` locked.selectedServiceTiers) mbLocked
+
+-- | Whether a driver takes rides of this tier, by their own choice or because a lock adds it. The vehicle is the
+-- caller's; the rest is read only when the driver's own choice doesn't already include the tier.
 hasTierSelected :: LockFlow m r => DV.Vehicle -> ServiceTierType -> m Bool
 hasTierSelected vehicle tier
-  | tier `elem` ownValue vehicle.selectedServiceTiers = pure True
-  | otherwise = maybe False (\locked -> tier `elem` locked.selectedServiceTiers) <$> findWithPreferenceLocks vehicle.driverId
+  | tierSelectedWith vehicle Nothing tier = pure True
+  | otherwise = do
+    mbPerson <- QPerson.findById vehicle.driverId
+    mbInfo <- QDI.findById vehicle.driverId
+    forM (DriverRecords <$> mbPerson <*> mbInfo <*> pure vehicle) (\records -> snd <$> withPreferenceLocks records.person.merchantOperatingCityId records)
+      <&> maybe False (\locked -> tier `elem` locked.selectedServiceTiers)
 
 -- | A fleet driver's association with the fleet's cash-ride lock in place of its own value.
 lockCashRide ::
@@ -266,135 +381,158 @@ lockCashRide info mbAssociation
   | info.onboardingAs /= Just DI.FLEET_DRIVER = pure mbAssociation
   | otherwise = forM mbAssociation $ \association -> do
     mbRow <- QDPL.findByLockerTypeAndLockerId DPL.Fleet association.fleetOwnerId
-    pure $ case mbRow >>= \row -> lockedValueIn row.policy CashRide of
-      Just (ToggleValue allowed) -> association {DFDA.enableCashRide = lockable (Just allowed)}
-      _ -> association
+    pure $ maybe association (\row -> withCashRideLock (lockedValueIn row.policy CashRide) association) mbRow
+
+-- | 'lockCashRide' for a caller that already has the driver's locks: no read.
+withLockedCashRide :: DriverPreferenceLocks -> DFDA.FleetDriverAssociation -> DFDA.FleetDriverAssociation
+withLockedCashRide locks = withCashRideLock (lockedValueOf locks CashRide)
+
+withCashRideLock :: Maybe PreferenceValue -> DFDA.FleetDriverAssociation -> DFDA.FleetDriverAssociation
+withCashRideLock lockedValue association = case lockedValue of
+  Just (ToggleValue allowed) -> association {DFDA.enableCashRide = lockable (Just allowed)}
+  _ -> association
+
+-- | Reads 'applyPreferenceLocksWith' can take from a caller that already made them for many drivers at once
+-- (Nothing: read it here, when needed).
+newtype LockPrefetch = LockPrefetch
+  { driverStats :: Maybe (Maybe DDriverStats.DriverStats)
+  }
+
+noPrefetch :: LockPrefetch
+noPrefetch = LockPrefetch {driverStats = Nothing}
 
 -- | The driver's records with the locked values in place of the driver's own. Cash ride is not here: it lives on the
--- fleet association ('lockedToggle').
+-- fleet association ('withLockedCashRide').
 applyPreferenceLocks :: LockFlow m r => DriverPreferenceLocks -> DriverRecords -> m LockedDriver
-applyPreferenceLocks locks records@DriverRecords {person, driverInfo, vehicle}
-  | all (isNothing . lockedValueOf locks) (filter (/= CashRide) [minBound .. maxBound]) = pure (lockedDriver records)
-  | otherwise = do
-    cityTiers <- CQVST.findAllByMerchantOpCityId cityId Nothing
-    let acThresholds = [t | tier <- cityTiers, vehicle.variant `elem` tier.allowedVehicleVariant, Just t <- [tier.airConditionedThreshold]]
-        -- No AC threshold for the variant means it has no AC tier (non-AC hatchback, auto): never turn AC on.
-        acRestricted =
-          driverInfo.acUsageRestrictionType /= DI.NoRestriction
-            || not (any (fromMaybe 0 driverInfo.airConditionScore <=) acThresholds)
-        isAcOn = ownValue vehicle.airConditioned /= Just False
-        -- Only a campaign's AC lock turns AC on; a fleet's only turns it off.
-        canSetAc acOn = acOn /= isAcOn && (not acOn || (locks.campaignMember && not acRestricted))
-    acVehicle <- case mfilter canSetAc (toggle AirConditioned) of
-      Nothing -> pure vehicle
-      Just acOn -> do
-        let switched = vehicle {DV.airConditioned = lockable (Just acOn)}
-        tiers <- SVST.recomputedServiceTiers (Just driverInfo) (Just switched) Nothing (Just cityTiers) person.id cityId
-        pure switched {DV.selectedServiceTiers = lockable tiers}
-    served <- servedTiers person.id cityId (Just driverInfo) acVehicle
-    (lockedVehicle, tierTags) <-
-      if lockedValueOf locks ServiceTier == Just AutoAssignTiers
-        then autoAssignTiers served acVehicle
-        else pure (acVehicle, tags)
-    let areaTags = case toggle AreaPreference of
-          Just enabled -> withTag AreaPref.areaPreferenceEnabledTagName (LYT.TextValue (AreaPref.mkEnabledTagValue enabled)) tierTags
-          Nothing -> tierTags
-    pure $
-      lockedDriver
-        DriverRecords
-          { person = if areaTags == tags then person else person {DP.driverTag = Just areaTags},
-            driverInfo = lockTripTypes served,
-            vehicle = lockedVehicle
-          }
+applyPreferenceLocks locks records = fst <$> applyPreferenceLocksWith noPrefetch locks records
+
+-- | 'applyPreferenceLocks', also returning the tiers the vehicle serves when a trip-type lock needed them, so a caller
+-- that needs them too does not work them out again.
+applyPreferenceLocksWith :: LockFlow m r => LockPrefetch -> DriverPreferenceLocks -> DriverRecords -> m (LockedDriver, Maybe [(DVST.VehicleServiceTier, Bool)])
+applyPreferenceLocksWith prefetch locks records = do
+  let person = records.person
+      driverInfo = records.driverInfo
+      vehicle = records.vehicle
+      tags = fromMaybe [] person.driverTag
+      acLock = lockedToggle locks AirConditioned
+      areaLock = lockedToggle locks AreaPreference
+      rentalLock = lockedToggle locks Rental
+      interCityLock = lockedToggle locks InterCity
+      intraCityLock = lockedToggle locks IntraCity
+      autoAssignLock = lockedValueOf locks ServiceTier == Just AutoAssignTiers
+      tripTypesLocked = isJust rentalLock || isJust interCityLock || isJust intraCityLock
+  if isNothing acLock && isNothing areaLock && not autoAssignLock && not tripTypesLocked
+    then pure (lockedDriver records, Nothing)
+    else do
+      cityTiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
+      now <- getCurrentTime
+
+      -- 1. AC. Off: turn it off. On: only a campaign's lock, and only when the vehicle can have AC.
+      --    Nothing when AC stays as it is.
+      let isAcOn = ownValue vehicle.airConditioned /= Just False
+          byCampaign = AirConditioned `elem` locks.campaignLocked
+          newAc = case acLock of
+            Just True | not isAcOn && byCampaign && acOnAllowed cityTiers vehicle driverInfo -> Just True
+            Just False | isAcOn -> Just False
+            _ -> Nothing
+
+      -- Driver stats are needed only to work out tiers: when AC changes, or a trip type is locked.
+      driverStats <-
+        if isJust newAc || tripTypesLocked
+          then maybe (QDriverStats.findById person.id) pure prefetch.driverStats
+          else pure Nothing
+
+      -- AC changes which tiers the vehicle can take, so they are worked out again.
+      let acVehicle = case newAc of
+            Nothing -> vehicle
+            Just acOn ->
+              let switched = vehicle {DV.airConditioned = lockable (Just acOn)}
+                  tiers = SVST.recomputedTiersFrom driverInfo switched cityTiers driverStats person.driverTag Nothing now
+               in switched {DV.selectedServiceTiers = lockable tiers}
+
+      -- 2. Auto-assign: the selected tiers auto-accept and go on the AutoAssign tag.
+      let assigned = autoAssignedTiers acVehicle tags
+          lockedVehicle = if autoAssignLock then acVehicle {DV.selectedAutoAcceptTiers = lockable (Just assigned.autoAcceptTiers)} else acVehicle
+          tagsAfterAutoAssign = if autoAssignLock then assigned.tags else tags
+
+      -- 3. Area preference: the locked value goes on its tag.
+      let lockedTags = case areaLock of
+            Just enabled -> setTag AreaPref.areaPreferenceEnabledTagName (LYT.TextValue (AreaPref.mkEnabledTagValue enabled)) tagsAfterAutoAssign
+            Nothing -> tagsAfterAutoAssign
+
+      -- 4. Trip types: a locked one is on only when a tier the vehicle serves allows it. If that would leave no trip
+      --    type, the driver keeps their own.
+      let served = SVST.selectVehicleTierForDriverWithUsageRestriction SVST.AllowedVariants driverInfo acVehicle cityTiers driverStats person.driverTag Nothing now
+      lockedInfo <-
+        if not tripTypesLocked
+          then pure driverInfo
+          else case tripTypesUnderLocks locks.policy driverInfo served (rentalLock, interCityLock, intraCityLock) of
+            Just (rental, interCity, intraCity) ->
+              pure
+                driverInfo
+                  { DI.canSwitchToRental = lockable rental,
+                    DI.canSwitchToInterCity = lockable interCity,
+                    DI.canSwitchToIntraCity = lockable intraCity
+                  }
+            Nothing -> do
+              logInfo $ "Preference locks would turn every trip type off for driver " <> person.id.getId <> "; keeping their own trip types"
+              pure driverInfo
+
+      let lockedPerson = if lockedTags == tags then person else person {DP.driverTag = Just lockedTags}
+          servedTiers = if tripTypesLocked then Just served else Nothing
+      pure (lockedDriver DriverRecords {person = lockedPerson, driverInfo = lockedInfo, vehicle = lockedVehicle}, servedTiers)
+
+-- | Whether AC may be turned on for this vehicle: its variant has an AC tier, the driver's AC use isn't restricted, and
+-- their AC score meets a tier's threshold. Joining a fleet and applying a lock both decide with this.
+acOnAllowed :: [DVST.VehicleServiceTier] -> DV.Vehicle -> DI.DriverInformation -> Bool
+acOnAllowed cityTiers vehicle info =
+  not (null thresholds)
+    && info.acUsageRestrictionType == DI.NoRestriction
+    && any (fromMaybe 0 info.airConditionScore <=) thresholds
   where
-    cityId = person.merchantOperatingCityId
-    tags = fromMaybe [] person.driverTag
-    toggle = lockedToggle locks
-    withTag name value existing =
-      Yudhishthira.removeTagName (Just existing) (LYT.TagNameValue name)
-        <> [Yudhishthira.mkTagNameValueExpiryAt (LYT.TagName name) value Nothing]
+    thresholds = [t | tier <- cityTiers, vehicle.variant `elem` tier.allowedVehicleVariant, Just t <- [tier.airConditionedThreshold]]
+
+-- | What an auto-assign lock gives the vehicle: every tier it has selected auto-accepts and goes on the AutoAssign tag
+-- (dispatch needs both). Nothing is checked here; dispatch silent-assigns only a tier whose auto-accept config is on.
+data AutoAssigned = AutoAssigned
+  { autoAcceptTiers :: [ServiceTierType],
+    tags :: [LYT.TagNameValueExpiry]
+  }
+
+autoAssignedTiers :: DV.Vehicle -> [LYT.TagNameValueExpiry] -> AutoAssigned
+autoAssignedTiers vehicle tags =
+  AutoAssigned
+    { autoAcceptTiers = DL.nub (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers) <> selected),
+      tags = if null onTag then tags else setTag "AutoAssign" (LYT.ArrayValue (DL.nub (taggedTiers <> map show onTag))) tags
+    }
+  where
+    selected = ownValue vehicle.selectedServiceTiers
+    onTag = filter (\t -> not (Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show t) tags)) selected
     taggedTiers = case Yudhishthira.accessTagKey (LYT.TagName "AutoAssign") (Yudhishthira.convertTags tags) of
       Just (A.String v) -> [v]
       Just (A.Array vs) -> [v | A.String v <- V.toList vs]
       _ -> []
-    -- Auto-assign on every tier the vehicle serves: dispatch needs both the vehicle's tiers and the AutoAssign tag.
-    autoAssignTiers served acVehicle = do
-      config <- getOneConfig (TransporterConfigDimensions cityId.getId) Nothing >>= fromMaybeM (TransporterConfigNotFound cityId.getId)
-      let walletGated = fromMaybe False config.driverWalletConfig.enableWalletGatedTierCheck
-          autoAcceptTiers = [tier | (tier, False) <- served, maybe False (.enabled) tier.autoAcceptanceConfig]
-          tierTypes = map (.serviceTierType) autoAcceptTiers
-      walletOk <- forM autoAcceptTiers $ \tier -> case tier.autoAcceptanceConfig >>= (.minWalletBalance) of
-        Just minimumBalance | walletGated -> maybe True (>= minimumBalance) <$> getWalletBalanceByOwner DRIVER person.id.getId
-        _ -> pure True
-      let allowed = [tier.serviceTierType | (tier, True) <- zip autoAcceptTiers walletOk]
-          autoAcceptOnly = [tier.serviceTierType | tier <- autoAcceptTiers, fmap (.mode) tier.autoAcceptanceConfig == Just DC.AutoAcceptOnly]
-          selectable = filter (\t -> t `elem` allowed || t `notElem` autoAcceptOnly) tierTypes
-          autoAssignTags = withTag "AutoAssign" (LYT.ArrayValue (DL.nub (taggedTiers <> map show tierTypes))) tags
-      pure
-        ( acVehicle
-            { DV.selectedServiceTiers = lockable (DL.nub (ownValue acVehicle.selectedServiceTiers <> selectable)),
-              DV.selectedAutoAcceptTiers = lockable (Just (DL.nub (fromMaybe [] (ownValue acVehicle.selectedAutoAcceptTiers) <> allowed)))
-            },
-          if null tierTypes then tags else autoAssignTags
-        )
-    lockTripTypes served
-      | all (isNothing . toggle) [Rental, InterCity, IntraCity] = driverInfo
-      | not rental && not interCity && not intraCity = driverInfo
-      | otherwise =
-        driverInfo
-          { DI.canSwitchToRental = lockable rental,
-            DI.canSwitchToInterCity = lockable interCity,
-            DI.canSwitchToIntraCity = lockable intraCity
-          }
-      where
-        (newRental, newInterCity, newIntraCity) =
-          SVST.resultingTripTypeSwitches driverInfo served (toggle Rental) (toggle InterCity) (toggle IntraCity)
-        isLockedAsIs p = any (\rule -> rule.preference == p && rule.mode == Locked && isNothing rule.value) locks.policy.rules
-        rental = if isLockedAsIs Rental then ownValue driverInfo.canSwitchToRental else newRental
-        interCity = if isLockedAsIs InterCity then ownValue driverInfo.canSwitchToInterCity else newInterCity
-        intraCity = if isLockedAsIs IntraCity then ownValue driverInfo.canSwitchToIntraCity else newIntraCity
 
--- | When a city's fleet and campaign locks last changed; Nothing means it has none. Lets dispatch skip every driver in
--- a city without locks.
-data CityLocks = CityLocks
-  { fleetChangedAt :: Maybe UTCTime,
-    campaignChangedAt :: Maybe UTCTime
-  }
-  deriving (Generic, Show, ToJSON, FromJSON)
+-- | The trip types with these locks applied, or Nothing when they would leave the driver no trip type at all (then the
+-- driver keeps their own: the trip-type save has the same guard). A policy can't lock all three off, but a lock can
+-- still leave a driver with none, e.g. IntraCity off for a driver who serves only intra-city rides. A trip type
+-- locked with no value keeps the driver's own value.
+tripTypesUnderLocks :: PreferencePolicy -> DI.DriverInformation -> [(DVST.VehicleServiceTier, Bool)] -> (Maybe Bool, Maybe Bool, Maybe Bool) -> Maybe (Bool, Bool, Bool)
+tripTypesUnderLocks policy info served (rental, interCity, intraCity)
+  | not finalRental && not finalInterCity && not finalIntraCity = Nothing
+  | otherwise = Just (finalRental, finalInterCity, finalIntraCity)
+  where
+    (newRental, newInterCity, newIntraCity) = SVST.resultingTripTypeSwitches info served rental interCity intraCity
+    lockedAsIs p = maybe False (isNothing . (.value)) (lockedRule policy p)
+    finalRental = if lockedAsIs Rental then ownValue info.canSwitchToRental else newRental
+    finalInterCity = if lockedAsIs InterCity then ownValue info.canSwitchToInterCity else newInterCity
+    finalIntraCity = if lockedAsIs IntraCity then ownValue info.canSwitchToIntraCity else newIntraCity
 
--- | From Redis, else from the rows: a lost key must not switch the city's locks off. The short expiry also brings in a
--- change saved through another cloud's Redis.
-getCityLocks :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> m CityLocks
-getCityLocks cityId =
-  Redis.withCrossAppRedis (Redis.safeGet (cityLocksKey cityId)) >>= \case
-    Just cityLocks -> pure cityLocks
-    Nothing -> do
-      rows <- QDPLExtra.findAllByCityId cityId
-      let latest lockerType = case [row.updatedAt | row <- rows, row.lockerType == lockerType] of
-            [] -> Nothing
-            changes -> Just (maximum changes)
-          cityLocks = CityLocks {fleetChangedAt = latest DPL.Fleet, campaignChangedAt = latest DPL.Campaign}
-      setCityLocks cityId cityLocks
-      pure cityLocks
+setTag :: Text -> LYT.TagValue -> [LYT.TagNameValueExpiry] -> [LYT.TagNameValueExpiry]
+setTag name value existing =
+  Yudhishthira.removeTagName (Just existing) (LYT.TagNameValue name)
+    <> [Yudhishthira.mkTagNameValueExpiryAt (LYT.TagName name) value Nothing]
 
-markCityLocksChanged :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> DPL.LockerType -> m ()
-markCityLocksChanged cityId lockerType = do
-  now <- getCurrentTime
-  CityLocks {fleetChangedAt, campaignChangedAt} <- getCityLocks cityId
-  setCityLocks cityId $ case lockerType of
-    DPL.Fleet -> CityLocks {fleetChangedAt = Just now, campaignChangedAt}
-    DPL.Campaign -> CityLocks {fleetChangedAt, campaignChangedAt = Just now}
-
-setCityLocks :: (MonadFlow m, CacheFlow m r) => Id MerchantOperatingCity -> CityLocks -> m ()
-setCityLocks cityId cityLocks = Redis.withCrossAppRedis $ Redis.setExp (cityLocksKey cityId) cityLocks 300
-
-cityLocksKey :: Id MerchantOperatingCity -> Text
-cityLocksKey cityId = "DriverPreferenceLocks:City-" <> cityId.getId
-
--- | When the locks that may apply to this driver last changed; empty for a driver no lock can apply to.
-applicableLockChanges :: CityLocks -> Bool -> Maybe [LYT.TagNameValueExpiry] -> [UTCTime]
-applicableLockChanges cityLocks inFleet mbTags =
-  catMaybes
-    [ guard inFleet >> cityLocks.fleetChangedAt,
-      guard (hasCampaignTag mbTags) >> cityLocks.campaignChangedAt
-    ]
+-- | Who may lock a driver: their fleet owner and their campaigns.
+driverLockers :: Maybe Text -> Maybe [LYT.TagNameValueExpiry] -> [Text]
+driverLockers mbFleetOwnerId mbTags = maybeToList mbFleetOwnerId <> map (.cjmId) (MgCampaign.membershipsFromTags (fromMaybe [] mbTags))

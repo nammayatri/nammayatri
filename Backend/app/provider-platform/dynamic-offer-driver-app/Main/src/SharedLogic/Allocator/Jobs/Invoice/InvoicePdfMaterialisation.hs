@@ -44,12 +44,13 @@ runGenerateInvoicePdfJob Job {id, jobInfo, createdAt} = withLogTag ("JobId-" <> 
       logError $ "GenerateInvoicePdf failed for invoice " <> invoiceIdText <> ", retrying: " <> show err
       pure Retry
     Right () -> do
-      outcome <- withTryCatch "sendStoredInvoiceOnStatus" $
-        CallBAP.sendStoredInvoiceOnStatus
-          (Id invoiceIdText)
-          createdAt
-          (\booking ride url -> SyncRide.mkRideCompletedOnStatus booking ride (Just url))
-          (\booking mbRide url -> SyncRide.mkBookingCancelledOnStatus booking mbRide (Just url))
+      outcome <-
+        withTryCatch "sendStoredInvoiceOnStatus" $
+          CallBAP.sendStoredInvoiceOnStatus
+            (Id invoiceIdText)
+            createdAt
+            (\booking ride url -> SyncRide.mkRideCompletedOnStatus booking ride (Just url))
+            (\booking mbRide url -> SyncRide.mkBookingCancelledOnStatus booking mbRide (Just url))
       case outcome of
         Left err -> do
           now <- getCurrentTime

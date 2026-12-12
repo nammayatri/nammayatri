@@ -63,7 +63,6 @@ module SharedLogic.CallBAP
 where
 
 import qualified AWS.S3 as S3
-import qualified Control.Monad.Catch as Catch
 import qualified Beckn.ACL.OnCancel as ACL
 import qualified Beckn.ACL.OnSelect as ACL
 import qualified Beckn.ACL.OnStatus as ACL
@@ -84,6 +83,7 @@ import qualified BecknV2.OnDemand.Tags as Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Utils.Context as ContextV2
+import qualified Control.Monad.Catch as Catch
 import qualified Data.Aeson as A
 import Data.Default.Class
 import qualified Data.HashMap.Strict as HMS
@@ -1019,10 +1019,10 @@ sendStoredInvoiceOnStatus invoiceId jobCreatedAt onCompleted onCancelled = do
           valueAddBap <- CValueAddNP.isValueAddNP booking.bapId
           if valueAddBap
             then pure InvoiceOnStatusSkipped
-            else
-              -- Not linked yet: either Nothing, or still the earlier cancellation invoice of a
-              -- reallocated booking. EndRide writes the link right after enqueueing, so wait
-              -- (bounded by the cap) instead of dropping the push.
+            else -- Not linked yet: either Nothing, or still the earlier cancellation invoice of a
+            -- reallocated booking. EndRide writes the link right after enqueueing, so wait
+            -- (bounded by the cap) instead of dropping the push.
+
               if booking.financeInvoiceId /= Just invoiceId.getId
                 then pure waitOrSkip
                 else do
@@ -1035,9 +1035,9 @@ sendStoredInvoiceOnStatus invoiceId jobCreatedAt onCompleted onCancelled = do
                         Just ride
                           | ride.status == DRide.COMPLETED -> deliver booking =<< onCompleted booking ride url
                           | ride.status == DRide.CANCELLED ->
-                              if booking.status `elem` [DRB.REALLOCATED, DRB.RESCHEDULED]
-                                then pure InvoiceOnStatusSkipped
-                                else deliver booking =<< onCancelled booking (Just ride) url
+                            if booking.status `elem` [DRB.REALLOCATED, DRB.RESCHEDULED]
+                              then pure InvoiceOnStatusSkipped
+                              else deliver booking =<< onCancelled booking (Just ride) url
                           -- Booking is already completed; the ride row has not caught up.
                           | booking.status == DRB.COMPLETED -> pure waitOrSkip
                           -- A newer ride in NEW / UPCOMING / INPROGRESS will never carry this invoice.
@@ -1064,14 +1064,15 @@ sendStoredInvoiceOnStatus invoiceId jobCreatedAt onCompleted onCancelled = do
           claimed <- Hedis.setNxExpire inflightKey inflightTtl True
           if claimed
             then
-              (do
-                 -- The sent marker can land between the first read and this claim.
-                 sentWhileClaiming <- keyPresent sentKey
-                 if sentWhileClaiming
-                   then do
-                     void $ Hedis.del inflightKey
-                     pure InvoiceOnStatusSent
-                   else send)
+              ( do
+                  -- The sent marker can land between the first read and this claim.
+                  sentWhileClaiming <- keyPresent sentKey
+                  if sentWhileClaiming
+                    then do
+                      void $ Hedis.del inflightKey
+                      pure InvoiceOnStatusSent
+                    else send
+              )
                 `Catch.onException` void (Hedis.del inflightKey)
             else do
               -- setNxExpire returns False for an existing key and for a swallowed Redis error.

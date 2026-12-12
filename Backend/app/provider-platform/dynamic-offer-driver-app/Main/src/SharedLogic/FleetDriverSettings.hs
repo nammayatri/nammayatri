@@ -134,9 +134,8 @@ applyFleetSettingsAndPolicy onJoin forceAutoAssign cityTiers driver vehicle = do
     unless policyOwnsAutoAssign $
       updateAutoAcceptTiers vehicle (DL.nub (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers) <> tiers))
   -- forceAutoAssign comes only from postDriverFleetDriverAutoAssign, which already holds the tier lock.
-  let applyPolicy = do
-        driverNow <- fromMaybe driver <$> QPerson.findById driver.id
-        void $ DPP.applyFleetPolicy onJoin fleetPolicy driverNow
+  -- applyFleetPolicy reads the driver's tags itself, under the tier lock.
+  let applyPolicy = void $ DPP.applyFleetPolicy onJoin fleetPolicy driver
   if forceAutoAssign then applyPolicy else DPP.withDriverTierLock driver.id applyPolicy
   where
     addAutoAssign [] tags = tags
