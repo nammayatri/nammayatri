@@ -47,6 +47,7 @@ import qualified BecknV2.OnDemand.Tags as BecknTags
 import Control.Applicative ((<|>))
 import Data.Aeson
 import qualified Data.HashMap.Strict as HM
+import Data.List.Split (chunksOf)
 import qualified Data.Text as T
 import qualified Domain.Action.Beckn.OnSearch as DOnSearch
 import qualified Domain.Action.UI.Cancel as DCancel
@@ -72,6 +73,7 @@ import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.SearchRequest as SearchRequest
 import qualified Domain.Types.Trip as DTrip
+import Domain.Utils (mapConcurrently)
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Types (AwaitingError (..))
@@ -1012,7 +1014,15 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
     processRestOfRoutes mbPreferredTier routes userPreferences routeLiveInfo allJourneysLoaded busLocationData isSingleMode = do
       restStart <- getCurrentTime
       logInfo $ "[MMLatency] processRestOfRoutes start offsetFromSearchCreated=" <> show (diffUTCTime restStart searchRequest.createdAt) <> " routes=" <> show (length routes)
-      forM_ routes $ \route' -> processRoute isSingleMode mbPreferredTier route' userPreferences routeLiveInfo busLocationData
+      forM_ (chunksOf 4 routes) $ \batch ->
+        void $
+          mapConcurrently
+            ( \route' ->
+                withTryCatch "processRestOfRoutes:processRoute" (processRoute isSingleMode mbPreferredTier route' userPreferences routeLiveInfo busLocationData) >>= \case
+                  Left err -> logError $ "processRestOfRoutes: failed to process route: " <> show err
+                  Right _ -> pure ()
+            )
+            batch
       restEnd <- getCurrentTime
       logInfo $ "[MMLatency] processRestOfRoutes done took=" <> show (diffUTCTime restEnd restStart) <> " offsetFromSearchCreated=" <> show (diffUTCTime restEnd searchRequest.createdAt)
       allRoutesLoaded <- getAllRoutesLoadedKey searchRequest.id.getId
