@@ -10,6 +10,13 @@ module SharedLogic.Allocator.Jobs.Settlement.RideRevenueTotals
     SubscriptionRevenueTotals (..),
     RideRevenueTransactionRow (..),
     fetchRideRevenueTotals,
+    fetchRideFareRevRecTotals,
+    fetchBuyerAppSettlementTotalsByBapId,
+    fetchDriverEarningAccrualTotalsByBapId,
+    fetchPayoutEventTotals,
+    fetchTdsTotals,
+    fetchLedgerAdjustmentTotals,
+    fetchSubscriptionRevenueTotals,
   )
 where
 

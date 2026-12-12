@@ -63,7 +63,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\"}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\"}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/clear",
@@ -91,7 +91,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"db_name\": \"atlas_dev\", \"db_schema\": \"atlas_driver_offer_bpp\", \"table_name\": \"merchant_service_config\", \"on_conflict_do_nothing\": true, \"touch_timestamps\": true, \"values\": {\"merchant_id\": \"{{bpp_merchant_id}}\", \"merchant_operating_city_id\": \"{{bpp_merchant_operating_city_id}}\", \"service_name\": \"SAP_Journal\", \"config_json\": \"{\\\"sapAuthUrl\\\": \\\"http://localhost:8080/sap\\\", \\\"sapApiUrl\\\": \\\"http://localhost:8080/sap\\\", \\\"sapAuthCredentials\\\": \\\"0.1.0|2|qrYBr22+VF6JW9OV04LIWslpy4F2Ai/0FVCnoGnH1wCachMNAGmuR17LrlNXmCfQh+cRsV/a73Aud/aS0Sq0u58dC5oi78I=\\\", \\\"bukrs\\\": \\\"2000\\\", \\\"blart\\\": \\\"zw\\\", \\\"accountMapping\\\": {\\\"PG_CLEARING A/C\\\": {\\\"hkont\\\": \\\"1001000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"DEFERRED_REVENUE A/C\\\": {\\\"hkont\\\": \\\"1002000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"CGST_PAYABLE A/C\\\": {\\\"hkont\\\": \\\"1003000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"SGST_PAYABLE A/C\\\": {\\\"hkont\\\": \\\"1003000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"IGST_PAYABLE A/C\\\": {\\\"hkont\\\": \\\"1003000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"BANK A/C\\\": {\\\"hkont\\\": \\\"1004000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}}}\"}}"
+          "raw": "{\"db_name\": \"atlas_dev\", \"db_schema\": \"atlas_driver_offer_bpp\", \"table_name\": \"merchant_service_config\", \"on_conflict_do_nothing\": true, \"touch_timestamps\": true, \"values\": {\"merchant_id\": \"{{bpp_merchant_id}}\", \"merchant_operating_city_id\": \"{{bpp_merchant_operating_city_id}}\", \"service_name\": \"SAP_Journal\", \"config_json\": \"{\\\"sapAuthUrl\\\": \\\"http://localhost:8080/sap\\\", \\\"sapApiUrl\\\": \\\"http://localhost:8080/sap\\\", \\\"sapAuthCredentials\\\": \\\"0.1.0|2|qrYBr22+VF6JW9OV04LIWslpy4F2Ai/0FVCnoGnH1wCachMNAGmuR17LrlNXmCfQh+cRsV/a73Aud/aS0Sq0u58dC5oi78I=\\\", \\\"bukrs\\\": \\\"2000\\\", \\\"blart\\\": \\\"zw\\\", \\\"accountMapping\\\": {\\\"PG_CLEARING A/C\\\": {\\\"hkont\\\": \\\"1001000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"DEFERRED_REVENUE A/C\\\": {\\\"hkont\\\": \\\"1002000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"CGST_PAYABLE A/C\\\": {\\\"hkont\\\": \\\"1003000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"SGST_PAYABLE A/C\\\": {\\\"hkont\\\": \\\"1003000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"IGST_PAYABLE A/C\\\": {\\\"hkont\\\": \\\"1003000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"BANK A/C\\\": {\\\"hkont\\\": \\\"1004000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"BANK_INCOMING A/C\\\": {\\\"hkont\\\": \\\"1004000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}, \\\"BANK_OUTGOING A/C\\\": {\\\"hkont\\\": \\\"1004000\\\", \\\"kostl\\\": \\\"CC001\\\", \\\"prctr\\\": \\\"PC001\\\"}}}\"}}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/sql/insert",
@@ -257,7 +257,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\", \"delaySeconds\": 10, \"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"jobData\": {\"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"scheduledTime\": \"06:00:00\", \"timeDiffFromUtc\": 19800, \"maxApiRetries\": 3}}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\", \"delaySeconds\": 10, \"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"jobData\": {\"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"scheduledTime\": \"06:00:00\", \"timeDiffFromUtc\": 19800, \"maxApiRetries\": 3, \"startTime\": \"{{sap_dispatch_start_time}}\", \"endTime\": \"{{sap_dispatch_end_time}}\", \"dispatchCategories\": [\"SubscriptionPurchaseDispatch\", \"PGOrderDispatch\", \"PGRefundDispatch\", \"PGChargebackDispatch\"]}}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/trigger",
@@ -368,7 +368,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\"}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\"}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/peek",
@@ -483,7 +483,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\"}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\"}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/clear",
@@ -541,7 +541,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\", \"delaySeconds\": 10, \"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"jobData\": {\"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"scheduledTime\": \"06:00:00\", \"timeDiffFromUtc\": 19800, \"maxApiRetries\": 3}}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\", \"delaySeconds\": 10, \"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"jobData\": {\"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"scheduledTime\": \"06:00:00\", \"timeDiffFromUtc\": 19800, \"maxApiRetries\": 3, \"startTime\": \"{{sap_dispatch_start_time}}\", \"endTime\": \"{{sap_dispatch_end_time}}\", \"dispatchCategories\": [\"SubscriptionPurchaseDispatch\", \"PGOrderDispatch\", \"PGRefundDispatch\", \"PGChargebackDispatch\"]}}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/trigger",
@@ -572,7 +572,7 @@
               "    url: mockUrl + '/mock/scheduler/peek',",
               "    method: 'POST',",
               "    header: { 'Content-Type': 'application/json' },",
-              "    body: { mode: 'raw', raw: JSON.stringify({ jobType: 'SAPReportDispatch', target: 'driver' }) }",
+              "    body: { mode: 'raw', raw: JSON.stringify({ jobType: 'SAPJournalDispatch', target: 'driver' }) }",
               "  }, function (err, res) {",
               "    if (!err) {",
               "      var d = res.json();",
@@ -616,7 +616,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\"}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\"}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/peek",
@@ -650,7 +650,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\"}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\"}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/clear",
@@ -761,7 +761,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\", \"delaySeconds\": 10, \"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"jobData\": {\"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"scheduledTime\": \"06:00:00\", \"timeDiffFromUtc\": 19800, \"maxApiRetries\": 3}}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\", \"delaySeconds\": 10, \"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"jobData\": {\"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"scheduledTime\": \"06:00:00\", \"timeDiffFromUtc\": 19800, \"maxApiRetries\": 3, \"startTime\": \"{{sap_dispatch_start_time}}\", \"endTime\": \"{{sap_dispatch_end_time}}\", \"dispatchCategories\": [\"SubscriptionPurchaseDispatch\", \"PGOrderDispatch\", \"PGRefundDispatch\", \"PGChargebackDispatch\"]}}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/trigger",
@@ -792,7 +792,7 @@
               "    url: mockUrl + '/mock/scheduler/peek',",
               "    method: 'POST',",
               "    header: { 'Content-Type': 'application/json' },",
-              "    body: { mode: 'raw', raw: JSON.stringify({ jobType: 'SAPReportDispatch', target: 'driver' }) }",
+              "    body: { mode: 'raw', raw: JSON.stringify({ jobType: 'SAPJournalDispatch', target: 'driver' }) }",
               "  }, function (err, res) {",
               "    if (!err) {",
               "      var d = res.json();",
@@ -836,7 +836,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\"}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\"}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/peek",
@@ -870,7 +870,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\"}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\"}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/clear",
@@ -991,7 +991,7 @@
         "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\"jobType\": \"SAPReportDispatch\", \"target\": \"driver\", \"delaySeconds\": 10, \"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"jobData\": {\"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"scheduledTime\": \"06:00:00\", \"timeDiffFromUtc\": 19800, \"maxApiRetries\": 3}}"
+          "raw": "{\"jobType\": \"SAPJournalDispatch\", \"target\": \"driver\", \"delaySeconds\": 10, \"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"jobData\": {\"merchantId\": \"{{bpp_merchant_id}}\", \"merchantOperatingCityId\": \"{{bpp_merchant_operating_city_id}}\", \"scheduledTime\": \"06:00:00\", \"timeDiffFromUtc\": 19800, \"maxApiRetries\": 3, \"startTime\": \"{{sap_dispatch_start_time}}\", \"endTime\": \"{{sap_dispatch_end_time}}\", \"dispatchCategories\": [\"SubscriptionPurchaseDispatch\", \"PGOrderDispatch\", \"PGRefundDispatch\", \"PGChargebackDispatch\"]}}"
         },
         "url": {
           "raw": "{{mockServerUrl}}/mock/scheduler/trigger",
