@@ -13,15 +13,15 @@ import qualified Kernel.Prelude
 import Tools.Beam.UtilsTH
 
 data DriverPreferenceLockT f = DriverPreferenceLockT
-  { id :: (B.C f Kernel.Prelude.Text),
-    lockerId :: (B.C f Kernel.Prelude.Text),
-    lockerType :: (B.C f Domain.Types.DriverPreferenceLock.LockerType),
-    merchantId :: (B.C f Kernel.Prelude.Text),
-    merchantOperatingCityId :: (B.C f Kernel.Prelude.Text),
-    policy :: (B.C f Data.Aeson.Value),
-    priority :: (B.C f Kernel.Prelude.Int),
-    createdAt :: (B.C f Kernel.Prelude.UTCTime),
-    updatedAt :: (B.C f Kernel.Prelude.UTCTime)
+  { id :: B.C f Kernel.Prelude.Text,
+    lockerId :: B.C f Kernel.Prelude.Text,
+    lockerType :: B.C f Domain.Types.DriverPreferenceLock.LockerType,
+    merchantId :: B.C f Kernel.Prelude.Text,
+    merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
+    policy :: B.C f Data.Aeson.Value,
+    priority :: B.C f Kernel.Prelude.Int,
+    createdAt :: B.C f Kernel.Prelude.UTCTime,
+    updatedAt :: B.C f Kernel.Prelude.UTCTime
   }
   deriving (Generic, B.Beamable)
 
@@ -31,6 +31,6 @@ instance B.Table DriverPreferenceLockT where
 
 type DriverPreferenceLock = DriverPreferenceLockT Identity
 
-$(enableKVPG (''DriverPreferenceLockT) [('id)] [[('lockerId)]])
+$(enableKVPG ''DriverPreferenceLockT ['id] [['lockerId]])
 
-$(mkTableInstances (''DriverPreferenceLockT) "driver_preference_lock")
+$(mkTableInstances ''DriverPreferenceLockT "driver_preference_lock")

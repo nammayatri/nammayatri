@@ -19,6 +19,7 @@ module SharedLogic.IncentiveJourney.MgCampaign
     extractIjCampaignMemberships,
     isIjCampaignTag,
     campaignControlsFromTags,
+    membershipsFromTags,
     mgForbidsDriverCancellation,
     mgPoolingPriorityValue,
     mgAutoAssignValue,

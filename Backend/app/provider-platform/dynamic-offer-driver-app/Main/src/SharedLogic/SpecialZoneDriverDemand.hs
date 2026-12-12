@@ -104,6 +104,7 @@ import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformationExtra as QDI
 import qualified Storage.Queries.FareProduct as QFareProduct
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.SpecialZoneQueueRequest as QSZQR
 import qualified Storage.Queries.VehicleExtra as QV
 import qualified Tools.Fields as Fields
@@ -1180,7 +1181,8 @@ filterEligibleDrivers merchantId specialLocationId vehicleType gateId mbFilterAi
     Nothing -> pure driverIds
     Just _ | vehicleAirportFilterEnabled -> pure []
     Just tier -> do
-      lockedDrivers <- DPLocks.findAllWithPreferenceLocks driverInfos vehicles
+      persons <- QPerson.getDriversByIdIn (map (.driverId) vehicles)
+      lockedDrivers <- DPLocks.findAllWithPreferenceLocks (DPLocks.driverRecords persons driverInfos vehicles)
       let eligibleSet = Set.fromList [locked.records.vehicle.driverId | locked <- lockedDrivers, tier `elem` locked.selectedServiceTiers]
       pure $ filter (`Set.member` eligibleSet) driverIds
   let eligibleDrivers =

@@ -1772,13 +1772,10 @@ getDriverFleetDriverAssociation merchantShortId opCity mbIsActive mbLimit mbOffs
     filterDriversByServiceTier Nothing drivers = pure drivers
     filterDriversByServiceTier (Just tierText) (fdaList, personList, driverInfoList) = do
       vehicles <- QVehicle.findAllByDriverIds (map (.id) personList)
-      let vehicleMap = Map.fromList [(v.driverId, v) | v <- vehicles]
-          keepFunc (_fda, person, info) = case Map.lookup person.id vehicleMap of
-            Nothing -> pure False
-            Just v -> do
-              (_, locked) <- DPLocks.withPreferenceLocks person.merchantOperatingCityId (DPLocks.DriverRecords person info v)
-              pure $ any (\st -> show st == tierText) locked.selectedServiceTiers
-      filteredTriples <- filterM keepFunc (zip3 fdaList personList driverInfoList)
+      lockedDrivers <- DPLocks.findAllWithPreferenceLocks (DPLocks.driverRecords personList driverInfoList vehicles)
+      let tiersByDriver = Map.fromList [(locked.records.vehicle.driverId, locked.selectedServiceTiers) | locked <- lockedDrivers]
+          keepFunc (_fda, person, _info) = maybe False (any (\st -> show st == tierText)) (Map.lookup person.id tiersByDriver)
+          filteredTriples = filter keepFunc (zip3 fdaList personList driverInfoList)
       pure $ unzip3 filteredTriples
 
     createFleetDriverAssociationListItem :: DM.Merchant -> Map.Map Text (Text, Maybe Text) -> ([FleetDriverAssociation], [DP.Person], [DI.DriverInformation]) -> Flow [Common.DriveVehicleAssociationListItemT]
@@ -2033,6 +2030,10 @@ getDriverFleetVehicleAssociation merchantShortId opCity mbLimit mbOffset mbVehic
       allPersons <- if null allDriverIds then pure [] else mapM QPerson.findById allDriverIds
       let vehicleMap = Map.fromList [(vId, v) | (vId, mv) <- zip allDriverIds allVehicles, Just v <- [mv]]
       let personMap = Map.fromList [(pId, p) | (pId, mp) <- zip allDriverIds allPersons, Just p <- [mp]]
+      -- The drivers' service tiers with their locks applied, read for the whole page at once.
+      allDriverInfos <- if null allDriverIds then pure [] else QDriverInfo.findAllByDriverIds (map (.getId) allDriverIds)
+      lockedDrivers <- DPLocks.findAllWithPreferenceLocks (DPLocks.driverRecords (Map.elems personMap) allDriverInfos (Map.elems vehicleMap))
+      let lockedTiersByDriver = Map.fromList [(locked.records.vehicle.driverId, locked.selectedServiceTiers) | locked <- lockedDrivers]
 
       -- Group persons by merchant operating city and batch fetch service tiers
       let merchantOpCityIds = nub $ catMaybes [Map.lookup dId personMap >>= \p -> Just p.merchantOperatingCityId | dId <- allDriverIds]
@@ -2118,8 +2119,7 @@ getDriverFleetVehicleAssociation merchantShortId opCity mbLimit mbOffset mbVehic
                 mbPerson = Map.lookup (Id @DP.Person driverIdText) personMap
             case (mbVehicle, mbPerson) of
               (Just vehicle, Just person) -> do
-                mbLocked <- DPLocks.findWithPreferenceLocks vehicle.driverId
-                let selectedTiers = maybe [] (.selectedServiceTiers) mbLocked
+                let selectedTiers = Map.findWithDefault [] vehicle.driverId lockedTiersByDriver
                 let cityVehicleServiceTiers = fromMaybe [] $ Map.lookup person.merchantOperatingCityId serviceTiersByCity
                 let serviceTiers = map (\st -> maybe (show st) (.name) (find (\vst -> vst.serviceTierType == st) cityVehicleServiceTiers)) selectedTiers
                     mbServiceTier = find (\vst -> maybe False (`elem` selectedTiers) (Just vst.serviceTierType)) cityVehicleServiceTiers

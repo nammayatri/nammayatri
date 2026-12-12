@@ -31,11 +31,11 @@ where
 import qualified API.Types.ProviderPlatform.IncentiveJourney.IncentiveJourney as Common
 import qualified AWS.S3 as S3
 import qualified Dashboard.Common
-import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.Time (Day)
 import qualified Domain.Types.DriverPreferenceLock as DPL
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DTV
@@ -77,6 +77,7 @@ import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.DriverPreferenceLock as QDPL
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVeh
 import qualified Tools.Fields as Fields
@@ -327,9 +328,13 @@ postIncentiveJourneyCohortJourneyCreate ::
   Kernel.Types.Beckn.Context.City ->
   Common.CreateCohortJourneyMappingReq ->
   Environment.Flow Common.CreateCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyCreate merchantShortId opCity req =
-  saveCampaignPolicy merchantShortId opCity req.controlFeatures (.cohortJourneyMappingId) $
-    LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId) opCity req
+postIncentiveJourneyCohortJourneyCreate merchantShortId opCity req = do
+  mbPolicy <- DPP.validateCampaignPolicy (Mg.parseControlFeatures req.controlFeatures)
+  -- The create makes the campaign's id, so its lock row can only follow it. If the row's save fails, the error is
+  -- reported and the campaign locks nothing (the row is the only record of what it locks) until it is saved again.
+  res <- LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId) opCity req
+  saveCampaignLock merchantShortId opCity res.cohortJourneyMappingId mbPolicy
+  pure res
 
 postIncentiveJourneyCohortJourneyRoll ::
   ShortId DM.Merchant ->
@@ -337,9 +342,11 @@ postIncentiveJourneyCohortJourneyRoll ::
   Common.RollCohortJourneyMappingReq ->
   Environment.Flow Common.RollCohortJourneyMappingRes
 postIncentiveJourneyCohortJourneyRoll merchantShortId opCity req = do
-  stored <- (>>= (.controlFeatures)) <$> CampaignControlsCache.getCampaignControls (cast req.cohortJourneyMappingId)
-  saveCampaignPolicy merchantShortId opCity stored (.cohortJourneyMappingId) $
-    LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId) opCity req
+  -- The rolled campaign's lock, read from its row: the cached controls can be a minute old.
+  mbPolicy <- fmap (.policy) <$> QDPL.findByLockerTypeAndLockerId DPL.Campaign req.cohortJourneyMappingId.getId
+  res <- LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId) opCity req
+  saveCampaignLock merchantShortId opCity res.cohortJourneyMappingId mbPolicy
+  pure res
 
 putIncentiveJourneyCohortJourneyUpdate ::
   ShortId DM.Merchant ->
@@ -347,29 +354,26 @@ putIncentiveJourneyCohortJourneyUpdate ::
   Common.UpdateCohortJourneyMappingReq ->
   Environment.Flow APISuccess
 putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity req = do
-  res <-
-    saveCampaignPolicy merchantShortId opCity req.controlFeatures (const req.cohortJourneyMappingId) $
-      LibProvider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity req
+  -- An update without controlFeatures keeps the stored ones, and so the lock. With them, the lock row is saved first:
+  -- if the update then fails, the campaign locks what was asked for instead of the update landing with the old lock.
+  whenJust req.controlFeatures $ \features -> do
+    mbPolicy <- DPP.validateCampaignPolicy (Mg.parseControlFeatures (Just features))
+    saveCampaignLock merchantShortId opCity req.cohortJourneyMappingId mbPolicy
+  res <- LibProvider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity req
   CampaignControlsCache.refreshCampaignControls (cast req.cohortJourneyMappingId)
   pure res
 
--- | A roll passes the rolled campaign's features, so the new campaign's locks get applied too.
-saveCampaignPolicy ::
+-- | The campaign's lock row: what it locks (its controlFeatures only say when). Campaign priority beats a fleet's.
+saveCampaignLock ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
-  Maybe A.Value ->
-  (a -> Id Dashboard.Common.CohortJourneyMapping) ->
-  Environment.Flow a ->
-  Environment.Flow a
-saveCampaignPolicy merchantShortId opCity controlFeatures cjmIdOf write = do
+  Id Dashboard.Common.CohortJourneyMapping ->
+  Maybe DDPP.PreferencePolicy ->
+  Environment.Flow ()
+saveCampaignLock merchantShortId opCity cjmId mbPolicy = do
   merchant <- SMerchant.findMerchantByShortId (ShortId merchantShortId.getShortId)
   cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  mbPolicy <- DPP.validateCampaignPolicy (Mg.parseControlFeatures controlFeatures)
-  -- Run the create/update/roll first (it persists the cjm row + controlFeatures), then upsert the
-  -- campaign's lock row (campaign priority beats fleet).
-  result <- write
-  DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign (cjmIdOf result).getId campaignLockPriority mbPolicy
-  pure result
+  DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign cjmId.getId campaignLockPriority mbPolicy
   where
     campaignLockPriority = 100
 

@@ -246,9 +246,10 @@ saveDriverPrefLock ::
   Maybe PreferencePolicy ->
   m ()
 saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
-  whenJust mbNew $ \new -> do
+  mbExisting <- QDPL.findByLockerTypeAndLockerId lockerType lockerId
+  -- Without a policy an existing row is emptied, not left as it was: the row is the only record of what the locker locks.
+  whenJust (maybe (PreferencePolicy [] [] <$ mbExisting) Just mbNew) $ \new -> do
     now <- getCurrentTime
-    mbExisting <- QDPL.findByLockerTypeAndLockerId lockerType lockerId
     rowId <- maybe generateGUID (pure . (.id)) mbExisting
     let row =
           DPL.DriverPreferenceLock
@@ -263,8 +264,7 @@ saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
               updatedAt = now
             }
     maybe (QDPL.create row) (const (QDPL.updateByPrimaryKey row)) mbExisting
-  -- Also without a policy: a campaign saved without one stops locking.
-  markCityLocksChanged cityId lockerType
+  markLockerChanged lockerId
 
 validatePreferencePolicy :: MonadFlow m => PreferencePolicy -> m ()
 validatePreferencePolicy policy =
@@ -286,6 +286,9 @@ validatePreferencePolicy policy =
                Just v <- [rule.value],
                let isServiceTier = rule.preference == ServiceTier,
                (v == AutoAssignTiers) /= isServiceTier
+           ]
+        <> [ "Rental, InterCity and IntraCity can't all be locked off: a driver needs a trip type"
+             | all (\p -> any (\rule -> rule.preference == p && rule.mode == Locked && rule.value == Just (ToggleValue False)) new.rules) [Rental, InterCity, IntraCity]
            ]
         <> [ show rule.preference <> ": showToDriver needs a non-empty message"
              | rule <- new.rules,
