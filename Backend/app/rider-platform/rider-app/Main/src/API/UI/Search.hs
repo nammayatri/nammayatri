@@ -582,6 +582,8 @@ trySyncSearch dSearchRes becknTaxiReqV2 mbDpPublishKey = do
       bppUrl = dSearchRes.merchant.driverOfferBaseUrl
       bppMerchantId = dSearchRes.merchant.driverOfferMerchantId
       token = dSearchRes.merchant.driverOfferApiKey
+  -- The quote step's reads that don't depend on the prices run while the driver app prices.
+  prefetch <- awaitableFork "searchQuotesPrefetch" $ DQuote.prefetchSearchQuotes dSearchRes.searchRequest
   eRes <- withTryCatch "syncSearchDispatch" $ withTimeAPI "rideSearch" "bppSyncSearch" $ CallBPP.searchV2Sync bppUrl bppMerchantId token False mbDpPublishKey becknTaxiReqV2
   case eRes of
     Right onSearchReq -> do
@@ -590,7 +592,9 @@ trySyncSearch dSearchRes becknTaxiReqV2 mbDpPublishKey = do
       case eProc of
         Right (Just onSearchResult) -> do
           let DOnSearch.OnSearchResult {searchRequest, estimates, quotes, riderConfig, fareBreakupsByEntityId} = onSearchResult
-          eQuotes <- withTryCatch "getQuotesInline" $ withTimeAPI "rideSearch" "getQuotesFromInMemory" $ DQuote.getQuotesFromInMemory searchRequest estimates quotes riderConfig fareBreakupsByEntityId
+          -- Already done in the common case; a failed prefetch is redone inside the quote step.
+          mbPrefetch <- withTimeAPI "rideSearch" "awaitQuotesPrefetch" $ either (const Nothing) Just <$> L.await Nothing prefetch
+          eQuotes <- withTryCatch "getQuotesInline" $ withTimeAPI "rideSearch" "getQuotesFromInMemory" $ DQuote.getQuotesFromInMemory searchRequest estimates quotes riderConfig fareBreakupsByEntityId mbPrefetch
           case eQuotes of
             Right quotesRes -> pure (Just quotesRes)
             Left e -> do
