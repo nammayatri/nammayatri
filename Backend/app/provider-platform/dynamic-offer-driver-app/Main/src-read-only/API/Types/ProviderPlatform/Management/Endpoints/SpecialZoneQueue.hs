@@ -186,7 +186,8 @@ data VehicleQueueStats = VehicleQueueStats
     demandThreshold :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minDriverThreshold :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxDriverThreshold :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    drivers :: [QueueDriverDetail]
+    drivers :: [QueueDriverDetail],
+    queueVariants :: [Dashboard.Common.VehicleVariant]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
