@@ -17,6 +17,7 @@ import qualified API.Types.RiderPlatform.Management.NammaTag
 import qualified API.Types.RiderPlatform.Management.Notification
 import qualified API.Types.RiderPlatform.Management.Offer
 import qualified API.Types.RiderPlatform.Management.OpenMeter
+import qualified API.Types.RiderPlatform.Management.PartnerOrganization
 import qualified API.Types.RiderPlatform.Management.Payout
 import qualified API.Types.RiderPlatform.Management.PolicyDocument
 import qualified API.Types.RiderPlatform.Management.Rewards
@@ -48,6 +49,7 @@ data ManagementUserActionType
   | NOTIFICATION API.Types.RiderPlatform.Management.Notification.NotificationUserActionType
   | OFFER API.Types.RiderPlatform.Management.Offer.OfferUserActionType
   | OPEN_METER API.Types.RiderPlatform.Management.OpenMeter.OpenMeterUserActionType
+  | PARTNER_ORGANIZATION API.Types.RiderPlatform.Management.PartnerOrganization.PartnerOrganizationUserActionType
   | PAYOUT API.Types.RiderPlatform.Management.Payout.PayoutUserActionType
   | POLICY_DOCUMENT API.Types.RiderPlatform.Management.PolicyDocument.PolicyDocumentUserActionType
   | REWARDS API.Types.RiderPlatform.Management.Rewards.RewardsUserActionType
@@ -76,6 +78,7 @@ instance Text.Show.Show ManagementUserActionType where
     NOTIFICATION e -> "NOTIFICATION/" <> show e
     OFFER e -> "OFFER/" <> show e
     OPEN_METER e -> "OPEN_METER/" <> show e
+    PARTNER_ORGANIZATION e -> "PARTNER_ORGANIZATION/" <> show e
     PAYOUT e -> "PAYOUT/" <> show e
     POLICY_DOCUMENT e -> "POLICY_DOCUMENT/" <> show e
     REWARDS e -> "REWARDS/" <> show e
@@ -202,6 +205,15 @@ instance Text.Read.Read ManagementUserActionType where
                      ) <-
                      Text.Read.readsPrec (app_prec + 1) r1
                ]
+            ++ [ ( PARTNER_ORGANIZATION v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "PARTNER_ORGANIZATION/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
             ++ [ ( PAYOUT v1,
                    r2
                  )
@@ -287,4 +299,4 @@ instance Text.Read.Read ManagementUserActionType where
     where
       app_prec = 10; stripPrefix pref r = bool [] [Data.List.drop (length pref) r] $ Data.List.isPrefixOf pref r
 
-$(Data.Singletons.TH.genSingletons [''ManagementUserActionType])
+$(Data.Singletons.TH.genSingletons [(''ManagementUserActionType)])

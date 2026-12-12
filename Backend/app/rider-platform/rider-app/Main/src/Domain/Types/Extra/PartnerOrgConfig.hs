@@ -5,7 +5,9 @@ module Domain.Types.Extra.PartnerOrgConfig where
 
 import Data.Aeson
 import qualified Data.Aeson as A
+import Data.Char (isDigit)
 import qualified Data.HashMap.Strict as HMS
+import qualified Data.Text as T
 import EulerHS.Prelude ((+||), (||+))
 import Kernel.Beam.Lib.UtilsTH (mkBeamInstancesForEnumAndList)
 import Kernel.Prelude
@@ -133,6 +135,44 @@ enrollmentAllowAutoApply cfg = fromMaybe False cfg.allowAutoApply
 
 enrollmentAllowCreate :: OfferEnrollmentConfig -> Bool
 enrollmentAllowCreate cfg = fromMaybe True cfg.allowCreate
+
+-- | The most riders one enrollment request can carry. The API enrolls them one by one under
+-- a lock each, so a bigger batch only makes one request slower.
+enrollmentBatchSizeLimit :: Int
+enrollmentBatchSizeLimit = 500
+
+-- | The most offer codes one partner can have. Saving the configuration checks each code
+-- against the offers of every city that the partner can use.
+enrollmentOfferCodeLimit :: Int
+enrollmentOfferCodeLimit = 50
+
+-- | What is wrong with an enrollment configuration; empty when it is valid.
+-- Checks only the row itself; that each offer code has an offer is checked against the database.
+offerEnrollmentConfigErrors :: OfferEnrollmentConfig -> [Text]
+offerEnrollmentConfigErrors cfg =
+  catMaybes
+    [ check (null cfg.allowedOfferCodes) "allowedOfferCodes must have at least one offer code.",
+      check (any (T.null . T.strip) cfg.allowedOfferCodes) "allowedOfferCodes must not have an empty offer code.",
+      check (length cfg.allowedOfferCodes > enrollmentOfferCodeLimit) $ "allowedOfferCodes must have at most " <> show enrollmentOfferCodeLimit <> " offer codes.",
+      check (not (enrollmentAllCities cfg) && null (fromMaybe [] cfg.allowedCities)) "Set allCities to true, or give at least one city in allowedCities.",
+      check (null countryCodes) "allowedCountryCodes must have at least one country code.",
+      check (not (all isCountryCode countryCodes)) "Each country code in allowedCountryCodes must be a plus sign and 1 to 4 digits, for example +91.",
+      check (T.null tagName || T.any (`elem` ['#', ' ']) tagName) "tagName must not be empty and must not have a space or a # character.",
+      check (defaultHours < 1) "defaultValidityHours must be 1 or more.",
+      check (maxHours < 1) "maxValidityHours must be 1 or more.",
+      check (defaultHours > maxHours) "defaultValidityHours must not be more than maxValidityHours.",
+      check (batchSize < 1 || batchSize > enrollmentBatchSizeLimit) $ "maxBatchSize must be between 1 and " <> show enrollmentBatchSizeLimit <> "."
+    ]
+  where
+    check failed message = if failed then Just message else Nothing
+    countryCodes = enrollmentAllowedCountryCodes cfg
+    tagName = enrollmentTagName cfg
+    defaultHours = enrollmentDefaultValidityHours cfg
+    maxHours = enrollmentMaxValidityHours cfg
+    batchSize = enrollmentMaxBatchSize cfg
+    isCountryCode code = case T.uncons code of
+      Just ('+', digits) -> T.length digits >= 1 && T.length digits <= 4 && T.all isDigit digits
+      _ -> False
 
 getConfigType :: PartnerOrganizationConfig -> ConfigType
 getConfigType (Registration _) = REGISTRATION
