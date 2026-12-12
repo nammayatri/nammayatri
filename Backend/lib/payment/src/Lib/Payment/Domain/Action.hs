@@ -81,6 +81,8 @@ module Lib.Payment.Domain.Action
 where
 
 import Control.Applicative ((<|>))
+import qualified Control.Concurrent as Conc
+import qualified Control.Monad.Catch as MC
 import qualified Data.Aeson as A
 import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
@@ -684,6 +686,20 @@ createPaymentService merchantId mbMerchantOpCityId personId mbExistingOrderId mb
               cardType = req.cardType
             }
 
+-- | Redis can keep a pre-charge status for a paid Juspay order after a lost concurrent write, so a CHARGED transaction also counts.
+-- Nothing is written: a status write here could overwrite one that lands meanwhile, e.g. AUTO_REFUNDED.
+isChargedForRefund :: BeamFlow m r => DOrder.PaymentOrder -> m Bool
+isChargedForRefund order
+  | order.status == Payment.CHARGED = pure True
+  | order.serviceProvider /= Payment.Juspay = pure False
+  | order.status `notElem` [Payment.NEW, Payment.STARTED, Payment.PENDING_VBV, Payment.AUTHORIZING] = pure False
+  | otherwise =
+    HQTransaction.findEarliestChargedTransactionByOrderId order.id >>= \case
+      Nothing -> pure False
+      Just txn -> do
+        logError $ "Order " <> order.id.getId <> " reads " <> show order.status <> " but transaction " <> txn.id.getId <> " is CHARGED; allowing refund"
+        pure True
+
 -- | Unified refund service. Replaces both createRefundService and initiateStripeRefundService.
 -- Caller must enforce any refund_request-level invariants (e.g. single-in-flight) before calling;
 -- this service only discriminates Stripe attempts via req.refundsId.
@@ -698,7 +714,8 @@ refundPaymentService ::
   m (Maybe PInterface.RefundPaymentResp)
 refundPaymentService req refundCall = do
   order <- QOrder.findById req.orderId >>= fromMaybeM (PaymentOrderDoesNotExist req.orderId.getId)
-  unless (order.status == Payment.CHARGED) $
+  chargedForRefund <- isChargedForRefund order
+  unless chargedForRefund $
     throwError (InvalidRequest $ "Order status for refund should be CHARGED, but got: " <> show order.status)
   Redis.whenWithLockRedisAndReturnValue (refundProccessingKey order.shortId.getShortId) 60 (processRefund order) >>= \case
     Left _ -> return Nothing
@@ -1911,7 +1928,9 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
       maybe
         (updateOrderTransaction merchantOpCityId order orderTxn Nothing)
         ( \transactionUUID' ->
-            Redis.whenWithLockRedis (txnProccessingKey transactionUUID') 60 $ updateOrderTransaction merchantOpCityId order orderTxn Nothing
+            withTxnLockOrSkip (txnProccessingKey transactionUUID') $ do
+              freshOrder <- QOrder.findById orderId >>= fromMaybeM (PaymentOrderDoesNotExist orderId.getId)
+              updateOrderTransaction merchantOpCityId freshOrder orderTxn Nothing
         )
         transactionUUID -- should we put it in fork ?
       return $
@@ -1970,8 +1989,10 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
         maybe
           (updateOrderTransaction merchantOpCityId order orderTxn Nothing)
           ( \transactionUUID' ->
-              Redis.whenWithLockRedis (txnProccessingKey transactionUUID') 60 $
-                updateOrderTransaction merchantOpCityId order orderTxn Nothing
+              -- Wait before skipping (a skip lets updateEffectiveAmount's whole-row Redis rewrite below restore a pre-charge status), and decide from the stored order: the copy read before the gateway call can predate a webhook's CHARGED write.
+              withTxnLockOrSkip (txnProccessingKey transactionUUID') $ do
+                freshOrder <- QOrder.findById orderId >>= fromMaybeM (PaymentOrderDoesNotExist orderId.getId)
+                updateOrderTransaction merchantOpCityId freshOrder orderTxn Nothing
           )
           txnObj.txnUuid
       mapM_ (upsertRefundStatus merchantOpCityId order) refunds
@@ -2211,7 +2232,9 @@ juspayWebhookService merchantOpCityId resp respDump = do
       maybe
         (updateOrderTransaction merchantOpCityId order orderTxn Nothing)
         ( \transactionUUID' ->
-            Redis.whenWithLockRedis (txnProccessingKey transactionUUID') 60 $ updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump
+            withTxnLockOrSkip (txnProccessingKey transactionUUID') $ do
+              freshOrder <- QOrder.findById order.id >>= fromMaybeM (PaymentOrderDoesNotExist order.id.getId)
+              updateOrderTransaction merchantOpCityId freshOrder orderTxn $ Just respDump
         )
         transactionUUID
     Payment.OrderStatusResp {..} -> do
@@ -2263,7 +2286,9 @@ juspayWebhookService merchantOpCityId resp respDump = do
         maybe
           (updateOrderTransaction merchantOpCityId order orderTxn Nothing)
           ( \transactionUUID' ->
-              Redis.whenWithLockRedis (txnProccessingKey transactionUUID') 60 $ updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump
+              withTxnLockOrSkip (txnProccessingKey transactionUUID') $ do
+                freshOrder <- QOrder.findById order.id >>= fromMaybeM (PaymentOrderDoesNotExist order.id.getId)
+                updateOrderTransaction merchantOpCityId freshOrder orderTxn $ Just respDump
           )
           txnObj.txnUuid
       mapM_ (upsertRefundStatus merchantOpCityId order) refunds
@@ -2325,7 +2350,9 @@ stripeWebhookService merchantOpCityId resp respDump stripeWebhookData = do
           maybe
             (updateOrderTransaction merchantOpCityId order orderTxn Nothing)
             ( \transactionUUID' ->
-                Redis.whenWithLockRedis (txnStripeProccessingKey transactionUUID') 60 $ updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump
+                withTxnLockOrSkip (txnStripeProccessingKey transactionUUID') $ do
+                  freshOrder <- QOrder.findById order.id >>= fromMaybeM (PaymentOrderDoesNotExist order.id.getId)
+                  updateOrderTransaction merchantOpCityId freshOrder orderTxn $ Just respDump
             )
             orderTxn.transactionUUID
         Nothing -> throwError (InvalidRequest $ "orderShortId not found for eventId: " <> resp.id.getId)
@@ -2767,6 +2794,19 @@ calculateArnGeneratedAt existingArnGeneratedAt status mbArn stampedAt
 
 txnProccessingKey :: Text -> Text
 txnProccessingKey txnUUid = "Txn:Processing:TxnUuid" <> txnUUid
+
+-- | Waits up to about 5s for the lock, then skips the action and logs, so callers carry on as they did with a one-try lock.
+withTxnLockOrSkip :: PaymentBeamFlow.BeamFlow m r => Text -> m () -> m ()
+withTxnLockOrSkip key action = go (100 :: Int)
+  where
+    go attemptsLeft = do
+      locked <- Redis.tryLockRedis key 60
+      if locked
+        then MC.finally action (Redis.unlockRedis key)
+        else
+          if attemptsLeft <= 1
+            then logError $ "Skipped transaction update, lock still held after waiting: " <> key
+            else liftIO (Conc.threadDelay 50000) >> go (attemptsLeft - 1)
 
 -- payout APIs ---
 
