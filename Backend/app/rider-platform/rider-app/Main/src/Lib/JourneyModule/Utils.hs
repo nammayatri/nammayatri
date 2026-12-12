@@ -763,7 +763,7 @@ measureLatency action label = do
   result <- withLogTag label action
   endTime <- getCurrentTime
   let latency = diffUTCTime endTime startTime
-  logDebug $ label <> " Latency: " <> show latency <> " seconds"
+  logInfo $ "[MMLatency] " <> label <> " Latency: " <> show latency <> " seconds"
   return result
 
 -- | The origin/destination arguments are each a stop code together with its equivalents (see
