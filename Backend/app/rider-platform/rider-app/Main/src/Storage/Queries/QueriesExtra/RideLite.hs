@@ -7,6 +7,7 @@ import qualified Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Ride
 import qualified Domain.Types.RideStatus
+import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
 import qualified Kernel.External.Maps
 import qualified Kernel.External.Payment.Interface.Types
@@ -14,8 +15,11 @@ import Kernel.Prelude
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
+import Lib.ConfigPilot.Interface.Getter (OwnershipCheckEnabledKey (..), PersonIdKey (..), ValidatedEntityKey (..))
 import qualified Sequelize as Se
+import SharedLogic.Ownership (isOwnershipCheckEnabled)
 import qualified Storage.Beam.Ride as Beam
+import qualified Storage.Queries.Booking as QB
 import qualified Storage.Queries.Extra.Transformers.Ride
 
 ---------------- use this function if you need the data which are here as per your domain requirement ----------------
@@ -61,6 +65,27 @@ data RideLite = RideLite
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
 type RideLiteTable = Beam.RideT Identity
+
+instance IsOwner RideLite where
+  isOwner ride = do
+    checkEnabled <- isOwnershipCheckEnabled
+    if not checkEnabled
+      then pure True
+      else do
+        mbCached <- L.getOptionLocal (ValidatedEntityKey ride.id.getId)
+        case mbCached of
+          Just cached -> pure cached
+          Nothing -> do
+            mbUserId <- L.getOptionLocal PersonIdKey
+            result <- case mbUserId of
+              Nothing -> pure True
+              Just userId -> do
+                L.setOptionLocal OwnershipCheckEnabledKey False
+                mbBooking <- QB.findById ride.bookingId
+                L.setOptionLocal OwnershipCheckEnabledKey True
+                pure $ maybe False (\booking -> booking.riderId.getId == userId) mbBooking
+            L.setOptionLocal (ValidatedEntityKey ride.id.getId) result
+            pure result
 
 instance FromTType' RideLiteTable RideLite where
   fromTType' (Beam.RideT {..}) = do

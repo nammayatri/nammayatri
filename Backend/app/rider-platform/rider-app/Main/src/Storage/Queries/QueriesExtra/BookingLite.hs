@@ -11,12 +11,15 @@ import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import qualified Domain.Types.Quote
 import qualified Domain.Types.ServiceTierType
+import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
 import Kernel.Prelude
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, mkDistanceWithDefault)
+import Lib.ConfigPilot.Interface.Getter (PersonIdKey (..), ValidatedEntityKey (..))
 import qualified Sequelize as Se
+import SharedLogic.Ownership (isOwnershipCheckEnabled)
 import qualified Storage.Beam.Booking as Beam
 import qualified Storage.Queries.Transformers.Booking
 
@@ -52,6 +55,23 @@ data BookingLite = BookingLite
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
 type BookingLiteTable = Beam.BookingT Identity
+
+instance IsOwner BookingLite where
+  isOwner booking = do
+    checkEnabled <- isOwnershipCheckEnabled
+    if not checkEnabled
+      then pure True
+      else do
+        mbCached <- L.getOptionLocal (ValidatedEntityKey (Kernel.Types.Id.getId booking.id))
+        case mbCached of
+          Just cached -> pure cached
+          Nothing -> do
+            mbUserId <- L.getOptionLocal PersonIdKey
+            result <- case mbUserId of
+              Nothing -> pure True
+              Just userId -> pure (Kernel.Types.Id.getId booking.riderId == userId)
+            L.setOptionLocal (ValidatedEntityKey (Kernel.Types.Id.getId booking.id)) result
+            pure result
 
 instance FromTType' BookingLiteTable BookingLite where
   fromTType' (Beam.BookingT {..}) = do
