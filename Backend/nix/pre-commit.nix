@@ -231,7 +231,7 @@
           Domain/Action/Dashboard/RideBooking/Driver.hs 5 backfills an empty tier list, locked association
           Domain/Action/UI/Driver.hs 14 saves the driver's own changes after the check
           Domain/Action/UI/DriverAreaPreference.hs 2 saves the driver's own changes after the check
-          Domain/Action/UI/DriverOnboardingV2.hs 13 locked rows in the GET, saves the driver's own changes after the check
+          Domain/Action/UI/DriverOnboardingV2.hs 15 locked rows in the GET, saves the driver's own changes after the check, keeps own tiers a lock added
           Domain/Action/UI/Registration.hs 4 a new driver's row
           Domain/Types/Lockable.hs 6 defines the type
           SharedLogic/Allocator/Jobs/SendSearchRequestToDrivers/Handle/Internal/DriverPoolUnified.hs 1 reads the pool data
