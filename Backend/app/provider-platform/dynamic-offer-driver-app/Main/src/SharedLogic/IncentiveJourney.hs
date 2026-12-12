@@ -274,7 +274,7 @@ sendMilestoneCompletedOverlay ::
   [DIJM.IncentiveJourneyMilestone] ->
   Int ->
   m ()
-sendMilestoneCompletedOverlay merchantOpCityId driverId journey milestone journeyMilestones awarded = do
+sendMilestoneCompletedOverlay merchantOpCityId driverId _journey milestone _journeyMilestones awarded = do
   driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   mOverlay <-
     CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory
@@ -285,17 +285,16 @@ sendMilestoneCompletedOverlay merchantOpCityId driverId journey milestone journe
       Nothing
       Nothing
   whenJust mOverlay $ \overlay -> do
-    let milestoneTarget = IJ.resolveOverlayMilestoneDescription milestone journeyMilestones
-        displayReward = IJ.displayMilestoneRewardAmount awarded milestone
-        applyTemplates = IJ.applyMilestoneOverlayTemplates journey milestoneTarget milestone journeyMilestones displayReward
+    let displayReward = IJ.displayMilestoneRewardAmount awarded milestone
+        applyTemplates = IJ.applyMilestoneOverlayTemplates milestone displayReward
+        -- Keep DB actions / link (e.g. OPEN_LINK → incentive history). Do not overwrite with the overlay key.
         overlay' =
           overlay
             { DOverlay.title = fmap applyTemplates overlay.title,
               DOverlay.description = fmap applyTemplates overlay.description,
               DOverlay.okButtonText = fmap applyTemplates overlay.okButtonText,
               DOverlay.cancelButtonText = fmap applyTemplates overlay.cancelButtonText,
-              DOverlay.toastMessage = fmap applyTemplates overlay.toastMessage,
-              DOverlay.actions = [IJ.milestoneCompletedOverlayKey]
+              DOverlay.toastMessage = fmap applyTemplates overlay.toastMessage
             }
     sendOverlay merchantOpCityId driver $ mkOverlayReq overlay'
 
@@ -307,7 +306,7 @@ sendMilestoneWaivedOverlay ::
   DIJM.IncentiveJourneyMilestone ->
   [DIJM.IncentiveJourneyMilestone] ->
   m ()
-sendMilestoneWaivedOverlay merchantOpCityId driverId journey milestone journeyMilestones = do
+sendMilestoneWaivedOverlay merchantOpCityId driverId _journey milestone _journeyMilestones = do
   driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   mOverlay <-
     CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory
@@ -318,16 +317,15 @@ sendMilestoneWaivedOverlay merchantOpCityId driverId journey milestone journeyMi
       Nothing
       Nothing
   whenJust mOverlay $ \overlay -> do
-    let milestoneTarget = IJ.resolveOverlayMilestoneDescription milestone journeyMilestones
-        applyTemplates = IJ.applyMilestoneOverlayTemplates journey milestoneTarget milestone journeyMilestones 0
+    let applyTemplates = IJ.applyMilestoneOverlayTemplates milestone 0
+        -- Keep DB actions / link (e.g. OPEN_LINK → incentive history). Do not overwrite with the overlay key.
         overlay' =
           overlay
             { DOverlay.title = fmap applyTemplates overlay.title,
               DOverlay.description = fmap applyTemplates overlay.description,
               DOverlay.okButtonText = fmap applyTemplates overlay.okButtonText,
               DOverlay.cancelButtonText = fmap applyTemplates overlay.cancelButtonText,
-              DOverlay.toastMessage = fmap applyTemplates overlay.toastMessage,
-              DOverlay.actions = [IJ.milestoneWaivedOverlayKey]
+              DOverlay.toastMessage = fmap applyTemplates overlay.toastMessage
             }
     sendOverlay merchantOpCityId driver $ mkOverlayReq overlay'
 
