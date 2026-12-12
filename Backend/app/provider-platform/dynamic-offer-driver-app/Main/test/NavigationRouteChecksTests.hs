@@ -59,6 +59,19 @@ tests =
         case missedStretches quote blockRound of
           [gap] -> isAbout 1050 (metersBetween start (gapStart gap)) >> isAbout 1950 (metersBetween start (gapEnd gap))
           gaps -> assertBool ("found " <> show (length gaps) <> " gaps") False,
+      testCase "a way round off the quote is found from where the route leaves it to where it rejoins it" $
+        case offQuoteStretches quote blockRound of
+          [off] -> do
+            assertBool ("leaves at " <> show off.routeFrom) $ off.routeFrom > 950 && off.routeFrom < 1050
+            assertBool ("rejoins at " <> show (off.routeTo, off.quoteTo)) $ off.routeTo > 2550 && off.routeTo < 2650 && off.quoteTo > 1950 && off.quoteTo < 2050
+            assertBool ("drives further by " <> show off.extraMeters) $ off.extraMeters > 550 && off.extraMeters < 650
+          stretches -> assertBool ("found " <> show stretches) False,
+      testCase "a route along the quote is never off it" $
+        offQuoteStretches quote straight @?= [],
+      testCase "the part of a line between two distances is taken with both ends" $ do
+        let part = lineBetween quote 1000 1500 straight
+        isAbout 500 (lineMeters part)
+        map (metersBetween start) (take 1 part <> take 1 (reverse part)) `isAboutAll` [1000, 1500],
       testCase "simplifying keeps the bends and drops the straights" $
         length (simplifyLine 12 (walk start [(east, 1000), (north, 500), (east, 1000)])) @?= 4,
       testCase "thinning keeps both ends" $ do
@@ -79,6 +92,11 @@ tests =
 -- | Within 1 %, and at least 5.
 isAbout :: Double -> Double -> Assertion
 isAbout expected actual = assertBool ("expected about " <> show expected <> ", got " <> show actual) $ abs (actual - expected) <= max 5 (0.01 * expected)
+
+isAboutAll :: [Double] -> [Double] -> Assertion
+isAboutAll actual expected = do
+  length actual @?= length expected
+  sequence_ (zipWith isAbout expected actual)
 
 quote :: SearchRoute
 quote = quoteOf 3000

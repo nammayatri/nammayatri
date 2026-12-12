@@ -15,7 +15,8 @@
 -- | Finds a navigation route that follows the route quoted at search, by matching the quote to OSRM's roads.
 --
 -- 'matchCover' sends the quote to /match, and when that covers too little of it tries the quote with fewer points,
--- fills the parts still missed, and cuts out loops. "SharedLogic.Navigation.RouteChecks" does the measuring.
+-- fills the parts still missed, and cuts out loops, first where the route passes the same place twice and then
+-- where it leaves the quote. "SharedLogic.Navigation.RouteChecks" does the measuring.
 module SharedLogic.Navigation.MatchCover
   ( MatchedRoute (..),
     matchCover,
@@ -66,7 +67,7 @@ matchCover :: ServiceFlow m r => Maybe Text -> Text -> OSRM.OSRMCfg -> SearchRou
 matchCover entityId cityId osrmCfg quote plain = do
   deadline <- addUTCTime maxMatchCoverTime <$> getCurrentTime
   let env = MatchEnv {matchUrl = osrmCfg.osrmUrl, routeUrl = osrmCfg.osrmUrl, ..}
-  mbBest <- bestMatch env >>= mapM (fillGaps env >=> cutLoops env)
+  mbBest <- bestMatch env >>= mapM (fillGaps env >=> removeLoops env)
   pure $ case mbBest of
     Nothing -> Left "no_match"
     Just best
@@ -96,6 +97,10 @@ maxMatchPoints = 400
 -- usually within a few metres of each other.
 matchRadiusMeters :: Int
 matchRadiusMeters = 20
+
+-- | Most gaps filled, or stretches off the quote cut, in one route.
+maxRepairs :: Int
+maxRepairs = 3
 
 -- | Most points without a road that are dropped from one /match call.
 maxDroppedPoints :: Int
@@ -162,7 +167,7 @@ isGood matched = matched.covered >= goodCoverage
 
 -- Step 2: fill the parts of the quote the match missed
 
--- | The route with its three longest gaps filled, when it doesn't cover the quote well and that covers more of it.
+-- | The route with its 'maxRepairs' longest gaps filled, when it doesn't cover the quote well and that covers more of it.
 fillGaps :: ServiceFlow m r => MatchEnv -> MatchedRoute -> m MatchedRoute
 fillGaps env best = do
   hasTime <- withinTime env
@@ -177,29 +182,33 @@ fillGaps env best = do
         _ -> best
   where
     gaps = zip [0 :: Int ..] (missedStretches env.quote best.points)
-    longest = map snd . sortOn fst . take 3 $ sortOn (negate . lineMeters . (.missedPoints) . snd) gaps
+    longest = map snd . sortOn fst . take maxRepairs $ sortOn (negate . lineMeters . (.missedPoints) . snd) gaps
 
--- | The line with one gap replaced by the first of these that is about as long as the quote there: the gap matched,
--- matched more loosely, routed through the quote's points, or just routed.
+-- | The line with one gap replaced by the quote's road there ('repairBetween').
 fillGap :: ServiceFlow m r => MatchEnv -> Line -> Gap -> m Line
 fillGap env line gap = case (line `pointAt` start, line `pointAt` end) of
-  (Just a, Just b) -> do
-    let quoted = [a] <> gap.missedPoints <> [b]
-        sent = thinTo maxMatchPoints (if length quoted < 6 then quoted else simplifyLine 12 quoted)
-        fits filled = length filled >= 2 && not (isLongerBy 0.05 (lineMeters quoted) (lineMeters filled))
-        options =
-          [ surelyMatched matchRadiusMeters sent,
-            surelyMatched (3 * matchRadiusMeters) sent,
-            routeBetween env (thinTo 8 gap.missedPoints) a b,
-            routeBetween env [] a b
-          ]
-    maybe line (\filled -> take (start + 1) line <> filled <> drop end line) <$> firstThat fits options
+  (Just a, Just b) -> maybe line (\filled -> take (start + 1) line <> filled <> drop end line) <$> repairBetween env a b gap.missedPoints
   _ -> pure line
   where
     (start, end) = let (a, b) = (closestTo gap.gapStart, closestTo gap.gapEnd) in (min a b, max a b)
     closestTo point = maybe 0 snd (minimumMay (zip (map (metersBetween point) line) [0 ..]))
     pointAt xs index = listToMaybe (drop index xs)
-    surelyMatched radius sent =
+
+-- | A road from @a@ to @b@ along the quote's @missed@ points between them: the first of these that is about as long
+-- as the quote there, the points matched, matched more loosely, routed through, or just routed.
+repairBetween :: ServiceFlow m r => MatchEnv -> Maps.LatLong -> Maps.LatLong -> Line -> m (Maybe Line)
+repairBetween env a b missed = firstThat fits options
+  where
+    quoted = [a] <> missed <> [b]
+    sent = thinTo maxMatchPoints (if length quoted < 6 then quoted else simplifyLine 12 quoted)
+    fits filled = length filled >= 2 && not (isLongerBy 0.05 (lineMeters quoted) (lineMeters filled))
+    options =
+      [ surelyMatched matchRadiusMeters,
+        surelyMatched (3 * matchRadiusMeters),
+        routeBetween env (thinTo 8 missed) a b,
+        routeBetween env [] a b
+      ]
+    surelyMatched radius =
       matchOnce env radius sent <&> \case
         Just (Right resp) | [matching] <- resp.matchings, matching.confidence >= 0.85 -> Just (routeLine matching.route)
         _ -> Nothing
@@ -214,6 +223,19 @@ firstThat passes = \case
       _ -> firstThat passes rest
 
 -- Step 3: cut out loops
+
+-- | The route without its loops: first where it passes the same place twice ('cutLoops'), then, for any left, where
+-- it leaves the quote ('cutOffQuote'). Together they may cost only the coverage one cut may.
+removeLoops :: ServiceFlow m r => MatchEnv -> MatchedRoute -> m MatchedRoute
+removeLoops env best = do
+  cut <- cutLoops env best
+  -- a cut moves the route off the matched points, so loops are then found without them
+  let landed = if cut.points == best.points then best.matchedPoints else []
+  cutOffQuote env (best.covered - coverageLossAllowed env.quote) landed cut
+
+-- | Loops left in a line: how many kinds, and how many places with one.
+loopCount :: MatchEnv -> MatchedPoints -> Line -> (Int, Int)
+loopCount env landed line = let loops = findLoops env.quote landed line in (length (loopKinds loops), length (loopStretches loops))
 
 -- | The route without its loops, when cutting them leaves fewer and costs little coverage.
 cutLoops :: ServiceFlow m r => MatchEnv -> MatchedRoute -> m MatchedRoute
@@ -243,7 +265,7 @@ cutLoop env landed line (from, to) = do
   cuts <- catMaybes <$> mapM cutWider [0, 30, 60, 90]
   let mostCovered = fromMaybe 0 (maximumMay (map fst cuts))
       candidates = map snd (filter (\(cutCovered, _) -> cutCovered >= mostCovered - coverageLossAllowed env.quote) cuts)
-  pure $ if null candidates then line else minimumBy (comparing loopCount) candidates
+  pure $ if null candidates then line else minimumBy (comparing (loopCount env landed)) candidates
   where
     cutWider meters = do
       hasTime <- if meters > 0 then withinTime env else pure True
@@ -254,7 +276,77 @@ cutLoop env landed line (from, to) = do
           mbJoin <- routeBetween env [] start end
           pure $ mbJoin <&> \joined -> let cut = before <> joined <> after in (coverage env.quote cut, cut)
         _ -> pure Nothing
-    loopCount cut = let loops = findLoops env.quote landed cut in (length (loopKinds loops), length (loopStretches loops))
+
+-- | The route with the loops 'cutLoops' left cut out from where it leaves the quote to where it rejoins it, and the
+-- quote's road put in their place ('repairBetween'). Reaches a wide way round, which never passes the same place
+-- twice. Only stretches 'quoteCutExtraMeters' longer than the quote, the 'maxRepairs' longest. @leastCovered@ is the
+-- coverage the route must keep; @landed@ are the matched points, if the route wasn't cut.
+cutOffQuote :: ServiceFlow m r => MatchEnv -> Double -> MatchedPoints -> MatchedRoute -> m MatchedRoute
+cutOffQuote env leastCovered landed best = do
+  hasTime <- withinTime env
+  if loopCount env landed best.points == (0, 0) || null stretches || not hasTime
+    then pure best
+    else do
+      -- back to front, so cutting one stretch doesn't move the ones before it
+      (cut, _) <- foldM (cutStretch env leastCovered landed) (best.points, Nothing) (sortOn (negate . (.routeFrom)) stretches)
+      mbCut <- if cut == best.points then pure Nothing else withTurns env best.matchedPoints (best.madeBy <> "+quotecut") cut
+      pure $ case mbCut of
+        Just new | new.covered >= leastCovered, loopCount env landed new.points < loopCount env landed best.points -> new
+        _ -> best
+  where
+    stretches = take maxRepairs . sortOn (negate . (.extraMeters)) . filter ((>= quoteCutExtraMeters) . (.extraMeters)) $ offQuoteStretches env.quote best.points
+
+-- | The line with one stretch off the quote cut out and repaired, widened by each of 'quoteCutWidths' in turn (a tight
+-- cut often gets the same loop back from /route), keeping the cut with the fewest loops left. A cut must keep
+-- @leastCovered@, not make the line longer, and leave fewer loops. @uncutFrom@ is where the line was already cut, which
+-- a later cut must not reach. Returns the line and where it was cut.
+cutStretch :: ServiceFlow m r => MatchEnv -> Double -> MatchedPoints -> (Line, Maybe Double) -> OffQuote -> m (Line, Maybe Double)
+cutStretch env leastCovered landed (line, uncutFrom) stretch = maybe (line, uncutFrom) (\(_, cut, from) -> (cut, Just from)) <$> go Nothing quoteCutWidths
+  where
+    before = loopCount env landed line
+    go best [] = pure best
+    go best (meters : wider) = do
+      hasTime <- withinTime env
+      if not hasTime
+        then pure best
+        else do
+          mbCut <- cutWider meters
+          let best' = case (best, mbCut) of
+                (Just (loops, _, _), Just (newLoops, _, _)) | loops <= newLoops -> best
+                _ -> mbCut <|> best
+          if maybe False (\(loops, _, _) -> fst loops == 0) best' then pure best' else go best' wider
+    cutWider meters = do
+      let from = max 0 (stretch.routeFrom - meters)
+          widened = stretch.routeTo + meters
+          to = maybe widened (min widened) uncutFrom
+          (kept, _) = splitAtMeters env.quote from line
+          (_, rest) = splitAtMeters env.quote to line
+          quoted = lineBetween env.quote (stretch.quoteFrom - meters) (stretch.quoteTo + meters) env.quote.quotedPoints
+          missed = thinTo maxMatchPoints (insideEnds (dropCloserThan quoteCutSpacingMeters quoted))
+      case (lastMay kept, headMay rest) of
+        (Just a, Just b) | to > from -> do
+          mbJoin <- repairBetween env a b missed
+          pure $ do
+            joined <- mbJoin
+            let cut = withoutLast kept <> joined <> drop 1 rest
+                loops = loopCount env landed cut
+            guard (coverage env.quote cut >= leastCovered && lineMeters cut <= lineMeters line && loops < before)
+            Just (loops, cut, from)
+        _ -> pure Nothing
+    withoutLast xs = take (length xs - 1) xs
+    insideEnds = drop 1 . withoutLast
+
+-- | How much further than the quote a stretch off it must be for 'cutOffQuote' to cut it.
+quoteCutExtraMeters :: Double
+quoteCutExtraMeters = 40
+
+-- | How much wider at each end 'cutStretch' tries a cut, in turn.
+quoteCutWidths :: [Double]
+quoteCutWidths = [0, 60, 150, 300]
+
+-- | The spacing of the quote's points sent to repair a cut.
+quoteCutSpacingMeters :: Double
+quoteCutSpacingMeters = 40
 
 -- | How much coverage cutting loops may cost: more on a short trip, where the same loop is a larger part of it.
 coverageLossAllowed :: SearchRoute -> Double

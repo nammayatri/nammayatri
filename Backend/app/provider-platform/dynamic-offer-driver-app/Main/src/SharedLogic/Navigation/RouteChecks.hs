@@ -21,6 +21,7 @@ module SharedLogic.Navigation.RouteChecks
     Loop (..),
     LoopKind (..),
     Gap (..),
+    OffQuote (..),
     routeLine,
     lineMeters,
     metersBetween,
@@ -33,11 +34,13 @@ module SharedLogic.Navigation.RouteChecks
     loopStretches,
     loopExtents,
     missedStretches,
+    offQuoteStretches,
     simplifyLine,
     dropCloserThan,
     dropNearEnds,
     thinTo,
     splitAtMeters,
+    lineBetween,
   )
 where
 
@@ -393,6 +396,34 @@ comesBackBesideItself spots = metersAt (length (filter comesBack [0 .. V.length 
     headingAt i = heading (spots V.! max 0 (i - 2)) (spots V.! min (V.length spots - 1) (i + 2))
     comesBack i = any (\earlier -> i - earlier >= samplesIn 40 && areOpposite (headingAt earlier) (headingAt i)) (samplesNear grid (spots V.! i))
 
+-- | A stretch where the route leaves the quote and rejoins it, in metres along each.
+data OffQuote = OffQuote
+  { routeFrom :: Double,
+    routeTo :: Double,
+    quoteFrom :: Double,
+    quoteTo :: Double,
+    -- | How much further the route drives there than the quote.
+    extraMeters :: Double
+  }
+  deriving (Show, Eq)
+
+-- | Every stretch where the route is off the quote, in travel order: where a loop that never passes the same place
+-- twice begins and ends.
+offQuoteStretches :: SearchRoute -> Line -> [OffQuote]
+offQuoteStretches quote points =
+  [ OffQuote
+      { routeFrom = metersAt (max 0 start),
+        routeTo = metersAt (min (V.length route - 1) end),
+        quoteFrom = metersAt (max 0 quoteStart),
+        quoteTo = metersAt (min (V.length quoted - 1) quoteEnd),
+        extraMeters = metersAt ((end - start) - (quoteEnd - quoteStart))
+      }
+    | ((start, end), (quoteStart, quoteEnd)) <- offQuote quoted route
+  ]
+  where
+    quoted = sample quote quote.quotedPoints
+    route = sample quote points
+
 -- | Where the route is off the quote, as the first and last sample of each. Stretches under 60 m apart are one.
 offQuote :: V.Vector Spot -> V.Vector Spot -> [((Int, Int), (Int, Int))]
 offQuote quoted route = reverse $ foldl' add [] (zip together (drop 1 together))
@@ -511,3 +542,7 @@ splitAtMeters quote meters points = go meters (zip points (flatten quote points)
         pieceMeters = apart spotA spotB
     go _ rest = (map fst rest, map fst rest)
     cutPoint a b part = let (lat, lon) = between (a.lat, a.lon) (b.lat, b.lon) part in Maps.LatLong lat lon
+
+-- | The part of a line between two distances along it, both ends included.
+lineBetween :: SearchRoute -> Double -> Double -> Line -> Line
+lineBetween quote fromMeters toMeters points = fst (splitAtMeters quote (toMeters - max 0 fromMeters) (snd (splitAtMeters quote fromMeters points)))
