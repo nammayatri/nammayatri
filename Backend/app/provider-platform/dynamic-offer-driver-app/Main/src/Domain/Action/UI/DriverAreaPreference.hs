@@ -85,7 +85,8 @@ postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
               retained = filter (\t -> maybe True (`notElem` clearedNames) (tagNameOf t)) existingTags
               newTags = [LYT.TagNameValueExpiry (name <> "#" <> value) | (name, value) <- AreaPref.tagNamesForSelection pref]
            in retained <> newTags
-      updatedTags = maybe tagsAfterSelection (`setEnabledTag` tagsAfterSelection) req.enabled
+      -- A locked on/off sent back unchanged keeps the driver's own setting.
+      updatedTags = maybe tagsAfterSelection (`setEnabledTag` tagsAfterSelection) (DPP.valueToSave fleetPolicy DDPP.AreaPreference req.enabled)
   QPerson.updateDriverTag (if null updatedTags then Nothing else Just updatedTags) personId
   let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy
   pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells (Just updatedTags)

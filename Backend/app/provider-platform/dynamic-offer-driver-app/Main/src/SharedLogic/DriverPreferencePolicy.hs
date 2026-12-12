@@ -11,6 +11,7 @@ module SharedLogic.DriverPreferencePolicy
     findWithPreferenceLocks,
     hasTierSelected,
     lockCashRide,
+    valueToSave,
     enforcePreferenceLocks,
     preferenceControls,
     isLockedOrHidden,
@@ -226,6 +227,12 @@ isLockedOrHidden :: DriverPreference -> DriverPreferenceLocks -> Bool
 isLockedOrHidden p fleetPolicy =
   p `elem` fleetPolicy.policy.hidden
     || any (\rule -> rule.preference == p && rule.mode == Locked) fleetPolicy.policy.rules
+
+-- | What to save for a preference the driver sent. When a lock with a value governs it, the guard let through only
+-- the lock's own value (the app sends the screen back as shown), so the driver's own value is kept: saving the lock's
+-- value would make it the driver's choice and outlive the lock.
+valueToSave :: DriverPreferenceLocks -> DriverPreference -> Maybe Bool -> Maybe Bool
+valueToSave locks p sent = if isJust (lockedToggle locks p) then Nothing else sent
 
 -- | Upsert the lock row of a fleet or campaign. Dispatch and the driver APIs read it from there, so no driver is written.
 -- Higher priority wins when a driver is under several. Validate the policy before writing anything else of the caller's.

@@ -1754,6 +1754,8 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
                 DPP.rebuildsTiers
               }
       else pure Nothing
+  -- A locked trip type sent back unchanged keeps the driver's own value.
+  let sentTripType preference sent = maybe sent (\locks -> DPP.valueToSave locks preference sent) mbFleetPolicy
   -- Compute vehicle-related fields (use existing values if no vehicle or no request)
   (canDowngradeToSedan, canDowngradeToHatchback, canDowngradeToTaxi, canSwitchToRental, canSwitchToInterCity, canSwitchToIntraCity, availableUpiApps) <-
     case mVehicle of
@@ -1764,9 +1766,9 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
           ( fromMaybe driverInfo.canDowngradeToSedan req.canDowngradeToSedan,
             fromMaybe driverInfo.canDowngradeToHatchback req.canDowngradeToHatchback,
             fromMaybe driverInfo.canDowngradeToTaxi req.canDowngradeToTaxi,
-            fromMaybe (ownValue driverInfo.canSwitchToRental) req.canSwitchToRental,
-            fromMaybe (ownValue driverInfo.canSwitchToInterCity) req.canSwitchToInterCity,
-            fromMaybe (ownValue driverInfo.canSwitchToIntraCity) req.canSwitchToIntraCity,
+            fromMaybe (ownValue driverInfo.canSwitchToRental) (sentTripType DDPP.Rental req.canSwitchToRental),
+            fromMaybe (ownValue driverInfo.canSwitchToInterCity) (sentTripType DDPP.InterCity req.canSwitchToInterCity),
+            fromMaybe (ownValue driverInfo.canSwitchToIntraCity) (sentTripType DDPP.IntraCity req.canSwitchToIntraCity),
             req.availableUpiApps <|> driverInfo.availableUpiApps
           )
       _ -> pure (driverInfo.canDowngradeToSedan, driverInfo.canDowngradeToHatchback, driverInfo.canDowngradeToTaxi, ownValue driverInfo.canSwitchToRental, ownValue driverInfo.canSwitchToInterCity, ownValue driverInfo.canSwitchToIntraCity, driverInfo.availableUpiApps)
