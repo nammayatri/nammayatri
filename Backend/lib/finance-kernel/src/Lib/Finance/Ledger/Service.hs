@@ -83,7 +83,7 @@ import Kernel.Prelude
 import Kernel.Types.Common ()
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
-import Lib.Finance.Account.Service (withAccountWriteLock, withMasterReads)
+import Lib.Finance.Account.Service (applyBalanceDeltas, withAccountWriteLock, withMasterReads)
 import qualified Lib.Finance.AccountConfig as AccountConfig
 import Lib.Finance.Audit.Interface (AuditInput (..))
 import qualified Lib.Finance.Audit.Service as Audit
@@ -400,23 +400,20 @@ createEntryWithBalances actorInfo input entryId now fromStartBal fromEndBal toSt
             updatedAt = now
           }
   -- The entry is written first (a concurrent post of the same leg that won is returned instead, with no
-  -- balance change), then the two balances (separate stores, so no transaction). If a balance write fails,
-  -- the entry is voided as 'balanceUpdateFailedVoidReason' and both balances are put back to their starting
-  -- values (safe: the caller holds the account write lock), so the leg can be posted again. A process crash
-  -- between the writes is not covered.
+  -- balance change), then the two balances as deltas (separate stores, so no transaction). If a balance write
+  -- fails, 'applyBalanceDeltas' undoes the one already written and the entry is voided as
+  -- 'balanceUpdateFailedVoidReason', so the leg can be posted again. A process crash between the writes is not covered.
   insertLeg entry >>= \case
     Left err -> pure (Left err)
     Right (Just existing) -> pure (Right (False, existing))
     Right Nothing -> do
-      balanceWrite <- try @_ @SomeException $ do
-        QAccount.updateBalance fromEndBal input.fromAccountId
-        QAccount.updateBalance toEndBal input.toAccountId
+      balanceWrite <-
+        applyBalanceDeltas [(input.fromAccountId, fromEndBal - fromStartBal), (input.toAccountId, toEndBal - toStartBal)]
       case balanceWrite of
         Left err -> do
-          compensation <- try @_ @SomeException $ do
-            QAccount.updateBalance fromStartBal input.fromAccountId
-            QAccount.updateBalance toStartBal input.toAccountId
-            QLedger.updateVoided VOIDED (Just balanceUpdateFailedVoidReason) (Just actorInfo.actorType) actorInfo.actorId entry.id
+          compensation <-
+            try @_ @SomeException $
+              QLedger.updateVoided VOIDED (Just balanceUpdateFailedVoidReason) (Just actorInfo.actorType) actorInfo.actorId entry.id
           case compensation of
             Left compErr -> logError $ "Ledger entry " <> entry.id.getId <> ": balance update failed and could not be undone: " <> show compErr
             Right () -> pure ()
@@ -567,7 +564,7 @@ createReversal originalId reason = do
       -- accounts and the opposite for the rest, so the reversal must invert exactly that
       -- per account type (a flat from +/to - doubles Asset|Expense balances).
       -- The entry and balances are written under the account write lock; if a balance write fails, the
-      -- balances are put back and the reversal is voided as 'balanceUpdateFailedVoidReason', as for a posting.
+      -- delta already written is undone and the reversal is voided as 'balanceUpdateFailedVoidReason', as for a posting.
       -- Reversing the same entry again returns the reversal already made (the reversal is a leg like any other).
       -- The original is marked reversed before the reversal is inserted, so the leg unique index stops covering
       -- it and the leg can be posted again; a mark left by a failed reversal is harmless, as postings check
@@ -586,14 +583,15 @@ createReversal originalId reason = do
                 Right (Just existing) -> pure (Right (False, existing))
                 Right Nothing -> do
                   let isAssetOrExpenseAccount acc = acc.accountType == Account.Asset || acc.accountType == Account.Expense
-                  balanceWrite <- try @_ @SomeException $ do
-                    forM_ mbFrom $ \a -> QAccount.updateBalance (if isAssetOrExpenseAccount a then a.balance - original.amount else a.balance + original.amount) original.fromAccountId
-                    forM_ mbTo $ \a -> QAccount.updateBalance (if isAssetOrExpenseAccount a then a.balance + original.amount else a.balance - original.amount) original.toAccountId
+                      undoFromDelta a = if isAssetOrExpenseAccount a then negate original.amount else original.amount
+                      undoToDelta a = if isAssetOrExpenseAccount a then original.amount else negate original.amount
+                  balanceWrite <-
+                    applyBalanceDeltas $
+                      [(original.fromAccountId, undoFromDelta a) | Just a <- [mbFrom]]
+                        <> [(original.toAccountId, undoToDelta a) | Just a <- [mbTo]]
                   case balanceWrite of
                     Left err -> do
                       compensation <- try @_ @SomeException $ do
-                        forM_ mbFrom $ \a -> QAccount.updateBalance a.balance original.fromAccountId
-                        forM_ mbTo $ \a -> QAccount.updateBalance a.balance original.toAccountId
                         QLedger.updateVoided VOIDED (Just balanceUpdateFailedVoidReason) (Just actorInfo.actorType) actorInfo.actorId reversal.id
                         QLedger.updateReversedBy Nothing (Just actorInfo.actorType) actorInfo.actorId originalId
                       case compensation of
@@ -660,8 +658,7 @@ settleEntry entryId = do
                   if isAssetOrExpenseAccount toAccount
                     then toStartBal - amount
                     else toStartBal + amount
-            _ <- QAccount.updateBalance fromEndBal entry.fromAccountId
-            _ <- QAccount.updateBalance toEndBal entry.toAccountId
+            applyBalanceDeltas [(entry.fromAccountId, fromEndBal - fromStartBal), (entry.toAccountId, toEndBal - toStartBal)] >>= either throwM pure
             let updatedEntry =
                   entry
                     { status = SETTLED,
