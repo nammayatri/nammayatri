@@ -9,14 +9,17 @@ module Domain.Action.Dashboard.RideBooking.Booking
 where
 
 import qualified API.Types.Dashboard.RideBooking.Booking as DBT
+import qualified Data.Text as T
 import qualified "this" Domain.Action.UI.Booking
 import qualified "this" Domain.Types.Booking
 import qualified "this" Domain.Types.Booking.API
 import qualified Domain.Types.BookingStatus
 import qualified Domain.Types.Merchant
+import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "this" Domain.Types.Person
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.External.Encryption (getDbHash)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
@@ -25,9 +28,11 @@ import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import qualified SharedLogic.DisplayBookingId as DBI
 import SharedLogic.Merchant (findMerchantByShortId)
+import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Booking as SQB
 import qualified Storage.Queries.Person as QPerson
+import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -54,6 +59,7 @@ getBookingBooking merchantShortId _opCity searchValue = do
   m <- findMerchantByShortId merchantShortId
   booking <- findByDisplayOrRawId searchValue
   Domain.Action.UI.Booking.bookingStatus booking.id (booking.riderId, m.id) Nothing
+    >>= withDashboardAgentName booking
 
 getBookingSearch ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -71,6 +77,7 @@ getBookingSearch merchantShortId opCity searchValue mbSearchType mbMobileCountry
     DBT.PHONE -> findByPhone m (fromMaybe "+91" mbMobileCountryCode) searchValue
     DBT.OTP -> findByRideOtp m searchValue
   Domain.Action.UI.Booking.bookingStatus booking.id (booking.riderId, m.id) Nothing
+    >>= withDashboardAgentName booking
   where
     findByPhone m countryCode phone = do
       phoneHash <- getDbHash phone
@@ -83,6 +90,14 @@ getBookingSearch merchantShortId opCity searchValue mbSearchType mbMobileCountry
           >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
       SQB.findByOtpAndMerchantAndCity otpVal m.id merchantOpCity.id
         >>= fromMaybeM (BookingNotFound otpVal)
+
+withDashboardAgentName :: Domain.Types.Booking.Booking -> Domain.Types.Booking.API.BookingAPIEntity -> Environment.Flow Domain.Types.Booking.API.BookingAPIEntity
+withDashboardAgentName booking bookingAPIEntity = do
+  mbAgent <- maybe (pure Nothing) (runInDashboardDb . QDashboardPerson.findById . Kernel.Types.Id.Id) booking.dashboardAgentId
+  pure bookingAPIEntity {Domain.Types.Booking.API.dashboardAgentName = agentName <$> mbAgent}
+  where
+    agentName :: DDashboardPerson.Person -> Kernel.Prelude.Text
+    agentName agent = T.strip (agent.firstName <> " " <> agent.lastName)
 
 findByDisplayOrRawId :: Kernel.Prelude.Text -> Environment.Flow Domain.Types.Booking.Booking
 findByDisplayOrRawId code = do
