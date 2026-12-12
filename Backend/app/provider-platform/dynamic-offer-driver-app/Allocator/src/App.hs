@@ -50,6 +50,7 @@ import Lib.Scheduler.InMemManagement (withInMemManagement)
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as QAllJ
 import SharedLogic.Allocator
 import SharedLogic.Allocator.Jobs.AggregatedCommissionInvoiceCreation.AggregatedCommissionInvoiceCreation (runAggregatedCommissionInvoiceCreationJob)
+import SharedLogic.Allocator.Jobs.BulkSetDriverActivity (bulkSetDriverActivityJob)
 import SharedLogic.Allocator.Jobs.Cautio.InstallationStatus (installationStatus)
 import SharedLogic.Allocator.Jobs.CheckBetterDriverSearchProximity (checkBetterDriverSearchProximity)
 import SharedLogic.Allocator.Jobs.CongestionCharge.CongestionChargeAvg
@@ -218,6 +219,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env judgeBehaviour
           & putJobHandlerInListWrapper flowRt env completeStaleNudgeRideJob
           & putJobHandlerInListWrapper flowRt env applyPreferencePolicyJob
+          & putJobHandlerInListWrapper flowRt env bulkSetDriverActivityJob
     }
 
 runDriverOfferAllocator ::

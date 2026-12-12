@@ -9,6 +9,7 @@ import qualified API.Internal.BetterDriverSearch as BetterDriverSearch
 import qualified API.Internal.BlackListedDrivers as BlackListedDrivers
 import qualified API.Internal.BulkLocPickupUpdate as BulkLocPickupUpdate
 import qualified API.Internal.BulkLocUpdate as BulkLocUpdate
+import qualified API.Internal.BulkSetDriverActivity as BulkSetDriverActivity
 import qualified API.Internal.Cac as Cac
 import qualified API.Internal.CallCustomerFCM as CallCustomerFCM
 import qualified API.Internal.CancellationDues as CancellationDues
@@ -118,6 +119,7 @@ type API =
            :<|> VehicleServiceTierList.API
            :<|> BetterDriverSearch.API
            :<|> VehicleTripOwner.API
+           :<|> BulkSetDriverActivity.API
        )
 
 handler :: FlowServer API
@@ -177,3 +179,4 @@ handler =
     :<|> VehicleServiceTierList.handler
     :<|> BetterDriverSearch.handler
     :<|> VehicleTripOwner.handler
+    :<|> BulkSetDriverActivity.handler
