@@ -18,6 +18,7 @@ import Data.String.Conversions
 import qualified Data.Text as T
 import qualified Data.Time as T
 import qualified Data.Vector as V
+import qualified Domain.Types.DriverInformation as DI
 import Domain.Types.Extra.LeanFlow (LeanFlowFeature (DEMAND_HOTSPOTS))
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
@@ -29,7 +30,6 @@ import Environment
 import EulerHS.Prelude hiding (foldr', groupBy, id, length, map, mapM_, null, sum, whenJust)
 import GHC.Num.Integer (integerToInt)
 import Kernel.External.Maps as Maps
-import Kernel.External.Types (Language (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Storage.Hedis.Error

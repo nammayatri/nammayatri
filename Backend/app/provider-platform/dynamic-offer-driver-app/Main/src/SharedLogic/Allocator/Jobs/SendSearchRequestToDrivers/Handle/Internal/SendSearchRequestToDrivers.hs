@@ -725,6 +725,7 @@ attemptPriorityDirectAssign ::
     TM.HasDriverSearchRequestResponseMetrics m r,
     EncFlow m r,
     Analytics.PublishesFleetAnalytics m,
+    Finance.HasActorInfo m r,
     JobCreator r m,
     LT.HasLocationService m r,
     C.MonadCatch m

@@ -138,7 +138,6 @@ createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLoc hot
             negotiatedFareDelta = Nothing,
             bufferedFare = Nothing,
             addOnCharges = Nothing,
-            rideEditCharge = Nothing,
             rideTaxCgst = Nothing,
             rideTaxSgst = Nothing,
             rideTaxIgst = Nothing,
@@ -309,14 +308,9 @@ createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLoc hot
             addOnData = [],
             paymentChargeDetails = Nothing,
             taxRates = Nothing,
-            integratedBppConfigId = Nothing,
-            riderCallIdentity = Nothing,
-            routeCode = Nothing,
-            tripId = Nothing,
             fixedPriceIncludedCharges = Nothing,
             fixedPriceRedemptionMethod = Nothing,
-            isSpotRide = Nothing,
-            paymentStatus = Nothing
+            isSpotRide = Nothing
           }
 
   QFP.create fareParams
