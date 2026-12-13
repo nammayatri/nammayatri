@@ -45,6 +45,7 @@ import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.RouteDetails as DRouteDetails
 import qualified Domain.Types.SearchRequest as Fields
 import qualified Domain.Types.Trip as DTrip
+import Domain.Utils (mapConcurrentlyInChunks)
 import Environment
 import EulerHS.Prelude hiding (id, state)
 import Kernel.External.Maps.Google.MapsClient.Types as Maps
@@ -178,8 +179,10 @@ init journeyReq userPreferences blacklistedServiceTiers blacklistedFareQuoteType
   let toLocation = searchReq.toLocation
   let legsWithContext = zip3 (Nothing : map Just journeyReq.legs) journeyReq.legs (map Just (KP.tail journeyReq.legs) ++ [Nothing])
   legsAndFares <-
-    mapWithIndex
-      ( \idx (mbPrev, leg, mbNext) -> do
+    mapConcurrentlyInChunks
+      (length legsWithContext)
+      "JM.init:getFare"
+      ( \(idx, (mbPrev, leg, mbNext)) -> do
           let travelMode = legTripMode (straightLineDistance leg) journeyReq.maximumWalkDistance leg
           legFare@(_, mbTotalLegFare) <- measureLatency (JLI.getFare leg.fromArrivalTime journeyReq.personId journeyReq.merchantId journeyReq.merchantOperatingCityId journeyReq.routeLiveInfo leg travelMode (Just journeyReq.parentSearchId.getId) blacklistedServiceTiers blacklistedFareQuoteTypes journeyReq.isSingleMode journeyReq.userPreferredServiceTier) ("multimodal getFare " <> show travelMode)
           let onboardedSingleModeVehicle =
@@ -202,14 +205,14 @@ init journeyReq userPreferences blacklistedServiceTiers blacklistedFareQuoteType
           journeyLeg <- JL.mkJourneyLeg idx (mbPrev, leg, mbNext) fromLocation toLocation journeyReq.merchantId journeyReq.merchantOperatingCityId journeyId journeyReq.parentSearchId journeyReq.maximumWalkDistance mbTotalLegFare Nothing onboardedSingleModeVehicle ((.serviceType) <$> journeyReq.routeLiveInfo) journeyReq.busLocationData (if busEquivalent travelMode == DTrip.Bus then journeyReq.userPreferredServiceTier else Nothing)
           return (legFare, journeyLeg)
       )
-      legsWithContext
+      (zip [0 :: Int ..] legsWithContext)
 
   let journeyFareLegs@(mbTotalFares, journeyLeg) = unzip legsAndFares
   logDebug $ "[Multimodal - Legs] : Is Multimodal Testing => " <> show riderConfig.multimodalTesting <> ", " <> show journeyFareLegs
   if not riderConfig.multimodalTesting && any (\(isFareMandatory, mbLegFare) -> isFareMandatory && isNothing mbLegFare) mbTotalFares
     then do return Nothing
     else do
-      measureLatency (forM_ journeyLeg QJourneyLeg.create) "QJourneyLeg.create all legs"
+      measureLatency (void $ mapConcurrentlyInChunks (length journeyLeg) "JM.init:createLeg" QJourneyLeg.create journeyLeg) "QJourneyLeg.create all legs"
       hasUserPreferredTransitTypesFlag <- hasUserPreferredTransitTypes journeyLeg userPreferences
       hasUserPreferredTransitModesFlag <- hasUserPreferredTransitModes journeyLeg userPreferences
       journey <- JL.mkJourney journeyReq.isSingleMode searchReq.riderId journeyReq.startTime journeyReq.endTime journeyReq.estimatedDistance journeyReq.estimatedDuration journeyId journeyReq.parentSearchId journeyReq.merchantId journeyReq.merchantOperatingCityId journeyReq.legs journeyReq.maximumWalkDistance (searchReq.recentLocationId) journeyReq.relevanceScore hasUserPreferredTransitTypesFlag hasUserPreferredTransitModesFlag fromLocation toLocation
