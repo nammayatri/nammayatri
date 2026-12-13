@@ -21,25 +21,28 @@ import qualified Lib.IncentiveJourney.Storage.Beam.IncentiveJourneyStats as Beam
 import Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyStatsExtra as ReExport
 import qualified Sequelize as Se
 
-create :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats -> m ())
+create :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats -> m ()
 create = createWithKV
 
-createMany :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats] -> m ())
+createMany :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats] -> m ()
 createMany = traverse_ create
 
 findById ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats -> m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats))
+  Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats ->
+  m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPersonId ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.Common.Person -> m [Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.Common.Person -> m [Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats]))
 findByPersonId limit offset personId = do findAllWithOptionsKV [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)] (Se.Desc Beam.createdAt) limit offset
 
 findByPersonIdAndCohortJourneyMappingIdAndMilestoneIdAndPeriodKey ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.Common.Person -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping.CohortJourneyMapping) -> Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone -> Kernel.Prelude.Text -> m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats))
+  Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.Common.Person ->
+  (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping.CohortJourneyMapping) -> (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone -> (Kernel.Prelude.Text -> m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats))))
 findByPersonIdAndCohortJourneyMappingIdAndMilestoneIdAndPeriodKey personId cohortJourneyMappingId milestoneId periodKey = do
   findOneWithKV
     [ Se.And
@@ -52,7 +55,8 @@ findByPersonIdAndCohortJourneyMappingIdAndMilestoneIdAndPeriodKey personId cohor
 
 findByPersonIdAndJourneyId ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.Common.Person -> Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourney.IncentiveJourney -> m [Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.Common.Person -> (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourney.IncentiveJourney -> m [Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats])))
 findByPersonIdAndJourneyId limit offset personId journeyId = do
   findAllWithOptionsKV
     [ Se.And
@@ -66,18 +70,21 @@ findByPersonIdAndJourneyId limit offset personId journeyId = do
 
 findByPrimaryKey ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats -> m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats))
+  Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats ->
+  m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats -> m ())
+updateByPrimaryKey :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats -> m ()
 updateByPrimaryKey (Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.IncentiveJourneyStats {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.cohortId (Kernel.Types.Id.getId cohortId),
+    [ Se.Set Beam.campaignUserLinkType campaignUserLinkType,
+      Se.Set Beam.cohortId (Kernel.Types.Id.getId cohortId),
       Se.Set Beam.cohortJourneyMappingId (Kernel.Types.Id.getId <$> cohortJourneyMappingId),
       Se.Set Beam.conditionOperator conditionOperator,
       Se.Set Beam.conditionType conditionType,
       Se.Set Beam.conditionValue conditionValue,
+      Se.Set Beam.currentMetrics currentMetrics,
       Se.Set Beam.currentValue currentValue,
       Se.Set Beam.journeyId (Kernel.Types.Id.getId journeyId),
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
@@ -87,6 +94,7 @@ updateByPrimaryKey (Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.Ince
       Se.Set Beam.personId (Kernel.Types.Id.getId personId),
       Se.Set Beam.rewardType rewardType,
       Se.Set Beam.rewardValue rewardValue,
+      Se.Set Beam.rewardedAmount rewardedAmount,
       Se.Set Beam.status status,
       Se.Set Beam.updatedAt _now
     ]

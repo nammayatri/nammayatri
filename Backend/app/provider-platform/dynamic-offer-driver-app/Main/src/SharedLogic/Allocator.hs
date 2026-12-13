@@ -132,6 +132,8 @@ data AllocatorJobType
   | ProcessEndRideFinance
   | WalletIntegrityCheck
   | ChargeWalletPenalty
+  | CompleteStaleNudgeRide
+  | ApplyPreferencePolicy
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -222,6 +224,8 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SProcessEndRideFinance jobData = AnyJobInfo <$> restoreJobInfo SProcessEndRideFinance jobData
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
+  restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
+  restoreAnyJobInfo SApplyPreferencePolicy jobData = AnyJobInfo <$> restoreJobInfo SApplyPreferencePolicy jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -937,7 +941,9 @@ data BulkUserCohortMappingUploadJobData = BulkUserCohortMappingUploadJobData
     -- | Stable id returned to dashboard for log/correlation across chunk jobs.
     runId :: Text,
     -- | App-level attempt (Pattern B). Missing/Nothing treated as 1. Not scheduler curr_errors.
-    attemptCount :: Maybe Int
+    attemptCount :: Maybe Int,
+    -- | "Assign" | "Unassign". Nothing / unknown → Assign (legacy jobs).
+    operationType :: Maybe Text
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
@@ -1065,3 +1071,26 @@ data ChargeWalletPenaltyJobData = ChargeWalletPenaltyJobData
 instance JobInfoProcessor 'ChargeWalletPenalty
 
 type instance JobContent 'ChargeWalletPenalty = ChargeWalletPenaltyJobData
+
+data CompleteStaleNudgeRideJobData = CompleteStaleNudgeRideJobData
+  { rideId :: Id DRide.Ride,
+    driverId :: Id DP.Person
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CompleteStaleNudgeRide
+
+type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData
+
+data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
+  { fleetOwnerId :: Text,
+    merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    afterDriverId :: Maybe (Id DP.Person),
+    attempt :: Int
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'ApplyPreferencePolicy
+
+type instance JobContent 'ApplyPreferencePolicy = ApplyPreferencePolicyJobData

@@ -27,14 +27,19 @@ import qualified Domain.Types.TransporterConfig as DTC
 import Environment
 import EulerHS.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CH
+import qualified Kernel.Storage.ClickhouseV2 as CHV2
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
+import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.APISuccess
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified SharedLogic.DriverFlowStatus as SDF
 import qualified SharedLogic.InternalAuth as SIA
+import Storage.Beam.IncentiveJourney ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDriverInformation
 import qualified Storage.Queries.DriverOperatorAssociationExtra as QDriverOperatorAssociationExtra
@@ -257,7 +262,18 @@ decrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFl
 
 -- | Common function to update both the fleet/operator status key and the driver activity in the DB
 updateDriverModeAndFlowStatus ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, HasField "serviceClickhouseCfg" r CH.ClickhouseCfg, HasField "serviceClickhouseEnv" r CH.ClickhouseEnv, Redis.HedisLTSFlowEnv r) =>
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    BeamFlow m r,
+    Metrics.CoreMetrics m,
+    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    CHV2.HasClickhouseEnv CHV2.ATLAS_KAFKA m,
+    HasKafkaProducer r,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    Redis.HedisLTSFlowEnv r
+  ) =>
   Id DP.Person ->
   DTC.TransporterConfig ->
   Bool ->
@@ -278,7 +294,18 @@ updateDriverModeAndFlowStatus driverId transporterConfig isActive mbNewMode newF
     processingChangeOnline driverId transporterConfig mbNewMode oldDriverInfo.mode
 
 forceDriverOfflineOnVehicleChange ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, HasField "serviceClickhouseCfg" r CH.ClickhouseCfg, HasField "serviceClickhouseEnv" r CH.ClickhouseEnv, Redis.HedisLTSFlowEnv r) =>
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    BeamFlow m r,
+    Metrics.CoreMetrics m,
+    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    CHV2.HasClickhouseEnv CHV2.ATLAS_KAFKA m,
+    HasKafkaProducer r,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    Redis.HedisLTSFlowEnv r
+  ) =>
   Id DP.Person ->
   DTC.TransporterConfig ->
   DI.DriverInformation ->

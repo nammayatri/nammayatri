@@ -22,12 +22,12 @@ import qualified Storage.CachedQueries.Merchant
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity
 import qualified Storage.Queries.FareParameters
 import qualified Storage.Queries.LocationMapping
-import Storage.Queries.Transformers.Booking
 import qualified Storage.Queries.Transformers.Booking
 import qualified Storage.Queries.Transformers.SearchRequest
 
 instance FromTType' Beam.Booking Domain.Types.Booking.Booking where
   fromTType' (Beam.BookingT {..}) = do
+    let tripCategoryResolved = Storage.Queries.Transformers.Booking.getTripCategory bookingType tripCategory
     mappings <- Storage.Queries.LocationMapping.findByEntityId id
     fromAndToLocation' <- Storage.Queries.Transformers.Booking.fromAndToLocation mappings tripCategory id fromLocationId toLocationId providerId merchantOperatingCityId
     merchant <- Storage.CachedQueries.Merchant.findById (Kernel.Types.Id.Id providerId) >>= fromMaybeM (Kernel.Types.Error.MerchantNotFound providerId)
@@ -136,7 +136,8 @@ instance FromTType' Beam.Booking Domain.Types.Booking.Booking where
             tollIds = tollIds,
             tollNames = tollNames,
             transactionId = transactionId,
-            tripCategory = getTripCategory bookingType tripCategory,
+            bookingType = bookingType,
+            tripCategory = tripCategoryResolved,
             updatedAt = updatedAt,
             vehicleServiceTier = vehicleVariant,
             vehicleServiceTierAirConditioned = vehicleServiceTierAirConditioned,
@@ -248,7 +249,7 @@ instance ToTType' Beam.Booking Domain.Types.Booking.Booking where
         Beam.tollIds = tollIds,
         Beam.tollNames = tollNames,
         Beam.transactionId = transactionId,
-        Beam.bookingType = Storage.Queries.Transformers.Booking.getBookingTypeFromTripCategory tripCategory,
+        Beam.bookingType = bookingType,
         Beam.tripCategory = Just tripCategory,
         Beam.updatedAt = updatedAt,
         Beam.vehicleVariant = vehicleServiceTier,

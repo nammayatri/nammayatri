@@ -23,6 +23,7 @@ module Transporter.Kafka.Flow
     newKafkaConsumer,
     newFleetAnalyticsKafkaConsumer,
     newRideEventsKafkaConsumer,
+    newIjBehaviorTickKafkaConsumer,
   )
 where
 
@@ -166,6 +167,11 @@ newFleetAnalyticsKafkaConsumer = newKafkaConsumerWith (Consumer.offsetReset Cons
 newRideEventsKafkaConsumer :: AppEnv -> IO Consumer.KafkaConsumer
 newRideEventsKafkaConsumer = newKafkaConsumerWith (Consumer.offsetReset Consumer.Earliest)
 
+-- | Same Earliest offset policy as ride-events so a crash before the first
+-- successful commit still replays BehaviourMetricTick messages.
+newIjBehaviorTickKafkaConsumer :: AppEnv -> IO Consumer.KafkaConsumer
+newIjBehaviorTickKafkaConsumer = newKafkaConsumerWith (Consumer.offsetReset Consumer.Earliest)
+
 newKafkaConsumerWith :: Consumer.Subscription -> AppEnv -> IO Consumer.KafkaConsumer
 newKafkaConsumerWith extraSub appEnv =
   either (error . ("Unable to open a kafka consumer: " <>) . show) id
@@ -203,3 +209,4 @@ getConfigNameFromConsumertype = \case
   FLEET_COMMUNICATION_DISPATCH -> pure "fleet-communication-dispatch"
   RIDE_EVENTS_CONSUMER -> pure "ride-events-consumer"
   FLEET_ANALYTICS_REALTIME -> pure "fleet-analytics-realtime"
+  IJ_BEHAVIOR_TICK_CONSUMER -> pure "ij-behavior-tick-consumer"

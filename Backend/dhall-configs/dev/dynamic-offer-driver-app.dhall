@@ -361,6 +361,9 @@ let AllocatorJobType =
       | ProcessEndRideFinance
       | WalletIntegrityCheck
       | ChargeWalletPenalty
+      | MaterialiseSharedRuns
+      | CompleteStaleNudgeRide
+      | ApplyPreferencePolicy
       >
 
 let jobRetryOnExceptionMapx =
@@ -478,6 +481,9 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.CheckBetterDriverSearchProximity
         , mapValue = True
         }
+      , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
+      , { mapKey = AllocatorJobType.CompleteStaleNudgeRide, mapValue = True }
+      , { mapKey = AllocatorJobType.ApplyPreferencePolicy, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -487,27 +493,6 @@ let LocationTrackingeServiceConfig =
       }
 
 let VocaliticsConfig = { url = "http://0.0.0.0:8000/", token = "secret-key" }
-
-let cacConfig =
-      { host = "http://localhost:${mockServerPort}"
-      , interval = 10
-      , tenant = "test"
-      , retryConnection = False
-      , cacExpTime = +86400
-      , enablePolling = True
-      , enableCac = False
-      }
-
-let cacTenants = [ "dev", "test" ]
-
-let superPositionConfig =
-      { host = "http://localhost:${mockServerPort}"
-      , interval = 10
-      , tenants = [ "dev", "test" ]
-      , retryConnection = False
-      , enablePolling = True
-      , enableSuperPosition = False
-      }
 
 let maxMessages
     : Text
@@ -598,6 +583,29 @@ let rideEventsPublisherCfg =
         , kafkaConfig =
             if    rideEventsKafkaEnabled
             then  Some rideEventsKafkaCfg
+            else  None { kafkaTopic : Text }
+        }
+
+let ijBehaviorTickRedisEnabled =
+      env:IJ_BEHAVIOR_TICK_REDIS_PUBLISH_ENABLED ? True
+
+let ijBehaviorTickKafkaEnabled =
+      env:IJ_BEHAVIOR_TICK_KAFKA_PUBLISH_ENABLED ? False
+
+let ijBehaviorTickRedisCfg =
+      { streamPrefix = "ij_behavior_tick_stream_", shardCount = +10 }
+
+let ijBehaviorTickKafkaCfg = { kafkaTopic = "ij-behavior-tick" }
+
+let ijBehaviorTickPublisherCfg =
+      Some
+        { redisConfig =
+            if    ijBehaviorTickRedisEnabled
+            then  Some ijBehaviorTickRedisCfg
+            else  None { streamPrefix : Text, shardCount : Integer }
+        , kafkaConfig =
+            if    ijBehaviorTickKafkaEnabled
+            then  Some ijBehaviorTickKafkaCfg
             else  None { kafkaTopic : Text }
         }
 
@@ -743,10 +751,7 @@ in  { esqDBCfg
     , incomingAPIResponseTimeout = +15
     , internalEndPointMap = common.internalEndPointMap
     , _version = "2.1.0"
-    , cacConfig
     , tsServiceConfig
-    , cacTenants
-    , superPositionConfig
     , maxStraightLineRectificationThreshold = +800
     , singleBatchProcessingTempDelay = +2
     , ondcTokenMap = sec.ondcTokenMap
@@ -783,6 +788,7 @@ in  { esqDBCfg
       { masterUrl = None Text, masterSecret = Some "123" }
     , enableLtsPoolDataForPooling = True
     , rideEventsPublisherCfg
+    , ijBehaviorTickPublisherCfg
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"
     , xyneWebhookBearerToken = "<XYNE_WEBHOOK_BEARER_TOKEN>"
     }

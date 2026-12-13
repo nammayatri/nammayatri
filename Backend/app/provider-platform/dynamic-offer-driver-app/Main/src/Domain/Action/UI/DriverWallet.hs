@@ -572,7 +572,8 @@ referenceTypeToItemName isVat ref
   | ref == walletReferenceAirportCashRecharge = "Airport cash recharge (booth)"
   | ref == walletReferenceAirportCashWithdrawal = "Airport cash withdrawal (booth)"
   | ref == walletReferenceDiscounts = "Discounts Incl. " <> taxLabel
-  | ref == walletReferenceIncentiveJourneyCash = "Journey Reward"
+  | ref == walletReferenceMinimumGuaranteeBonus = "Minimum Guarantee Bonus"
+  | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
   | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
   | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
   | ref == walletReferenceCommission = "Commission"

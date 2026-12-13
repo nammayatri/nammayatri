@@ -11,6 +11,7 @@ imports:
   FieldType: Domain.Types.DocumentVerificationConfig
   FieldInfo: Domain.Types.DocumentVerificationConfig
   ServiceTierType: Domain.Types.Common
+  PreferenceControl: Domain.Types.DriverPreferencePolicy
   AutoAcceptanceMode: Dashboard.Common
   AirConditionedRestrictionType: Domain.Types.DriverInformation
   AirportRestrictionType: Domain.Types.DriverInformation
@@ -120,6 +121,7 @@ types:
     enableForAirport: AirportRestrictionType
     airConditioned: Maybe AirConditionedTier
     autoAcceptLockedByFleet: Maybe Bool
+    preferenceControls: Maybe [PreferenceControl]
   AirConditionedTier:
       isWorking: Bool
       usageRestrictionType: AirConditionedRestrictionType

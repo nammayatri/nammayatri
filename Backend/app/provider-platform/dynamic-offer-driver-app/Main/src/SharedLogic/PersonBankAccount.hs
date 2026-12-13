@@ -112,7 +112,8 @@ getPersonRegisterBankAccountLink h mbInitiatedBy person = withDynamicLogLevel "p
         TPayment.retryAccountLink person.merchantOperatingCityId (Just paymentMode) $
           Payment.RetryAccountLinkReq
             { accountId = bankAccount.accountId,
-              returnUrlKey = show <$> mbInitiatedBy
+              returnUrlKey = show <$> mbInitiatedBy,
+              returnUrlHost = Nothing
             }
       accountUrl <- Kernel.Prelude.parseBaseUrl resp.accountUrl
       QDBA.updateAccountLink (Just accountUrl) (Just resp.accountUrlExpiry) person.id
@@ -180,7 +181,8 @@ getPersonRegisterBankAccountLink h mbInitiatedBy person = withDynamicLogLevel "p
                 mobileNumber = mobileE164,
                 businessType = Just businessType,
                 companyDetails = mbCompanyDetails,
-                returnUrlKey = show <$> mbInitiatedBy
+                returnUrlKey = show <$> mbInitiatedBy,
+                returnUrlHost = Nothing
               }
       resp <- TPayment.createConnectAccount person.merchantOperatingCityId (Just paymentMode) createAccountReq
       accountUrl <- Kernel.Prelude.parseBaseUrl resp.accountUrl

@@ -115,6 +115,7 @@ data RideT f = RideT
     returnOtp :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     returnStartedAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     rideEndedBy :: B.C f (Kernel.Prelude.Maybe Domain.Types.Ride.RideEndedBy),
+    nudgeRideMetadata :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     rideTags :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     routeDeviatedAtRideEnd :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     safetyAlertTriggered :: B.C f Kernel.Prelude.Bool,

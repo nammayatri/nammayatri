@@ -4,6 +4,9 @@ ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN cohort_mapping
 ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN enabled boolean NOT NULL;
 ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN id character varying(36) NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN opt_in_period text  default NULL;
+ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN opted_in_at timestamp with time zone  default NULL;
+ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN opted_in_by text  default NULL;
 ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN user_id character varying(36) NOT NULL;
 ALTER TABLE atlas_driver_offer_bpp.user_cohort_mapping ADD COLUMN valid_till timestamp with time zone NOT NULL;

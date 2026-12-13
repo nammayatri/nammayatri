@@ -55,6 +55,7 @@ module SharedLogic.DriverPool
     PoolCalculationStage (..),
     CalculateDriverPoolReq (..),
     module Reexport,
+    getDriverPoolConfig,
     getBatchSize,
     addSearchRequestInfoToCache,
     isLessThenNParallelRequests,
@@ -133,6 +134,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator
 import qualified Kernel.Utils.SlidingWindowCounters as SWC
 import qualified Lib.BehaviorTracker.Accumulator as BTAcc
+import qualified Lib.BehaviorTracker.ActionTypes as BTAction
 import qualified Lib.BehaviorTracker.Recorder as BTRecorder
 import qualified Lib.BehaviorTracker.Snapshot as BTSnap
 import qualified Lib.BehaviorTracker.Types as BTT
@@ -142,9 +144,11 @@ import qualified Lib.Queries.SpecialLocation as Fields
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.Beckn.Common as DST
+import SharedLogic.DriverPool.Config (getDriverPoolConfig)
 import SharedLogic.DriverPool.DriverPoolData (mkParallelSearchRequestKey)
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
+import SharedLogic.DriverPool.Types as Reexport
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.Finance.WalletAccount (isMinBalanceEnforced)
@@ -153,9 +157,8 @@ import SharedLogic.QuickRetry (withQuickRetry)
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.ScheduledRideTopDrivers as SRTD
 import qualified SharedLogic.ScheduledRideVisibility as SRV
-import qualified Storage.Cac.DriverIntelligentPoolConfig as CDIP
-import Storage.Cac.DriverPoolConfig as Reexport
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
+import qualified Storage.CachedQueries.Merchant.DriverIntelligentPoolConfig as CDIP
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverGoHomeRequest as QDGR
 import qualified Storage.Queries.DriverInformation.Internal as Int
@@ -166,7 +169,6 @@ import qualified Storage.Queries.Transformers.DriverInformation as TDI
 import Tools.Maps as Maps
 import qualified Tools.Maps as TMaps
 import Tools.Metrics
-import Utils.Common.Cac.KeyNameConstants
 
 mkAvailableTimeKey :: Text -> Text
 mkAvailableTimeKey driverId = "driver-offer:DriverPool:Available-Time:DriverId-" <> driverId
@@ -178,15 +180,17 @@ mkAvailableTimeKey driverId = "driver-offer:DriverPool:Available-Time:DriverId-"
 -- RIDE_CANCELLATION series (ACTION = cancels, ELIGIBLE = rides assigned).
 -- The fixed 7-day window lets both "today" (last 1 day-bucket) and "weekly" (last 7 day-buckets)
 -- be derived from the same series via getCurrentWindowValuesUptoLast.
+-- Shared action-type strings are BF-owned ('Lib.BehaviorTracker.ActionTypes') — campaign
+-- ticks reuse them; do not derive these from CampaignQuote/Cancel (silent bt: key remount).
 quoteResponseAcceptActionType, quoteResponseRejectActionType, quoteResponsePullActionType, quoteResponseEligibleActionType :: Text
-quoteResponseAcceptActionType = "QUOTE_RESPONSE_ACCEPT"
+quoteResponseAcceptActionType = BTAction.quoteResponseAcceptActionType
 quoteResponseRejectActionType = "QUOTE_RESPONSE_REJECT"
 quoteResponsePullActionType = "QUOTE_RESPONSE_PULL"
-quoteResponseEligibleActionType = "QUOTE_RESPONSE"
+quoteResponseEligibleActionType = BTAction.quoteResponseActionType
 
 -- bt: series written on valid driver cancellation (Lib.DriverScore, OnDriverCancellation)
 rideCancellationActionType :: Text
-rideCancellationActionType = "RIDE_CANCELLATION"
+rideCancellationActionType = BTAction.rideCancellationActionType
 
 -- Cooldown tags exposed in the quote-response snapshot (e.g. {"var": "cooldowns.QuoteResponseNudge"})
 -- for the future quote-response behavior rulebook, so a nudge/block consequence can be
@@ -207,7 +211,9 @@ quoteResponseActionType = \case
   SRD.Pulled -> quoteResponsePullActionType
 
 -- | Record the outcome of one quote response as a bt: ACTION_COUNT under the
--- outcome's action type. Called at the respond site (Domain.Action.UI.Driver).
+-- outcome's action type. City behaviour-tracker only (no IJ campaign bump).
+-- Ride Accept + campaign rrAccepted: SharedLogic.IncentiveJourney.recordQuoteResponseAndCampaignMetrics
+-- (keeps DriverPool free of IncentiveJourney — avoids Coins→Wallet→DriverPool→IJ cycle).
 recordQuoteResponseCounters ::
   (EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
@@ -682,7 +688,7 @@ updateDriverSpeedInRedis ::
   UTCTime ->
   m ()
 updateDriverSpeedInRedis merchantOpCityId driverId points timeStamp = Redis.withCrossAppRedis $ do
-  locationUpdateSampleTime <- maybe 3 (.locationUpdateSampleTime) <$> CDIP.findByMerchantOpCityId merchantOpCityId (Just (DriverId (cast driverId)))
+  locationUpdateSampleTime <- maybe 3 (.locationUpdateSampleTime) <$> CDIP.getDriverIntelligentPoolConfigFromDB merchantOpCityId
   now <- getCurrentTime
   let driverLocationUpdatesKey = mkDriverLocationUpdatesKey merchantOpCityId driverId
   locationUpdatesList :: [(LatLong, UTCTime)] <-
@@ -704,7 +710,7 @@ getDriverAverageSpeed ::
   Id DP.Person ->
   m Double
 getDriverAverageSpeed merchantOpCityId driverId = Redis.withCrossAppRedis $ do
-  intelligentPoolConfig <- CDIP.findByMerchantOpCityId merchantOpCityId (Just (DriverId (cast driverId)))
+  intelligentPoolConfig <- CDIP.getDriverIntelligentPoolConfigFromDB merchantOpCityId
   let minLocationUpdates = maybe 3 (.minLocationUpdates) intelligentPoolConfig
       defaultDriverSpeed = maybe 27.0 (.defaultDriverSpeed) intelligentPoolConfig
   let driverLocationUpdatesKey = mkDriverLocationUpdatesKey merchantOpCityId driverId
@@ -1362,20 +1368,20 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
       where
         go remaining offRideAcc onRideAcc waiting
           | length offRideAcc + sum (map length waiting) < minSurvivors && not (null remaining) = do
-              let (chunk, rest) = splitAt chunkSize remaining
-                  chunkPrevAttemptedIds = map ((.driverId) . QPG.driverLoc) (filter QPG.isPrevAttempted chunk)
-              chunkResults <- withTimeAPI "driverPooling" "processCandidatesChunk" $ QPG.processCandidatesChunk ltsReq fetchPoolData chunk
-              rateLimited <-
-                if null chunkPrevAttemptedIds
-                  then pure chunkResults
-                  else filterPrevAttemptedByRequestCount chunkPrevAttemptedIds chunkResults
-              let (chunkOnRide, chunkOffRide) = partition (.onRide) rateLimited
-                  chunkOnRideAsPool = makeDriverPoolResult <$> chunkOnRide
-              go rest offRideAcc (onRideAcc <> chunkOnRideAsPool) (waiting <> [chunkOffRide])
+            let (chunk, rest) = splitAt chunkSize remaining
+                chunkPrevAttemptedIds = map ((.driverId) . QPG.driverLoc) (filter QPG.isPrevAttempted chunk)
+            chunkResults <- withTimeAPI "driverPooling" "processCandidatesChunk" $ QPG.processCandidatesChunk ltsReq fetchPoolData chunk
+            rateLimited <-
+              if null chunkPrevAttemptedIds
+                then pure chunkResults
+                else filterPrevAttemptedByRequestCount chunkPrevAttemptedIds chunkResults
+            let (chunkOnRide, chunkOffRide) = partition (.onRide) rateLimited
+                chunkOnRideAsPool = makeDriverPoolResult <$> chunkOnRide
+            go rest offRideAcc (onRideAcc <> chunkOnRideAsPool) (waiting <> [chunkOffRide])
           | null waiting = pure (offRideAcc, onRideAcc)
           | otherwise = do
-              qualifiedOffRide <- runOffRideStages waiting
-              go remaining (offRideAcc <> qualifiedOffRide) onRideAcc []
+            qualifiedOffRide <- runOffRideStages waiting
+            go remaining (offRideAcc <> qualifiedOffRide) onRideAcc []
 
     qualifyChunk drivers = case dispatchMode of
       RegularDispatch -> pure drivers

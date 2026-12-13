@@ -28,12 +28,6 @@ library
   exposed-modules:
       Tools.DynamicLogic
       Tools.SharedRedisKeys
-      Utils.Common.Cac.ContextConstants
-      Utils.Common.Cac.KeyNameConstants
-      Utils.Common.Cac.PrefixConstants
-      Utils.Common.Cac.UtilsConstants
-      Utils.Common.Cac.UtilsTH
-      Utils.Common.CacUtils
       Utils.Common.CloudRedis
       Utils.Common.CrossCloudProxy
       Utils.Common.CrossCloudProxy.LoginRoutes
@@ -112,7 +106,6 @@ library
     , extra
     , generic-lens
     , geohash ==1.0.1
-    , haskell-cac
     , hedis
     , hspec
     , http-client

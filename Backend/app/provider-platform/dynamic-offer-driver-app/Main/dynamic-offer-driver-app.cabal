@@ -261,6 +261,7 @@ library
       Domain.Action.Dashboard.Management.Driver
       Domain.Action.Dashboard.Management.DriverCoins
       Domain.Action.Dashboard.Management.DriverGoHome
+      Domain.Action.Dashboard.Management.DriverOnlineTime
       Domain.Action.Dashboard.Management.DriverReferral
       Domain.Action.Dashboard.Management.DriverRegistration
       Domain.Action.Dashboard.Management.DriverVehicleQuality
@@ -456,6 +457,8 @@ library
       Domain.Action.UI.MerchantServiceConfig
       Domain.Action.UI.Message
       Domain.Action.UI.MeterRide
+      Domain.Action.UI.NudgeRide
+      Domain.Action.UI.OnlineTime
       Domain.Action.UI.OnMessage
       Domain.Action.UI.OperationHub
       Domain.Action.UI.Operator
@@ -526,8 +529,6 @@ library
       Domain.Action.UnifiedDashboard.RideBooking.HealthCheck
       Domain.Types.AccessMatrix
       Domain.Types.Beckn.Status
-      Domain.Types.Cac
-      Domain.Types.CacType
       Domain.Types.City
       Domain.Types.Coins.CoinHistory
       Domain.Types.Coins.CoinsConfig
@@ -539,6 +540,7 @@ library
       Domain.Types.DocumentOnboardingStage
       Domain.Types.DriverFlowStatus
       Domain.Types.DriverLocation
+      Domain.Types.DriverPreferencePolicy
       Domain.Types.DriverWallet
       Domain.Types.Event.RideEndedEvent
       Domain.Types.External.LiveEKD
@@ -625,6 +627,7 @@ library
       SharedLogic.Allocator.Jobs.Mandate.Notification
       SharedLogic.Allocator.Jobs.Mandate.OrderAndNotificationStatusUpdate
       SharedLogic.Allocator.Jobs.Mandate.RetryAutopayCollection
+      SharedLogic.Allocator.Jobs.NudgeRide.CompleteStaleNudgeRide
       SharedLogic.Allocator.Jobs.Overlay.SendOverlay
       SharedLogic.Allocator.Jobs.Payout.BulkPayoutStatusCheck
       SharedLogic.Allocator.Jobs.Payout.ConnectAccountCharge
@@ -633,6 +636,7 @@ library
       SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout
       SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout
       SharedLogic.Allocator.Jobs.PickupProgress.CheckDriverPickupProgress
+      SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy
       SharedLogic.Allocator.Jobs.Reconciliation.Reconciliation
       SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationScheduler
       SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationSweep
@@ -686,7 +690,6 @@ library
       SharedLogic.BetterDriverSwap
       SharedLogic.BlockedRouteDetector
       SharedLogic.Booking
-      SharedLogic.Cac
       SharedLogic.CallBAP
       SharedLogic.CallBAPInternal
       SharedLogic.CallIGMBAP
@@ -721,6 +724,7 @@ library
       SharedLogic.DriverOnboarding.VehicleDocs
       SharedLogic.DriverOnboardingDocumentVersion
       SharedLogic.DriverOnlineHoursCache
+      SharedLogic.DriverOnlineTime
       SharedLogic.DriverPool
       SharedLogic.DriverPool.AreaPreference
       SharedLogic.DriverPool.AvailableForRides
@@ -730,6 +734,7 @@ library
       SharedLogic.DriverPool.DriverPoolMigrations
       SharedLogic.DriverPool.LTSDataSync
       SharedLogic.DriverPool.Types
+      SharedLogic.DriverPreferencePolicy
       SharedLogic.DriverSupplyCounter
       SharedLogic.DriverSupplyMetrics
       SharedLogic.DummySignatureAuth
@@ -803,6 +808,11 @@ library
       SharedLogic.GoogleTranslate
       SharedLogic.IffcoTokioInsurance
       SharedLogic.IncentiveJourney
+      SharedLogic.IncentiveJourney.BehaviorTickPublisher
+      SharedLogic.IncentiveJourney.CampaignBehaviorBump
+      SharedLogic.IncentiveJourney.CampaignControlsCache
+      SharedLogic.IncentiveJourney.MetricBag
+      SharedLogic.IncentiveJourney.MgCampaign
       SharedLogic.IntegratedBPPConfig
       SharedLogic.InternalAuth
       SharedLogic.KaalChakra.Actions
@@ -817,6 +827,8 @@ library
       SharedLogic.MessageBuilder
       SharedLogic.MetricsLabels
       SharedLogic.MobileNumberValidation
+      SharedLogic.NudgeRide
+      SharedLogic.NudgeRide.Payout
       SharedLogic.OndcCancellationReason
       SharedLogic.OneShotAssign
       SharedLogic.OTP
@@ -918,24 +930,6 @@ library
       Storage.Beam.Toll
       Storage.Beam.Webhook
       Storage.Beam.Yudhishthira
-      Storage.Cac.DriverIntelligentPoolConfig
-      Storage.Cac.DriverPoolConfig
-      Storage.Cac.FarePolicy
-      Storage.Cac.FarePolicy.DriverExtraFeeBounds
-      Storage.Cac.FarePolicy.FarePolicyAmbulanceDetails
-      Storage.Cac.FarePolicy.FarePolicyInterCityDetails
-      Storage.Cac.FarePolicy.FarePolicyInterCityDetailsPerKmRateSection
-      Storage.Cac.FarePolicy.FarePolicyInterCityDetailsPricingSlabs
-      Storage.Cac.FarePolicy.FarePolicyProgressiveDetails
-      Storage.Cac.FarePolicy.FarePolicyProgressiveDetails.FarePolicyProgressiveDetailsPerExtraKmRateSection
-      Storage.Cac.FarePolicy.FarePolicyProgressiveDetails.FarePolicyProgressiveDetailsPerMinRateSection
-      Storage.Cac.FarePolicy.FarePolicyRentalDetails
-      Storage.Cac.FarePolicy.FarePolicyRentalDetails.FarePolicyRentalDetailsDistanceBuffers
-      Storage.Cac.FarePolicy.FarePolicyRentalDetails.FarePolicyRentalDetailsPricingSlabs
-      Storage.Cac.FarePolicy.FarePolicySlabsDetails.FarePolicySlabsDetailsSlab
-      Storage.Cac.GoHomeConfig
-      Storage.Cac.MerchantServiceUsageConfig
-      Storage.Cac.TransporterConfig
       Storage.CachedQueries.BapMetadata
       Storage.CachedQueries.BecknConfig
       Storage.CachedQueries.BlackListOrg
@@ -1322,6 +1316,7 @@ library
       API.Action.DashboardAuth.Management.Driver
       API.Action.DashboardAuth.Management.DriverCoins
       API.Action.DashboardAuth.Management.DriverGoHome
+      API.Action.DashboardAuth.Management.DriverOnlineTime
       API.Action.DashboardAuth.Management.DriverReferral
       API.Action.DashboardAuth.Management.DriverRegistration
       API.Action.DashboardAuth.Management.DriverVehicleQuality
@@ -1403,6 +1398,8 @@ library
       API.Action.UI.Merchant
       API.Action.UI.MerchantDocument
       API.Action.UI.MeterRide
+      API.Action.UI.NudgeRide
+      API.Action.UI.OnlineTime
       API.Action.UI.OperationHub
       API.Action.UI.Operator
       API.Action.UI.PaymentCustomer
@@ -1496,6 +1493,7 @@ library
       API.Types.ProviderPlatform.Management.Driver
       API.Types.ProviderPlatform.Management.DriverCoins
       API.Types.ProviderPlatform.Management.DriverGoHome
+      API.Types.ProviderPlatform.Management.DriverOnlineTime
       API.Types.ProviderPlatform.Management.DriverReferral
       API.Types.ProviderPlatform.Management.DriverRegistration
       API.Types.ProviderPlatform.Management.DriverVehicleQuality
@@ -1508,6 +1506,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.Driver
       API.Types.ProviderPlatform.Management.Endpoints.DriverCoins
       API.Types.ProviderPlatform.Management.Endpoints.DriverGoHome
+      API.Types.ProviderPlatform.Management.Endpoints.DriverOnlineTime
       API.Types.ProviderPlatform.Management.Endpoints.DriverReferral
       API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration
       API.Types.ProviderPlatform.Management.Endpoints.DriverVehicleQuality
@@ -1611,6 +1610,8 @@ library
       API.Types.UI.Merchant
       API.Types.UI.MerchantDocument
       API.Types.UI.MeterRide
+      API.Types.UI.NudgeRide
+      API.Types.UI.OnlineTime
       API.Types.UI.OperationHub
       API.Types.UI.PaymentCustomer
       API.Types.UI.Penalty
@@ -2490,7 +2491,6 @@ library
     , geohash ==1.0.1
     , gtfs-data-server
     , hashable
-    , haskell-cac
     , hedis
     , hex-text
     , hspec
@@ -2555,8 +2555,6 @@ library
     , xml-conduit
     , xmlbf
     , yudhishthira
-  extra-libraries:
-      cac_client
   default-language: Haskell2010
   if flag(Local)
     ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
@@ -2641,7 +2639,6 @@ executable dynamic-offer-driver-app-exe
     , generic-lens
     , geohash ==1.0.1
     , hashable
-    , haskell-cac
     , hedis
     , hex-text
     , hspec
@@ -2700,8 +2697,6 @@ executable dynamic-offer-driver-app-exe
     , xml-conduit
     , xmlbf
     , yudhishthira
-  extra-libraries:
-      cac_client
   default-language: Haskell2010
   if flag(Local)
     ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
@@ -2712,6 +2707,7 @@ test-suite driver-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      MgMetricsTimeWindowTests
       SharedCabProxyTests
       Paths_dynamic_offer_driver_app
   hs-source-dirs:
@@ -2754,8 +2750,6 @@ test-suite driver-app-test
       TemplateHaskell
       OverloadedRecordDot
   ghc-options: -fwrite-ide-info -hiedir=.hie -threaded -rtsopts -with-rtsopts=-N -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates
-  extra-libraries:
-      cac_client
   build-depends:
       JuicyPixels
     , JuicyPixels-extra
@@ -2792,7 +2786,6 @@ test-suite driver-app-test
     , generic-lens
     , geohash ==1.0.1
     , hashable
-    , haskell-cac
     , hedis
     , hex-text
     , hspec

@@ -22,7 +22,8 @@
 --      row, resolved ONCE (Redis-cached per ride) into a 'CancellationDecision'.
 --   2. 'applyImmediateConsequences'     — driver-side consequences: driver→rider
 --      blacklist, driver overlay notification, the coin event, the driver money
---      penalty/credit, and driver cancellation-rate counting.
+--      penalty/credit, driver cancellation-rate counting, and IJ campaign
+--      cancel behaviour metrics (dxCancel / dafCancel via Lib.BehaviorTracker.CampaignCancel).
 --   3. 'applyTerminalConsequences'      — the customer-side money consequences.
 --
 -- BOTH run on every cancellation with an assigned ride, regardless of whether the
@@ -43,6 +44,7 @@ module SharedLogic.CancellationOrchestrator
     -- * Consequence executors
     applyImmediateConsequences,
     applyTerminalConsequences,
+    driverCancelMetricsWouldBump,
 
     -- * Charge computation (also used by soft-cancel + penalty previews)
     CancellationChargesOutcome (..),
@@ -74,6 +76,7 @@ import qualified Domain.Types.Merchant as DMerc
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.TransporterConfig as DTC
+import qualified Environment
 import EulerHS.Prelude hiding (whenJust)
 import Kernel.External.Maps
 import Kernel.Prelude hiding (any, elem, map, mapM_, notElem)
@@ -86,12 +89,14 @@ import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer, KafkaProducerToo
 import Kernel.Types.Id
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
+import qualified Lib.BehaviorTracker.CampaignCancel as BTCancel
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.DriverCoins.Coins as DC
 import qualified Lib.DriverCoins.Types as DCT
 import qualified Lib.DriverScore as DS
 import qualified Lib.DriverScore.Types as DST
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler (SchedulerType)
 import Lib.SessionizerMetrics.Types.Event
 import qualified SharedLogic.Analytics as Analytics
@@ -109,7 +114,10 @@ import qualified SharedLogic.DriverPool.AvailableForRides as AvailableForRides
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FareCalculator as FC
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import SharedLogic.GoogleTranslate (TranslateFlow)
+import qualified SharedLogic.IncentiveJourney as SLJourney
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.CancellationConsequenceMatrix as CQCCM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
@@ -159,6 +167,20 @@ data ConsequenceCtx = ConsequenceCtx
   }
   deriving (Generic)
 
+-- | Same flags as 'applyDriverCancellationRateCount': True when this cancel bumps the
+-- driver's sliding-window cancel rate and/or bt: RIDE_CANCELLATION ACTION_COUNT.
+-- Callers (IJ behavior tick) should publish only when this is True.
+driverCancelMetricsWouldBump :: ConsequenceCtx -> Bool
+driverCancelMetricsWouldBump ctx =
+  let row = ctx.decision.consequenceRow
+      countsTowardRate = maybe False (.countsTowardDriverCancellationRate) row
+      countsTowardCount =
+        maybe
+          (ctx.source == SBCR.ByDriver)
+          ((== CancellationFault.DriverAtFault) . (.atFault))
+          ctx.decision.faultVerdict
+   in countsTowardRate || countsTowardCount
+
 -- | Map the persisted cancellation source to the type the verdict rules / matrix / coin
 -- engine consume. This is the ONLY place this mapping lives — flows must never hardcode
 -- CancellationByDriver/CancellationByCustomer (ops/merchant cancels used to be
@@ -172,6 +194,35 @@ cancellationSourceToType = \case
   SBCR.ByApplication -> DCT.CancellationByApplication
   SBCR.ByFleetOwner -> DCT.CancellationByFleetOwner
 
+-- | Shared by the real and preview resolution paths (decide/preview): fetch the city's
+-- matrix rows ONCE and reuse them for both the cohort gate and resolution. Only pay for the
+-- per-driver cohort lookup when the city actually has a cohort-targeted matrix row;
+-- otherwise the driver's cohort ids can't change the outcome, so it's skipped on the hot
+-- path. 'mbDriver' is the already-loaded Person when the caller has it (decide) — no extra
+-- read; when it's Nothing (preview) and the gate is open, the Person is loaded here.
+resolveCohortConsequenceRow ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  SRB.Booking ->
+  DRide.Ride ->
+  Maybe DP.Person ->
+  Maybe CancellationFault.FaultVerdict ->
+  DCT.CancellationType ->
+  DTC.TransporterConfig ->
+  m (Maybe DCCM.CancellationConsequenceMatrix)
+resolveCohortConsequenceRow booking ride mbDriver mbFaultVerdict cancelledBy transporterConfig = do
+  consequenceRows <- CQCCM.findAllByMerchantOpCityId booking.merchantOperatingCityId
+  driverCohortJourneyMappingIds <-
+    if CancellationConsequence.cityRowsHaveCohort consequenceRows
+      then do
+        now <- getCurrentTime
+        mbTags <- case mbDriver of
+          Just driver -> pure driver.driverTag
+          Nothing -> ((.driverTag) =<<) <$> QPerson.findById ride.driverId
+        pure (SLJourney.cohortJourneyMappingIdsFromTags mbTags now)
+      else pure []
+  consequenceInput <- CancellationConsequence.buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transporterConfig ride.driverId driverCohortJourneyMappingIds
+  CancellationConsequence.resolveConsequenceFromRows consequenceRows consequenceInput
+
 decideCancellationConsequences ::
   ( EsqDBFlow m r,
     CacheFlow m r,
@@ -179,16 +230,16 @@ decideCancellationConsequences ::
   ) =>
   SRB.Booking ->
   DRide.Ride ->
+  DP.Person ->
   DTC.TransporterConfig ->
   SBCR.CancellationSource ->
   Maybe DTCR.CancellationReasonCode ->
   Maybe Meters ->
   m CancellationDecision
-decideCancellationConsequences booking ride transporterConfig source reasonCode disToPickup = do
+decideCancellationConsequences booking ride driver transporterConfig source reasonCode disToPickup = do
   let cancelledBy = cancellationSourceToType source
   (signals, mbFaultVerdict) <- buildCancellationContext booking ride transporterConfig cancelledBy reasonCode disToPickup
-  consequenceInput <- CancellationConsequence.buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transporterConfig ride.driverId
-  mbConsequenceRow <- CancellationConsequence.resolveConsequence consequenceInput
+  mbConsequenceRow <- resolveCohortConsequenceRow booking ride (Just driver) mbFaultVerdict cancelledBy transporterConfig
   pure
     CancellationDecision
       { signals = signals,
@@ -201,7 +252,8 @@ decideCancellationConsequences booking ride transporterConfig source reasonCode 
 
 -- | Consequences that apply to EVERY cancellation with an assigned ride, regardless of
 -- whether the booking subsequently reallocates: a customer forced to cancel because the
--- driver never moved must still produce the driver-side consequences.
+-- driver never moved must still produce the driver-side consequences (including IJ
+-- campaign dxCancel/dafCancel behaviour bumps).
 applyImmediateConsequences ::
   ( EncFlow m r,
     EsqDBReplicaFlow m r,
@@ -233,14 +285,16 @@ applyImmediateConsequences ::
     EventStreamFlow m r,
     Metrics.HasCoreMetrics r,
     HasFlowEnv m r '["appBackendBapInternal" ::: AppBackendBapInternal],
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    PostActionsEnv r,
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
     HasField "blackListedJobs" r [Text],
     HasField "enableLtsPoolDataForPooling" r Bool,
     Redis.HedisLTSFlowEnv r,
     ClickhouseFlow m r,
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    IJBeamFlow.BeamFlow m r,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    Metrics.CoreMetrics m
   ) =>
   ConsequenceCtx ->
   Maybe Bool ->
@@ -255,6 +309,7 @@ applyImmediateConsequences ctx doCancellationRateBasedBlocking = do
     applyCancellationTrackingEvent
     applyDriverMoneyConsequence ctx.driver
     applyDriverCancellationRateCount ctx.driver
+    applyCampaignCancelBehaviorMetrics
     applyAutoAcceptCancellationBehaviour
     applyAvailableForRidesRevocation
   case resultE of
@@ -322,7 +377,11 @@ applyImmediateConsequences ctx doCancellationRateBasedBlocking = do
     -- (no verdict) it counts driver-initiated cancels.
     applyDriverCancellationRateCount driver = do
       let countsTowardRate = maybe False (.countsTowardDriverCancellationRate) row
-          countsTowardCount = maybe (ctx.source == SBCR.ByDriver) ((== CancellationFault.DriverAtFault) . (.atFault)) ctx.decision.faultVerdict
+          countsTowardCount =
+            maybe
+              (ctx.source == SBCR.ByDriver)
+              ((== CancellationFault.DriverAtFault) . (.atFault))
+              ctx.decision.faultVerdict
       -- Gate on the fault verdict, not on who pressed cancel. A driver who stalls until the
       -- rider cancels is at fault just the same; those cancels already bumped the counters but
       -- never triggered an evaluation, so the driver was judged only on their next self-cancel.
@@ -338,6 +397,34 @@ applyImmediateConsequences ctx doCancellationRateBasedBlocking = do
       when (ctx.booking.isAutoAccepted == Just True) $
         fork "autoAcceptCancellationBehaviour" $
           AutoAcceptCancellation.recordAutoAcceptCancellation ctx.transporterConfig ctx.ride.driverId ctx.ride.merchantOperatingCityId ctx.ride.id ctx.booking.vehicleServiceTier (CancellationFault.mkFaultVerdictData ctx.decision.signals ctx.decision.cancelledBy ctx.decision.reasonCode) ctx.decision.faultVerdict
+
+    -- Campaign cancellationRate = (dxCancel + dafCancel) / rrAccepted.
+    -- Independent bumps (both may fire on one event) — Lib.BehaviorTracker.CampaignCancel:
+    --   dxCancel  = ByDriver && DAF verdict
+    --   dafCancel = DAF verdict && not bailableCancel (any canceller)
+    -- City/fleet cancel-rate paths (wouldBump / matrix) are unchanged.
+    -- bumpCampaignBehaviorMetric publishes BehaviourMetricTick; do not also publish a bare
+    -- RIDE_CANCELLATION tick (would double-count / mis-attribute ByUser cancels).
+    applyCampaignCancelBehaviorMetrics = do
+      let cancelSource = case ctx.source of
+            SBCR.ByDriver -> BTCancel.CancelByDriver
+            SBCR.ByUser -> BTCancel.CancelByCustomer
+            _ -> BTCancel.CancelByOther
+          isDaf = CancellationFault.isDriverAtFault ctx.decision.faultVerdict
+          bailableCancel = CancellationFault.isBailableCancel ctx.decision.faultVerdict
+          bumps = BTCancel.resolveCampaignCancelBumps cancelSource isDaf bailableCancel
+      mapM_
+        ( \bump ->
+            SLJourney.bumpCampaignBehaviorMetric
+              ctx.ride.driverId
+              ctx.merchant.id
+              ctx.booking.merchantOperatingCityId
+              ctx.transporterConfig.timeDiffFromUtc
+              bump.metric
+              1
+              bump.actionType
+        )
+        bumps
 
 -- | Customer-side money consequences, applied on every cancelled ride — including when
 -- the booking reallocates (the row decides whether the customer pays; on a reallocated
@@ -558,8 +645,9 @@ previewCancellationConsequences booking ride transporterConfig source reasonCode
   mbFaultVerdict <-
     CancellationFault.computeFaultVerdictDryRun ride (Just booking.transactionId) transporterConfig.timeDiffFromUtc $
       CancellationFault.mkFaultVerdictData signals cancelledBy reasonCode
-  consequenceInput <- CancellationConsequence.buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transporterConfig ride.driverId
-  mbConsequenceRow <- CancellationConsequence.resolveConsequence consequenceInput
+  -- Preview has no pre-loaded Person; the shared helper loads it only when the cohort gate
+  -- is open (cohort-targeted city), so non-cohort previews pay nothing extra.
+  mbConsequenceRow <- resolveCohortConsequenceRow booking ride Nothing mbFaultVerdict cancelledBy transporterConfig
   pure
     CancellationDecision
       { signals = signals,

@@ -3,14 +3,17 @@ module Domain.Action.Dashboard.IncentiveJourney.IncentiveJourney
     postIncentiveJourneyCreate,
     getIncentiveJourneyMilestoneList,
     postIncentiveJourneyMilestoneCreate,
+    putIncentiveJourneyMilestoneUpdate,
     getIncentiveJourneyStatsHistory,
     getIncentiveJourneyPersonAssignments,
     postIncentiveJourneyStatsWaiveOff,
     postIncentiveJourneyCohortCreate,
     postIncentiveJourneyCohortJourneyCreate,
+    postIncentiveJourneyCohortJourneyRoll,
     putIncentiveJourneyCohortJourneyUpdate,
     getIncentiveJourneyCohortJourneyList,
     postIncentiveJourneyAssign,
+    postIncentiveJourneyOptIn,
     postIncentiveJourneyUnassign,
   )
 where
@@ -93,19 +96,27 @@ mkHandle =
                 merchantId = cast p.merchantId,
                 merchantOperatingCityId = cast p.merchantOperatingCityId
               },
-      findAssignmentsByUserId = \personId -> SLJourney.findAssignmentsByUserId (cast personId),
+      findAssignmentsByUserId = SLJourney.findAssignmentsByUserId . cast,
+      findDashboardAssignmentsByUserId = SLJourney.findDashboardAssignmentsByUserId . cast,
       findStatsHistoryByPersonId = \personId dayStart dayEnd mbLimit mbOffset ->
         QStats.findHistoryByPersonIdAndCreatedAtRange personId dayStart dayEnd mbLimit mbOffset,
       findStatsByPersonIdAndPeriodKey = \personId periodKey ->
         QStats.findByPersonIdAndPeriodKey personId periodKey,
       findStatsByPersonIdCjmAndPeriodKey = QStats.findStatsByPersonCjmAndPeriod,
       waiveDriverMilestone = Nothing,
+      inspectOrTriggerStreakEnd = Nothing,
       waiveRiderMilestone =
-        Just $ \personId merchantId merchantOpCityId journey cohortJourneyMappingId milestoneId periodKey ->
+        Just $ \personId merchantId merchantOpCityId journey cohortJourneyMappingId milestoneId periodKey -> do
+          timeDiffFromUtc <- do
+            riderConfig <-
+              getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
+                >>= fromMaybeM (InvalidRequest "RiderConfig not found")
+            pure riderConfig.timeDiffFromUtc
           SLJourney.waiveRiderMilestone
             (cast personId)
             (cast merchantId)
             (cast merchantOpCityId)
+            timeDiffFromUtc
             journey
             cohortJourneyMappingId
             milestoneId
@@ -113,7 +124,9 @@ mkHandle =
       putBulkAssignCsv = Nothing,
       scheduleBulkUpload = Nothing,
       findSpecialLocationNameById = Nothing,
-      loadJourneyMilestones = SLJourney.loadJourneyMilestones
+      loadJourneyMilestones = SLJourney.loadJourneyMilestones,
+      syncCampaignMembership = Nothing,
+      clearCampaignMembership = Nothing
     }
 
 getIncentiveJourneyList ::
@@ -152,6 +165,14 @@ postIncentiveJourneyMilestoneCreate ::
   Environment.Flow Common.CreateIncentiveJourneyMilestoneRes
 postIncentiveJourneyMilestoneCreate merchantShortId opCity =
   LibRider.postIncentiveJourneyMilestoneCreate mkHandle (ShortId merchantShortId.getShortId) opCity
+
+putIncentiveJourneyMilestoneUpdate ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Common.UpdateIncentiveJourneyMilestoneReq ->
+  Environment.Flow APISuccess
+putIncentiveJourneyMilestoneUpdate merchantShortId =
+  LibRider.putIncentiveJourneyMilestoneUpdate mkHandle (ShortId merchantShortId.getShortId)
 
 getIncentiveJourneyStatsHistory ::
   ShortId DM.Merchant ->
@@ -195,16 +216,24 @@ postIncentiveJourneyCohortJourneyCreate ::
   Kernel.Types.Beckn.Context.City ->
   Common.CreateCohortJourneyMappingReq ->
   Environment.Flow Common.CreateCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyCreate merchantShortId opCity =
-  LibRider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId) opCity
+postIncentiveJourneyCohortJourneyCreate merchantShortId =
+  LibRider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId)
+
+postIncentiveJourneyCohortJourneyRoll ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Common.RollCohortJourneyMappingReq ->
+  Environment.Flow Common.RollCohortJourneyMappingRes
+postIncentiveJourneyCohortJourneyRoll merchantShortId =
+  LibRider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId)
 
 putIncentiveJourneyCohortJourneyUpdate ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
   Common.UpdateCohortJourneyMappingReq ->
   Environment.Flow APISuccess
-putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity =
-  LibRider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity
+putIncentiveJourneyCohortJourneyUpdate merchantShortId =
+  LibRider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId)
 
 getIncentiveJourneyCohortJourneyList ::
   ShortId DM.Merchant ->
@@ -226,6 +255,14 @@ postIncentiveJourneyAssign ::
   Environment.Flow APISuccess
 postIncentiveJourneyAssign merchantShortId opCity =
   LibRider.postIncentiveJourneyAssign mkHandle (ShortId merchantShortId.getShortId) opCity
+
+postIncentiveJourneyOptIn ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Common.OptInIncentiveJourneyReq ->
+  Environment.Flow APISuccess
+postIncentiveJourneyOptIn merchantShortId =
+  LibRider.postIncentiveJourneyOptIn mkHandle (ShortId merchantShortId.getShortId)
 
 postIncentiveJourneyUnassign ::
   ShortId DM.Merchant ->

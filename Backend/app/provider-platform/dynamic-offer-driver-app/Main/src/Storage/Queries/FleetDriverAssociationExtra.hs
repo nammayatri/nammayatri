@@ -271,11 +271,6 @@ getFleetAutoAssignConfig :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text 
 getFleetAutoAssignConfig ownerId merchantOpCityId =
   (\fleetConfigs -> M.lookup ownerId fleetConfigs >>= (.autoAssign)) <$> getCityFleetConfigs merchantOpCityId
 
--- | Auto-assign settings of the driver's active fleet.
-getDriverFleetAutoAssignConfig :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Id MerchantOperatingCity -> m (Maybe DFC.AutoAssignConfig)
-getDriverFleetAutoAssignConfig driverId merchantOpCityId =
-  findByDriverId driverId True >>= maybe (pure Nothing) (\assoc -> getFleetAutoAssignConfig assoc.fleetOwnerId merchantOpCityId)
-
 findByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   (Id Person -> Bool -> m (Maybe FleetDriverAssociation))
@@ -364,6 +359,28 @@ getActiveDriverIdsByFleetOwnerId fleetOwnerId = do
             Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now)
           ]
       ]
+  pure $ map (.driverId) associations
+
+findActiveDriverIdsByFleetOwnerIdAfter ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Text ->
+  Maybe (Id Person) ->
+  Int ->
+  m [Id Person]
+findActiveDriverIdsByFleetOwnerIdAfter fleetOwnerId mbAfterDriverId limit = do
+  now <- getCurrentTime
+  associations <-
+    findAllWithOptionsKV
+      [ Se.And $
+          [ Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId,
+            Se.Is BeamFDVA.isActive $ Se.Eq True,
+            Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now)
+          ]
+            <> [Se.Is BeamFDVA.driverId $ Se.GreaterThan afterDriverId.getId | Just afterDriverId <- [mbAfterDriverId]]
+      ]
+      (Se.Asc BeamFDVA.driverId)
+      (Just limit)
+      Nothing
   pure $ map (.driverId) associations
 
 findActiveDriverLinksByFleetOwnerIds ::
