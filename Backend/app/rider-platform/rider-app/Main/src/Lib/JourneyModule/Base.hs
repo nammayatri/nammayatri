@@ -99,6 +99,7 @@ import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.Offer as SOffer
+import qualified SharedLogic.OnePass as OnePass
 import SharedLogic.Search
 import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as QMerchOpCity
@@ -328,7 +329,10 @@ loadJourneyPassCandidates personId journeyId legs
       -- ago and loading candidates for nothing.
       let journeyStart = maybe now (\departure -> if departure > now then departure else now) (KP.listToMaybe (sort (mapMaybe (.fromDepartureTime) legs)))
       tripDay <- FRFSPassOverride.localTripDay person journeyStart
-      Just <$> FRFSPassOverride.loadPassCandidates person Nothing tripDay
+      candidates <- FRFSPassOverride.loadPassCandidates person Nothing tripDay
+      -- Purses read once per journey, not once per leg: every leg filters this same list.
+      balances <- OnePass.purseBalancesFor person (FRFSPassOverride.pointsPassIds candidates)
+      pure . Just $ FRFSPassOverride.withPointsBalances balances candidates
 
 getLegInfo ::
   JL.GetStateFlow m r c =>
@@ -689,7 +693,7 @@ startJourney riderId confirmElements forcedBookedLegOrder journey mbEnableOffer 
             -- A trip per ticket, not per leg: a two-ticket leg costs the pass two.
             tripsRequired = sum (map (.ticketQuantityTotal) legsUsingPass)
             mbOption = KP.listToMaybe [option | plan <- legsUsingPass, option <- plan.legInfo.applicablePasses, option.purchasedPassPaymentId == paymentId]
-        whenJust mbOption $ \option ->
+        whenJust mbOption $ \option -> do
           unless option.unlimitedTripCount $
             when (maybe False (< tripsRequired) option.availableTripCount) $
               throwError . InvalidRequest $
@@ -699,6 +703,38 @@ startJourney riderId confirmElements forcedBookedLegOrder journey mbEnableOffer 
                   <> show tripsRequired
                   <> ", purchasedPassPaymentId="
                   <> paymentId.getId
+          -- One Pass: a purse is unlimited in trips but finite in value, so the trip check above
+          -- never fires for it and this is what stops a journey the purse cannot pay for. Each leg
+          -- was offered only because it fits on its own; only the sum can be short.
+          --
+          -- All of it or none of it: a selection the purse cannot cover is refused whole rather than
+          -- trimmed to the legs that fit, because a rider holding tickets for legs 1 and 3 of a
+          -- three-leg journey is worse off than one told to pick fewer legs. A pre-flight check
+          -- only -- the reservation taken per leg at confirm is the real gate.
+          mbAvailablePoints <- OnePass.availablePointsForTermId paymentId
+          whenJust mbAvailablePoints $ \availablePoints -> do
+            pointsRequired <- sum <$> mapM legPointsCost legsUsingPass
+            alreadyHeld <- OnePass.heldPointsForSearches paymentId (map (Id . (.searchId) . (.legInfo)) legsUsingPass)
+            when (pointsRequired > availablePoints + alreadyHeld) $
+              throwError . InvalidRequest $
+                "This pass has "
+                  <> show availablePoints
+                  <> " left but the selected legs cost "
+                  <> show pointsRequired
+                  <> ", purchasedPassPaymentId="
+                  <> paymentId.getId
+
+    legPointsCost plan = case plan.legInfo.pricingId of
+      Nothing -> pure 0
+      Just pricingId -> do
+        quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId (Id pricingId)
+        pure $
+          sum
+            [ category.price.amount * fromIntegral selection.quantity
+              | selection <- plan.categorySelection,
+                category <- quoteCategories,
+                category.id == selection.quoteCategoryId
+            ]
 
     validateOneLeg paymentId plan =
       case find (\option -> option.purchasedPassPaymentId == paymentId) plan.legInfo.applicablePasses of

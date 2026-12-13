@@ -150,7 +150,7 @@ import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as LYTADLR
 import qualified Registry.Beckn.Interface as RegistryIF
 import qualified Registry.Beckn.Interface.Types as RegistryT
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
-import SharedLogic.JobScheduler (DailyPassStatusUpdateJobData (..), ExecuteCashRideCashbackPayoutJobData (..), FinaliseShuttleSessionsJobData (..), PartnerInvoiceDataExportJobData (..), PassExpiryReminderMasterJobData (..), RiderJobType (DailyPassStatusUpdate, ExecuteCashRideCashbackPayout, FinaliseShuttleSessions, NyRegularMaster, PartnerInvoiceDataExport, PassExpiryReminderMaster, SendLegalPolicyNotification), SendLegalPolicyNotificationJobData (..), defaultShuttleSessionConfig)
+import SharedLogic.JobScheduler (DailyPassStatusUpdateJobData (..), ExecuteCashRideCashbackPayoutJobData (..), FinaliseShuttleSessionsJobData (..), OnePassSweepJobData (..), PartnerInvoiceDataExportJobData (..), PassExpiryReminderMasterJobData (..), RiderJobType (DailyPassStatusUpdate, ExecuteCashRideCashbackPayout, FinaliseShuttleSessions, NyRegularMaster, OnePassSweep, PartnerInvoiceDataExport, PassExpiryReminderMaster, SendLegalPolicyNotification), SendLegalPolicyNotificationJobData (..), defaultShuttleSessionConfig)
 import SharedLogic.Merchant (findMerchantByShortId)
 import SharedLogic.TollDashboard
 import qualified SharedLogic.TollUpsert as TU
@@ -2236,6 +2236,14 @@ postMerchantSchedulerTrigger merchantShortId opCity req = do
         Just Common.PassExpiryReminderMasterTrigger -> do
           let jobData = PassExpiryReminderMasterJobData {cursor = Just 0}
           createJobIn @_ @'PassExpiryReminderMaster (Just merchant.id) (Just merchantOpCity.id) diffTimeS jobData
+          pure Success
+        Just Common.OnePassSweepTrigger -> do
+          let jobData =
+                OnePassSweepJobData
+                  { merchantId = merchant.id,
+                    merchantOperatingCityId = merchantOpCity.id
+                  }
+          createJobIn @_ @'OnePassSweep (Just merchant.id) (Just merchantOpCity.id) diffTimeS jobData
           pure Success
         Just Common.CashRideCashbackPayoutTrigger -> do
           jobData :: ExecuteCashRideCashbackPayoutJobData <-
