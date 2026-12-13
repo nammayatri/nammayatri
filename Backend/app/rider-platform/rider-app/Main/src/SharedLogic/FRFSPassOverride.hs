@@ -3,11 +3,20 @@ module SharedLogic.FRFSPassOverride
     OverrideBenefitEntry (..),
     PassTicketBenefitConfig (..),
     PassPricingConfig (..),
+    PointsBenefitConfig (..),
+    entryPoints,
+    pointsCoverageBenefit,
+    entryVehicleTypes,
+    isPointsCandidate,
+    isPointsPass,
+    withPointsBalances,
+    pointsPassIds,
     OverrideBenefit (..),
     PercentageSaving (..),
     FixedSaving (..),
     benefitForPayment,
     entryForPayment,
+    pointsConfigForPayment,
     entryFromPass,
     validateEntry,
     ApplicablePass (..),
@@ -78,7 +87,7 @@ where
 import qualified API.Types.UI.FRFSTicketService as FRFSTicketServiceAPI
 import qualified BecknV2.FRFS.Enums as Spec
 import Control.Applicative ((<|>))
-import Data.List (nubBy)
+import Data.List (nub, nubBy)
 import qualified Data.Time as T
 import qualified Domain.Types.EntityValueLog as DEntityValueLog
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
@@ -132,7 +141,14 @@ data ApplicablePass = ApplicablePass
     pass :: DPass.Pass,
     benefit :: OverrideBenefit,
     availableTripCount :: Maybe Int,
-    unlimitedTripCount :: Bool
+    unlimitedTripCount :: Bool,
+    -- | Set only for a One Pass purse, which is what makes it a purse rather than a trip meter.
+    pointsConfig :: Maybe PointsBenefitConfig,
+    -- | One Pass only: the purse's spendable balance. 'Nothing' for every other kind of pass, whose
+    -- meter is its trip count.
+    availablePoints :: Maybe HighPrecMoney,
+    -- | Modes this pass may be used for; a single-mode pass carries just its catalog mode.
+    applicableVehicleTypes :: [Spec.VehicleCategory]
   }
 
 data LegStops = LegStops
@@ -186,6 +202,10 @@ isOndcConfig integratedBPPConfig = case integratedBPPConfig.providerConfig of
 
 validateEntry :: OverrideBenefitEntry -> Either Text OverrideBenefit
 validateEntry (TicketBenefit benefit) = validateBenefitWith True benefit
+validateEntry (PointsBenefit config) = do
+  void $ validatePoints config
+  -- The synthesized benefit is ours, not ops', so this only guards the derivation itself.
+  validateBenefitWith False (pointsCoverageBenefit config)
 validateEntry (PassTicketBenefit config) = do
   void $ validatePricing config.pricing
   when (isUnlimitedBenefit config.benefit) $ do
@@ -194,6 +214,20 @@ validateEntry (PassTicketBenefit config) = do
     unless (maybe False (> 0) config.pricing.unlimitedPricedTripCount) $
       Left "an unlimited route priced pass needs a positive pricing.unlimited_priced_trip_count"
   validateBenefitWith (config.pricing.variableTripCount /= Just True) config.benefit
+
+-- | A points purse has no saving and no trip count to check; what it does have is a mode list it
+-- cannot be used without, and caps that are meaningless at zero or below.
+validatePoints :: PointsBenefitConfig -> Either Text PointsBenefitConfig
+validatePoints config
+  | null config.applicableVehicleTypes =
+    Left "points: applicable_vehicle_types is empty, so this pass could never buy a ticket"
+  | maybe False (<= 0) config.grantedPoints =
+    Left "points: granted_points must be positive"
+  | maybe False (<= 0) config.maxFarePerTicket =
+    Left "points: max_fare_per_ticket must be positive"
+  | maybe False (<= 0) config.maxTicketsPerBooking =
+    Left "points: max_tickets_per_booking must be positive"
+  | otherwise = Right config
 
 validatePricing :: PassPricingConfig -> Either Text PassPricingConfig
 validatePricing pricing
@@ -252,6 +286,12 @@ entryForPayment payment pass = case payment.overrideBenefitConfigJson of
   Just config -> entryFromConfig ("paymentId=" <> payment.id.getId) (Just config)
   Nothing -> entryFromPass pass
 
+-- | The One Pass config of a term, if its pass is a points purse.
+pointsConfigForPayment :: (CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> m (Maybe PointsBenefitConfig)
+pointsConfigForPayment payment = case payment.passId of
+  Nothing -> pure Nothing
+  Just passId -> CQPass.findById passId >>= maybe (pure Nothing) (fmap (entryPoints =<<) . entryForPayment payment)
+
 entryFromConfig :: (Log m, MonadFlow m) => Text -> Maybe OverrideBenefitConfig -> m (Maybe OverrideBenefitEntry)
 entryFromConfig ref = \case
   Nothing -> do
@@ -277,7 +317,18 @@ data PassCandidate = PassCandidate
   { payment :: DPPP.PurchasedPassPayment,
     pass :: DPass.Pass,
     benefit :: OverrideBenefit,
-    availableTripCount :: Maybe Int
+    availableTripCount :: Maybe Int,
+    pointsConfig :: Maybe PointsBenefitConfig,
+    -- | Filled by 'withPointsBalances' after loading, not by 'toCandidate': reading a purse is a
+    -- finance-ledger call, and keeping it out of this module's constraints keeps every FRFS caller
+    -- unchanged. 'Nothing' on a points candidate means "balance not read yet", which
+    -- 'passOptionsForQuote' treats as unaffordable rather than unlimited.
+    --
+    -- Named apart from 'ApplicablePass.availablePoints' deliberately: this is the one of the three
+    -- that gets record-updated, and under DuplicateRecordFields a shared field name makes the update
+    -- ambiguous.
+    purseBalance :: Maybe HighPrecMoney,
+    applicableVehicleTypes :: [Spec.VehicleCategory]
   }
 
 loadPassCandidates ::
@@ -315,8 +366,19 @@ toCandidate payment = case payment.passId of
                 logError $ "FRFSPassOverride: pass enforces its stop pair but the purchase has only one stop code, not offering it paymentId=" <> payment.id.getId
                 pure Nothing
             Just benefit -> do
+              entry <- entryForPayment payment pass
+              let mbPointsConfig = entryPoints =<< entry
               availableTripCount <- remainingTrips payment benefit
-              pure . Just $ PassCandidate {payment = payment, pass = pass, benefit = benefit, availableTripCount = availableTripCount}
+              pure . Just $
+                PassCandidate
+                  { payment = payment,
+                    pass = pass,
+                    benefit = benefit,
+                    availableTripCount = availableTripCount,
+                    pointsConfig = mbPointsConfig,
+                    purseBalance = Nothing,
+                    applicableVehicleTypes = maybe [pass.vehicleType] (entryVehicleTypes pass.vehicleType) entry
+                  }
 
 remainingTrips :: (MonadFlow m, Redis.HedisFlow m r) => DPPP.PurchasedPassPayment -> OverrideBenefit -> m (Maybe Int)
 remainingTrips payment benefit
@@ -333,14 +395,42 @@ filterCandidatesForLeg candidates vehicleType tripDay =
         pass = candidate.pass,
         benefit = candidate.benefit,
         availableTripCount = candidate.availableTripCount,
-        unlimitedTripCount = isUnlimitedBenefit candidate.benefit
+        unlimitedTripCount = isUnlimitedBenefit candidate.benefit,
+        pointsConfig = candidate.pointsConfig,
+        availablePoints = candidate.purseBalance,
+        applicableVehicleTypes = candidate.applicableVehicleTypes
       }
     | candidate <- candidates,
-      candidate.pass.vehicleType == vehicleType,
+      -- Membership, not equality: One Pass spans bus, metro and subway. A single-mode pass carries
+      -- just its catalog mode, so this is exactly the previous behaviour for every existing pass.
+      vehicleType `elem` candidate.applicableVehicleTypes,
       candidate.payment.startDate <= tripDay,
       candidate.payment.endDate >= tripDay,
       not (maybe False (<= 0) candidate.availableTripCount)
   ]
+
+-- | Whether this candidate is a One Pass purse rather than a trip-metered pass.
+isPointsCandidate :: PassCandidate -> Bool
+isPointsCandidate = isJust . (.pointsConfig)
+
+-- | Whether this applicable pass is a One Pass purse.
+isPointsPass :: ApplicablePass -> Bool
+isPointsPass = isJust . (.pointsConfig)
+
+-- | The passes whose purses need reading. Separated so the caller can batch the finance reads.
+pointsPassIds :: [PassCandidate] -> [Id DPurchasedPass.PurchasedPass]
+pointsPassIds candidates = nub [candidate.payment.purchasedPassId | candidate <- candidates, isPointsCandidate candidate]
+
+-- | Attach purse balances the caller has read. A points candidate with no balance in the list keeps
+-- 'Nothing' and is therefore never offered, which is the safe direction: a purse whose balance could
+-- not be read must not hand out free tickets.
+withPointsBalances :: [(Id DPurchasedPass.PurchasedPass, HighPrecMoney)] -> [PassCandidate] -> [PassCandidate]
+withPointsBalances balances = map attach
+  where
+    attach candidate
+      | isPointsCandidate candidate =
+        candidate {purseBalance = lookup candidate.payment.purchasedPassId balances}
+      | otherwise = candidate
 
 getFRFSOverrideApplicablePassesByPersonId ::
   (CacheFlow m r, EsqDBFlow m r) =>
@@ -403,7 +493,13 @@ data PassOption = PassOption
     overriddenTotalPrice :: Price,
     availableTripCount :: Maybe Int,
     unlimitedTripCount :: Bool,
-    maxTicketQuantityPerOverride :: Maybe Int
+    maxTicketQuantityPerOverride :: Maybe Int,
+    -- | One Pass: what the purse can still spend, so the client can show it next to the fare.
+    availablePoints :: Maybe HighPrecMoney,
+    -- | One Pass: what this leg would take out of the purse — the fare the rider would otherwise
+    -- have paid. 'overriddenTotalPrice' is zero for a purse, so the cost has to be carried
+    -- separately; the journey-level check sums these across the legs a rider selected.
+    pointsCost :: Maybe HighPrecMoney
   }
   deriving (Show, Generic)
 
@@ -417,12 +513,16 @@ passOptionsForQuote integratedBPPConfig mbLegStops applicablePasses mbServiceTie
         overriddenTotalPrice = overriddenTotal,
         availableTripCount = applicablePass.availableTripCount,
         unlimitedTripCount = applicablePass.unlimitedTripCount,
-        maxTicketQuantityPerOverride = applicablePass.benefit.maxTicketQuantityPerOverride
+        maxTicketQuantityPerOverride = applicablePass.benefit.maxTicketQuantityPerOverride,
+        availablePoints = applicablePass.availablePoints,
+        pointsCost = if isPointsPass applicablePass then Just baseTotal.amount else Nothing
       }
     | applicablePass <- applicablePasses,
       coversTier applicablePass,
       coversQuantity applicablePass,
       hasTripsForQuantity applicablePass,
+      affordsQuote applicablePass,
+      withinFarePerTicketCap applicablePass,
       coversStopPair mbLegStops adultBaseUnitPrice applicablePass,
       let overriddenTotal = totalWith (applyOverrideBenefit applicablePass.benefit),
       overriddenTotal.amount < baseTotal.amount,
@@ -435,8 +535,27 @@ passOptionsForQuote integratedBPPConfig mbLegStops applicablePasses mbServiceTie
       mkPrice (Just adultUnitPrice.currency) . HighPrecMoney . sum $
         [(f unitPrice).amount.getHighPrecMoney * toRational quantity | (unitPrice, quantity) <- priceItems]
     baseTotal = totalWith (\unitPrice -> unitPrice)
-    coversTier applicablePass =
-      maybe False (`elem` applicablePass.pass.applicableVehicleServiceTiers) mbServiceTier
+    -- A One Pass purse is not priced against a tier: a bus fare comes from whichever vehicle the
+    -- rider boards, and metro and subway have one tier each. So it covers any tier the catalog row
+    -- does not explicitly restrict, and an unknown tier too.
+    coversTier applicablePass
+      | isPointsPass applicablePass =
+        null applicablePass.pass.applicableVehicleServiceTiers
+          || maybe True (`elem` applicablePass.pass.applicableVehicleServiceTiers) mbServiceTier
+      | otherwise = maybe False (`elem` applicablePass.pass.applicableVehicleServiceTiers) mbServiceTier
+
+    -- The purse is the meter, so a quote it cannot pay for in full must not be offered. A purse whose
+    -- balance could not be read is treated as unaffordable, never as unlimited.
+    affordsQuote applicablePass
+      | isPointsPass applicablePass = maybe False (>= baseTotal.amount) applicablePass.availablePoints
+      | otherwise = True
+
+    -- Keeps a whole purse from draining into one long-distance fare. Applied to the base unit price,
+    -- which is what the rider would otherwise have paid for one ticket.
+    withinFarePerTicketCap applicablePass =
+      case applicablePass.pointsConfig >>= (.maxFarePerTicket) of
+        Just cap -> all (\(unitPrice, quantity) -> quantity <= 0 || unitPrice.amount <= cap) priceItems
+        Nothing -> True
     coversQuantity applicablePass =
       withinQuantityCap totalQuantity applicablePass.benefit.maxTicketQuantityPerOverride
     -- Each ticket costs a trip, so offering a 2-trip pass on a 3-ticket quote would only get as
@@ -1077,9 +1196,10 @@ resolvePassOverride ::
   Price ->
   [(Price, Int)] ->
   ([ApplicablePass] -> m (Maybe LegStops, [ApplicablePass])) ->
+  ([Id DPurchasedPass.PurchasedPass] -> m [(Id DPurchasedPass.PurchasedPass, HighPrecMoney)]) ->
   Id DPPP.PurchasedPassPayment ->
   m (Maybe (ApplicablePass, PassOption))
-resolvePassOverride integratedBPPConfig person vehicleType tripTime mbServiceTier adultBaseUnitPrice adultUnitPrice priceItems resolveLegStops paymentId
+resolvePassOverride integratedBPPConfig person vehicleType tripTime mbServiceTier adultBaseUnitPrice adultUnitPrice priceItems resolveLegStops readPurseBalances paymentId
   | integratedBPPConfig.passOverrideApplicable /= Just True = pure Nothing
   | otherwise = do
     tripDay <- localTripDay person tripTime
@@ -1088,7 +1208,11 @@ resolvePassOverride integratedBPPConfig person vehicleType tripTime mbServiceTie
       Just payment
         | payment.personId == person.id
             && payment.status `elem` [DPurchasedPass.Active, DPurchasedPass.PreBooked] ->
-          toApplicablePass vehicleType tripDay payment
+          toCandidate payment >>= \case
+            Nothing -> pure Nothing
+            Just candidate -> do
+              balances <- readPurseBalances (pointsPassIds [candidate])
+              pure . listToMaybe $ filterCandidatesForLeg (withPointsBalances balances [candidate]) vehicleType tripDay
       _ -> pure Nothing
     case mbApplicablePass of
       Nothing -> do
@@ -1114,36 +1238,44 @@ refundPassOverrideTrip booking paymentId quantity = do
   case mbPayment of
     Nothing -> logWarning $ "FRFSPassOverride:refundPassOverrideTrip payment not found paymentId=" <> paymentId.getId
     Just payment -> do
-      mbBenefit <- maybe (pure Nothing) (\passId -> CQPass.findById passId >>= maybe (pure Nothing) (benefitForPayment payment)) payment.passId
-      case mbBenefit of
-        Nothing -> logWarning $ "FRFSPassOverride:refundPassOverrideTrip no benefit config, nothing to give back paymentId=" <> paymentId.getId
-        Just benefit -> do
-          firstRelease <- claimTripMarker "TripReleased" passMarkerTtl searchId
-          if firstRelease
-            then do
-              -- The marker is claimed BEFORE the credit lands, so a throw here would leave it set
-              -- and permanently block any retry -- the rider's trip stays consumed for a ride they
-              -- cancelled. Release the claim on failure so a later callback can try again. Not
-              -- rethrown: every caller only logs, and the marker is what makes the retry safe --
-              -- one that races a successful first attempt still credits exactly once.
-              withTryCatch "FRFSPassOverride:refundTrip" (refundTrip payment benefit quantity) >>= \case
-                Left err -> do
-                  clearTripMarker "TripReleased" searchId
-                  -- Records WHY the release marker is absent. Without it a retry cannot tell a
-                  -- failed credit from one that succeeded and whose marker has since expired, and
-                  -- would credit the pass twice for a single cancellation.
-                  void $ claimTripMarker "TripRefundPending" passMarkerTtl searchId
-                  logError $ "FRFSPassOverride:refundPassOverrideTrip credit failed, marked pending for retry searchId=" <> searchId.getId <> " err=" <> show err
-                Right () -> do
-                  clearTripMarker "TripRefundPending" searchId
-                  -- The trip is back on the pass, so the earlier debit no longer holds: clear it, or
-                  -- a legitimate re-confirm on this search would be waved through as AlreadyConsumed
-                  -- and ride free.
-                  clearTripMarker "TripConsumed" searchId
-                  void . withTryCatch "FRFSPassOverride:releaseTickets" $ do
-                    tripDay <- bookingTripDay booking
-                    FRFSPassTicketStatistics.releaseTickets payment tripDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
-            else logInfo $ "FRFSPassOverride:refundPassOverrideTrip already released for searchId=" <> searchId.getId
+      mbEntry <- maybe (pure Nothing) (\passId -> CQPass.findById passId >>= maybe (pure Nothing) (entryForPayment payment)) payment.passId
+      let mbBenefit = entryBenefit <$> mbEntry
+      case mbEntry of
+        -- A purse is credited back by reversing its ledger entry, which the caller does: this
+        -- module has no trip meter to give a point back to, and the markers below exist to make a
+        -- trip credit idempotent, a job the ledger's own leg rule already does for a reversal.
+        Just entry
+          | isJust (entryPoints entry) ->
+            logInfo $ "FRFSPassOverride:refundPassOverrideTrip One Pass booking, the caller reverses the redemption searchId=" <> searchId.getId
+        _ -> case mbBenefit of
+          Nothing -> logWarning $ "FRFSPassOverride:refundPassOverrideTrip no benefit config, nothing to give back paymentId=" <> paymentId.getId
+          Just benefit -> do
+            firstRelease <- claimTripMarker "TripReleased" passMarkerTtl searchId
+            if firstRelease
+              then do
+                -- The marker is claimed BEFORE the credit lands, so a throw here would leave it set
+                -- and permanently block any retry -- the rider's trip stays consumed for a ride they
+                -- cancelled. Release the claim on failure so a later callback can try again. Not
+                -- rethrown: every caller only logs, and the marker is what makes the retry safe --
+                -- one that races a successful first attempt still credits exactly once.
+                withTryCatch "FRFSPassOverride:refundTrip" (refundTrip payment benefit quantity) >>= \case
+                  Left err -> do
+                    clearTripMarker "TripReleased" searchId
+                    -- Records WHY the release marker is absent. Without it a retry cannot tell a
+                    -- failed credit from one that succeeded and whose marker has since expired, and
+                    -- would credit the pass twice for a single cancellation.
+                    void $ claimTripMarker "TripRefundPending" passMarkerTtl searchId
+                    logError $ "FRFSPassOverride:refundPassOverrideTrip credit failed, marked pending for retry searchId=" <> searchId.getId <> " err=" <> show err
+                  Right () -> do
+                    clearTripMarker "TripRefundPending" searchId
+                    -- The trip is back on the pass, so the earlier debit no longer holds: clear it, or
+                    -- a legitimate re-confirm on this search would be waved through as AlreadyConsumed
+                    -- and ride free.
+                    clearTripMarker "TripConsumed" searchId
+                    void . withTryCatch "FRFSPassOverride:releaseTickets" $ do
+                      tripDay <- bookingTripDay booking
+                      FRFSPassTicketStatistics.releaseTickets payment tripDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
+              else logInfo $ "FRFSPassOverride:refundPassOverrideTrip already released for searchId=" <> searchId.getId
 
 -- | Give a trip back for a failed booking -- but only if it ever spent one.
 --
@@ -1186,6 +1318,10 @@ data TripDebitResult
     TripPassExhausted
   | -- | The pass did not resolve at all. Ambiguous -- a KV row that failed to read looks exactly
     TripPassUnusable Text
+  | -- | A One Pass purse funded this booking, so the reservation taken at confirm must now be
+    -- settled. The caller does it rather than this module, which stays free of finance-ledger
+    -- constraints so every FRFS path that calls it keeps its current signature.
+    PointsRedemptionToSettle (Id DPPP.PurchasedPassPayment) (Id DFRFSSearch.FRFSSearch)
   deriving (Show, Eq)
 
 -- | Which of these bookings their pass can no longer cover, judged TOGETHER.
@@ -1286,6 +1422,14 @@ spendTripForBooking person booking = case booking.overrideAppliedEntityId of
                       | otherwise = "pass is for " <> show candidate.pass.vehicleType <> ", booking is " <> show booking.vehicleType
                 logError $ "FRFSPassOverride:spendTripForBooking pass cannot cover this booking (" <> why <> "), NOT debited paymentId=" <> entityId <> " bookingId=" <> booking.id.getId
                 pure TripPassExhausted
+          Just applicable | isPointsPass applicable -> do
+            -- No trip meter on a purse: the points were reserved at confirm and the balance moves
+            -- when the caller settles that reservation.
+            void . withTryCatch "FRFSPassOverride:recordTickets:points" $ do
+              quantity <- ticketQuantityForBooking booking
+              bookingDay <- bookingTripDay booking
+              FRFSPassTicketStatistics.recordTickets applicable.purchasedPassPayment bookingDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
+            pure $ PointsRedemptionToSettle applicable.purchasedPassPayment.id booking.searchId
           Just applicable -> do
             quantity <- ticketQuantityForBooking booking
             consumeTripOnce booking.searchId applicable.purchasedPassPayment applicable.benefit quantity >>= \case

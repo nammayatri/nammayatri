@@ -2,10 +2,12 @@ module SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate where
 
 import Data.List (nub)
 import qualified Data.Time as Time
+import qualified Domain.Action.UI.Pass as DActionPass
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Pass as DPass
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
+import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig as Fields
 import Kernel.External.Types (SchedulerFlow)
 import Kernel.Prelude
@@ -13,9 +15,13 @@ import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
+import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import SharedLogic.JobScheduler
+import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Pass as CQPass
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -28,6 +34,9 @@ dailyPassStatusUpdate ::
     MonadFlow m,
     EncFlow m r,
     SchedulerFlow r,
+    Hedis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r,
     HasField "blackListedJobs" r [Text]
   ) =>
   Job 'DailyPassStatusUpdate ->
@@ -92,7 +101,10 @@ expireBatch merchantOpCityId today batchSize = do
 activateBatch ::
   ( EsqDBFlow m r,
     CacheFlow m r,
-    MonadFlow m
+    MonadFlow m,
+    Hedis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r
   ) =>
   Id DMOC.MerchantOperatingCity ->
   Time.Day ->
@@ -111,11 +123,56 @@ activateBatch merchantOpCityId today budget = do
   photoPassCodes <- passCodesRequiringPhoto passes
   QPurchasedPass.updateStatusToPhotoPendingByIds passIds photoPassCodes today
   QPurchasedPassPayment.updateStatusToPhotoPendingByPurchasedPassIds passIds photoPassCodes today
+  grantOnePassPointsForActivated passes today
   pure (length passes)
 
--- Codes of the passes in this batch that actually ask for a photo. Enabled and disabled
--- passes both count: retiring a product must not stop collecting photos from the riders
--- still holding it.
+-- | Credit the purses of One Pass terms that have just started.
+--
+-- A pre-booked term is deliberately NOT granted at purchase (see 'passOrderStatusHandler'): its
+-- points share a purse with the term running today, so crediting early would let today's term spend
+-- next month's allowance. This is where that credit lands.
+--
+-- Narrowed to One Pass passes before any term is read, so a batch of ordinary passes costs one
+-- cached catalog lookup and no term reads. Each grant is tried alone: one rider's failure must not
+-- stop the rest. Nothing retries a failed grant.
+grantOnePassPointsForActivated ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    MonadFlow m,
+    Hedis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r
+  ) =>
+  [DPurchasedPass.PurchasedPass] ->
+  Time.Day ->
+  m ()
+grantOnePassPointsForActivated purchasedPasses today = do
+  onePassCodes <- onePassPassCodes purchasedPasses
+  let onePasses = filter (\purchasedPass -> purchasedPass.passCode `elem` onePassCodes) purchasedPasses
+  unless (null onePasses) $ do
+    logInfo $ "DailyPassStatusUpdate: crediting " <> show (length onePasses) <> " One Pass purse(s) for terms starting today"
+    forM_ onePasses $ \purchasedPass -> do
+      -- Every term already due, not only one starting exactly today: if this job misses a day it
+      -- activates a pass that started earlier, and an equality match would leave that term
+      -- uncredited with no later run selecting it again. Re-granting is a no-op.
+      terms <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus Nothing Nothing purchasedPass.id [DPurchasedPass.Active] today
+      forM_ (filter (\term -> term.startDate <= today) terms) $ \term ->
+        void . withTryCatch "DailyPassStatusUpdate:grantOnePassPoints" $ DActionPass.grantOnePassPointsIfApplicable term
+
+-- | Codes of the passes in this batch that are One Pass purses.
+onePassPassCodes ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    MonadFlow m
+  ) =>
+  [DPurchasedPass.PurchasedPass] ->
+  m [Text]
+onePassPassCodes purchasedPasses = do
+  passes <- catalogPassesOf purchasedPasses
+  fmap (map fst . filter snd) . forM passes $ \pass ->
+    (pass.code,) . isJust . (FRFSPassOverride.entryPoints =<<) <$> FRFSPassOverride.entryFromPass pass
+
+-- Codes of the passes in this batch that actually ask for a photo.
 passCodesRequiringPhoto ::
   ( EsqDBFlow m r,
     CacheFlow m r,
@@ -124,13 +181,23 @@ passCodesRequiringPhoto ::
   [DPurchasedPass.PurchasedPass] ->
   m [Text]
 passCodesRequiringPhoto purchasedPasses = do
-  let passTypeIds = nub $ map (.passTypeId) purchasedPasses
-  passes <-
-    concat
-      <$> mapM
-        (\passTypeId -> (<>) <$> CQPass.findAllByPassTypeIdAndEnabled passTypeId True <*> CQPass.findAllByPassTypeIdAndEnabled passTypeId False)
-        passTypeIds
+  passes <- catalogPassesOf purchasedPasses
   pure [pass.code | pass <- passes, DPass.ProfilePicture `elem` pass.documentsRequired]
+
+-- Catalog rows behind a batch, enabled and disabled alike: retiring a product must not stop
+-- serving the riders still holding it.
+catalogPassesOf ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    MonadFlow m
+  ) =>
+  [DPurchasedPass.PurchasedPass] ->
+  m [DPass.Pass]
+catalogPassesOf purchasedPasses =
+  concat
+    <$> mapM
+      (\passTypeId -> (<>) <$> CQPass.findAllByPassTypeIdAndEnabled passTypeId True <*> CQPass.findAllByPassTypeIdAndEnabled passTypeId False)
+      (nub $ map (.passTypeId) purchasedPasses)
 
 scheduleTomorrow ::
   ( EsqDBFlow m r,

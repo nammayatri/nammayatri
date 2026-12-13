@@ -63,6 +63,7 @@ import SharedLogic.FRFSStatus
 import SharedLogic.FRFSUtils
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
+import qualified SharedLogic.OnePass as OnePass
 import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
@@ -335,6 +336,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                         Just startTime | startTime > now -> startTime
                         _ -> now
                   mbResolved <- resolvePassForFare rider quote.vehicleType passResolutionTime mbNewServiceTierType fareParameters mbPurchasedPassPaymentId quote
+                  reserveForPointsPass booking fareParameters mbResolved
                   -- Must run before the updates below: a throw after them leaves totalPrice at the
                   -- discounted fare on a booking that never received the pass.
                   whenJust (snd <$> mbResolved) $ \newPassOption -> do
@@ -423,10 +425,31 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
               adultUnitPriceForOverride
               (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems)
               (\applicablePasses -> FRFSUtils.passLegStops integratedBppConfig applicablePasses passQuote.fromStationCode passQuote.toStationCode)
+              (OnePass.purseBalancesFor rider)
               paymentId
           when (isNothing resolved) $
             throwError (InvalidRequest $ "Selected pass is not applicable to this booking, purchasedPassPaymentId=" <> paymentId.getId)
           pure resolved
+
+    reserveForPointsPass ::
+      (CallExternalBPP.FRFSConfirmFlow m r c) =>
+      DFRFSTicketBooking.FRFSTicketBooking ->
+      FRFSUtils.FRFSFareParameters ->
+      Maybe (FRFSPassOverride.ApplicablePass, FRFSPassOverride.PassOption) ->
+      m ()
+    reserveForPointsPass booking fareParameters mbResolved =
+      whenJust mbResolved $ \(applicablePass, _) ->
+        when (FRFSPassOverride.isPointsPass applicablePass) $ do
+          let term = applicablePass.purchasedPassPayment
+          reserved <- OnePass.hasReservationForSearch term booking.searchId
+          unless reserved $
+            OnePass.reserveForSearches term [(booking.searchId, fareParameters.totalPrice.amount)] >>= \case
+              Right () -> pure ()
+              Left (OnePass.HoldShortOfPoints available required) ->
+                throwError (InvalidRequest $ "This pass has " <> show available <> " points left and this booking needs " <> show required <> ", purchasedPassPaymentId=" <> term.id.getId)
+              Left err -> do
+                logError $ "FRFSConfirm: could not reserve One Pass points termId=" <> term.id.getId <> " searchId=" <> booking.searchId.getId <> " err=" <> show err
+                throwError (InvalidRequest $ "This pass could not be used for this booking, purchasedPassPaymentId=" <> term.id.getId)
 
     validateQuota :: Int -> Int -> Maybe Seat.Seat -> Either GenericError ()
     validateQuota fromIdx toIdx mbSeat =
@@ -595,6 +618,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
         FRFSPassOverride.checkOverlappingBookingLimit rider appliedPass paymentId parentOwnerId tripWindow
 
       QFRFSTicketBooking.create booking
+      reserveForPointsPass booking fareParameters mbResolved
       Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show booking.status) "created"
 
       -- Update userBookedRouteShortName and userBookedBusServiceTierType from route_stations_json
