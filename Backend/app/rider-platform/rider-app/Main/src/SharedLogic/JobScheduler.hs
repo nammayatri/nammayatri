@@ -89,6 +89,7 @@ data RiderJobType
   | FavouriteBusCardStart
   | FavouriteBusCardTick
   | FRFSTripCancel
+  | OnePassSweep
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 genSingletons [''RiderJobType]
@@ -135,6 +136,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SUpdateCRISRDSBalance jobData = AnyJobInfo <$> restoreJobInfo SUpdateCRISRDSBalance jobData
   restoreAnyJobInfo SFRFSSeatHoldReaper jobData = AnyJobInfo <$> restoreJobInfo SFRFSSeatHoldReaper jobData
   restoreAnyJobInfo SDailyPassStatusUpdate jobData = AnyJobInfo <$> restoreJobInfo SDailyPassStatusUpdate jobData
+  restoreAnyJobInfo SOnePassSweep jobData = AnyJobInfo <$> restoreJobInfo SOnePassSweep jobData
   restoreAnyJobInfo SPassExpiryReminderMaster jobData = AnyJobInfo <$> restoreJobInfo SPassExpiryReminderMaster jobData
   restoreAnyJobInfo SSettlementReportIngestion jobData = AnyJobInfo <$> restoreJobInfo SSettlementReportIngestion jobData
   restoreAnyJobInfo SReconcileRewardInflight jobData = AnyJobInfo <$> restoreJobInfo SReconcileRewardInflight jobData
@@ -489,6 +491,18 @@ data DailyPassStatusUpdateJobData = DailyPassStatusUpdateJobData
 instance JobInfoProcessor 'DailyPassStatusUpdate
 
 type instance JobContent 'DailyPassStatusUpdate = DailyPassStatusUpdateJobData
+
+-- | One Pass: resolve reservations that outlived their booking, and credit purses whose grant never
+-- landed. Re-queues itself, so one row per city keeps the feature self-healing.
+data OnePassSweepJobData = OnePassSweepJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'OnePassSweep
+
+type instance JobContent 'OnePassSweep = OnePassSweepJobData
 
 data SettlementReportIngestionJobData = SettlementReportIngestionJobData
   { merchantId :: Id DM.Merchant,

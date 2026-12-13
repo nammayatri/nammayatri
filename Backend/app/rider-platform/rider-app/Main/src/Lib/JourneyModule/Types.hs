@@ -321,6 +321,11 @@ data JourneyInitData = JourneyInitData
 data LegInfo = LegInfo
   { journeyLegId :: Id DJL.JourneyLeg,
     applicablePasses :: [FRFSTicketServiceAPI.FRFSPassOptionAPIEntity],
+    -- | One Pass only: what this leg would take out of each purse that can cover it. Carried here
+    -- rather than on 'FRFSTicketServiceAPI.FRFSPassOptionAPIEntity' because a purse always covers
+    -- the whole fare, so the client already has the number — only the journey-level affordability
+    -- check needs it, and it is internal.
+    onePassLegCosts :: [OnePassLegCost],
     appliedPass :: Maybe AppliedPassInfo,
     skipBooking :: Bool,
     bookingAllowed :: Bool,
@@ -351,6 +356,15 @@ data LegInfo = LegInfo
     isCancellable :: Maybe Bool,
     isReschedulable :: Maybe Bool,
     remainingRescheduleCount :: Maybe Int
+  }
+  deriving stock (Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+-- | A named record rather than a @(passPaymentId, cost)@ pair: Yudhishthira's generic-defaults TH
+-- walks every type reachable from 'LegInfo' and has no case for a list of tuples.
+data OnePassLegCost = OnePassLegCost
+  { purchasedPassPaymentId :: Id DPPP.PurchasedPassPayment,
+    pointsCost :: HighPrecMoney
   }
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -690,6 +704,7 @@ mkLegInfoFromBookingAndRide booking mRide journeyLeg = do
   return $
     LegInfo
       { applicablePasses = [],
+        onePassLegCosts = [],
         appliedPass = Nothing,
         journeyLegId = journeyLeg.id,
         skipBooking = False,
@@ -777,6 +792,7 @@ mkLegInfoFromSearchRequest DSR.SearchRequest {..} journeyLeg = do
   return $
     LegInfo
       { applicablePasses = [],
+        onePassLegCosts = [],
         appliedPass = Nothing,
         journeyLegId = journeyLeg.id,
         skipBooking = False, -- TODO :: To be deprecated from UI @Khuzema
@@ -845,6 +861,7 @@ mkWalkLegInfoFromWalkLegData personId legData@DJL.JourneyLeg {..} = do
   return $
     LegInfo
       { applicablePasses = [],
+        onePassLegCosts = [],
         appliedPass = Nothing,
         journeyLegId = id,
         skipBooking = False,
@@ -978,6 +995,7 @@ mkLegInfoFromFrfsBooking booking journeyLeg = do
   return $
     LegInfo
       { applicablePasses = [],
+        onePassLegCosts = [],
         appliedPass = mbAppliedPass,
         journeyLegId = journeyLeg.id,
         skipBooking = False, -- TODO :: To be deprecated from UI @Khuzema
@@ -1441,6 +1459,7 @@ mkStandaloneFrfsMinimalLegInfo frfsSearch mbFare mbSelectedServiceTier = do
   pure
     LegInfo
       { applicablePasses = [],
+        onePassLegCosts = [],
         appliedPass = Nothing,
         journeyLegId = legId,
         skipBooking = False,
@@ -1535,11 +1554,13 @@ mkLegInfoFromFrfsSearchRequest frfsSearch@FRFSSR.FRFSSearch {..} journeyLeg jour
       adultUnitPrice = (mbFareParameters <&> (.priceItems)) >>= find (\priceItem -> priceItem.categoryType == ADULT) <&> (.unitPrice)
       overridePriceItems = maybe [] (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) . (.priceItems)) mbFareParameters
   (mbPassLegStops, stopMatchedPasses) <- passLegStops integratedBPPConfig overridePasses frfsSearch.fromStationCode frfsSearch.toStationCode
-  let applicablePasses =
+  let passOptions =
         maybe
           []
-          (\unitPrice -> map FRFSPassOverride.mkPassOptionAPIEntity $ FRFSPassOverride.passOptionsForQuote integratedBPPConfig mbPassLegStops stopMatchedPasses serviceTierType (maybe unitPrice (.price) (find (\category -> category.category == ADULT) quoteCategories)) unitPrice overridePriceItems)
+          (\unitPrice -> FRFSPassOverride.passOptionsForQuote integratedBPPConfig mbPassLegStops stopMatchedPasses serviceTierType (maybe unitPrice (.price) (find (\category -> category.category == ADULT) quoteCategories)) unitPrice overridePriceItems)
           adultUnitPrice
+      applicablePasses = map FRFSPassOverride.mkPassOptionAPIEntity passOptions
+      onePassLegCosts = [OnePassLegCost {purchasedPassPaymentId = option.purchasedPassPaymentId, pointsCost = cost} | option <- passOptions, Just cost <- [option.pointsCost]]
   let hasTicketFreePass =
         shouldCheckPass
           && any
@@ -1589,6 +1610,7 @@ mkLegInfoFromFrfsSearchRequest frfsSearch@FRFSSR.FRFSSearch {..} journeyLeg jour
   return $
     LegInfo
       { applicablePasses,
+        onePassLegCosts,
         appliedPass = Nothing,
         journeyLegId = journeyLeg.id,
         skipBooking = False, -- TODO :: To be deprecated from UI @Khuzema

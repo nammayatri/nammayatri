@@ -4,6 +4,7 @@
 module Storage.Beam.PurchasedPass where
 
 import qualified BecknV2.FRFS.Enums
+import qualified Data.Aeson
 import qualified Data.Time.Calendar
 import qualified Database.Beam as B
 import Domain.Types.Common ()
@@ -40,6 +41,7 @@ data PurchasedPassT f = PurchasedPassT
     preferredDestination :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     preferredSource :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     profilePicture :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    savedJourneys :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     startDate :: B.C f Data.Time.Calendar.Day,
     status :: B.C f Domain.Types.PurchasedPass.StatusType,
     usedTripCount :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
