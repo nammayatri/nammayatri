@@ -803,12 +803,12 @@ postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPP
             enforceFRFSPass = mbEnforceFRFSPass,
             ..
           }
-  upsertJourneyLegAction searchReqId.getId
+  JMU.measureLatency (upsertJourneyLegAction searchReqId.getId) "frfsSearch upsertJourneyLeg"
   QFRFSSearch.create searchReq
   Metrics.incrementFRFSSearchCount merchantId.getId searchReq.merchantOperatingCityId.getId (show vehicleType_)
-  withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch
+  withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ JMU.measureLatency (CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch) "frfsSearch callExternalBPP"
   quotes <-
-    withTimeAPI "frfsSearch" "getFrfsSearchQuote" (Metrics.withTimeFRFSMerchant "frfsSearch" "getFrfsSearchQuote" merchantId.getId (withTryCatch "getFrfsSearchQuote" (getFrfsSearchQuote (Just personId, merchantId) searchReqId mbHasPasses tripTime)))
+    withTimeAPI "frfsSearch" "getFrfsSearchQuote" (Metrics.withTimeFRFSMerchant "frfsSearch" "getFrfsSearchQuote" merchantId.getId (withTryCatch "getFrfsSearchQuote" (JMU.measureLatency (getFrfsSearchQuote (Just personId, merchantId) searchReqId mbHasPasses tripTime) "frfsSearch getFrfsSearchQuote")))
       >>= \case
         Right frfsQuotes -> return frfsQuotes
         Left _ -> return []
