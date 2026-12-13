@@ -656,12 +656,18 @@ multimodalSearchHandler :: (Id Person.Person, Id Merchant.Merchant) -> DSearch.S
 multimodalSearchHandler (personId, _merchantId) req mbInitiateJourney mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice mbIsDashboardRequest mbImeiNumber mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass = withFlowHandlerAPIPersonId personId $
   withPersonIdLogTag personId $
     withTimeAPI "multimodalSearch" "total" $ do
-      checkSearchRateLimit personId
+      handlerStart <- getCurrentTime
+      JMU.measureLatency (checkSearchRateLimit personId) "checkSearchRateLimit"
       fork "updating person versions" $ updateVersions personId mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDevice
       whenJust mbImeiNumber $ \imeiNumber -> do
-        encryptedImeiNumber <- encrypt imeiNumber
-        Person.updateImeiNumber (Just encryptedImeiNumber) personId
+        JMU.measureLatency
+          ( do
+              encryptedImeiNumber <- encrypt imeiNumber
+              Person.updateImeiNumber (Just encryptedImeiNumber) personId
+          )
+          "updateImeiNumber"
       dSearchRes <- withTimeAPI "multimodalSearch" "domainSearch" $ JMU.measureLatency (DSearch.search personId req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice (fromMaybe False mbIsDashboardRequest) True Nothing Nothing Nothing) "DSearch.search multimodalSearchHandler"
+      logInfo $ "[MMLatency] preSearchCreated Latency: " <> show (diffUTCTime dSearchRes.searchRequest.createdAt handlerStart) <> " seconds"
       riderConfig <- withTimeAPI "multimodalSearch" "getRiderConfig" $ getConfig (RiderConfigDimensions {merchantOperatingCityId = dSearchRes.searchRequest.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigNotFound dSearchRes.searchRequest.merchantOperatingCityId.getId)
       let initiateJourney = fromMaybe False mbInitiateJourney
       withTimeAPI "multimodalSearch" "multiModalSearch" $ JMU.measureLatency (multiModalSearch dSearchRes.searchRequest riderConfig initiateJourney True req personId mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass) "multiModalSearch"
@@ -771,7 +777,7 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
                   sortingType = JMU.convertSortingType sortingType,
                   walkSpeed = if isSingleMode then riderConfig.singleModeWalkSpeed else Nothing
                 }
-        transitServiceReq <- TMultiModal.getTransitServiceReq searchRequest.merchantId merchantOperatingCityId
+        transitServiceReq <- JMU.measureLatency (TMultiModal.getTransitServiceReq searchRequest.merchantId merchantOperatingCityId) "getTransitServiceReq"
         otpResponse' <- JMU.measureLatency (MultiModal.getTransitRoutes (Just searchRequest.id.getId) (Just merchantOperatingCityId.getId) transitServiceReq transitRoutesReq >>= fromMaybeM (InternalError "routes dont exist")) "getTransitRoutes"
         let otpResponse'' = MInterface.MultiModalResponse (map mkRouteDetailsForWalkLegs otpResponse'.routes)
         -- Add default auto leg if no routes are found
@@ -845,7 +851,7 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
           L.runIO $ signalQSem routeSlots
           either throwM pure result
       mbFirstJourneyWithLegs <- JMU.measureLatency (awaitFirstJourney routeAwaitables) "Multimodal Init Time"
-      QSearchRequest.updateHasMultimodalSearch (Just True) searchRequest.id
+      JMU.measureLatency (QSearchRequest.updateHasMultimodalSearch (Just True) searchRequest.id) "updateHasMultimodalSearch"
       firstDone <- getCurrentTime
       logInfo $ "[MMLatency] firstJourney ready offsetFromSearchCreated=" <> show (diffUTCTime firstDone searchRequest.createdAt) <> " found=" <> show (isJust mbFirstJourneyWithLegs)
       mbInitiateAwaitable <-
@@ -855,7 +861,7 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
               if forkInitiateFirstJourney
                 then do
                   fork "Initiate first the route" $
-                    void $ DMC.postMultimodalInitiateSimpl firstJourneyLegs firstJourney blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass
+                    void $ JMU.measureLatency (DMC.postMultimodalInitiateSimpl firstJourneyLegs firstJourney blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "forkedInitiateFirstJourney"
                   return Nothing
                 else Just <$> awaitableFork "DMC.postMultimodalInitiateSimpl" (withTryCatch "DMC.postMultimodalInitiateSimpl" (JMU.measureLatency (DMC.postMultimodalInitiateSimpl firstJourneyLegs firstJourney blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "DMC.postMultimodalInitiateSimpl"))
           _ -> return Nothing
@@ -922,7 +928,7 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
       cacheAllRoutesLoadedKey searchRequest.id.getId True
     processRoute :: Bool -> Maybe Spec.ServiceTierType -> MultiModalTypes.MultiModalRoute -> ApiTypes.MultimodalUserPreferences -> Maybe JMU.VehicleLiveRouteInfo -> [RL.BusLocation] -> Flow (Maybe (Journey.Journey, [DJourneyLeg.JourneyLeg]))
     processRoute isSingleMode mbPreferredTier r userPreferences routeLiveInfo busLocationData = do
-      updatedRoute <- updateRouteWithLegDurations r
+      updatedRoute <- JMU.measureLatency (updateRouteWithLegDurations r) "updateRouteWithLegDurations"
       let initReq =
             JMTypes.JourneyInitData
               { parentSearchId = searchRequest.id,
@@ -1174,7 +1180,7 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
                       mbGetSdkDataReq <- mkGetSDKDataReq personId
                       case mbGetSdkDataReq of
                         Just getSDKDataReq -> do
-                          getSdkDataResp <- getSDKData config getSDKDataReq
+                          getSdkDataResp <- JMU.measureLatency (getSDKData config getSDKDataReq) "crisSdk getSDKData"
                           return $ Just getSdkDataResp.sdkData
                         Nothing -> return Nothing
                     else findValidSdkToken integratedBPPConfig merchantOperatingCityId subwayRoutes
@@ -1207,9 +1213,9 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
         (Just fromCode, Just toCode, Just routeCode) -> do
           case integratedBPPConfig.providerConfig of
             DIBC.CRIS config' -> do
-              (viaPoints, changeOver, rawChangeOver) <- CallAPI.getChangeOverAndViaPoints [CallAPI.BasicRouteDetail {routeCode = routeCode, startStopCode = fromCode, endStopCode = toCode, color = Nothing}] integratedBPPConfig
-              routeFareReq <- CallAPI.getRouteFareRequest fromCode toCode changeOver rawChangeOver viaPoints personId False
-              (_, sdkToken) <- RouteFareV3.getRouteFare config' mocId routeFareReq True
+              (viaPoints, changeOver, rawChangeOver) <- JMU.measureLatency (CallAPI.getChangeOverAndViaPoints [CallAPI.BasicRouteDetail {routeCode = routeCode, startStopCode = fromCode, endStopCode = toCode, color = Nothing}] integratedBPPConfig) "crisSdk getChangeOverAndViaPoints"
+              routeFareReq <- JMU.measureLatency (CallAPI.getRouteFareRequest fromCode toCode changeOver rawChangeOver viaPoints personId False) "crisSdk getRouteFareRequest"
+              (_, sdkToken) <- JMU.measureLatency (RouteFareV3.getRouteFare config' mocId routeFareReq True) "crisSdk getRouteFare"
               return $ sdkToken
             _ -> return Nothing
         _ -> return Nothing
