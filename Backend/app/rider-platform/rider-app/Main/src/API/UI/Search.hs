@@ -45,9 +45,10 @@ import qualified BecknV2.OnDemand.Enums
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.Tags as BecknTags
 import Control.Applicative ((<|>))
+import Control.Concurrent.QSem (newQSem, signalQSem, waitQSem)
 import Data.Aeson
 import qualified Data.HashMap.Strict as HM
-import Data.List.Split (chunksOf)
+import Data.List (sortOn)
 import qualified Data.Text as T
 import qualified Domain.Action.Beckn.OnSearch as DOnSearch
 import qualified Domain.Action.UI.Cancel as DCancel
@@ -73,10 +74,9 @@ import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.SearchRequest as SearchRequest
 import qualified Domain.Types.Trip as DTrip
-import Domain.Utils (mapConcurrently)
 import Environment
 import qualified EulerHS.Language as L
-import EulerHS.Types (AwaitingError (..))
+import EulerHS.Types (Awaitable, AwaitingError (..))
 import qualified EulerHS.Types as ET
 import ExternalBPP.ExternalAPI.CallAPI as CallAPI
 import ExternalBPP.ExternalAPI.Subway.CRIS.RouteFareV3 as RouteFareV3
@@ -342,6 +342,12 @@ search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfi
       let isNonScheduled = diffUTCTime sReq.startTime sReq.createdAt < scheduleRideBufferTime
           isValid = sReq.validTill > now
       return $ isNonScheduled && isValid
+
+maxConcurrentRouteBuilds :: Int
+maxConcurrentRouteBuilds = 4
+
+allJourneysWaitBudget :: NominalDiffTime
+allJourneysWaitBudget = 1.2
 
 syncSearchTimeoutMicros :: ET.Microseconds
 syncSearchTimeoutMicros = ET.Microseconds 5000000 -- 5 seconds
@@ -658,7 +664,7 @@ multimodalSearchHandler (personId, _merchantId) req mbInitiateJourney mbBundleVe
       dSearchRes <- withTimeAPI "multimodalSearch" "domainSearch" $ JMU.measureLatency (DSearch.search personId req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice (fromMaybe False mbIsDashboardRequest) True Nothing Nothing Nothing) "DSearch.search multimodalSearchHandler"
       riderConfig <- withTimeAPI "multimodalSearch" "getRiderConfig" $ getConfig (RiderConfigDimensions {merchantOperatingCityId = dSearchRes.searchRequest.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigNotFound dSearchRes.searchRequest.merchantOperatingCityId.getId)
       let initiateJourney = fromMaybe False mbInitiateJourney
-      withTimeAPI "multimodalSearch" "multiModalSearch" $ JMU.measureLatency (multiModalSearch dSearchRes.searchRequest riderConfig initiateJourney False req personId mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass) "multiModalSearch"
+      withTimeAPI "multimodalSearch" "multiModalSearch" $ JMU.measureLatency (multiModalSearch dSearchRes.searchRequest riderConfig initiateJourney True req personId mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass) "multiModalSearch"
 
 -- | A stop code together with its equivalents (see 'OTPRest.getEquivalentStopCodes'), or the
 -- code on its own when there is no integrated BPP config to resolve it against.
@@ -768,7 +774,6 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
         transitServiceReq <- TMultiModal.getTransitServiceReq searchRequest.merchantId merchantOperatingCityId
         otpResponse' <- JMU.measureLatency (MultiModal.getTransitRoutes (Just searchRequest.id.getId) (Just merchantOperatingCityId.getId) transitServiceReq transitRoutesReq >>= fromMaybeM (InternalError "routes dont exist")) "getTransitRoutes"
         let otpResponse'' = MInterface.MultiModalResponse (map mkRouteDetailsForWalkLegs otpResponse'.routes)
-        logDebug $ "[Multimodal - OTP Response]" <> show otpResponse'' <> show searchRequest.id.getId
         -- Add default auto leg if no routes are found
         if null otpResponse''.routes
           then do
@@ -806,7 +811,6 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
                     return ([updatedBestOneWayRoute], Nothing)
                   Nothing -> return (otpResponse''.routes, Just NoSingleModeRoutes)
               _ -> return (otpResponse''.routes, Nothing)
-            logDebug $ "finalRoutes: " <> show finalRoutes
             filteredRoutes <- JMU.measureLatency (JM.filterTransitRoutes riderConfig finalRoutes) "filterTransitRoutes"
             return (warningType, MInterface.MultiModalResponse {routes = filteredRoutes})
   when (length viaRouteDetails > 1 && isJust mbIntegratedBPPConfig) $ do
@@ -832,41 +836,47 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
               (indexedRoutesToProcess, showMultimodalWarningForFirstJourney) = getIndexedRoutesAndWarning userPreferences multimodalResponse
           void $ multimodalIntiateHelper isSingleMode mbPreferredTier Nothing multimodalResponse userPreferences indexedRoutesToProcess showMultimodalWarningForFirstJourney Nothing False True routeLiveInfo viaRouteDetails
 
-    multimodalIntiateHelper isSingleMode mbPreferredTier singleModeWarningType otpResponse userPreferences indexedRoutesToProcess showMultimodalWarningForFirstJourney mbCrisSdkToken isFirstJourneyReq allJourneysLoaded routeLiveInfo viaRouteDetails = do
-      mbJourneyWithIndex <- JMU.measureLatency (go isSingleMode mbPreferredTier indexedRoutesToProcess userPreferences routeLiveInfo searchRequest.busLocationData) "Multimodal Init Time" -- process until first journey is found
+    multimodalIntiateHelper isSingleMode mbPreferredTier singleModeWarningType _otpResponse userPreferences indexedRoutesToProcess showMultimodalWarningForFirstJourney mbCrisSdkToken isFirstJourneyReq allJourneysLoaded routeLiveInfo viaRouteDetails = do
+      routeSlots <- L.runIO $ newQSem maxConcurrentRouteBuilds
+      routeAwaitables <- forM indexedRoutesToProcess $ \(_, route') ->
+        awaitableFork "processRoute" $ do
+          L.runIO $ waitQSem routeSlots
+          result <- withTryCatch "processRoute" (processRoute isSingleMode mbPreferredTier route' userPreferences routeLiveInfo searchRequest.busLocationData)
+          L.runIO $ signalQSem routeSlots
+          either throwM pure result
+      mbFirstJourneyWithLegs <- JMU.measureLatency (awaitFirstJourney routeAwaitables) "Multimodal Init Time"
       QSearchRequest.updateHasMultimodalSearch (Just True) searchRequest.id
       firstDone <- getCurrentTime
-      logInfo $ "[MMLatency] firstJourney ready offsetFromSearchCreated=" <> show (diffUTCTime firstDone searchRequest.createdAt) <> " found=" <> show (isJust mbJourneyWithIndex)
-
-      journeys <- JMU.measureLatency (if isFirstJourneyReq then DQuote.getJourneys searchRequest (Just True) else return Nothing) "getJourneys Multimodal Init time"
-      let mbFirstJourney = listToMaybe (fromMaybe [] journeys)
+      logInfo $ "[MMLatency] firstJourney ready offsetFromSearchCreated=" <> show (diffUTCTime firstDone searchRequest.createdAt) <> " found=" <> show (isJust mbFirstJourneyWithLegs)
+      mbInitiateAwaitable <-
+        case mbFirstJourneyWithLegs of
+          Just (firstJourney, firstJourneyLegs)
+            | initiateJourney && isFirstJourneyReq ->
+              if forkInitiateFirstJourney
+                then do
+                  fork "Initiate first the route" $
+                    void $ DMC.postMultimodalInitiateSimpl firstJourneyLegs firstJourney blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass
+                  return Nothing
+                else Just <$> awaitableFork "DMC.postMultimodalInitiateSimpl" (withTryCatch "DMC.postMultimodalInitiateSimpl" (JMU.measureLatency (DMC.postMultimodalInitiateSimpl firstJourneyLegs firstJourney blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "DMC.postMultimodalInitiateSimpl"))
+          _ -> return Nothing
+      routeResults <- awaitRoutes (if isFirstJourneyReq then Just (addUTCTime allJourneysWaitBudget searchRequest.createdAt) else Nothing) routeAwaitables
+      let builtJourneys = catMaybes (catMaybes routeResults)
+          pendingRoutes = [aw | (aw, Nothing) <- zip routeAwaitables routeResults]
+      if null pendingRoutes
+        then markAllRoutesProcessed allJourneysLoaded
+        else fork "Process remaining routes" $ do
+          mapM_ (L.await Nothing) pendingRoutes
+          markAllRoutesProcessed allJourneysLoaded
+      routesAwaited <- getCurrentTime
+      logInfo $ "[MMLatency] routes awaited offsetFromSearchCreated=" <> show (diffUTCTime routesAwaited searchRequest.createdAt) <> " built=" <> show (length builtJourneys) <> " pending=" <> show (length pendingRoutes)
+      let journeys = if isFirstJourneyReq then Just (sortOn (.relevanceScore) (map (uncurry (DQuote.mkJourneyData [])) builtJourneys)) else Nothing
+      let mbFirstJourney = if isFirstJourneyReq then uncurry (DQuote.mkJourneyData []) <$> mbFirstJourneyWithLegs else Nothing
       firstJourneyInfo <-
-        if initiateJourney && isFirstJourneyReq
-          then do
-            case mbJourneyWithIndex of
-              Just (idx, firstJourney, firstJourneyLegs) -> do
-                resp <-
-                  if forkInitiateFirstJourney
-                    then do
-                      fork "Initiate first the route" $ do
-                        void $ DMC.postMultimodalInitiateSimpl firstJourneyLegs firstJourney blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass
-                      return Nothing
-                    else do
-                      res <- JMU.measureLatency (DMC.postMultimodalInitiateSimpl firstJourneyLegs firstJourney blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "DMC.postMultimodalInitiateSimpl"
-                      return $ Just res
-                fork "Rest of the routes Init" $ processRestOfRoutes mbPreferredTier [x | (j, x) <- zip [0 ..] otpResponse.routes, j /= idx] userPreferences routeLiveInfo allJourneysLoaded searchRequest.busLocationData isSingleMode
-                return resp
-              Nothing -> do
-                QSearchRequest.updateAllJourneysLoaded (Just True) searchRequest.id
-                return Nothing
-          else do
-            case mbJourneyWithIndex of
-              Just (idx, _, _) -> do
-                fork "Process all routes " $ processRestOfRoutes mbPreferredTier [x | (j, x) <- indexedRoutesToProcess, j /= idx] userPreferences routeLiveInfo allJourneysLoaded searchRequest.busLocationData isSingleMode
-              Nothing -> do
-                fork "Process all routes " $ processRestOfRoutes mbPreferredTier (map snd indexedRoutesToProcess) userPreferences routeLiveInfo allJourneysLoaded searchRequest.busLocationData isSingleMode
-            return Nothing
-
+        forM mbInitiateAwaitable $ \initiateAwaitable ->
+          L.await Nothing initiateAwaitable >>= \case
+            Right (Right initiateRes) -> pure initiateRes
+            Right (Left err) -> throwM err
+            Left err -> throwError $ InternalError ("postMultimodalInitiateSimpl fork failed: " <> show err)
       return $
         MultimodalSearchResp
           { searchId = searchRequest.id,
@@ -885,14 +895,31 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
                     then Just NoUserPreferredFirstJourney
                     else Nothing
           }
-    go :: Bool -> Maybe Spec.ServiceTierType -> [(Int, MultiModalTypes.MultiModalRoute)] -> ApiTypes.MultimodalUserPreferences -> Maybe JMU.VehicleLiveRouteInfo -> [RL.BusLocation] -> Flow (Maybe (Int, Journey.Journey, [DJourneyLeg.JourneyLeg]))
-    go _ _ [] _ _ _ = return Nothing
-    go isSingleMode mbPreferredTier ((idx, r) : routes) userPreferences routeLiveInfo busLocationData = do
-      mbResult <- processRoute isSingleMode mbPreferredTier r userPreferences routeLiveInfo busLocationData
-      case mbResult of
-        Nothing -> go isSingleMode mbPreferredTier routes userPreferences routeLiveInfo busLocationData
-        Just (journey, journeyLegs) -> return $ Just (idx, journey, journeyLegs)
-
+    awaitFirstJourney :: [Awaitable (Either Text (Maybe (Journey.Journey, [DJourneyLeg.JourneyLeg])))] -> Flow (Maybe (Journey.Journey, [DJourneyLeg.JourneyLeg]))
+    awaitFirstJourney [] = return Nothing
+    awaitFirstJourney (routeAwaitable : rest) =
+      L.await Nothing routeAwaitable >>= \case
+        Right (Just journeyWithLegs) -> return (Just journeyWithLegs)
+        Right Nothing -> awaitFirstJourney rest
+        Left err -> do
+          logError $ "multimodal processRoute failed: " <> show err
+          awaitFirstJourney rest
+    awaitRoutes :: Maybe UTCTime -> [Awaitable (Either Text (Maybe (Journey.Journey, [DJourneyLeg.JourneyLeg])))] -> Flow [Maybe (Maybe (Journey.Journey, [DJourneyLeg.JourneyLeg]))]
+    awaitRoutes mbDeadline =
+      mapM $ \routeAwaitable -> do
+        mbTimeout <- forM mbDeadline $ \deadline -> do
+          now' <- getCurrentTime
+          let remainingMicros = max 0 (floor (realToFrac (diffUTCTime deadline now') * (1000000 :: Double)) :: Int)
+          return $ ET.Microseconds (fromIntegral remainingMicros)
+        L.await mbTimeout routeAwaitable >>= \case
+          Right result -> return (Just result)
+          Left AwaitingTimeout -> return Nothing
+          Left (ForkedFlowError _) -> return (Just Nothing)
+    markAllRoutesProcessed :: Bool -> Flow ()
+    markAllRoutesProcessed allJourneysLoaded = do
+      allRoutesLoaded <- getAllRoutesLoadedKey searchRequest.id.getId
+      when (allJourneysLoaded || allRoutesLoaded) $ QSearchRequest.updateAllJourneysLoaded (Just True) searchRequest.id
+      cacheAllRoutesLoadedKey searchRequest.id.getId True
     processRoute :: Bool -> Maybe Spec.ServiceTierType -> MultiModalTypes.MultiModalRoute -> ApiTypes.MultimodalUserPreferences -> Maybe JMU.VehicleLiveRouteInfo -> [RL.BusLocation] -> Flow (Maybe (Journey.Journey, [DJourneyLeg.JourneyLeg]))
     processRoute isSingleMode mbPreferredTier r userPreferences routeLiveInfo busLocationData = do
       updatedRoute <- updateRouteWithLegDurations r
@@ -1009,25 +1036,6 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
                 }
 
     (blacklistedServiceTiers, blacklistedFareQuoteTypes) = JMU.getBlacklistedFilters filterServiceAndJrnyType mbNewServiceTiers
-
-    processRestOfRoutes :: Maybe Spec.ServiceTierType -> [MultiModalTypes.MultiModalRoute] -> ApiTypes.MultimodalUserPreferences -> Maybe JMU.VehicleLiveRouteInfo -> Bool -> [RL.BusLocation] -> Bool -> Flow ()
-    processRestOfRoutes mbPreferredTier routes userPreferences routeLiveInfo allJourneysLoaded busLocationData isSingleMode = do
-      restStart <- getCurrentTime
-      logInfo $ "[MMLatency] processRestOfRoutes start offsetFromSearchCreated=" <> show (diffUTCTime restStart searchRequest.createdAt) <> " routes=" <> show (length routes)
-      forM_ (chunksOf 4 routes) $ \batch ->
-        void $
-          mapConcurrently
-            ( \route' ->
-                withTryCatch "processRestOfRoutes:processRoute" (processRoute isSingleMode mbPreferredTier route' userPreferences routeLiveInfo busLocationData) >>= \case
-                  Left err -> logError $ "processRestOfRoutes: failed to process route: " <> show err
-                  Right _ -> pure ()
-            )
-            batch
-      restEnd <- getCurrentTime
-      logInfo $ "[MMLatency] processRestOfRoutes done took=" <> show (diffUTCTime restEnd restStart) <> " offsetFromSearchCreated=" <> show (diffUTCTime restEnd searchRequest.createdAt)
-      allRoutesLoaded <- getAllRoutesLoadedKey searchRequest.id.getId
-      when (allJourneysLoaded || allRoutesLoaded) $ QSearchRequest.updateAllJourneysLoaded (Just True) searchRequest.id
-      cacheAllRoutesLoadedKey searchRequest.id.getId True
 
     extractDest Nothing = throwError $ InvalidRequest "Destination is required for multimodal search"
     extractDest (Just d) = return d

@@ -32,6 +32,7 @@ module Domain.Action.UI.Quote
     JourneyData (..),
     JourneyLeg (..),
     getJourneys,
+    mkJourneyData,
   )
 where
 
@@ -728,45 +729,50 @@ getJourneys searchRequest hasMultimodalSearch = do
     buildJourneyData journey = do
       legsInfo <- JM.getAllLegsInfoWithoutSearch searchRequest.riderId journey.id
       legs <- QJourneyLeg.getJourneyLegs journey.id
-      journeyLegs <- do
-        forM legs \journeyLeg -> do
-          let legInfo = find (\leg -> Just leg.searchId == journeyLeg.legSearchId) legsInfo
-          return $
-            JourneyLeg
-              { journeyLegOrder = journeyLeg.sequenceNumber,
-                journeyMode = journeyLeg.mode,
-                journeyLegId = journeyLeg.id,
-                fromLatLong = LatLong {lat = journeyLeg.startLocation.latitude, lon = journeyLeg.startLocation.longitude},
-                toLatLong = LatLong {lat = journeyLeg.endLocation.latitude, lon = journeyLeg.endLocation.longitude},
-                fromStationCode = journeyLeg.fromStopDetails >>= (.stopCode),
-                toStationCode = journeyLeg.toStopDetails >>= (.stopCode),
-                color = listToMaybe $ catMaybes $ map (.routeShortName) journeyLeg.routeDetails,
-                colorCode = listToMaybe $ catMaybes $ map (.routeColorCode) journeyLeg.routeDetails,
-                routeDetails = map mkRouteDetail journeyLeg.routeDetails,
-                duration = journeyLeg.duration,
-                liveVehicleAvailableServiceTypes = journeyLeg.liveVehicleAvailableServiceTypes,
-                distance = journeyLeg.distance,
-                estimatedMinFare = (legInfo >>= (.estimatedMinFare) <&> (.amount)) <|> journeyLeg.estimatedMinFare,
-                estimatedMaxFare = (legInfo >>= (.estimatedMaxFare) <&> (.amount)) <|> journeyLeg.estimatedMaxFare,
-                validTill = legInfo >>= (.validTill)
-              }
-      let estimatedMinFare = sum $ mapMaybe (.estimatedMinFare) journeyLegs
-      let estimatedMaxFare = sum $ mapMaybe (.estimatedMaxFare) journeyLegs
-      return $
-        JourneyData
-          { totalMinFare = estimatedMinFare,
-            totalMaxFare = estimatedMaxFare,
-            modes = journey.modes,
-            journeyLegs = sortOn (.journeyLegOrder) journeyLegs,
-            startTime = journey.startTime,
-            endTime = journey.endTime,
-            journeyId = journey.id,
-            duration = journey.estimatedDuration,
-            distance = journey.estimatedDistance,
-            relevanceScore = fromMaybe 1 journey.relevanceScore, -- 1 is the max possible score.
-            hasPreferredServiceTier = journey.hasPreferredServiceTier,
-            hasPreferredTransitModes = journey.hasPreferredTransitModes
-          }
+      return $ mkJourneyData legsInfo journey legs
+
+mkJourneyData :: [Fields.LegInfo] -> DJ.Journey -> [DJL.JourneyLeg] -> JourneyData
+mkJourneyData legsInfo journey legs =
+  let journeyLegs =
+        map
+          ( \journeyLeg ->
+              let legInfo = find (\leg -> Just leg.searchId == journeyLeg.legSearchId) legsInfo
+               in JourneyLeg
+                    { journeyLegOrder = journeyLeg.sequenceNumber,
+                      journeyMode = journeyLeg.mode,
+                      journeyLegId = journeyLeg.id,
+                      fromLatLong = LatLong {lat = journeyLeg.startLocation.latitude, lon = journeyLeg.startLocation.longitude},
+                      toLatLong = LatLong {lat = journeyLeg.endLocation.latitude, lon = journeyLeg.endLocation.longitude},
+                      fromStationCode = journeyLeg.fromStopDetails >>= (.stopCode),
+                      toStationCode = journeyLeg.toStopDetails >>= (.stopCode),
+                      color = listToMaybe $ catMaybes $ map (.routeShortName) journeyLeg.routeDetails,
+                      colorCode = listToMaybe $ catMaybes $ map (.routeColorCode) journeyLeg.routeDetails,
+                      routeDetails = map mkRouteDetail journeyLeg.routeDetails,
+                      duration = journeyLeg.duration,
+                      liveVehicleAvailableServiceTypes = journeyLeg.liveVehicleAvailableServiceTypes,
+                      distance = journeyLeg.distance,
+                      estimatedMinFare = (legInfo >>= (.estimatedMinFare) <&> (.amount)) <|> journeyLeg.estimatedMinFare,
+                      estimatedMaxFare = (legInfo >>= (.estimatedMaxFare) <&> (.amount)) <|> journeyLeg.estimatedMaxFare,
+                      validTill = legInfo >>= (.validTill)
+                    }
+          )
+          legs
+      estimatedMinFare = sum $ mapMaybe (.estimatedMinFare) journeyLegs
+      estimatedMaxFare = sum $ mapMaybe (.estimatedMaxFare) journeyLegs
+   in JourneyData
+        { totalMinFare = estimatedMinFare,
+          totalMaxFare = estimatedMaxFare,
+          modes = journey.modes,
+          journeyLegs = sortOn (.journeyLegOrder) journeyLegs,
+          startTime = journey.startTime,
+          endTime = journey.endTime,
+          journeyId = journey.id,
+          duration = journey.estimatedDuration,
+          distance = journey.estimatedDistance,
+          relevanceScore = fromMaybe 1 journey.relevanceScore, -- 1 is the max possible score.
+          hasPreferredServiceTier = journey.hasPreferredServiceTier,
+          hasPreferredTransitModes = journey.hasPreferredTransitModes
+        }
 
 getSpecialLocationTierOrder :: Maybe Text -> Maybe DRC.RiderConfig -> [DVST.ServiceTierType]
 getSpecialLocationTierOrder Nothing _ = []
