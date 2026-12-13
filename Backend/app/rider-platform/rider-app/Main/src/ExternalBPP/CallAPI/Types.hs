@@ -9,6 +9,7 @@ import Kernel.Storage.Esqueleto.Config
 import Kernel.Storage.Hedis
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import Lib.Payment.Storage.Beam.BeamFlow
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import qualified Tools.Metrics as Metrics
@@ -17,6 +18,9 @@ import qualified UrlShortner.Common as UrlShortner
 type FRFSSearchFlow m r =
   ( CacheFlow m r,
     EsqDBFlow m r,
+    -- One Pass reads its purse balance from the finance ledger while quoting, so the search path
+    -- carries the kernel's beam constraints.
+    FinanceBeamFlow.BeamFlow m r,
     EsqDBReplicaFlow m r,
     Metrics.HasBAPMetrics m r,
     CallFRFSBPP.BecknAPICallFlow m r,

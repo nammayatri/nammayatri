@@ -35,6 +35,7 @@ import qualified API.Action.UI.NearbyDrivers as NearbyDrivers
 import qualified API.Action.UI.NearestRoad as NearestRoad
 import qualified API.Action.UI.NyRegularSubscription as NYRegular
 import qualified API.Action.UI.Offers as Offers
+import qualified API.Action.UI.OnePass as OnePass
 import qualified API.Action.UI.OpenMeter as OpenMeter
 import qualified API.Action.UI.PartnerBookingStatement as PartnerBookingStatement
 import qualified API.Action.UI.PassDetails as PassDetails
@@ -216,6 +217,7 @@ type API =
            :<|> Dispatcher.API
            :<|> PartnerBookingStatement.API
            :<|> PassDetails.API
+           :<|> OnePass.API
            :<|> RecurringTrip.API
            :<|> ChangeServiceTier.API
            :<|> AddBaggage.API
@@ -362,6 +364,7 @@ handler =
     :<|> Dispatcher.handler
     :<|> PartnerBookingStatement.handler
     :<|> PassDetails.handler
+    :<|> OnePass.handler
     :<|> RecurringTrip.handler
     :<|> ChangeServiceTier.handler
     :<|> AddBaggage.handler
