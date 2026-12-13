@@ -333,7 +333,7 @@ fetchLiveBusTimings routeCodes stopCode currentTime currentTimeIST integratedBpp
 
     -- Fetches static schedules for all fallback routes concurrently then converts using the shared tier map
     fetchStaticTimings equivalentStopCodes frfsServiceTierMap routeIds = do
-      allSchedules <- mapConcurrently (\routeId -> (routeId,) <$> OTPRest.getRouteBusSchedule routeId Nothing integratedBppConfig) routeIds
+      allSchedules <- mapConcurrently (\routeId -> (routeId,) <$> measureLatency (OTPRest.getRouteBusSchedule routeId Nothing integratedBppConfig) ("getRouteBusSchedule " <> routeId)) routeIds
       return $ concatMap (\(routeId, details) -> concatMap (convertStaticSchedule equivalentStopCodes routeId frfsServiceTierMap) details) allSchedules
 
     convertStaticSchedule equivalentStopCodes routeId frfsServiceTierMap busScheduleDetail =
