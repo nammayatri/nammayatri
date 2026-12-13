@@ -9,6 +9,7 @@ imports:
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
   Person: Domain.Types.Person
   Client: Domain.Types.Client
+  PartnerOrganization: Domain.Types.PartnerOrganization
   Location: Domain.Types.Location
   Language: Kernel.External.Maps
   Currency: Kernel.Utils.Common
@@ -238,6 +239,9 @@ Booking:
     # Copied from SearchRequest.isWhatsappRequest at confirm time (SharedLogic/Confirm.hs),
     # same pattern as isDashboardRequest above.
     isWhatsappRequest: Maybe Bool
+    # Copied from SearchRequest.partnerOrgId at confirm time (SharedLogic/Confirm.hs): the
+    # partner whose account-link token booked this ride.
+    partnerOrgId: Maybe (Id PartnerOrganization)
     bookingDetails: BookingDetails
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
@@ -399,6 +403,7 @@ Booking:
     isScheduled: boolean
     serviceTierName: text
     clientId: character varying(36)
+    partnerOrgId: character varying(36)
     paymentStatus: text
     currency: character varying(255)
     serviceTierShortDesc: text
