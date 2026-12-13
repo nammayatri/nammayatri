@@ -20,10 +20,8 @@ data OverrideBenefitEntry
     PointsBenefit PointsBenefitConfig
   deriving (Generic, Show, Eq, ToSchema)
 
--- | One Pass. Points granted on a purchase or top-up are always @amount paid &times; (1 +
--- bonusPercentage \/ 100)@ (&sect;05) -- there is no way for a grant to be set independently of
--- what was actually paid, by design: that decoupling is exactly what let a misconfigured row mint
--- points unrelated to the charge.
+-- | One Pass. The granted amount is deliberately absent: it is always the term's own @amount@, so
+-- that granted-equals-paid cannot be broken by a catalog row.
 --
 -- Carries no service tiers. Unlike a route pass, One Pass is not priced against a tier — a bus
 -- ticket's tier comes from the vehicle the rider boards, and metro and subway have one tier each.
@@ -31,24 +29,11 @@ data PointsBenefitConfig = PointsBenefitConfig
   { -- | Modes this purse may buy tickets for. A pass for every mode lists them all; empty is
     -- rejected by 'validateEntry' rather than silently meaning "none".
     applicableVehicleTypes :: [Spec.VehicleCategory],
-    -- | Signed bonus on top of what was paid, on any purchase or top-up (15 = +15%, -15 = -15%).
-    -- 'Nothing' (or <= -100, which would zero out or invert the grant) defaults to 0 -- no bonus.
-    bonusPercentage :: Maybe HighPrecMoney,
     -- | Ceiling on any one ticket, so a whole purse cannot drain into a single long-distance fare.
     maxFarePerTicket :: Maybe HighPrecMoney,
     maxTicketsPerBooking :: Maybe Int,
     -- | Whether the purse may fund more than one leg of a journey.
-    allowMultimodal :: Maybe Bool,
-    -- | Amounts to suggest to the rider as top-up chips. Purely a UI hint -- any positive amount is
-    -- accepted whether or not it appears here. 'Nothing'/empty means the client lets the rider type
-    -- an amount instead.
-    topUpRecommendations :: Maybe [HighPrecMoney],
-    -- | Percentage of each fare the purse covers. 'Nothing' defaults to 100 -- the purse pays the
-    -- ticket outright, which is what makes it a purse rather than a discount.
-    percentageCovered :: Maybe HighPrecMoney,
-    -- | Whether the purse has no trip-count limit of its own, its balance being the only meter.
-    -- 'Nothing' defaults to 'True'.
-    unlimitedTripCount :: Maybe Bool
+    allowMultimodal :: Maybe Bool
   }
   deriving (Generic, Show, Eq, ToSchema)
 
@@ -163,17 +148,16 @@ entryPoints (PointsBenefit config) = Just config
 entryPoints _ = Nothing
 
 -- | One Pass expressed in the vocabulary every existing pass path already speaks, so none of them
--- need a points branch: a (normally 100%) saving makes 'applyOverrideBenefit' price every ticket at
--- zero, and an unlimited trip count keeps the trip meter out of it (the purse balance is the meter).
--- Both are config-driven, defaulting to that behaviour, rather than literals here.
+-- need a points branch: a 100% saving makes 'applyOverrideBenefit' price every ticket at zero, and
+-- an unlimited trip count keeps the trip meter out of it (the purse balance is the meter).
 --
 -- Stop pairs are left unset, so 'coversStopPair' admits any pair — One Pass is not tied to a route.
 pointsCoverageBenefit :: PointsBenefitConfig -> OverrideBenefit
 pointsCoverageBenefit config =
   OverrideBenefit
-    { percentageSaving = Just PercentageSaving {applicableValue = fromMaybe 100 config.percentageCovered, enabled = Just True},
+    { percentageSaving = Just PercentageSaving {applicableValue = 100, enabled = Just True},
       fixedSaving = Nothing,
-      unlimitedTripCount = Just (fromMaybe True config.unlimitedTripCount),
+      unlimitedTripCount = Just True,
       maximumTripCount = Nothing,
       breakoffTripCount = Nothing,
       maxTicketQuantityPerOverride = config.maxTicketsPerBooking,

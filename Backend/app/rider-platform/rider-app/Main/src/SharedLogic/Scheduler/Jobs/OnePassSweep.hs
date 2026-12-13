@@ -12,8 +12,8 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | One Pass's self-healing pass over reservations that outlived their booking. It does not retry
--- grants.
+-- | One Pass's self-healing pass: reservations that outlived their booking, and purses whose grant
+-- never landed.
 --
 -- Everything One Pass does is idempotent, which is what makes a sweep sufficient rather than a
 -- liability. A pod that dies between reserving points and confirming a ticket leaves a PENDING
@@ -26,7 +26,6 @@
 -- a booking, and a booking is bounded by city and time in a way a purse's redemption history is not.
 module SharedLogic.Scheduler.Jobs.OnePassSweep where
 
-import qualified Data.Set as Set
 import qualified Domain.Types.FRFSTicketBooking as Fields
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBookingStatus
 import Kernel.External.Types (SchedulerFlow)
@@ -38,7 +37,6 @@ import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
-import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import SharedLogic.JobScheduler
 import qualified SharedLogic.OnePass as OnePass
 import Storage.Beam.Payment ()
@@ -56,13 +54,10 @@ sweepWindowSeconds = 6 * 60 * 60
 staleReservationSeconds :: NominalDiffTime
 staleReservationSeconds = 30 * 60
 
--- | Bookings read per page; a run pages past this via 'sweepPages' instead of stopping here.
+-- | Bookings read per run. A city with more pass-funded activity than this simply takes the next run
+-- too; every action is idempotent, so nothing is lost by stopping early.
 sweepBatchSize :: Int
 sweepBatchSize = 500
-
--- | Pages one run will follow before giving up for the next run -- a circuit breaker, not an expected limit.
-maxSweepPages :: Int
-maxSweepPages = 200
 
 -- | Between runs. Points are not stranded in a way the rider notices within minutes — a reservation
 -- only withholds balance — so this is paced for cost, not latency.
@@ -88,9 +83,10 @@ onePassSweep Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
       merchantOpCityId = jobData.merchantOperatingCityId
   now <- getCurrentTime
   let changedAfter = addUTCTime (negate sweepWindowSeconds) now
-  (settled, released, skipped, total) <- sweepPages merchantOpCityId now changedAfter (0 :: Int) Set.empty (0 :: Int, 0 :: Int, 0 :: Int, 0 :: Int)
+  bookings <- QFRFSTicketBookingExtra.findPassFundedChangedAfter merchantOpCityId changedAfter (Just sweepBatchSize)
+  (settled, released, skipped) <- foldM (resolveOne now) (0 :: Int, 0 :: Int, 0 :: Int) bookings
   logInfo $
-    "OnePassSweep: read " <> show total <> " pass-funded booking(s), settled=" <> show settled
+    "OnePassSweep: read " <> show (length bookings) <> " pass-funded booking(s), settled=" <> show settled
       <> " released="
       <> show released
       <> " skipped="
@@ -100,29 +96,6 @@ onePassSweep Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
   -- one -- so let the scheduler retry this run rather than reporting a success that ends the chain.
   pure (if scheduled then Complete else Retry)
   where
-    -- Keyset-paginates on updatedAt past more than sweepBatchSize rows; seenIds drops the inclusive
-    -- bound's boundary duplicates and stops us if a tie cluster is too big to advance past.
-    sweepPages merchantOpCityId now changedAfter page seenIds acc@(settled, released, skipped, total)
-      | page >= maxSweepPages = do
-        logError $ "OnePassSweep: hit the page cap, stopping early changedAfter=" <> show changedAfter
-        pure acc
-      | otherwise = do
-        bookings <- QFRFSTicketBookingExtra.findPassFundedChangedAfter merchantOpCityId changedAfter (Just sweepBatchSize)
-        let newBookings = filter (\b -> not (Set.member b.id seenIds)) bookings
-        case bookings of
-          [] -> pure acc
-          _
-            | null newBookings -> do
-              logError $ "OnePassSweep: a tie cluster at one instant can't be paginated past, stopping early changedAfter=" <> show changedAfter
-              pure acc
-          _ -> do
-            (settled', released', skipped') <- foldM (resolveOne now) (settled, released, skipped) newBookings
-            let total' = total + length newBookings
-                seenIds' = foldr (Set.insert . (.id)) seenIds bookings
-            if length bookings < sweepBatchSize
-              then pure (settled', released', skipped', total')
-              else sweepPages merchantOpCityId now (maximum (map (.updatedAt) bookings)) (page + 1) seenIds' (settled', released', skipped', total')
-
     resolveOne now (settled, released, skipped) booking
       -- A confirmed ticket's points are spent. Settling is a no-op once it already has been, so this
       -- costs nothing on the overwhelming majority of rows and repairs the one where the pod died
@@ -132,18 +105,7 @@ onePassSweep Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
         pure (settled + 1, released, skipped)
       -- No ticket, and none coming: the reservation is dead weight on the purse.
       | booking.status `elem` OnePass.terminalWithoutTicketStatuses = do
-        -- A COUNTER_CANCELLED booking is normally just released (rider travelled, no refund), unless
-        -- an operator-cancel's own reversal (FRFSCancel.hs) failed and left this marker set.
-        reverseOwed <-
-          if booking.status == DFRFSTicketBookingStatus.COUNTER_CANCELLED
-            then FRFSPassOverride.hasPendingPointsRefund booking.id
-            else pure True
-        if not reverseOwed
-          then void . withTryCatch "OnePassSweep:release" $ OnePass.releaseRedemption booking "One Pass sweep: booking ended without a ticket"
-          else
-            withTryCatch "OnePassSweep:reverse" (OnePass.reverseRedemption booking "One Pass sweep: booking ended without a ticket") >>= \case
-              Right (Right ()) -> when (booking.status == DFRFSTicketBookingStatus.COUNTER_CANCELLED) $ FRFSPassOverride.clearPendingPointsRefund booking.id
-              _ -> pure ()
+        void . withTryCatch "OnePassSweep:release" $ OnePass.releaseRedemption booking "One Pass sweep: booking ended without a ticket"
         pure (settled, released + 1, skipped)
       -- Still in flight, or stuck past every window it had. Past the window it is stranded, and the
       -- rider is owed their points back; inside it, a ticket may still arrive and the reservation is

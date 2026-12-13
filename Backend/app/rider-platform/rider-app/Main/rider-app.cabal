@@ -398,6 +398,7 @@ library
       Domain.Action.UI.NearestRoad
       Domain.Action.UI.NyRegularSubscription
       Domain.Action.UI.Offers
+      Domain.Action.UI.OnePass
       Domain.Action.UI.OpenMeter
       Domain.Action.UI.ParkingBooking
       Domain.Action.UI.ParkingVendorWebhook
@@ -497,6 +498,7 @@ library
       Domain.Types.HotSpot
       Domain.Types.LocationAddress
       Domain.Types.MerchantOnboarding.Handler
+      Domain.Types.OnePassJourney
       Domain.Types.PassOverrideConfig
       Domain.Types.RentalsIntercityCache
       Domain.Types.RewardContext
@@ -698,10 +700,10 @@ library
       SharedLogic.OfferSegment
       SharedLogic.OfferTypes
       SharedLogic.OnePass
-      SharedLogic.OneShotAssignTimer
       SharedLogic.OpenMeter
       SharedLogic.OTP
       SharedLogic.Ownership
+      SharedLogic.ParkingDuty
       SharedLogic.ParkingViolation
       SharedLogic.Pass.Eligibility
       SharedLogic.PassengerLuggage
@@ -714,7 +716,7 @@ library
       SharedLogic.PersonDefaultEmergencyNumber
       SharedLogic.PersonPTStats
       SharedLogic.PickupETA
-      SharedLogic.PickupEtaNotification
+      SharedLogic.PlateOcr
       SharedLogic.PTCircuitBreaker
       SharedLogic.PublicTransport
       SharedLogic.Quote
@@ -962,6 +964,7 @@ library
       Storage.Queries.MetaWebhookConfigExtra
       Storage.Queries.NyRegularSubscriptionExtra
       Storage.Queries.OpenMeterRideExtra
+      Storage.Queries.ParkingDuty
       Storage.Queries.ParkingViolation
       Storage.Queries.PartnerOrganizationExtra
       Storage.Queries.PartnerOrgConfigExtra
@@ -1189,6 +1192,7 @@ library
       API.Action.UI.NearestRoad
       API.Action.UI.NyRegularSubscription
       API.Action.UI.Offers
+      API.Action.UI.OnePass
       API.Action.UI.OpenMeter
       API.Action.UI.ParkingBooking
       API.Action.UI.PartnerBookingStatement
@@ -1366,6 +1370,7 @@ library
       API.Types.UI.NearbyDrivers
       API.Types.UI.NearestRoad
       API.Types.UI.NyRegularSubscription
+      API.Types.UI.OnePass
       API.Types.UI.OpenMeter
       API.Types.UI.ParkingBooking
       API.Types.UI.PartnerBookingStatement
@@ -2354,6 +2359,7 @@ test-suite rider-app-test
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
+      ParkingDutyTests
       PartnerOfferEnrollmentConfigTests
       PickupEtaNotificationTests
       RiderPaymentTests

@@ -22,6 +22,7 @@ import qualified Dashboard (dashboardUnitTests)
 import qualified FareRecomputeDecisionTests
 import qualified FareUpdateReasonTests
 import qualified FileManagementUnitTests
+import qualified OnePassCoverageTests
 import qualified RewardsCouponPoolTests
 import qualified RewardsCouponTemplatedTests
 import qualified RewardsEvaluatorTests
@@ -59,6 +60,10 @@ main = do
           [ RewardsEvaluatorTests.tests,
             RewardsCouponTemplatedTests.tests,
             RewardsCouponPoolTests.tests
+          ],
+        testGroup
+          "One Pass Unit Tests"
+          [ OnePassCoverageTests.tests
           ],
         testGroup
           "End Ride Fare Recompute"

@@ -19,6 +19,7 @@ import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
+import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import SharedLogic.JobScheduler
 import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
@@ -131,8 +132,9 @@ activateBatch merchantOpCityId today budget = do
 -- points share a purse with the term running today, so crediting early would let today's term spend
 -- next month's allowance. This is where that credit lands.
 --
--- Decided per term from its own purchased config, not the live catalog an operator can repoint later.
--- Each grant is tried alone and never retried on failure.
+-- Narrowed to One Pass passes before any term is read, so a batch of ordinary passes costs one
+-- cached catalog lookup and no term reads. Each grant is tried alone: one rider's failure must not
+-- stop the rest, and the One Pass sweep retries whatever is left.
 grantOnePassPointsForActivated ::
   ( EsqDBFlow m r,
     CacheFlow m r,
@@ -144,16 +146,41 @@ grantOnePassPointsForActivated ::
   [DPurchasedPass.PurchasedPass] ->
   Time.Day ->
   m ()
-grantOnePassPointsForActivated purchasedPasses today =
-  forM_ purchasedPasses $ \purchasedPass -> do
-    -- Every term already due, not only one starting exactly today: if this job misses a day it
-    -- activates a pass that started earlier, and an equality match would leave that term
-    -- uncredited with no later run selecting it again. Re-granting is a no-op.
-    terms <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus Nothing Nothing purchasedPass.id [DPurchasedPass.Active] today
-    forM_ (filter (\term -> term.startDate <= today) terms) $ \term ->
-      void . withTryCatch "DailyPassStatusUpdate:grantOnePassPoints" $ DActionPass.grantOnePassPointsIfApplicable term
+grantOnePassPointsForActivated purchasedPasses today = do
+  onePassCodes <- onePassPassCodes purchasedPasses
+  let onePasses = filter (\purchasedPass -> purchasedPass.passCode `elem` onePassCodes) purchasedPasses
+  unless (null onePasses) $ do
+    logInfo $ "DailyPassStatusUpdate: crediting " <> show (length onePasses) <> " One Pass purse(s) for terms starting today"
+    forM_ onePasses $ \purchasedPass -> do
+      -- Every term already due, not only one starting exactly today: if this job misses a day it
+      -- activates a pass that started earlier, and an equality match would leave that term
+      -- uncredited with no later run selecting it again. Re-granting is a no-op.
+      terms <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus Nothing Nothing purchasedPass.id [DPurchasedPass.Active] today
+      forM_ (filter (\term -> term.startDate <= today) terms) $ \term ->
+        void . withTryCatch "DailyPassStatusUpdate:grantOnePassPoints" $ DActionPass.grantOnePassPointsIfApplicable term
 
--- Codes of the passes in this batch that actually ask for a photo.
+-- | Codes of the passes in this batch that are One Pass purses. Enabled and disabled alike: a
+-- retired product must still credit the riders still holding it.
+onePassPassCodes ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    MonadFlow m
+  ) =>
+  [DPurchasedPass.PurchasedPass] ->
+  m [Text]
+onePassPassCodes purchasedPasses = do
+  let passTypeIds = nub $ map (.passTypeId) purchasedPasses
+  passes <-
+    concat
+      <$> mapM
+        (\passTypeId -> (<>) <$> CQPass.findAllByPassTypeIdAndEnabled passTypeId True <*> CQPass.findAllByPassTypeIdAndEnabled passTypeId False)
+        passTypeIds
+  fmap (map fst . filter snd) . forM passes $ \pass ->
+    (pass.code,) . isJust . (FRFSPassOverride.entryPoints =<<) <$> FRFSPassOverride.entryFromPass pass
+
+-- Codes of the passes in this batch that actually ask for a photo. Enabled and disabled
+-- passes both count: retiring a product must not stop collecting photos from the riders
+-- still holding it.
 passCodesRequiringPhoto ::
   ( EsqDBFlow m r,
     CacheFlow m r,

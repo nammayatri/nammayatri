@@ -416,6 +416,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
                   preferredSource = Nothing,
                   currentPaymentOrderId = Nothing,
                   activatedAt = Nothing,
+                  savedJourneys = Nothing,
                   createdAt = now,
                   updatedAt = now
                 }
@@ -1547,9 +1548,10 @@ passOrderStatusHandler paymentOrderId _merchantId status = do
             when (passStatus `elem` activeLikeStatuses) $ do
               when (isJust purchasedPassPayment.profilePicture) $ QPurchasedPass.updateProfilePictureById purchasedPassPayment.profilePicture purchasedPass.id
               void $ withTryCatch "passOrderStatusHandler:registerHasPass" (FRFSPassOverride.registerHasPass purchasedPass.personId purchasedPassPayment.endDate)
-              -- Active only: the purse is shared across every term of this pass, so crediting a term
-              -- that has not started would let today's term spend next month's allowance. A pre-booked
-              -- term is granted when DailyPassStatusUpdate activates it.
+              -- Active only, never PreBooked: the purse is shared across every term of this pass, so
+              -- crediting a term that has not started would let the term running today spend next
+              -- month's allowance. A pre-booked term is granted when DailyPassStatusUpdate activates
+              -- it, and the One Pass sweep backstops both.
               when (passStatus == DPurchasedPass.Active) $
                 void $ withTryCatch "passOrderStatusHandler:grantOnePassPoints" (grantOnePassPointsIfApplicable purchasedPassPayment)
               -- Don't touch passPhotoMediaId here: the async upload writes it to the payment row,
@@ -1601,9 +1603,11 @@ passOrderStatusHandler paymentOrderId _merchantId status = do
           Sms.sendSMS merchantId merchantOpCityId (buildSmsReq phoneNumberWithCountryCode)
             >>= Sms.checkSmsResult
 
--- | Credit a One Pass purse for a term that has just become usable; a no-op for any other pass.
--- Idempotent on the term id, so the purchase webhook and the daily activation job can both call it.
--- Nothing retries a grant that failed here.
+-- | Credit a One Pass purse for a term that has just become usable. A no-op for any other kind of
+-- pass, so every pass activation path can call it unconditionally.
+--
+-- Idempotent on the term id, which is what lets the purchase webhook, the daily activation job and
+-- the One Pass sweep all call it while only the first grant lands.
 grantOnePassPointsIfApplicable ::
   ( MonadFlow m,
     EsqDBFlow m r,
@@ -1614,11 +1618,14 @@ grantOnePassPointsIfApplicable ::
   ) =>
   DPurchasedPassPayment.PurchasedPassPayment ->
   m ()
-grantOnePassPointsIfApplicable term =
-  FRFSPassOverride.pointsConfigForPayment term >>= \case
+grantOnePassPointsIfApplicable term = do
+  mbEntry <- case term.passId of
+    Nothing -> pure Nothing
+    Just passId -> CQPass.findById passId >>= maybe (pure Nothing) (FRFSPassOverride.entryForPayment term)
+  case FRFSPassOverride.entryPoints =<< mbEntry of
     Nothing -> pure ()
-    Just pointsConfig ->
-      PassPoints.grantPoints term (DPassOverrideConfig.bonusPercentage pointsConfig) >>= \case
+    Just _ ->
+      PassPoints.grantPoints term >>= \case
         Left err -> logError $ "Pass: One Pass grant refused termId=" <> term.id.getId <> " err=" <> show err
         Right _ -> pure ()
 

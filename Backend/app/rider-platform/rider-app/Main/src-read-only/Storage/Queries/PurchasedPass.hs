@@ -4,6 +4,8 @@
 
 module Storage.Queries.PurchasedPass (module Storage.Queries.PurchasedPass, module ReExport) where
 
+import qualified Data.Aeson
+import qualified Domain.Types.OnePassJourney
 import qualified Domain.Types.Person
 import qualified Domain.Types.PurchasedPass
 import qualified IssueManagement.Domain.Types.MediaFile
@@ -66,6 +68,15 @@ updatePrefSrcAndDestById preferredSource preferredDestination id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.preferredSource preferredSource, Se.Set Beam.preferredDestination preferredDestination, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateSavedJourneysById ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe [Domain.Types.OnePassJourney.SavedJourney] ->
+  Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass ->
+  m ()
+updateSavedJourneysById savedJourneys id = do
+  _now <- getCurrentTime
+  updateOneWithKV [Se.Set Beam.savedJourneys (Data.Aeson.toJSON <$> savedJourneys), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass -> m (Maybe Domain.Types.PurchasedPass.PurchasedPass)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
@@ -97,6 +108,7 @@ updateByPrimaryKey (Domain.Types.PurchasedPass.PurchasedPass {..}) = do
       Se.Set Beam.preferredDestination preferredDestination,
       Se.Set Beam.preferredSource preferredSource,
       Se.Set Beam.profilePicture profilePicture,
+      Se.Set Beam.savedJourneys (Data.Aeson.toJSON <$> savedJourneys),
       Se.Set Beam.startDate startDate,
       Se.Set Beam.status status,
       Se.Set Beam.usedTripCount usedTripCount,

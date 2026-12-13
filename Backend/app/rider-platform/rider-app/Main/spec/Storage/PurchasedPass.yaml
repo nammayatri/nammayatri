@@ -14,6 +14,7 @@ imports:
   MediaFile: IssueManagement.Domain.Types.MediaFile
   Version: Kernel.Types.Version
   OverrideBenefitConfig: Domain.Types.PassOverrideConfig
+  SavedJourney: Domain.Types.OnePassJourney
   Value: Data.Aeson
 
 PurchasedPass:
@@ -66,24 +67,31 @@ PurchasedPass:
     preferredDestination: Maybe Text
     currentPaymentOrderId: Maybe (Id PaymentOrder)
     activatedAt: Maybe UTCTime
+    # One Pass: the rider's saved multi-leg journeys, a shortcut for instant booking. On the pass
+    # rather than on a purchase of it, so a renewal keeps them and the rider can still edit them.
+    savedJourneys: Maybe [SavedJourney]
 
   beamType:
     vehicleType: Maybe VehicleCategory
     deviceSwitchCount: Maybe Int
     verificationValidity: Maybe Seconds
+    savedJourneys: Maybe Value
 
   fromTType:
     vehicleType: Kernel.Prelude.fromMaybe BecknV2.FRFS.Enums.BUS|I
     deviceSwitchCount: (fromMaybe 0 deviceSwitchCount)|E
     verificationValidity: Kernel.Prelude.fromMaybe 9000|I
+    savedJourneys: (savedJourneys >>= Kernel.Utils.JSON.valueToMaybe)|E
 
   toTType:
     vehicleType: Kernel.Prelude.Just|I
     deviceSwitchCount: Just deviceSwitchCount|E
     verificationValidity: Just verificationValidity|E
+    savedJourneys: (Data.Aeson.toJSON <$> savedJourneys)|E
 
   sqlType:
     applicableVehicleServiceTiers: text[]
+    savedJourneys: jsonb
 
   constraints:
     id: PrimaryKey
@@ -129,6 +137,11 @@ PurchasedPass:
     updateActivatedAt:
       kvFunction: updateOneWithKV
       params: [activatedAt]
+      where: id
+
+    updateSavedJourneysById:
+      kvFunction: updateOneWithKV
+      params: [savedJourneys]
       where: id
 
 PurchasedPassPayment:

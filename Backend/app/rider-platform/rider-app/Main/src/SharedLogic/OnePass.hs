@@ -12,40 +12,34 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | Where the pass domain meets the points purse, so 'SharedLogic.FRFSPassOverride' stays free of
--- finance-ledger constraints.
+-- | One Pass, where the pass domain meets the points purse.
+--
+-- 'SharedLogic.FRFSPassOverride' decides which passes apply to a leg and what they do to a fare, and
+-- knows nothing about the ledger. 'SharedLogic.Finance.PassPoints' owns the purse, and knows nothing
+-- about FRFS. This module is the only place that holds both, which is what keeps the finance-ledger
+-- constraints off every FRFS search and confirm path that would otherwise have to carry them.
 module SharedLogic.OnePass
   ( -- * Offering
     applicablePassesWithPoints,
     purseBalancesFor,
     availablePointsForTermId,
-    pointsConfigForTermId,
-    hasReservationForBooking,
-    heldPointsForBookings,
-    heldPointsForSearches,
+    hasReservationForSearch,
     terminalWithoutTicketStatuses,
 
     -- * Redemption, reached from a booking
-    HoldError (..),
-    reserveForBooking,
     termForBooking,
     settleRedemption,
     settleRedemptionForBooking,
     releaseRedemption,
     reverseRedemption,
-    reverseGrant,
-    grantUnspent,
   )
 where
 
 import qualified BecknV2.FRFS.Enums as Spec
-import Control.Monad.Extra (mapMaybeM)
-import Data.Time (addDays, utctDay)
 import qualified Domain.Types.FRFSSearch as DFRFSSearch
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBookingStatus
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
-import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPPP
@@ -54,13 +48,10 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
-import Lib.Finance.Error.Types (FinanceError)
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
-import SharedLogic.Finance.PassPoints (HoldError (..))
 import qualified SharedLogic.Finance.PassPoints as PassPoints
 import Storage.Beam.Payment ()
-import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 
 -- | Constraints a One Pass purse read or posting needs, on top of what the FRFS paths already carry.
@@ -96,8 +87,11 @@ applicablePassesWithPoints integratedBPPConfig person vehicleType tripTime mbCli
     balances <- purseBalancesFor person (FRFSPassOverride.pointsPassIds candidates)
     pure $ FRFSPassOverride.filterCandidatesForLeg (FRFSPassOverride.withPointsBalances balances candidates) vehicleType tripDay
 
--- | Spendable balance of each named purse. A purse that cannot be read is absent from the result,
--- which the caller treats as "not offerable".
+-- | Spendable balance of each named purse. Reads go through the per-pass cache, so a journey asking
+-- for the same purse once per leg costs one ledger read, not one per leg.
+--
+-- A purse that cannot be read is simply absent from the result: the caller treats that as "not
+-- offerable", which is the safe direction.
 purseBalancesFor ::
   (OnePassFlow m r) =>
   DP.Person ->
@@ -113,25 +107,24 @@ purseBalancesFor person purchasedPassIds =
         pure Nothing
   where
     readOne purchasedPassId =
-      fmap (purchasedPassId,) <$> PassPoints.purseAvailable person.merchantId.getId person.id person.merchantOperatingCityId purchasedPassId
+      PassPoints.findPointsAccount person.merchantId.getId person.id purchasedPassId >>= \case
+        Nothing -> pure Nothing
+        Just account -> Just . (purchasedPassId,) <$> PassPoints.availablePoints person.merchantOperatingCityId purchasedPassId account
 
--- | Spendable balance of the purse behind one term; 'Nothing' when the term or its purse does not exist.
+-- | Spendable balance of the purse behind one pass purchase, for callers that hold a term id — the
+-- journey-level affordability check. 'Nothing' when the term or its purse does not exist, which that
+-- check reads as "no purse to weigh against".
 availablePointsForTermId ::
   (OnePassFlow m r) =>
   Id DPPP.PurchasedPassPayment ->
   m (Maybe HighPrecMoney)
 availablePointsForTermId termId =
-  QPurchasedPassPayment.findByPrimaryKey termId
-    >>= maybe (pure Nothing) (\term -> PassPoints.purseAvailable term.merchantId.getId term.personId term.merchantOperatingCityId term.purchasedPassId)
-
--- | The points config behind one term; 'Nothing' for a non-existent term or a non-points one.
-pointsConfigForTermId ::
-  (CacheFlow m r, EsqDBFlow m r) =>
-  Id DPPP.PurchasedPassPayment ->
-  m (Maybe DPassOverrideConfig.PointsBenefitConfig)
-pointsConfigForTermId termId =
-  QPurchasedPassPayment.findByPrimaryKey termId
-    >>= maybe (pure Nothing) FRFSPassOverride.pointsConfigForPayment
+  QPurchasedPassPayment.findByPrimaryKey termId >>= \case
+    Nothing -> pure Nothing
+    Just term ->
+      PassPoints.findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+        Nothing -> pure Nothing
+        Just account -> Just <$> PassPoints.availablePoints term.merchantOperatingCityId term.purchasedPassId account
 
 -- ---------------------------------------------------------------------------
 -- Redemption
@@ -147,37 +140,6 @@ termForBooking booking =
     Nothing -> pure Nothing
     Just entityId -> QPurchasedPassPayment.findByPrimaryKey (Id entityId)
 
-reserveForBooking ::
-  (OnePassFlow m r, Finance.HasActorInfo m r) =>
-  DPPP.PurchasedPassPayment ->
-  Id DFRFSTicketBooking.FRFSTicketBooking ->
-  HighPrecMoney ->
-  m (Either HoldError ())
-reserveForBooking term bookingId amount = do
-  ensureGranted term
-  PassPoints.holdForBooking term bookingId amount
-
--- | How recently a sibling must have started to still be worth a grant retry, on startDate rather
--- than endDate -- a long-validity term stays Active for months after any retry would have landed.
-grantRetryWindowDays :: Integer
-grantRetryWindowDays = 7
-
--- | A term's grant can fail silently and never be retried. Retries 'term' itself unconditionally,
--- plus every recent granted-status sibling, queried directly with no row cap to drop rows by.
-ensureGranted :: (OnePassFlow m r, Finance.HasActorInfo m r) => DPPP.PurchasedPassPayment -> m ()
-ensureGranted term = do
-  today <- utctDay <$> getCurrentTime
-  let cutoff = addDays (negate grantRetryWindowDays) today
-      forStatus status = QPurchasedPassPayment.findAllByPurchasedPassIdAndStatusStartDateGreaterThan Nothing Nothing term.purchasedPassId status cutoff
-  windowed <- concat <$> mapM forStatus PassPoints.grantedStatuses
-  let siblings = term : filter ((/= term.id) . (.id)) windowed
-  forM_ (filter (PassPoints.isTermGranted . (.status)) siblings) $ \t ->
-    FRFSPassOverride.pointsConfigForPayment t >>= \case
-      Nothing -> pure ()
-      Just pointsConfig ->
-        void . withTryCatch "OnePass:ensureGranted" $
-          PassPoints.grantPoints t (DPassOverrideConfig.bonusPercentage pointsConfig)
-
 -- | Commit the points a booking reserved, now that its ticket exists.
 --
 -- Takes the term id the spend path resolved rather than re-reading it off the booking: the caller is
@@ -185,19 +147,22 @@ ensureGranted term = do
 settleRedemption ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   Id DPPP.PurchasedPassPayment ->
-  Id DFRFSTicketBooking.FRFSTicketBooking ->
+  Id DFRFSSearch.FRFSSearch ->
   m ()
-settleRedemption termId bookingId =
+settleRedemption termId searchId =
   QPurchasedPassPayment.findByPrimaryKey termId >>= \case
-    Nothing -> logError $ "OnePass:settleRedemption term not found termId=" <> termId.getId <> " bookingId=" <> bookingId.getId
-    Just term -> PassPoints.settleHold term bookingId
+    Nothing -> logError $ "OnePass:settleRedemption term not found termId=" <> termId.getId <> " searchId=" <> searchId.getId
+    Just term -> PassPoints.settleHold term searchId
 
 -- | 'settleRedemption' reached from a booking, for callers holding one rather than a resolved term.
 settleRedemptionForBooking ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DFRFSTicketBooking.FRFSTicketBooking ->
   m ()
-settleRedemptionForBooking booking = withBookingTerm booking $ \term -> PassPoints.settleHold term booking.id
+settleRedemptionForBooking booking =
+  termForBooking booking >>= \case
+    Nothing -> pure ()
+    Just term -> PassPoints.settleHold term booking.searchId
 
 -- | Return the points a booking reserved, because no ticket was issued.
 releaseRedemption ::
@@ -205,62 +170,35 @@ releaseRedemption ::
   DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m ()
-releaseRedemption booking reason = withBookingTerm booking $ \term -> PassPoints.voidHold term booking.id reason
+releaseRedemption booking reason =
+  termForBooking booking >>= \case
+    Nothing -> pure ()
+    Just term -> PassPoints.voidHold term booking.searchId reason
 
--- | Credit back the points a booking spent, because its ticket went away. Voids instead when the
--- redemption was only reserved; a no-op for a non-points pass-covered booking, which has no purse.
+-- | Credit back the points a booking spent, because its ticket went away.
+--
+-- 'PassPoints.reverseSettled' decides between a reversal and a plain release by the entry's own
+-- state, so a cancellation that lands before the settle is handled correctly too.
 reverseRedemption ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
-  m (Either FinanceError ())
+  m ()
 reverseRedemption booking reason =
   termForBooking booking >>= \case
-    Nothing -> pure (Right ())
-    Just term ->
-      FRFSPassOverride.isPointsTerm term >>= \case
-        False -> pure (Right ())
-        True -> PassPoints.reverseSettled term booking.id reason
-
--- | Claw back a refunded term's grant. A safe no-op for any non-points term, since it never had a purse.
-reverseGrant ::
-  (OnePassFlow m r, Finance.HasActorInfo m r) =>
-  DPPP.PurchasedPassPayment ->
-  Text ->
-  m (Either FinanceError ())
-reverseGrant = PassPoints.reverseGrant
-
--- | Whether a term's granted points are all still in its purse; always true for a non-points term.
-grantUnspent :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> m Bool
-grantUnspent = PassPoints.grantUnspent
-
--- | Only act when the term resolves to an actual points purse -- most pass-covered bookings are a
--- trip-count or route-ticket benefit, which has no purse and nothing for 'PassPoints' to do.
-withBookingTerm :: (CacheFlow m r, EsqDBFlow m r) => DFRFSTicketBooking.FRFSTicketBooking -> (DPPP.PurchasedPassPayment -> m ()) -> m ()
-withBookingTerm booking f =
-  termForBooking booking >>= \case
     Nothing -> pure ()
-    Just term ->
-      FRFSPassOverride.isPointsTerm term >>= \case
-        False -> pure ()
-        True -> f term
+    Just term -> PassPoints.reverseSettled term booking.searchId reason
 
-hasReservationForBooking :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> Id DFRFSTicketBooking.FRFSTicketBooking -> m Bool
-hasReservationForBooking = PassPoints.hasReservationForBooking
+-- | Re-exported so the FRFS confirm path can ask the purse question without importing the ledger
+-- layer directly.
+hasReservationForSearch :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> Id DFRFSSearch.FRFSSearch -> m Bool
+hasReservationForSearch = PassPoints.hasReservationForSearch
 
-heldPointsForBookings :: (OnePassFlow m r) => Id DPPP.PurchasedPassPayment -> [Id DFRFSTicketBooking.FRFSTicketBooking] -> m HighPrecMoney
-heldPointsForBookings _ [] = pure 0
-heldPointsForBookings termId bookingIds =
-  QPurchasedPassPayment.findByPrimaryKey termId
-    >>= maybe (pure 0) (\term -> PassPoints.heldAmountForBookings term bookingIds)
-
--- | What the bookings already made for these searches hold; a search with no booking yet holds nothing.
-heldPointsForSearches :: (OnePassFlow m r) => Id DPPP.PurchasedPassPayment -> [Id DFRFSSearch.FRFSSearch] -> m HighPrecMoney
-heldPointsForSearches termId searchIds =
-  mapMaybeM QFRFSTicketBooking.findBySearchId searchIds >>= heldPointsForBookings termId . map (.id)
-
--- | Booking states that ended with no ticket, so the points reserved for them are owed back. Shared
--- by the booking handler and the sweep so they cannot disagree.
+-- | Booking states that ended with no ticket, so the points reserved for them are owed back.
+--
+-- One definition for both readers -- the booking handler, which sees a terminal status returned
+-- rather than thrown, and the sweep, which finds it later -- so they cannot disagree about which
+-- bookings release their reservation.
 terminalWithoutTicketStatuses :: [DFRFSTicketBookingStatus.FRFSTicketBookingStatus]
 terminalWithoutTicketStatuses =
   [ DFRFSTicketBookingStatus.FAILED,

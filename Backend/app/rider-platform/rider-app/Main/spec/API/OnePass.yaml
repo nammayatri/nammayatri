@@ -1,0 +1,172 @@
+# One Pass: the purse view, the rider's saved journeys, and multi-leg instant booking.
+#
+# Deliberately its own spec file rather than fields added to Pass.yaml / FrfsTicket.yaml. The DSL
+# validates a whole spec once it is edited, and both of those carry pre-existing plain-Text response
+# fields (20 and 150-odd respectively) whose translatable-vs-data classification belongs to the teams
+# that own them — reclassifying someone else's entire text surface as a side effect of this feature
+# would be the wrong trade. Everything here is new, so it complies from the start.
+imports:
+  Text: Data.Text
+  Maybe: Data.Maybe
+  PurchasedPass: Domain.Types.PurchasedPass
+  PurchasedPassPayment: Domain.Types.PurchasedPassPayment
+  SavedJourney: Domain.Types.OnePassJourney
+  HighPrecMoney: Kernel.Types.Common
+  VehicleCategory: BecknV2.FRFS.Enums
+  ServiceTierType: BecknV2.FRFS.Enums
+  Seat: Domain.Types.Seat
+  PlatformType: Domain.Types.IntegratedBPPConfig
+  FRFSTicketBookingStatusAPIRes: API.Types.UI.FRFSTicketService
+  APISuccess: Kernel.Types.APISuccess
+  Day: Data.Time.Calendar
+  StatusType: Domain.Types.PurchasedPass
+
+module: OnePass
+types:
+  # What the purse holds, plus the limits the client needs to keep its journey editor honest.
+  OnePassAPIEntity:
+    availablePoints: HighPrecMoney
+    # Credited in total across every purchase of this pass, so the client can show "x of y left"
+    # without adding up the terms itself.
+    grantedPoints: HighPrecMoney
+    savedJourneys: "[SavedJourneyAPIEntity]"
+    maxSavedJourneys: Int
+    maxLegsPerJourney: Int
+    maxFarePerTicket: Maybe HighPrecMoney
+    maxTicketsPerBooking: Maybe Int
+    applicableVehicleTypes: "[VehicleCategory]"
+    derive: "Show"
+
+  SavedJourneyAPIEntity:
+    id: "!Text"
+    label: "!Text"
+    legs: "[SavedJourneyLegAPIEntity]"
+    derive: "Show"
+
+  # No route code and no service tier: a stop pair can be served by several routes, and a bus leg's
+  # tier comes from the vehicle the rider boards. Both are resolved at booking time.
+  SavedJourneyLegAPIEntity:
+    sequenceNumber: Int
+    fromStopCode: "!Text"
+    fromStopName: "Maybe !Text"
+    toStopCode: "!Text"
+    toStopName: "Maybe !Text"
+    vehicleType: VehicleCategory
+    derive: "Show"
+
+  # One card per One Pass the rider holds. Deliberately not the full OnePassAPIEntity: the journey
+  # editor's limits and saved journeys are read once, when the rider opens a pass.
+  #
+  # purchasedPassPaymentId is the term /onePass/book should be called with -- the spendable one, so
+  # the client never has to work out which of several terms is current.
+  OnePassPurseAPIEntity:
+    purchasedPassId: Id PurchasedPass
+    purchasedPassPaymentId: Id PurchasedPassPayment
+    availablePoints: HighPrecMoney
+    grantedPoints: HighPrecMoney
+    startDate: Day
+    expiryDate: Day
+    status: StatusType
+    derive: "Show"
+
+  # Request types, so plain Text is correct: TranslatedText never appears on the way in. These
+  # mirror the stored SavedJourney but are camelCase like every other field on this API -- the
+  # stored jsonb keeps its own encoding, so already-saved rows stay readable.
+  SetSavedJourneysReq:
+    journeys: "[SavedJourneyReq]"
+
+  SavedJourneyReq:
+    id: Text
+    label: Text
+    legs: "[SavedJourneyLegReq]"
+
+  SavedJourneyLegReq:
+    sequenceNumber: Int
+    fromStopCode: Text
+    toStopCode: Text
+    vehicleType: VehicleCategory
+
+  # Book several legs of a journey in one call.
+  OnePassMultiLegBookReq:
+    purchasedPassPaymentId: Id PurchasedPassPayment
+    legs: "[OnePassLegReq]"
+    platformType: Maybe PlatformType
+
+  OnePassLegReq:
+    sequenceNumber: Int
+    sourceStopCode: Text
+    destinationStopCode: Text
+    vehicleType: VehicleCategory
+    quantity: Maybe Int
+    # Bus only, and what prices the leg. A bus leg with neither this nor serviceTier cannot be priced
+    # — and cannot honestly be ticketed either — so the whole call is refused naming it.
+    vehicleNumber: Maybe Text
+    serviceTier: Maybe ServiceTierType
+    tripId: Maybe Text
+    seatIds: Maybe [(Id Seat)]
+
+  OnePassMultiLegBookResp:
+    bookings: "[FRFSTicketBookingStatusAPIRes]"
+    # Set when nothing was booked. All of it or none of it: a selection the purse cannot cover is
+    # refused whole rather than trimmed to the legs that fit.
+    refusal: Maybe OnePassSelectionRefusal
+    derive: "Show"
+
+  OnePassSelectionRefusal:
+    reason: OnePassRefusalReason
+    availablePoints: Maybe HighPrecMoney
+    requiredPoints: Maybe HighPrecMoney
+    # The legs the rider has to act on: those needing a vehicle number, or the one over a cap.
+    legSequenceNumbers: "[Int]"
+    message: TranslatedText
+    derive: "Show"
+
+  OnePassRefusalReason:
+    enum: "InsufficientPoints,VehicleNumberRequired,FareCapExceeded,TicketCapExceeded,PassNotUsable,LegNotServiceable,BookingFailed"
+
+apis:
+  # Declared before /onePass/{purchasedPassId}: servant matches alternatives in order, so a literal
+  # segment listed after a Capture of the same shape is swallowed by it.
+  - GET:
+      endpoint: /onePass/purses
+      auth: TokenAuth
+      response:
+        type: "[OnePassPurseAPIEntity]"
+
+  # The purse and its saved journeys. A separate call from the pass screen's own payload, which keeps
+  # Pass.yaml untouched.
+  - GET:
+      endpoint: /onePass/{purchasedPassId}
+      auth: TokenAuth
+      params:
+        purchasedPassId: Id PurchasedPass
+      response:
+        type: (Maybe OnePassAPIEntity)
+
+  - GET:
+      endpoint: /onePass/{purchasedPassId}/savedJourneys
+      auth: TokenAuth
+      params:
+        purchasedPassId: Id PurchasedPass
+      response:
+        type: "[SavedJourneyAPIEntity]"
+
+  # Replaced whole, so add, rename, reorder and delete are one write and two devices editing cannot
+  # interleave into a list neither of them meant.
+  - POST:
+      endpoint: /onePass/{purchasedPassId}/savedJourneys
+      auth: TokenAuth
+      params:
+        purchasedPassId: Id PurchasedPass
+      request:
+        type: SetSavedJourneysReq
+      response:
+        type: APISuccess
+
+  - POST:
+      endpoint: /onePass/book
+      auth: TokenAuth
+      request:
+        type: OnePassMultiLegBookReq
+      response:
+        type: OnePassMultiLegBookResp

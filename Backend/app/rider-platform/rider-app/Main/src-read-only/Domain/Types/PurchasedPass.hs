@@ -8,6 +8,7 @@ import Data.Aeson
 import qualified Data.Time.Calendar
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.OnePassJourney
 import qualified Domain.Types.PassType
 import qualified Domain.Types.Person
 import qualified IssueManagement.Domain.Types.MediaFile
@@ -45,6 +46,7 @@ data PurchasedPass = PurchasedPass
     preferredDestination :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     preferredSource :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     profilePicture :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    savedJourneys :: Kernel.Prelude.Maybe [Domain.Types.OnePassJourney.SavedJourney],
     startDate :: Data.Time.Calendar.Day,
     status :: Domain.Types.PurchasedPass.StatusType,
     usedTripCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

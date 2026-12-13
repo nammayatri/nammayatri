@@ -86,7 +86,6 @@ data RiderJobType
   | FavouriteBusCardStart
   | FavouriteBusRouteTick
   | FRFSTripCancel
-  | SendPickupEtaNotification
   | OnePassSweep
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
@@ -478,8 +477,8 @@ instance JobInfoProcessor 'DailyPassStatusUpdate
 
 type instance JobContent 'DailyPassStatusUpdate = DailyPassStatusUpdateJobData
 
--- | One Pass: resolve reservations that outlived their booking. Re-queues itself, so one row per city
--- keeps it running.
+-- | One Pass: resolve reservations that outlived their booking, and credit purses whose grant never
+-- landed. Re-queues itself, so one row per city keeps the feature self-healing.
 data OnePassSweepJobData = OnePassSweepJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity

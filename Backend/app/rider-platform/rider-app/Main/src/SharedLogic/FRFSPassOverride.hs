@@ -6,11 +6,9 @@ module SharedLogic.FRFSPassOverride
     PointsBenefitConfig (..),
     entryPoints,
     pointsCoverageBenefit,
-    validateTopUpAmount,
     entryVehicleTypes,
     isPointsCandidate,
     isPointsPass,
-    canonicalPointsTerm,
     withPointsBalances,
     pointsPassIds,
     OverrideBenefit (..),
@@ -94,7 +92,7 @@ where
 import qualified API.Types.UI.FRFSTicketService as FRFSTicketServiceAPI
 import qualified BecknV2.FRFS.Enums as Spec
 import Control.Applicative ((<|>))
-import Data.List (nub, nubBy, sortOn)
+import Data.List (nub, nubBy)
 import qualified Data.Time as T
 import qualified Domain.Types.EntityValueLog as DEntityValueLog
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
@@ -235,36 +233,11 @@ validatePoints :: PointsBenefitConfig -> Either Text PointsBenefitConfig
 validatePoints config
   | null config.applicableVehicleTypes =
     Left "points: applicable_vehicle_types is empty, so this pass could never buy a ticket"
-  | maybe False (<= -100) config.bonusPercentage =
-    Left "points: bonus_percentage must be greater than -100, or it would zero out or invert the grant"
   | maybe False (<= 0) config.maxFarePerTicket =
     Left "points: max_fare_per_ticket must be positive"
   | maybe False (<= 0) config.maxTicketsPerBooking =
     Left "points: max_tickets_per_booking must be positive"
-  | maybe False (any (<= 0)) config.topUpRecommendations =
-    Left "points: top_up_recommendations amounts must be positive"
-  | maybe False (\amounts -> length (nub amounts) /= length amounts) config.topUpRecommendations =
-    Left "points: top_up_recommendations amounts must be distinct"
-  | maybe False (/= 100) config.percentageCovered =
-    -- The purse's own debit always reserves the full fare regardless of this value, so below 100 it
-    -- would drain the purse at full price while charging the rider a discounted one.
-    Left "points: percentage_covered must be 100 (partial coverage is not wired into the purse debit yet)"
-  | config.unlimitedTripCount == Just False =
-    -- A purse tracks no trip count of its own -- balance is its only meter -- so there is nothing
-    -- for a numeric trip cap to count against.
-    Left "points: unlimited_trip_count cannot be false, a purse has no trip count of its own to cap"
   | otherwise = Right config
-
--- | A purse purchase/top-up at a rider-chosen amount, not the catalog's fixed price. No requested
--- amount leaves the catalog's own grant behaviour untouched (the existing first-purchase path, a
--- plain @amount &times; (1 + bonusPercentage \/ 100)@ grant same as any other).
--- 'topUpRecommendations' is a UI hint only -- any positive amount is accepted whether or not it
--- matches one.
-validateTopUpAmount :: MonadFlow m => Maybe HighPrecMoney -> m (Maybe HighPrecMoney)
-validateTopUpAmount Nothing = pure Nothing
-validateTopUpAmount (Just requestedAmount) = do
-  when (requestedAmount <= 0) $ throwError (InvalidRequest "topUpAmount must be positive")
-  pure (Just requestedAmount)
 
 validatePricing :: PassPricingConfig -> Either Text PassPricingConfig
 validatePricing pricing
@@ -469,16 +442,6 @@ filterCandidatesForLeg candidates vehicleType tripDay =
       candidate.payment.endDate >= tripDay,
       not (maybe False (<= 0) candidate.availableTripCount)
   ]
-
--- | Active first, then any other spendable status, then earliest start: the one term whose config
--- snapshot governs a purse when several of its terms could otherwise disagree (a renewal/top-up
--- keeps its own snapshot, and an unordered pick can hand back a stale one). Shared by the purse
--- view and the booking/quote path's candidate loading, so the two can never resolve a different
--- "current" config for the same purse.
-canonicalPointsTerm :: [DPPP.PurchasedPassPayment] -> Maybe DPPP.PurchasedPassPayment
-canonicalPointsTerm =
-  listToMaybe
-    . sortOn (\payment -> (if payment.status == DPurchasedPass.Active then 0 else if PassPoints.isTermSpendable payment.status then 1 else 2 :: Int, payment.startDate))
 
 -- | Whether this candidate is a One Pass purse rather than a trip-metered pass.
 isPointsCandidate :: PassCandidate -> Bool
@@ -1331,15 +1294,8 @@ refundPassOverrideTrip booking paymentId quantity = do
         -- module has no trip meter to give a point back to, and the markers below exist to make a
         -- trip credit idempotent, a job the ledger's own leg rule already does for a reversal.
         Just entry
-          | isJust (entryPoints entry) -> do
+          | isJust (entryPoints entry) ->
             logInfo $ "FRFSPassOverride:refundPassOverrideTrip One Pass booking, the caller reverses the redemption searchId=" <> searchId.getId
-            -- The ledger reversal is idempotent on its own, but 'releaseTickets' is a separate stats
-            -- counter with no such protection -- a retried cancellation would double-release it.
-            firstRelease <- claimTripMarker "TripReleased" passMarkerTtl searchId
-            when firstRelease $
-              void . withTryCatch "FRFSPassOverride:releaseTickets:points" $ do
-                tripDay <- bookingTripDay booking
-                FRFSPassTicketStatistics.releaseTickets payment tripDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
         _ -> case mbBenefit of
           Nothing -> logWarning $ "FRFSPassOverride:refundPassOverrideTrip no benefit config, nothing to give back paymentId=" <> paymentId.getId
           Just benefit -> do
@@ -1414,7 +1370,7 @@ data TripDebitResult
   | -- | A One Pass purse funded this booking, so the reservation taken at confirm must now be
     -- settled. The caller does it rather than this module, which stays free of finance-ledger
     -- constraints so every FRFS path that calls it keeps its current signature.
-    PointsRedemptionToSettle (Id DPPP.PurchasedPassPayment) (Id DFRFSTicketBooking.FRFSTicketBooking)
+    PointsRedemptionToSettle (Id DPPP.PurchasedPassPayment) (Id DFRFSSearch.FRFSSearch)
   deriving (Show, Eq)
 
 -- | Which of these bookings their pass can no longer cover, judged TOGETHER.
@@ -1522,7 +1478,7 @@ spendTripForBooking person booking = case booking.overrideAppliedEntityId of
               quantity <- ticketQuantityForBooking booking
               bookingDay <- bookingTripDay booking
               FRFSPassTicketStatistics.recordTickets applicable.purchasedPassPayment bookingDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
-            pure $ PointsRedemptionToSettle applicable.purchasedPassPayment.id booking.id
+            pure $ PointsRedemptionToSettle applicable.purchasedPassPayment.id booking.searchId
           Just applicable -> do
             quantity <- ticketQuantityForBooking booking
             consumeTripOnce booking.searchId applicable.purchasedPassPayment applicable.benefit quantity >>= \case
