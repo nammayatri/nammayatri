@@ -12,11 +12,21 @@ module SharedLogic.StudentPass
     saveStudentPassRoutes,
     studentPassConfigFromPass,
     verifyStudentPass,
+    UMISStudentResp (..),
+    getUMISConfig,
+    fetchStudents,
+    sendStudentPassOtp,
+    verifyStudentPassOtp,
+    getUMISRecords,
+    confirmUMISRecord,
+    getStudentPassDetails,
   )
 where
 
 import qualified API.Types.UI.Pass as PassAPI
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified Data.Aeson as A
+import Data.Char (isDigit)
 import qualified Data.List as L
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
@@ -24,6 +34,7 @@ import qualified Domain.Types.FRFSStageFare as DFRFSStageFare
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MerchantServiceConfig as DMSC
 import qualified Domain.Types.Pass as DPass
 import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
 import qualified Domain.Types.PassType as DPassType
@@ -33,23 +44,42 @@ import qualified Domain.Types.RouteStopMapping as Fields
 import qualified Domain.Types.Station as Fields
 import Domain.Types.StudentPassDetails (RoutePair (..))
 import qualified Domain.Types.StudentPassDetails as DSPD
+import Domain.Types.TranslationKey (textAsReceived)
+import qualified Domain.Types.UMISStudentDetails as DUMIS
 import qualified Environment
+import qualified EulerHS.Language as EL
 import EulerHS.Prelude hiding (id, pass)
+import qualified EulerHS.Types as ET
+import Kernel.External.Encryption (DbHash, EncryptedHashed (..), decrypt, encrypt, getDbHash)
 import Kernel.External.Maps.Types (LatLong (..))
+import Kernel.Prelude (showBaseUrl)
+import Kernel.Sms.Config (useFakeSms)
+import qualified Kernel.Storage.Hedis as Redis
+import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
+import Kernel.Types.APISuccess (APISuccess (..))
 import Kernel.Types.Common (HighPrecMoney, Meters (..), highPrecMetersToMeters)
 import qualified Kernel.Types.Id as Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common (fromMaybeM, getCurrentTime, throwError)
 import qualified Kernel.Utils.Common as Utils
-import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
+import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions, slidingWindowLimiter)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Network.HTTP.Types.Status (statusCode)
+import Servant (Capture, Get, Header, JSON, (:>))
+import Servant.Client.Core (ClientError (..), ResponseF (..))
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
+import qualified SharedLogic.OTP as SOTP
+import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.CachedQueries.Pass as CQPass
 import qualified Storage.CachedQueries.PassType as CQPassType
+import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import qualified Storage.Queries.FRFSStageFare as QFRFSStageFare
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.StudentPassDetails as QStudentPassDetails
+import qualified Storage.Queries.UMISStudentDetails as QUMISStudentDetails
 import Tools.Error
 
 data RoutePairCheck = RoutePairCheck
@@ -183,28 +213,20 @@ saveStudentPassRoutes (mbPersonId, merchantId) detailsId req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
   rateLimitOptions <- asks (.searchRateLimitOptions)
   checkSlidingWindowLimitWithOptions ("StudentPassRoutes:PersonId:" <> personId.getId) rateLimitOptions
-  details <- QStudentPassDetails.findById detailsId >>= fromMaybeM (StudentPassDetailsNotFound detailsId.getId)
-  unless (details.merchantId == merchantId) $ throwError (StudentPassDetailsNotFound detailsId.getId)
-  unless (details.personId == personId) $
-    throwError $
-      if details.lookupStatus == DSPD.LINKED
-        then StudentPassRecordAlreadyLinked
-        else StudentPassDetailsNotFound detailsId.getId
-  unless (details.lookupStatus `elem` [DSPD.FOUND, DSPD.LINKED]) $ throwError StudentNotEligible
+  details <- ownedRow personId merchantId detailsId
+  unless (details.lookupStatus `elem` [DSPD.LINKED, DSPD.INELIGIBLE]) $ throwError StudentNotEligible
+  record <- maybe (pure Nothing) QUMISStudentDetails.findById details.umisStudentDetailsId >>= fromMaybeM StudentNotEligible
   pass <- loadStudentPass merchantId req.passId
   config <- studentPassConfigFromPass pass
-  unless (isAllowedStudentStatus config details.currentStatusOfStudent) $ do
-    QStudentPassDetails.updateLookupStatus DSPD.INELIGIBLE detailsId
+  now <- getCurrentTime
+  unless (isAllowedStudentStatus config record.currentStatusOfStudent) $ do
+    QStudentPassDetails.updateByPrimaryKey details {DSPD.lookupStatus = DSPD.INELIGIBLE, DSPD.updatedAt = now}
     throwError StudentNotEligible
   let pairs = uniqueRoutePairs req.routePairs
   when (null pairs || length pairs > config.maxRoutePairs) $
     throwError (StudentPassTooManyRoutePairs config.maxRoutePairs)
   integratedBPPConfig <- studentPassIntegratedBPPConfig details.merchantOperatingCityId
   (routeIds, savedPairs, stages) <- processRoutePairs integratedBPPConfig pairs
-  otherLinked <- QStudentPassDetails.findAllByPersonIdAndLookupStatus personId DSPD.LINKED
-  forM_ (filter ((/= detailsId) . (.id)) otherLinked) $ \row ->
-    QStudentPassDetails.updateLookupStatus DSPD.FOUND row.id
-  now <- getCurrentTime
   QStudentPassDetails.updateByPrimaryKey
     details
       { DSPD.routePairs = savedPairs,
@@ -247,3 +269,330 @@ verifyStudentPass thresholdMeters minMatchingStops studentRouteIds studentStops 
            in if matchingStopCount >= minMatchingStops
                 then DPassVerifyTransaction.PARTIALLY_VERIFIED
                 else DPassVerifyTransaction.NOT_VERIFIED
+
+-- No Show: the record is personal data and must never reach a log; ToJSON is for the options cache only.
+data UMISStudentResp = UMISStudentResp
+  { studentName :: Maybe Text,
+    gender :: Maybe Text,
+    emailId :: Maybe Text,
+    mobileNumber :: Maybe Text,
+    communicationPostalAddress :: Maybe Text,
+    communicationAddressDistrict :: Maybe Text,
+    communicationAddressVillage :: Maybe Text,
+    currentStatusOfStudent :: Maybe Text,
+    instituteId :: Maybe Text,
+    instituteName :: Maybe Text,
+    academicYearOfJoining :: Maybe Text
+  }
+  deriving (Generic, FromJSON, ToJSON)
+
+type UMISStudentAPI =
+  "api"
+    :> "ADWD"
+    :> "BusPass"
+    :> Capture "mobileNumber" Text
+    :> Header "Authorization" Text
+    :> Get '[JSON] [UMISStudentResp]
+
+umisStudentAPI :: Proxy UMISStudentAPI
+umisStudentAPI = Proxy
+
+getUMISConfig :: Id.Id DM.Merchant -> Id.Id DMOC.MerchantOperatingCity -> Environment.Flow DMSC.UMISConfig
+getUMISConfig merchantId moid = do
+  let serviceName = DMSC.StudentVerificationService DMSC.UMIS
+  msc <-
+    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = moid.getId, merchantId = merchantId.getId, serviceName = Just serviceName}) (Just (maybeToList <$> CQMSC.findByMerchantOpCityIdAndService merchantId moid serviceName))
+      >>= fromMaybeM (StudentVerificationServiceError "UMIS is not configured for this city")
+  case msc.serviceConfig of
+    DMSC.StudentVerificationServiceConfig config -> pure config
+    _ -> throwError (StudentVerificationServiceError "Unexpected service config for UMIS")
+
+-- EL.callAPI', not callAPI: callAPI logs the response body and the URL holding the mobile number.
+fetchStudents :: DMSC.UMISConfig -> Text -> Environment.Flow (Either Text [UMISStudentResp])
+fetchStudents config mobileNumber = do
+  apiKey <- decrypt config.apiKey
+  res <-
+    Utils.withTryCatch "UMIS:fetchStudents" $
+      Utils.measuringDuration (Metrics.addRequestLatency (showBaseUrl config.baseUrl) "umisStudentLookup") $
+        EL.callAPI' (Just Utils.defaultHttpManager) config.baseUrl (ET.client umisStudentAPI mobileNumber (Just apiKey))
+  case res of
+    Left _ -> failWith "UMIS call threw an exception"
+    Right (Right students) -> pure (Right students)
+    Right (Left err) -> case clientErrorStatus err of
+      Just 204 -> pure (Right [])
+      mbStatus -> failWith ("UMIS lookup failed, status: " <> maybe "no response" show mbStatus)
+  where
+    failWith reason = do
+      Utils.logError reason
+      pure (Left reason)
+    clientErrorStatus = \case
+      FailureResponse _ resp -> Just (statusOf resp)
+      DecodeFailure _ resp -> Just (statusOf resp)
+      UnsupportedContentType _ resp -> Just (statusOf resp)
+      InvalidContentTypeHeader resp -> Just (statusOf resp)
+      ConnectionError _ -> Nothing
+    statusOf = statusCode . responseStatusCode
+
+-- Pending OTP for a person; one at a time, keyed by person, never logged.
+data StudentPassOtp = StudentPassOtp
+  { otp :: Text,
+    mobileNumberHash :: DbHash,
+    attempts :: Int
+  }
+  deriving (Generic, FromJSON, ToJSON)
+
+data CachedUMISOption = CachedUMISOption
+  { optionId :: Int,
+    recordHash :: DbHash,
+    student :: UMISStudentResp
+  }
+  deriving (Generic, FromJSON, ToJSON)
+
+otpKey :: Id.Id DP.Person -> Text
+otpKey personId = "StudentPass:Otp:" <> personId.getId
+
+optionsKey :: Id.Id DSPD.StudentPassDetails -> Text
+optionsKey detailsId = "StudentPass:UMISOptions:" <> detailsId.getId
+
+rowLockKey :: Id.Id DP.Person -> Text
+rowLockKey personId = "StudentPass:RowLock:" <> personId.getId
+
+recordLockKey :: DbHash -> Text
+recordLockKey recordHash = "StudentPass:RecordLock:" <> hashText recordHash
+
+mobileChangesKey :: Id.Id DP.Person -> Text
+mobileChangesKey personId = "StudentPass:MobileChanges:" <> personId.getId
+
+hashText :: DbHash -> Text
+hashText recordHash = case A.toJSON recordHash of
+  A.String hex -> hex
+  _ -> ""
+
+optionsCacheSeconds :: Int
+optionsCacheSeconds = 600
+
+-- A UMIS record is identified by the student's name and the mobile hash.
+recordHashOf :: Maybe Text -> DbHash -> Environment.Flow DbHash
+recordHashOf mbName mobileHash = getDbHash (maybe "" (T.toLower . T.strip) mbName <> "|" <> hashText mobileHash)
+
+personAndUMISConfig :: Maybe (Id.Id DP.Person) -> Id.Id DM.Merchant -> Environment.Flow (DP.Person, DMSC.UMISConfig)
+personAndUMISConfig mbPersonId merchantId = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  config <- getUMISConfig merchantId person.merchantOperatingCityId
+  pure (person, config)
+
+ownedRow :: Id.Id DP.Person -> Id.Id DM.Merchant -> Id.Id DSPD.StudentPassDetails -> Environment.Flow DSPD.StudentPassDetails
+ownedRow personId merchantId detailsId = do
+  row <- QStudentPassDetails.findById detailsId >>= fromMaybeM (StudentPassDetailsNotFound detailsId.getId)
+  unless (row.personId == personId && row.merchantId == merchantId) $ throwError (StudentPassDetailsNotFound detailsId.getId)
+  pure row
+
+-- Deletes the row's UMIS record unless another row links it.
+releaseUMISRecord :: DSPD.StudentPassDetails -> Environment.Flow ()
+releaseUMISRecord row = whenJust row.umisStudentDetailsId $ \umisId -> do
+  mbLinker <- QStudentPassDetails.findByUmisStudentDetailsId (Just umisId)
+  when (maybe True ((== row.id) . (.id)) mbLinker) $ QUMISStudentDetails.deleteById umisId
+
+countMobileChange :: DMSC.UMISConfig -> Id.Id DP.Person -> Environment.Flow ()
+countMobileChange config personId =
+  unlessM (slidingWindowLimiter (mobileChangesKey personId) config.maxMobileChanges (config.mobileChangeWindowDays * 86400)) $
+    throwError (StudentPassMobileLimitReached config.maxMobileChanges)
+
+sendStudentPassOtp :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> PassAPI.StudentPassSendOtpReq -> Environment.Flow APISuccess
+sendStudentPassOtp (mbPersonId, merchantId) req = do
+  (person, config) <- personAndUMISConfig mbPersonId merchantId
+  checkSlidingWindowLimitWithOptions ("StudentPass:sendOtp:" <> person.id.getId <> ":hitsCount") config.sendOtpRateLimit
+  unless (T.length req.mobileNumber == 10 && T.all isDigit req.mobileNumber) $ throwError (InvalidRequest "Invalid mobile number")
+  mobileHash <- getDbHash req.mobileNumber
+  smsCfg <- asks (.smsCfg)
+  otp <- maybe Utils.generateOTPCode pure ((show <$> useFakeSms smsCfg) <|> person.useFakeOtp)
+  Redis.setExp (otpKey person.id) (StudentPassOtp otp mobileHash 0) config.otpExpirySeconds
+  SOTP.sendOTP SOTP.SMS otp person.id merchantId person.merchantOperatingCityId person.language (Just (fromMaybe "+91" person.mobileCountryCode)) (Just req.mobileNumber) Nothing Nothing Nothing Nothing
+  pure Success
+
+-- The row changes only here, after the OTP matches: a new number overwrites it and clears the link and routes.
+verifyStudentPassOtp :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> PassAPI.StudentPassVerifyOtpReq -> Environment.Flow PassAPI.StudentPassVerifyOtpResp
+verifyStudentPassOtp (mbPersonId, merchantId) req = do
+  (person, config) <- personAndUMISConfig mbPersonId merchantId
+  mobileHash <- getDbHash req.mobileNumber
+  stored <- (Redis.get (otpKey person.id) :: Environment.Flow (Maybe StudentPassOtp)) >>= fromMaybeM StudentPassOtpNotVerified
+  unless (stored.mobileNumberHash == mobileHash) $ throwError StudentPassOtpNotVerified
+  when (stored.otp /= req.otp) $ do
+    checkSlidingWindowLimitWithOptions ("StudentPass:verifyOtp:" <> person.id.getId <> ":hitsCount") config.verifyOtpFailureRateLimit
+    let attempts = stored.attempts + 1
+    if attempts >= config.otpMaxAttempts
+      then Redis.del (otpKey person.id) >> throwError StudentPassOtpAttemptsExceeded
+      else do
+        Redis.setExp (otpKey person.id) (StudentPassOtp stored.otp stored.mobileNumberHash attempts) config.otpExpirySeconds
+        throwError StudentPassInvalidOtp
+  Redis.del (otpKey person.id)
+  Redis.withWaitAndLockRedis (rowLockKey person.id) 10 100000 $ do
+    mbRow <- QStudentPassDetails.findByPersonId person.id
+    case mbRow of
+      Just row | row.mobileNumber.hash == mobileHash -> pure (PassAPI.StudentPassVerifyOtpResp row.id)
+      _ -> do
+        countMobileChange config person.id
+        now <- getCurrentTime
+        encryptedMobile <- encrypt req.mobileNumber
+        case mbRow of
+          Nothing -> do
+            rowId <- Utils.generateGUID
+            QStudentPassDetails.create
+              DSPD.StudentPassDetails
+                { id = rowId,
+                  personId = person.id,
+                  mobileNumber = encryptedMobile,
+                  lookupStatus = DSPD.OTP_VERIFIED,
+                  umisStudentDetailsId = Nothing,
+                  routePairs = [],
+                  applicableRouteIds = Nothing,
+                  numberOfStages = Nothing,
+                  merchantId = merchantId,
+                  merchantOperatingCityId = person.merchantOperatingCityId,
+                  createdAt = now,
+                  updatedAt = now
+                }
+            pure (PassAPI.StudentPassVerifyOtpResp rowId)
+          Just row -> do
+            releaseUMISRecord row
+            Redis.del (optionsKey row.id)
+            QStudentPassDetails.updateByPrimaryKey
+              row{DSPD.mobileNumber = encryptedMobile,
+                  DSPD.lookupStatus = DSPD.OTP_VERIFIED,
+                  DSPD.umisStudentDetailsId = Nothing,
+                  DSPD.routePairs = [],
+                  DSPD.applicableRouteIds = Nothing,
+                  DSPD.numberOfStages = Nothing,
+                  DSPD.updatedAt = now
+                 }
+            pure (PassAPI.StudentPassVerifyOtpResp row.id)
+
+getUMISRecords :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> Id.Id DSPD.StudentPassDetails -> Environment.Flow [PassAPI.StudentPassUMISOption]
+getUMISRecords (mbPersonId, merchantId) detailsId = do
+  (person, config) <- personAndUMISConfig mbPersonId merchantId
+  checkSlidingWindowLimitWithOptions ("StudentPass:umisRecords:" <> person.id.getId <> ":hitsCount") config.umisRecordsRateLimit
+  Redis.withWaitAndLockRedis (rowLockKey person.id) 30 100000 $ do
+    row <- ownedRow person.id merchantId detailsId
+    mobileNumber <- decrypt row.mobileNumber
+    students <- fetchStudents config mobileNumber >>= either (throwError . StudentVerificationServiceError) pure
+    now <- getCurrentTime
+    if null students
+      then do
+        Redis.del (optionsKey row.id)
+        unless (row.lookupStatus == DSPD.LINKED) $
+          QStudentPassDetails.updateByPrimaryKey row {DSPD.lookupStatus = DSPD.UMIS_NOT_FOUND, DSPD.updatedAt = now}
+        pure []
+      else do
+        when (row.lookupStatus == DSPD.UMIS_NOT_FOUND) $
+          QStudentPassDetails.updateByPrimaryKey row {DSPD.lookupStatus = DSPD.OTP_VERIFIED, DSPD.updatedAt = now}
+        cached <- forM (zip [0 ..] students) $ \(optionId, student) -> do
+          recordHash <- recordHashOf student.studentName row.mobileNumber.hash
+          pure CachedUMISOption {optionId, recordHash, student}
+        Redis.setExp (optionsKey row.id) cached optionsCacheSeconds
+        forM cached $ \option -> do
+          linkStatus <- recordLinkStatus row option.recordHash
+          pure (umisOption linkStatus option)
+
+recordLinkStatus :: DSPD.StudentPassDetails -> DbHash -> Environment.Flow PassAPI.StudentPassLinkStatus
+recordLinkStatus row recordHash = do
+  mbRecord <- QUMISStudentDetails.findByRecordHash recordHash
+  mbLinker <- maybe (pure Nothing) (QStudentPassDetails.findByUmisStudentDetailsId . Just . (.id)) mbRecord
+  pure $ case mbLinker of
+    Nothing -> PassAPI.NOT_LINKED
+    Just linker | linker.id == row.id -> PassAPI.LINKED_TO_YOU
+    Just _ -> PassAPI.LINKED_TO_OTHER
+
+-- A record linked to someone else shows only the name.
+umisOption :: PassAPI.StudentPassLinkStatus -> CachedUMISOption -> PassAPI.StudentPassUMISOption
+umisOption linkStatus option =
+  let student = option.student
+      visible :: Maybe a -> Maybe a
+      visible field = if linkStatus == PassAPI.LINKED_TO_OTHER then Nothing else field
+   in PassAPI.StudentPassUMISOption
+        { optionId = option.optionId,
+          linkStatus,
+          studentName = student.studentName,
+          gender = visible (textAsReceived <$> student.gender),
+          emailId = visible student.emailId,
+          communicationPostalAddress = visible student.communicationPostalAddress,
+          communicationAddressDistrict = visible student.communicationAddressDistrict,
+          communicationAddressVillage = visible student.communicationAddressVillage,
+          currentStatusOfStudent = visible (textAsReceived <$> student.currentStatusOfStudent),
+          instituteId = visible student.instituteId,
+          instituteName = visible student.instituteName,
+          academicYearOfJoining = visible student.academicYearOfJoining
+        }
+
+-- The record comes from the options cache, never from the client; the lock on recordHash stops two accounts linking it at once.
+confirmUMISRecord :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> Id.Id DSPD.StudentPassDetails -> PassAPI.StudentPassConfirmReq -> Environment.Flow APISuccess
+confirmUMISRecord (mbPersonId, merchantId) detailsId req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
+  row <- ownedRow personId merchantId detailsId
+  when (row.lookupStatus == DSPD.UMIS_NOT_FOUND) $ throwError StudentPassOptionsExpired
+  cached <- Redis.get (optionsKey row.id) >>= fromMaybeM StudentPassOptionsExpired
+  option <- find ((== req.optionId) . (.optionId)) (cached :: [CachedUMISOption]) & fromMaybeM StudentPassOptionsExpired
+  result <- Redis.whenWithLockRedisAndReturnValue (recordLockKey option.recordHash) 10 $ do
+    mbRecord <- QUMISStudentDetails.findByRecordHash option.recordHash
+    mbLinker <- maybe (pure Nothing) (QStudentPassDetails.findByUmisStudentDetailsId . Just . (.id)) mbRecord
+    whenJust mbLinker $ \linker -> unless (linker.id == row.id) $ throwError StudentPassRecordAlreadyLinked
+    record <- upsertUMISRecord row option mbRecord
+    now <- getCurrentTime
+    let sameRecord = row.umisStudentDetailsId == Just record.id
+    unless sameRecord $ releaseUMISRecord row
+    QStudentPassDetails.updateByPrimaryKey
+      row{DSPD.umisStudentDetailsId = Just record.id,
+          DSPD.lookupStatus = DSPD.LINKED,
+          DSPD.routePairs = if sameRecord then row.routePairs else [],
+          DSPD.applicableRouteIds = if sameRecord then row.applicableRouteIds else Nothing,
+          DSPD.numberOfStages = if sameRecord then row.numberOfStages else Nothing,
+          DSPD.updatedAt = now
+         }
+  either (const $ throwError StudentPassRecordAlreadyLinked) (const $ pure Success) result
+
+upsertUMISRecord :: DSPD.StudentPassDetails -> CachedUMISOption -> Maybe DUMIS.UMISStudentDetails -> Environment.Flow DUMIS.UMISStudentDetails
+upsertUMISRecord row option mbRecord = do
+  now <- getCurrentTime
+  let student = option.student
+  emailId <- mapM encrypt student.emailId
+  recordId <- maybe Utils.generateGUID (pure . (.id)) mbRecord
+  let record =
+        DUMIS.UMISStudentDetails
+          { id = recordId,
+            recordHash = option.recordHash,
+            studentName = student.studentName,
+            gender = student.gender,
+            emailId = emailId,
+            communicationPostalAddress = student.communicationPostalAddress,
+            communicationAddressDistrict = student.communicationAddressDistrict,
+            communicationAddressVillage = student.communicationAddressVillage,
+            currentStatusOfStudent = student.currentStatusOfStudent,
+            instituteId = student.instituteId,
+            instituteName = student.instituteName,
+            academicYearOfJoining = student.academicYearOfJoining,
+            lastFetchedAt = now,
+            merchantId = row.merchantId,
+            merchantOperatingCityId = row.merchantOperatingCityId,
+            createdAt = maybe now (.createdAt) mbRecord,
+            updatedAt = now
+          }
+  maybe (QUMISStudentDetails.create record) (const $ QUMISStudentDetails.updateByPrimaryKey record) mbRecord
+  pure record
+
+getStudentPassDetails :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> Environment.Flow PassAPI.StudentPassDetailsResp
+getStudentPassDetails (mbPersonId, merchantId) = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
+  mbRow <- QStudentPassDetails.findByPersonId personId
+  details <- forM (mbRow >>= \row -> if row.merchantId == merchantId then Just row else Nothing) $ \row -> do
+    mbRecord <- maybe (pure Nothing) QUMISStudentDetails.findById row.umisStudentDetailsId
+    pure
+      PassAPI.StudentPassDetailsAPIEntity
+        { id = row.id,
+          status = row.lookupStatus,
+          studentName = mbRecord >>= (.studentName),
+          instituteName = mbRecord >>= (.instituteName),
+          currentStatusOfStudent = textAsReceived <$> (mbRecord >>= (.currentStatusOfStudent)),
+          routePairs = row.routePairs,
+          numberOfStages = row.numberOfStages
+        }
+  pure PassAPI.StudentPassDetailsResp {details}

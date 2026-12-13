@@ -262,6 +262,33 @@ data StudentPassConfigAPIEntity = StudentPassConfigAPIEntity {maxRoutePairs :: K
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data StudentPassConfirmReq = StudentPassConfirmReq {optionId :: Kernel.Prelude.Int}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassDetailsAPIEntity = StudentPassDetailsAPIEntity
+  { currentStatusOfStudent :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
+    id :: Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails,
+    instituteName :: Data.Maybe.Maybe Data.Text.Text,
+    numberOfStages :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    routePairs :: [Domain.Types.StudentPassDetails.RoutePair],
+    status :: Domain.Types.StudentPassDetails.StudentPassDetailsStatus,
+    studentName :: Data.Maybe.Maybe Data.Text.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassDetailsResp = StudentPassDetailsResp {details :: Data.Maybe.Maybe StudentPassDetailsAPIEntity}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassLinkStatus
+  = NOT_LINKED
+  | LINKED_TO_YOU
+  | LINKED_TO_OTHER
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data StudentPassRouteCheckReq = StudentPassRouteCheckReq {destinationStopCode :: Data.Text.Text, passId :: Kernel.Types.Id.Id Domain.Types.Pass.Pass, sourceStopCode :: Data.Text.Text}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -275,5 +302,34 @@ data StudentPassRoutesReq = StudentPassRoutesReq {passId :: Kernel.Types.Id.Id D
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data StudentPassRoutesResp = StudentPassRoutesResp {amount :: Kernel.Types.Common.HighPrecMoney, numberOfStages :: Kernel.Prelude.Int}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassSendOtpReq = StudentPassSendOtpReq {mobileNumber :: Data.Text.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassUMISOption = StudentPassUMISOption
+  { academicYearOfJoining :: Data.Maybe.Maybe Data.Text.Text,
+    communicationAddressDistrict :: Data.Maybe.Maybe Data.Text.Text,
+    communicationAddressVillage :: Data.Maybe.Maybe Data.Text.Text,
+    communicationPostalAddress :: Data.Maybe.Maybe Data.Text.Text,
+    currentStatusOfStudent :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
+    emailId :: Data.Maybe.Maybe Data.Text.Text,
+    gender :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
+    instituteId :: Data.Maybe.Maybe Data.Text.Text,
+    instituteName :: Data.Maybe.Maybe Data.Text.Text,
+    linkStatus :: StudentPassLinkStatus,
+    optionId :: Kernel.Prelude.Int,
+    studentName :: Data.Maybe.Maybe Data.Text.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassVerifyOtpReq = StudentPassVerifyOtpReq {mobileNumber :: Data.Text.Text, otp :: Data.Text.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StudentPassVerifyOtpResp = StudentPassVerifyOtpResp {studentPassDetailsId :: Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

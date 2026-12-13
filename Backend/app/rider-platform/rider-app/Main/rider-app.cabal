@@ -1492,6 +1492,7 @@ library
       Domain.Types.TicketSubPlace
       Domain.Types.Translations
       Domain.Types.UiRiderConfig
+      Domain.Types.UMISStudentDetails
       Domain.Types.ValueAddNP
       Domain.Types.VehicleActionHistory
       Domain.Types.VehicleConfig
@@ -1674,6 +1675,7 @@ library
       Storage.Beam.TicketSubPlace
       Storage.Beam.Translations
       Storage.Beam.UiRiderConfig
+      Storage.Beam.UMISStudentDetails
       Storage.Beam.ValueAddNP
       Storage.Beam.VehicleActionHistory
       Storage.Beam.VehicleConfig
@@ -1939,6 +1941,7 @@ library
       Storage.Queries.TicketSubPlace
       Storage.Queries.Translations
       Storage.Queries.UiRiderConfig
+      Storage.Queries.UMISStudentDetails
       Storage.Queries.ValueAddNP
       Storage.Queries.VehicleActionHistory
       Storage.Queries.VehicleConfig

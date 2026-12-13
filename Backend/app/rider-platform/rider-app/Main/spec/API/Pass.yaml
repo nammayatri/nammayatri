@@ -25,6 +25,7 @@ imports:
   IssueMediaUploadRes: IssueManagement.Common.UI.Issue
   StudentPassDetails: Domain.Types.StudentPassDetails
   RoutePair: Domain.Types.StudentPassDetails
+  StudentPassDetailsStatus: Domain.Types.StudentPassDetails
 
 module: Pass
 types:
@@ -77,6 +78,50 @@ types:
     amount: HighPrecMoney
     numberOfStages: Int
     derive: "Show"
+
+  StudentPassSendOtpReq:
+    mobileNumber: Text
+
+  StudentPassVerifyOtpReq:
+    mobileNumber: Text
+    otp: Text
+
+  StudentPassVerifyOtpResp:
+    studentPassDetailsId: Id StudentPassDetails
+    derive: "Show"
+
+  StudentPassLinkStatus:
+    enum: "NOT_LINKED, LINKED_TO_YOU, LINKED_TO_OTHER"
+
+  StudentPassUMISOption:
+    optionId: Int
+    linkStatus: StudentPassLinkStatus
+    studentName: "Maybe !Text"
+    gender: Maybe TranslatedText
+    emailId: "Maybe !Text"
+    communicationPostalAddress: "Maybe !Text"
+    communicationAddressDistrict: "Maybe !Text"
+    communicationAddressVillage: "Maybe !Text"
+    currentStatusOfStudent: Maybe TranslatedText
+    instituteId: "Maybe !Text"
+    instituteName: "Maybe !Text"
+    academicYearOfJoining: "Maybe !Text"
+
+  StudentPassConfirmReq:
+    optionId: Int
+    derive: "Show"
+
+  StudentPassDetailsAPIEntity:
+    id: Id StudentPassDetails
+    status: StudentPassDetailsStatus
+    studentName: "Maybe !Text"
+    instituteName: "Maybe !Text"
+    currentStatusOfStudent: Maybe TranslatedText
+    routePairs: "[RoutePair]"
+    numberOfStages: Maybe Int
+
+  StudentPassDetailsResp:
+    details: Maybe StudentPassDetailsAPIEntity
 
   RoutePassAPIEntity:
     sourceStopCode: "Maybe !Text"
@@ -433,3 +478,43 @@ apis:
         type: StudentPassRoutesReq
       response:
         type: StudentPassRoutesResp
+
+  - POST:
+      endpoint: /studentPass/sendOtp
+      auth: TokenAuth
+      request:
+        type: StudentPassSendOtpReq
+      response:
+        type: APISuccess
+
+  - POST:
+      endpoint: /studentPass/verifyOtp
+      auth: TokenAuth
+      request:
+        type: StudentPassVerifyOtpReq
+      response:
+        type: StudentPassVerifyOtpResp
+
+  - POST:
+      endpoint: /studentPass/{studentPassDetailsId}/umisRecords
+      auth: TokenAuth
+      params:
+        studentPassDetailsId: Id StudentPassDetails
+      response:
+        type: "[StudentPassUMISOption]"
+
+  - POST:
+      endpoint: /studentPass/{studentPassDetailsId}/confirm
+      auth: TokenAuth
+      params:
+        studentPassDetailsId: Id StudentPassDetails
+      request:
+        type: StudentPassConfirmReq
+      response:
+        type: APISuccess
+
+  - GET:
+      endpoint: /studentPass/details
+      auth: TokenAuth
+      response:
+        type: StudentPassDetailsResp

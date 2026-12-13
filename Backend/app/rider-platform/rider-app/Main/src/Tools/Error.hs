@@ -1692,6 +1692,7 @@ data StudentPassError
   | StudentPassActivationLimitReached Int
   | StudentPassRouteNotAdherent
   | StudentVerificationServiceError Text
+  | StudentPassOptionsExpired
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''StudentPassError
@@ -1711,6 +1712,7 @@ instance IsBaseError StudentPassError where
     StudentPassActivationLimitReached limit -> Just $ "The student pass can be activated at most " <> show limit <> " times a day."
     StudentPassRouteNotAdherent -> Just "This bus is not on the student pass routes."
     StudentVerificationServiceError reason -> Just $ "Student verification failed: " <> reason
+    StudentPassOptionsExpired -> Just "The student records have expired. Fetch them again."
 
 instance IsHTTPError StudentPassError where
   toErrorCode = \case
@@ -1727,6 +1729,7 @@ instance IsHTTPError StudentPassError where
     StudentPassActivationLimitReached _ -> "STUDENT_PASS_ACTIVATION_LIMIT_REACHED"
     StudentPassRouteNotAdherent -> "STUDENT_PASS_ROUTE_NOT_ADHERENT"
     StudentVerificationServiceError _ -> "STUDENT_VERIFICATION_SERVICE_ERROR"
+    StudentPassOptionsExpired -> "STUDENT_PASS_OPTIONS_EXPIRED"
   toHttpCode = \case
     StudentPassOtpNotVerified -> E403
     StudentPassInvalidOtp -> E400
@@ -1741,5 +1744,6 @@ instance IsHTTPError StudentPassError where
     StudentPassActivationLimitReached _ -> E400
     StudentPassRouteNotAdherent -> E400
     StudentVerificationServiceError _ -> E503
+    StudentPassOptionsExpired -> E400
 
 instance IsAPIError StudentPassError

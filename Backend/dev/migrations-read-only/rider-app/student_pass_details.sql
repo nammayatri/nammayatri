@@ -1,19 +1,8 @@
 CREATE TABLE atlas_app.student_pass_details ();
 
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN academic_year_of_joining text ;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN applicable_route_ids text[] ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN communication_address_district text ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN communication_address_village text ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN communication_postal_address text ;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN current_status_of_student text ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN email_id_encrypted character varying(255) ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN email_id_hash bytea ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN gender text ;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN id character varying(36) NOT NULL;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN institute_id text ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN institute_name text ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN last_fetched_at timestamp with time zone NOT NULL;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN lookup_status text NOT NULL;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN merchant_id character varying(36) NOT NULL;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN merchant_operating_city_id character varying(36) NOT NULL;
@@ -22,8 +11,6 @@ ALTER TABLE atlas_app.student_pass_details ADD COLUMN mobile_number_hash bytea N
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN number_of_stages integer ;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN person_id character varying(36) NOT NULL;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN route_pairs jsonb ;
-ALTER TABLE atlas_app.student_pass_details ADD COLUMN student_name text ;
+ALTER TABLE atlas_app.student_pass_details ADD COLUMN umis_student_details_id character varying(36) ;
 ALTER TABLE atlas_app.student_pass_details ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_app.student_pass_details ADD PRIMARY KEY ( id);
-CREATE INDEX CONCURRENTLY student_pass_details_idx_person_id ON atlas_app.student_pass_details USING btree (person_id);
-CREATE INDEX CONCURRENTLY student_pass_details_idx_lookup_status_person_id ON atlas_app.student_pass_details USING btree (lookup_status, person_id);

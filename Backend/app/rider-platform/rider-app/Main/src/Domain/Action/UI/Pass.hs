@@ -34,6 +34,11 @@ module Domain.Action.UI.Pass
     isEnabledPassType,
     postStudentPassRoutesCheck,
     postStudentPassRoutes,
+    postStudentPassSendOtp,
+    postStudentPassVerifyOtp,
+    postStudentPassUmisRecords,
+    postStudentPassConfirm,
+    getStudentPassDetails,
   )
 where
 
@@ -2419,3 +2424,43 @@ postStudentPassRoutes ::
   PassAPI.StudentPassRoutesReq ->
   Environment.Flow PassAPI.StudentPassRoutesResp
 postStudentPassRoutes = StudentPass.saveStudentPassRoutes
+
+postStudentPassSendOtp ::
+  ( Kernel.Prelude.Maybe (Id.Id DP.Person),
+    Id.Id DM.Merchant
+  ) ->
+  PassAPI.StudentPassSendOtpReq ->
+  Environment.Flow APISuccess.APISuccess
+postStudentPassSendOtp = StudentPass.sendStudentPassOtp
+
+postStudentPassVerifyOtp ::
+  ( Kernel.Prelude.Maybe (Id.Id DP.Person),
+    Id.Id DM.Merchant
+  ) ->
+  PassAPI.StudentPassVerifyOtpReq ->
+  Environment.Flow PassAPI.StudentPassVerifyOtpResp
+postStudentPassVerifyOtp = StudentPass.verifyStudentPassOtp
+
+postStudentPassUmisRecords ::
+  ( Kernel.Prelude.Maybe (Id.Id DP.Person),
+    Id.Id DM.Merchant
+  ) ->
+  Id.Id DSPD.StudentPassDetails ->
+  Environment.Flow [PassAPI.StudentPassUMISOption]
+postStudentPassUmisRecords = StudentPass.getUMISRecords
+
+postStudentPassConfirm ::
+  ( Kernel.Prelude.Maybe (Id.Id DP.Person),
+    Id.Id DM.Merchant
+  ) ->
+  Id.Id DSPD.StudentPassDetails ->
+  PassAPI.StudentPassConfirmReq ->
+  Environment.Flow APISuccess.APISuccess
+postStudentPassConfirm = StudentPass.confirmUMISRecord
+
+getStudentPassDetails ::
+  ( Kernel.Prelude.Maybe (Id.Id DP.Person),
+    Id.Id DM.Merchant
+  ) ->
+  Environment.Flow PassAPI.StudentPassDetailsResp
+getStudentPassDetails = StudentPass.getStudentPassDetails

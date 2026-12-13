@@ -31,6 +31,7 @@ import qualified Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Tokenize as Tokenize
 import Kernel.External.Whatsapp.Interface as Whatsapp
 import Kernel.Prelude
+import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions)
 import qualified Text.Show as Show
 import Tools.Beam.UtilsTH
 import Utils.Common.JWT.Config as GW
@@ -52,9 +53,13 @@ data StudentVerificationProvider = UMIS
 data UMISConfig = UMISConfig
   { baseUrl :: BaseUrl,
     apiKey :: EncryptedField 'AsEncrypted Text,
-    maxMobileNumbersPerPerson :: Int,
+    maxMobileChanges :: Int,
+    mobileChangeWindowDays :: Int,
     otpExpirySeconds :: Int,
-    otpMaxAttempts :: Int
+    otpMaxAttempts :: Int,
+    sendOtpRateLimit :: APIRateLimitOptions,
+    verifyOtpFailureRateLimit :: APIRateLimitOptions,
+    umisRecordsRateLimit :: APIRateLimitOptions
   }
   deriving stock (Generic)
   deriving anyclass (FromJSON, ToJSON)
