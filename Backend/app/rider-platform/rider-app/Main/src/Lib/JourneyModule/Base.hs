@@ -772,15 +772,15 @@ addAllLegs journey mbOldJourneyLegs newJourneyLegs blacklistedServiceTiers black
           snappedLeg <- snapJourneyLegToNearestGate journeyLeg
           let originAddress = mkAddress (mbPrevJourneyLeg >>= (.toStopDetails)) journeyLeg.mode journey.fromLocation.address
           let destinationAddress = mkAddress (mbNextJourneyLeg >>= (.fromStopDetails)) journeyLeg.mode toLocation.address
-          void $ addTaxiLeg journey snappedLeg originAddress destinationAddress (upsertJourneyLegAction journeyLeg)
+          void $ measureLatency (addTaxiLeg journey snappedLeg originAddress destinationAddress (upsertJourneyLegAction journeyLeg)) ("addLeg taxi " <> show journeyLeg.sequenceNumber)
         DTrip.Metro -> do
-          void $ addMetroLeg journey journeyLeg (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass
+          void $ measureLatency (addMetroLeg journey journeyLeg (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) ("addLeg metro " <> show journeyLeg.sequenceNumber)
         DTrip.Subway -> do
           void $ measureLatency (addSubwayLeg journey journeyLeg (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) ("addSubwayLeg leg: " <> show journeyLeg.sequenceNumber)
         DTrip.Walk ->
-          upsertJourneyLegAction journeyLeg journeyLeg.id.getId
-        DTrip.Bus -> addBus journeyLeg
-        DTrip.SharedCab -> addBus journeyLeg
+          measureLatency (upsertJourneyLegAction journeyLeg journeyLeg.id.getId) ("addLeg walk upsert " <> show journeyLeg.sequenceNumber)
+        DTrip.Bus -> measureLatency (addBus journeyLeg) ("addLeg bus " <> show journeyLeg.sequenceNumber)
+        DTrip.SharedCab -> measureLatency (addBus journeyLeg) ("addLeg sharedCab " <> show journeyLeg.sequenceNumber)
   where
     addBus journeyLeg = void $ addBusLeg journey journeyLeg journeyLeg.userBookedBusServiceTierType (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass
     upsertJourneyLegAction :: JL.SearchRequestFlow m r c => DJourneyLeg.JourneyLeg -> Text -> m ()
@@ -1644,8 +1644,8 @@ generateJourneyInfoResponse journey legs = do
               quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId quote.id
               pure $ Just (FRFSUtils.mkFareParameters (FRFSUtils.mkCategoryPriceItemFromQuoteCategories quoteCategories)).totalPrice.amount
             _ -> pure Nothing
-          logics <- SOffer.getCumulativeOfferLogics journey.merchantOperatingCityId
-          SOffer.cumulativeOfferForDisplay logics journey.merchantId journey.riderId journey.merchantOperatingCityId DOrder.FRFSMultiModalBooking (mkPrice mbCurrency estimatedMinFareAmount) mbOrderAmount mbOfferSegment Nothing legs Nothing
+          logics <- measureLatency (SOffer.getCumulativeOfferLogics journey.merchantOperatingCityId) "generateJourneyInfo offerLogics"
+          measureLatency (SOffer.cumulativeOfferForDisplay logics journey.merchantId journey.riderId journey.merchantOperatingCityId DOrder.FRFSMultiModalBooking (mkPrice mbCurrency estimatedMinFareAmount) mbOrderAmount mbOfferSegment Nothing legs Nothing) "generateJourneyInfo offerDisplay"
       )
       >>= \case
         Left _ -> return Nothing

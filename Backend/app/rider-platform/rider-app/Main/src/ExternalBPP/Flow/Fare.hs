@@ -29,7 +29,7 @@ measureFareApiLatency label action = do
   startTime <- getCurrentTime
   result <- action
   endTime <- getCurrentTime
-  logInfo $ label <> " Latency: " <> show (diffUTCTime endTime startTime) <> " seconds"
+  logInfo $ "[MMLatency] " <> label <> " Latency: " <> show (diffUTCTime endTime startTime) <> " seconds"
   return result
 
 getFares :: (CoreMetrics m, CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r, ServiceFlow m r, Metrics.HasBAPMetrics m r, HasShortDurationRetryCfg r c, HasMasterCloudForwarder r) => Id Person -> Id Merchant -> Id MerchantOperatingCity -> IntegratedBPPConfig -> CallAPI.FareRoute -> Spec.VehicleCategory -> Maybe Spec.ServiceTierType -> Maybe Text -> [Spec.ServiceTierType] -> [DFRFSQuote.FRFSQuoteType] -> Bool -> Bool -> m (Bool, [FRFSFare])

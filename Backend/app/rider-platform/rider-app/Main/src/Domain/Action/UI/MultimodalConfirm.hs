@@ -218,8 +218,11 @@ runAction journeyId action = do
   if journeyId.getId == ""
     then action
     else do
+      t0 <- getCurrentTime
       JMU.measureLatency
-        ( Redis.withWaitAndLockRedis lockKey 10 5000 $
+        ( Redis.withWaitAndLockRedis lockKey 10 5000 $ do
+            t1 <- getCurrentTime
+            logInfo $ "[MMLatency] runAction lockWait Latency: " <> show (diffUTCTime t1 t0) <> " seconds"
             action
         )
         ("runAction withWaitAndLockRedis journeyId: " <> journeyId.getId)
@@ -264,7 +267,7 @@ postMultimodalInitiateSimpl ::
 postMultimodalInitiateSimpl journeyLegs journey blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass = do
   runAction journey.id $ do
     JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "addAllLegs"
-    JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED
+    JMU.measureLatency (JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED) "initiateSimpl updateJourneyStatus"
     legs <- JMU.measureLatency (JM.getAllLegsInfo journey.riderId journey.id) "JM.getAllLegsInfo"
     JMU.measureLatency (generateJourneyInfoResponse journey legs) "generateJourneyInfoResponse"
 
