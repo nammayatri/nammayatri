@@ -280,11 +280,12 @@ cutLoop env landed line (from, to) = do
 -- | The route with the loops 'cutLoops' left cut out from where it leaves the quote to where it rejoins it, and the
 -- quote's road put in their place ('repairBetween'). Reaches a wide way round, which never passes the same place
 -- twice. Only stretches 'quoteCutExtraMeters' longer than the quote, the 'maxRepairs' longest. @leastCovered@ is the
--- coverage the route must keep; @landed@ are the matched points, if the route wasn't cut.
+-- coverage the route must keep, also once it is matched again for its turns; @landed@ are the matched points, if the
+-- route wasn't cut.
 cutOffQuote :: ServiceFlow m r => MatchEnv -> Double -> MatchedPoints -> MatchedRoute -> m MatchedRoute
 cutOffQuote env leastCovered landed best = do
   hasTime <- withinTime env
-  if loopCount env landed best.points == (0, 0) || null stretches || not hasTime
+  if fst (loopCount env landed best.points) == 0 || null stretches || not hasTime
     then pure best
     else do
       -- back to front, so cutting one stretch doesn't move the ones before it
@@ -303,7 +304,7 @@ cutOffQuote env leastCovered landed best = do
 cutStretch :: ServiceFlow m r => MatchEnv -> Double -> MatchedPoints -> (Line, Maybe Double) -> OffQuote -> m (Line, Maybe Double)
 cutStretch env leastCovered landed (line, uncutFrom) stretch = maybe (line, uncutFrom) (\(_, cut, from) -> (cut, Just from)) <$> go Nothing quoteCutWidths
   where
-    before = loopCount env landed line
+    before = quoteCutLoops env landed line
     go best [] = pure best
     go best (meters : wider) = do
       hasTime <- withinTime env
@@ -314,7 +315,7 @@ cutStretch env leastCovered landed (line, uncutFrom) stretch = maybe (line, uncu
           let best' = case (best, mbCut) of
                 (Just (loops, _, _), Just (newLoops, _, _)) | loops <= newLoops -> best
                 _ -> mbCut <|> best
-          if maybe False (\(loops, _, _) -> fst loops == 0) best' then pure best' else go best' wider
+          if maybe False (\(loops, _, _) -> loopsLeft loops == 0) best' then pure best' else go best' wider
     cutWider meters = do
       let from = max 0 (stretch.routeFrom - meters)
           widened = stretch.routeTo + meters
@@ -322,19 +323,25 @@ cutStretch env leastCovered landed (line, uncutFrom) stretch = maybe (line, uncu
           (kept, _) = splitAtMeters env.quote from line
           (_, rest) = splitAtMeters env.quote to line
           quoted = lineBetween env.quote (stretch.quoteFrom - meters) (stretch.quoteTo + meters) env.quote.quotedPoints
-          missed = thinTo maxMatchPoints (insideEnds (dropCloserThan quoteCutSpacingMeters quoted))
+          missed = insideEnds (resampleLine env.quote quoteCutSpacingMeters maxMatchPoints quoted)
       case (lastMay kept, headMay rest) of
         (Just a, Just b) | to > from -> do
           mbJoin <- repairBetween env a b missed
           pure $ do
             joined <- mbJoin
             let cut = withoutLast kept <> joined <> drop 1 rest
-                loops = loopCount env landed cut
+                loops = quoteCutLoops env landed cut
             guard (coverage env.quote cut >= leastCovered && lineMeters cut <= lineMeters line && loops < before)
             Just (loops, cut, from)
         _ -> pure Nothing
     withoutLast xs = take (length xs - 1) xs
     insideEnds = drop 1 . withoutLast
+    loopsLeft = maybe 0 fst . listToMaybe
+
+-- | The loops 'cutStretch' compares: found without the matched points, then with them (the same once the route was
+-- cut), so a cut must first leave fewer loops that need no matched points.
+quoteCutLoops :: MatchEnv -> MatchedPoints -> Line -> [(Int, Int)]
+quoteCutLoops env landed line = [loopCount env [] line, loopCount env landed line]
 
 -- | How much further than the quote a stretch off it must be for 'cutOffQuote' to cut it.
 quoteCutExtraMeters :: Double
@@ -344,7 +351,7 @@ quoteCutExtraMeters = 40
 quoteCutWidths :: [Double]
 quoteCutWidths = [0, 60, 150, 300]
 
--- | The spacing of the quote's points sent to repair a cut.
+-- | The spacing of the quote's points sent to repair a cut (see 'resampleLine').
 quoteCutSpacingMeters :: Double
 quoteCutSpacingMeters = 40
 

@@ -72,6 +72,11 @@ tests =
         let part = lineBetween quote 1000 1500 straight
         isAbout 500 (lineMeters part)
         map (metersBetween start) (take 1 part <> take 1 (reverse part)) `isAboutAll` [1000, 1500],
+      testCase "a line is spread into evenly spaced points, with both ends" $ do
+        let spread = resampleLine quote 40 400 [start, move start east 1020]
+        length spread @?= 26
+        map (metersBetween start) (take 1 (drop 1 spread) <> take 1 (reverse spread)) `isAboutAll` [40.8, 1020]
+        length (resampleLine quote 40 10 straight) @?= 10,
       testCase "simplifying keeps the bends and drops the straights" $
         length (simplifyLine 12 (walk start [(east, 1000), (north, 500), (east, 1000)])) @?= 4,
       testCase "thinning keeps both ends" $ do

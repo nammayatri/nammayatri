@@ -41,6 +41,7 @@ module SharedLogic.Navigation.RouteChecks
     thinTo,
     splitAtMeters,
     lineBetween,
+    resampleLine,
   )
 where
 
@@ -546,3 +547,16 @@ splitAtMeters quote meters points = go meters (zip points (flatten quote points)
 -- | The part of a line between two distances along it, both ends included.
 lineBetween :: SearchRoute -> Double -> Double -> Line -> Line
 lineBetween quote fromMeters toMeters points = fst (splitAtMeters quote (toMeters - max 0 fromMeters) (snd (splitAtMeters quote fromMeters points)))
+
+-- | Points evenly spread along a line, about @spacing@ metres apart and at most @maxPoints@, both ends kept: a uniform
+-- trace of it whatever its own points are.
+resampleLine :: SearchRoute -> Double -> Int -> Line -> Line
+resampleLine quote spacing maxPoints points = case (points, lastMay points) of
+  (_ : _ : _, Just end) | total > 0 -> mapMaybe pointAt [0 .. segments - 1] <> [end]
+  _ -> points
+  where
+    -- on the flat map, as 'splitAtMeters' measures
+    total = fromMaybe 0 (lastMay (metersTo (flatten quote points)))
+    segments = max 1 (min (floor (total / spacing)) (maxPoints - 1))
+    pointAt :: Int -> Maybe Maps.LatLong
+    pointAt i = lastMay (fst (splitAtMeters quote (total * fromIntegral i / fromIntegral segments) points))
