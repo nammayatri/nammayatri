@@ -391,6 +391,7 @@ library
       Domain.Action.UI.NearestRoad
       Domain.Action.UI.NyRegularSubscription
       Domain.Action.UI.Offers
+      Domain.Action.UI.OnePass
       Domain.Action.UI.OpenMeter
       Domain.Action.UI.ParkingBooking
       Domain.Action.UI.PartnerBookingStatement
@@ -484,6 +485,7 @@ library
       Domain.Types.HotSpot
       Domain.Types.LocationAddress
       Domain.Types.MerchantOnboarding.Handler
+      Domain.Types.OnePassJourney
       Domain.Types.PassOverrideConfig
       Domain.Types.RentalsIntercityCache
       Domain.Types.RewardContext
@@ -633,6 +635,7 @@ library
       SharedLogic.FavouriteBusSchedule
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout
+      SharedLogic.Finance.PassPoints
       SharedLogic.Finance.Rails
       SharedLogic.Finance.RidePayment
       SharedLogic.FRFSCancel
@@ -678,6 +681,7 @@ library
       SharedLogic.Offer
       SharedLogic.OfferSegment
       SharedLogic.OfferTypes
+      SharedLogic.OnePass
       SharedLogic.OpenMeter
       SharedLogic.OTP
       SharedLogic.Pass.Eligibility
@@ -721,6 +725,7 @@ library
       SharedLogic.Scheduler.Jobs.MetroBusinessHour
       SharedLogic.Scheduler.Jobs.NyRegularInstance
       SharedLogic.Scheduler.Jobs.NyRegularMaster
+      SharedLogic.Scheduler.Jobs.OnePassSweep
       SharedLogic.Scheduler.Jobs.PartnerInvoiceDataExport
       SharedLogic.Scheduler.Jobs.PassExpiryReminderMaster
       SharedLogic.Scheduler.Jobs.PaymentOrderStatusCheck
@@ -1126,6 +1131,7 @@ library
       API.Action.UI.NearestRoad
       API.Action.UI.NyRegularSubscription
       API.Action.UI.Offers
+      API.Action.UI.OnePass
       API.Action.UI.OpenMeter
       API.Action.UI.ParkingBooking
       API.Action.UI.PartnerBookingStatement
@@ -1293,6 +1299,7 @@ library
       API.Types.UI.NearbyDrivers
       API.Types.UI.NearestRoad
       API.Types.UI.NyRegularSubscription
+      API.Types.UI.OnePass
       API.Types.UI.OpenMeter
       API.Types.UI.ParkingBooking
       API.Types.UI.PartnerBookingStatement

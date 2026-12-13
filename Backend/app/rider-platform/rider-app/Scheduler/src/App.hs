@@ -69,6 +69,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
 import "rider-app" SharedLogic.Scheduler.Jobs.MetroBusinessHour
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularInstance
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularMaster
+import "rider-app" SharedLogic.Scheduler.Jobs.OnePassSweep
 import "rider-app" SharedLogic.Scheduler.Jobs.PartnerInvoiceDataExport
 import "rider-app" SharedLogic.Scheduler.Jobs.PassExpiryReminderMaster
 import "rider-app" SharedLogic.Scheduler.Jobs.PaymentOrderStatusCheck
@@ -181,6 +182,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env frfsSeatHoldReaper
           & putJobHandlerInListWrapper flowRt env partnerInvoiceDataExportJob
           & putJobHandlerInListWrapper flowRt env dailyPassStatusUpdate
+          & putJobHandlerInListWrapper flowRt env onePassSweep
           & putJobHandlerInListWrapper flowRt env runSettlementReportIngestionJob
           & putJobHandlerInListWrapper flowRt env reconcileRewardInflight
           & putJobHandlerInListWrapper flowRt env bookingDepositExpiryJob

@@ -8,6 +8,7 @@ module Domain.Action.UI.Pass
     getMultimodalPassListUtil,
     postMultimodalPassVerify,
     passOrderStatusHandler,
+    grantOnePassPointsIfApplicable,
     postMultimodalPassSwitchDeviceId,
     postMultimodalPassResetDeviceSwitchCount,
     getMultimodalPassTransactions,
@@ -100,6 +101,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.JourneyLeg.Common.FRFSJourneyUtils as FRFSJourneyUtils
 import qualified Lib.JourneyModule.Utils as JLU
 import qualified Lib.Payment.Domain.Action as DPayment
@@ -113,6 +115,7 @@ import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.External.Nandi.Types
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSUtils as FRFSUtils
+import qualified SharedLogic.Finance.PassPoints as PassPoints
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import SharedLogic.Offer as SOffer
@@ -392,6 +395,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
                   preferredSource = Nothing,
                   currentPaymentOrderId = Nothing,
                   activatedAt = Nothing,
+                  savedJourneys = Nothing,
                   createdAt = now,
                   updatedAt = now
                 }
@@ -1290,7 +1294,7 @@ passTypeLabel = maybe "UNKNOWN" show
 
 -- Webhook Handler for Pass Payment Status Updates
 passOrderStatusHandler ::
-  (HasFlowEnv m r '["smsCfg" ::: SmsConfig, "kafkaProducerTools" ::: KafkaProducerTools], MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, Redis.HedisFlow m r, HasBAPMetrics m r) =>
+  (HasFlowEnv m r '["smsCfg" ::: SmsConfig, "kafkaProducerTools" ::: KafkaProducerTools], MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, Redis.HedisFlow m r, HasBAPMetrics m r, FinanceBeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
   Id.Id DOrder.PaymentOrder ->
   Id.Id DM.Merchant ->
   Payment.TransactionStatus ->
@@ -1386,6 +1390,12 @@ passOrderStatusHandler paymentOrderId _merchantId status = do
             when (passStatus `elem` activeLikeStatuses) $ do
               when (isJust purchasedPassPayment.profilePicture) $ QPurchasedPass.updateProfilePictureById purchasedPassPayment.profilePicture purchasedPass.id
               void $ withTryCatch "passOrderStatusHandler:registerHasPass" (FRFSPassOverride.registerHasPass purchasedPass.personId purchasedPassPayment.endDate)
+              -- Active only, never PreBooked: the purse is shared across every term of this pass, so
+              -- crediting a term that has not started would let the term running today spend next
+              -- month's allowance. A pre-booked term is granted when DailyPassStatusUpdate activates
+              -- it, and the One Pass sweep backstops both.
+              when (passStatus == DPurchasedPass.Active) $
+                void $ withTryCatch "passOrderStatusHandler:grantOnePassPoints" (grantOnePassPointsIfApplicable purchasedPassPayment)
               -- Don't touch passPhotoMediaId here: the async upload writes it to the payment row,
               -- and the pass-list reconcile (updatePurchasedPass) is the single owner that projects
               -- it onto the pass at each transition — so the webhook never races the upload for it.
@@ -1434,6 +1444,32 @@ passOrderStatusHandler paymentOrderId _merchantId status = do
           buildSmsReq <- MessageBuilder.buildPassSuccessMessage merchantOpCityId person.language $ MessageBuilder.BuildPassSuccessMessage {passName}
           Sms.sendSMS merchantId merchantOpCityId (buildSmsReq phoneNumberWithCountryCode)
             >>= Sms.checkSmsResult
+
+-- | Credit a One Pass purse for a term that has just become usable. A no-op for any other kind of
+-- pass, so every pass activation path can call it unconditionally.
+--
+-- Idempotent on the term id, which is what lets the purchase webhook, the daily activation job and
+-- the One Pass sweep all call it while only the first grant lands.
+grantOnePassPointsIfApplicable ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    Redis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r
+  ) =>
+  DPurchasedPassPayment.PurchasedPassPayment ->
+  m ()
+grantOnePassPointsIfApplicable term = do
+  mbEntry <- case term.passId of
+    Nothing -> pure Nothing
+    Just passId -> CQPass.findById passId >>= maybe (pure Nothing) (FRFSPassOverride.entryForPayment term)
+  case FRFSPassOverride.entryPoints =<< mbEntry of
+    Nothing -> pure ()
+    Just _ ->
+      PassPoints.grantPoints term >>= \case
+        Left err -> logError $ "Pass: One Pass grant refused termId=" <> term.id.getId <> " err=" <> show err
+        Right _ -> pure ()
 
 updatePurchasedPass ::
   ( MonadFlow m,

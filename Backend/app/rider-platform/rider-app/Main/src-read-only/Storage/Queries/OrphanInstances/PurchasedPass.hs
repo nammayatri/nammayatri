@@ -4,6 +4,7 @@
 module Storage.Queries.OrphanInstances.PurchasedPass where
 
 import qualified BecknV2.FRFS.Enums
+import qualified Data.Aeson
 import qualified Domain.Types.PurchasedPass
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
@@ -12,6 +13,7 @@ import qualified Kernel.Prelude
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import qualified Kernel.Utils.JSON
 import qualified Storage.Beam.PurchasedPass as Beam
 
 instance FromTType' Beam.PurchasedPass Domain.Types.PurchasedPass.PurchasedPass where
@@ -44,6 +46,7 @@ instance FromTType' Beam.PurchasedPass Domain.Types.PurchasedPass.PurchasedPass 
             preferredDestination = preferredDestination,
             preferredSource = preferredSource,
             profilePicture = profilePicture,
+            savedJourneys = savedJourneys >>= Kernel.Utils.JSON.valueToMaybe,
             startDate = startDate,
             status = status,
             usedTripCount = usedTripCount,
@@ -81,6 +84,7 @@ instance ToTType' Beam.PurchasedPass Domain.Types.PurchasedPass.PurchasedPass wh
         Beam.preferredDestination = preferredDestination,
         Beam.preferredSource = preferredSource,
         Beam.profilePicture = profilePicture,
+        Beam.savedJourneys = Data.Aeson.toJSON <$> savedJourneys,
         Beam.startDate = startDate,
         Beam.status = status,
         Beam.usedTripCount = usedTripCount,
