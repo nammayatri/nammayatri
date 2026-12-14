@@ -2987,7 +2987,7 @@ postDriverFleetVerifyJoiningOtp merchantShortId opCity fleetOwnerId mbAuthId mbR
       SOnboardingComms.guardFleetMovesDriver transporterConfig (fleetRequestorActor mbRequestorId fleetOwner mbOperator) person
       SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
         SA.endDriverAssociations merchantOpCityId transporterConfig person
-        when (merchant.overwriteAssociation == Just True) $
+        when (transporterConfig.blockDriverOwnRCForFleetDrivers == Just True || merchant.overwriteAssociation == Just True) $
           DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig DomainRC.All person.id
         void $ DRBReg.verify authId True fleetOwnerId (mbOperator <&> (.id)) transporterConfig Common.AuthVerifyReq {otp = req.otp, deviceToken = deviceToken, isOnboardingFlow = Nothing}
         whenJust mbOperator $ \referredOperator ->
@@ -3032,7 +3032,7 @@ linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorA
   SOnboardingComms.guardFleetMovesDriver transporterConfig requestorActor person
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
     SA.endDriverAssociations merchantOpCityId transporterConfig person
-    when (merchant.overwriteAssociation == Just True) $
+    when (transporterConfig.blockDriverOwnRCForFleetDrivers == Just True || merchant.overwriteAssociation == Just True) $
       DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig DomainRC.All person.id
     QFDV.createFleetDriverAssociationWithLTSSync person.id (Id fleetOwnerId) Nothing (Just person.merchantId) (Just person.merchantOperatingCityId)
     SOnboardingComms.setOnboardingAsWithoutLock transporterConfig person DI.FLEET_DRIVER
@@ -4603,7 +4603,7 @@ acceptDriverRequest merchant merchantOpCityId transporterConfig driver fleetDriv
     SA.endDriverAssociationsKeepingInviteFrom merchantOpCityId transporterConfig driver (Just (Id fleetOwnerId))
     QFDV.approveFleetDriverAssociation fleetDriverAssociation.id driverId (Id fleetOwnerId) reason
     SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DI.FLEET_DRIVER
-    when (merchant.overwriteAssociation == Just True) $ do
+    when (transporterConfig.blockDriverOwnRCForFleetDrivers == Just True || merchant.overwriteAssociation == Just True) $ do
       DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig DomainRC.All driverId
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOpCityId
     when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
