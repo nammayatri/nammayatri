@@ -880,7 +880,7 @@ postFrfsFleetOperatorSubmitInspection (mbPersonId, _merchantId, merchantOpCityId
         { idempotencyKey = idempotencyKey,
           busId = busId,
           gtfsId = mbGtfsId,
-          routeId = Nothing,
+          routeId = mbRouteId,
           depotId = Nothing,
           checklistItems = req.checklistItems,
           overallNote = req.overallNote,

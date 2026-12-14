@@ -141,7 +141,7 @@ buildMapsServiceConfig = \case
     googleKey' <- encrypt googleKey
     pure . Maps.GoogleConfig $ Maps.GoogleCfg {googleKey = googleKey', googleGeocodeUrl = Nothing, ..}
   OSRMConfigUpdateReq OSRMCfgUpdateReq {..} -> do
-    pure . Maps.OSRMConfig $ Maps.OSRMCfg {radiusDeviation = (distanceToMeters <$> radiusDeviationWithUnit) <|> radiusDeviation, trafficConfig = mkOSRMTrafficConfig <$> trafficConfig, ..}
+    pure . Maps.OSRMConfig $ Maps.OSRMCfg {radiusDeviation = (distanceToMeters <$> radiusDeviationWithUnit) <|> radiusDeviation, trafficConfig = mkOSRMTrafficConfig <$> trafficConfig, osrmPermissiveUrl = Nothing, ..}
   MMIConfigUpdateReq MMICfgUpdateReq {..} -> do
     mmiAuthSecret' <- encrypt mmiAuthSecret
     mmiApiKey' <- encrypt mmiApiKey
