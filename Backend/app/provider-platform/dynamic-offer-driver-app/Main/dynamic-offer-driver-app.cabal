@@ -432,6 +432,8 @@ library
       Domain.Action.UI.DriverProfileQuestions
       Domain.Action.UI.DriverProfileSummary
       Domain.Action.UI.DriverReferral
+      Domain.Action.UI.DriverRideRequestList
+      Domain.Action.UI.DriverRideRequestStats
       Domain.Action.UI.DriverSafetySettings
       Domain.Action.UI.DriverTag
       Domain.Action.UI.DriverWallet
@@ -1034,6 +1036,7 @@ library
       Storage.CachedQueries.WhiteListOrg
       Storage.Clickhouse.Booking
       Storage.Clickhouse.BppTransactionJoin
+      Storage.Clickhouse.ColumnValues
       Storage.Clickhouse.DailyStats
       Storage.Clickhouse.DriverEdaKafka
       Storage.Clickhouse.DriverFee
@@ -1055,6 +1058,7 @@ library
       Storage.Clickhouse.Ride
       Storage.Clickhouse.RideDetails
       Storage.Clickhouse.SearchRequest
+      Storage.Clickhouse.SearchRequestDetails
       Storage.Clickhouse.SearchRequestForDriver
       Storage.Clickhouse.SubscriptionPurchase
       Storage.Clickhouse.Vehicle
@@ -1433,6 +1437,8 @@ library
       API.Action.UI.DriverOnboardingV2
       API.Action.UI.DriverProfile
       API.Action.UI.DriverProfileQuestions
+      API.Action.UI.DriverRideRequestList
+      API.Action.UI.DriverRideRequestStats
       API.Action.UI.DriverSafetySettings
       API.Action.UI.DriverTag
       API.Action.UI.DriverWallet
@@ -1646,6 +1652,8 @@ library
       API.Types.UI.DriverOnboardingV2
       API.Types.UI.DriverProfile
       API.Types.UI.DriverProfileQuestions
+      API.Types.UI.DriverRideRequestList
+      API.Types.UI.DriverRideRequestStats
       API.Types.UI.DriverSafetySettings
       API.Types.UI.DriverTag
       API.Types.UI.DriverWallet
