@@ -344,6 +344,11 @@ search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfi
 syncSearchTimeoutMicros :: ET.Microseconds
 syncSearchTimeoutMicros = ET.Microseconds 5000000 -- 5 seconds
 
+-- | How long the quote step waits for the prefetch it started before the driver call. It is normally
+-- done by then; past this the step redoes the reads itself instead of holding up the whole search.
+quotesPrefetchTimeoutMicros :: ET.Microseconds
+quotesPrefetchTimeoutMicros = ET.Microseconds 1000000 -- 1 second
+
 withDpInputsPublishTag :: DSearch.SearchRes -> DSearch.SearchRes
 withDpInputsPublishTag res =
   res {DSearch.taggings = addPublishTag <$> res.taggings}
@@ -592,12 +597,12 @@ trySyncSearch dSearchRes becknTaxiReqV2 mbDpPublishKey = do
       case eProc of
         Right (Just onSearchResult) -> do
           let DOnSearch.OnSearchResult {searchRequest, estimates, quotes, riderConfig, fareBreakupsByEntityId} = onSearchResult
-          -- Already done in the common case; a failed prefetch is redone inside the quote step.
+          -- Already done in the common case; a failed or late prefetch is redone inside the quote step.
           mbPrefetch <- withTimeAPI "rideSearch" "awaitQuotesPrefetch" $
-            L.await Nothing prefetch >>= \case
+            L.await (Just quotesPrefetchTimeoutMicros) prefetch >>= \case
               Right p -> pure (Just p)
               Left e -> do
-                logWarning $ "sync_search quotes prefetch failed for txn " <> txnId <> ": " <> T.pack (show e) <> "; redoing it inline"
+                logWarning $ "sync_search quotes prefetch failed or timed out for txn " <> txnId <> ": " <> T.pack (show e) <> "; redoing it inline"
                 pure Nothing
           eQuotes <- withTryCatch "getQuotesInline" $ withTimeAPI "rideSearch" "getQuotesFromInMemory" $ DQuote.getQuotesFromInMemory searchRequest estimates quotes riderConfig fareBreakupsByEntityId mbPrefetch
           case eQuotes of

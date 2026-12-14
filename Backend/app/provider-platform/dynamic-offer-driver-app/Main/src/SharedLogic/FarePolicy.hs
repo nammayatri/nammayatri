@@ -47,6 +47,7 @@ import Domain.Types.TransporterConfig (TransporterConfig (isDynamicPricingQARCal
 import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleServiceTier as DVST
 import Domain.Utils (mapConcurrently)
+import qualified EulerHS.Language as L
 import GHC.Float (int2Double)
 import Kernel.Prelude
 import Kernel.Randomizer
@@ -369,10 +370,15 @@ getAllFarePoliciesProduct mbPricingTime merchantId merchantOpCityId isDashboard 
       _ -> pure []
   -- Per-search reads every fare product below would otherwise repeat ('PrefetchedPricingReads').
   -- The dynamic-pricing rules are fetched only when some fare product can run them: same
-  -- version, DP switch and trip-category guard as 'runDynamicPricingLogic''.
+  -- version, DP switch and trip-category guard as 'runDynamicPricingLogic''. Under the surge
+  -- engine (useSurgeConfigPricing) initial pricing never runs them (a surge table applies, or
+  -- the price is static), so those cities skip the read.
   prefetchedReads <- withTimeAPI "farePolicy" "prefetchPricingReads" $ do
     mbPinned <- prefetchOrLog "pinnedFareAdjustments" $ SFA.resolvePinnedFareAdjustments mbTransactionId
-    let dynamicPricingLogicCanRun = transporterConfig.isDynamicPricingQARCalEnabled == Just True && congestionModelApplies tripCategory
+    let dynamicPricingLogicCanRun =
+          transporterConfig.isDynamicPricingQARCalEnabled == Just True
+            && congestionModelApplies tripCategory
+            && transporterConfig.useSurgeConfigPricing /= Just True
     mbLogics <- case mbAppDynamicLogicVersion of
       Just version | dynamicPricingLogicCanRun -> prefetchOrLog "dynamicPricingLogics" $ do
         now <- getCurrentTime -- not used when a version is given: the rules depend only on the version
@@ -1271,10 +1277,20 @@ getCongestionAndRain geohash distanceBin cityId = do
   -- The congestion and rain values have different types, so read them as raw JSON
   -- values and decode each by its own type below.
   found <- mGetClusterWithMigrationFallback @A.Value (currentKeys <> pastKeys <> [rainKey])
-  let pick :: FromJSON a => [Text] -> Maybe a
-      pick keys = listToMaybe $ mapMaybe (\k -> Map.lookup k found >>= resultToMaybe . A.fromJSON) keys
-      resultToMaybe = \case A.Success v -> Just v; A.Error _ -> Nothing
-  pure (pick currentKeys, pick pastKeys, pick [rainKey])
+  (,,) <$> firstDecoded found currentKeys <*> firstDecoded found pastKeys <*> firstDecoded found [rainKey]
+
+-- | The first of the keys, in order, whose value decodes as the wanted type. Like 'Hedis.get', a
+-- value that is there but does not decode is logged and deleted, and the next key is tried.
+firstDecoded :: (FromJSON a, MonadFlow m, CacheFlow m r) => Map.Map Text A.Value -> [Text] -> m (Maybe a)
+firstDecoded _ [] = pure Nothing
+firstDecoded found (k : ks) = case Map.lookup k found of
+  Nothing -> firstDecoded found ks
+  Just v -> case A.fromJSON v of
+    A.Success decoded -> pure (Just decoded)
+    A.Error err -> do
+      logError $ "dynamic_pricing: value of Redis key " <> k <> " did not decode (" <> T.pack err <> "); deleting it"
+      Hedis.withCrossAppRedis (Hedis.del k)
+      firstDecoded found ks
 
 -- | All Redis-derived inputs (plus the random toss) that the dynamic-pricing
 -- logic consumes. congestion / rain / toss are independent of vehicleCategory;
@@ -1440,18 +1456,24 @@ buildDynamicPricingInputs ::
   m [(Maybe DVC.VehicleCategory, DynamicPricingInputs)]
 buildDynamicPricingInputs now location radius mbDropQARConfig geohash mbToLocGeohash distance cityId vehicleCategories = do
   -- The shared part and every category's part are independent Redis reads: run them
-  -- together. 'mapConcurrently' silently drops a branch that threw, so a short result is
-  -- turned back into an error rather than priced on partial inputs.
+  -- together. 'mapConcurrently' would silently drop a branch that threw, so each branch is
+  -- awaited here and a failed one is turned back into an error that carries its cause,
+  -- rather than pricing on partial inputs.
   let categories = List.nub vehicleCategories
       fetchPart = \case
         Nothing -> Left <$> fetchSharedDynamicPricingInputs geohash (getDistanceBin distance) cityId
         Just vehicleCategory -> Right . (vehicleCategory,) <$> fetchCategoryDynamicPricingInputs now location radius mbDropQARConfig geohash mbToLocGeohash distance cityId vehicleCategory
-  parts <- mapConcurrently fetchPart (Nothing : map Just categories)
-  let shareds = lefts parts
+  awaitables <- mapM (awaitableFork "buildDynamicPricingInputs" . fetchPart) (Nothing : map Just categories)
+  results <- mapM (L.await Nothing) awaitables
+  let failures = lefts results
+      parts = rights results
+      shareds = lefts parts
       categoryInputs = rights parts
+  unless (null failures) $
+    throwError $ InternalError $ "buildDynamicPricingInputs: a dynamic pricing input fetch failed: " <> T.intercalate "; " (map (T.pack . show) failures)
   case shareds of
     [shared] | List.length categoryInputs == List.length categories -> pure $ map (\(vehicleCategory, categoryInput) -> (vehicleCategory, mkDynamicPricingInputs shared categoryInput)) categoryInputs
-    _ -> throwError $ InternalError "buildDynamicPricingInputs: a dynamic pricing input fetch failed"
+    _ -> throwError $ InternalError "buildDynamicPricingInputs: the dynamic pricing inputs came back incomplete"
 
 -- | Phase-4 surge entrypoint (docs/backend/design/fare-policy-revamp-plan.md): an ACTIVE
 -- typed SurgeConfig for (city, tier) replaces the json-logic path entirely; a
@@ -1686,7 +1708,7 @@ runDynamicPricingLogic' mbPrefetchedLogics mbDpInputs mbDropQARConfig timeDiffFr
   -- on the single-tier paths we resolve them here for this vehicleCategory.
   DynamicPricingInputs {..} <- maybe (resolveDynamicPricingInputs now _fromLocation (fromMaybe 5.0 _radius') mbDropQARConfig fromLocGeohash toLocGeohash distance merchantOperatingCityId.getId vehicleCategory) pure mbDpInputs
 
-  -- 'getActualQAR'/'getCongestionMultiplier' already resolve the
+  -- 'getActualQAR'/'getCongestionAndRain' already resolve the
   -- geohash+distanceBin -> geohash -> city hierarchy internally and return the
   -- single winning current/past value. The granular per-level fields of
   -- 'CongestionChargeData' (and the model) are no longer computed separately, so
