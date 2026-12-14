@@ -11,17 +11,12 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Toll.SharedLogic.RouteCrossings (scanCrossings) where
+module Toll.SharedLogic.RouteCrossings (scanCrossings, scanCrossingsWithPending) where
 
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
 import Data.List (foldl')
 import Prelude
-
-data Decision toll
-  = Skip
-  | Wait
-  | Charge !Int toll
 
 -- | Scan start and exit gates in route order. The nearest exit is indexed
 --   backwards so an unmatched entry never causes another suffix scan.
@@ -33,41 +28,69 @@ scanCrossings ::
   [segment] ->
   [toll] ->
   ([toll], [toll])
-scanCrossings _ _ _ _ [] = ([], [])
 scanCrossings starts ends previous segments tolls =
-  walk IntSet.empty [] [] decisions
+  let (matched, pending, _) = scanCrossingsWithPending starts ends (\_ _ -> False) previous segments tolls []
+   in (matched, pending)
+
+-- | Resolve cached exits as the route advances, including within a fresh
+-- crossing's consumed span. Cached alternatives sharing an entry resolve once.
+-- Return completed tolls, new unmatched starts, and the remaining cached tolls.
+scanCrossingsWithPending ::
+  (Maybe segment -> segment -> toll -> Bool) ->
+  (segment -> toll -> Bool) ->
+  (toll -> toll -> Bool) ->
+  Maybe segment ->
+  [segment] ->
+  [toll] ->
+  [toll] ->
+  ([toll], [toll], [toll])
+scanCrossingsWithPending _ _ _ _ _ [] [] = ([], [], [])
+scanCrossingsWithPending starts ends sameEntry previous segments tolls initialPending =
+  walk IntSet.empty [] [] indexed initialPending
   where
     numberedTolls = zip [0 ..] tolls
     numberedSegments = zip3 [0 ..] (previous : map Just segments) segments
-    (_, decisions) = foldl' indexSegment (IntMap.empty, []) (reverse numberedSegments)
+    (_, indexed) = foldl' indexSegment (IntMap.empty, []) (reverse numberedSegments)
 
     indexSegment (!nearest, acc) (i, prev, segment) =
       let !exits = foldl' (rememberExit i segment) nearest numberedTolls
-          candidates = filter (starts prev segment . snd) numberedTolls
-          !decision = case candidates of
-            [] -> Skip
-            _ -> case foldl' (selectExit exits) Nothing candidates of
-              Nothing -> Wait
-              Just (j, toll) -> Charge j toll
-       in (exits, (i, prev, segment, decision) : acc)
+          !candidates = reverse (foldl' (collectCandidate prev segment exits) [] numberedTolls)
+       in (exits, (i, segment, candidates) : acc)
+
+    collectCandidate prev segment exits candidates (k, toll)
+      | starts prev segment toll =
+          let !exit = IntMap.lookup k exits
+           in (k, toll, exit) : candidates
+      | otherwise = candidates
 
     rememberExit i segment nearest (k, toll)
       | ends segment toll = IntMap.insert k i nearest
       | otherwise = nearest
 
-    selectExit exits best (k, toll) = case IntMap.lookup k exits of
+    selectExit best (_, toll, exit) = case exit of
       Just j | maybe True ((j <) . fst) best -> Just (j, toll)
       _ -> best
 
-    walk _ matched pending [] = (reverse matched, reverse pending)
-    walk !seen matched pending ((i, prev, segment, decision) : rest) = case decision of
-      Skip -> walk seen matched pending rest
-      Wait ->
-        let candidates = filter (starts prev segment . snd) numberedTolls
-            (!seen', pending') = foldl' addPending (seen, pending) candidates
-         in walk seen' matched pending' rest
-      Charge j toll -> walk seen (toll : matched) pending (drop (j - i) rest)
+    walk _ matched newPending [] cached = (reverse matched, reverse newPending, cached)
+    walk !seen matched newPending ((i, segment, candidates) : rest) cached =
+      let (matched', cached') = resolveCached segment matched cached
+          -- An already-open entry is not a second crossing, even if it
+          -- closes on this same segment.
+          eligible = filter (\(_, toll, _) -> not (any (sameEntry toll) cached)) candidates
+       in case foldl' selectExit Nothing eligible of
+            Nothing ->
+              let (!seen', pending') = foldl' addPending (seen, newPending) eligible
+               in walk seen' matched' pending' rest cached'
+            Just (j, toll) ->
+              let (spanSegments, suffix) = splitAt (j - i) rest
+                  (matched'', cached'') = foldl' (\(acc, pending) (_, step, _) -> resolveCached step acc pending) (matched', cached') spanSegments
+               in walk seen (toll : matched'') newPending suffix cached''
 
-    addPending (!seen, pending) (k, toll)
+    resolveCached segment matched cached = case break (ends segment) cached of
+      (_, []) -> (matched, cached)
+      (before, toll : after) ->
+        resolveCached segment (toll : matched) (filter (not . sameEntry toll) (before ++ after))
+
+    addPending (!seen, pending) (k, toll, _)
       | IntSet.member k seen = (seen, pending)
       | otherwise = (IntSet.insert k seen, toll : pending)

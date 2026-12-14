@@ -42,7 +42,7 @@ import Lib.LocationUpdates.TollTypes
   )
 import Toll.Domain.Types.Toll
 import Toll.Domain.Types.TollGate (TollGate (..), geoPolygonToLatLongRings, lineStringToSegments)
-import Toll.SharedLogic.RouteCrossings (scanCrossings)
+import Toll.SharedLogic.RouteCrossings (scanCrossingsWithPending)
 import Toll.Storage.BeamFlow (BeamFlow)
 import Toll.Storage.CachedQueries.Toll (findAllTollsByMerchantOperatingCity)
 
@@ -290,28 +290,7 @@ tollEndsOnRouteSegment :: LineSegment -> Toll -> Bool
 tollEndsOnRouteSegment routeSegment Toll {..} =
   any (gateEndsOnRouteSegment routeSegment) tollEndGates
 
--- Removes the matched toll AND all other possibilities with the same entry gate from pending cache
--- For example, if XL is matched (X entry, L exit), removes XK, XL, XM (all with entry X)
-removeMatchedTollFromCache :: (CacheFlow m r) => TollTracking -> [Toll] -> Toll -> m ()
-removeMatchedTollFromCache tracking allPendingTolls matchedToll = do
-  let key = tollStartGateTrackingKey tracking.trackingScope tracking.trackingDriverId
-      remainingPendingTolls = filter (\toll -> toll.tollStartGates /= matchedToll.tollStartGates) allPendingTolls
-  if null remainingPendingTolls
-    then Hedis.del key
-    else Hedis.setExp key remainingPendingTolls 21600 -- 6 hours
-
--- This function is triggered when allTollCombinationsWithStartGates are found intersecting the route to find the exit segment intersection on the further route and return the segment it was found on along with the remaining route after intersection.
-getExitTollAndRemainingRoute :: RoutePoints -> [Toll] -> Maybe (LineSegment, RoutePoints, Toll)
-getExitTollAndRemainingRoute [] _ = Nothing
-getExitTollAndRemainingRoute [_] _ = Nothing
-getExitTollAndRemainingRoute _ [] = Nothing
-getExitTollAndRemainingRoute (p1 : p2 : ps) tolls =
-  let exitSegment = LineSegment p1 p2
-   in case find (tollEndsOnRouteSegment exitSegment) tolls of
-        Just toll -> Just (exitSegment, p2 : ps, toll)
-        Nothing -> getExitTollAndRemainingRoute (p2 : ps) tolls
-
--- This function is responsible for checking the toll start and exit segments intersection on the route and appropriately update the state in case exit segment is not found corresponding to the entry segment while On Ride.
+-- Resolve carried exits and fresh crossings together, then persist the new cache once.
 getAggregatedTollChargesAndNamesOnRoute ::
   (CacheFlow m r) =>
   Maybe TollTracking ->
@@ -319,20 +298,22 @@ getAggregatedTollChargesAndNamesOnRoute ::
   Maybe LineSegment ->
   RoutePoints ->
   [Toll] ->
-  TollChargesAndNamesAndIds ->
+  [Toll] ->
   m TollChargesAndNamesAndIds
-getAggregatedTollChargesAndNamesOnRoute mbTracking chargedTollIds mbPreviousSegment route tolls initialTollInfo = do
+getAggregatedTollChargesAndNamesOnRoute mbTracking chargedTollIds mbPreviousSegment route tolls pendingTolls = do
   let routeSegments = zipWith LineSegment route (drop 1 route)
-      (matchedTolls, unmatchedStarts) =
-        scanCrossings tollStartsOnRouteSegment tollEndsOnRouteSegment mbPreviousSegment routeSegments tolls
-      tollInfo = foldl' (flip (addTollChargeWithinMaxCount chargedTollIds)) initialTollInfo matchedTolls
+      sameEntry a b = a.tollStartGates == b.tollStartGates
+      (matchedTolls, unmatchedStarts, remainingPendingTolls) =
+        scanCrossingsWithPending tollStartsOnRouteSegment tollEndsOnRouteSegment sameEntry mbPreviousSegment routeSegments tolls pendingTolls
+      tollInfo = foldl' (flip (addTollChargeWithinMaxCount chargedTollIds)) emptyTollInfo matchedTolls
   whenJust mbTracking $ \tracking ->
-    unless (null unmatchedStarts) $ do
+    when (not (null unmatchedStarts) || length remainingPendingTolls /= length pendingTolls) $ do
       let key = tollStartGateTrackingKey tracking.trackingScope tracking.trackingDriverId
-      mbExistingPendingTolls :: Maybe [Toll] <- Hedis.safeGet key
-      let allPendingTolls = fromMaybe [] mbExistingPendingTolls <> unmatchedStarts
-          uniquePendingTolls = nubBy (\toll1 toll2 -> getId toll1.id == getId toll2.id) allPendingTolls
-      Hedis.setExp key uniquePendingTolls 21600 -- 6 hours
+          uniquePendingTolls =
+            nubBy (\a b -> getId a.id == getId b.id) (remainingPendingTolls <> unmatchedStarts)
+      if null uniquePendingTolls
+        then Hedis.del key
+        else Hedis.setExp key uniquePendingTolls 21600 -- 6 hours
   pure tollInfo
 
 {- Author: Khuzema Khomosi
@@ -368,29 +349,13 @@ getTollInfoOnRoute merchantOperatingCityId mbTracking previousSegment route = do
     then do
       let boundingBox = getBoundingBox route
           eligibleTollsThatMaybePresentOnTheRoute = filter (\toll -> any (gateWithinBoundingBox boundingBox) toll.tollStartGates) tolls
-      case mbTracking of
-        Just tracking -> do
-          mbTollCombinationsWithStartGatesInPrevBatch :: Maybe [Toll] <-
-            Hedis.safeGet (tollStartGateTrackingKey tracking.trackingScope tracking.trackingDriverId)
-          case mbTollCombinationsWithStartGatesInPrevBatch of
-            Just tollCombinationsWithStartGatesInPrevBatch -> getAggregatedTollChargesConsideringStartSegmentFromPrevBatchWhileOnRide tracking chargedTollIdsInRide previousSegment tollCombinationsWithStartGatesInPrevBatch eligibleTollsThatMaybePresentOnTheRoute
-            Nothing -> getAggregatedTollCharges chargedTollIdsInRide previousSegment route eligibleTollsThatMaybePresentOnTheRoute emptyTollInfo
-        Nothing -> getAggregatedTollCharges chargedTollIdsInRide previousSegment route eligibleTollsThatMaybePresentOnTheRoute emptyTollInfo
-    else return Nothing
-  where
-    getAggregatedTollCharges chargedTollIds mbPreviousSegment remainingRoute eligibleTollsThatMaybePresentOnTheRoute initialTollInfo = do
-      aggregatedTollInfo <-
-        getAggregatedTollChargesAndNamesOnRoute mbTracking chargedTollIds mbPreviousSegment remainingRoute eligibleTollsThatMaybePresentOnTheRoute initialTollInfo
-      if hasDetectedTolls aggregatedTollInfo
-        then return $ Just aggregatedTollInfo
-        else return Nothing
-
-    getAggregatedTollChargesConsideringStartSegmentFromPrevBatchWhileOnRide tracking chargedTollIds mbPreviousSegment tollCombinationsWithStartGatesInPrevBatch eligibleTollsThatMaybePresentOnTheRoute = do
-      case getExitTollAndRemainingRoute route tollCombinationsWithStartGatesInPrevBatch of
-        Just (exitSegment, remainingRoute, toll) -> do
-          removeMatchedTollFromCache tracking tollCombinationsWithStartGatesInPrevBatch toll
-          getAggregatedTollCharges chargedTollIds (Just exitSegment) remainingRoute eligibleTollsThatMaybePresentOnTheRoute (addTollChargeWithinMaxCount chargedTollIds toll emptyTollInfo)
-        Nothing -> getAggregatedTollCharges chargedTollIds mbPreviousSegment route eligibleTollsThatMaybePresentOnTheRoute emptyTollInfo
+      pendingTolls <- case mbTracking of
+        Just tracking -> fromMaybe [] <$> Hedis.safeGet (tollStartGateTrackingKey tracking.trackingScope tracking.trackingDriverId)
+        Nothing -> pure []
+      tollInfo <-
+        getAggregatedTollChargesAndNamesOnRoute mbTracking chargedTollIdsInRide previousSegment route eligibleTollsThatMaybePresentOnTheRoute pendingTolls
+      pure $ if hasDetectedTolls tollInfo then Just tollInfo else Nothing
+    else pure Nothing
 
 -- | Filter Google route alternatives down to those that traverse at least one toll
 --   (start gate intersected AND its corresponding exit gate intersected on the same polyline).

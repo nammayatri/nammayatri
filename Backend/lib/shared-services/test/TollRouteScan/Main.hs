@@ -2,7 +2,7 @@ module Main (main) where
 
 import Control.Monad (forM_, unless)
 import Data.List (find, nub)
-import Toll.SharedLogic.RouteCrossings (scanCrossings)
+import Toll.SharedLogic.RouteCrossings (scanCrossings, scanCrossingsWithPending)
 
 type Gate = ([Int], [Int])
 
@@ -62,6 +62,25 @@ main = do
     (scanCrossings (\p s _ -> p == Just (8 :: Int) && s == 9) (\s _ -> s == 10) (Just 8) [9, 10] [()])
   expect "large route with repeated unmatched start still bills a late toll"
     ([1], [0]) (scan [0 .. 9999] [([0, 2 .. 9998], []), ([9998], [9999])])
+  let a = ([1], [20])
+      alternate = ([1], [21])
+      b = ([2], [10])
+      c = ([14], [15])
+      spanning = ([8], [16])
+      scanBatch route' available cached =
+        scanCrossingsWithPending starts ends (\x y -> fst x == fst y) Nothing route' available cached
+      (_, pending, _) = scanBatch [0 .. 4] [a, alternate, b, c] []
+  expect "cache independent starts in the first batch" [a, alternate, b] pending
+  expect "consume independent pending exits and keep fresh crossing in route order"
+    ([b, c, a], [], []) (scanBatch [9 .. 22] [a, alternate, b, c] pending)
+  expect "check pending exits inside a fresh crossing's consumed span"
+    ([b, spanning, a], [], []) (scanBatch [7 .. 22] [spanning] pending)
+  expect "keep unmatched cached entries and alternatives"
+    ([b, c], [], [a, alternate]) (scanBatch [9 .. 19] [c] pending)
+  expect "an already cached toll is not charged twice when its start is seen again"
+    ([b], [], [a, alternate]) (scanBatch [0 .. 12] [b] pending)
+  expect "an independent pending exit at the fresh exit segment still counts"
+    ([b, ([8], [10])], [], [a, alternate]) (scanBatch [7 .. 12] [([8], [10])] pending)
   forM_ [1 .. 20000 :: Int] $ \seed -> do
     let stream = tail (iterate (\state -> (16807 * state) `mod` 2147483647) (toInteger seed))
         samples = map (fromInteger . (`mod` 11)) stream :: [Int]
@@ -71,7 +90,7 @@ main = do
         blocks = take (2 * m) (chunks n samples)
         gates = pair blocks
     expect ("oracle seed " ++ show seed) (reference False route' gates) (scan route' gates)
-  putStrLn "10 focused checks and 20,000 oracle comparisons passed"
+  putStrLn "16 focused checks and 20,000 oracle comparisons passed"
   where
     chunks 0 _ = repeat []
     chunks n xs = let (a, b) = splitAt n xs in a : chunks n b
