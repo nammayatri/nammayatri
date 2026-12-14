@@ -67,7 +67,6 @@ import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (Day, addDays, addUTCTime, dayOfWeek, defaultTimeLocale, diffDays, formatTime, todHour, todMin, utctDay)
-import qualified Domain.Action.UI.Registration as Registration
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.FRFSFarePolicy as DFRFSFarePolicy
 import Domain.Types.FRFSQuoteCategoryType (FRFSQuoteCategoryType (ADULT))
@@ -3065,14 +3064,13 @@ postShuttleInterestManualRuns merchantShortId opCity req = do
         when (T.null rd.name || T.null rd.mobileNumber) $ throwError (InvalidRequest $ "Route " <> r.routeCode <> ", stop " <> st.name <> ": every rider needs a name and a mobile number")
   unless (null repeated) $ throwError (InvalidRequest $ "Riders on more than one stop: " <> T.intercalate ", " repeated)
   merchant <- QMerchant.findById merchantOperatingCity.merchantId >>= fromMaybeM (MerchantNotFound merchantOperatingCity.merchantId.getId)
-  -- a rider with no app account gets one under the name typed: they sign in with that number and see their ride
-  people <- forM (nubOrd riderNumbers) $ \n -> do
+  -- every rider must already have an app account: a number with none rejects the request before any trip is written
+  found <- forM (nubOrd riderNumbers) $ \n -> do
     numberHash <- getDbHash n
-    QPerson.findByMobileNumberAndMerchantId "+91" numberHash merchant.id >>= \case
-      Just p -> pure (n, p.id, False)
-      Nothing -> (\p -> (n, p.id, True)) <$> newRider merchant n (Map.findWithDefault n n nameOf)
-  let personOf = Map.fromList [(n, pid) | (n, pid, _) <- people]
-      newRiders = [Map.findWithDefault n n nameOf <> " (" <> n <> ")" | (n, _, True) <- people]
+    (,) n <$> QPerson.findByMobileNumberAndMerchantId "+91" numberHash merchant.id
+  let missing = [Map.findWithDefault n n nameOf <> " (" <> n <> ")" | (n, Nothing) <- found]
+  unless (null missing) $ throwError (InvalidRequest $ "No rider account for: " <> T.intercalate ", " missing)
+  let personOf = Map.fromList [(n, p.id) | (n, Just p) <- found]
   let legs =
         [ (pid, r, stopCode, st)
           | r <- routes,
@@ -3125,40 +3123,6 @@ postShuttleInterestManualRuns merchantShortId opCity req = do
       { trips = [ShuttleInterestAPI.ShuttleManualTrip {routeCode = r.routeCode, tripId = manualTripId r.routeCode, driverName = r.driverName, riders = length [() | (_, lr, _, _) <- legs, lr.routeCode == r.routeCode]} | r <- routes],
         created = res.created,
         existing = res.existing,
-        newRiders,
+        newRiders = [],
         failures = res.failures
       }
-
--- | A rider app account for a manual rider's mobile number (+91), under the name ops typed.
-newRider :: DMerchant.Merchant -> Text -> Text -> Environment.Flow DPerson.Person
-newRider merchant mobileNumber riderName = do
-  cloudType <- asks (.cloudType)
-  Registration.createPerson authReq DPerson.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing cloudType merchant Nothing Nothing
-  where
-    authReq =
-      Registration.AuthReq
-        { mobileNumber = Just mobileNumber,
-          mobileCountryCode = Just "+91",
-          identifierType = Just DPerson.MOBILENUMBER,
-          merchantId = merchant.shortId,
-          deviceToken = Nothing,
-          notificationToken = Nothing,
-          whatsappNotificationEnroll = Nothing,
-          firstName = Just riderName,
-          middleName = Nothing,
-          lastName = Nothing,
-          email = Nothing,
-          businessEmail = Nothing,
-          language = Nothing,
-          gender = Nothing,
-          otpChannel = Nothing,
-          registrationLat = Nothing,
-          registrationLon = Nothing,
-          enableOtpLessRide = Nothing,
-          allowBlockedUserLogin = Nothing,
-          isOperatorReq = Nothing,
-          reuseToken = Nothing,
-          operatorBadgeToken = Nothing,
-          deviceSerialNumber = Nothing,
-          vehicleType = Nothing
-        }
