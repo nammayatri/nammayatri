@@ -244,7 +244,8 @@ data JourneyData = JourneyData
     journeyLegs :: [JourneyLeg],
     relevanceScore :: Double,
     hasPreferredServiceTier :: Maybe Bool,
-    hasPreferredTransitModes :: Maybe Bool
+    hasPreferredTransitModes :: Maybe Bool,
+    fareStatus :: Maybe Fields.JourneyFareStatus
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -715,12 +716,18 @@ getJourneys searchRequest hasMultimodalSearch = do
   case hasMultimodalSearch of
     Just True -> do
       allJourneys :: [DJ.Journey] <- QJourney.findBySearchId searchRequest.id.getId
+      fareStates <- JM.getJourneysFirstFareStates searchRequest.id
+      pollTime <- getCurrentTime
+      void $
+        forM (JM.journeysFirstStuckJourneyIds pollTime fareStates allJourneys) $ \stuckJourneyId ->
+          fork "journeysFirst stuck pricing" $ JM.priceJourneysFirstJourney searchRequest.id stuckJourneyId
+      let visibleJourneys = filter (isJourneyVisible fareStates) allJourneys
       journeyData <-
         fmap (catMaybes . concat) $
-          forM (chunksOf 4 allJourneys) $
+          forM (chunksOf 4 visibleJourneys) $
             mapConcurrently
               ( \journey ->
-                  withTryCatch "getJourneys:buildJourneyData" (buildJourneyData journey) >>= \case
+                  withTryCatch "getJourneys:buildJourneyData" (buildJourneyData (lookup journey.id.getId fareStates) journey) >>= \case
                     Left err -> do
                       logError $ "getJourneys: failed to build journey " <> journey.id.getId <> ": " <> show err
                       pure Nothing
@@ -729,14 +736,19 @@ getJourneys searchRequest hasMultimodalSearch = do
       return . Just $ sortOn (.relevanceScore) journeyData
     _ -> return Nothing
   where
-    buildJourneyData :: DJ.Journey -> Flow JourneyData
-    buildJourneyData journey = do
+    isJourneyVisible :: [(Text, Fields.JourneyFareState)] -> DJ.Journey -> Bool
+    isJourneyVisible fareStates journey =
+      case lookup journey.id.getId fareStates of
+        Just fareState -> fareState.fareStatus /= Fields.FARE_UNAVAILABLE || fareState.isFirstJourney
+        Nothing -> True
+    buildJourneyData :: Maybe Fields.JourneyFareState -> DJ.Journey -> Flow JourneyData
+    buildJourneyData mbFareState journey = do
       legsInfo <- JMU.measureLatency (JM.getAllLegsInfoWithoutSearch searchRequest.riderId journey.id) "getJourneys legsInfo"
       legs <- JMU.measureLatency (QJourneyLeg.getJourneyLegs journey.id) "getJourneys getJourneyLegs"
-      return $ mkJourneyData legsInfo journey legs
+      return $ mkJourneyData ((.fareStatus) <$> mbFareState) legsInfo journey legs
 
-mkJourneyData :: [Fields.LegInfo] -> DJ.Journey -> [DJL.JourneyLeg] -> JourneyData
-mkJourneyData legsInfo journey legs =
+mkJourneyData :: Maybe Fields.JourneyFareStatus -> [Fields.LegInfo] -> DJ.Journey -> [DJL.JourneyLeg] -> JourneyData
+mkJourneyData mbFareStatus legsInfo journey legs =
   let journeyLegs =
         map
           ( \journeyLeg ->
@@ -775,7 +787,8 @@ mkJourneyData legsInfo journey legs =
           distance = journey.estimatedDistance,
           relevanceScore = fromMaybe 1 journey.relevanceScore, -- 1 is the max possible score.
           hasPreferredServiceTier = journey.hasPreferredServiceTier,
-          hasPreferredTransitModes = journey.hasPreferredTransitModes
+          hasPreferredTransitModes = journey.hasPreferredTransitModes,
+          fareStatus = mbFareStatus
         }
 
 getSpecialLocationTierOrder :: Maybe Text -> Maybe DRC.RiderConfig -> [DVST.ServiceTierType]

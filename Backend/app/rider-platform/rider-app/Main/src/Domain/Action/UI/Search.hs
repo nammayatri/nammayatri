@@ -377,8 +377,9 @@ search ::
   Maybe Text ->
   Maybe Bool ->
   Maybe Bool ->
+  Maybe (DMOC.MerchantOperatingCity -> RiderConfig -> m ()) ->
   m SearchRes
-search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersion mbClient device isDashboardRequest_ justMultimodalSearch multimodalSearchRequestId mbEnableSyncSearch mbIsWhatsappRequest = do
+search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersion mbClient device isDashboardRequest_ justMultimodalSearch multimodalSearchRequestId mbEnableSyncSearch mbIsWhatsappRequest mbOnCityResolved = do
   now <- getCurrentTime
   -- Rescheduling: only the pickup time is the app's; the trip is the booking's.
   (req, mbRescheduledBooking) <- SReschedule.withRescheduledBookingTrip personId req'
@@ -435,6 +436,7 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
     throwError (InvalidRequest $ "Only meter dummy guy is allowed to do this")
   configVersionMap <- pure [] -- getConfigVersionMapForStickiness (cast merchantOperatingCityId) -- TODO: we aren't using it as such for now, will put proper values later
   riderCfg <- withTimeAPI "rideSearch" "getRiderConfig" $ getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigNotFound merchantOperatingCityId.getId)
+  whenJust mbOnCityResolved $ \onCityResolved -> onCityResolved merchantOperatingCity riderCfg
   whenJust numberOfLuggages $ \n ->
     when (n < 0) $ throwError (InvalidRequest "Number of luggages must be non-negative")
   whenJust numberOfLuggages $ \n ->
