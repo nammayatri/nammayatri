@@ -21,6 +21,7 @@ module SharedLogic.SpecialZoneDriverDemand
     incrementGateSearchDemand,
     decrementGateSearchDemand,
     runDemandDecrementForBooking,
+    moveDemandToTier,
     incrementGateSearchSupply,
     decrementGateSearchSupply,
     runSupplyIncrementForRequest,
@@ -56,6 +57,7 @@ module SharedLogic.SpecialZoneDriverDemand
   )
 where
 
+import Control.Applicative ((<|>))
 import Control.Monad.Extra (mapMaybeM, partitionM)
 import Data.List (nub, partition, sortOn)
 import qualified Data.Map as Map
@@ -340,7 +342,15 @@ mkSpecialZoneQueueRequestLockKey :: Text -> Text
 mkSpecialZoneQueueRequestLockKey requestId = "SpecialZoneQueueRequest:Lock:" <> requestId
 
 mkGateSearchDemandKey :: Text -> Text -> Text
-mkGateSearchDemandKey gateId variant = "DriverDemand:Gate:" <> gateId <> ":" <> variant
+mkGateSearchDemandKey gateId serviceTier = "DriverDemand:Gate:" <> gateId <> ":" <> serviceTier
+
+-- | Set when a booking is counted into gate demand; holds the counted key's tier.
+mkDemandCountedKey :: Text -> Text
+mkDemandCountedKey bookingId = "DriverDemand:Counted:" <> bookingId
+
+-- | Set when a counted booking's demand is released, so it is released only once.
+mkDemandDecrementedKey :: Text -> Text
+mkDemandDecrementedKey bookingId = "DriverDemand:Decremented:" <> bookingId
 
 mkGateSearchSupplyKey :: Text -> Text -> Text
 mkGateSearchSupplyKey gateId variant = "DriverSupply:Gate:" <> gateId <> ":" <> variant
@@ -363,11 +373,11 @@ incrementGateSearchDemand ::
     MonadFlow m
   ) =>
   Text -> -- gateId
-  Text -> -- vehicleVariant
+  Text -> -- service tier
   Int -> -- TTL in seconds
   m ()
-incrementGateSearchDemand gateId variant ttlInSec = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
-  let key = mkGateSearchDemandKey gateId variant
+incrementGateSearchDemand gateId serviceTier ttlInSec = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
+  let key = mkGateSearchDemandKey gateId serviceTier
   void $ Redis.incr key
   Redis.expire key ttlInSec
 
@@ -377,28 +387,50 @@ decrementGateSearchDemand ::
     MonadFlow m
   ) =>
   Text -> -- gateId
-  Text -> -- vehicleVariant
+  Text -> -- service tier
   m ()
-decrementGateSearchDemand gateId variant = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
-  let key = mkGateSearchDemandKey gateId variant
+decrementGateSearchDemand gateId serviceTier = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
+  let key = mkGateSearchDemandKey gateId serviceTier
   newVal <- Redis.decr key
   when (newVal < 0) $ void $ Redis.set key (0 :: Int)
 
--- | Idempotent demand decrement keyed by bookingId. Prevents double-decrement on retries.
---   No-op when pickupGateId is Nothing.
+-- | Idempotent demand decrement keyed by bookingId. Only a booking that was counted
+--   (OTP confirmed at a queue gate) is decremented, and only once; for every other
+--   booking it is a no-op. The counted marker holds the tier the booking was counted under.
 runDemandDecrementForBooking ::
   ( Redis.HedisFlow m r,
     MonadFlow m
   ) =>
   Text -> -- bookingId (idempotency key)
   Maybe Text -> -- pickupGateId
-  Text -> -- vehicleServiceTier as Text
   m ()
-runDemandDecrementForBooking _ Nothing _ = pure ()
-runDemandDecrementForBooking bookingId (Just gateId) variant = do
-  let idempotencyKey = "DriverDemand:Decremented:" <> bookingId
-  wasSet <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.setNxExpire idempotencyKey 86400 ("1" :: Text)
-  when wasSet $ decrementGateSearchDemand gateId variant
+runDemandDecrementForBooking _ Nothing = pure ()
+runDemandDecrementForBooking bookingId (Just gateId) = do
+  mbCountedTier <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.get @Text (mkDemandCountedKey bookingId)
+  whenJust mbCountedTier $ \countedTier -> do
+    wasSet <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.setNxExpire (mkDemandDecrementedKey bookingId) 86400 ("1" :: Text)
+    when wasSet $ decrementGateSearchDemand gateId countedTier
+
+-- | A counted booking whose service tier changed while the customer waits moves its
+--   demand from the old tier to the new one. No-op if it was never counted, was already
+--   released, or the tier is unchanged.
+moveDemandToTier ::
+  ( Redis.HedisFlow m r,
+    MonadFlow m
+  ) =>
+  Text -> -- bookingId
+  Maybe Text -> -- pickupGateId
+  Text -> -- new service tier code
+  m ()
+moveDemandToTier _ Nothing _ = pure ()
+moveDemandToTier bookingId (Just gateId) newTier = do
+  mbCountedTier <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.get @Text (mkDemandCountedKey bookingId)
+  isReleased <- isJust <$> Redis.runInMasterCloudRedisCellWithCrossAppRedis (Redis.get @Text (mkDemandDecrementedKey bookingId))
+  whenJust mbCountedTier $ \countedTier ->
+    unless (isReleased || countedTier == newTier) $ do
+      Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.setExp (mkDemandCountedKey bookingId) newTier 86400
+      decrementGateSearchDemand gateId countedTier
+      incrementGateSearchDemand gateId newTier 86400
 
 -- | Increment the gate supply counter. Supply reflects drivers who have accepted a
 --   pickup-zone request at this gate/variant and are committed to the pickup.
@@ -691,13 +723,13 @@ incrementSkipAndCheckThreshold specialLocationId vehicleType merchantId driverId
 
 -- Demand check and notification
 
--- | Self-contained pickup-zone demand pipeline meant to be called inside a
---   single 'fork' from the Select handler. Bundles:
---     1. gate lookup by id
---     2. per-variant demand-counter increment
---     3. per-variant 'checkAndNotifyDriverDemand'
---   Returns immediately if the gate is not found. Independent of the main
---   ride-booking flow — failures here must never affect Select.
+-- | Pickup-zone demand pipeline, called when a special-zone OTP booking is confirmed:
+--   the customer now waits at the gate for a car. Bundles:
+--     1. gate lookup by id (only gates drivers can queue up on)
+--     2. per-tier demand-counter increment, once per booking
+--     3. per-tier 'checkAndNotifyDriverDemand', in the background
+--   The increment runs in the caller so a cancel or ride start can never reach the
+--   decrement first. Returns immediately if the gate is not found.
 runDemandCheckForVariants ::
   ( Redis.HedisFlow m r,
     MonadFlow m,
@@ -716,8 +748,8 @@ runDemandCheckForVariants ::
   Id DMOC.MerchantOperatingCity ->
   Id DM.Merchant ->
   Text -> -- bookingId (idempotency key, symmetric with runDemandDecrementForBooking)
-  Text -> -- pickupZoneGateId from SearchRequest
-  [(Text, DVST.ServiceTierType)] -> -- (vehicleType key for queue/Redis, serviceTier for fare lookup)
+  Text -> -- pickupGateId from the booking
+  [(Text, DVST.ServiceTierType)] -> -- (service tier code as the queue/Redis key, serviceTier for fare lookup)
   m ()
 runDemandCheckForVariants merchantOpCityId merchantId bookingId pickupZoneGateId variants = do
   mbGate <- QGI.findById (Id pickupZoneGateId)
@@ -725,21 +757,19 @@ runDemandCheckForVariants merchantOpCityId merchantId bookingId pickupZoneGateId
     Nothing -> logWarning $ "runDemandCheckForVariants: gate not found id=" <> pickupZoneGateId
     Just gate -> do
       mbSpecialLocation <- QSL.findById gate.specialLocationId
-      let isQueueEnabled = fromMaybe False (mbSpecialLocation >>= (.isQueueEnabled))
+      let isQueueEnabled = fromMaybe False (mbSpecialLocation >>= (.isQueueEnabled)) && gate.canQueueUpOnGate
       unless isQueueEnabled $
-        logDebug $ "runDemandCheckForVariants: queue not enabled for specialLocation=" <> gate.specialLocationId.getId <> ", skipping"
+        logDebug $ "runDemandCheckForVariants: queue not enabled for gate=" <> pickupZoneGateId <> ", skipping"
       when isQueueEnabled $
-        forM_ variants $ \(variant, serviceTier) -> do
-          -- Idempotency key mirrors runDemandDecrementForBooking so retried Init calls
-          -- (Beckn allows them) don't inflate demand vs the single-fire decrement.
-          let idempotencyKey = "DriverDemand:Incremented:" <> bookingId <> ":" <> variant
-          wasSet <- Redis.withCrossAppRedis $ Redis.setNxExpire idempotencyKey 86400 ("1" :: Text)
+        forM_ variants $ \(serviceTierCode, serviceTier) -> do
+          -- The marker lets the decrement fire only for a booking that was counted, and
+          -- once: retried confirms don't add again.
+          wasSet <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.setNxExpire (mkDemandCountedKey bookingId) 86400 serviceTierCode
           when wasSet $ do
             let demandTtl = 86400 -- 1 day
-            incrementGateSearchDemand pickupZoneGateId variant demandTtl
-          -- Notification check runs every Init (driver pool / cooldown have their own
-          -- guards) — we just don't want to double-count demand on retries.
-          checkAndNotifyDriverDemand merchantOpCityId merchantId gate variant (Just serviceTier) (Just DSZQR.App)
+            incrementGateSearchDemand pickupZoneGateId serviceTierCode demandTtl
+          fork "specialZoneDriverDemandNotify" $
+            checkAndNotifyDriverDemand merchantOpCityId merchantId gate serviceTierCode (Just serviceTier) (Just DSZQR.App)
 
 -- | Look up the LTS queue callout variants for a service tier from the
 --   VehicleServiceTier config. Uses 'specialZoneQueueCalloutVariants' when
@@ -761,8 +791,8 @@ getCalloutVariantsForTier merchantOpCityId mbSlId mbServiceTier variantFallback 
         else pure calloutVars
     Nothing -> pure $ maybeToList (readMaybe (T.unpack variantFallback))
 
--- | Per-variant demand check. Triggered from Select once an estimate is chosen.
---   Compares per-variant demand against the gate's demand threshold; when it's hit and
+-- | Per-tier demand check. Triggered when a special-zone OTP booking is confirmed.
+--   Compares per-tier demand against the gate's demand threshold; when it's hit and
 --   committed supply (tracked via Redis) is below 'min', notifies top LTS-queue drivers
 --   up to 'max - supply'.
 checkAndNotifyDriverDemand ::
@@ -782,31 +812,34 @@ checkAndNotifyDriverDemand ::
   Id DMOC.MerchantOperatingCity ->
   Id DM.Merchant ->
   DGI.GateInfo ->
-  Text -> -- vehicleVariant (queue/Redis key)
+  Text -> -- service tier code (queue/Redis key)
   Maybe DVST.ServiceTierType -> -- service tier for airport per-km fare lookup; Nothing skips fare calc
   Maybe DSZQR.TriggerSource -> -- trigger source threaded through to notifyDrivers
   m ()
-checkAndNotifyDriverDemand merchantOpCityId merchantId gate variant mbServiceTier mbTriggerSource = do
+checkAndNotifyDriverDemand merchantOpCityId merchantId gate serviceTierCode mbServiceTier mbTriggerSource = do
   let gateId = gate.id.getId
       specialLocationId = gate.specialLocationId.getId
-  mbDemandCount <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.get @Int (mkGateSearchDemandKey gateId variant)
+  calloutVariants <- getCalloutVariantsForTier merchantOpCityId (Just specialLocationId) mbServiceTier serviceTierCode
+  -- Gate thresholds are configured for the tier or for the queue it calls out from.
+  let thresholdKeys = serviceTierCode : map show calloutVariants
+  mbDemandCount <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.get @Int (mkGateSearchDemandKey gateId serviceTierCode)
   let demandCount = fromMaybe 0 mbDemandCount
-      demandThresholdVal = fromMaybe 2 (DGI.demandThresholdFor gate variant)
+      demandThresholdVal = fromMaybe 2 (gateThresholdFor (.demandThresholds) (.defaultDemandThreshold) gate thresholdKeys)
   logDebug $
-    "checkAndNotifyDriverDemand gateId=" <> gateId <> " variant=" <> variant
+    "checkAndNotifyDriverDemand gateId=" <> gateId <> " serviceTierCode=" <> serviceTierCode
       <> " demand="
       <> show demandCount
       <> " demandThreshold="
       <> show demandThresholdVal
   if demandCount < demandThresholdVal
-    then logDebug $ "Demand below threshold, skipping notification gateId=" <> gateId <> " variant=" <> variant
+    then logDebug $ "Demand below threshold, skipping notification gateId=" <> gateId <> " serviceTierCode=" <> serviceTierCode
     else do
-      let minThreshold = fromMaybe 0 (DGI.minDriverThresholdFor gate variant)
-          maxThreshold = fromMaybe minThreshold (DGI.maxDriverThresholdFor gate variant)
-      mbSupplyCount <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.get @Int (mkGateSearchSupplyKey gateId variant)
+      let minThreshold = fromMaybe 0 (gateThresholdFor (.minDriverThresholds) (.defaultMinDriverThreshold) gate thresholdKeys)
+          maxThreshold = fromMaybe minThreshold (gateThresholdFor (.maxDriverThresholds) (.defaultMaxDriverThreshold) gate thresholdKeys)
+      mbSupplyCount <- Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.get @Int (mkGateSearchSupplyKey gateId serviceTierCode)
       let supplyCount = fromMaybe 0 mbSupplyCount
       logDebug $
-        "checkAndNotifyDriverDemand gateId=" <> gateId <> " variant=" <> variant
+        "checkAndNotifyDriverDemand gateId=" <> gateId <> " serviceTierCode=" <> serviceTierCode
           <> " supply="
           <> show supplyCount
           <> " minThreshold="
@@ -814,13 +847,12 @@ checkAndNotifyDriverDemand merchantOpCityId merchantId gate variant mbServiceTie
           <> " maxThreshold="
           <> show maxThreshold
       if supplyCount >= minThreshold
-        then logDebug $ "Supply already at/above minThreshold, skipping gateId=" <> gateId <> " variant=" <> variant
+        then logDebug $ "Supply already at/above minThreshold, skipping gateId=" <> gateId <> " serviceTierCode=" <> serviceTierCode
         else do
           let needed = max 0 (maxThreshold - supplyCount)
           when (needed > 0) $ do
             let cooldown = fromMaybe 900 gate.notificationCooldownInSec
-            calloutVariants <- getCalloutVariantsForTier merchantOpCityId (Just specialLocationId) mbServiceTier variant
-            logDebug $ "checkAndNotifyDriverDemand calloutVariants=" <> show calloutVariants <> " for variant=" <> variant
+            logDebug $ "checkAndNotifyDriverDemand calloutVariants=" <> show calloutVariants <> " for serviceTierCode=" <> serviceTierCode
             sortedDriversByVariant <-
               forM calloutVariants $ \cv -> do
                 queueResp <- measuringDurationToLog INFO ("checkAndNotifyDriverDemand.getQueueDrivers cv=" <> show cv) $ LTSFlow.getQueueDrivers specialLocationId (show cv)
@@ -829,22 +861,32 @@ checkAndNotifyDriverDemand merchantOpCityId merchantId gate variant mbServiceTie
                 queueVariantMap = mkQueueVariantMap sortedDriversByVariant
                 queueDriverIds = nub $ map (.driverId) allSortedDrivers
             logInfo $
-              "Notifying drivers gateId=" <> gateId <> " variant=" <> variant
+              "Notifying drivers gateId=" <> gateId <> " serviceTierCode=" <> serviceTierCode
                 <> " needed="
                 <> show needed
                 <> " queueSize="
                 <> show (length queueDriverIds)
                 <> " cooldown="
                 <> show cooldown
-            eligibleNearGate <- filterInBatches 50 needed specialLocationId variant gateId gate.enableQueueFilter merchantId gate queueVariantMap queueDriverIds
+            eligibleNearGate <- filterInBatches 50 needed specialLocationId serviceTierCode gateId gate.enableQueueFilter merchantId gate queueVariantMap queueDriverIds
             logInfo $
-              "Eligible drivers after batched filter gateId=" <> gateId <> " variant=" <> variant
+              "Eligible drivers after batched filter gateId=" <> gateId <> " serviceTierCode=" <> serviceTierCode
                 <> " eligibleNearGate="
                 <> show (length eligibleNearGate)
                 <> " toNotify="
                 <> show (min needed (length eligibleNearGate))
             -- App-driven demand notify: no dashboard trigger batch id.
-            void $ notifyDrivers merchantOpCityId merchantId gate specialLocationId variant mbServiceTier cooldown mbTriggerSource Nothing Nothing (take needed eligibleNearGate)
+            void $ notifyDrivers merchantOpCityId merchantId gate specialLocationId serviceTierCode mbServiceTier cooldown mbTriggerSource Nothing Nothing (take needed eligibleNearGate)
+
+-- | First per-key gate threshold found for the keys, in order, else the gate default.
+gateThresholdFor ::
+  (DGI.GateInfo -> Maybe (Map.Map Text Int)) ->
+  (DGI.GateInfo -> Maybe Int) ->
+  DGI.GateInfo ->
+  [Text] ->
+  Maybe Int
+gateThresholdFor perKey gateDefault gate keys =
+  listToMaybe (mapMaybe (\key -> Map.lookup key =<< perKey gate) keys) <|> gateDefault gate
 
 -- Force notify (dashboard trigger) — notifies priority drivers first, then fills
 -- remaining slots from LTS queue order. Skips demand/supply threshold checks.
@@ -1362,7 +1404,7 @@ driverLocationStalenessThresholdSecondsDefault :: Seconds
 driverLocationStalenessThresholdSecondsDefault = Seconds 120
 
 -- | Booking is progressing (Confirm or StartRide fired) for a driver: decrement demand
---   for the booking's gate/variant and, if the driver had an Accepted pickup-zone request,
+--   for the booking's gate if it was counted and, if the driver had an Accepted pickup-zone request,
 --   mark it Completed and decrement supply. A driver has at most one Accepted request at
 --   a time. Idempotent:
 --     - demand: bookingId-keyed SETNX (runDemandDecrementForBooking)
@@ -1377,10 +1419,9 @@ completePickupZoneRequestsForDriver ::
   Id DP.Person ->
   Text -> -- bookingId (for demand-decrement idempotency)
   Maybe Text -> -- booking.pickupGateId
-  Text -> -- booking.vehicleServiceTier (variant)
   m ()
-completePickupZoneRequestsForDriver driverId bookingId mbPickupGateId variant = do
-  runDemandDecrementForBooking bookingId mbPickupGateId variant
+completePickupZoneRequestsForDriver driverId bookingId mbPickupGateId = do
+  runDemandDecrementForBooking bookingId mbPickupGateId
   -- Look up the last request the driver accepted — not just those still in
   -- 'Accepted' status. The CheckPickupZoneArrival job moves arrived drivers
   -- to status=Expired while keeping response=Accept; without this change those
@@ -1428,12 +1469,11 @@ releasePickupZoneCountersOnCancel ::
   Bool -> -- demandStaysLive
   Text -> -- bookingId
   Maybe Text -> -- pickupGateId from booking
-  Text -> -- vehicleVariant string
   Maybe (Id DP.Person) -> -- assigned driverId, if any
   m ()
-releasePickupZoneCountersOnCancel demandStaysLive bookingId mbPickupGateId variant mbDriverId = do
+releasePickupZoneCountersOnCancel demandStaysLive bookingId mbPickupGateId mbDriverId = do
   unless demandStaysLive $
-    runDemandDecrementForBooking bookingId mbPickupGateId variant
+    runDemandDecrementForBooking bookingId mbPickupGateId
   forM_ mbDriverId cancelPickupZoneRequestsForDriver
 
 -- Queue skip handling

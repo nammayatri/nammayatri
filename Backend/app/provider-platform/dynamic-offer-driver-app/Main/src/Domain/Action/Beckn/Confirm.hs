@@ -184,10 +184,10 @@ handler merchant req validatedQuote = do
       (ride, _, vehicle) <- initializeRide merchant driver uBooking Nothing (Just req.enableFrequentLocationUpdates) driverQuote.clientId (Just req.enableOtpLessRide) (mFleetOwnerId <&> (.fleetOwnerId) <&> Id) True False Nothing
       void $ deactivateExistingQuotes booking.merchantOperatingCityId merchant.id driver.id driverQuote.searchTryId (mkPrice (Just driverQuote.currency) driverQuote.estimatedFare) Nothing
       uBooking2 <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
-      -- Booking confirmed: decrement demand at this pickup gate AND complete any
-      -- Accepted pickup-zone request for this driver (supply -1). Idempotent with StartRide.
+      -- Booking confirmed: release this booking's gate demand if it was counted AND complete
+      -- any Accepted pickup-zone request for this driver (supply -1). Idempotent with StartRide.
       fork "specialZoneCompletePickupZoneOnConfirm" $
-        SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driver.id uBooking2.id.getId uBooking2.pickupGateId (show $ DV.castServiceTierToVariant uBooking2.vehicleServiceTier)
+        SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driver.id uBooking2.id.getId uBooking2.pickupGateId
       mkDConfirmResp (Just $ RideInfo {ride, driver, vehicle}) uBooking2 riderDetails Nothing
 
     handleRideOtpFlow isNewRider _ booking riderDetails = do
@@ -197,11 +197,13 @@ handler merchant req validatedQuote = do
       QRB.updateSpecialZoneOtpCode booking.id otpCode
       updateBookingDetails isNewRider booking riderDetails
       uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
-      -- Special-zone OTP: customer is committed at this gate (demand fulfilled).
-      -- No driver assigned yet — supply is decremented later when a driver enters the
-      -- OTP and StartRide fires. SETNX-idempotent on bookingId, so safe vs StartRide.
-      fork "specialZoneDemandDecrementOnOtpConfirm" $
-        SpecialZoneDriverDemand.runDemandDecrementForBooking uBooking.id.getId uBooking.pickupGateId (show $ DV.castServiceTierToVariant uBooking.vehicleServiceTier)
+      -- Special-zone OTP: the customer now waits at this gate for a car. Counted into the
+      -- gate's demand for this tier until the ride starts or the booking is cancelled.
+      -- A scheduled booking is not waiting yet. A demand-tracking failure must not fail the confirm.
+      unless uBooking.isScheduled $
+        whenJust uBooking.pickupGateId $ \pickupGateId ->
+          void . withTryCatch "specialZoneDemandOnOtpConfirm" $
+            SpecialZoneDriverDemand.runDemandCheckForVariants uBooking.merchantOperatingCityId merchant.id uBooking.id.getId pickupGateId [(show uBooking.vehicleServiceTier, uBooking.vehicleServiceTier)]
       mkDConfirmResp Nothing uBooking riderDetails Nothing
 
     handleMeterRideFlow isNewRider driver _ booking riderDetails = do
@@ -218,7 +220,7 @@ handler merchant req validatedQuote = do
       (ride, _, vehicle) <- initializeRide merchant driver uBooking dynamicReferralCode (Just req.enableFrequentLocationUpdates) Nothing (Just req.enableOtpLessRide) (mFleetOwnerId <&> (.fleetOwnerId) <&> Id) False False Nothing
       uBooking2 <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       fork "specialZoneCompletePickupZoneOnMeterConfirm" $
-        SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driver.id uBooking2.id.getId uBooking2.pickupGateId (show $ DV.castServiceTierToVariant uBooking2.vehicleServiceTier)
+        SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driver.id uBooking2.id.getId uBooking2.pickupGateId
       mkDConfirmResp (Just $ RideInfo {ride, driver, vehicle}) uBooking2 riderDetails Nothing
 
     -- A scheduled booking also claims its OTP's lookup entry; losing it means a confirm racing this one drew the same OTP.
@@ -338,11 +340,10 @@ handler merchant req validatedQuote = do
       uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       -- Listed on the driver board only once the rider has confirmed, not at init.
       when uBooking.isScheduled $ SBooking.addScheduledBookingInRedis uBooking
-      -- Static offer Confirm: customer is committed at this gate (demand fulfilled).
-      -- Driver gets matched later via the new search batch; supply tracking happens
-      -- through that flow's StartRide. SETNX-idempotent on bookingId.
+      -- Static offer Confirm: driver gets matched later via the new search batch; supply
+      -- tracking happens through that flow's StartRide. No-op unless the booking was counted.
       fork "specialZoneDemandDecrementOnStaticConfirm" $
-        SpecialZoneDriverDemand.runDemandDecrementForBooking uBooking.id.getId uBooking.pickupGateId (show $ DV.castServiceTierToVariant uBooking.vehicleServiceTier)
+        SpecialZoneDriverDemand.runDemandDecrementForBooking uBooking.id.getId uBooking.pickupGateId
       resp <- mkDConfirmResp Nothing uBooking riderDetails paymentMethodInfo
       pure resp {rescheduledFromBookingId = searchReq.rescheduledFromBookingId}
 
