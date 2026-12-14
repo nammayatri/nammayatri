@@ -19,13 +19,9 @@ module Domain.Action.UI.Route
     getPickupRoutes,
     getTripRoutes,
     NavigationRouteReq (..),
+    NavigationRouteRes (..),
     getNavigationRoute,
-    divergenceGuidePoints,
-    addsDetour,
-    quoteLength,
-    matchWindow,
-    packWindows,
-    maxMatchPoints,
+    prepareGuidedRoute,
     NavigationTilesResp (..),
     getNavigationTiles,
     TilesRelease (..),
@@ -43,19 +39,22 @@ import qualified Data.Aeson as A
 import qualified Data.Bifunctor as Bifunctor
 import qualified Data.ByteArray as BA
 import qualified Data.ByteString.Base64.URL as B64U
+import Data.List (sortOn)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Data.Time (diffUTCTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Domain.Action.UI.Ride.EndRide.Internal (pickNWayPoints)
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
-import qualified Domain.Types.Ride as Fields
+import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRoute as RI
 import Environment (NavigationTilesCfg (..))
 import qualified EulerHS.Language as L
-import qualified Kernel.External.Maps.Google.PolyLinePoints as PolyLine
+import qualified Kernel.External.Maps.Interface.OSRM as OSRMRoutes
+import qualified Kernel.External.Maps.Interface.Types as MapsTypes
 import Kernel.External.Maps.OSRM.Config (OSRMCfg (..))
 import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import Kernel.External.Types (ServiceFlow)
@@ -74,7 +73,11 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import qualified Network.HTTP.Client as Http
 import qualified Network.HTTP.Client.TLS as Http
 import qualified Network.HTTP.Types as HttpTypes
+import SharedLogic.ClientFeatures (ClientFeature (IN_APP_NAVIGATION), supportsClientFeature)
+import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp)
+import SharedLogic.Navigation.RouteChecks (SearchRoute (..), lineMeters, metersFromLineStart, quoteFingerprint, quoteLength, routeLine)
 import SharedLogic.Ride (searchRequestKey)
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.Ride as QRide
 import qualified Tools.Maps as Maps
@@ -150,317 +153,230 @@ data NavigationRouteReq = NavigationRouteReq
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
--- | Returns this city's OSRM route for the request. On the drop leg it keeps to the route quoted at search
--- where OSRM's own route would leave it: the plain route is fetched first, and only where the quoted route
--- runs away from it are guide points added (see 'divergenceGuidePoints'). @followsSearchRoute@ is true only
--- for such a guided route. A guided route that comes out longer than the quote (see 'quoteLength') by more
--- than 'guideMaxExtraMeters' (see 'addsDetour') is dropped for the plain one.
+-- | What @/navigation/route@ returns: OSRM's route, with the same fields as 'OSRM.NavigationRouteResp', and on the
+-- drop leg, when the driver is a little off the route at the ride's start, the road from the driver onto it.
+data NavigationRouteRes = NavigationRouteRes
+  { code :: Text,
+    routes :: [OSRM.NavigationRoute],
+    tollsAvoided :: Bool,
+    followsSearchRoute :: Bool,
+    -- | The road from the driver to the route's start, driver first, for the app to draw as dots until they are on
+    -- the route. It has no turns of its own. Absent when the driver is on the route already, and on every leg but
+    -- the drop leg.
+    leadIn :: Maybe [Maps.LatLong]
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+withLeadIn :: Maybe [Maps.LatLong] -> OSRM.NavigationRouteResp -> NavigationRouteRes
+withLeadIn mbLeadIn resp = NavigationRouteRes {code = resp.code, routes = resp.routes, tollsAvoided = resp.tollsAvoided, followsSearchRoute = resp.followsSearchRoute, leadIn = mbLeadIn}
+
+-- | Returns this city's OSRM route for the request. On the drop leg it keeps to the route quoted at search: the
+-- quote is matched to OSRM's roads (see 'matchCover'), and OSRM's own route is used only when that finds nothing
+-- better. @followsSearchRoute@ is true only for a matched route. The match is usually made already, while the
+-- driver waited at pickup (see 'prepareGuidedRoute'); a driver a little off it gets a 'leadIn' onto it.
 --
 -- Rate limited per driver as a safety net: the app already asks at most once per reroute, and
--- reroutes are at least 8 s apart. Calling OSRM, the toll fallback, the guide points' fallback and the
--- flags live in 'OSRM.getOsrmNavigationRoute'.
+-- reroutes are at least 8 s apart. Calling OSRM, the toll fallback and the flags live in
+-- 'OSRM.getOsrmNavigationRoute'.
 getNavigationRoute ::
   ServiceFlow m r =>
   (Id DP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) ->
   NavigationRouteReq ->
-  m OSRM.NavigationRouteResp
+  m NavigationRouteRes
 getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
+  startedAt <- getCurrentTime
   when (null req.waypoints) $ throwError $ InvalidRequest "waypoints must not be empty"
   checkSlidingWindowLimitWithOptions (navigationRouteHitsKey personId) navigationRouteRateLimitOptions
   osrmCfg <- Maps.getNavigationRoutingConfig merchantOpCityId
-  searchRouteOrReason <- searchRouteToFollow personId req
-  let fetchRoute viaPointsToUse =
-        OSRM.getOsrmNavigationRoute
-          (req.rideId <|> Just personId.getId)
-          (Just merchantOpCityId.getId)
-          osrmCfg.osrmUrl
-          Maps.CAR
-          req.origin
-          req.waypoints
-          OSRM.NavigationRouteOptions {originBearing = req.bearing, avoidTolls = fromMaybe False req.avoidTolls, viaPoints = viaPointsToUse}
-  plain <- fetchRoute []
-  let logDecision decision why details =
+  dropLegOrReason <- dropLegToFollow personId req
+  let entityId = req.rideId <|> Just personId.getId
+      cityId = merchantOpCityId.getId
+  plain <-
+    OSRM.getOsrmNavigationRoute
+      entityId
+      (Just cityId)
+      osrmCfg.osrmUrl
+      Maps.CAR
+      req.origin
+      req.waypoints
+      OSRM.NavigationRouteOptions {originBearing = req.bearing, avoidTolls = fromMaybe False req.avoidTolls, viaPoints = []}
+  let logDecision decision why details = do
+        now <- getCurrentTime
         logInfo $
           "NavigationRouteDecision decision=" <> decision <> " reason=" <> why
             <> " rideId="
             <> fromMaybe "-" req.rideId
             <> " plainMeters="
             <> routeMeters plain
+            <> " tookMs="
+            <> show (millisBetween startedAt now)
             <> foldMap (\(label, amount) -> " " <> label <> "=" <> amount) details
-  case searchRouteOrReason of
-    Left skipReason -> do
-      logDecision "PLAIN" skipReason []
-      pure plain
-    Right searchRoute -> do
-      let guidePositions = divergenceGuidePositions searchRoute.quotedPoints (routeLine plain)
-          quoteDetails = [("quoteMeters", show (roundMeters searchRoute.quotedMeters)), ("guidePoints", show (length guidePositions))]
-      if null guidePositions
-        then do
-          logDecision "PLAIN" "follows_quote" quoteDetails
-          pure plain
-        else do
-          viaPoints <- hintedGuidePoints (req.rideId <|> Just personId.getId) merchantOpCityId.getId osrmCfg searchRoute.quotedPoints guidePositions
-          guided <- fetchRoute viaPoints
-          let matchDetails = quoteDetails <> [("hintedGuidePoints", show (length (filter (isJust . (.viaHint)) viaPoints)))]
-              -- stretches where the guided route still leaves the quote by more than 'divergenceMeters', for
-              -- monitoring only: how often one guide point per stretch is not enough
-              remainingDivergences = length (divergenceGuidePositions searchRoute.quotedPoints (routeLine guided))
-              guidedDetails = matchDetails <> [("guidedMeters", routeMeters guided), ("remainingDivergences", show remainingDivergences)]
-          if not guided.followsSearchRoute
-            then do
-              logDecision "PLAIN" "guide_points_refused" matchDetails
-              pure plain
-            else
-              if addsDetour searchRoute.quotedMeters guided
-                then do
-                  logDecision "PLAIN" "guided_too_long" guidedDetails
-                  pure plain
-                else do
-                  logDecision "GUIDED" "follows_quote_through_guide_points" guidedDetails
-                  pure guided
+      usePlain why details = logDecision "PLAIN" why details >> pure (withLeadIn Nothing plain)
+  case dropLegOrReason of
+    Left skipReason -> usePlain skipReason []
+    Right (rideId, searchRoute) -> do
+      (cacheState, guidedOrReason) <- guidedRouteFor entityId cityId osrmCfg rideId searchRoute plain
+      let quoteDetails = [("quoteMeters", show (roundMeters searchRoute.quotedMeters)), ("cached", cacheState)]
+      case guidedOrReason of
+        Left reason -> usePlain reason quoteDetails
+        Right (guided, guidedDetails) ->
+          leadInTo entityId cityId osrmCfg req.origin guided >>= \case
+            Left reason -> usePlain reason (quoteDetails <> guidedDetails)
+            Right mbLeadIn -> do
+              logDecision "GUIDED" "matches_quote" $
+                quoteDetails <> guidedDetails <> [("leadInMeters", maybe "0" (show . roundMeters . snd) mbLeadIn)]
+              pure $ withLeadIn (fst <$> mbLeadIn) guided
 
--- | The route quoted to the customer at search, as cached for the ride: its points, origin first, and its
--- length in metres.
-data SearchRoute = SearchRoute
-  { quotedPoints :: [Maps.LatLong],
-    -- | The quote's length (see 'quoteLength'): always known, so the guided route is always checked against it.
-    quotedMeters :: Double
-  }
-
--- | The route quoted to the customer at search (cached in Redis for an hour) for the drop leg to keep to,
--- so the driver takes the same roads as the quote and the distance driven, and with it the fare, stays
--- close to it.
+-- | The drop leg's ride and quote, for the route to keep to the route quoted to the customer at search (cached in
+-- Redis for an hour), so the driver takes the same roads as the quote and the distance driven, and with it the
+-- fare, stays close to it.
 --
 -- Left, with the reason logged for monitoring, when the route is to be made without guidance: no ride in
--- progress (the pickup leg), a ride with stops, more than one destination asked for, the quote no longer
--- cached, or the driver further than 'guideStartMaxMeters' from its start.
-searchRouteToFollow :: ServiceFlow m r => Id DP.Person -> NavigationRouteReq -> m (Either Text SearchRoute)
-searchRouteToFollow personId req =
+-- progress (the pickup leg), a ride with stops, more than one destination asked for, tolls to be avoided (the
+-- quote may use them), the quote no longer cached, or the driver further than 'leadInMaxMeters' in a straight line
+-- from the start of the quote.
+dropLegToFollow :: ServiceFlow m r => Id DP.Person -> NavigationRouteReq -> m (Either Text (Id DRide.Ride, SearchRoute))
+dropLegToFollow personId req =
   QRide.getInProgressByDriverId personId >>= \case
     Nothing -> pure $ Left "no_ride_in_progress"
     Just ride
       | fromMaybe False ride.hasStops -> pure $ Left "ride_has_stops"
-      | [_] <- req.waypoints -> do
-        mbBooking <- QBookingLite.findByIdLite ride.bookingId
-        mbRouteInfo :: Maybe RI.RouteInfo <-
-          join <$> forM mbBooking (\booking -> Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get (searchRequestKey booking.transactionId))
-        pure $ case mbRouteInfo of
-          Nothing -> Left "quote_not_cached"
-          Just routeInfo -> case routeInfo.points of
-            Just searchRoutePoints@(start : _)
-              | distanceBetweenInMeters req.origin start < guideStartMaxMeters ->
-                Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = quoteLength routeInfo.distance searchRoutePoints}
-              | otherwise -> Left "driver_away_from_quote_start"
-            _ -> Left "quote_has_no_points"
+      | fromMaybe False req.avoidTolls -> pure $ Left "tolls_to_be_avoided"
+      | [_] <- req.waypoints ->
+        cachedQuote ride <&> \case
+          Left reason -> Left reason
+          Right searchRoute
+            | maybe False (<= leadInMaxMeters) (metersFromLineStart leadInJoinWithinMeters req.origin searchRoute.quotedPoints) -> Right (ride.id, searchRoute)
+            | otherwise -> Left "driver_away_from_quote_start"
       | otherwise -> pure $ Left "multiple_waypoints"
 
--- | How far the driver may be from the start of the quoted route for the drop leg to keep to it.
-guideStartMaxMeters :: HighPrecMeters
-guideStartMaxMeters = 50
+-- | The ride's quote, as cached at search.
+cachedQuote :: ServiceFlow m r => DRide.Ride -> m (Either Text SearchRoute)
+cachedQuote ride = do
+  mbBooking <- QBookingLite.findByIdLite ride.bookingId
+  mbRouteInfo :: Maybe RI.RouteInfo <-
+    join <$> forM mbBooking (\booking -> Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get (searchRequestKey booking.transactionId))
+  pure $ case mbRouteInfo of
+    Nothing -> Left "quote_not_cached"
+    Just routeInfo -> case routeInfo.points of
+      Just searchRoutePoints@(_ : _) -> Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = quoteLength routeInfo.distance searchRoutePoints}
+      _ -> Left "quote_has_no_points"
 
--- | How far a point of the quoted route must be from OSRM's own route for the quote to count as taking
--- another road there. Above the few metres the two maps draw the same road apart.
-divergenceMeters :: Double
-divergenceMeters = 50
+-- | The quote's route along OSRM's roads, or why there is none: the one made at pickup when it was made from this
+-- quote (@cached=hit@), else made now (@miss@, or @stale@ when the quote has changed since, e.g. a new destination).
+guidedRouteFor ::
+  ServiceFlow m r =>
+  Maybe Text ->
+  Text ->
+  OSRMCfg ->
+  Id DRide.Ride ->
+  SearchRoute ->
+  OSRM.NavigationRouteResp ->
+  m (Text, Either Text (OSRM.NavigationRouteResp, [(Text, Text)]))
+guidedRouteFor entityId cityId osrmCfg rideId searchRoute plain = do
+  mbPrepared :: Maybe PreparedGuidedRoute <- Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get (preparedGuidedRouteKey rideId)
+  case mbPrepared of
+    Just prepared | prepared.madeFromQuote == quoteFingerprint searchRoute -> pure ("hit", prepared.outcome)
+    _ -> (maybe "miss" (const "stale") mbPrepared,) <$> matchGuided entityId cityId osrmCfg searchRoute plain
 
--- | No guide point this close to either end, measured along the quoted route: the driver may still be on a
--- side road at the start, and a point next to the destination could snap to the other side of its road.
--- Not measured as a straight line to the destination: a route that passes near the drop and comes back to
--- it (a U-turn further on, round the block) would lose its guide points in the middle of the trip.
-guideEndMarginMeters :: Double
-guideEndMarginMeters = 200
+-- | 'matchCover', with what the log shows of the route it finds.
+matchGuided :: ServiceFlow m r => Maybe Text -> Text -> OSRMCfg -> SearchRoute -> OSRM.NavigationRouteResp -> m (Either Text (OSRM.NavigationRouteResp, [(Text, Text)]))
+matchGuided entityId cityId osrmCfg searchRoute plain =
+  matchCover entityId cityId osrmCfg searchRoute plain <&> fmap \matched ->
+    (matchedRouteResp matched, [("matchedMeters", show (roundMeters matched.route.distance)), ("covered", show matched.covered), ("madeBy", matched.madeBy)])
 
-maxGuidePoints :: Int
-maxGuidePoints = 25
-
--- | Most a guided route may be longer than the quoted one: 'guideMaxExtraMeters', or 3 % of the quote on a
--- longer route, where the two maps' small differences in drawing the same roads add up. A guide point
--- snapped to a side road adds a trip into that road and back, which is longer than this.
-guideMaxExtraMeters :: Double
-guideMaxExtraMeters = 50
-
--- | Whether the @guided@ route is longer than the quoted route (@quoteMetres@ long, see 'quoteLength') by more
--- than 'guideMaxExtraMeters' (or 3 % of the quote). The quote's length is always known, so the check always runs.
-addsDetour :: Double -> OSRM.NavigationRouteResp -> Bool
-addsDetour quoteMetres guided = case listToMaybe guided.routes of
-  Just guidedRoute -> guidedRoute.distance - quoteMetres > max guideMaxExtraMeters (0.03 * quoteMetres)
-  Nothing -> False
-
--- | The quote's length in metres: the length cached with it, or, when that is missing ('RI.RouteInfo''s distance
--- is optional), the length of the line through its points, which on real quotes is within about 0.1 % of it.
-quoteLength :: Maybe Meters -> [Maps.LatLong] -> Double
-quoteLength mbCachedMeters linePoints =
-  maybe (sum (zipWith metersBetween linePoints (drop 1 linePoints))) (fromIntegral . getMeters) mbCachedMeters
-
--- | The guide points, each with the OSRM hint that puts it on the road the quoted route follows there.
---
--- Sent alone, a guide point is snapped to the nearest road, which near a service road, at a junction, under a
--- flyover or beside the other carriageway may not be the quote's road; the route then drives into that road
--- and back. Map matching instead places the quoted route's points around each guide point ('matchWindow')
--- together, on the road that fits them all in order, and its hint makes OSRM's route use exactly that road.
--- A guide point /match could not place, or every guide point when /match fails, goes without a hint and is
--- snapped as before: hints only ever improve on the guide points alone.
-hintedGuidePoints :: ServiceFlow m r => Maybe Text -> Text -> OSRMCfg -> [Maps.LatLong] -> [(Maps.LatLong, Double)] -> m [OSRM.ViaPoint]
-hintedGuidePoints entityId cityId osrmCfg quoted positions = do
-  let along = scanl (+) 0 (zipWith metersBetween quoted (drop 1 quoted))
-      windows = map (matchWindow quoted along) positions
-  matched <- forM (packWindows windows) $ \batch -> do
-    result <-
-      withTryCatch "navigationRouteMatchedPoints" $
-        OSRM.getOsrmMatchedPoints entityId (Just cityId) osrmCfg.osrmUrl Maps.CAR (round matchRadiusMeters) (concatMap fst batch)
-    case result of
-      Right points -> pure $ zipWith guideResult batch (splitPlaces (map (length . fst) batch) points)
-      Left err -> do
-        logWarning $ "Navigation route guide points sent without hints, /match failed: " <> show err
-        pure (Nothing <$ batch)
-  pure $ zipWith (\(point, _) mbMatched -> OSRM.ViaPoint point ((.hint) <$> mbMatched)) positions (concat matched)
+-- | The road from @origin@ to the route's start, with its length, when the driver is more than 'leadInSkipMeters'
+-- off the route's first 'leadInJoinWithinMeters'; Right Nothing when they are on it (the app then counts the part
+-- behind them as driven). Left, for OSRM's own route instead, when that road is longer than 'leadInMaxMeters' or
+-- can't be found. A plain OSRM route: only its line is used, drawn as dots by the app.
+leadInTo ::
+  ServiceFlow m r =>
+  Maybe Text ->
+  Text ->
+  OSRMCfg ->
+  Maps.LatLong ->
+  OSRM.NavigationRouteResp ->
+  m (Either Text (Maybe ([Maps.LatLong], Double)))
+leadInTo entityId cityId osrmCfg origin guided =
+  case listToMaybe guided.routes <&> routeLine of
+    Just line@(routeStart : _) -> case metersFromLineStart leadInJoinWithinMeters origin line of
+      Just offMeters | offMeters <= leadInSkipMeters -> pure $ Right Nothing
+      _ -> leadInToStart routeStart
+    _ -> pure $ Left "guided_route_has_no_line"
   where
-    guideResult (_, guideIndex) results = join (listToMaybe (drop guideIndex results))
+    leadInToStart target = do
+      result <- withTryCatch "navigation:leadIn" $ OSRMRoutes.getRoutes entityId (Just cityId) osrmCfg Maps.GetRoutesReq {waypoints = origin NE.:| [target], mode = Just Maps.CAR, calcPoints = True}
+      pure $ case sortOn snd [(routeInfo.points, roadMeters routeInfo) | routeInfo <- either (const []) identity result, length routeInfo.points >= 2] of
+        (shortest@(_, meters) : _)
+          | meters <= leadInMaxMeters -> Right (Just shortest)
+          | otherwise -> Left "lead_in_too_long"
+        [] -> Left "lead_in_failed"
 
--- | The quoted route's points sent to /match for one guide point (@guide@, @guideMetres@ along @quoted@): a point
--- every 'matchSpacingMeters' from 'matchWindowMeters' before it to 'matchWindowMeters' after it (fewer near
--- either end), with the guide point itself exactly as it will be sent to /route, since OSRM accepts a hint only
--- for the same coordinate. Google draws a straight road with few points, hundreds of metres apart, and the
--- points in between lie on the straight line between them; /match needs them close together to tell a road
--- from one running beside it. Returned with the guide point's position in the list.
-matchWindow :: [Maps.LatLong] -> [Double] -> (Maps.LatLong, Double) -> ([Maps.LatLong], Int)
-matchWindow quoted along (guide, guideMetres) = (map (pointAlong quoted along) before <> [guide] <> map (pointAlong quoted along) after, length before)
-  where
-    total = fromMaybe 0 (lastMay along)
-    steps = [1 .. floor (matchWindowMeters / matchSpacingMeters)] :: [Int]
-    before = reverse [metres | step <- steps, let metres = guideMetres - fromIntegral step * matchSpacingMeters, metres >= 0]
-    after = [metres | step <- steps, let metres = guideMetres + fromIntegral step * matchSpacingMeters, metres <= total]
+-- | A route's length by road: OSRM's, or measured along its points when OSRM gives none.
+roadMeters :: MapsTypes.RouteInfo -> Double
+roadMeters routeInfo = maybe (lineMeters routeInfo.points) (fromIntegral . getMeters) routeInfo.distance
 
--- | The point @metres@ along @line@ (@along@: each of its points' distance from its start).
-pointAlong :: [Maps.LatLong] -> [Double] -> Double -> Maps.LatLong
-pointAlong line along metres = go (zip3 line (drop 1 line) (zip along (drop 1 along)))
-  where
-    go ((a, b, (fromMetres, toMetres)) : rest)
-      | toMetres >= metres =
-        let t = if toMetres - fromMetres <= 0 then 0 else (metres - fromMetres) / (toMetres - fromMetres)
-         in Maps.LatLong (a.lat + t * (b.lat - a.lat)) (a.lon + t * (b.lon - a.lon))
-      | otherwise = go rest
-    go [] = fromMaybe (Maps.LatLong 0 0) (lastMay line)
+-- | The longest road from the driver onto the route at the ride's start; further, OSRM's own route is used.
+leadInMaxMeters :: Double
+leadInMaxMeters = 150
 
--- | Windows grouped, in order, into /match calls of at most 'maxMatchPoints' points.
-packWindows :: [([a], Int)] -> [[([a], Int)]]
-packWindows = reverse . map reverse . foldl' add []
-  where
-    add (current : done) window
-      | sum (map (length . fst) current) + length (fst window) <= maxMatchPoints = (window : current) : done
-    add groups window = [window] : groups
+-- | Closer than this to the route's first 'leadInJoinWithinMeters' the driver is on it, and gets no 'leadIn'.
+leadInSkipMeters :: Double
+leadInSkipMeters = 15
 
--- | @xs@ cut into consecutive pieces of the given lengths.
-splitPlaces :: [Int] -> [a] -> [[a]]
-splitPlaces [] _ = []
-splitPlaces (count : counts) xs = let (piece, rest) = splitAt count xs in piece : splitPlaces counts rest
+-- | The start of the route that counts: a driver on it is on the route, and the start check at the ride's start
+-- measures to it. Later parts don't count, as a route may pass close to its start again further on.
+leadInJoinWithinMeters :: Double
+leadInJoinWithinMeters = 300
 
--- | How far before and after a guide point the quoted route is sent to /match.
-matchWindowMeters :: Double
-matchWindowMeters = 200
+-- Made ahead of the ride's start
 
--- | Distance between the points sent to /match.
-matchSpacingMeters :: Double
-matchSpacingMeters = 20
+-- | The drop leg's route, made while the driver waits at pickup, for the quote it was made from.
+data PreparedGuidedRoute = PreparedGuidedRoute
+  { -- | 'quoteFingerprint' of the quote it was made from.
+    madeFromQuote :: Text,
+    -- | The route with what the log shows of it, or why the quote has none.
+    outcome :: Either Text (OSRM.NavigationRouteResp, [(Text, Text)])
+  }
+  deriving (Generic, FromJSON, ToJSON)
 
--- | How far from its road a point sent to /match may be: Google's and OpenStreetMap's drawings of a road are
--- usually within a few metres of each other.
-matchRadiusMeters :: Double
-matchRadiusMeters = 20
+-- | Makes the drop leg's route when the driver arrives at pickup, so that the route at the ride's start is ready at
+-- once. Only for a ride whose driver's app navigates in the app: it declares 'IN_APP_NAVIGATION' (saved when the ride
+-- was accepted); every other ride stops at that check. The route is made from the quote's start, where the ride
+-- starts; 'getNavigationRoute' adds the road from wherever the driver is then.
+prepareGuidedRoute :: ServiceFlow m r => DRide.Ride -> m ()
+prepareGuidedRoute ride = do
+  navigatesInApp <- maybe False (supportsClientFeature IN_APP_NAVIGATION) <$> QPerson.findById ride.driverId
+  when (navigatesInApp && not (fromMaybe False ride.hasStops)) $ do
+    startedAt <- getCurrentTime
+    cachedQuote ride >>= \case
+      Left reason -> logInfo $ "NavigationGuidedRoutePrepared rideId=" <> ride.id.getId <> " decision=NONE reason=" <> reason
+      Right searchRoute -> case (headMay searchRoute.quotedPoints, lastMay searchRoute.quotedPoints) of
+        (Just quoteStart, Just quoteEnd) -> do
+          let entityId = Just ride.id.getId
+              cityId = ride.merchantOperatingCityId.getId
+          osrmCfg <- Maps.getNavigationRoutingConfig ride.merchantOperatingCityId
+          plain <- OSRM.getOsrmNavigationRoute entityId (Just cityId) osrmCfg.osrmUrl Maps.CAR quoteStart [quoteEnd] OSRM.NavigationRouteOptions {originBearing = Nothing, avoidTolls = False, viaPoints = []}
+          outcome <- matchGuided entityId cityId osrmCfg searchRoute plain
+          Redis.setExp (preparedGuidedRouteKey ride.id) PreparedGuidedRoute {madeFromQuote = quoteFingerprint searchRoute, outcome} preparedRouteSeconds
+          now <- getCurrentTime
+          logInfo $
+            "NavigationGuidedRoutePrepared rideId=" <> ride.id.getId
+              <> either (" decision=PLAIN reason=" <>) (const " decision=GUIDED reason=matches_quote") outcome
+              <> " tookMs="
+              <> show (millisBetween startedAt now)
+        _ -> pure ()
 
--- | Most points in one /match call: the OSRM servers' @--max-matching-size@.
-maxMatchPoints :: Int
-maxMatchPoints = 99
+preparedGuidedRouteKey :: Id DRide.Ride -> Text
+preparedGuidedRouteKey rideId = "NavigationGuidedRoute:" <> rideId.getId
 
--- | Guide points for where the quoted route (@quoted@, origin first) leaves OSRM's own route (@plainLine@):
--- for each run of quoted route points more than 'divergenceMeters' from the plain route, the one furthest
--- from it, which lies clearly on the quote's other road. None where the two agree, so a route OSRM already
--- takes the quote's way gets no guide points at all; none within 'guideEndMarginMeters' of either end; at
--- most 'maxGuidePoints'. Only the quote's own points are used, never points between them: Google draws a
--- road with few points, and the straight line between two of them can cut across other roads.
-divergenceGuidePoints :: [Maps.LatLong] -> [Maps.LatLong] -> [Maps.LatLong]
-divergenceGuidePoints quoted plainLine = map fst (divergenceGuidePositions quoted plainLine)
+-- | How long the prepared route is kept: as long as the quote it is made from is cached at search (see
+-- 'cachedQuote'), since the route is used only while that quote is there to check it against.
+preparedRouteSeconds :: Int
+preparedRouteSeconds = 3600
 
--- | 'divergenceGuidePoints', each with how far along the quoted route it is, in metres.
---
--- Both routes are driven in order, so the quote's points are matched to the plain route in order too: a
--- pointer on the plain route marks where the last quoted point matched, and the next one is looked for
--- only from there on, no further than 'trackAheadMeters'. A quoted point counts as near the plain route
--- only if the plain route passes it around the same part of the trip, not if it passes it much later
--- (an out-and-back, a loop round a block, a junction gone through twice), which measuring the whole route
--- would take for agreement. Comparing how far along each route the points are would not do: the two
--- routes' lengths drift apart (different geometry, and every stretch where they take other roads), and
--- the pointer follows the plain route wherever it has got to instead.
-divergenceGuidePositions :: [Maps.LatLong] -> [Maps.LatLong] -> [(Maps.LatLong, Double)]
-divergenceGuidePositions quoted plainLine
-  | length quoted < 2 || length plainLine < 2 = []
-  | otherwise = stretchGuidePositions . catMaybes . snd $ mapAccumL track (plainPieces, 0) (zip3 [0 :: Int ..] quoted along)
-  where
-    along = scanl (+) 0 (zipWith metersBetween quoted (drop 1 quoted))
-    total = fromMaybe 0 (lastMay along)
-    -- the plain route's pieces, each with how far along the plain route it starts
-    plainPieces = zip3 (scanl (+) 0 (zipWith metersBetween plainLine (drop 1 plainLine))) plainLine (drop 1 plainLine)
-    -- @pointer@: the plain route from the piece the last matched quoted point is on; @matchedMetres@: how far
-    -- along the quote that point is
-    track (pointer, matchedMetres) (index, point, metres) =
-      let pointerMetres = maybe 0 (\(startMetres, _, _) -> startMetres) (listToMaybe pointer)
-          reachable = takeWhile (\(startMetres, _, _) -> startMetres - pointerMetres <= trackAheadMeters (metres - matchedMetres)) pointer
-       in case break (\(_, a, b) -> segmentMeters point a b <= divergenceMeters) reachable of
-            (passed, _ : _) -> ((drop (length passed) pointer, metres), Nothing)
-            (_, []) ->
-              let gap = fromMaybe (metersToLine plainLine point) (minimumMay (map (\(_, a, b) -> segmentMeters point a b) reachable))
-                  divergent = if metres >= guideEndMarginMeters && metres <= total - guideEndMarginMeters then Just (index, point, metres, gap) else Nothing
-               in ((pointer, matchedMetres), divergent)
-
--- | How far along the plain route, from where the last quoted point matched it, the next quoted point is
--- looked for, when the quote has gone @quotedMetres@ since that point. The plain route may take a longer road
--- to the same place (up to twice as long) and go a little further round a junction or a U-turn (200 m);
--- looking further than that could match a part of the plain route that only passes by much later.
-trackAheadMeters :: Double -> Double
-trackAheadMeters quotedMetres = 2 * quotedMetres + 200
-
--- | From the divergent quoted points (index, point, metres along the quote, metres from the plain route),
--- each run of consecutive ones is a stretch on another road: its furthest point from the plain route, with
--- how far along the quote it is; at most 'maxGuidePoints'.
-stretchGuidePositions :: [(Int, Maps.LatLong, Double, Double)] -> [(Maps.LatLong, Double)]
-stretchGuidePositions = take maxGuidePoints . map furthest . runs
-  where
-    runs = foldr addToRun []
-    addToRun item@(index, _, _, _) ((next@((nextIndex, _, _, _) : _)) : rest)
-      | nextIndex == index + 1 = (item : next) : rest
-    addToRun item grouped = [item] : grouped
-    furthest run =
-      let (_, point, metres, _) = maximumBy (\(_, _, _, gapA) (_, _, _, gapB) -> compare gapA gapB) run
-       in (point, metres)
-
--- | The plain route's line, from its polyline6 geometry.
-routeLine :: OSRM.NavigationRouteResp -> [Maps.LatLong]
-routeLine resp = case listToMaybe resp.routes of
-  Just route -> map (\(Maps.LatLong lat lon) -> Maps.LatLong (lat / 10) (lon / 10)) (PolyLine.decode route.geometry)
-  Nothing -> []
-
--- | Distance in metres from @point@ to the nearest part of @line@ (every piece of it is measured).
-metersToLine :: [Maps.LatLong] -> Maps.LatLong -> Double
-metersToLine line point = minimum (zipWith (segmentMeters point) line (drop 1 line))
-
--- | Distance in metres from @point@ to the piece of route from @a@ to @b@, on a flat projection around @point@.
-segmentMeters :: Maps.LatLong -> Maps.LatLong -> Maps.LatLong -> Double
-segmentMeters point a b =
-  let (ax, ay) = toMeters a
-      (bx, by) = toMeters b
-      (dx, dy) = (bx - ax, by - ay)
-      lengthSquared = dx * dx + dy * dy
-      t = if lengthSquared <= 0 then 0 else max 0 (min 1 (- (ax * dx + ay * dy) / lengthSquared))
-      (cx, cy) = (ax + t * dx, ay + t * dy)
-   in sqrt (cx * cx + cy * cy)
-  where
-    toMeters q = ((q.lon - point.lon) * metersPerDegree * cos (point.lat * pi / 180), (q.lat - point.lat) * metersPerDegree)
-
-metersPerDegree :: Double
-metersPerDegree = 111195
-
-metersBetween :: Maps.LatLong -> Maps.LatLong -> Double
-metersBetween a b = realToFrac (getHighPrecMeters (distanceBetweenInMeters a b))
+millisBetween :: UTCTime -> UTCTime -> Int
+millisBetween from to = round (1000 * diffUTCTime to from)
 
 -- | A route's length in whole metres, for the log.
 routeMeters :: OSRM.NavigationRouteResp -> Text

@@ -232,6 +232,7 @@ data Role
   | BUS_CONDUCTOR
   | BUS_DRIVER
   | PT_PROVIDER
+  | CITIZEN
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''Role)

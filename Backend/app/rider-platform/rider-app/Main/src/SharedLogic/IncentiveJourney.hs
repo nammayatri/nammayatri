@@ -76,7 +76,8 @@ mkRiderHandle =
       mbOnMilestoneCompleted = Nothing,
       mbOnMgOptInCleared = Nothing,
       -- Rider: period ride counters only (Kafka ride path).
-      buildMetricContext = IJ.loadOrApplyRideDeltas
+      buildMetricContext = IJ.loadOrApplyRideDeltas,
+      mbSettleOnlineMinutesCap = Nothing
     }
 
 evaluateRiderJourney ::

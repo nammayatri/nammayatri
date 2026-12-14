@@ -84,6 +84,7 @@ import qualified Lib.Finance.Domain.Types.Account as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import qualified Lib.Finance.Domain.Types.Transfer as DTransfer
 import Lib.Finance.FinanceM (FinanceCtx)
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Ledger.PayoutSettlement (findActivePayoutHold, postOnceByReference)
 import Lib.Finance.Ledger.Service (markEntriesAsClaimed)
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
@@ -370,11 +371,11 @@ newtype SettlementHooks m = SettlementHooks
 defaultSettlementHooks :: (PayoutSettlementFlow m r) => SettlementHooks m
 defaultSettlementHooks =
   SettlementHooks
-    { notifyWalletPayout = \person _payoutOrder updPayoutStatus amount -> do
+    { notifyWalletPayout = \person payoutOrder updPayoutStatus amount -> do
         let (pushKey, defaultTitle, defaultMessage, notificationType) =
               if isPayoutOrderSuccess updPayoutStatus
-                then (DriverPush_Payout_Completed, "Payout Complete", "Your payout of Rs." <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
-                else (DriverPush_Payout_Failed, "Payout Failed", "Your payout of Rs." <> show amount <> " has failed. Please retry or contact support.", FCM.PAYOUT_FAILED)
+                then (DriverPush_Payout_Completed, "Payout Complete", "Your payout of " <> currencySymbol payoutOrder.amount.currency <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
+                else (DriverPush_Payout_Failed, "Payout Failed", "Your payout of " <> currencySymbol payoutOrder.amount.currency <> show amount <> " has failed. Please retry or contact support.", FCM.PAYOUT_FAILED)
         content <- Notify.buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language pushKey [("amount", show amount)] (defaultTitle, defaultMessage)
         Notify.sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing notificationType content person person.deviceToken
     }

@@ -1,0 +1,252 @@
+imports:
+  TripCategory: Domain.Types
+  ServiceTierType: Dashboard.Common
+  ScheduledBookingListItem: API.Types.ProviderPlatform.Management.ScheduledBooking
+  ScheduledBookingInfoRes: API.Types.ProviderPlatform.Management.ScheduledBooking
+  NearbyDriversRes: API.Types.ProviderPlatform.Management.ScheduledBooking
+  NearbyDriverSortBy: API.Types.ProviderPlatform.Management.ScheduledBooking
+  AssignmentStatus: API.Types.ProviderPlatform.Management.ScheduledBooking
+
+# Zone Live Bookings: what is happening at one pickup zone (special location) right now, for the
+# field team (FOS) on the ground and for city ops.
+#
+# Every endpoint is appServerHandler: custom: the hand-written DashboardAuth handler checks, before
+# nearbyDrivers, that the transaction picks up at a zone of this city. Assigning, unassigning and ops
+# notes are done from Scheduled Bookings, not here.
+#
+# Every endpoint reuses Scheduled Bookings' read capability (city-operations.scheduled-bookings.read):
+# whoever may read scheduled bookings may open this screen, with no new capability to seed or grant.
+#
+# Lists read ClickHouse only (bookings or searches for the city and date window, kept to the zone from
+# `area`, then the page's rides, search tries, cancellation reasons, driver names and pickups), so they
+# trail Postgres by a few seconds. Lists return no phone numbers; info and nearbyDrivers read Postgres.
+#
+# specialLocationId is required on every list endpoint; it is declared optional only so the query
+# order stays fixed, and the handler rejects a missing one.
+
+module: ZoneLiveBookings
+
+apis:
+  - GET: # ZoneLiveBookingsMyZonesAPI — the city's zones and their gates
+      endpoint: /myZones
+      appServerHandler: custom
+      auth: ApiAuthV2
+      response:
+        type: ZoneListRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+  - GET: # ZoneLiveBookingsBookingsAPI — Bookings & Rides tab: every booking picked up at the zone
+      endpoint: /bookings
+      appServerHandler: custom
+      auth: ApiAuthV2
+      query:
+        - specialLocationId: Text
+        - gateId: Text
+        - tripCategory: Text # OneWay | InterCity | Rental
+        - assignmentStatus: AssignmentStatus
+        - from: UTCTime
+        - to: UTCTime
+        - limit: Int
+        - offset: Int
+      response:
+        type: ZoneBookingsRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+  - GET: # ZoneLiveBookingsNeedsActionAPI — Needs Action tab: everything stuck, longest waiting first
+      endpoint: /needsAction
+      appServerHandler: custom
+      auth: ApiAuthV2
+      query:
+        - specialLocationId: Text
+        - gateId: Text
+        - tripCategory: Text
+        - waitLimitMin: Int
+      response:
+        type: ZoneNeedsActionRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+  - GET: # ZoneLiveBookingsCancellationsAPI — Cancellations tab
+      endpoint: /cancellations
+      appServerHandler: custom
+      auth: ApiAuthV2
+      query:
+        - specialLocationId: Text
+        - gateId: Text
+        - from: UTCTime
+        - to: UTCTime
+        - limit: Int
+        - offset: Int
+      response:
+        type: ZoneCancellationsRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+  - GET: # ZoneLiveBookingsRequestsAPI — Ride Requests tab: searches at the zone in the last N minutes
+      endpoint: /requests
+      appServerHandler: custom
+      auth: ApiAuthV2
+      query:
+        - specialLocationId: Text
+        - gateId: Text
+        - windowMin: Int
+        - limit: Int
+        - offset: Int
+      response:
+        type: ZoneRequestsRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+  - GET: # ZoneLiveBookingsInfoAPI — booking detail, any booking type picked up at a zone of this city
+      endpoint: /{transactionId}/info
+      appServerHandler: custom
+      auth: ApiAuthV2
+      params:
+        transactionId: Text
+      response:
+        type: ZoneBookingInfoRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+  - GET: # ZoneLiveBookingsNearbyDriversAPI — free drivers around the pickup; scheduled and OTP bookings only
+      endpoint: /{transactionId}/nearbyDrivers
+      appServerHandler: custom
+      auth: ApiAuthV2
+      params:
+        transactionId: Text
+      query:
+        - radiusKm: Double
+        - limit: Int
+        - offset: Int
+        - tags: Text
+        - onlyFavourites: Bool
+        - minRating: Double
+        - maxCancellationRatePercent: Int
+        - minCompletedRides: Int
+        - sortBy: NearbyDriverSortBy
+      response:
+        type: NearbyDriversRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+types:
+  ZoneListRes:
+    - zones: [ZoneItem]
+
+  ZoneItem:
+    - specialLocationId: "!Text"
+    - name: "!Text"
+    - category: "!Text"
+    - gates: [ZoneGateItem]
+
+  ZoneGateItem:
+    - gateId: "!Text"
+    - name: "!Text"
+
+  # Each tab's count comes with its own list (there is no summary endpoint): Needs Action is the
+  # length of its items, Cancellations its counts, Requests its stateCounts, Bookings its totalCount.
+  ZoneBookingsRes:
+    - bookings: [ZoneBookingItem]
+    - hasMore: Bool
+    - totalCount: Int # every booking matching the filters, not just this page
+    - isPartial: Bool # with a gate or trip category filter, true when the read cap cut the rows counted
+
+  ZoneBookingItem:
+    - booking: ScheduledBookingListItem
+    - isScheduled: Bool
+    - isOtpBooking: Bool
+    - gateName: "Maybe !Text"
+    - bookedAt: UTCTime
+
+  ZoneBookingInfoRes:
+    - info: ScheduledBookingInfoRes
+    - isScheduled: Bool
+    - isOtpBooking: Bool
+    - gateName: "Maybe !Text"
+
+  ZoneNeedsActionRes:
+    - items: [ZoneNeedsActionItem]
+    - waitLimitMin: Int
+    - isPartial: Bool # true when a read cap cut the result
+
+  ZoneNeedsActionItem:
+    - label: NeedsActionLabel
+    - waitingSince: UTCTime
+    - pickupAt: UTCTime
+    - transactionId: "!Text"
+    - bookingId: "Maybe !Text"
+    - riderName: "Maybe !Text"
+    - riderPhoneNo: "Maybe !Text"
+    - gateName: "Maybe !Text"
+    - tripCategory: Maybe TripCategory
+    - vehicleServiceTier: Maybe ServiceTierType
+    - vehicleServiceTierName: "Maybe !Text"
+    - canAssign: Bool
+    - cannotAssignReason: Maybe CannotAssignReason
+
+  NeedsActionLabel:
+    - enum: "WAITING_FOR_DRIVER, OTP_NO_DRIVER, SCHEDULED_NO_DRIVER, OTHER_NO_DRIVER"
+
+  CannotAssignReason:
+    - enum: "NO_BOOKING_YET, OTP_START_NOT_AVAILABLE, NOT_A_SCHEDULED_BOOKING"
+
+  ZoneCancellationsRes:
+    - items: [ZoneCancellationItem]
+    - counts: ZoneCancellationCounts
+    - hasMore: Bool
+    - isPartial: Bool # counts cover only the newest rows when the window holds more than the read cap
+
+  ZoneCancellationCounts:
+    - rider: Int
+    - driver: Int
+    - ops: Int
+    - system: Int
+
+  ZoneCancellationItem:
+    - transactionId: "!Text"
+    - bookingId: "!Text"
+    - cancelledAt: UTCTime
+    - riderName: "Maybe !Text"
+    - riderPhoneNo: "Maybe !Text"
+    - driverName: "Maybe !Text"
+    - driverPhoneNo: "Maybe !Text"
+    - cancelledBy: CancelledBy
+    - reasonCode: "Maybe !Text"
+    - additionalInfo: "Maybe !Text"
+    - secondsAfterBooking: Int
+    - driverDistToPickup: Maybe Meters
+    - rebooked: Bool
+    - gateName: "Maybe !Text"
+    - vehicleServiceTierName: "!Text"
+
+  CancelledBy:
+    - enum: "RIDER, DRIVER, OPS, SYSTEM"
+
+  ZoneRequestsRes:
+    - requests: [ZoneRequestItem]
+    - stateCounts: ZoneRequestStateCounts # over the whole window, not just this page
+    - hasMore: Bool
+    - isPartial: Bool
+
+  ZoneRequestStateCounts:
+    - lookingForDriver: Int
+    - driverFound: Int
+    - cancelled: Int
+    - expired: Int
+
+  ZoneRequestItem:
+    - transactionId: "!Text"
+    - searchRequestId: "!Text"
+    - requestedAt: UTCTime
+    - riderName: "Maybe !Text"
+    - riderPhoneNo: "Maybe !Text"
+    - gateName: "Maybe !Text"
+    - vehicleServiceTier: Maybe ServiceTierType
+    - vehicleServiceTierName: "Maybe !Text"
+    - attempts: Int
+    - state: ZoneRequestState
+
+  ZoneRequestState:
+    - enum: "LOOKING_FOR_DRIVER, DRIVER_FOUND, CANCELLED, EXPIRED"

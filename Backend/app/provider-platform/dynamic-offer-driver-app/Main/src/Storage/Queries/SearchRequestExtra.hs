@@ -1,9 +1,11 @@
 module Storage.Queries.SearchRequestExtra where
 
+import Data.List (nubBy)
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.RiderDetails as RD
 import Domain.Types.SearchRequest as Domain
+import Domain.Utils (runConcurrentlyInChunks)
 import EulerHS.Prelude (whenNothingM_)
 import Kernel.Beam.Functions
 import Kernel.Prelude
@@ -30,12 +32,16 @@ create dsReq = do
 
 createDSReq :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => SearchRequest -> m ()
 createDSReq searchRequest = do
-  createStopsLocation searchRequest.stops
   mappings <-
     SLM.buildFreshLocationMappings searchRequest.id.getId DLM.SEARCH_REQUEST (Just searchRequest.providerId) (Just searchRequest.merchantOperatingCityId) $
       [searchRequest.fromLocation.id] <> map (.id) searchRequest.stops <> maybeToList ((.id) <$> searchRequest.toLocation)
-  QLM.createMany mappings
-  create searchRequest
+  let stopIds = map (.id) searchRequest.stops
+      endpoints = nubBy (\a b -> a.id == b.id) $ filter (\location -> location.id `notElem` stopIds) (searchRequest.fromLocation : maybeToList searchRequest.toLocation)
+  runConcurrentlyInChunks 5 "createSearchRequestLocations" $
+    map QL.create searchRequest.stops
+      <> map QLM.create mappings
+      <> map QL.create endpoints
+  createDSReq' searchRequest
 
 createStopsLocation :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [DL.Location] -> m ()
 createStopsLocation = QL.createMany

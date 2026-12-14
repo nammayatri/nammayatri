@@ -11,11 +11,15 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# LANGUAGE PackageImports #-}
+
 module Tools.Utils where
 
-import Crypto.Hash.Algorithms (SHA1 (..))
-import Crypto.OTP (ClockSkew (..), OTP, OTPDigits (..), TOTPParams, defaultTOTPParams, mkTOTPParams, totp, totpVerify)
-import Crypto.Random (getRandomBytes)
+-- Package-qualified: the passkey feature adds a crypton dependency, which also exposes these
+-- module names. These bindings are cryptonite's (unchanged behaviour).
+import "cryptonite" Crypto.Hash.Algorithms (SHA1 (..))
+import "cryptonite" Crypto.OTP (ClockSkew (..), OTP, OTPDigits (..), TOTPParams, defaultTOTPParams, mkTOTPParams, totp, totpVerify)
+import "cryptonite" Crypto.Random (getRandomBytes)
 import Data.ByteString.Base32 as Base32
 import qualified Data.Text as T2
 import qualified Data.Text.Encoding as T

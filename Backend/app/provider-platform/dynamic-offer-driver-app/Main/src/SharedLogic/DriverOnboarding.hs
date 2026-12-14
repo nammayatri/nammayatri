@@ -89,7 +89,7 @@ import SharedLogic.Analytics as Analytics
 import qualified SharedLogic.Association.Change as AC
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentIdentifier
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.MessageBuilder (addBroadcastMessageToKafka)
 import SharedLogic.VehicleServiceTier
@@ -1021,6 +1021,11 @@ castDocumentType = \case
   Domain.Types.DocumentVerificationConfig.TermsAndConditions -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.TermsAndConditions
   Domain.Types.DocumentVerificationConfig.LedgerAdjustmentProof -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.LedgerAdjustmentProof
   Domain.Types.DocumentVerificationConfig.BusinessAgreement -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.BusinessAgreement
+  Domain.Types.DocumentVerificationConfig.RoadTax -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.RoadTax
+  Domain.Types.DocumentVerificationConfig.SpeedLimiter -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.SpeedLimiter
+  Domain.Types.DocumentVerificationConfig.ChallanStatus -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ChallanStatus
+  Domain.Types.DocumentVerificationConfig.ApplicantAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ApplicantAadhaar
+  Domain.Types.DocumentVerificationConfig.DriverAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.DriverAadhaar
 
 -- Shared document-onboarding helpers (moved from Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate):
 -- these are used across RC, PAN, Aadhaar, DL, GST and Idfy webhook flows.
@@ -1206,6 +1211,7 @@ runDocFaceMatch person config docImageId mbDocImage mbPlainDocNumber
                     then pure FMPass
                     else do
                       ImageQuery.updateVerificationStatusAndFailureReason Documents.INVALID FaceMatchFailed docImageId
+                      void $ withTryCatch "runDocFaceMatch:dropImagesProcessingAccess" $ dropImagesProcessingAccess [docImageId]
                       logInfo $ "Face match failed for document " <> show config.documentType <> " of driver " <> person.id.getId
                       pure FMFail
             _ -> pure FMDeferred -- PENDING / MANUAL_VERIFICATION_REQUIRED: resolve when image becomes VALID

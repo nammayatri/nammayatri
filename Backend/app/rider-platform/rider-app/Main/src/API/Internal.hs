@@ -25,6 +25,7 @@ import qualified API.Internal.PaymentChargeDetails as PaymentChargeDetails
 import qualified API.Internal.Rating as Rating
 import qualified API.Internal.RideSearchExpired as RideSearchExpired
 import qualified API.Internal.SendEmailOTP as SendEmailOTP
+import qualified API.Internal.SendPasswordResetEmail as SendPasswordResetEmail
 import qualified API.Internal.SendSMS as SendSMS
 import qualified API.Internal.Sos as Sos
 import qualified API.Internal.StopEvents as StopEvents
@@ -60,6 +61,7 @@ type API =
            :<|> TollChargeApproval.API
            :<|> SendSMS.API
            :<|> SendEmailOTP.API
+           :<|> SendPasswordResetEmail.API
            :<|> VerifyEmailUpdate.API
            :<|> InMemManagement.API
            :<|> FRFSInternal.API
@@ -95,6 +97,7 @@ handler =
     :<|> TollChargeApproval.handler
     :<|> SendSMS.handler
     :<|> SendEmailOTP.handler
+    :<|> SendPasswordResetEmail.handler
     :<|> VerifyEmailUpdate.handler
     :<|> InMemManagement.handler
     :<|> FRFSInternal.handler

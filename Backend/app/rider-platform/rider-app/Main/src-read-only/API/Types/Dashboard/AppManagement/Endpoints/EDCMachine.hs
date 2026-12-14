@@ -10,14 +10,12 @@ import qualified Data.Text
 import qualified "this" Domain.Types.EDCMachineMapping
 import qualified "this" Domain.Types.Person
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data AssignEDCMachineReq = AssignEDCMachineReq
   { channelId :: Data.Text.Text,
@@ -74,32 +72,17 @@ data UpdateEDCMachineReq = UpdateEDCMachineReq
 instance Kernel.Types.HideSecrets.HideSecrets UpdateEDCMachineReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("edcMachine" :> (AssignEDCMachine :<|> ListEDCMachine :<|> UpdateEDCMachine :<|> DeleteEDCMachine))
+type AssignEDCMachine = "assign" :> ReqBody '[JSON] AssignEDCMachineReq :> Post '[JSON] AssignEDCMachineResp
 
-type AssignEDCMachine = ("assign" :> ReqBody '[JSON] AssignEDCMachineReq :> Post '[JSON] AssignEDCMachineResp)
-
-type ListEDCMachine = ("list" :> QueryParam "isActive" Data.Bool.Bool :> QueryParam "personId" (Kernel.Types.Id.Id Domain.Types.Person.Person) :> Get '[JSON] EDCMachineMappingListResp)
+type ListEDCMachine = "list" :> QueryParam "isActive" Data.Bool.Bool :> QueryParam "personId" (Kernel.Types.Id.Id Domain.Types.Person.Person) :> Get '[JSON] EDCMachineMappingListResp
 
 type UpdateEDCMachine =
-  ( Capture "mappingId" (Kernel.Types.Id.Id Domain.Types.EDCMachineMapping.EDCMachineMapping) :> "update" :> ReqBody '[JSON] UpdateEDCMachineReq
-      :> Put
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "mappingId" (Kernel.Types.Id.Id Domain.Types.EDCMachineMapping.EDCMachineMapping) :> "update" :> ReqBody '[JSON] UpdateEDCMachineReq
+    :> Put
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type DeleteEDCMachine = (Capture "mappingId" (Kernel.Types.Id.Id Domain.Types.EDCMachineMapping.EDCMachineMapping) :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-data EDCMachineAPIs = EDCMachineAPIs
-  { assignEDCMachine :: AssignEDCMachineReq -> EulerHS.Types.EulerClient AssignEDCMachineResp,
-    listEDCMachine :: Kernel.Prelude.Maybe Data.Bool.Bool -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) -> EulerHS.Types.EulerClient EDCMachineMappingListResp,
-    updateEDCMachine :: Kernel.Types.Id.Id Domain.Types.EDCMachineMapping.EDCMachineMapping -> UpdateEDCMachineReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    deleteEDCMachine :: Kernel.Types.Id.Id Domain.Types.EDCMachineMapping.EDCMachineMapping -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkEDCMachineAPIs :: (Client EulerHS.Types.EulerClient API -> EDCMachineAPIs)
-mkEDCMachineAPIs eDCMachineClient = (EDCMachineAPIs {..})
-  where
-    assignEDCMachine :<|> listEDCMachine :<|> updateEDCMachine :<|> deleteEDCMachine = eDCMachineClient
+type DeleteEDCMachine = Capture "mappingId" (Kernel.Types.Id.Id Domain.Types.EDCMachineMapping.EDCMachineMapping) :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data EDCMachineUserActionType
   = ASSIGN_EDC_MACHINE

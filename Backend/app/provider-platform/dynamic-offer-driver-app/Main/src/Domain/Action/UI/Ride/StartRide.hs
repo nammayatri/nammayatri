@@ -80,6 +80,7 @@ import SharedLogic.Allocator (AllocatorJobType (..), SpecialZonePayoutJobData (.
 import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
 import SharedLogic.BehaviourManagement.RideFacts (ZeroMoment (..), mkRideFacts)
 import SharedLogic.CallBAP (sendRideStartedUpdateToBAP)
+import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.DriverSupplyCounter as DSC
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
@@ -120,7 +121,9 @@ data DriverStartRideReq = DriverStartRideReq
   { rideOtp :: Text,
     point :: LatLong,
     requestor :: DP.Person,
-    odometer :: Maybe DRide.OdometerReading
+    odometer :: Maybe DRide.OdometerReading,
+    -- | a shared-route run: the seats (rider-platform booking ids) whose rider was not at its first stop
+    noShowBookingIds :: Maybe [Text]
   }
 
 data DashboardStartRideReq = DashboardStartRideReq
@@ -135,6 +138,7 @@ data ServiceHandle m = ServiceHandle
     findBookingById :: Id SRB.Booking -> m (Maybe SRB.Booking),
     startRideAndUpdateLocation :: Id DP.Person -> DRide.Ride -> Id SRB.Booking -> LatLong -> Id DM.Merchant -> Maybe DRide.OdometerReading -> DTConf.TransporterConfig -> DDI.DriverInformation -> m (),
     notifyBAPRideStarted :: SRB.Booking -> DRide.Ride -> Maybe LatLong -> m (),
+    departRunFirstStop :: DRide.Ride -> [Text] -> m (),
     rateLimitStartRide :: Id DP.Person -> Id DRide.Ride -> m (),
     initializeDistanceCalculation :: Id DRide.Ride -> Id DP.Person -> LatLong -> m (),
     finalizePickupDistance :: Id DRide.Ride -> Id DP.Person -> m (),
@@ -150,6 +154,13 @@ buildStartRideHandle merchantId merchantOpCityId rideId = do
         findBookingById = QRB.findById,
         startRideAndUpdateLocation = SInternal.startRideTransaction,
         notifyBAPRideStarted = sendRideStartedUpdateToBAP,
+        departRunFirstStop = \runRide noShows -> void . withTryCatch "startRide:departRunFirstStop" $ do
+          departedAt <- getCurrentTime
+          appBackendBapInternal <- asks (.appBackendBapInternal)
+          runBooking <- QRB.findById runRide.bookingId >>= fromMaybeM (BookingNotFound runRide.bookingId.getId)
+          QRB.updateNumberOfPassengers (Just (max 0 (fromMaybe 0 runBooking.numberOfPassengers - length noShows))) runBooking.id
+          let request = CallBAPInternal.StopEventsReq CallBAPInternal.Depart runRide.id 0 departedAt (Just departedAt) (Just noShows)
+          void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request,
         rateLimitStartRide = \personId' rideId' -> checkSlidingWindowLimit (getId personId' <> "_" <> getId rideId'),
         initializeDistanceCalculation = LocUpd.initializeDistanceCalculation defaultRideInterpolationHandler,
         finalizePickupDistance = BulkLocPickupUpdate.finalizePickupDistanceOnRideStart merchantId merchantOpCityId,
@@ -336,6 +347,12 @@ startRideHandler ServiceHandle {..} rideId req = do
       unless (null (RecordOffence.zeroDomains AtStart rideFacts)) $
         fork "RF zero at start" $ RecordOffence.recordZeros AtStart rideFacts
 
+      -- a shared-run's first stop is left as its other stops are, before the rider platform hears of the start: the
+      -- seats waiting there board and the driver's no-shows are cancelled
+      case req of
+        DriverReq DriverStartRideReq {noShowBookingIds = Just noShows}
+          | DTC.isSharedRouteTrip booking.tripCategory && not (null noShows) -> departRunFirstStop updatedRide noShows
+        _ -> pure ()
       fork "notify customer for ride start" $ notifyBAPRideStarted booking updatedRide (Just point)
       fork "startRide - Notify driver" $ Notify.notifyOnRideStarted ride booking
       fork "startRide - Complete pickup zone request and add driver to active list" $ do

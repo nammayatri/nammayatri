@@ -23,6 +23,7 @@ import BecknV2.OnDemand.Tags ((~=), (~=?))
 import qualified BecknV2.OnDemand.Tags as Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import BecknV2.OnDemand.Utils.Payment
+import BecknV2.RSF.Utils (roundToPaise)
 import qualified Data.Text as T
 import Domain.Types
 import qualified Domain.Types.BecknConfig as DBC
@@ -53,7 +54,7 @@ showPaymentCollectedBy = show . maybe OnUpdate.BPP (Common.castDPaymentCollector
 mkRideCompletedQuote :: MonadFlow m => Utils.IsValueAddNP -> DRide.Ride -> DFParams.FareParameters -> m Spec.Quotation
 mkRideCompletedQuote isValueAddNP ride fareParams = do
   fare' <- ride.fare & fromMaybeM (InternalError "Ride fare is not present in RideCompletedReq ride.")
-  let fare = highPrecMoneyToText fare'
+  let fare = moneyToText fare'
   let currency = show ride.currency
       price =
         Spec.Price
@@ -78,10 +79,14 @@ mkRideCompletedQuote isValueAddNP ride fareParams = do
         quotationTtl = Nothing
       }
   where
+    -- Prices go on the wire rounded to paise: the fare can carry binary noise from a Double on its way here
+    -- (a KV read returns numbers through JSON as Double), and highPrecMoneyToText prints every digit it gets.
+    moneyToText = highPrecMoneyToText . roundToPaise
+
     mkPrice' currency val =
       Spec.Price
         { priceCurrency = Just currency,
-          priceValue = Just $ highPrecMoneyToText val,
+          priceValue = Just $ moneyToText val,
           priceComputedValue = Nothing,
           priceMaximumValue = Nothing,
           priceMinimumValue = Nothing,
@@ -106,7 +111,7 @@ mkRideCompletedQuote isValueAddNP ride fareParams = do
               Just $
                 Spec.Price
                   { priceCurrency = Just currency,
-                    priceValue = Just $ highPrecMoneyToText tipAmt,
+                    priceValue = Just $ moneyToText tipAmt,
                     priceComputedValue = Nothing,
                     priceMaximumValue = Nothing,
                     priceMinimumValue = Nothing,

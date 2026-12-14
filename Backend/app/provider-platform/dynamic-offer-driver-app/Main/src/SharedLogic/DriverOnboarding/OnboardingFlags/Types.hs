@@ -24,6 +24,7 @@ import qualified Kernel.Storage.Clickhouse.Config as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Commons (KafkaTopic)
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions)
@@ -57,6 +58,9 @@ type OnboardingFlow m r =
     HasField "blackListedJobs" r [Text],
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    HasField "kafkaClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "kafkaClickhouseEnv" r CH.ClickhouseEnv,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   )
 

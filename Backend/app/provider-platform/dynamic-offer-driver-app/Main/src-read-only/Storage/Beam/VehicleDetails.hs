@@ -6,6 +6,7 @@ module Storage.Beam.VehicleDetails where
 import qualified Data.Text
 import qualified Database.Beam as B
 import Domain.Types.Common ()
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.VehicleVariant
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -21,6 +22,7 @@ data VehicleDetailsT f = VehicleDetailsT
     model :: B.C f Data.Text.Text,
     specificCountry :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.Country),
     specificMerchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Data.Text.Text),
+    vehicleType :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType),
     vehicleVariant :: B.C f Domain.Types.VehicleVariant.VehicleVariant,
     year :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int)
   }

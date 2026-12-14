@@ -14,26 +14,24 @@ where
 
 import Data.Time (Day)
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.PermitApplication as DPermit
 import Environment (Flow)
 import qualified Environment as Fields
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess)
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
-import Lib.Permit.Api.Types
-import qualified Lib.Permit.Domain.Types.PermitApplication as DPermit
-import Lib.Permit.Domain.Types.PermitApplicationDocument (PermitDocumentType)
-import qualified Lib.Permit.Review as Review
-import Lib.Permit.Types (PermitType (..))
 import qualified SharedLogic.Permit as SLPermit
-import Storage.Beam.Permit ()
+import SharedLogic.Permit.Api.Types
+import qualified SharedLogic.Permit.Review as Review
+import SharedLogic.Permit.Types (PermitDocumentType, PermitType (..))
 import Storage.Beam.SystemConfigs ()
 
 -- | Picnic is the only permit type so far.
 scopeOf :: ShortId DM.Merchant -> Context.City -> Flow Review.Scope
 scopeOf merchantShortId city = do
   (merchantId, cityId) <- SLPermit.resolveCity merchantShortId city
-  Review.scopeFor (cast merchantId) (cast cityId) PICNIC
+  Review.scopeFor merchantId cityId PICNIC
 
 official :: Text -> Text -> Review.Official
 official requestorId requestorName = Review.Official {officialId = requestorId, officialName = requestorName}
@@ -54,7 +52,7 @@ getPermitApplicationList merchantShortId city mbStatus mbDate mbLimit mbOffset p
 getPermitApplication :: ShortId DM.Merchant -> Context.City -> Id DPermit.PermitApplication -> Text -> Text -> Flow PermitApplicationDetailsRes
 getPermitApplication merchantShortId city applicationId requestorId requestorName = do
   (merchantId, cityId) <- SLPermit.resolveCity merchantShortId city
-  scope <- Review.scopeFor (cast merchantId) (cast cityId) PICNIC
+  scope <- Review.scopeFor merchantId cityId PICNIC
   host <- SLPermit.mkPermitHost merchantId cityId
   Review.getForReview host scope (official requestorId requestorName) applicationId
 

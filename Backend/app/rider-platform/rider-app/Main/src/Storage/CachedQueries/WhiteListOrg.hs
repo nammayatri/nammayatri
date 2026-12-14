@@ -15,6 +15,7 @@
 
 module Storage.CachedQueries.WhiteListOrg
   ( countTotalSubscribers,
+    clearTotalSubscribersCache,
     findBySubscriberIdAndDomainAndMerchantId,
     findBySubscriberIdDomainMerchantIdAndMerchantOperatingCityId,
   )
@@ -66,18 +67,25 @@ makeShortIdAndDomainAndMerchantIdKey :: ShortId Subscriber -> Domain -> Id Merch
 makeShortIdAndDomainAndMerchantIdKey subscriberId domain merchantId =
   "CachedQueries:WhiteListOrg:SubscriberId-" <> subscriberId.getShortId <> "-Domain-" <> show domain <> "-MerchantId-" <> merchantId.getId
 
-countTotalSubscribers :: (CacheFlow m r, EsqDBFlow m r) => m Int
-countTotalSubscribers = do
-  Hedis.safeGet "CachedQueries:WhiteListOrg:TotalSubscribers" >>= \case
+countTotalSubscribers :: (CacheFlow m r, EsqDBFlow m r) => Id Merchant -> Id MerchantOperatingCity -> m Int
+countTotalSubscribers merchantId merchantOperatingCityId = do
+  Hedis.safeGet (makeTotalSubscribersKey merchantId merchantOperatingCityId) >>= \case
     Just a -> return a
     Nothing -> findAndCache
   where
-    findAndCache = cacheTotalSubscribers /=<< Queries.countTotalSubscribers
+    findAndCache = cacheTotalSubscribers merchantId merchantOperatingCityId /=<< Queries.countTotalSubscribers merchantId merchantOperatingCityId
 
-cacheTotalSubscribers :: (CacheFlow m r) => Int -> m ()
-cacheTotalSubscribers orgsLen = do
+cacheTotalSubscribers :: (CacheFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Int -> m ()
+cacheTotalSubscribers merchantId merchantOperatingCityId orgsLen = do
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  Hedis.setExp "CachedQueries:WhiteListOrg:TotalSubscribers" orgsLen expTime
+  Hedis.setExp (makeTotalSubscribersKey merchantId merchantOperatingCityId) orgsLen expTime
+
+clearTotalSubscribersCache :: (CacheFlow m r) => Id Merchant -> Id MerchantOperatingCity -> m ()
+clearTotalSubscribersCache merchantId merchantOperatingCityId = Hedis.del (makeTotalSubscribersKey merchantId merchantOperatingCityId)
+
+makeTotalSubscribersKey :: Id Merchant -> Id MerchantOperatingCity -> Text
+makeTotalSubscribersKey merchantId merchantOperatingCityId =
+  "CachedQueries:WhiteListOrg:TotalSubscribers-MerchantId-" <> merchantId.getId <> "-MerchantOperatingCityId-" <> merchantOperatingCityId.getId
 
 findBySubscriberIdDomainMerchantIdAndMerchantOperatingCityId :: (CacheFlow m r, EsqDBFlow m r) => ShortId Subscriber -> Domain -> Id Merchant -> Id MerchantOperatingCity -> m (Maybe WhiteListOrg)
 findBySubscriberIdDomainMerchantIdAndMerchantOperatingCityId subscriberId domain merchantId merchantOperatingCityId =

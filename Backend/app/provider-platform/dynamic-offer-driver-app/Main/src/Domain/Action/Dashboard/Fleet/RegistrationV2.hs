@@ -446,6 +446,7 @@ createFleetOwnerInfo personId merchantId enabled merchantOperatingCityId mbTdsRa
             addressDocumentType = Nothing,
             approved = Nothing,
             disabledReasonFlag = Nothing,
+            enabledReasonFlag = Nothing,
             initiatedBy = Nothing,
             latestScheduledCommissionAggregationPeriodEnd = Nothing
           }

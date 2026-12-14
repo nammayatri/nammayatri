@@ -1,29 +1,42 @@
 module Domain.Action.UI.PublicTransport
   ( getPublicTransportBlockedVehicles,
     postPublicTransportVehicleDataBlock,
+    getPublicTransportData,
+    publicTransportFeedVersion,
   )
 where
 
 import qualified API.Types.UI.PublicTransport as APIT
 import qualified BecknV2.FRFS.Enums as BecknSpec
 import Data.List (nub)
+import qualified Data.List as DL
+import Data.List.Split (chunksOf)
+import qualified Data.Text as T
 import qualified Domain.Types.DepotManager as Fields
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.ServiceTierType as DVST
+import qualified Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleActionHistory as DVAH
 import Environment (Flow)
 import qualified Environment as Fields
+import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions as B
+import qualified Kernel.External.Maps.Types as Maps
 import qualified Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.GtfsDataServer.Domain.Types.RouteStopMapping as Fields
+import qualified Lib.GtfsDataServer.Types as Fields
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
+import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.Queries.DepotManager as QDM
 import qualified Storage.Queries.Person as QP
+import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Storage.Queries.VehicleActionHistory as QVAH
 import Tools.Auth ()
 import Tools.Error
@@ -240,3 +253,77 @@ getPublicTransportBlockedVehicles (mbPersonId, _merchantId, _merchantOpCityId) =
   configs <- requireBusConfigs person.merchantOperatingCityId
   blockedVehicleNumbers <- reconcileCheckerBlockedList person.id configs
   pure $ APIT.BlockedVehiclesResp blockedVehicleNumbers
+
+-- | The public-transport feed of the driver's city, for the app's offline route and stop cache: the feed version it
+-- is to refresh against, every route with its ordered stops and shape, and every stop. For drivers with the shared-cab
+-- tier; the feed is the city's SHARED_CAB application config.
+getPublicTransportData ::
+  ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id DP.Person),
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Flow APIT.PublicTransportDataResp
+getPublicTransportData (mbPersonId, _merchantId, merchantOpCityId) = do
+  personId <- fromMaybeM (PersonNotFound "No person found") mbPersonId
+  _ <- requireSharedCabDriver personId
+  integratedBPPConfig <- publicTransportFeedConfig merchantOpCityId
+  stopsFork <- awaitableFork "publicTransport:data:stops" $ OTPRest.getStopsByFeed integratedBPPConfig
+  versionFork <- awaitableFork "publicTransport:data:feedVersion" $ OTPRest.getFeedVersion integratedBPPConfig
+  feedRoutes <- OTPRest.getRoutesByFeed integratedBPPConfig
+  mappingResults <- fmap concat . forM (chunksOf routeStopsBatchSize feedRoutes) $ \batch -> do
+    routeForks <- forM batch $ \feedRoute -> (feedRoute,) <$> awaitableFork "publicTransport:data:routeStops" (OTPRest.getRouteStopMappingByRouteCode feedRoute.id integratedBPPConfig)
+    forM routeForks $ \(feedRoute, routeStopsFork) ->
+      L.await Nothing routeStopsFork >>= \case
+        Left err -> logError ("publicTransport data: route stops failed for " <> feedRoute.id <> ": " <> show err) >> pure Nothing
+        Right mappings -> pure (Just (feedRoute, DL.sortOn (.sequenceNum) mappings))
+  routesWithStops <- fromMaybeM (InternalError "publicTransport data: route stops unavailable") (sequence mappingResults)
+  feedStops <-
+    L.await Nothing stopsFork >>= \case
+      Left err -> logError ("publicTransport data: feed stops failed: " <> show err) >> throwError (InternalError "publicTransport data: feed stops unavailable")
+      Right stopList -> pure stopList
+  publicTransportVersion <- either (const Nothing) Just <$> L.await Nothing versionFork
+  let lastName = maybe "" (.stopName) . Kernel.Prelude.listToMaybe . reverse
+      toRouteStop mapping = APIT.PublicTransportRouteStop {code = mapping.stopCode, name = mapping.stopName, lat = Maps.lat mapping.stopPoint, lon = Maps.lon mapping.stopPoint}
+      toRoute (feedRoute, mappings) =
+        APIT.PublicTransportRoute
+          { code = feedRoute.id,
+            name = fromMaybe "" feedRoute.longName,
+            direction = lastName mappings,
+            fromStop = maybe "" (.stopName) (Kernel.Prelude.listToMaybe mappings),
+            toStop = lastName mappings,
+            stops = map toRouteStop mappings,
+            shapePolyline = feedRoute.encodedPolyline
+          }
+      toStop feedStop = APIT.PublicTransportStop {code = bareStopCode feedStop.stopCode, name = feedStop.stopName, lat = Maps.lat feedStop.stopPoint, lon = Maps.lon feedStop.stopPoint, address = Nothing}
+  pure
+    APIT.PublicTransportDataResp
+      { publicTransportVersion,
+        routes = map toRoute routesWithStops,
+        stops = map toStop feedStops
+      }
+
+routeStopsBatchSize :: Int
+routeStopsBatchSize = 10
+
+-- | The feed version the app checks its cached routes against, on the profile of a driver with the shared-cab tier.
+publicTransportFeedVersion :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Bool -> Flow (Maybe Text)
+publicTransportFeedVersion merchantOpCityId isSharedCab
+  | not isSharedCab = pure Nothing
+  | otherwise =
+    either (const Nothing) Just
+      <$> withTryCatch "publicTransportFeedVersion" (publicTransportFeedConfig merchantOpCityId >>= OTPRest.getFeedVersion)
+
+publicTransportFeedConfig :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Flow DIBC.IntegratedBPPConfig
+publicTransportFeedConfig merchantOpCityId = SIBC.findIntegratedBPPConfig Nothing merchantOpCityId "SHARED_CAB" DIBC.APPLICATION
+
+requireSharedCabDriver :: Kernel.Types.Id.Id DP.Person -> Flow ()
+requireSharedCabDriver personId = do
+  driver <- QP.findById personId >>= fromMaybeM (DriverNotFound personId.getId)
+  unless (driver.role == DP.DRIVER) $ throwError (InvalidRequest ("Person " <> personId.getId <> " is not a driver"))
+  vehicle <- QVehicle.findById personId >>= fromMaybeM (DriverWithoutVehicle personId.getId)
+  unless (DVST.SHARED_CAB `elem` DV.selectedServiceTiers vehicle) $
+    throwError (InvalidRequest ("Vehicle variant " <> show vehicle.variant <> " has no shared-cab tier"))
+
+-- | The stop code without OTP's feed prefix.
+bareStopCode :: Text -> Text
+bareStopCode code = fromMaybe code (Kernel.Prelude.listToMaybe (reverse (T.splitOn ":" code)))

@@ -157,8 +157,10 @@ import qualified SharedLogic.DriverFleetOperatorAssociation as DFOA
 import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverOnboarding.Common as SOnbCommon
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
 import qualified SharedLogic.DriverOnboardingDocumentVersion as SDocVersion
 import qualified SharedLogic.Finance.TdsRate as STds
@@ -764,6 +766,11 @@ mapDocumentType Common.LegalEntityCompanyDetails = DVC.LegalEntityCompanyDetails
 mapDocumentType Common.TermsAndConditions = DVC.TermsAndConditions
 mapDocumentType Common.LedgerAdjustmentProof = DVC.LedgerAdjustmentProof
 mapDocumentType Common.BusinessAgreement = DVC.BusinessAgreement
+mapDocumentType Common.RoadTax = DVC.RoadTax
+mapDocumentType Common.SpeedLimiter = DVC.SpeedLimiter
+mapDocumentType Common.ChallanStatus = DVC.ChallanStatus
+mapDocumentType Common.ApplicantAadhaar = DVC.ApplicantAadhaar
+mapDocumentType Common.DriverAadhaar = DVC.DriverAadhaar
 
 postDriverRegistrationDocumentUpload :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Common.UploadDocumentReq -> Flow Common.UploadDocumentResp
 postDriverRegistrationDocumentUpload merchantShortId opCity driverId_ req = do
@@ -898,6 +905,9 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
     unless (Kernel.Prelude.null intraDuplicateIds) $
       throwError $ InvalidRequest $ "Duplicate TDS invoiceIds in the same request: " <> T.intercalate ", " (nub intraDuplicateIds)
 
+  SUniqueFields.claimUniqueFieldValues True merchant.id merchantOpCityId (Just driverPersonId) mbVehicleRcId (mapDocumentType documentType) documentData
+    >>= SUniqueFields.throwIfUniqueFieldConflicts (mapDocumentType documentType)
+
   let createDocumentEntry = do
         documentId <- generateGUID
         now <- getCurrentTime
@@ -909,6 +919,7 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
                   documentType = mapDocumentType documentType,
                   driverId = Just driverPersonId,
                   rcId = mbVehicleRcId,
+                  entityId = Nothing,
                   documentData = typedDocumentData,
                   rejectReason = Nothing,
                   verificationStatus = Documents.MANUAL_VERIFICATION_REQUIRED,
@@ -2373,13 +2384,14 @@ approveAndUpdateCommonDocument req _mId _mOpCityId = do
   document <- mbDocument & fromMaybeM (DocumentNotFound documentId.getId)
 
   -- Update document with new data if provided, otherwise just update verification status
-  updatedDocument <- case req.updatedDocumentData of
-    Just newData -> do
-      let typedDocumentData = DCommonDocData.parseCommonDocumentDataSafe document.documentType newData
-      pure document {DCommonDoc.documentData = typedDocumentData, DCommonDoc.verificationStatus = VALID}
-    Nothing -> pure document {DCommonDoc.verificationStatus = VALID}
-
+  let updatedDocument = case req.updatedDocumentData of
+        Just newData -> document {DCommonDoc.documentData = DCommonDocData.parseCommonDocumentDataSafe document.documentType newData, DCommonDoc.verificationStatus = VALID}
+        Nothing -> document {DCommonDoc.verificationStatus = VALID}
+      approvedData = DCommonDocData.renderCommonDocumentData updatedDocument.documentData
+  SUniqueFields.claimUniqueFieldValues False document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType approvedData
+    >>= SUniqueFields.throwIfUniqueFieldConflicts document.documentType
   QCommonDriverOnboardingDocuments.updateByPrimaryKey updatedDocument
+  SUniqueFields.releaseUniqueFieldValues False document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType approvedData
   -- Keep image and common-doc statuses in sync for common document approvals.
   whenJust document.documentImageId $ \documentImageId ->
     QImage.updateVerificationStatusOnlyById VALID (Id documentImageId.getId)
@@ -2417,6 +2429,8 @@ rejectAndUpdateCommonDocument req _mOpCityId = do
   let updatedDocument = document {DCommonDoc.verificationStatus = INVALID, DCommonDoc.rejectReason = Just req.reason}
 
   QCommonDriverOnboardingDocuments.updateByPrimaryKey updatedDocument
+  SUniqueFields.releaseUniqueFieldValues True document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType (DCommonDocData.renderCommonDocumentData document.documentData)
+  SUniqueFields.reclaimCurrentApprovedValues document.driverId document.rcId document.documentType
   whenJust document.documentImageId $ \imageId ->
     QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid req.reason) imageId
 
@@ -2748,8 +2762,9 @@ doApproveWithRevert imageIds action = do
   case result of
     Right () -> pure ()
     Left err -> do
-      unless (null imageIds) $
+      unless (null imageIds) $ do
         QImage.updateVerificationStatusByIds (Just INVALID) (map (Id . (.getId)) imageIds)
+        void $ withTryCatch "doApproveWithRevert:dropImagesProcessingAccess" $ dropImagesProcessingAccess (map (Id . (.getId)) imageIds)
       throwM err
 
 handleRejectRequest :: Common.RejectDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
@@ -2802,7 +2817,9 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
       now <- getCurrentTime
       QOHR.updateByPrimaryKey request {DOHR.requestStatus = DOHR.REJECTED, DOHR.remarks = Just inspectionHubRejectReq.reason, DOHR.updatedAt = now}
   where
-    rejectImageWith reason imgId = QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid reason) imgId
+    rejectImageWith reason imgId = do
+      QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid reason) imgId
+      void $ withTryCatch "handleRejectRequest:dropImagesProcessingAccess" $ dropImagesProcessingAccess [imgId]
 
     rejectImageDocument imageRejectReq image = do
       let imageId = image.id
@@ -3160,9 +3177,9 @@ postDriverRegistrationDocumentsUpdate _merchantShortId _opCity _req = do
         mbDoc <- QCommonDriverOnboardingDocuments.findById (Id req.documentId.getId)
         case mbDoc of
           Just doc | isVehicleDocType doc.documentType ->
-            case doc.documentImageId of
-              Just imageId -> resolveRcIdFromDocument doc.documentType imageId
-              Nothing -> pure Nothing
+            case doc.rcId of
+              Just rcId -> pure (Just rcId)
+              Nothing -> maybe (pure Nothing) (resolveRcIdFromDocument doc.documentType) doc.documentImageId
           _ -> pure Nothing
       req
         | (imgId : _) <- getImageIdsFromApproveDetails req -> do
@@ -3184,9 +3201,9 @@ postDriverRegistrationDocumentsUpdate _merchantShortId _opCity _req = do
         mbDoc <- QCommonDriverOnboardingDocuments.findById (Id req.documentId.getId)
         case mbDoc of
           Just doc | isVehicleDocType doc.documentType ->
-            case doc.documentImageId of
-              Just imageId -> resolveRcIdFromDocument doc.documentType imageId
-              Nothing -> pure Nothing
+            case doc.rcId of
+              Just rcId -> pure (Just rcId)
+              Nothing -> maybe (pure Nothing) (resolveRcIdFromDocument doc.documentType) doc.documentImageId
           _ -> pure Nothing
       _ -> pure Nothing
 
@@ -3509,8 +3526,7 @@ getDriverRegistrationPayoutOrderStatus merchantShortId opCity driverId orderId =
         customerId = Nothing,
         idAssignedByServiceProvider = Nothing,
         transferStatus = Nothing,
-        transferId = Nothing,
-        merchantTopUpAmount = Nothing
+        transferId = Nothing
       }
 
 mapTxnStatusToPayoutStatus :: Payment.TransactionStatus -> PayoutTypes.PayoutOrderStatus

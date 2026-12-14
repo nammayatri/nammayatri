@@ -23,16 +23,15 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = (TokenAuth :> "triggerFCM" :> "message" :> ReqBody '[JSON] API.Types.UI.TriggerFCM.TriggerFcmReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type API = TokenAuth :> "triggerFCM" :> "message" :> ReqBody '[JSON] API.Types.UI.TriggerFCM.TriggerFcmReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
 handler = postTriggerFCMMessage
 
 postTriggerFCMMessage ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    API.Types.UI.TriggerFCM.TriggerFcmReq ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
-postTriggerFCMMessage a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.TriggerFCM.postTriggerFCMMessage (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  API.Types.UI.TriggerFCM.TriggerFcmReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postTriggerFCMMessage auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TriggerFCM.postTriggerFCMMessage (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

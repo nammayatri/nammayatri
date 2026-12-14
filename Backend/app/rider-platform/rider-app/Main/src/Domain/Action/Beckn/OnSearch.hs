@@ -35,6 +35,7 @@ module Domain.Action.Beckn.OnSearch
     onSearch,
     validateRequest,
     buildQuoteBreakUp,
+    buildQuote,
     BusinessDiscountInfo (..),
     PersonalDiscountInfo (..),
     ValidatedOnSearchReq (..),
@@ -77,8 +78,8 @@ import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.SpecialZoneQuote as DSpecialZoneQuote
 import Domain.Types.VehicleVariant
 import qualified Domain.Types.VehicleVariant as DV
+import Domain.Utils (runConcurrentlyInChunks)
 import Environment
-import Kernel.External.Maps
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Tools.Metrics.CoreMetrics
@@ -169,7 +170,6 @@ data EstimateInfo = EstimateInfo
     personalDiscountInfo :: Maybe PersonalDiscountInfo,
     tollChargesInfo :: Maybe TollChargesInfo,
     waitingCharges :: Maybe WaitingChargesInfo,
-    driversLocation :: [LatLong],
     specialLocationTag :: Maybe Text,
     validTill :: UTCTime,
     serviceTierName :: Maybe Text,
@@ -392,10 +392,10 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
         -- Estimate and quote ids were just made by generateGUID above, so no fare_breakup_info row can
         -- exist for them yet: create directly instead of upsert (no per-entity lock, no lookup that
         -- always misses KV and falls through to Postgres). This block already holds estimateBuildLock.
-        forM_ (zip estimates preferredEstimatesInfo) $ \(estimate, estimateInfo) ->
-          whenJust estimateInfo.fareBreakups $ \items -> SFareBreakupInfo.createFareBreakupInfoRow estimate.id.getId DFareBreakup.ESTIMATE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
-        forM_ (zip quotes preferredQuotesInfo) $ \(quote, quoteInfo) ->
-          whenJust quoteInfo.fareBreakups $ \items -> SFareBreakupInfo.createFareBreakupInfoRow quote.id.getId DFareBreakup.QUOTE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+        let createFareBreakup entityId entityType items = SFareBreakupInfo.createFareBreakupInfoRow entityId entityType items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+        runConcurrentlyInChunks 5 "createFareBreakupInfo" $
+          [createFareBreakup estimate.id.getId DFareBreakup.ESTIMATE items | (estimate, estimateInfo) <- zip estimates preferredEstimatesInfo, Just items <- [estimateInfo.fareBreakups]]
+            <> [createFareBreakup quote.id.getId DFareBreakup.QUOTE items | (quote, quoteInfo) <- zip quotes preferredQuotesInfo, Just items <- [quoteInfo.fareBreakups]]
         -- Same reason as the guard in Domain.Action.UI.Search: a pending booking fee is the
         -- rider's only route back to the pay-fee screen and nothing re-derives it. on_search
         -- fires for every search, including one made while a fee is owed, so clearing
@@ -457,6 +457,7 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
                 preferSafetyPlus = Nothing,
                 driverPreference = Nothing,
                 selectedOfferId = Nothing,
+                selectedOffers = Nothing,
                 numberOfPassengers = Nothing,
                 numberOfCheckInBags = Nothing,
                 numberOfCabinBags = Nothing,
@@ -605,7 +606,7 @@ buildEstimate providerInfo now searchRequest deploymentVersion boostSearchPreSel
         updatedAt = now,
         status = DEstimate.NEW,
         estimateBreakupList = estimateBreakupList',
-        driversLocation = driversLocation,
+        driversLocation = Just [],
         businessDiscountInfo = businessDiscountInfo <&> \businessDiscountInfo' -> DEstimate.BusinessDiscountInfo {businessDiscount = businessDiscountInfo'.businessDiscount, businessDiscountPercentage = businessDiscountInfo'.businessDiscountPercentage},
         personalDiscountInfo = personalDiscountInfo <&> \personalDiscountInfo' -> DEstimate.PersonalDiscountInfo {personalDiscount = personalDiscountInfo'.personalDiscount, personalDiscountPercentage = personalDiscountInfo'.personalDiscountPercentage},
         nightShiftInfo =

@@ -195,9 +195,9 @@ types:
     - perDistanceUnitMultiplier: Maybe Double
     - fixed: Maybe HighPrecMoney
   FPV2FareChargeComponent:
-    - enum: "RideFare, WaitingCharge, ServiceChargeComponent, TollChargesComponent, CongestionChargeComponent, ParkingChargeComponent, PetChargeComponent, PriorityChargeComponent, NightShiftChargeComponent, InsuranceChargeComponent, StopChargeComponent, LuggageChargeComponent, PlatformFeeComponent, CustomerCancellationChargeComponent, CustomerExtraFeeComponent, AddOnChargeComponent, DeadKmFareComponent, ExtraKmFareComponent, RideDurationFareComponent, TimeBasedFareComponent, DistBasedFareComponent, TimeFareComponent, DistanceFareComponent, PickupChargeComponent, ExtraDistanceFareComponent, ExtraTimeFareComponent, StateEntryPermitChargesComponent, AmbulanceDistBasedFareComponent, RideVatComponent, TollVatComponent, DriverAllowanceComponent, AirportConvenienceFeeComponent, ReturnFeeChargeComponent, BoothChargeComponent, RideExtraTimeFareComponent, SchedulingChargeComponent, SgstComponent, CgstComponent, ParkingTaxComponent, CardChargeOnFareComponent, CardChargeFixedComponent, ConditionalChargesComponent, CustomerGateFeeComponent, DriverSelectedFareComponent, NegotiatedFareDeltaComponent, NegativeFareAdjustmentComponent, PaymentChargePaidByCustomerComponent, GovtChargesComponent, PersonalDiscountComponent, BusinessDiscountComponent, AirportEntryFeeComponent, AirportEntryFeeTaxComponent"
+    - enum: "RideFare, WaitingCharge, ServiceChargeComponent, TollChargesComponent, CongestionChargeComponent, ParkingChargeComponent, PetChargeComponent, PriorityChargeComponent, NightShiftChargeComponent, InsuranceChargeComponent, StopChargeComponent, LuggageChargeComponent, PlatformFeeComponent, CustomerCancellationChargeComponent, CustomerExtraFeeComponent, AddOnChargeComponent, DeadKmFareComponent, ExtraKmFareComponent, RideDurationFareComponent, TimeBasedFareComponent, DistBasedFareComponent, SeatChargeComponent, OccupancyDiscountComponent, TimeFareComponent, DistanceFareComponent, PickupChargeComponent, ExtraDistanceFareComponent, ExtraTimeFareComponent, StateEntryPermitChargesComponent, AmbulanceDistBasedFareComponent, RideVatComponent, TollVatComponent, DriverAllowanceComponent, AirportConvenienceFeeComponent, ReturnFeeChargeComponent, BoothChargeComponent, RideExtraTimeFareComponent, SchedulingChargeComponent, SgstComponent, CgstComponent, ParkingTaxComponent, CardChargeOnFareComponent, CardChargeFixedComponent, ConditionalChargesComponent, CustomerGateFeeComponent, DriverSelectedFareComponent, NegotiatedFareDeltaComponent, NegativeFareAdjustmentComponent, PaymentChargePaidByCustomerComponent, GovtChargesComponent, PersonalDiscountComponent, BusinessDiscountComponent, AirportEntryFeeComponent, AirportEntryFeeTaxComponent"
   FPV2FareChargeConfig:
-    - value: Text
+    - value: "!Text"
     - appliesOn: "[FPV2FareChargeComponent]"
   FPV2ConditionalChargeCategory:
     - enum: "SAFETY_PLUS_CHARGES, NYREGULAR_SUBSCRIPTION_CHARGE, NO_CHARGES, BOOKING_DEPOSIT, SCHEDULED_RIDE_MIN_WALLET_BALANCE, PURPLE_RIDE_CHARGE, AUTO_INSTANT_CHARGE"
@@ -219,7 +219,7 @@ types:
     - cgst: Double
     - sgst: Double
   FPV2CancellationFarePolicy:
-    - description: Text
+    - description: "!Text"
     - freeCancellationTimeSeconds: Seconds
     - maxWaitingTimeAtPickupSeconds: Seconds
     - minCancellationCharge: HighPrecMoney
@@ -283,6 +283,25 @@ types:
     - pricingSlabs: "[FPV2PricingSlab]"
     - waitingChargeInfo: Maybe FPV2WaitingChargeInfo
     - nightShiftCharge: Maybe FPV2NightShiftCharge
+  FPV2SharedRouteOccupancyDiscount:
+    - minSeatsSold: Int
+    - discountPercentage: Double
+  # a shared-route run's fare policy: the run side (the driver's fare: base, per km, per minute, per seat sold with a
+  # floor) and the seat side (each rider's fare: base plus their own leg by km or by stops, discounted by the seats the
+  # run sold, capped)
+  FPV2SharedRouteDetails:
+    - baseFare: HighPrecMoney
+    - perKmRate: HighPrecMoney
+    - perMinRate: Maybe HighPrecMoney
+    - perSeatCharge: HighPrecMoney
+    - minSeats: Int
+    - seatBaseFare: HighPrecMoney
+    - perKmSeatRate: Maybe HighPrecMoney
+    - perStopSeatRate: Maybe HighPrecMoney
+    - maxSeatFare: Maybe HighPrecMoney
+    - seatOccupancyDiscounts: "[FPV2SharedRouteOccupancyDiscount]"
+    - waitingChargeInfo: Maybe FPV2WaitingChargeInfo
+    - nightShiftCharge: Maybe FPV2NightShiftCharge
   FPV2StateEntryPermitCharge:
     - state: IndianState
     - charge: HighPrecMoney
@@ -318,7 +337,7 @@ types:
   FPV2AmbulanceDetails:
     - slabs: "[FPV2AmbulanceSlab]"
   FPV2FarePolicyDetails:
-    - enum: "FPV2Progressive FPV2ProgressiveDetails, FPV2Slabs FPV2SlabsDetails, FPV2Rental FPV2RentalDetails, FPV2InterCity FPV2InterCityDetails, FPV2Ambulance FPV2AmbulanceDetails"
+    - enum: "FPV2Progressive FPV2ProgressiveDetails, FPV2Slabs FPV2SlabsDetails, FPV2Rental FPV2RentalDetails, FPV2InterCity FPV2InterCityDetails, FPV2Ambulance FPV2AmbulanceDetails, FPV2SharedRoute FPV2SharedRouteDetails"
 
   # ── the complete policy: every domain field the old CSV builder edits.
   #    Omitted/null on replace CLEARS the field (full replacement, not merge). ──
@@ -358,14 +377,14 @@ types:
     - platformFeeCgst: Maybe HighPrecMoney
     - platformFeeSgst: Maybe HighPrecMoney
     - platformFeeChargesBy: Maybe FPV2PlatformFeeMethod
-    - platformFeeSlabSetId: Maybe Text
+    - platformFeeSlabSetId: "Maybe !Text"
     - conditionalCharges: Maybe [FPV2ConditionalCharge]
     - driverCancellationNotAllowed: Maybe Bool
     - negotiationFareMinTolerancePct: Maybe Double
     - negotiationFareMaxTolerancePct: Maybe Double
     - luggageFitEnabled: Maybe Bool
     - cancellationFarePolicy: Maybe FPV2CancellationFarePolicy
-    - description: Maybe Text
+    - description: "Maybe !Text"
 
   FPV2PolicyRes:
     - farePolicyId: Id FarePolicy
@@ -379,7 +398,7 @@ types:
   FPV2SearchSource:
     - enum: "ALL, DASHBOARD, MOBILE_APP"
   FPV2FarePolicyType:
-    - enum: "Progressive, Slabs, Rental, InterCity, Ambulance"
+    - enum: "Progressive, Slabs, Rental, InterCity, Ambulance, SharedRoute"
   FPV2PolicySummary:
     - farePolicyType: FPV2FarePolicyType
     - baseFare: Maybe HighPrecMoney
@@ -393,7 +412,7 @@ types:
     - serviceTier: ServiceTierType
     # the city's display name for the tier (vehicle_service_tier.name); the UI
     # shows this and falls back to the enum when the city has no tier config
-    - serviceTierName: Maybe Text
+    - serviceTierName: "Maybe !Text"
     - tripCategory: TripCategory
     - area: Area
     - timeBounds: TimeBound
@@ -410,12 +429,12 @@ types:
     - policy: FPV2Policy
     - derive: "'HideSecrets"
   FPV2ValidationIssue:
-    - field: Text
-    - message: Text
+    - field: "!Text"
+    - message: "!Text"
   FPV2FieldDiff:
-    - field: Text
-    - oldValue: Maybe Text
-    - newValue: Maybe Text
+    - field: "!Text"
+    - oldValue: "Maybe !Text"
+    - newValue: "Maybe !Text"
   FPV2ReplaceRes:
     - applied: Bool
     - issues: "[FPV2ValidationIssue]"
@@ -450,7 +469,7 @@ types:
     - discountAmount: Maybe HighPrecMoney
     - derive: "'HideSecrets"
   FPV2FareBreakupItem:
-    - title: Text
+    - title: "!Text"
     - amount: HighPrecMoney
   FPV2TripPreview:
     - distance: Meters
@@ -515,11 +534,11 @@ types:
     - action: FPV2ChangeAction
     - status: FPV2ChangeRequestStatus
     - fareProductId: Id FareProduct
-    - comboSummary: Text
-    - requestedBy: Text
-    - checkedBy: Maybe Text
-    - reason: Maybe Text
-    - remarks: Maybe Text
+    - comboSummary: "!Text"
+    - requestedBy: "!Text"
+    - checkedBy: "Maybe !Text"
+    - reason: "Maybe !Text"
+    - remarks: "Maybe !Text"
     - createdAt: UTCTime
   FPV2ChangeRequestListRes:
     - requests: "[FPV2ChangeRequest]"
@@ -531,9 +550,9 @@ types:
     - alertType: FPV2AlertType
     - derive: "'HideSecrets"
   FPV2Subscription:
-    - email: Text
+    - email: "!Text"
     - alertType: FPV2AlertType
-    - subscribedBy: Text
+    - subscribedBy: "!Text"
     - createdAt: UTCTime
   FPV2SubscriptionListRes:
     - subscriptions: "[FPV2Subscription]"

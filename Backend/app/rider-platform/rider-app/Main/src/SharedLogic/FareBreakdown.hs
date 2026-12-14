@@ -4,6 +4,7 @@ module SharedLogic.FareBreakdown
     buildFareBreakdown,
     getRideFareRows,
     getCollectedFareRows,
+    collectedFarePayable,
     withOfferTotals,
     mkFareBreakdown,
   )
@@ -79,6 +80,13 @@ getCollectedFareRows = \case
     | ride.status == DRide.INPROGRESS && isJust ride.collectedFareAt ->
       fromMaybe [] <$> SFareBreakupInfo.findFareBreakupsFromInfo ride.id.getId DFareBreakup.COLLECTED_FARE
   _ -> pure []
+
+-- | What the rider owes for a collect-payment snapshot: the fare minus the offer discount (never below 0),
+-- plus the tip, in the fare's currency. The push and the API both use this, so they show the same number,
+-- and it is the formula the driver side collects with ('FB.collectPaymentPayable').
+collectedFarePayable :: Price -> Maybe HighPrecMoney -> Maybe Price -> Price
+collectedFarePayable fare mbDiscount mbTip =
+  modifyPrice fare $ \amount -> FB.collectPaymentPayable amount mbDiscount ((.amount) <$> mbTip)
 
 withOfferTotals ::
   (CacheFlow m r, EsqDBFlow m r, MonadFlow m) =>

@@ -57,6 +57,7 @@ import qualified Domain.Types.DocumentVerificationConfig as ODC
 import qualified Domain.Types.DriverFlowStatus as DDFS
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverRCAssociation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeVerification as Domain
 import qualified Domain.Types.IdfyVerification as Domain
 import qualified Domain.Types.Image as Image
@@ -80,8 +81,10 @@ import Kernel.External.Encryption
 import Kernel.External.Types (Language (..), SchedulerFlow, ServiceFlow, VerificationFlow)
 import qualified Kernel.External.Verification.Types as VT
 import Kernel.Prelude hiding (find)
+import qualified Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Documents as Documents
@@ -98,7 +101,7 @@ import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import qualified SharedLogic.Analytics as Analytics
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
 import qualified SharedLogic.FleetDriverSettings as FDS
@@ -111,6 +114,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import Storage.DocumentVault (DocumentVault)
 import qualified Storage.Queries.DriverInformation as DIQuery
 import Storage.Queries.DriverRCAssociation (buildRcHM)
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
@@ -356,9 +360,12 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
         Nothing <$ case req.vehicleDetails of
           Just vDetails@DriverVehicleDetails {..} -> do
             merchantOpCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
-            vehicleDetails <-
-              CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel vehicleModelYear
-                |<|>| CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel Nothing
+            let rcFleetOwnerId = mbFleetOwnerId <|> (if isFleetRole person.role then Just personId else Nothing)
+            onboardingType <- FDA.findVehicleOnboardingType ((.getId) <$> rcFleetOwnerId) personId
+            let vehicleType = Just (DFO.onboardingVehicleType onboardingType)
+            makeModelRows <- CQVD.findAllByMakeAndModelForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel
+            let rowFor year rowVehicleType = DL.find (\row -> row.year == year && row.vehicleType == rowVehicleType) makeModelRows
+                vehicleDetails = rowFor vehicleModelYear vehicleType <|> rowFor Nothing vehicleType <|> rowFor vehicleModelYear Nothing <|> rowFor Nothing Nothing
             let mbVehicleVariant =
                   (vehicleDetails <&> (.vehicleVariant)) <|> transporterConfig.missingMappingFallbackVariant
             void $ onVerifyRCHandler person (buildRCVerificationResponse vehicleDetails vehicleColour vehicleManufacturer vehicleModel req.vehicleCategory req.vehicleClass) req.vehicleCategory mbAirConditioned req.imageId req.imageId2 mbVehicleVariant vehicleDoors vehicleSeatBelts req.dateOfRegistration vDetails.vehicleModelYear mbOxygen mbVentilator Nothing (Just imageExtractionValidation) (Just encryptedRC) req.imageId Nothing Nothing (not autoApproved)
@@ -524,7 +531,7 @@ mkMorthVerificationEntity person requestId docType documentNumber status issueDa
         updatedAt = now
       }
 
-onVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Person.Person -> Maybe VerificationReqRecord -> VT.RCVerificationResponse -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Int -> Maybe Text -> Maybe VT.VerificationService -> Maybe DVC.VehicleCategory -> m AckResponse
+onVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, CH.HasClickhouseEnv CH.ATLAS_KAFKA m, HasKafkaProducer r, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg), HasField "documentVault" r (Maybe DocumentVault)) => Person.Person -> Maybe VerificationReqRecord -> VT.RCVerificationResponse -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Int -> Maybe Text -> Maybe VT.VerificationService -> Maybe DVC.VehicleCategory -> m AckResponse
 onVerifyRC person mbVerificationReq rcVerificationResponse mbRemPriorityList mbImageExtractionValidation mbEncryptedRC imageId mbImageId2 mbRetryCnt mbReqStatus mbServiceName mbVehicleCategoryFromSyncRequest = do
   if maybe False (\req -> req.imageExtractionValidation == Domain.Skipped && compareRegistrationDates rcVerificationResponse.registrationDate req.issueDateOnDoc) mbVerificationReq
     then do
@@ -545,7 +552,7 @@ onVerifyRC person mbVerificationReq rcVerificationResponse mbRemPriorityList mbI
       void $ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned (maybe imageId (.documentImageId1) mbVerificationReq) mbImageId2' Nothing Nothing Nothing Nothing Nothing mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation' mbEncryptedRC' imageId mbRetryCnt mbReqStatus False
       return Ack
 
-onVerifyRCHandler :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Person.Person -> VT.RCVerificationResponse -> Maybe DVC.VehicleCategory -> Maybe Bool -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe DV.VehicleVariant -> Maybe Int -> Maybe Int -> Maybe UTCTime -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe Int -> Maybe Text -> Bool -> m ()
+onVerifyRCHandler :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, CH.HasClickhouseEnv CH.ATLAS_KAFKA m, HasKafkaProducer r, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg), HasField "documentVault" r (Maybe DocumentVault)) => Person.Person -> VT.RCVerificationResponse -> Maybe DVC.VehicleCategory -> Maybe Bool -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe DV.VehicleVariant -> Maybe Int -> Maybe Int -> Maybe UTCTime -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe Int -> Maybe Text -> Bool -> m ()
 onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned mbDocumentImageId mbDocumentImageId2 mbVehicleVariant mbVehicleDoors mbVehicleSeatBelts mbDateOfRegistration mbVehicleModelYear mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation mbEncryptedRC imageId mbRetryCnt mbReqStatus' isDriverProvidedVehicleDetails = do
   let mbGrossVehicleWeight = rcVerificationResponse.grossVehicleWeight
       mbUnladdenWeight = rcVerificationResponse.unladdenWeight
@@ -729,6 +736,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
           rc <- RCQuery.findByRCAndExpiry vehicleRC.certificateNumber vehicleRC.fitnessExpiry >>= fromMaybeM (RCNotFound (fromMaybe "" rcVerificationResponse.registrationNumber))
           -- RC images are uploaded before the RC exists; the vehicle link is written once the row is known.
           ImageQuery.updateRcIdByIds (Just rc.id.getId) (vehicleRC.documentImageId : maybeToList vehicleRC.documentImageId2)
+          void $ withTryCatch "initiateRCCreation:dropImagesProcessingAccess" $ dropImagesProcessingAccess (vehicleRC.documentImageId : maybeToList vehicleRC.documentImageId2)
           saveRCVersionMetadata rc
           -- Create reminders only for non-INVALID RCs
           unless isInvalid $ do
@@ -1035,6 +1043,8 @@ forceDriverOffline ::
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
     Metrics.CoreMetrics m,
+    CH.HasClickhouseEnv CH.ATLAS_KAFKA m,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
   DTC.TransporterConfig ->

@@ -21,6 +21,8 @@ module SharedLogic.DriverFleetOperatorAssociation
     adjustOperatorAnalytics,
     AssociationChangeType (..),
     performAssociationChange,
+    notifyOnFleetSubscriptionActivated,
+    isIndividualDriverForFleetLink,
   )
 where
 
@@ -30,6 +32,7 @@ import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificat
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverOperatorAssociation as DDOA
 import qualified Domain.Types.DriverReferral as Fields
+import Domain.Types.Extra.Plan (ServiceNames (PREPAID_SUBSCRIPTION))
 import qualified Domain.Types.FleetOperatorAssociation as DFOA
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -59,8 +62,10 @@ import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComm
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
+import qualified Storage.CachedQueries.PlanExtra as CQP
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.DriverInformationExtra as QDIExtra
 import qualified Storage.Queries.DriverOperatorAssociation as QDOA
 import qualified Storage.Queries.DriverReferral as QDR
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
@@ -471,3 +476,52 @@ performAssociationChange merchant merchantOpCity requestorId subjectId operatorC
             when allowCacheDriverFlowStatus $ do
               whenJust mbActiveAssociation $ \old -> DDriverMode.decrementOperatorStatusKeyForFleetOwner old.operatorId fleetOwnerId
               DDriverMode.incrementOperatorStatusKeyForFleetOwner newOperator.id.getId fleetOwnerId
+
+-- | Whether the driver joining a fleet now was an individual driver: enabled, onboarded as
+-- INDIVIDUAL (a missing value falls back to the city default, then INDIVIDUAL, as in the
+-- onboarding flags), and with no active fleet link. Callers read it before they write the new
+-- link or set onboardingAs to FLEET_DRIVER.
+isIndividualDriverForFleetLink :: TransporterConfig -> Id DP.Person -> Flow Bool
+isIndividualDriverForFleetLink transporterConfig driverId = do
+  mbActiveLink <- QFDA.findByDriverId driverId True
+  mbDriverInfo <- QDIExtra.findById (cast driverId)
+  pure $
+    isNothing mbActiveLink
+      && maybe False (\driverInfo -> driverInfo.enabled && effectiveOnboardingAs driverInfo == DI.INDIVIDUAL) mbDriverInfo
+  where
+    effectiveOnboardingAs driverInfo = fromMaybe DI.INDIVIDUAL (maybe transporterConfig.defaultOnboardingAs Just driverInfo.onboardingAs)
+
+-- | Sent when a driver with no active fleet link -- however long they have been driving
+-- individually -- becomes an active member of a fleet: from then on their rides run on the
+-- fleet owner's subscription (see "SharedLogic.Subscription.BillingModel"). Callers call this
+-- only for such a driver, checked before they end the driver's old links.
+--
+-- Sent only where the city offers fleet owners a plan: at least one non-deprecated
+-- PREPAID_SUBSCRIPTION plan marked isFleetOwnerPlan. Elsewhere there is no fleet subscription
+-- for the driver to be moved onto.
+--
+-- The text is the city's @merchant_push_notification@ row for this key; a city without one
+-- gets the English below.
+notifyOnFleetSubscriptionActivated :: Id DMOC.MerchantOperatingCity -> DP.Person -> Text -> Flow ()
+notifyOnFleetSubscriptionActivated merchantOpCityId driver fleetOwnerId = do
+  fleetOwnerPlans <- CQP.findByMerchantOpCityIdAndServiceName merchantOpCityId PREPAID_SUBSCRIPTION (Just False) (Just True)
+  if null fleetOwnerPlans
+    then logInfo $ "Fleet subscription activated push skipped: no fleet owner plan in merchantOpCityId " <> merchantOpCityId.getId
+    else sendPush
+  where
+    sendPush = do
+      content <-
+        TN.buildMerchantPNContentWithFallback
+          merchantOpCityId
+          driver.language
+          DriverPush_Driver_FleetSubscriptionActivated
+          []
+          ("Fleet subscription active", "You have successfully been associated with a fleet. The fleet subscription is now active")
+      let entityData =
+            TN.OnboardingChangeEntityData
+              { driverId = driver.id.getId,
+                driverName = driver.firstName <> maybe "" (" " <>) driver.lastName,
+                fleetOwnerId = Just fleetOwnerId,
+                onboardingAs = Just (show DI.FLEET_DRIVER)
+              }
+      TN.notifyDriverWithProviders merchantOpCityId Notification.DRIVER_NOTIFY content driver driver.deviceToken Nothing entityData

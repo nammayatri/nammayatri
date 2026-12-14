@@ -143,6 +143,7 @@ DriverInformation:
     payoutRegAmountRefunded: Maybe HighPrecMoney
     driverTripEndLocation: Maybe LatLong
     onRideTripCategory: Maybe TripCategory
+    onNudgeRide: Maybe Bool
     hasRideStarted: Maybe Bool
     issueBreachCooldownTimes: Maybe [IssueBreachCooldownTime]
     softBlockStiers: "Maybe [ServiceTierType]"

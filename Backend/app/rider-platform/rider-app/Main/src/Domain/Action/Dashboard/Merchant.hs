@@ -39,6 +39,7 @@ module Domain.Action.Dashboard.Merchant
     postMerchantSchedulerTrigger,
     postMerchantSchedulerRevive,
     postMerchantConfigOperatingCityWhiteList,
+    getMerchantConfigOperatingCityWhiteListList,
     postMerchantConfigAllowedDestinationStates,
     getMerchantConfigAllowedDestinationStates,
     getMerchantConfigSpecialLocationList,
@@ -149,7 +150,7 @@ import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as LYTADLR
 import qualified Registry.Beckn.Interface as RegistryIF
 import qualified Registry.Beckn.Interface.Types as RegistryT
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
-import SharedLogic.JobScheduler (DailyPassStatusUpdateJobData (..), ExecuteCashRideCashbackPayoutJobData (..), PartnerInvoiceDataExportJobData (..), PassExpiryReminderMasterJobData (..), RiderJobType (DailyPassStatusUpdate, ExecuteCashRideCashbackPayout, NyRegularMaster, PartnerInvoiceDataExport, PassExpiryReminderMaster, SendLegalPolicyNotification), SendLegalPolicyNotificationJobData (..))
+import SharedLogic.JobScheduler (DailyPassStatusUpdateJobData (..), ExecuteCashRideCashbackPayoutJobData (..), FinaliseShuttleSessionsJobData (..), PartnerInvoiceDataExportJobData (..), PassExpiryReminderMasterJobData (..), RiderJobType (DailyPassStatusUpdate, ExecuteCashRideCashbackPayout, FinaliseShuttleSessions, NyRegularMaster, PartnerInvoiceDataExport, PassExpiryReminderMaster, SendLegalPolicyNotification), SendLegalPolicyNotificationJobData (..), defaultShuttleSessionConfig)
 import SharedLogic.Merchant (findMerchantByShortId)
 import SharedLogic.TollDashboard
 import qualified SharedLogic.TollUpsert as TU
@@ -166,6 +167,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
 import qualified Storage.CachedQueries.Merchant.MerchantServiceUsageConfig as CQMSUC
 import qualified Storage.CachedQueries.Merchant.MerchantState as CQMerchantState
 import qualified Storage.CachedQueries.Merchant.RiderConfig as QRC
+import qualified Storage.CachedQueries.WhiteListOrg as CQWLO
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -454,6 +456,7 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
             poolingMode = request.poolingMode <|> (mbExistingSpLoc >>= (.poolingMode)),
             queueGeomGeoJson = request.queueGeom <|> (mbExistingSpLoc >>= (.queueGeomGeoJson)),
             skipQueue = mbExistingSpLoc >>= (.skipQueue),
+            isDriverSelectionEnabled = mbExistingSpLoc >>= (.isDriverSelectionEnabled),
             ..
           }
 
@@ -1800,7 +1803,8 @@ data SpecialLocationCSVRow = SpecialLocationCSVRow
     gateInfoGateConfig :: Maybe Text,
     paymentModes :: Maybe Text,
     fareSettlementType :: Maybe Text,
-    poolingMode :: Maybe Text
+    poolingMode :: Maybe Text,
+    isDriverSelectionEnabled :: Maybe Text
   }
   deriving (Show)
 
@@ -1855,6 +1859,7 @@ instance FromNamedRecord SpecialLocationCSVRow where
     paymentModes <- optional (r .: "payment_modes")
     fareSettlementType <- optional (r .: "fare_settlement_type")
     poolingMode <- optional (r .: "pooling_mode")
+    isDriverSelectionEnabled <- optional (r .: "is_driver_selection_enabled")
     pure SpecialLocationCSVRow {..}
 
 postMerchantConfigSpecialLocationUpsert :: ShortId DM.Merchant -> Context.City -> Common.UpsertSpecialLocationCsvReq -> Flow Common.APISuccessWithUnprocessedEntities
@@ -1913,6 +1918,7 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
           mbFareSettlementType :: Maybe DSL.FareSettlementType = readMaybeCSVField idx (fromMaybe "" row.fareSettlementType) "Payment Collection Mode"
           mbPoolingMode :: Maybe DSL.PoolingMode = readMaybeCSVField idx (fromMaybe "" row.poolingMode) "Pooling Mode"
           mbFetchAllGateFareProduct :: Maybe Bool = readMaybeCSVField idx (fromMaybe "" row.fetchAllGateFareProduct) "Fetch All Gate Fare Product"
+          mbIsDriverSelectionEnabled :: Maybe Bool = readMaybeCSVField idx (fromMaybe "" row.isDriverSelectionEnabled) "Is Driver Selection Enabled"
       enabled :: Bool <- readCSVField idx row.enabled "Enabled"
       resolvedPaymentModes <- resolvePaymentModes idx row.paymentModes
       resolvedGateConfig <- resolveGateConfig idx row.gateInfoGateConfig
@@ -1964,7 +1970,8 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
                 boothSpecificFleet = Nothing,
                 poolingMode = mbPoolingMode,
                 queueGeomGeoJson = Nothing,
-                skipQueue = Nothing
+                skipQueue = Nothing,
+                isDriverSelectionEnabled = mbIsDriverSelectionEnabled
               }
           gateInfo =
             DGI.GateInfo
@@ -2065,7 +2072,8 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
           DSL.parkingFeeExemptionEnabled = new.parkingFeeExemptionEnabled <|> old.parkingFeeExemptionEnabled,
           DSL.paymentModes = new.paymentModes <|> old.paymentModes,
           DSL.poolingMode = new.poolingMode <|> old.poolingMode,
-          DSL.skipQueue = new.skipQueue <|> old.skipQueue
+          DSL.skipQueue = new.skipQueue <|> old.skipQueue,
+          DSL.isDriverSelectionEnabled = new.isDriverSelectionEnabled <|> old.isDriverSelectionEnabled
          }
 
     mergeGateInfoWithExisting :: DGI.GateInfo -> Maybe DGI.GateInfo -> DGI.GateInfo
@@ -2214,6 +2222,17 @@ postMerchantSchedulerTrigger merchantShortId opCity req = do
                   }
           createJobIn @_ @'DailyPassStatusUpdate (Just merchant.id) (Just merchantOpCity.id) diffTimeS jobData
           pure Success
+        Just Common.FinaliseShuttleSessionsTrigger -> do
+          -- jobData: the run interval as JSON, e.g. {"intervalSeconds":300}; else the default. When each session's plan is fixed
+          -- comes from the city's rider_config.corporateShuttleConfig
+          let jobData =
+                FinaliseShuttleSessionsJobData
+                  { merchantId = merchant.id,
+                    merchantOperatingCityId = merchantOpCity.id,
+                    config = fromMaybe defaultShuttleSessionConfig (JSON.decode (LBS.fromStrict (TE.encodeUtf8 jobDataText)))
+                  }
+          createJobIn @_ @'FinaliseShuttleSessions (Just merchant.id) (Just merchantOpCity.id) diffTimeS jobData
+          pure Success
         Just Common.PassExpiryReminderMasterTrigger -> do
           let jobData = PassExpiryReminderMasterJobData {cursor = Just 0}
           createJobIn @_ @'PassExpiryReminderMaster (Just merchant.id) (Just merchantOpCity.id) diffTimeS jobData
@@ -2246,9 +2265,12 @@ postMerchantSchedulerRevive merchantShortId _opCity req = do
 
 postMerchantConfigOperatingCityWhiteList :: ShortId DM.Merchant -> Context.City -> Common.WhiteListOperatingCityReq -> Flow Common.WhiteListOperatingCityRes
 postMerchantConfigOperatingCityWhiteList _ _ req = do
-  let merchantId = req.bapMerchantId
-      merchantOperatingCityId = req.bapMerchantOperatingCityId
-      bppSubDomain = req.bppSubscriberDomain
+  merchantId <- fromMaybeM (InvalidRequest "bapMerchantId is required for rider side whitelisting") req.bapMerchantId
+  merchantOperatingCityId <- fromMaybeM (InvalidRequest "bapMerchantOperatingCityId is required for rider side whitelisting") req.bapMerchantOperatingCityId
+  bppSubId <- fromMaybeM (InvalidRequest "bppSubscriberId is required for rider side whitelisting") req.bppSubscriberId
+  let bppSubDomain = req.bppSubscriberDomain
+      source = fromMaybe Common.Internal req.source
+  validateWhiteListMerchantAndCity (Id merchantId) (Id merchantOperatingCityId)
   now <- getCurrentTime
   whiteListOrgId <- generateGUID
   let whiteListOrgReq =
@@ -2257,34 +2279,68 @@ postMerchantConfigOperatingCityWhiteList _ _ req = do
             id = whiteListOrgId,
             merchantId = Id merchantId,
             merchantOperatingCityId = Id merchantOperatingCityId,
-            subscriberId = req.bppSubscriberId,
+            subscriberId = bppSubId,
             supportedBecknProtocols = Nothing,
             createdAt = now,
             updatedAt = now
           }
-  existingWhiteListOrg <- QWLO.findBySubscriberIdDomainMerchantIdAndMerchantOperatingCityId req.bppSubscriberId bppSubDomain (Id merchantId) (Id merchantOperatingCityId)
-  when (isNothing existingWhiteListOrg) $ QWLO.create whiteListOrgReq
+  whiteListCount <- QWLO.countTotalSubscribers (Id merchantId) (Id merchantOperatingCityId)
+  let whiteListActive = whiteListCount > 0
+  when whiteListActive $ do
+    existingWhiteListOrg <- QWLO.findBySubscriberIdDomainMerchantIdAndMerchantOperatingCityId bppSubId bppSubDomain (Id merchantId) (Id merchantOperatingCityId)
+    when (isNothing existingWhiteListOrg) $ do
+      QWLO.create whiteListOrgReq
+      CQWLO.clearTotalSubscribersCache (Id merchantId) (Id merchantOperatingCityId)
 
-  let bppSubscriberId = req.bppSubscriberId.getShortId
-  QValueAddNP.findByPrimaryKey bppSubscriberId >>= \case
-    Just existing ->
-      unless existing.enabled $
-        QValueAddNP.updateByPrimaryKey existing {DValueAddNP.enabled = True, DValueAddNP.updatedAt = now}
-    Nothing ->
-      QValueAddNP.create
-        DValueAddNP.ValueAddNP
-          { enabled = True,
-            subscriberId = bppSubscriberId,
-            createdAt = now,
-            updatedAt = now
-          }
+  when (source == Common.Internal) $ do
+    let bppSubscriberId = bppSubId.getShortId
+    QValueAddNP.findByPrimaryKey bppSubscriberId >>= \case
+      Just existing ->
+        unless existing.enabled $
+          QValueAddNP.updateByPrimaryKey existing {DValueAddNP.enabled = True, DValueAddNP.updatedAt = now}
+      Nothing ->
+        QValueAddNP.create
+          DValueAddNP.ValueAddNP
+            { enabled = True,
+              subscriberId = bppSubscriberId,
+              createdAt = now,
+              updatedAt = now
+            }
 
   pure $
     Common.WhiteListOperatingCityRes
       { whiteListSuccess = True,
-        whiteListMessage = "Success",
+        whiteListMessage =
+          if whiteListActive
+            then "Success"
+            else "Success: no whitelist is active for this merchant and city, so all subscribers are already allowed; no whitelist entry added",
         whiteListError = Nothing
       }
+
+getMerchantConfigOperatingCityWhiteListList :: ShortId DM.Merchant -> Context.City -> Maybe Int -> Maybe Int -> Flow Common.WhiteListOrgListRes
+getMerchantConfigOperatingCityWhiteListList merchantShortId city mbLimit mbOffset = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOperatingCity <- CQMOC.findByMerchantIdAndCity merchant.id city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> ", city: " <> show city)
+  let limit = min 100 . max 1 $ fromMaybe 10 mbLimit
+      offset = max 0 $ fromMaybe 0 mbOffset
+  whiteListOrgs <- QWLO.findAllByMerchantIdAndMerchantOperatingCityIdWithLimitOffset merchant.id merchantOperatingCity.id limit offset
+  pure $ Common.WhiteListOrgListRes {list = map mkWhiteListOrgItem whiteListOrgs}
+  where
+    mkWhiteListOrgItem wlo =
+      Common.WhiteListOrgItem
+        { id = wlo.id.getId,
+          subscriberId = wlo.subscriberId.getShortId,
+          domain = wlo.domain,
+          merchantId = wlo.merchantId.getId,
+          merchantOperatingCityId = wlo.merchantOperatingCityId.getId,
+          createdAt = wlo.createdAt
+        }
+
+validateWhiteListMerchantAndCity :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
+validateWhiteListMerchantAndCity merchantId merchantOperatingCityId = do
+  merchantOperatingCity <- CQMOC.findById merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist merchantOperatingCityId.getId)
+  unless (merchantOperatingCity.merchantId == merchantId) $
+    throwError $ InvalidRequest $ "bapMerchantOperatingCityId " <> merchantOperatingCityId.getId <> " does not belong to bapMerchantId " <> merchantId.getId
 
 getMerchantConfigGeometryList :: ShortId DM.Merchant -> Context.City -> Maybe Int -> Maybe Int -> Maybe Bool -> Flow Common.GeometryResp
 getMerchantConfigGeometryList merchantShortId opCity mbLimit mbOffset mbAllCities = do

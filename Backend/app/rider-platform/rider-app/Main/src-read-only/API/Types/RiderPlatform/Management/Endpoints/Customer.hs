@@ -4,12 +4,10 @@
 module API.Types.RiderPlatform.Management.Endpoints.Customer where
 
 import qualified Dashboard.Common
-import qualified Data.ByteString.Lazy
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types.PaymentMode
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.ServantMultipart
 import qualified Kernel.Types.APISuccess
@@ -18,7 +16,6 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data ActionType
   = BLOCK
@@ -173,98 +170,56 @@ data UpdateSafetyCenterBlockingReq = UpdateSafetyCenterBlockingReq {incrementCou
 instance Kernel.Types.HideSecrets.HideSecrets UpdateSafetyCenterBlockingReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("customer" :> (GetCustomerList :<|> DeleteCustomerDelete :<|> PostCustomerBlockHelper :<|> PostCustomerUnblockHelper :<|> GetCustomerInfo :<|> GetCustomerCancellationDuesDetails :<|> PostCustomerUpdateSafetyCenterBlocking :<|> PostCustomerPersonNumbers :<|> PostCustomerPersonId :<|> PostCustomerUpdatePaymentMode :<|> PostCustomerOffersList :<|> PostCustomerApplyOffer :<|> PostCustomerEnsureExists :<|> PostCustomerBulkApplyOffer))
-
 type GetCustomerList =
-  ( "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> QueryParam "enabled" Kernel.Prelude.Bool
-      :> QueryParam
-           "blocked"
-           Kernel.Prelude.Bool
-      :> QueryParam "phone" Kernel.Prelude.Text
-      :> QueryParam
-           "countryCode"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "personId"
-           (Kernel.Types.Id.Id Dashboard.Common.Customer)
-      :> Get
-           '[JSON]
-           CustomerListRes
-  )
+  "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> QueryParam "enabled" Kernel.Prelude.Bool
+    :> QueryParam
+         "blocked"
+         Kernel.Prelude.Bool
+    :> QueryParam "phone" Kernel.Prelude.Text
+    :> QueryParam
+         "countryCode"
+         Kernel.Prelude.Text
+    :> QueryParam
+         "personId"
+         (Kernel.Types.Id.Id Dashboard.Common.Customer)
+    :> Get
+         '[JSON]
+         CustomerListRes
 
-type DeleteCustomerDelete = (Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess)
+type DeleteCustomerDelete = Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCustomerBlock = (Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "block" :> ReqBody '[JSON] BlockCustomerReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostCustomerBlock = Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "block" :> ReqBody '[JSON] BlockCustomerReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCustomerBlockHelper =
-  ( Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "block" :> Capture "dashboardUserName" Kernel.Prelude.Text
-      :> ReqBody
-           '[JSON]
-           BlockCustomerReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+type PostCustomerUnblock = Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "unblock" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCustomerUnblock = (Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "unblock" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type GetCustomerInfo = Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "info" :> Get '[JSON] CustomerInfoRes
 
-type PostCustomerUnblockHelper =
-  ( Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "unblock" :> Capture "dashboardUserName" Kernel.Prelude.Text
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-type GetCustomerInfo = (Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "info" :> Get '[JSON] CustomerInfoRes)
-
-type GetCustomerCancellationDuesDetails = (Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "getCancellationDuesDetails" :> Get '[JSON] CancellationDuesDetailsRes)
+type GetCustomerCancellationDuesDetails = Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "getCancellationDuesDetails" :> Get '[JSON] CancellationDuesDetailsRes
 
 type PostCustomerUpdateSafetyCenterBlocking =
-  ( Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "updateSafetyCenterBlocking"
-      :> ReqBody
-           '[JSON]
-           UpdateSafetyCenterBlockingReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "updateSafetyCenterBlocking"
+    :> ReqBody
+         '[JSON]
+         UpdateSafetyCenterBlockingReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCustomerPersonNumbers = ("personNumbers" :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp Dashboard.Common.PersonIdsReq :> Post '[JSON] [Dashboard.Common.PersonRes])
+type PostCustomerPersonNumbers = "personNumbers" :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp Dashboard.Common.PersonIdsReq :> Post '[JSON] [Dashboard.Common.PersonRes]
 
-type PostCustomerPersonId = ("personId" :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp Dashboard.Common.PersonMobileNoReq :> Post '[JSON] [Dashboard.Common.PersonRes])
+type PostCustomerPersonId = "personId" :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp Dashboard.Common.PersonMobileNoReq :> Post '[JSON] [Dashboard.Common.PersonRes]
 
 type PostCustomerUpdatePaymentMode =
-  ( Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "updatePaymentMode" :> ReqBody '[JSON] UpdatePaymentModeReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "updatePaymentMode" :> ReqBody '[JSON] UpdatePaymentModeReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type PostCustomerOffersList = ("offersList" :> ReqBody '[JSON] CustomerOffersListReq :> Post '[JSON] [CustomerOfferEntity])
+type PostCustomerOffersList = "offersList" :> ReqBody '[JSON] CustomerOffersListReq :> Post '[JSON] [CustomerOfferEntity]
 
-type PostCustomerApplyOffer = ("applyOffer" :> ReqBody '[JSON] ApplyCustomerOfferReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostCustomerApplyOffer = "applyOffer" :> ReqBody '[JSON] ApplyCustomerOfferReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCustomerEnsureExists = ("ensureExists" :> ReqBody '[JSON] CustomerEnsureExistsReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostCustomerEnsureExists = "ensureExists" :> ReqBody '[JSON] CustomerEnsureExistsReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCustomerBulkApplyOffer = ("bulkApplyOffer" :> ReqBody '[JSON] BulkApplyCustomerOfferReq :> Post '[JSON] [BulkApplyCustomerOfferRes])
-
-data CustomerAPIs = CustomerAPIs
-  { getCustomerList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Customer) -> EulerHS.Types.EulerClient CustomerListRes,
-    deleteCustomerDelete :: Kernel.Types.Id.Id Dashboard.Common.Customer -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postCustomerBlock :: Kernel.Types.Id.Id Dashboard.Common.Customer -> Kernel.Prelude.Text -> BlockCustomerReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postCustomerUnblock :: Kernel.Types.Id.Id Dashboard.Common.Customer -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getCustomerInfo :: Kernel.Types.Id.Id Dashboard.Common.Customer -> EulerHS.Types.EulerClient CustomerInfoRes,
-    getCustomerCancellationDuesDetails :: Kernel.Types.Id.Id Dashboard.Common.Customer -> EulerHS.Types.EulerClient CancellationDuesDetailsRes,
-    postCustomerUpdateSafetyCenterBlocking :: Kernel.Types.Id.Id Dashboard.Common.Customer -> UpdateSafetyCenterBlockingReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postCustomerPersonNumbers :: (Data.ByteString.Lazy.ByteString, Dashboard.Common.PersonIdsReq) -> EulerHS.Types.EulerClient [Dashboard.Common.PersonRes],
-    postCustomerPersonId :: (Data.ByteString.Lazy.ByteString, Dashboard.Common.PersonMobileNoReq) -> EulerHS.Types.EulerClient [Dashboard.Common.PersonRes],
-    postCustomerUpdatePaymentMode :: Kernel.Types.Id.Id Dashboard.Common.Customer -> UpdatePaymentModeReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postCustomerOffersList :: CustomerOffersListReq -> EulerHS.Types.EulerClient [CustomerOfferEntity],
-    postCustomerApplyOffer :: ApplyCustomerOfferReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postCustomerEnsureExists :: CustomerEnsureExistsReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postCustomerBulkApplyOffer :: BulkApplyCustomerOfferReq -> EulerHS.Types.EulerClient [BulkApplyCustomerOfferRes]
-  }
-
-mkCustomerAPIs :: (Client EulerHS.Types.EulerClient API -> CustomerAPIs)
-mkCustomerAPIs customerClient = (CustomerAPIs {..})
-  where
-    getCustomerList :<|> deleteCustomerDelete :<|> postCustomerBlock :<|> postCustomerUnblock :<|> getCustomerInfo :<|> getCustomerCancellationDuesDetails :<|> postCustomerUpdateSafetyCenterBlocking :<|> postCustomerPersonNumbers :<|> postCustomerPersonId :<|> postCustomerUpdatePaymentMode :<|> postCustomerOffersList :<|> postCustomerApplyOffer :<|> postCustomerEnsureExists :<|> postCustomerBulkApplyOffer = customerClient
+type PostCustomerBulkApplyOffer = "bulkApplyOffer" :> ReqBody '[JSON] BulkApplyCustomerOfferReq :> Post '[JSON] [BulkApplyCustomerOfferRes]
 
 data CustomerUserActionType
   = GET_CUSTOMER_LIST

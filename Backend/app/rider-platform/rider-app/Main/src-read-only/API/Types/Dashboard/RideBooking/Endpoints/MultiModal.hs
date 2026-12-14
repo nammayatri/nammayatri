@@ -13,14 +13,12 @@ import qualified Domain.Types.MerchantMessage
 import qualified "this" Domain.Types.Person
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Prelude
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data CustomerCommentReq = CustomerCommentReq {body :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -61,67 +59,53 @@ data MediaChannel
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("multiModal" :> (GetMultiModalList :<|> PostMultiModalSendMessage :<|> PostMultiModalSendDirectMessage :<|> PostMultiModalAddComment :<|> GetMultiModalGetComments))
-
 type GetMultiModalList =
-  ( "list" :> QueryParam "limit" EulerHS.Prelude.Integer :> QueryParam "offset" EulerHS.Prelude.Integer
-      :> QueryParam
-           "bookingOffset"
-           EulerHS.Prelude.Integer
-      :> QueryParam "journeyOffset" EulerHS.Prelude.Integer
-      :> QueryParam "customerPhoneNo" Kernel.Prelude.Text
-      :> QueryParam
-           "countryCode"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "email"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "fromDate"
-           EulerHS.Prelude.Integer
-      :> QueryParam
-           "toDate"
-           EulerHS.Prelude.Integer
-      :> QueryParam
-           "rideStatus"
-           [Domain.Types.BookingStatus.BookingStatus]
-      :> QueryParam
-           "journeyStatus"
-           [Domain.Types.Journey.JourneyStatus]
-      :> QueryParam
-           "isPaymentSuccess"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "bookingRequestType"
-           Domain.Types.Booking.API.BookingRequestType
-      :> QueryParam
-           "customerId"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           Domain.Action.UI.Booking.BookingListResV2
-  )
+  "list" :> QueryParam "limit" EulerHS.Prelude.Integer :> QueryParam "offset" EulerHS.Prelude.Integer
+    :> QueryParam
+         "bookingOffset"
+         EulerHS.Prelude.Integer
+    :> QueryParam "journeyOffset" EulerHS.Prelude.Integer
+    :> QueryParam
+         "customerPhoneNo"
+         Kernel.Prelude.Text
+    :> QueryParam
+         "countryCode"
+         Kernel.Prelude.Text
+    :> QueryParam
+         "email"
+         Kernel.Prelude.Text
+    :> QueryParam
+         "fromDate"
+         EulerHS.Prelude.Integer
+    :> QueryParam
+         "toDate"
+         EulerHS.Prelude.Integer
+    :> QueryParam
+         "rideStatus"
+         [Domain.Types.BookingStatus.BookingStatus]
+    :> QueryParam
+         "journeyStatus"
+         [Domain.Types.Journey.JourneyStatus]
+    :> QueryParam
+         "isPaymentSuccess"
+         Kernel.Prelude.Bool
+    :> QueryParam
+         "bookingRequestType"
+         Domain.Types.Booking.API.BookingRequestType
+    :> QueryParam
+         "customerId"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         Domain.Action.UI.Booking.BookingListResV2
 
-type PostMultiModalSendMessage = ("sendMessage" :> Capture "customerId" Kernel.Prelude.Text :> ReqBody '[JSON] CustomerSendMessageReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostMultiModalSendMessage = "sendMessage" :> Capture "customerId" Kernel.Prelude.Text :> ReqBody '[JSON] CustomerSendMessageReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostMultiModalSendDirectMessage = ("sendDirectMessage" :> ReqBody '[JSON] CustomerSendDirectMessageReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostMultiModalSendDirectMessage = "sendDirectMessage" :> ReqBody '[JSON] CustomerSendDirectMessageReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostMultiModalAddComment = ("addComment" :> Capture "customerId" Kernel.Prelude.Text :> ReqBody '[JSON] CustomerCommentReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostMultiModalAddComment = "addComment" :> Capture "customerId" Kernel.Prelude.Text :> ReqBody '[JSON] CustomerCommentReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type GetMultiModalGetComments = ("getComments" :> Capture "customerId" Kernel.Prelude.Text :> Get '[JSON] CustomerCommentsResp)
-
-data MultiModalAPIs = MultiModalAPIs
-  { getMultiModalList :: Kernel.Prelude.Maybe EulerHS.Prelude.Integer -> Kernel.Prelude.Maybe EulerHS.Prelude.Integer -> Kernel.Prelude.Maybe EulerHS.Prelude.Integer -> Kernel.Prelude.Maybe EulerHS.Prelude.Integer -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe EulerHS.Prelude.Integer -> Kernel.Prelude.Maybe EulerHS.Prelude.Integer -> Kernel.Prelude.Maybe [Domain.Types.BookingStatus.BookingStatus] -> Kernel.Prelude.Maybe [Domain.Types.Journey.JourneyStatus] -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Domain.Types.Booking.API.BookingRequestType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient Domain.Action.UI.Booking.BookingListResV2,
-    postMultiModalSendMessage :: Kernel.Prelude.Text -> CustomerSendMessageReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postMultiModalSendDirectMessage :: CustomerSendDirectMessageReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postMultiModalAddComment :: Kernel.Prelude.Text -> CustomerCommentReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getMultiModalGetComments :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient CustomerCommentsResp
-  }
-
-mkMultiModalAPIs :: (Client EulerHS.Types.EulerClient API -> MultiModalAPIs)
-mkMultiModalAPIs multiModalClient = (MultiModalAPIs {..})
-  where
-    getMultiModalList :<|> postMultiModalSendMessage :<|> postMultiModalSendDirectMessage :<|> postMultiModalAddComment :<|> getMultiModalGetComments = multiModalClient
+type GetMultiModalGetComments = "getComments" :> Capture "customerId" Kernel.Prelude.Text :> Get '[JSON] CustomerCommentsResp
 
 data MultiModalUserActionType
   = GET_MULTI_MODAL_LIST

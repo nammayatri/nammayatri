@@ -98,3 +98,9 @@ ALTER TABLE atlas_driver_offer_bpp.driver_fee ADD COLUMN special_zone_ride_charg
 ALTER TABLE atlas_driver_offer_bpp.driver_fee ADD COLUMN per_ride_base_amount double precision ;
 ALTER TABLE atlas_driver_offer_bpp.driver_fee ADD COLUMN daily_base_count integer  default 0;
 ALTER TABLE atlas_driver_offer_bpp.driver_fee ADD COLUMN daily_base_amount double precision ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_fee ADD COLUMN fleet_owner_id character varying(36) ;

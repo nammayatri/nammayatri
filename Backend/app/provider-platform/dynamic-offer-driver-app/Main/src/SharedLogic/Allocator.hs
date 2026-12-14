@@ -84,6 +84,7 @@ data AllocatorJobType
   | ScheduledRideNotificationsToDriver
   | ScheduleTagActionNotification
   | DriverReferralPayout
+  | CoinAutoWithdraw
   | ScheduledRideAssignedOnUpdate
   | CheckDriverPickupProgress
   | CheckBetterDriverSearchProximity
@@ -132,9 +133,10 @@ data AllocatorJobType
   | ProcessEndRideFinance
   | WalletIntegrityCheck
   | ChargeWalletPenalty
-  | MaterialiseSharedRuns
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
+  | CompleteStaleNudgeRide
+  | ApplyPreferencePolicy
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -177,6 +179,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SScheduledRideNotificationsToDriver jobData = AnyJobInfo <$> restoreJobInfo SScheduledRideNotificationsToDriver jobData
   restoreAnyJobInfo SScheduleTagActionNotification jobData = AnyJobInfo <$> restoreJobInfo SScheduleTagActionNotification jobData
   restoreAnyJobInfo SDriverReferralPayout jobData = AnyJobInfo <$> restoreJobInfo SDriverReferralPayout jobData
+  restoreAnyJobInfo SCoinAutoWithdraw jobData = AnyJobInfo <$> restoreJobInfo SCoinAutoWithdraw jobData
   restoreAnyJobInfo SScheduledRideAssignedOnUpdate jobData = AnyJobInfo <$> restoreJobInfo SScheduledRideAssignedOnUpdate jobData
   restoreAnyJobInfo SCheckDriverPickupProgress jobData = AnyJobInfo <$> restoreJobInfo SCheckDriverPickupProgress jobData
   restoreAnyJobInfo SCheckBetterDriverSearchProximity jobData = AnyJobInfo <$> restoreJobInfo SCheckBetterDriverSearchProximity jobData
@@ -225,9 +228,10 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SProcessEndRideFinance jobData = AnyJobInfo <$> restoreJobInfo SProcessEndRideFinance jobData
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
-  restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
+  restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
+  restoreAnyJobInfo SApplyPreferencePolicy jobData = AnyJobInfo <$> restoreJobInfo SApplyPreferencePolicy jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -539,6 +543,18 @@ data ScheduleTagActionNotificationJobData = ScheduleTagActionNotificationJobData
 instance JobInfoProcessor 'ScheduleTagActionNotification
 
 type instance JobContent 'ScheduleTagActionNotification = ScheduleTagActionNotificationJobData
+
+data CoinAutoWithdrawJobData = CoinAutoWithdrawJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    toScheduleNext :: Bool,
+    lastDriverId :: Maybe Text
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CoinAutoWithdraw
+
+type instance JobContent 'CoinAutoWithdraw = CoinAutoWithdrawJobData
 
 data DriverReferralPayoutJobData = DriverReferralPayoutJobData
   { merchantId :: Id DM.Merchant,
@@ -1074,21 +1090,6 @@ instance JobInfoProcessor 'ChargeWalletPenalty
 
 type instance JobContent 'ChargeWalletPenalty = ChargeWalletPenaltyJobData
 
--- | The daily clock of the shared-run engine for one city: turns the city's GTFS timetables into scheduled runs for the
--- next 'lookaheadDays' days (default 1, tomorrow), hands each to the vehicle bound to its route
--- (SharedLogic.SharedRun.Materialise, run in the job itself) and re-arms itself 'intervalSeconds' later (default a day).
-data MaterialiseSharedRunsJobData = MaterialiseSharedRunsJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    lookaheadDays :: Maybe Int,
-    intervalSeconds :: Maybe Int
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'MaterialiseSharedRuns
-
-type instance JobContent 'MaterialiseSharedRuns = MaterialiseSharedRunsJobData
-
 -- | One judge run for a driver (SharedLogic.BehaviourManagement.Judge): runs the rulebook of every
 -- behaviour with an offence pending, never while the driver is on a ride.
 data JudgeBehaviourJobData = JudgeBehaviourJobData
@@ -1109,3 +1110,26 @@ newtype CancelUnassignedScheduledBookingJobData = CancelUnassignedScheduledBooki
 instance JobInfoProcessor 'CancelUnassignedScheduledBooking
 
 type instance JobContent 'CancelUnassignedScheduledBooking = CancelUnassignedScheduledBookingJobData
+
+data CompleteStaleNudgeRideJobData = CompleteStaleNudgeRideJobData
+  { rideId :: Id DRide.Ride,
+    driverId :: Id DP.Person
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CompleteStaleNudgeRide
+
+type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData
+
+data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
+  { fleetOwnerId :: Text,
+    merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    afterDriverId :: Maybe (Id DP.Person),
+    attempt :: Int
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'ApplyPreferencePolicy
+
+type instance JobContent 'ApplyPreferencePolicy = ApplyPreferencePolicyJobData

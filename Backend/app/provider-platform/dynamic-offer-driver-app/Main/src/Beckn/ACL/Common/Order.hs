@@ -41,6 +41,7 @@ import qualified Beckn.Types.Core.Taxi.Common.Payment as Payment
 import qualified Beckn.Types.Core.Taxi.Common.RideCompletedQuote as Quote
 import qualified Beckn.Types.Core.Taxi.Common.Tags as Tags
 import qualified BecknV2.OnDemand.Enums as EventEnum
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as UtilsV2
 import BecknV2.OnDemand.Utils.Payment (mkPaymentTags)
@@ -329,7 +330,7 @@ tfCompleteReqToOrder Common.DRideCompletedReq {..} mbFarePolicy becknConfig = do
   let farePolicy = FarePolicyD.fullFarePolicyToFarePolicy <$> mbFarePolicy
   let items = UtilsOU.tfItems ride booking merchant.shortId.getShortId Nothing farePolicy booking.paymentId
   let payment = UtilsOU.mkPaymentParams paymentMethodInfo paymentUrl merchant bppConfig booking
-      paymentWithCommission = payment {Spec.paymentTags = payment.paymentTags <> Utils.mkCommissionTagGroup (mbFarePolicy >>= (.commissionTaxConfig)) ride.commission ride.cancellationDuesCommission ride.cancellationDuesCommissionTaxBreakup ride.paymentCharge booking.paymentChargeDetails}
+      paymentWithCommission = payment {Spec.paymentTags = payment.paymentTags <> Utils.mkCommissionTagGroup (booking.taxRates >>= (.driverDeductible.commission)) ride.commission ride.cancellationDuesCommission ride.cancellationDuesCommissionTaxBreakup ride.paymentCharge booking.paymentChargeDetails}
   let orderSettlementTags = mkOrderSettlementTags bppConfig merchant
   pure $
     Spec.Order
@@ -440,7 +441,7 @@ tfReachedDestinationReqToOrder OU.DDriverReachedDestinationReq {..} = do
 tfRideFareUpdatedReqToOrder :: (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r) => OU.DRideFareUpdatedReq -> m Spec.Order
 tfRideFareUpdatedReqToOrder OU.DRideFareUpdatedReq {..} = do
   let BookingDetails {..} = bookingDetails
-      rideFareUpdatedTags = Utils.mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation
+      rideFareUpdatedTags = Utils.mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation discountAmount
   fulfillment <- Utils.mkFulfillmentV2 Nothing Nothing ride booking Nothing Nothing rideFareUpdatedTags Nothing False False Nothing (Just $ show EventEnum.RIDE_FARE_UPDATED) isValueAddNP Nothing False 0
   quote <- UtilsOU.mkRideCompletedQuote isValueAddNP ride fareParams
   pure $

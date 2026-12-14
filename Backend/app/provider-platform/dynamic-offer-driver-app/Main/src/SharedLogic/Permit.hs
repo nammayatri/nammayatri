@@ -10,29 +10,34 @@ import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
 import qualified Data.Text as T
 import Data.Time (Day, UTCTime (..))
+import qualified Domain.Action.UI.Registration as Registration
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Person as DP
+import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Utils (convertTextToUTC)
 import Environment (Flow)
 import qualified Environment as Fields
+import Kernel.External.Encryption (getDbHash)
 import qualified Kernel.External.Verification as KV
 import qualified Kernel.External.Verification.Interface.Idfy as Idfy
 import qualified Kernel.External.Verification.Types as VT
 import Kernel.Prelude
 import qualified Kernel.Sms.Config as Fields
+import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Error (TransporterError (..))
 import Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM, withTryCatch)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import Lib.Permit.Otp (PermitHost (..))
-import qualified Lib.Permit.Verification as PermitCheck
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.OTP as SOTP
+import SharedLogic.Permit.Otp (PermitHost (..), sha256Hex)
+import qualified SharedLogic.Permit.Verification as PermitCheck
 import Storage.Beam.GovtDataRC ()
-import Storage.Beam.Permit ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Person as QPerson
 import qualified Tools.Verification as TV
 
 resolveCity :: ShortId DM.Merchant -> Context.City -> Flow (Id DM.Merchant, Id DMOC.MerchantOperatingCity)
@@ -41,8 +46,7 @@ resolveCity merchantShortId city = do
   cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just city)
   pure (merchant.id, cityId)
 
--- | Permit applicants are not drivers or any other 'Person'. The person id that OTP
--- sending asks for is used only to tag its logs.
+-- | The person id that OTP sending asks for is used only to tag its logs.
 mkPermitHost :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow (PermitHost Flow)
 mkPermitHost merchantId cityId = do
   smsCfg <- asks (.smsCfg)
@@ -51,6 +55,7 @@ mkPermitHost merchantId cityId = do
     PermitHost
       { sendOtpSms = \countryCode mobile code ->
           SOTP.sendOTP SOTP.SMS code (Id "permit-applicant") merchantId cityId transporterConfig Nothing (Just countryCode) (Just mobile) Nothing Nothing,
+        citizenFor = findOrCreateCitizen merchantId cityId transporterConfig,
         -- The platform's existing test setting: when set, no SMS is sent.
         fakeOtp = show <$> smsCfg.useFakeSms,
         verifyRc = \groupId registrationNo ->
@@ -66,6 +71,35 @@ mkPermitHost merchantId cityId = do
                 KV.AsyncDLResp started -> Just started.requestId
                 KV.SyncDLResp _ -> Nothing
       }
+
+-- | A permit applicant is a CITIZEN person, made with the same placeholders as a new driver.
+findOrCreateCitizen :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTC.TransporterConfig -> Text -> Text -> Flow (Id DP.Person)
+findOrCreateCitizen merchantId cityId transporterConfig countryCode mobile =
+  Redis.withWaitAndLockRedis ("permit:citizenLock:" <> merchantId.getId <> ":" <> sha256Hex (countryCode <> mobile)) 10 50000 $ do
+    mobileHash <- getDbHash mobile
+    QPerson.findByMobileNumberAndMerchantAndRole countryCode mobileHash merchantId DP.CITIZEN >>= \case
+      Just citizen -> pure citizen.id
+      Nothing -> do
+        citizen <- Registration.makePerson authReq transporterConfig Nothing Nothing Nothing Nothing Nothing Nothing Nothing merchantId cityId False (Just DP.CITIZEN)
+        QPerson.create citizen
+        pure citizen.id
+  where
+    authReq =
+      Registration.AuthReq
+        { mobileNumber = Just mobile,
+          mobileCountryCode = Just countryCode,
+          merchantId = merchantId.getId,
+          merchantOperatingCity = Nothing,
+          email = Nothing,
+          employeeId = Nothing,
+          password = Nothing,
+          name = Just "Citizen",
+          identifierType = Just DP.MOBILENUMBER,
+          registrationLat = Nothing,
+          registrationLon = Nothing,
+          otpChannel = Nothing,
+          isOperatorReq = Nothing
+        }
 
 -- | Idfy only, whatever the city's own provider list says. A failed call is logged by
 -- 'withTryCatch' and gives Nothing, so the document is marked unavailable.

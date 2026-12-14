@@ -39,6 +39,7 @@ import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.DriverPanCard as DPC
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.DriverRCAssociation as Fields
 import Domain.Types.DriverSSN
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
@@ -104,10 +105,12 @@ import SharedLogic.DriverOnboarding.Digilocker
   )
 import qualified SharedLogic.DriverOnboarding.Digilocker as DigilockerLockerShared
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.FareCalculator
 import SharedLogic.FarePolicy
@@ -128,6 +131,7 @@ import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.DocumentVerificationStagesConfig (DocumentVerificationStagesConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import Storage.DocumentVault (DocumentVault)
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.BackgroundVerification as QBV
 import qualified Storage.Queries.Booking as QBooking
@@ -282,6 +286,7 @@ mkOnboardingFlowAPIEntity language flow = do
     API.Types.UI.DriverOnboardingV2.OnboardingFlowAPIEntity
       { vehicleCategory = flow.vehicleCategory,
         onboardingType = flow.onboardingType,
+        vehicleType = DFO.onboardingVehicleType flow.onboardingType,
         title = textOf (OnboardingFlow_Title flow.vehicleCategory flow.onboardingType) flow.title,
         content = textOf (OnboardingFlow_Content flow.vehicleCategory flow.onboardingType) flow.content,
         iconUrl = flow.iconUrl,
@@ -301,7 +306,7 @@ getOnboardingConfigs (mbPersonId, _, merchantOpCityId) makeSelfieAadhaarPanManda
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let personLanguage = fromMaybe ENGLISH person.language
-  fst <$> getOnboardingConfigs' personLanguage merchantOpCityId person.id makeSelfieAadhaarPanMandatory mbOnlyVehicle (Just person.role)
+  fst <$> getOnboardingConfigs' personLanguage merchantOpCityId (Just person.id) makeSelfieAadhaarPanMandatory mbOnlyVehicle (Just person.role)
 
 getOnboardingFlows ::
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -331,32 +336,34 @@ stagesDocumentCategoryFor mbRequestorRole mbOnlyVehicle
 getOnboardingConfigs' ::
   Language ->
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Domain.Types.Person.Role ->
   Environment.Flow (API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigList, [API.Types.UI.DriverOnboardingV2.DocumentOnboardingStageAPIEntity])
-getOnboardingConfigs' personLanguage merchantOpCityId requestorPersonId makeSelfieAadhaarPanMandatory mbOnlyVehicle mbRequestorRole = do
+getOnboardingConfigs' personLanguage merchantOpCityId mbRequestorPersonId makeSelfieAadhaarPanMandatory mbOnlyVehicle mbRequestorRole = do
   let stagesDocumentCategory = stagesDocumentCategoryFor mbRequestorRole mbOnlyVehicle
   mbMerchantServiceUsageConfig <- getOneConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
   let verificationProvidersPriorityList = (.verificationProvidersPriorityList) <$> mbMerchantServiceUsageConfig
-  isFleetDriver <-
-    if maybe False SDO.isFleetRole mbRequestorRole
-      then pure False
-      else DFO.isFleetOnboardingType <$> FDA.findDriverOnboardingType requestorPersonId
+  isFleetDriver <- case mbRequestorPersonId of
+    Just requestorPersonId
+      | not (maybe False SDO.isFleetRole mbRequestorRole) -> DFO.isFleetOnboardingType <$> FDA.findDriverOnboardingType requestorPersonId
+    _ -> pure False
   let docsRequired
         | mbOnlyVehicle == Just True = DocConfigs.Vehicle
         | isFleetDriver = DocConfigs.Driver
         | otherwise = DocConfigs.All
-  callerConfigs <-
-    DocConfigs.findDocConfigs
-      DocConfigs.DocConfigContext
-        { merchantOperatingCityId = merchantOpCityId,
-          requestorId = requestorPersonId,
-          docsRequired,
-          documentType = Nothing,
-          vehicleCategory = Nothing
-        }
+  callerConfigs <- case mbRequestorPersonId of
+    Nothing -> DocConfigs.findDocConfigsOfType merchantOpCityId docsRequired DFO.individualBaseOnboardingType
+    Just requestorPersonId ->
+      DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = requestorPersonId,
+            docsRequired,
+            documentType = Nothing,
+            vehicleCategory = Nothing
+          }
   let configsFor cat = pure (filter ((== cat) . (.vehicleCategory)) callerConfigs)
   cabConfigsRaw <- configsFor DVC.CAR
   autoConfigsRaw <- configsFor DVC.AUTO_CATEGORY
@@ -519,6 +526,7 @@ getDriverRateCard (mbPersonId, _, merchantOperatingCityId) reqDistance reqDurati
             calculateFareParameters
               CalculateFareParametersParams
                 { farePolicy = fullFarePolicy,
+                  sharing = Nothing,
                   computationPhase = FCEstimate,
                   mbCapConfig = Nothing,
                   mbEstimateFareParams = Nothing,
@@ -604,6 +612,8 @@ postDriverUpdateAirCondition ::
   )
 postDriverUpdateAirCondition (mbPersonId, _, merchantOperatingCityId) API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest {..} = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  let acUpdate = DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AirConditioned, Just isAirConditioned)]}
+  void $ DPP.enforceFleetPolicy personId merchantOperatingCityId acUpdate
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
   SDO.checkAndUpdateAirConditioned False isAirConditioned personId merchantOperatingCityId cityVehicleServiceTiers Nothing True
   now <- getCurrentTime
@@ -713,6 +723,8 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
 
   airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
+  fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
+  let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
       { tiers = tierOptions,
@@ -721,7 +733,8 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
         canSwitchToIntraCity = if canSwitchToIntraCity' then Just driverInfo.canSwitchToIntraCity else Nothing,
         enableForAirport = effectiveAirport,
         airConditioned = mbAirConditioned,
-        autoAcceptLockedByFleet = Just autoAcceptLockedByFleet
+        autoAcceptLockedByFleet = Just autoAcceptLockedByFleet,
+        preferenceControls = Just (DPP.preferenceControls fleetPolicy liveTags driverVehicleServiceTierTypes)
       }
   where
     getDriverCurrentSpecialLocationId personId' =
@@ -787,6 +800,19 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
   -- Todo: Handle oxygen,ventilator here also. For now, frontend can handle
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
+  void $
+    DPP.enforceFleetPolicy personId merchantOperatingCityId $
+      DPP.noPreferenceUpdate
+        { DPP.toggles =
+            [ (DDPP.AirConditioned, (.isWorking) <$> airConditioned),
+              (DDPP.Rental, canSwitchToRental),
+              (DDPP.InterCity, canSwitchToInterCity),
+              (DDPP.IntraCity, canSwitchToIntraCity)
+            ],
+          DPP.resolvesTripTypes = True,
+          DPP.tierUpdates =
+            [DPP.TierUpdate t.serviceTierType t.isSelected (t.autoAcceptance >>= (.isSelected)) | t <- tiers]
+        }
 
   whenJust airConditioned $ \ac -> SDO.checkAndUpdateAirConditioned False ac.isWorking personId merchantOperatingCityId cityVehicleServiceTiers Nothing False
   driverInfo <- QDI.findById personId >>= fromMaybeM DriverInfoNotFound
@@ -1062,6 +1088,7 @@ postDriverRegisterPancardHelper (mbPersonId, merchantId, merchantOpCityId) isDas
       mbDriverPanCard <- QDPC.findByDriverId personId
       panCardDetails <- buildPanCard merchantId person updatedReq verificationStatus (Just merchantOpCityId)
       QDPC.upsertPanRecord panCardDetails mbDriverPanCard
+      void $ withTryCatch "postDriverRegisterPancardHelper:dropImagesProcessingAccess" $ dropImagesProcessingAccess (panCardDetails.documentImageId1 : maybeToList panCardDetails.documentImageId2)
       let allowPanAadhaarLink = fromMaybe True transporterConfig.allowPanAadhaarLinkage
       unless allowPanAadhaarLink $
         logInfo $
@@ -1240,7 +1267,9 @@ postDriverRegisterGstin (mbPersonId, merchantId, merchantOpCityId) req = do
       callIdfy transporterConfig person.id.getId
     _ -> pure Documents.VALID
 
-  QDGTIN.upsertGstinRecord =<< buildGstCard merchantId person req verificationStatus (Just merchantOpCityId)
+  gstCard <- buildGstCard merchantId person req verificationStatus (Just merchantOpCityId)
+  QDGTIN.upsertGstinRecord gstCard
+  void $ withTryCatch "postDriverRegisterGstin:dropImagesProcessingAccess" $ dropImagesProcessingAccess (gstCard.documentImageId1 : maybeToList gstCard.documentImageId2)
   return Success
   where
     getImage :: Id Image.Image -> Flow Text
@@ -1439,7 +1468,7 @@ validateAadhaarChecks personId = do
 -- | Create and store Aadhaar record
 -- Can be called independently from DigiLocker (without SDK validation)
 createAadhaarRecord ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, HasField "documentVault" r (Maybe DocumentVault)) =>
   Id Domain.Types.Person.Person ->
   Id Domain.Types.Merchant.Merchant ->
   Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
@@ -1467,6 +1496,7 @@ createAadhaarRecord personId merchantId merchantOperatingCityId API.Types.UI.Dri
             ..
           }
   QAadhaarCard.upsertAadhaarRecord aadhaarCard
+  void $ withTryCatch "createAadhaarRecord:dropImagesProcessingAccess" $ dropImagesProcessingAccess (catMaybes [aadhaarFrontImageId, aadhaarBackImageId])
 
 getDriverRegisterBankAccountLink ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -1634,6 +1664,9 @@ postDriverRegisterCommonDocument (mbDriverId, merchantId, merchantOperatingCityI
     rc <- RCQuery.findLastVehicleRCWrapper rcNo >>= fromMaybeM (InvalidRequest $ "RC not found for registrationNo: " <> rcNo)
     pure rc.id
 
+  SUniqueFields.claimUniqueFieldValues True merchantId merchantOperatingCityId (Just driverId) mbVehicleRcId documentType documentData
+    >>= SUniqueFields.throwIfUniqueFieldConflicts documentType
+
   -- Create the common document entry
   documentEntry <- buildCommonDocument driverId mbVehicleRcId
   logInfo $ "documentEntry: " <> show documentEntry
@@ -1650,6 +1683,7 @@ postDriverRegisterCommonDocument (mbDriverId, merchantId, merchantOperatingCityI
             documentImageId = imageId,
             driverId = Just driverId,
             rcId = mbVehicleRcId,
+            entityId = Nothing,
             documentType = documentType,
             documentData = typedDocumentData,
             rejectReason = Nothing,

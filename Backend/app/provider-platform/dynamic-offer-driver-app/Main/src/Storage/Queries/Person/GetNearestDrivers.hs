@@ -121,12 +121,16 @@ data NearestDriversReq = NearestDriversReq
     tollCharges :: Maybe HighPrecMoney,
     parkingCharge :: Maybe HighPrecMoney,
     minWalletAmountForCashRides :: Maybe HighPrecMoney,
+    fleetMinWalletAmountForCashRides :: Maybe HighPrecMoney,
+    fleetMinWalletBalanceToGoOnline :: Maybe HighPrecMoney,
     minWalletAmountForScheduledRides :: Maybe HighPrecMoney,
     paymentInstrument :: Maybe MP.PaymentInstrument,
     taxConfig :: DTC.TaxConfig,
     driverWalletConfig :: DTC.DriverWalletConfig,
     -- | the city enforces the wallet go-online minimum ('isMinBalanceEnforced')
     walletMinBalanceEnforced :: Bool,
+    fleetPaysSubscription :: Bool,
+    fleetMinBalanceEnforced :: Bool,
     mbSearchTryId :: Maybe Text,
     isValueAddNP :: Bool,
     onlinePayment :: Bool,
@@ -303,7 +307,7 @@ buildDriverResult NearestDriversReq {..} isPrepaidEnabled poolDataMap cityServic
   -- FleetDriverAssociationExtra.findAllByDriverIds), so its presence IS the
   -- active-association check.
   guard $ dpd.subscribed || isExemptFromPostpaidDuesFlag isPrepaidEnabled (DPD.financeFleetOwnerIdOf dpd) dpd.rideBillingModel
-  guard $ isWalletMinBalanceEligible walletMinBalanceEnforced now cityServiceTiers dpd
+  guard $ isWalletMinBalanceEligible walletMinBalanceEnforced fleetPaysSubscription now cityServiceTiers dpd
   guard $ isDriverModeEligibleHelper dpd.mode dpd.active
   guard $ isTripTypeEligibleHelper isRental isInterCity dpd
   when isAirportRequest $ guard $ dpd.enableForAirport == Just DI.ENABLED
@@ -428,10 +432,12 @@ isDriverModeEligibleHelper _ _ = False
 
 -- | Go-online minimum, checked on the cached wallet balance ('DriverPoolData.walletBalance', kept
 -- current by the post-posting hook), so no finance read happens here. Applies to on-ride
--- (forward-batching) candidates too. A tier without a minimum, or the exempt tag, passes.
-isWalletMinBalanceEligible :: Bool -> UTCTime -> [DVST.VehicleServiceTier] -> DPD.DriverPoolData -> Bool
-isWalletMinBalanceEligible enforced now cityServiceTiers dpd =
+-- (forward-batching) candidates too. A tier without a minimum, or the exempt tag, passes. So does a
+-- driver whose fleet pays their subscription: the fleet wallet is checked instead ('filterByWalletBalance').
+isWalletMinBalanceEligible :: Bool -> Bool -> UTCTime -> [DVST.VehicleServiceTier] -> DPD.DriverPoolData -> Bool
+isWalletMinBalanceEligible enforced fleetPays now cityServiceTiers dpd =
   not enforced
+    || (fleetPays && isJust (DPD.financeFleetOwnerIdOf dpd))
     || isWalletMinBalanceExempt now dpd.driverTag
     || maybe True (\minBalance -> fromMaybe 0 dpd.walletBalance >= minBalance) (tierMinimum cityServiceTiers dpd.variant)
 
@@ -461,19 +467,20 @@ filterByWalletBalance NearestDriversReq {..} isPrepaidEnabled results = do
 
   let cashCheckApplies = cashWalletCheckEnabled driverWalletConfig && shouldCheckCashWallet paymentInstrument
       mkCashRequirement r =
-        minWalletAmountForCashRides <&> \minAmt ->
+        cashRideMinimum r <&> \minAmt ->
           minAmt + estimateOfferDeductions taxConfig rideFare (Map.lookup r.serviceTier bufferedFareByTier) govtCharges tollCharges parkingCharge
       airportRequirement = case airportEntryFee of
         Just fee | fee > 0 -> Just fee
         _ -> Nothing
       applyScheduledGate = isScheduled && not scheduledOpenToAll
-      anyGateApplies = cashCheckApplies || isJust airportRequirement || applyScheduledGate
+      anyGateApplies = cashCheckApplies || isJust airportRequirement || applyScheduledGate || (fleetMinBalanceEnforced && isJust fleetMinWalletBalanceToGoOnline)
   if not anyGateApplies
     then pure afterPrepaid
     else do
       let cashAccounts = [(cp, oid) | cashCheckApplies, r <- afterPrepaid, let (cp, oid, _) = resolveOwnerAndThreshold r]
           airportAccounts = [(counterpartyDriver, r.driverId.getId) | isJust airportRequirement, r <- afterPrepaid]
-          accountsNeeded = DL.nub (cashAccounts <> airportAccounts)
+          fleetFloorAccounts = [(counterpartyFleetOwner, fleetOwnerId) | r <- afterPrepaid, isJust (fleetFloorRequirement r), Just fleetOwnerId <- [r.financeFleetOwnerId]]
+          accountsNeeded = DL.nub (cashAccounts <> airportAccounts <> fleetFloorAccounts)
       accountBalances <-
         fmap Map.fromList $
           mapM
@@ -485,6 +492,13 @@ filterByWalletBalance NearestDriversReq {..} isPrepaidEnabled results = do
             accountsNeeded
       filterM (\r -> passesLiabilityGates accountBalances (if cashCheckApplies then mkCashRequirement r else Nothing) airportRequirement applyScheduledGate r) afterPrepaid
   where
+    cashRideMinimum r = if isJust r.financeFleetOwnerId then Just (fromMaybe 0 fleetMinWalletAmountForCashRides) else minWalletAmountForCashRides
+
+    fleetFloorRequirement r =
+      if fleetMinBalanceEnforced && isJust r.financeFleetOwnerId
+        then fleetMinWalletBalanceToGoOnline
+        else Nothing
+
     resolveOwnerAndThreshold r = case r.financeFleetOwnerId of
       Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId, fromMaybe 0 fleetPrepaidSubscriptionThreshold)
       Nothing -> (counterpartyDriver, r.driverId.getId, fromMaybe 0 prepaidSubscriptionThreshold)
@@ -525,4 +539,7 @@ filterByWalletBalance NearestDriversReq {..} isPrepaidEnabled results = do
             (Just c, Just a)
               | cashAccount == airportAccount -> checkBalance accountBalances cashAccount (max c a)
               | otherwise -> checkBalance accountBalances cashAccount c && checkBalance accountBalances airportAccount a
-      pure $ scheduledOk && liabilityOk
+          fleetFloorOk = case (r.financeFleetOwnerId, fleetFloorRequirement r) of
+            (Just fleetOwnerId, Just required) -> checkBalance accountBalances (counterpartyFleetOwner, fleetOwnerId) required
+            _ -> True
+      pure $ scheduledOk && liabilityOk && fleetFloorOk

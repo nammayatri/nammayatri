@@ -89,6 +89,9 @@ updateAverageRating totalRatings totalRatingScore isValidRating id = do
 updateBlockedState :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateBlockedState blocked id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.blocked blocked, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateBusEtaPushToStartToken :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateBusEtaPushToStartToken busEtaPushToStartToken id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.busEtaPushToStartToken busEtaPushToStartToken, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateClientId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateClientId clientId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.clientId clientId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
@@ -207,6 +210,7 @@ updateByPrimaryKey (Domain.Types.Person.Person {..}) = do
       Se.Set Beam.blockedCount blockedCount,
       Se.Set Beam.blockedReason blockedReason,
       Se.Set Beam.blockedUntil blockedUntil,
+      Se.Set Beam.busEtaPushToStartToken busEtaPushToStartToken,
       Se.Set Beam.businessEmailEncrypted (businessEmail <&> unEncrypted . Kernel.External.Encryption.encrypted),
       Se.Set Beam.businessEmailHash (businessEmail <&> Kernel.External.Encryption.hash),
       Se.Set Beam.businessProfileVerified businessProfileVerified,

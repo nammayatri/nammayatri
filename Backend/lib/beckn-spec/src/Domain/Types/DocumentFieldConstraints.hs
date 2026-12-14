@@ -36,7 +36,8 @@ data FieldConstraints
         trimSpaces :: Maybe Bool,
         removeCharacters :: Maybe [Text],
         minLength :: Maybe Int,
-        maxLength :: Maybe Int
+        maxLength :: Maybe Int,
+        partSeparator :: Maybe Text
       }
   deriving stock (Eq, Ord, Show, Read, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

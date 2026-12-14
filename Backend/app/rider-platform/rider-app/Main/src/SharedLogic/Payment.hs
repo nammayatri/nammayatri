@@ -12,7 +12,6 @@ import BecknV2.OnDemand.Settlement (PaymentChargeDetails (..))
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import qualified Data.HashMap.Strict as HM
 import qualified Data.List.NonEmpty as NE
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Types.Booking as Booking
@@ -43,7 +42,6 @@ import qualified Kernel.External.Notification as Notification
 import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Interface.Types as PInterface
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
-import qualified Kernel.External.Wallet.Interface.Types as Fields
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
 import qualified Kernel.Storage.Esqueleto as Esq
@@ -53,10 +51,8 @@ import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer, KafkaProducerToo
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.CacheFlow
 import Kernel.Types.Id
-import qualified Kernel.Types.SlidingWindowCounters as SWC
 import Kernel.Types.Version (Version)
 import Kernel.Utils.Common
-import qualified Kernel.Utils.SlidingWindowCounters as SWC
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
@@ -69,8 +65,6 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
-import qualified Lib.Payment.Wallet.Service as LoyaltyWalletSvc
-import qualified Lib.Payment.Wallet.Types as WalletSummary
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.BookingDepositLedger as BookingDepositLedger
@@ -108,7 +102,6 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.TicketBooking as QTB
 import Tools.Error
 import qualified Tools.Fields as Fields
-import qualified Tools.LoyaltyWallet as LoyaltyWallet
 import Tools.Metrics.BAPMetrics
 import qualified Tools.Notifications as TNotifications
 import qualified Tools.Payment as TPayment
@@ -118,23 +111,6 @@ import qualified UrlShortner.Common as UrlShortner
 -------------------------------------------------------------------------------------------------------
 ----------------------------------- Payment Order Status Handler --------------------------------------
 -------------------------------------------------------------------------------------------------------
-
-getLoyaltyInfo ::
-  ( MonadFlow m,
-    EncFlow m r,
-    CacheFlow m r,
-    EsqDBFlow m r,
-    CoreMetrics m
-  ) =>
-  Text ->
-  Id Merchant.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  m [WalletSummary.LoyaltyProgramSummary]
-getLoyaltyInfo customerId merchantId merchantOperatingCityId = do
-  resp <- LoyaltyWallet.loyaltyInfo customerId merchantId merchantOperatingCityId
-  mbProgramMap <- TPayment.loadLoyaltyProgramMap merchantId merchantOperatingCityId
-  let resolveProgramType pid = T.pack . show . fst <$> (Map.lookup pid =<< mbProgramMap)
-  pure $ map (WalletSummary.toLoyaltyProgramSummary resolveProgramType) (fromMaybe [] resp.programs)
 
 -- | Type alias for fulfillment status handler function
 -- This allows callers to pass the appropriate handler for their payment service type
@@ -314,53 +290,12 @@ orderStatusHandlerWithRefunds fulfillmentHandler paymentService paymentOrder upd
               person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
               let merchantOperatingCityId = maybe person.merchantOperatingCityId (cast @DPayment.MerchantOperatingCity @DMOC.MerchantOperatingCity) paymentOrder.merchantOperatingCityId
               invalidateOfferListCache person merchantOperatingCityId (mkPrice (Just paymentOrder.currency) paymentOrder.amount)
-            fork "increment rider spend" $
-              Redis.runInMasterCloudRedisCellWithCrossAppRedis $
-                SWC.incrementByValue
-                  (round paymentOrder.amount)
-                  (FRFSUtils.riderSpendKey personId)
-                  (SWC.SlidingWindowOptions 30 SWC.Days)
-          DPayment.FulfillmentRefunded ->
-            fork "decrement rider spend" $
-              Redis.runInMasterCloudRedisCellWithCrossAppRedis $
-                SWC.decrementByValueInTimeBucket
-                  paymentOrder.createdAt
-                  (round paymentOrder.amount)
-                  (FRFSUtils.riderSpendKey personId)
-                  (SWC.SlidingWindowOptions 30 SWC.Days)
           _ -> pure ()
     _ -> pure ()
   -- Update the Payment Order with the new payment fulfillment status, domain entity id and domain transaction id
   case eitherPaymentFullfillmentStatusWithEntityIdAndTransactionId of
     Right (_, _, domainTransactionId) -> do
       QPaymentOrder.updatePaymentFulfillmentStatus paymentOrder.id finalPaymentStatusResponse.paymentFulfillmentStatus finalPaymentStatusResponse.domainEntityId domainTransactionId
-    _ -> pure ()
-
-  case (finalPaymentStatusResponse, updatedPaymentOrder.merchantOperatingCityId) of
-    (DPayment.PaymentStatus {orderLoyaltyInfo = Just loyalty}, Just commonMerchantOperatingCityId) -> do
-      whenJust paymentOrder.paymentFulfillmentStatus $ \oldPaymentFulfillmentStatus -> do
-        when (finalPaymentStatusResponse.paymentFulfillmentStatus /= Just oldPaymentFulfillmentStatus) $ do
-          let personId = cast @DPayment.Person @Person.Person updatedPaymentOrder.personId
-              merchantId = cast @DPayment.Merchant @Merchant.Merchant updatedPaymentOrder.merchantId
-              merchantOperatingCityId = cast @DPayment.MerchantOperatingCity @DMOC.MerchantOperatingCity commonMerchantOperatingCityId
-              fetchFullInfo = getLoyaltyInfo personId.getId merchantId merchantOperatingCityId
-          mbProgramMap <- TPayment.loadLoyaltyProgramMap merchantId merchantOperatingCityId
-          let resolveProgram pid = pure $ (Map.lookup pid) =<< mbProgramMap
-          let domainEntityId = fromMaybe updatedPaymentOrder.id.getId finalPaymentStatusResponse.domainEntityId
-          res <-
-            withTryCatch "processLoyaltyInfoFromOrderStatus" $
-              LoyaltyWalletSvc.processLoyaltyInfoFromOrderStatus
-                personId.getId
-                updatedPaymentOrder
-                domainEntityId
-                loyalty
-                resolveProgram
-                fetchFullInfo
-          case res of
-            Left err -> logError $ "loyalty processing failed for order " <> updatedPaymentOrder.id.getId <> ": " <> show err
-            Right () -> pure ()
-    (DPayment.PaymentStatus {orderLoyaltyInfo = Just _}, Nothing) ->
-      logInfo $ "loyalty processing skipped: order " <> updatedPaymentOrder.id.getId <> " has no merchantOperatingCityId"
     _ -> pure ()
   return finalPaymentStatusResponse
   where

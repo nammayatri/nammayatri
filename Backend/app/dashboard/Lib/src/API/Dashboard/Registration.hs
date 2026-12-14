@@ -15,9 +15,12 @@
 module API.Dashboard.Registration where
 
 import qualified Domain.Action.Dashboard.ForgotPassword as DForgot
+import qualified Domain.Action.Dashboard.Passkey as DPasskey
 import qualified Domain.Action.Dashboard.Registration as DReg
+import qualified Domain.Types.PasskeyCredential as DPKC
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess)
+import Kernel.Types.Id (Id)
 import Kernel.Utils.Common
 import Servant
 import Tools.Auth.Dashboard
@@ -68,6 +71,35 @@ type API =
            :<|> "resetPassword"
              :> ReqBody '[JSON] DForgot.ResetPasswordReq
              :> Post '[JSON] APISuccess
+           -- Passkey (WebAuthn). register/* are logged-in enrolment; login/* are the
+           -- usernameless sign-in ceremony. Options return / verify consume opaque
+           -- webauthn-json payloads (DPasskey.RawJSON).
+           :<|> "passkey"
+             :> ( "register"
+                    :> ( "options"
+                           :> DashboardAuth 'DASHBOARD_USER
+                           :> Post '[JSON] DPasskey.RawJSON
+                           :<|> "verify"
+                             :> DashboardAuth 'DASHBOARD_USER
+                             :> ReqBody '[JSON] DPasskey.RawJSON
+                             :> Post '[JSON] APISuccess
+                       )
+                    :<|> "login"
+                      :> ( "options"
+                             :> Post '[JSON] DPasskey.RawJSON
+                             :<|> "verify"
+                               :> ReqBody '[JSON] DPasskey.RawJSON
+                               :> Post '[JSON] DReg.LoginRes
+                         )
+                    -- Authed "manage devices": the signed-in user's own enrolled passkeys.
+                    :<|> "list"
+                      :> DashboardAuth 'DASHBOARD_USER
+                      :> Get '[JSON] [DPasskey.PasskeyInfo]
+                    :<|> "delete"
+                      :> DashboardAuth 'DASHBOARD_USER
+                      :> Capture "passkeyId" (Id DPKC.PasskeyCredential)
+                      :> Delete '[JSON] APISuccess
+                )
        )
 
 handler :: DashboardLoginFlow r => FlowServerR r API
@@ -84,6 +116,11 @@ handler =
     :<|> switchMerchantAndCity
     :<|> forgotPassword
     :<|> resetPassword
+    :<|> ( (passkeyRegisterOptions :<|> passkeyRegisterVerify)
+             :<|> (passkeyLoginOptions :<|> passkeyLoginVerify)
+             :<|> passkeyList
+             :<|> passkeyDelete
+         )
 
 login :: DashboardLoginFlow r => DReg.LoginReq -> FlowHandlerR r DReg.LoginRes
 login = withDashboardDbFlowHandlerAPI . DReg.login
@@ -120,3 +157,21 @@ forgotPassword = withDashboardDbFlowHandlerAPI . DForgot.forgotPassword
 
 resetPassword :: DashboardLoginFlow r => DForgot.ResetPasswordReq -> FlowHandlerR r APISuccess
 resetPassword = withDashboardDbFlowHandlerAPI . DForgot.resetPassword
+
+passkeyRegisterOptions :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DPasskey.RawJSON
+passkeyRegisterOptions = withDashboardDbFlowHandlerAPI . DPasskey.passkeyRegisterOptions
+
+passkeyRegisterVerify :: DashboardLoginFlow r => TokenInfo -> DPasskey.RawJSON -> FlowHandlerR r APISuccess
+passkeyRegisterVerify token = withDashboardDbFlowHandlerAPI . DPasskey.passkeyRegisterVerify token
+
+passkeyLoginOptions :: DashboardLoginFlow r => FlowHandlerR r DPasskey.RawJSON
+passkeyLoginOptions = withDashboardDbFlowHandlerAPI DPasskey.passkeyLoginOptions
+
+passkeyLoginVerify :: DashboardLoginFlow r => DPasskey.RawJSON -> FlowHandlerR r DReg.LoginRes
+passkeyLoginVerify = withDashboardDbFlowHandlerAPI . DPasskey.passkeyLoginVerify
+
+passkeyList :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r [DPasskey.PasskeyInfo]
+passkeyList = withDashboardDbFlowHandlerAPI . DPasskey.passkeyList
+
+passkeyDelete :: DashboardLoginFlow r => TokenInfo -> Id DPKC.PasskeyCredential -> FlowHandlerR r APISuccess
+passkeyDelete token = withDashboardDbFlowHandlerAPI . DPasskey.passkeyDelete token

@@ -11,6 +11,7 @@ import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.DriverPanCard
+import qualified Domain.Types.DriverPreferencePolicy
 import qualified Domain.Types.Extra.MerchantPaymentMethod
 import qualified Domain.Types.FareParameters
 import qualified Domain.Types.FarePolicy
@@ -218,6 +219,7 @@ data DriverVehicleServiceTiers = DriverVehicleServiceTiers
     canSwitchToIntraCity :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     canSwitchToRental :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableForAirport :: Domain.Types.DriverInformation.AirportRestrictionType,
+    preferenceControls :: Kernel.Prelude.Maybe [Domain.Types.DriverPreferencePolicy.PreferenceControl],
     tiers :: [DriverVehicleServiceTier]
   }
   deriving stock (Generic)
@@ -314,7 +316,8 @@ data OnboardingFlowAPIEntity = OnboardingFlowAPIEntity
     onboardingType :: Domain.Types.FleetOwnership.OnboardingType,
     order :: Kernel.Prelude.Int,
     title :: Domain.Types.TranslationKey.TranslatedText,
-    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory
+    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory,
+    vehicleType :: Domain.Types.FleetOwnership.VehicleType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

@@ -163,7 +163,8 @@ data PersonStatusContext = PersonStatusContext
 data VehicleDocsContext = VehicleDocsContext
   { allDocVerificationConfigs :: DocVerificationConfigs,
     driverDocConfigs :: [DVC.DocumentVerificationConfig],
-    vehicleDocumentsUnverified :: [VehicleDocumentItem]
+    vehicleDocumentsUnverified :: [VehicleDocumentItem],
+    fleetManagedVehicleDocuments :: [VehicleDocumentItem]
   }
 
 -- PENDING means "pending verification"
@@ -580,7 +581,7 @@ buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipM
           (vehicleDocItem, vehicleDocConfigs) <- fetchFleetOwnerVehicleDocs reqRegistrationNo
           pure (vehicleDocConfigs, [vehicleDocItem])
         Nothing -> pure ([], [])
-      pure VehicleDocsContext {allDocVerificationConfigs = Left (fleetConfigsForFleetType fleetType fleetConfigs), driverDocConfigs, vehicleDocumentsUnverified}
+      pure VehicleDocsContext {allDocVerificationConfigs = Left (fleetConfigsForFleetType fleetType fleetConfigs), driverDocConfigs, vehicleDocumentsUnverified, fleetManagedVehicleDocuments = []}
     else do
       isFleetDriver <- DFO.isFleetOnboardingType <$> QFDA.findDriverOnboardingType person.id
       if isFleetDriver
@@ -594,7 +595,17 @@ buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipM
                   documentType = Nothing,
                   vehicleCategory = Nothing
                 }
-          pure VehicleDocsContext {allDocVerificationConfigs = Right driverDocConfigs, driverDocConfigs, vehicleDocumentsUnverified = []}
+          allDocConfigs <-
+            DocConfigs.findDocConfigs
+              DocConfigs.DocConfigContext
+                { merchantOperatingCityId = merchantOpCityId,
+                  requestorId = person.id,
+                  docsRequired = DocConfigs.All,
+                  documentType = Nothing,
+                  vehicleCategory = Nothing
+                }
+          fleetManagedVehicleDocuments <- fetchVehicleDocuments entityImagesInfo allDocConfigs language mbReqRegistrationNo onlyMandatoryDocs skipMessages
+          pure VehicleDocsContext {allDocVerificationConfigs = Right driverDocConfigs, driverDocConfigs, vehicleDocumentsUnverified = [], fleetManagedVehicleDocuments}
         else do
           allDocConfigs <-
             DocConfigs.findDocConfigs
@@ -606,7 +617,7 @@ buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipM
                   vehicleCategory = Nothing
                 }
           vehicleDocumentsUnverified <- fetchVehicleDocuments entityImagesInfo allDocConfigs language mbReqRegistrationNo onlyMandatoryDocs skipMessages
-          pure VehicleDocsContext {allDocVerificationConfigs = Right allDocConfigs, driverDocConfigs = allDocConfigs, vehicleDocumentsUnverified}
+          pure VehicleDocsContext {allDocVerificationConfigs = Right allDocConfigs, driverDocConfigs = allDocConfigs, vehicleDocumentsUnverified, fleetManagedVehicleDocuments = []}
   where
     fetchFleetOwnerVehicleDocs reqRegistrationNo = do
       let merchantOperatingCity = entityImagesInfo.merchantOperatingCity
@@ -647,7 +658,7 @@ statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory 
   let language = fromMaybe merchantOperatingCity.language (mbLanguage <|> person.language)
 
   let mbFetchScopedRegistrationNo = if SDO.isFleetRole person.role then mbReqRegistrationNo else Nothing
-  VehicleDocsContext {allDocVerificationConfigs, driverDocConfigs, vehicleDocumentsUnverified} <-
+  VehicleDocsContext {allDocVerificationConfigs, driverDocConfigs, vehicleDocumentsUnverified, fleetManagedVehicleDocuments} <-
     buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipMessages mbFetchScopedRegistrationNo
 
   let vehicleCategoryWithoutMandatoryConfigs = case onboardingVehicleCategory <|> (mDL >>= (.vehicleCategory)) of
@@ -772,9 +783,10 @@ statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory 
       then SDDigilocker.getDigiLockerAuthorizationUrl personId
       else pure Nothing
 
-  let requestedVehicleDocuments = case mbReqRegistrationNo of
-        Nothing -> vehicleDocuments
-        Just reqRegistrationNo -> filter (\vehicleDoc -> vehicleDoc.registrationNo == SDO.normalizeDocumentIdentifier transporterConfig reqRegistrationNo) vehicleDocuments
+  let allVehicleDocuments = vehicleDocuments <> fleetManagedVehicleDocuments
+      requestedVehicleDocuments = case mbReqRegistrationNo of
+        Nothing -> allVehicleDocuments
+        Just reqRegistrationNo -> filter (\vehicleDoc -> vehicleDoc.registrationNo == SDO.normalizeDocumentIdentifier transporterConfig reqRegistrationNo) allVehicleDocuments
 
   return $
     StatusRes'

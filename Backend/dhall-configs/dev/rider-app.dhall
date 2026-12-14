@@ -333,17 +333,18 @@ let RiderJobType =
       | BookingDepositExpiry
       | SilentReallocationExpiry
       | SendLegalPolicyNotification
-      | SharedCabDemandNudge
       | SendRideInvoiceEmail
+      | FinaliseShuttleSessions
       | FRFSTripCancel
+      | FavouriteBusCardStart
+      | FavouriteBusCardTick
       >
 
 let jobRetryOnExceptionMapx =
       [] : List { mapKey : RiderJobType, mapValue : Bool }
 
 let jobInfoMapx =
-      [ { mapKey = RiderJobType.SharedCabDemandNudge, mapValue = False }
-      , { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
+      [ { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
       , { mapKey = RiderJobType.ScheduledRidePopupToRider, mapValue = False }
       , { mapKey = RiderJobType.ScheduledRideNotificationsToRider
         , mapValue = True
@@ -384,6 +385,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.UpdateCRISRDSBalance, mapValue = True }
       , { mapKey = RiderJobType.FRFSSeatHoldReaper, mapValue = True }
       , { mapKey = RiderJobType.DailyPassStatusUpdate, mapValue = True }
+      , { mapKey = RiderJobType.FinaliseShuttleSessions, mapValue = True }
       , { mapKey = RiderJobType.PassExpiryReminderMaster, mapValue = True }
       , { mapKey = RiderJobType.SettlementReportIngestion, mapValue = True }
       , { mapKey = RiderJobType.ReconcileRewardInflight, mapValue = False }
@@ -391,6 +393,8 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.SilentReallocationExpiry, mapValue = True }
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
+      , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
+      , { mapKey = RiderJobType.FavouriteBusCardTick, mapValue = False }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -655,4 +659,8 @@ in  { esqDBCfg
     , bapHostRedirectMap = [] : List { mapKey : Text, mapValue : Optional Text }
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"
     , xyneWebhookBearerToken = "<XYNE_WEBHOOK_BEARER_TOKEN>"
+    , xyneDeskIngestUrl = "http://localhost:3001/"
+    , xyneDeskMetaVerifyToken = sec.xyneDeskMetaVerifyToken
+    , xyneDeskFacebookAppSecret = sec.xyneDeskFacebookAppSecret
+    , xyneDeskInstagramAppSecret = sec.xyneDeskInstagramAppSecret
     }

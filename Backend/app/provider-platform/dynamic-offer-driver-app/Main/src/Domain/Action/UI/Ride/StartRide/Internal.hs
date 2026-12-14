@@ -29,6 +29,7 @@ import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CH
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Common
 import Kernel.Types.Error
@@ -55,7 +56,10 @@ startRideTransaction ::
     Metrics.CoreMetrics m,
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    HasField "kafkaClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "kafkaClickhouseEnv" r CH.ClickhouseEnv,
     HasField "minDistanceBetweenTwoPoints" r Int,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     HasShortDurationRetryCfg r c,
     Redis.HedisLTSFlowEnv r
@@ -72,10 +76,7 @@ startRideTransaction ::
 startRideTransaction driverId ride bookingId firstPoint merchantId odometer transporterConfig driverInfo = do
   triggerRideStartEvent RideEventData {ride = ride{SRide.status = SRide.INPROGRESS}, personId = driverId, merchantId = merchantId}
   -- LTS doesn't reset its pickup notification status at start, so without the flag it would report DRIVER_REACHED at the start point.
-  rideInfo <-
-    if DTC.isSharedRouteTrip ride.tripCategory
-      then mkSharedRunLtsInfo ride
-      else mkInProgressRideLtsInfo ride firstPoint transporterConfig.enableManualArrival
+  rideInfo <- ltsRideInfo ride firstPoint transporterConfig.enableManualArrival
   void $ LF.rideStart ride.id firstPoint.lat firstPoint.lon merchantId driverId (Just rideInfo)
   QRide.updateStartTimeAndLoc ride.id firstPoint
   whenJust odometer $ \odometerReading -> QRide.updateStartOdometerReading ride.id odometerReading
@@ -83,6 +84,13 @@ startRideTransaction driverId ride bookingId firstPoint merchantId odometer tran
   DDriverMode.updateDriverModeAndFlowStatus driverId transporterConfig driverInfo.active Nothing DDFS.ON_RIDE driverInfo (Just True) Nothing
   QRide.updateStatus ride.id SRide.INPROGRESS
   QBE.logRideCommencedEvent (cast driverId) bookingId ride.id ride.distanceUnit
+
+-- | What the location service tracks the ride as, by its trip category: a shared-route run as a bus on its route, any
+-- other ride as a car from its start.
+ltsRideInfo :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, HasField "minDistanceBetweenTwoPoints" r Int) => SRide.Ride -> LatLong -> Maybe Bool -> m LT.RideInfo
+ltsRideInfo ride startPoint isManualArrival = case ride.tripCategory of
+  DTC.SharedRoute _ -> mkSharedRunLtsInfo ride
+  _ -> mkInProgressRideLtsInfo ride startPoint isManualArrival
 
 -- | A shared-route run is a bus to the location service: pings carry the route and the plate, and the bus pipeline writes
 -- stop ETAs under @route:{routeCode}@ for the rider platform's tracking, exactly as a shared cab's run does.

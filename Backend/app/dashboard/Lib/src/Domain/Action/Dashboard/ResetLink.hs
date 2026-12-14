@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# LANGUAGE PackageImports #-}
 
 -- | Redis state of the emailed one-time reset links (forgot password, force reset), shared by the
 -- code that issues and uses links (ForgotPassword) and the code that must cancel them when a
@@ -26,10 +27,17 @@ module Domain.Action.Dashboard.ResetLink
     withIssueLock,
     cancelResetLink,
     cancelResetLinks,
+    issueResetLink,
   )
 where
 
-import Crypto.Hash (SHA256 (..), hashWith)
+-- Package-qualified: the passkey feature adds a crypton dependency, which also exposes
+-- Crypto.Hash. This binding is cryptonite's (unchanged behaviour).
+import "cryptonite" Crypto.Hash (SHA256 (..), hashWith)
+import "cryptonite" Crypto.Random (getRandomBytes)
+import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertToBase)
+import qualified Data.ByteString as BS
+import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Domain.Types.Person as DP
 import Kernel.Prelude
@@ -78,3 +86,20 @@ cancelResetLink personId = do
 
 cancelResetLinks :: (MonadFlow m, Redis.HedisFlow m r) => [Id DP.Person] -> m ()
 cancelResetLinks = mapM_ cancelResetLink
+
+issueResetLink ::
+  (MonadFlow m, MonadMask m, Redis.HedisFlow m r, HasFlowEnv m r '["controlCentreUrl" ::: Maybe Text]) =>
+  Int ->
+  Id DP.Person ->
+  m (Maybe Text)
+issueResetLink ttlInSecs personId = do
+  mbControlCentreUrl <- asks (.controlCentreUrl)
+  forM mbControlCentreUrl $ \controlCentreUrl -> do
+    randomBytes <- liftIO (getRandomBytes 32 :: IO BS.ByteString)
+    let token = TE.decodeUtf8 (convertToBase Base64URLUnpadded randomBytes)
+        tokenHash = sha256Hex token
+    withIssueLock personId $ do
+      cancelResetLink personId
+      Redis.setExp (tokenKey tokenHash) personId.getId ttlInSecs
+      Redis.setExp (personLinkKey personId) tokenHash ttlInSecs
+    pure $ T.dropWhileEnd (== '/') controlCentreUrl <> "/reset-password#token=" <> token

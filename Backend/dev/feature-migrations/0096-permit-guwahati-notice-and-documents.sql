@@ -37,8 +37,8 @@ WHERE permit_type = 'PICNIC' AND code = 'NEEDS_VEHICLE_PERMIT'
     WHERE merchant_short_id IN ('MEGHALAYA_ONE_PARTNER', 'NAMMA_YATRI_PARTNER') AND city = 'Guwahati'
   );
 
-UPDATE atlas_driver_offer_bpp.permit_document_config
-SET is_mandatory = document_type IN ('RC', 'DRIVING_LICENCE', 'APPLICANT_AADHAAR'), updated_at = now()
+UPDATE atlas_driver_offer_bpp.document_verification_config
+SET is_mandatory = document_type IN ('VehicleRegistrationCertificate', 'DriverLicense', 'ApplicantAadhaar'), updated_at = now()
 WHERE permit_type = 'PICNIC'
   AND merchant_operating_city_id IN (
     SELECT id FROM atlas_driver_offer_bpp.merchant_operating_city

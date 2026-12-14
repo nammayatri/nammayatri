@@ -7,28 +7,18 @@ import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import Servant
-import Servant.Client
-
-type API = ("rideFeedback" :> PostRideFeedbackBookingResponseRetryActions)
 
 type PostRideFeedbackBookingResponseRetryActions =
-  ( "booking" :> Capture "bookingId" Kernel.Prelude.Text :> "response" :> Capture "responseId" Kernel.Prelude.Text :> "retryActions"
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-newtype RideFeedbackAPIs = RideFeedbackAPIs {postRideFeedbackBookingResponseRetryActions :: Kernel.Prelude.Text -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess}
-
-mkRideFeedbackAPIs :: (Client EulerHS.Types.EulerClient API -> RideFeedbackAPIs)
-mkRideFeedbackAPIs rideFeedbackClient = (RideFeedbackAPIs {..})
-  where
-    postRideFeedbackBookingResponseRetryActions = rideFeedbackClient
+  "booking" :> Capture "bookingId" Kernel.Prelude.Text :> "response"
+    :> Capture
+         "responseId"
+         Kernel.Prelude.Text
+    :> "retryActions"
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data RideFeedbackUserActionType
   = POST_RIDE_FEEDBACK_BOOKING_RESPONSE_RETRY_ACTIONS

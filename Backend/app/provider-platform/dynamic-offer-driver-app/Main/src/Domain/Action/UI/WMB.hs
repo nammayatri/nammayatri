@@ -535,6 +535,8 @@ postFleetConsent (mbDriverId, merchantId, merchantOperatingCityId) = do
   onboardingVehicleCategory <- fleetDriverAssociation.onboardingVehicleCategory & fromMaybeM DriverOnboardingVehicleCategoryNotFound
   fleetOwner <- QPerson.findById (Id fleetDriverAssociation.fleetOwnerId) >>= fromMaybeM (FleetOwnerNotFound fleetDriverAssociation.fleetOwnerId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
+  -- Read before the guard below ends the driver's other links and sets onboardingAs to FLEET_DRIVER.
+  wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig driverId
 
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver fleetOwner.id (cast driverId)) SGuard.ActivateToFleet (SGuard.TargetDriver (cast driverId)) $ do
     pendingInvite <- FDV.findPendingById fleetDriverAssociation.id >>= fromMaybeM (InactiveFleetDriverAssociationNotFound driverId.getId)
@@ -568,6 +570,9 @@ postFleetConsent (mbDriverId, merchantId, merchantOperatingCityId) = do
   mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId DriverPush_Driver_FleetConsent Nothing Nothing driver.language Nothing
   whenJust mbMerchantPN $ \merchantPN -> do
     TN.notifyDriver merchantOperatingCityId merchantPN.fcmNotificationType (TN.pushContentOfRow merchantPN [("fleetOwnerName", fleetOwner.firstName)]) driver driver.deviceToken
+  when wasIndividual $
+    fork "Fleet subscription activated notification" $
+      SA.notifyOnFleetSubscriptionActivated merchantOperatingCityId driver fleetOwner.id.getId
   pure Success
 
 driverRequestLockKey :: Text -> Text

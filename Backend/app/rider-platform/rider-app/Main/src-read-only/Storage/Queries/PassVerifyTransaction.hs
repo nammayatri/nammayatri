@@ -16,23 +16,22 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.PassVerifyTransaction as Beam
 import Storage.Queries.PassVerifyTransactionExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.PassVerifyTransaction.PassVerifyTransaction -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.PassVerifyTransaction.PassVerifyTransaction -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.PassVerifyTransaction.PassVerifyTransaction] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.PassVerifyTransaction.PassVerifyTransaction] -> m ()
 createMany = traverse_ create
 
-findAllByPurchasePassId ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass -> m [Domain.Types.PassVerifyTransaction.PassVerifyTransaction])
+findAllByPurchasePassId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass -> m [Domain.Types.PassVerifyTransaction.PassVerifyTransaction]
 findAllByPurchasePassId purchasePassId = do findAllWithKV [Se.Is Beam.purchasePassId $ Se.Eq (Kernel.Types.Id.getId purchasePassId)]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.PassVerifyTransaction.PassVerifyTransaction -> m (Maybe Domain.Types.PassVerifyTransaction.PassVerifyTransaction))
+  Kernel.Types.Id.Id Domain.Types.PassVerifyTransaction.PassVerifyTransaction ->
+  m (Maybe Domain.Types.PassVerifyTransaction.PassVerifyTransaction)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.PassVerifyTransaction.PassVerifyTransaction -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.PassVerifyTransaction.PassVerifyTransaction -> m ()
 updateByPrimaryKey (Domain.Types.PassVerifyTransaction.PassVerifyTransaction {..}) = do
   _now <- getCurrentTime
   updateWithKV

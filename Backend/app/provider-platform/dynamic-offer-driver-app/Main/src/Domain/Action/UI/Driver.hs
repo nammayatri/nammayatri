@@ -142,7 +142,6 @@ import qualified Domain.Action.UI.Plan as DAPlan
 import qualified Domain.Action.UI.PolicyDocument as PolicyDoc
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
-import qualified Domain.Action.UI.SharedCab as SharedCab
 import qualified Domain.Action.UI.StclMembership as DStclMembershipAction
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
@@ -164,6 +163,7 @@ import qualified Domain.Types.DriverOperatorAssociation as Fields
 import qualified Domain.Types.DriverPanCard as DPanCard
 import qualified Domain.Types.DriverPlan as DPlan
 import qualified Domain.Types.DriverPoolConfig as Fields
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.DriverQuote as DDrQuote
 import qualified Domain.Types.DriverReferral as DR
 import Domain.Types.DriverStats
@@ -309,6 +309,7 @@ import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
 import qualified SharedLogic.DriverPool.AvailableForRides as AvailableForRides
 import qualified SharedLogic.DriverPool.Config as SCDPC
 import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.EventTracking as ET
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
@@ -318,6 +319,7 @@ import SharedLogic.FarePolicy
 import qualified SharedLogic.Finance.PostpaidFeeInvoice as PostpaidFeeInvoice
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidAvailableBalanceByOwner, hasPrepaidCreditsValidAt)
 import qualified SharedLogic.Finance.Wallet as FWallet
+import SharedLogic.Finance.WalletAccount (isFleetWalletSubscriptionCity)
 import qualified SharedLogic.Finance.WalletFloor as WalletFloor
 import qualified SharedLogic.FleetDriverSettings as FleetDriverSettings
 import qualified SharedLogic.FleetEngine as FleetEngine
@@ -429,12 +431,6 @@ instance ToJSON ActiveRideType where
 instance FromJSON ActiveRideType where
   parseJSON = DA.genericParseJSON DA.defaultOptions {DA.tagSingleConstructors = True}
 
-data SharedCabPreference = SharedCabPreference
-  { routeCodes :: [Text],
-    standCodes :: [Text]
-  }
-  deriving (Generic, ToJSON, FromJSON, ToSchema)
-
 data DriverInformationRes = DriverInformationRes
   { id :: Id Person,
     firstName :: Text,
@@ -531,9 +527,9 @@ data DriverInformationRes = DriverInformationRes
     behaviourWarnings :: Maybe [BTT.ProfileWarningInfo],
     -- | Set while the driver runs a session with no driver-side Ride row, so the app can reopen it on launch.
     activeRideType :: Maybe ActiveRideType,
-    -- | The feed version the app checks its cached shared-cab routes against.
+    -- | The feed version the app checks its cached public-transport routes against (Domain.Action.UI.PublicTransport).
     publicTransportVersion :: Maybe Text,
-    sharedCabPreference :: Maybe SharedCabPreference,
+    -- | The feed version the app checks its cached shared-cab routes against.
     onboardingVehicleCategory :: Maybe VehicleCategory,
     subscriptionDown :: Maybe Bool,
     qrUrl :: Maybe Text,
@@ -588,7 +584,8 @@ data DriverInformationRes = DriverInformationRes
     nomineeDob :: Maybe Day,
     approved :: Maybe Bool,
     preferredMapProvider :: Maybe DriverInfo.MapProvider,
-    mobileNumberRequired :: Bool
+    mobileNumberRequired :: Bool,
+    onNudgeRide :: Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -1150,25 +1147,35 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
                   mbFinanceFleetOwnerId
                   driverInfo.rideBillingModel
                   driverInfo.servicesEnabledForSubscription
+          fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+          mbPayingFleetOwnerId <- case mbFinanceFleetOwnerId of
+            Just fleetOwnerId | fleetPays -> do
+              fleetOwnerInfo <- QFOI.findByPrimaryKey (Id fleetOwnerId)
+              pure $ if maybe True (.isEligibleForSubscription) fleetOwnerInfo then Just (Id fleetOwnerId) else Nothing
+            _ -> pure Nothing
           if isPrepaidDriver
             then checkPrepaidGoOnlineEligibility personId transporterConfig ownerType ownerId (mbVehicle >>= (.category))
-            else do
-              DriverSpecificSubscriptionData {..} <- getDriverSpecificSubscriptionDataWithSubsConfig (personId, merchantId, merchantOpCityId) transporterConfig driverInfo mbVehicle Plan.YATRI_SUBSCRIPTION
-              let commonSubscriptionChecks = not isOnFreeTrial && not transporterConfig.allowDefaultPlanAllocation
-              (planBasedChecks, changeBasedChecks) <- do
-                if isSubscriptionEnabledAtCategoryLevel
-                  then do
-                    let planBasedChecks' = planMandatoryForCategory && isNothing autoPayStatus && commonSubscriptionChecks && isEnabledForCategory
-                    let isSubscriptionEnabledAtCategoryLevelUI = (mbDriverPlan >>= (.isCategoryLevelSubscriptionEnabled)) == Just True
-                    let changeBasedChecks' = (isSubscriptionVehicleCategoryChanged || isSubscriptionCityChanged) && commonSubscriptionChecks && isEnabledForCategory && isSubscriptionEnabledAtCategoryLevelUI
-                    pure (planBasedChecks', changeBasedChecks')
-                  else do
-                    let isEnableForVariant = maybe False (`elem` transporterConfig.variantsToEnableForSubscription) (mbVehicle <&> (.variant))
-                    let planBasedChecks' = transporterConfig.isPlanMandatory && isNothing autoPayStatus && commonSubscriptionChecks && isEnableForVariant
-                    pure (planBasedChecks', False)
-              let isVehicleVariantDisabledForSubscription = maybe False (`elem` fromMaybe [] vehicleVariantsDisabledForSubscription) (mbVehicle <&> (.variant))
-              when ((planBasedChecks || changeBasedChecks) && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
-              when (isSubscriptionVehicleCategoryChanged && not isOnFreeTrial && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
+            else case mbPayingFleetOwnerId of
+              Just fleetOwnerId -> do
+                mbFleetPlan <- QDriverPlan.findByDriverIdWithServiceName fleetOwnerId Plan.YATRI_SUBSCRIPTION
+                when (isNothing mbFleetPlan) $ throwError (FleetPlanNotSelected fleetOwnerId.getId)
+              Nothing -> do
+                DriverSpecificSubscriptionData {..} <- getDriverSpecificSubscriptionDataWithSubsConfig (personId, merchantId, merchantOpCityId) transporterConfig driverInfo mbVehicle Plan.YATRI_SUBSCRIPTION
+                let commonSubscriptionChecks = not isOnFreeTrial && not transporterConfig.allowDefaultPlanAllocation
+                (planBasedChecks, changeBasedChecks) <- do
+                  if isSubscriptionEnabledAtCategoryLevel
+                    then do
+                      let planBasedChecks' = planMandatoryForCategory && isNothing autoPayStatus && commonSubscriptionChecks && isEnabledForCategory
+                      let isSubscriptionEnabledAtCategoryLevelUI = (mbDriverPlan >>= (.isCategoryLevelSubscriptionEnabled)) == Just True
+                      let changeBasedChecks' = (isSubscriptionVehicleCategoryChanged || isSubscriptionCityChanged) && commonSubscriptionChecks && isEnabledForCategory && isSubscriptionEnabledAtCategoryLevelUI
+                      pure (planBasedChecks', changeBasedChecks')
+                    else do
+                      let isEnableForVariant = maybe False (`elem` transporterConfig.variantsToEnableForSubscription) (mbVehicle <&> (.variant))
+                      let planBasedChecks' = transporterConfig.isPlanMandatory && isNothing autoPayStatus && commonSubscriptionChecks && isEnableForVariant
+                      pure (planBasedChecks', False)
+                let isVehicleVariantDisabledForSubscription = maybe False (`elem` fromMaybe [] vehicleVariantsDisabledForSubscription) (mbVehicle <&> (.variant))
+                when ((planBasedChecks || changeBasedChecks) && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
+                when (isSubscriptionVehicleCategoryChanged && not isOnFreeTrial && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
           when merchant.onlinePayment $ do
             driverBankAccount <-
               case mbFinanceFleetOwnerId of
@@ -1179,7 +1186,7 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
           unless isPrepaidDriver $
             unless (driverInfo.subscribed || transporterConfig.openMarketUnBlocked) $ throwError DriverUnsubscribed
           unless isPrepaidDriver $
-            WalletFloor.checkWalletGoOnlineEligibility transporterConfig person (mbVehicle <&> (.variant))
+            WalletFloor.checkWalletGoOnlineEligibility transporterConfig person (mbVehicle <&> (.variant)) mbPayingFleetOwnerId
           unless (isJust mbVehicle) $
             throwError $ InvalidRequest "Cannot go online: no active vehicle linked"
           when isPrepaidEnabled $ do
@@ -1474,6 +1481,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
   vehicleMB <- QVehicle.findById person.id
   mbVehicleDims <- mapM vehicleDims vehicleMB
   DriverSpecificSubscriptionData {mbDriverPlan = driverPlan, ..} <- getDriverSpecificSubscriptionDataWithSubsConfig (person.id, transporterConfig.merchantId, merchantOpCityId) transporterConfig driverInfo vehicleMB serviceName
+  fleetPaysSubscription <- if serviceName == Plan.YATRI_SUBSCRIPTION then DAPlan.isFleetPayingSubscription person.id transporterConfig else pure False
   now <- getCurrentTime
   decMobNum <- mapM decrypt person.mobileNumber
   decaltMobNum <- mapM decrypt person.alternateMobileNumber
@@ -1595,7 +1603,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         payoutVpa = driverInfo.payoutVpa,
         payoutVpaStatus = driverInfo.payoutVpaStatus,
         payoutVpaBankAccount = driverInfo.payoutVpaBankAccount,
-        subscriptionEnabledForVehicleCategory = isEnabledForCategory,
+        subscriptionEnabledForVehicleCategory = isEnabledForCategory && not fleetPaysSubscription,
         isSpecialLocWarrior = driverInfo.isSpecialLocWarrior,
         safetyTag = mbDriverSafetyTag,
         safetyScore = mbDriverSafetyScore,
@@ -1722,11 +1730,26 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
   whenJust req.preferredMapProvider $ \mp ->
     whenJust transporterConfig'.supportedMapProviders $ \supported ->
       unless (mp `elem` supported) $ throwError $ InvalidRequest "Map provider not supported by merchant"
-  -- Cash ride preference of a fleet driver is controlled by the fleet (see postDriverFleetCashRideUpdate), so the driver cannot change it.
+  let downgrades = [req.canDowngradeToSedan, req.canDowngradeToHatchback, req.canDowngradeToTaxi]
+      rebuildsTiers = isJust mVehicle && any isJust (downgrades <> [req.canSwitchToRental, req.canSwitchToInterCity])
+      tripTypeToggles =
+        [ (DDPP.Rental, req.canSwitchToRental),
+          (DDPP.InterCity, req.canSwitchToInterCity),
+          (DDPP.IntraCity, req.canSwitchToIntraCity)
+        ]
   -- Checked before any write so a rejected request does not leave a partial update.
-  whenJust req.enableCashRide $ \_ -> do
-    mbActiveFda <- QFDA.findByDriverId personId True
-    when (isJust mbActiveFda) $ throwError $ InvalidRequest "Cash ride preference is managed by your fleet"
+  mbFleetPolicy <-
+    if rebuildsTiers || isJust req.enableCashRide
+      then
+        Just
+          <$> DPP.enforceFleetPolicy
+            personId
+            merchantOpCityId
+            DPP.noPreferenceUpdate
+              { DPP.toggles = (DDPP.CashRide, req.enableCashRide) : if rebuildsTiers then tripTypeToggles else [],
+                DPP.rebuildsTiers
+              }
+      else pure Nothing
   -- Compute vehicle-related fields (use existing values if no vehicle or no request)
   (canDowngradeToSedan, canDowngradeToHatchback, canDowngradeToTaxi, canSwitchToRental, canSwitchToInterCity, canSwitchToIntraCity, availableUpiApps) <-
     case mVehicle of
@@ -1805,8 +1828,11 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
     QDriverInformation.updateDriverInformation canDowngradeToSedan canDowngradeToHatchback canDowngradeToTaxi canSwitchToRental canSwitchToInterCity canSwitchToIntraCity availableUpiApps isPetModeEnabled tripDistanceMaxThreshold tripDistanceMinThreshold maxPickupRadius isSilentModeEnabled rideRequestVolume isTTSEnabled isHighAccuracyLocationEnabled rideRequestVolumeEnabled driverInfo.onboardingAs legacyAddress legacyAddressDocumentType legacyNomineeName legacyNomineeRelationship preferredMapProvider person.id
 
   -- driver_information.enableCashRide (unset means cash rides allowed); synced so the driver pool sees it immediately.
-  whenJust req.enableCashRide $ \enableCashRide -> do
-    QFDA.updateEnableCashRideForDriversWithSync (Just enableCashRide) 1 [personId]
+  whenJust req.enableCashRide $ \enableCashRide -> case mbFleetPolicy >>= (.fleetAssociation) of
+    Just association ->
+      unless (maybe False (DPP.isLockedOrHidden DDPP.CashRide) mbFleetPolicy) $
+        QFDA.updateEnableCashRideForAssociations (Just enableCashRide) 1 [association]
+    Nothing -> QFDA.updateEnableCashRideForDriversWithSync (Just enableCashRide) 1 [personId]
 
   whenJust req.onboardingAs $ \reqOnboardingAs ->
     SOnboardingComms.chooseOnboardingAs transporterConfig' SGuard.None person reqOnboardingAs
@@ -2046,6 +2072,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
   hasActiveRc <- isJust <$> QRCAssociation.findActiveAssociationByDriver id True
   availableForRidesInfo <- AvailableForRides.getAvailableForRidesInfo merchantConfig id personTags
   activeProfileWarnings <- BT.readProfileWarnings BTT.DRIVER id.getId
+  let nudgeRideActive = fromMaybe False driverInfo.onNudgeRide
   getConfig (GoHomeConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (InvalidRequest $ "GoHome Config not found for MerchantOperatingCity: " <> merchantOpCityId.getId) >>= \cfg ->
     return $
       DriverInformationRes
@@ -2109,17 +2136,9 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           -- module-qualified: VehicleVariant's SHARED_CAB is also in scope
           activeRideType = if maybe False ((DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)) mbVehicle then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
           publicTransportVersion = Nothing,
-          sharedCabPreference = mkSharedCabPreference personTags,
+          onNudgeRide = nudgeRideActive,
           ..
         }
-
-mkSharedCabPreference :: Maybe [LYT.TagNameValueExpiry] -> Maybe SharedCabPreference
-mkSharedCabPreference personTags
-  | null routeCodes && null standCodes = Nothing
-  | otherwise = Just SharedCabPreference {routeCodes, standCodes}
-  where
-    routeCodes = SharedCab.preferenceTagCodes SharedCab.sharedCabRoutePreferenceTag personTags
-    standCodes = SharedCab.preferenceTagCodes SharedCab.sharedCabStandPreferenceTag personTags
 
 getNearbySearchRequests ::
   ( EsqDBFlow m r,
@@ -2127,7 +2146,9 @@ getNearbySearchRequests ::
     CacheFlow m r,
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
-    ClickhouseFlow m r
+    ClickhouseFlow m r,
+    HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool
   ) =>
   (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Maybe (Id DST.SearchTry) ->
@@ -2381,6 +2402,7 @@ respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion m
             searchReq.estimatedDistance
             searchTry.searchRepeatType
             searchTry.searchRepeatCounter
+            searchTry.baseFare
             searchReq
         if DP.isContinuousBatchingEnabled driverPoolConfig
           then do
@@ -2589,36 +2611,51 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
     whenJust mbShortOf $ \minBalance ->
       throwError (InvalidRequest $ "Insufficient wallet balance to accept a scheduled ride. You need a minimum balance of " <> show minBalance <> ".")
   when booking.isScheduled $ SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
-  when booking.isScheduled $ removeBookingFromRedis booking
+  mFleetAssociation <- QFDA.findByDriverId driver.id True
+  let mFleetOwnerId = mFleetAssociation <&> (.fleetOwnerId) <&> Id
   isBookingCancelled' <- CS.isBookingCancelled booking.id
   when isBookingCancelled' $ throwError (InternalError "BOOKING_CANCELLED")
   assignmentClaimed <- CS.tryMarkBookingAssignmentInprogress booking.id
   unless assignmentClaimed $ throwError RideRequestAlreadyAccepted
-  unless (booking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
-  mFleetAssociation <- QFDA.findByDriverId driver.id True
-  whenJust mbSearchTry $ \searchTry -> do
-    QST.updateStatus DST.COMPLETED searchTry.id
-    QST.markReallocationOutcome searchTry
-  whenJust mbDriverSReqFD $ \sReqFD -> QBooking.updateDqDurationToPickup booking.id sReqFD.durationToPickup
-  (ride, rideDetails, vehicle) <-
+  -- Past the claim the booking is this driver's to assign, so every failure undoes the accept: it releases
+  -- the claim (else retries read RideRequestAlreadyAccepted for its 120s TTL) and, when no ride was created,
+  -- voids the booking's holds and puts a scheduled booking back on the board.
+  assignResult <- withTryCatch "acceptStaticOfferDriverRequest:assign" $ do
+    unless (booking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
+    -- This accept's only cash-ride wallet check, before the booking leaves the board:
+    -- initializeRide finds the hold it places and does not check again.
+    reserveCashRideWalletForBooking transporterConfig driver booking mFleetOwnerId
+    -- Closed before initializeRide so the allocator stops dispatching it; a short wallet above leaves it open.
+    whenJust mbSearchTry $ \searchTry -> do
+      QST.updateStatus DST.COMPLETED searchTry.id
+      QST.markReallocationOutcome searchTry
+    when booking.isScheduled $ removeBookingFromRedis booking
+    whenJust mbDriverSReqFD $ \sReqFD -> QBooking.updateDqDurationToPickup booking.id sReqFD.durationToPickup
     if booking.isScheduled
       then -- per-driver lock: two overlapping scheduled accepts hold different per-booking locks, so serialize
       -- here; 60s TTL covers the worst-case critical section (feasibility legs + initializeRide)
       CS.withDriverScheduledHoldLock driver.id $ do
-        -- authoritative re-check; a conflict here means we lost a race after the pre-flight passed,
-        -- so restore the side effects the prefix above already performed before rejecting
-        recheck <- withTryCatch "acceptScheduledOverlapLocked" $ SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
-        case recheck of
-          Right _ -> pure ()
-          Left exc -> do
-            CS.markBookingAssignmentCompleted booking.id
-            void $ addScheduledBookingInRedis booking
-            throwM exc
-        res <- initializeRide merchant driver booking Nothing Nothing clientId Nothing (mFleetAssociation <&> (.fleetOwnerId) <&> Id) False False mbForcedAcceptanceMode
+        -- authoritative re-check; a conflict here means we lost a race after the pre-flight passed
+        SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
+        res <- initializeRide merchant driver booking Nothing Nothing clientId Nothing mFleetOwnerId False False mbForcedAcceptanceMode
         -- gate write stays under the lock so concurrent accepts/releases cannot lose the min
         SBOC.updateLatestScheduledAsMin driver.id booking
         pure res
-      else initializeRide merchant driver booking Nothing Nothing clientId Nothing (mFleetAssociation <&> (.fleetOwnerId) <&> Id) False False mbForcedAcceptanceMode
+      else initializeRide merchant driver booking Nothing Nothing clientId Nothing mFleetOwnerId False False mbForcedAcceptanceMode
+  (ride, rideDetails, vehicle) <- case assignResult of
+    Right res -> pure res
+    Left exc -> do
+      let failureLogTag = "Failed to undo static-offer accept for booking " <> booking.id.getId
+      cleanup <- withTryCatch "acceptStaticOfferDriverRequest:undo" $ do
+        CS.markBookingAssignmentCompleted booking.id
+        mbRide <- Ride.findActiveByRBId booking.id
+        when (isNothing mbRide) $ do
+          releaseBookingHolds booking driver.id mFleetOwnerId "Static offer accept failed" failureLogTag
+          when (booking.isScheduled && booking.status == DRB.NEW) $ addScheduledBookingInRedis booking
+      case cleanup of
+        Left err -> logTagError failureLogTag (show err)
+        Right () -> pure ()
+      throwM exc
   driverFCMPulledList <-
     case mbSearchTry of
       Just searchTry -> deactivateExistingQuotes booking.merchantOperatingCityId merchant.id driver.id searchTry.id (mkPrice (Just quote.currency) quote.estimatedFare) (Just transporterConfig)
@@ -4110,6 +4147,7 @@ clearDriverFeeWithCreate (personId, merchantId, opCityId) serviceName (fee', mbC
             cancellationPenaltyAmount = Nothing,
             addedToFeeId = Nothing,
             collectedAtVendorId = Nothing,
+            fleetOwnerId = Nothing,
             currency
           }
     mkClearDuesResp (orderResp, orderId) = ClearDuesRes {orderId = orderId, orderResp}

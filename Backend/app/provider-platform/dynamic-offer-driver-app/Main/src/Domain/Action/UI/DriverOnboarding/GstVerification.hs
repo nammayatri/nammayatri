@@ -59,6 +59,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.Common as SCommonOnb
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
@@ -327,6 +328,7 @@ onVerifyGst verificationReq output serviceName = do
         VT.Idfy -> do
           IVQuery.updateExtractValidationStatus Domain.Failed verificationReq.requestId
           DGQuery.updateVerificationStatus Documents.INVALID verificationReq.driverId
+          void $ withTryCatch "onVerifyGst:dropImagesProcessingAccess" $ dropImagesProcessingAccess (verificationReq.documentImageId1 : maybeToList verificationReq.documentImageId2)
         _ -> throwError $ InternalError ("Unknown Service provider webhook encountered in onVerifyGst. Name of provider : " <> show serviceName)
       pure Ack
     else do
@@ -360,6 +362,7 @@ onVerifyGstHandler person imageId1 imageId2 output = do
   if legalNameMissing
     then rejectForMissingLegalName
     else if verificationStatus == Documents.VALID then promoteImagesToValid else invalidateImages
+  void $ withTryCatch "onVerifyGstHandler:dropImagesProcessingAccess" $ dropImagesProcessingAccess (imageId1 : maybeToList imageId2)
 
 assertUploadedGstLinkedToExistingPan :: DTC.TransporterConfig -> Person.Person -> Text -> Id Image.Image -> Flow ()
 assertUploadedGstLinkedToExistingPan transporterConfig person gstin imageId = do

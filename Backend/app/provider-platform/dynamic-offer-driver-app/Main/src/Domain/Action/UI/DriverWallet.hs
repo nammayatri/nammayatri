@@ -31,6 +31,7 @@ module Domain.Action.UI.DriverWallet
     getWalletPayoutHistory,
     counterpartyFromRole,
     mkDriverWalletFinanceCtx,
+    isVatMerchant,
   )
 where
 
@@ -121,7 +122,7 @@ import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequestExtra as QPayoutRequestExtra
 import SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout (findKernelSweepRule)
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
-import SharedLogic.Finance.Prepaid (counterpartyFleetOwner, tdsReimbursementReferenceType)
+import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, tdsReimbursementReferenceType)
 import qualified SharedLogic.Finance.Rails as Rails
 import SharedLogic.Finance.Wallet
 import qualified SharedLogic.Finance.WalletAccount as WA
@@ -194,8 +195,8 @@ getWalletBalance (mbPersonId, _merchantId, _mocId) = do
       let walletResponse = baseResponse {DriverWallet.withdrawableBalance = roundAmountByCurrency' transporterConfig.currency <$> withdrawable}
       mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
       tiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
-      isLive <- WA.isWalletSubscriptionCity transporterConfig
-      minBalanceEnforced <- WA.isMinBalanceEnforced transporterConfig
+      isLive <- WA.isDriverWalletSubscriptionCity transporterConfig
+      minBalanceEnforced <- WA.isMinBalanceEnforced counterpartyDriver transporterConfig
       let mbMinimum = mbVariant >>= WA.tierMinimum tiers
       -- A wallet that isn't charged from yet, in a city where no tier minimum is configured, has nothing
       -- new to show: the response stays what it always was.
@@ -351,7 +352,8 @@ groupLedgerItems groupOf = mergeConfiguredLines lineKeyOf merge
                 { WalletLedgerEntryItem.itemReference = key,
                   WalletLedgerEntryItem.itemName = name,
                   WalletLedgerEntryItem.itemValue = sum (fmap (.itemValue) parts),
-                  WalletLedgerEntryItem.isDisplayOnly = if length parts > 1 then Just True else firstPart.isDisplayOnly
+                  WalletLedgerEntryItem.isDisplayOnly = if length parts > 1 then Just True else firstPart.isDisplayOnly,
+                  WalletLedgerEntryItem.reason = if length parts > 1 then Nothing else firstPart.reason
                 } ::
                 DriverWallet.WalletLedgerEntryItem
 
@@ -499,6 +501,7 @@ walletNonEarningRefs =
   [ walletReferencePayout,
     walletReferencePGPayoutCharges,
     walletReferenceTopup,
+    WalletSubscription.walletReferenceAutopayRecharge,
     walletReferenceAirportCashRecharge,
     walletReferenceAirportCashWithdrawal
   ]
@@ -514,7 +517,7 @@ fetchWalletLedgerEntries ::
   UTCTime ->
   m [FLedgerEntry.LedgerEntry]
 fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate = do
-  let allRefs = walletCreditRefs ++ [walletReferenceAirportCashWithdrawal, walletReferenceGateDriverFee, walletReferencePayout]
+  let allRefs = walletSummaryRefs
   entries <-
     QLedgerEntry.findByAccountsWithConcernedIndividual
       accountIds
@@ -544,9 +547,25 @@ fetchWalletRowsFromCH ::
   UTCTime ->
   UTCTime ->
   m [CHLE.WalletEntryRow]
-fetchWalletRowsFromCH accountIds mbConcernedIndividualId fromDate toDate = do
-  let allRefs = walletCreditRefs ++ [walletReferenceAirportCashWithdrawal, walletReferenceGateDriverFee, walletReferencePayout]
-  CHLE.findWalletEntries accountIds mbConcernedIndividualId fromDate toDate allRefs
+fetchWalletRowsFromCH accountIds mbConcernedIndividualId fromDate toDate =
+  CHLE.findWalletEntries accountIds mbConcernedIndividualId fromDate toDate walletSummaryRefs
+
+walletSummaryRefs :: [Text]
+walletSummaryRefs =
+  walletCreditRefs
+    <> [walletReferenceAirportCashWithdrawal, walletReferenceGateDriverFee, walletReferencePayout]
+    <> [ WalletSubscription.walletReferenceSubscriptionFee,
+         WalletSubscription.walletReferenceSubscriptionPenalty,
+         WalletSubscription.walletReferenceMigratedDues,
+         WalletSubscription.walletReferenceMigratedDuesPenalty,
+         WalletSubscription.walletReferenceBehaviourPenalty,
+         WalletSubscription.walletReferenceLatePaymentCredit,
+         WalletSubscription.walletReferenceAutopayRecharge
+       ]
+    <> [ taxRef regime
+         | taxRef <- [WalletSubscription.walletReferenceSubscriptionTax, WalletSubscription.walletReferenceMigratedDuesTax],
+           regime <- [Tax.GST, Tax.VAT]
+       ]
 
 -- | Per-reference additions/deductions groups and the net earnings for the window.
 --   Items still carry the payout-cutoff split, but the response's own
@@ -1305,7 +1324,8 @@ mkLedgerEntryItem nameOf isVat accountIds mbControlAccId e =
       entityReferenceType = e.entityReferenceType,
       entityReferenceId = e.entityReferenceId,
       reversalOf = e.reversalOf,
-      isDisplayOnly = Nothing
+      isDisplayOnly = Nothing,
+      reason = e.metadataV2 >>= (.reason)
     }
 
 ledgerAccountLabel :: Maybe (Id Account) -> FLedgerEntry.LedgerEntry -> Text
@@ -1372,7 +1392,8 @@ withOnlineTaxBreakup nameOf taxLegs items = case appliedLegs of
           entityReferenceType = leg.entityReferenceType,
           entityReferenceId = leg.entityReferenceId,
           reversalOf = Nothing,
-          isDisplayOnly = Just True
+          isDisplayOnly = Just True,
+          reason = Nothing
         }
 
 --------------------------------------------------------------------------------
@@ -1617,7 +1638,7 @@ clearDuesByWalletTopup ::
   Environment.Flow (Maybe PlanSubscribeRes)
 clearDuesByWalletTopup (driverId, merchantId, mocId) = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
-  walletSubscriptionCity <- WA.isWalletSubscriptionCity transporterConfig
+  walletSubscriptionCity <- WA.isDriverWalletSubscriptionCity transporterConfig
   if not walletSubscriptionCity
     then pure Nothing
     else do
@@ -1625,7 +1646,7 @@ clearDuesByWalletTopup (driverId, merchantId, mocId) = do
       if not (null unmigratedDues)
         then pure Nothing
         else do
-          (ownerCounterparty, ownerId) <- WalletSubscription.resolveWalletOwner driverId
+          (ownerCounterparty, ownerId) <- WalletSubscription.resolveWalletOwner Nothing driverId
           balance <- fromMaybe 0 <$> WA.getWalletAvailableBalanceByOwner ownerCounterparty ownerId
           mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
           tiers <- CQVST.findAllByMerchantOpCityId mocId Nothing
@@ -1755,7 +1776,7 @@ recordAirportCashRecharge (driverId, merchantId, mocId) amount referenceId mbRea
                 referenceId = Nothing,
                 lineItems = [InvoiceLineItem {description = "Airport Cash Recharge", descriptionType = Just AirportCashRecharge, quantity = 1, unitPrice = amount, lineTotal = amount, isExternalCharge = False, groupId = Just "g-airport", itemType = Just Fare}],
                 gstBreakdown = Nothing,
-                isVat = False,
+                isVat = isVatMerchant transporterConfig,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,
                 paymentMode = Just "CASH",

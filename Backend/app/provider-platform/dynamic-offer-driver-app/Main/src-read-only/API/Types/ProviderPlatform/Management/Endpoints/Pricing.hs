@@ -7,7 +7,6 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
@@ -17,7 +16,6 @@ import qualified Kernel.Types.Id
 import qualified Kernel.Types.TimeBound
 import qualified Lib.Types.SpecialLocation
 import Servant
-import Servant.Client
 
 data PricingCustomerSearchRes = PricingCustomerSearchRes {searchRequestId :: Kernel.Prelude.Text, searchCreatedAt :: Kernel.Prelude.UTCTime, estimates :: [PricingEstimateExplainRes]}
   deriving stock (Generic)
@@ -194,49 +192,29 @@ data PricingTierHealth = PricingTierHealth
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("pricing" :> (GetPricingSurgeList :<|> PostPricingSurgeCreate :<|> PostPricingSurgeUpdate :<|> PostPricingSurgeStatus :<|> PostPricingSurgePreview :<|> GetPricingObservabilityEstimate :<|> GetPricingObservabilityCustomer :<|> GetPricingObservabilityHealth))
+type GetPricingSurgeList = "surge" :> "list" :> QueryParam "serviceTier" Dashboard.Common.ServiceTierType :> Get '[JSON] PricingSurgeConfigListRes
 
-type GetPricingSurgeList = ("surge" :> "list" :> QueryParam "serviceTier" Dashboard.Common.ServiceTierType :> Get '[JSON] PricingSurgeConfigListRes)
-
-type PostPricingSurgeCreate = ("surge" :> "create" :> ReqBody '[JSON] PricingSurgeConfigReq :> Post '[JSON] PricingSurgeConfigRes)
+type PostPricingSurgeCreate = "surge" :> "create" :> ReqBody '[JSON] PricingSurgeConfigReq :> Post '[JSON] PricingSurgeConfigRes
 
 type PostPricingSurgeUpdate =
-  ( "surge" :> Capture "surgeConfigId" (Kernel.Types.Id.Id Dashboard.Common.SurgeConfig) :> "update" :> ReqBody '[JSON] PricingSurgeConfigReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  "surge" :> Capture "surgeConfigId" (Kernel.Types.Id.Id Dashboard.Common.SurgeConfig) :> "update" :> ReqBody '[JSON] PricingSurgeConfigReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 type PostPricingSurgeStatus =
-  ( "surge" :> Capture "surgeConfigId" (Kernel.Types.Id.Id Dashboard.Common.SurgeConfig) :> "status" :> ReqBody '[JSON] PricingSurgeStatusReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  "surge" :> Capture "surgeConfigId" (Kernel.Types.Id.Id Dashboard.Common.SurgeConfig) :> "status" :> ReqBody '[JSON] PricingSurgeStatusReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type PostPricingSurgePreview = ("surge" :> "preview" :> ReqBody '[JSON] PricingSurgePreviewReq :> Post '[JSON] PricingSurgePreviewRes)
+type PostPricingSurgePreview = "surge" :> "preview" :> ReqBody '[JSON] PricingSurgePreviewReq :> Post '[JSON] PricingSurgePreviewRes
 
-type GetPricingObservabilityEstimate = ("observability" :> "estimate" :> Capture "estimateId" Kernel.Prelude.Text :> Get '[JSON] PricingEstimateExplainRes)
+type GetPricingObservabilityEstimate = "observability" :> "estimate" :> Capture "estimateId" Kernel.Prelude.Text :> Get '[JSON] PricingEstimateExplainRes
 
-type GetPricingObservabilityCustomer = ("observability" :> "customer" :> MandatoryQueryParam "phone" Kernel.Prelude.Text :> Get '[JSON] PricingCustomerSearchRes)
+type GetPricingObservabilityCustomer = "observability" :> "customer" :> MandatoryQueryParam "phone" Kernel.Prelude.Text :> Get '[JSON] PricingCustomerSearchRes
 
-type GetPricingObservabilityHealth = ("observability" :> "health" :> QueryParam "hours" Kernel.Prelude.Int :> Get '[JSON] PricingHealthRes)
-
-data PricingAPIs = PricingAPIs
-  { getPricingSurgeList :: Kernel.Prelude.Maybe Dashboard.Common.ServiceTierType -> EulerHS.Types.EulerClient PricingSurgeConfigListRes,
-    postPricingSurgeCreate :: PricingSurgeConfigReq -> EulerHS.Types.EulerClient PricingSurgeConfigRes,
-    postPricingSurgeUpdate :: Kernel.Types.Id.Id Dashboard.Common.SurgeConfig -> PricingSurgeConfigReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postPricingSurgeStatus :: Kernel.Types.Id.Id Dashboard.Common.SurgeConfig -> PricingSurgeStatusReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postPricingSurgePreview :: PricingSurgePreviewReq -> EulerHS.Types.EulerClient PricingSurgePreviewRes,
-    getPricingObservabilityEstimate :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient PricingEstimateExplainRes,
-    getPricingObservabilityCustomer :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient PricingCustomerSearchRes,
-    getPricingObservabilityHealth :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient PricingHealthRes
-  }
-
-mkPricingAPIs :: (Client EulerHS.Types.EulerClient API -> PricingAPIs)
-mkPricingAPIs pricingClient = (PricingAPIs {..})
-  where
-    getPricingSurgeList :<|> postPricingSurgeCreate :<|> postPricingSurgeUpdate :<|> postPricingSurgeStatus :<|> postPricingSurgePreview :<|> getPricingObservabilityEstimate :<|> getPricingObservabilityCustomer :<|> getPricingObservabilityHealth = pricingClient
+type GetPricingObservabilityHealth = "observability" :> "health" :> QueryParam "hours" Kernel.Prelude.Int :> Get '[JSON] PricingHealthRes
 
 data PricingUserActionType
   = GET_PRICING_SURGE_LIST

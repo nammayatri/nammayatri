@@ -21,6 +21,7 @@ module Domain.Types.TranslationKeys
     DummyRideSkipReason (..),
     dummyRideSkipReasonText,
     PushWord (..),
+    FareSplitText (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
     documentRejectReasonText,
@@ -97,6 +98,7 @@ data TranslationKey
   | -- A rider-feedback badge, by the key the rider platform sends with it
     FeedbackBadge_Name Text
   | OfferRedemption_Message DOffer.DriverRedemptionMethod
+  | OfferRedemption_FareSplit FareSplitText
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -143,6 +145,7 @@ instance Show TranslationKey where
     DocumentField_ImageText d f n -> dotted ["DocumentField", "ImageText", keyName d, f, n]
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
+    OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -176,7 +179,8 @@ instance IsTranslationKey TranslationKey where
         map ServiceTier_LongDescription serviceTiers,
         map OnboardingAs_Name [DI.FLEET_DRIVER, DI.INDIVIDUAL],
         map PushValue_Word [minBound .. maxBound],
-        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION]
+        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
+        map OfferRedemption_FareSplit [minBound .. maxBound]
       ]
     where
       documentTypes = [minBound .. maxBound]
@@ -228,6 +232,7 @@ instance IsTranslationKey TranslationKey where
     DocumentField_ImageText {} -> Nothing
     FeedbackBadge_Name _ -> Nothing
     OfferRedemption_Message _ -> Nothing
+    OfferRedemption_FareSplit _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =
@@ -330,6 +335,10 @@ dummyRideSkipReasonText = \case
 data PushWord = OfferAdjective
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
+-- | The text of the overlay that tells the driver of a fixed-price offer ride paid by hand to collect the fare from the customer and the booth.
+data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
 -- | The reason shown when a vehicle registration fails a rule.
 data RcRuleFailure
   = InvalidFuelType
@@ -381,6 +390,7 @@ data DriverPushKey
   | DriverPush_Driver_DeclinedFleetInvite
   | DriverPush_FleetOwner_DriverDeclinedInvite
   | DriverPush_Driver_FleetRequestApproved
+  | DriverPush_Driver_FleetSubscriptionActivated
   | DriverPush_Driver_FleetRequestRejected
   | DriverPush_Driver_ApprovalRequestRejected
   | DriverPush_Operator_DriverUnlinked
@@ -423,8 +433,6 @@ data DriverPushKey
   | DriverPush_Ride_TollCrossed
   | DriverPush_Ride_MissedCall
   | DriverPush_Ride_EkdLiveCallFeedback
-  | DriverPush_SharedCab_CheckIn
-  | DriverPush_SharedCab_DemandNudge
   | -- Bus trips
     DriverPush_BusTrip_Assigned
   | DriverPush_BusTrip_Started
@@ -523,6 +531,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Driver_DeclinedFleetInvite,
            DriverPush_FleetOwner_DriverDeclinedInvite,
            DriverPush_Driver_FleetRequestApproved,
+           DriverPush_Driver_FleetSubscriptionActivated,
            DriverPush_Driver_FleetRequestRejected,
            DriverPush_Driver_ApprovalRequestRejected,
            DriverPush_Operator_DriverUnlinked,
@@ -566,8 +575,6 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Ride_TollCrossed,
            DriverPush_Ride_MissedCall,
            DriverPush_Ride_EkdLiveCallFeedback,
-           DriverPush_SharedCab_CheckIn,
-           DriverPush_SharedCab_DemandNudge,
            DriverPush_BusTrip_Assigned,
            DriverPush_BusTrip_Started,
            DriverPush_BusTrip_Ended,
@@ -649,6 +656,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Driver_DeclinedFleetInvite -> Just "DRIVER_DECLINED_FLEET_INVITE"
     DriverPush_FleetOwner_DriverDeclinedInvite -> Just "FLEET_OWNER_DRIVER_DECLINED_INVITE"
     DriverPush_Driver_FleetRequestApproved -> Just "FLEET_REQUEST_APPROVED"
+    DriverPush_Driver_FleetSubscriptionActivated -> Nothing
     DriverPush_Driver_FleetRequestRejected -> Just "FLEET_REQUEST_REJECTED"
     DriverPush_Driver_ApprovalRequestRejected -> Nothing
     DriverPush_Operator_DriverUnlinked -> Just "DRIVER_UNLINK_FROM_OPERATOR"
@@ -690,8 +698,6 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Ride_TollCrossed -> Just "TOLL_CROSSED"
     DriverPush_Ride_MissedCall -> Just "FCM_CHAT_MESSAGE"
     DriverPush_Ride_EkdLiveCallFeedback -> Just "EKD_LIVE_CALL_FEEDBACK"
-    DriverPush_SharedCab_CheckIn -> Just "SHARED_CAB_CHECK_IN"
-    DriverPush_SharedCab_DemandNudge -> Just "SHARED_CAB_DEMAND_NUDGE"
     DriverPush_BusTrip_Assigned -> Nothing
     DriverPush_BusTrip_Started -> Nothing
     DriverPush_BusTrip_Ended -> Nothing
@@ -764,6 +770,7 @@ pushNotificationType = \case
   DriverPush_Driver_OnboardingAsChanged -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverOnboardingAsChanged -> Just FCM.DRIVER_NOTIFY
   DriverPush_Driver_FleetOwnerChanged -> Just FCM.DRIVER_NOTIFY
+  DriverPush_Driver_FleetSubscriptionActivated -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverAdded -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverRemoved -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverUnlinked -> Just FCM.DRIVER_UNLINK_FROM_FLEET

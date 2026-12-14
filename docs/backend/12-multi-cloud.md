@@ -103,6 +103,40 @@ There is no primary or secondary Redis. Each cloud has one entry in a list, and 
 
 For FRFS (public transport), `mkCloudBapUri` in `Beckn/ACL/FRFS/Utils.hs` replaces the host of `subscriberUrl` with runtime `nwAddress` for correct multi-cloud callback routing.
 
+## Cross-Cloud Proxy (UI requests)
+
+`Backend/lib/utils/src/Utils/Common/CrossCloudProxy.hs` forwards a UI request (`/ui` driver, `/v2` rider) that lands on the wrong cloud straight to the cloud owning it (one hop, any number of clouds), marks it `x-ny-forwarded-from` (never forwarded twice), and relays the response. Owner = `merchant_operating_city.cloud_type` + `cloud_base_url`, else the merchant's (both must be set; Cloud Switch writes them).
+
+| Request | Routed by |
+|---|---|
+| Has a `token` header | The token's city |
+| `POST …/auth` (only while the `route_auth_by_city` system config is on, for the cities it allows) | The city the handler puts on the token, from the same `resolveAuthMerchantAndCity` the handler calls. Driver: `merchantId` + `merchantOperatingCity` in the body. Rider: the existing person's city, else the merchant's default city. |
+| `POST …/auth/signature` (same switch) | Driver: the body's city (`resolveSignatureAuthMerchantAndCity`, no legacy remap). Rider: the person found by the phone number (decrypted with the merchant key) or, for a conductor, the GIMS badge token, else the default city; GIMS is only called by the serving cloud. |
+| `POST …/auth/attestation/ios/key` (same switch) | The city in the body (rider: else the merchant's default city), as `registerAppAttestKey` resolves it, so the device's App Attest key is saved on the cloud its logins mostly go to. A login on another cloud finds the key once `app_attest_key` replicates (or through the KV cloud fallback). |
+| Rider `POST …/auth/password` (same switch) | The person's city, by the handler's own lookup (`passwordAuthLookup`); no person = served locally. |
+| `POST …/auth/email/v2`, `…/social/login`, `…/social/login/v2` (same switch) | The account the email, or the Google/Apple token, belongs to, else the merchant's default city (rider) or the body's city (driver), found by the lookups the handlers use (`resolveEmailAuthMerchantAndCity`, `resolveSocialLoginMerchantAndCity`, `resolveSocialLoginV2MerchantAndCity`). The token is read without verifying it (`readUnverifiedIdToken`), only to pick the cloud; that cloud verifies it. Driver v1 uses the body's city, as its handler does. |
+| `POST …/auth/{authId}/verify`, `…/auth/otp/{authId}/resend`, `…/auth/email/{authId}/verify/v2` (while the config is on, every city) | Cloud tag on `authId` (the cloud that ran `auth`); that cloud's URL is derived from the Cloud Switch rows (`cloudBaseUrlsFrom`) |
+| `POST …/auth/get-token` (while the config is on, every city) | Cloud tag on the body's `appSecretCode` (the cloud whose Redis holds it). A legacy numeric code has no tag and is served locally. |
+
+A lookup error serves the request locally; a failed forward returns 502 `CROSS_CLOUD_FORWARD_FAILURE`.
+
+A social link token (from `/social/login/v2` or email `verify/v2` answering "link required") is stored in the Redis of the cloud that issued it, and the OTP `verify` that links it can run on another cloud. `linkPendingIdentity` therefore reads, claims and deletes it in the issuing cloud's Redis (`inIssuingCloud`, by the cloud tag on the token, as attestation challenges do); the linking itself is written on the cloud serving `verify`.
+
+**Turning login routing on and off.** `route_auth_by_city` is a row in each app's `system_configs` (rider and driver schemas), for example `{"enabled": true, "merchantOperatingCityIds": ["<moc-id>"]}`. An empty or missing city list means every city. A missing row, invalid JSON or `"enabled": false` means off. Each pod caches the value for 30s, so a change applies within 30s with no restart; `clearAllCrossCloudProxyCache` (run on a Cloud Switch) applies it at once. Login routing also needs `CROSS_CLOUD_FORWARD_SECRET` on the cloud that forwards (see below).
+
+The row is seeded off by `dev/feature-migrations/0096-route-auth-by-city-switch.sql`. Turning it on or off is done by hand, on each cloud, in both schemas, never in a migration: rollout goes one city at a time, and a rollback has to take effect within 30s, not wait for a deploy.
+
+```sql
+UPDATE atlas_app.system_configs SET config_value = '{"enabled": true, "merchantOperatingCityIds": ["<rider-moc-id>"]}' WHERE id = 'route_auth_by_city';
+UPDATE atlas_driver_offer_bpp.system_configs SET config_value = '{"enabled": true, "merchantOperatingCityIds": ["<driver-moc-id>"]}' WHERE id = 'route_auth_by_city';
+```
+
+To turn it off, set `"enabled": false` on every cloud, in both schemas: each cloud reads its own `system_configs`, so a cloud still switched on keeps forwarding logins. The switch stops login routing only. While `CROSS_CLOUD_FORWARD_SECRET` is set, forwarded token calls still carry the signed client IP and a login forwarded with a bad signature is still refused; to be fully back to the behaviour before login routing, also remove the secret and restart.
+
+**Client IP after a forward.** The forwarding cloud sends the client IP it saw (`x-ny-client-ip`), when it forwarded (`x-ny-forwarded-at`) and an HMAC-SHA256 over both and its own cloud (`x-ny-forward-signature`), keyed by the `CROSS_CLOUD_FORWARD_SECRET` env var. On the receiving cloud, `forwardedClientIpMiddleware` runs before the rate limiter: when the signature checks out and is under 60 seconds old, it rewrites `X-Forwarded-For` so that IP sits where the rate limiter and `extractClientIP` already read the client. The signing headers never reach the app. A login whose signature fails (secret missing or different on the receiving cloud, clocks more than 60s apart) is refused with 502 `CROSS_CLOUD_FORWARD_UNVERIFIED`: served, it would carry the forwarding cloud's NAT IP, and the IP block and fraud counters would soon block every forwarded login. Any other request with a failed signature goes on with its `X-Forwarded-For` untouched. Failures are logged at most once a minute (clients can send these headers too). **Set the same secret on every cloud, for both apps, and keep clocks in sync, before `route_auth_by_city` is enabled on any cloud.** `CROSS_CLOUD_FORWARD_SECRET_PREVIOUS` is also accepted and is only used to check, never to sign. Roll out a secret in two steps, the first time as for a rotation: set it as `CROSS_CLOUD_FORWARD_SECRET_PREVIOUS` on every cloud, then as `CROSS_CLOUD_FORWARD_SECRET`. A cloud that signs before the others can check gets its forwarded token calls to login paths refused. A cloud without the secret doesn't route logins, and a login whose client IP can't be read from `X-Forwarded-For` is served locally: unsigned, it would carry that cloud's NAT IP.
+
+**Other prerequisites for routing:** Redis access between clouds (social link tokens and attestation challenges are read from the issuing cloud's Redis), and replication of `person`, `registration_token`, `person_social_identity` and, once App Attest ships, `app_attest_key` in both directions. Until that is confirmed, `KV_CLOUD_FALLBACK_ENABLED` must be on: after a routed login the registration token lives on the owning cloud, and the other clouds find it by its value (not a tagged id), which only the fallback reads across clouds.
+
 ## Shared Redis Keys
 
 `lib/utils/src/Tools/SharedRedisKeys.hs` — utilities for managing Redis keys that need to be consistent across services.

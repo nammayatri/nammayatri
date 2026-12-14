@@ -73,6 +73,8 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                   ("SERVICE_CHARGE", "Service Charge"),
                   ("TIME_BASED_FARE", "Time Based Fare"),
                   ("DIST_BASED_FARE", "Distance Based Fare"),
+                  ("SEAT_CHARGE", "Seat Charge"),
+                  ("OCCUPANCY_DISCOUNT", "Shared Ride Discount"),
                   ("EXTRA_DISTANCE_FARE", "Extra Distance Fare"),
                   ("WAITING_OR_PICKUP_CHARGES", "Wating Charge"),
                   ("PARKING_CHARGE", "Parking Charge"),

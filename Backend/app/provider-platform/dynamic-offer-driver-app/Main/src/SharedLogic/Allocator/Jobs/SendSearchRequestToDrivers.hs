@@ -190,7 +190,9 @@ buildDriversExhaustedMarker searchReq searchTry batchNumber = do
       }
 
 type SendSearchRequestJobFlow m r c =
-  ( EncFlow m r,
+  ( HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool,
+    EncFlow m r,
     TranslateFlow m r,
     EsqDBReplicaFlow m r,
     Metrics.HasSendSearchRequestToDriverMetrics m r,
@@ -304,7 +306,7 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
   searchReq <- B.runInReplica $ QSR.findById searchTry.requestId >>= fromMaybeM (SearchRequestNotFound searchTry.requestId.getId)
   L.setOptionLocal TxnIdKey searchReq.transactionId
   merchant <- CQM.findById searchReq.providerId >>= fromMaybeM (MerchantNotFound (searchReq.providerId.getId))
-  driverPoolConfigFetched <- getDriverPoolConfig searchReq.merchantOperatingCityId searchTry.vehicleServiceTier searchTry.tripCategory (fromMaybe SL.Default searchReq.area) jobData.estimatedRideDistance searchTry.searchRepeatType searchTry.searchRepeatCounter searchReq
+  driverPoolConfigFetched <- getDriverPoolConfig searchReq.merchantOperatingCityId searchTry.vehicleServiceTier searchTry.tripCategory (fromMaybe SL.Default searchReq.area) jobData.estimatedRideDistance searchTry.searchRepeatType searchTry.searchRepeatCounter searchTry.baseFare searchReq
   mbSearchRadiusOverride <- SST.computeBetterDriverSearchRadiusOverride searchTry
   let driverPoolConfig = maybe driverPoolConfigFetched (\radius -> driverPoolConfigFetched {maxRadiusOfSearch = min radius driverPoolConfigFetched.maxRadiusOfSearch}) mbSearchRadiusOverride
   -- An early batch advance orphans the job that was already scheduled. Terminate the orphan here
@@ -386,7 +388,9 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
         HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
         HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
         CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
-        ClickhouseFlow m r
+        ClickhouseFlow m r,
+        HasField "enableAPILatencyLogging" r Bool,
+        HasField "enableAPIPrometheusMetricLogging" r Bool
       ) =>
       SearchTry ->
       DSR.SearchRequest ->

@@ -14,7 +14,8 @@ module Domain.Action.UI.Ride.Common
     computeRideAmounts,
     mkDriverRideRes,
     translatedTierName,
-    withSharedRunPassengers,
+    runPassengersFor,
+    fetchSharedRunPassengers,
     CallingNumberType (..),
     CallingNumberAPIEntity (..),
     ResolvedCalling (..),
@@ -263,6 +264,7 @@ data DriverRideRes = DriverRideRes
     tripScheduledAt :: UTCTime,
     isValueAddNP :: Bool,
     bookingType :: BookingType,
+    isScheduled :: Bool,
     enableFrequentLocationUpdates :: Maybe Bool,
     fleetOwnerId :: Maybe Text,
     enableOtpLessRide :: Bool,
@@ -469,18 +471,19 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
                   subItems = rowSubItems
                 }
           else Nothing
-      rateOf mbCfg = (\cfg -> let (whole, tenth) = (round (cfg.tax * 10) :: Int) `divMod` 10 in pack (show whole) <> (if tenth == 0 then "" else "." <> pack (show tenth))) <$> mfilter (\cfg -> cfg.tax > 0) (mbCfg :: Maybe Tax.TaxConfig)
+      rateText (cfg :: Tax.TaxConfig) = let (whole, tenth) = (round (cfg.tax * 10) :: Int) `divMod` 10 in pack (show whole) <> (if tenth == 0 then "" else "." <> pack (show tenth))
+      rateOf mbCfg = rateText <$> mfilter (\cfg -> cfg.tax > 0) mbCfg
       paymentChargeTax = mbTaxRates >>= \r -> r.riderPayable.paymentCharge <|> r.driverDeductible.paymentCharge
       commissionTax = mbTaxRates >>= \r -> r.driverDeductible.commission
       placeholderRates =
-        [ ("rideFareTaxRate", rateOf (mbTaxRates >>= \r -> r.riderPayable.rideFare)),
-          ("tollTaxRate", rateOf (mbTaxRates >>= \r -> r.riderPayable.toll)),
-          ("parkingTaxRate", rateOf (mbTaxRates >>= \r -> r.riderPayable.parking)),
-          ("cancellationTaxRate", rateOf (mbTaxRates >>= \r -> r.riderPayable.cancellationFee)),
-          ("paymentChargeTaxRate", rateOf paymentChargeTax),
-          ("commissionTaxRate", rateOf commissionTax)
+        [ ("rideFareTaxRate", mbTaxRates >>= \r -> r.riderPayable.rideFare),
+          ("tollTaxRate", mbTaxRates >>= \r -> r.riderPayable.toll),
+          ("parkingTaxRate", mbTaxRates >>= \r -> r.riderPayable.parking),
+          ("cancellationTaxRate", mbTaxRates >>= \r -> r.riderPayable.cancellationFee),
+          ("paymentChargeTaxRate", paymentChargeTax),
+          ("commissionTaxRate", commissionTax)
         ]
-      fillTaxRates label = foldr (\(name, mbRate) acc -> maybe acc (\rate -> T.replace ("{#" <> name <> "#}") rate acc) mbRate) label placeholderRates
+      fillTaxRates label = foldr (\(name, mbCfg) acc -> T.replace ("{#" <> name <> "#}") (maybe "0" rateText mbCfg) acc) label placeholderRates
       taxInclusiveLabel key fallback mbCfg =
         if isJust (rateOf mbCfg)
           then (<|> fallback) <$> resolveLabel inputs.inputCityId lang key
@@ -824,8 +827,9 @@ mkDriverRideRes ::
   ResolvedCalling ->
   Maybe Bool ->
   Maybe Bool ->
+  Maybe [CallBAPInternal.SharedRunPassenger] ->
   m DriverRideRes
-mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival = do
+mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers = do
   let estimatedFareParams = booking.fareParams
       (customerBearsCharge, driverBearsCharge) = paymentChargeBearers ride.paymentChargeBearer
       chargeInAppFee = customerBearsCharge || driverBearsCharge
@@ -972,6 +976,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         lastStopLocation = lastStopLocation,
         tripScheduledAt = booking.startTime,
         bookingType = if ride.status == DRide.NEW && ride.isAdvanceBooking && maybe False (.hasAdvanceBooking) driverInfo then ADVANCED else CURRENT,
+        isScheduled = booking.isScheduled,
         isValueAddNP,
         enableFrequentLocationUpdates = ride.enableFrequentLocationUpdates,
         fleetOwnerId = rideDetails.fleetOwnerId,
@@ -1035,7 +1040,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         showRoutePerRequest,
         enableManualArrival,
         routeCode = ride.routeCode,
-        sharedRunPassengers = Nothing,
+        sharedRunPassengers = mbSharedRunPassengers,
         invoiceId = mbInvoiceId
       }
 
@@ -1044,6 +1049,7 @@ getWaitingChargeInfo mbEstimatedDistance mbVehicleAge fp = case fp.farePolicyDet
   FarePolicyD.ProgressiveDetails d -> d.waitingChargeInfo
   FarePolicyD.RentalDetails d -> d.waitingChargeInfo
   FarePolicyD.InterCityDetails d -> d.waitingChargeInfo
+  FarePolicyD.SharedRouteDetails d -> d.waitingChargeInfo
   FarePolicyD.SlabsDetails d -> (.waitingChargeInfo) $ pickSlabBy (.startDistance) (fromMaybe 0 mbEstimatedDistance) d.slabs
   FarePolicyD.AmbulanceDetails d -> (.waitingChargeInfo) $ pickSlabBy (.vehicleAge) (fromMaybe 0 mbVehicleAge) d.slabs
 
@@ -1054,12 +1060,16 @@ pickSlabBy threshold value slabs = do
     slab : _ -> slab
     [] -> NE.head sorted
 
-withSharedRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
-withSharedRunPassengers fetch ride booking res
-  | fetch && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
-    passengers <- fetchSharedRunPassengers ride.id
-    pure res {sharedRunPassengers = Just passengers}
-  | otherwise = pure res
+-- | The run's passengers for the driver's ride response: those of a shared-route run assigned or under way, when the
+-- caller wants them (the active rides, not the history list). The riders' numbers stay on this side, for the driver's
+-- masked call (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
+runPassengersFor :: Bool -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
+runPassengersFor wanted ride booking
+  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = Just . map withoutNumber <$> fetchSharedRunPassengers ride.id
+  | otherwise = pure Nothing
+  where
+    -- rebuilt rather than updated: the field names are shared with OneShotDriverDetails
+    withoutNumber CallBAPInternal.SharedRunPassenger {..} = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
 
 fetchSharedRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.SharedRunPassenger]
 fetchSharedRunPassengers runRideId = do

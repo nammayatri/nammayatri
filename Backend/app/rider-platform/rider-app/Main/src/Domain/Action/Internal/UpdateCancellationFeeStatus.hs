@@ -29,8 +29,8 @@ updateCancellationFeeStatus apiKey UpdateCancellationFeeStatusReq {..} = do
   unless (Just internalAPIKey == apiKey) $
     throwError $ AuthBlocked "Invalid BPP internal api key"
   forM_ bppRideIds $ \bppRideId -> do
-    mbRide <- B.runInReplica $ QRide.findByBPPRideId (Id bppRideId)
-    case mbRide of
-      Just ride -> QRide.updateCancellationFeeStatus (Just DRide.CLEARED) ride.id
-      Nothing -> logWarning $ "UpdateCancellationFeeStatus: Ride not found for bppRideId: " <> bppRideId
+    -- every ride on the BPP ride: a shared-route run's seats share it
+    rides <- B.runInReplica $ QRide.findAllByBPPRideId (Id bppRideId)
+    when (null rides) $ logWarning $ "UpdateCancellationFeeStatus: Ride not found for bppRideId: " <> bppRideId
+    forM_ rides $ \ride -> QRide.updateCancellationFeeStatus (Just DRide.CLEARED) ride.id
   pure Success

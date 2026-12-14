@@ -12,9 +12,9 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | What the ride-feedback behaviours (AC, toll, extra fare, unhygienic, unsafe, drunk) need to know
+-- | What the judge's behaviours ('SharedLogic.BehaviourManagement.Judge.judgeRunOrder') need to know
 -- about a ride to decide whether it counts for them. One value, built one way, serves the offence
--- helper and both '0' hooks, so one eligibility rule ('SharedLogic.BehaviourManagement.Packs.isEligibleRide')
+-- and rating helpers and both '0' hooks, so one eligibility rule ('SharedLogic.BehaviourManagement.Packs.isEligibleRide')
 -- gives every caller the same answer for the same ride.
 --
 -- Kept free of every behaviour module (it imports only domain types) because the packs import it
@@ -40,6 +40,8 @@ data ZeroMoment
     AtStart
   | -- | the ride is assigned to the driver (the ride exists)
     AtAssign
+  | -- | the rider rates the ride: written by the rating itself, not by the assign/start hooks
+    OnRideRated
   deriving (Eq, Show)
 
 data RideFacts = RideFacts

@@ -135,3 +135,34 @@ stopsOnAccept ::
   [a]
 stopsOnAccept sameStop sameSpot reached requested =
   reached <> dropStaleReachedStops sameSpot reached (filter (\stop -> not (any (sameStop stop) reached)) requested)
+
+-- | The merchant_overlay keys of a stop change, named as stored. UPDATE_STOPS_FCM is the general one.
+data StopChangeOverlayKey
+  = UPDATE_STOPS_FCM
+  | UPDATE_STOPS_FCM_STOP_ADDED
+  | UPDATE_STOPS_FCM_TWO_STOPS_ADDED
+  | UPDATE_STOPS_FCM_STOP_EDITED
+  | UPDATE_STOPS_FCM_STOPS_SWITCHED
+  | UPDATE_STOPS_FCM_STOP_REMOVED
+  | UPDATE_STOPS_FCM_BOTH_STOPS_REMOVED
+  | UPDATE_STOPS_FCM_FIRST_STOP_REMOVED
+  | UPDATE_STOPS_FCM_SECOND_STOP_REMOVED
+  deriving (Show, Eq)
+
+-- | Which overlay (title and image) a stop change gets, from the stops still to reach before and after it. Any
+-- other change (3 or more stops, several changes at once) gets the general one.
+stopChangeOverlayKey :: (a -> a -> Bool) -> [a] -> [a] -> StopChangeOverlayKey
+stopChangeOverlayKey sameSpot old new = case (old, new) of
+  ([], [_]) -> UPDATE_STOPS_FCM_STOP_ADDED
+  ([], [_, _]) -> UPDATE_STOPS_FCM_TWO_STOPS_ADDED
+  ([a], [x, y]) | sameSpot a x || sameSpot a y -> UPDATE_STOPS_FCM_TWO_STOPS_ADDED
+  ([a], [x]) | not (sameSpot a x) -> UPDATE_STOPS_FCM_STOP_EDITED
+  ([a, b], [x, y])
+    | sameSpot a x /= sameSpot b y -> UPDATE_STOPS_FCM_STOP_EDITED
+    | sameSpot a y && sameSpot b x -> UPDATE_STOPS_FCM_STOPS_SWITCHED
+  ([_], []) -> UPDATE_STOPS_FCM_STOP_REMOVED
+  ([_, _], []) -> UPDATE_STOPS_FCM_BOTH_STOPS_REMOVED
+  ([a, b], [x])
+    | sameSpot b x -> UPDATE_STOPS_FCM_FIRST_STOP_REMOVED
+    | sameSpot a x -> UPDATE_STOPS_FCM_SECOND_STOP_REMOVED
+  _ -> UPDATE_STOPS_FCM

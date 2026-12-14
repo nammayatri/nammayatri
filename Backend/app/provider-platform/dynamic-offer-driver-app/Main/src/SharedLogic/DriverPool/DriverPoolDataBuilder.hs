@@ -181,6 +181,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             mode = di.mode,
             onRide = di.onRide,
             onRideTripCategory = show <$> di.onRideTripCategory,
+            onNudgeRide = di.onNudgeRide,
             hasAdvanceBooking = Just di.hasAdvanceBooking,
             latestScheduledBooking = di.latestScheduledBooking,
             latestScheduledPickup = di.latestScheduledPickup,

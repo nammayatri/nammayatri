@@ -4,7 +4,8 @@
 -- Driver answers go through the real overlay: run-tests.sh seeds mock FCM tokens so pushes reach the mock FCM.
 UPDATE atlas_app.rider_config rc
 SET enable_one_way_stop_edits = true,
-    max_stops_on_one_way_ride = 2
+    max_stops_on_one_way_ride = 2,
+    min_distance_between_stops = 40
 FROM atlas_app.merchant_operating_city moc
 JOIN atlas_app.merchant m ON m.id = moc.merchant_id
 WHERE rc.merchant_operating_city_id = moc.id

@@ -79,7 +79,8 @@ migrations =
     MigrationEntry 7 backfillRideBillingModel,
     MigrationEntry 8 backfillFleetOwnerId,
     MigrationEntry 9 backfillWalletBalance,
-    MigrationEntry 10 backfillCompanyOwnership
+    MigrationEntry 10 backfillCompanyOwnership,
+    MigrationEntry 11 backfillOnNudgeRide
   ]
 
 -- | The "head" version, derived from the registry. Equals the largest
@@ -321,3 +322,17 @@ applyMigrations input = do
 
     poolDataSchemaVersion :: DriverPoolData -> Int
     poolDataSchemaVersion = fromMaybe 0 . schemaVersion
+
+-- | v10: backfill the new 'onNudgeRide' field from driver_information.
+-- Without this, legacy entries would default to Nothing (treated as not on nudge ride).
+backfillOnNudgeRide ::
+  (BeamFlow m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Migrator m
+backfillOnNudgeRide entries = do
+  let driverIdTexts = map (getId . (.driverId)) entries
+  dis <- QDI.findAllByDriverIds driverIdTexts
+  let nudgeMap = HashMap.fromList $ map (\di -> (cast di.driverId :: Id Person.Person, di.onNudgeRide)) dis
+  pure $
+    map
+      (\e -> e {onNudgeRide = HashMap.lookupDefault e.onNudgeRide (cast e.driverId :: Id Person.Person) nudgeMap})
+      entries

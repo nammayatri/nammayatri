@@ -21,7 +21,7 @@ module Domain.Action.UI.SavedReqLocation
   )
 where
 
-import Data.Text (pack)
+import Data.Text (isPrefixOf, pack)
 import qualified Domain.Types.Person as Person
 import Domain.Types.SavedReqLocation
 import qualified Domain.Types.SavedReqLocation as SavedReqLocation
@@ -70,6 +70,7 @@ createSavedReqLocation :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Pers
 createSavedReqLocation riderId sreq = do
   savedLocations <- QSavedReqLocation.findAllByRiderIdAndTag riderId sreq.tag
   when (sreq.tag == pack "") $ throwError $ InvalidRequest "Location tag cannot be empty"
+  when (pack "BUS_" `isPrefixOf` sreq.tag) $ throwError $ InvalidRequest "Location tag cannot start with BUS_"
   unless (null savedLocations) $ throwError $ InvalidRequest "Location with this tag already exists"
   now <- getCurrentTime
   location <- buildSavedReqLocation sreq now riderId
@@ -94,5 +95,16 @@ buildSavedReqLocation CreateSavedReqLocationReq {..} now riderId = do
       { id = locId,
         createdAt = now,
         updatedAt = now,
+        kind = Just SavedReqLocation.PLACE,
+        routeCode = Nothing,
+        fromStopCode = Nothing,
+        reminderTime = Nothing,
+        recurrenceRuleDays = Nothing,
+        riderGeoHash = Nothing,
+        merchantId = Nothing,
+        merchantOperatingCityId = Nothing,
+        activityPushToken = Nothing,
+        activityStartedAt = Nothing,
+        reminderScheduleVersion = Nothing,
         ..
       }

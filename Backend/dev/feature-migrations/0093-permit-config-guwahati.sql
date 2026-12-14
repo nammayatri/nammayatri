@@ -1,8 +1,8 @@
 -- Picnic permits for Guwahati: the settings row, how each document is handled, and the
--- Assam SOP limits as rules. Run after the generated permit_config, permit_document_config
+-- Assam SOP limits as rules. Run after the generated permit_config, document_verification_config
 -- and permit_rule migrations. Safe to run again: existing rows are left as they are.
--- The permit library caches a city's settings in Redis for an hour; after changing these
--- rows, delete the key permit:settings:<merchant_operating_city_id>:PICNIC.
+-- The driver app caches a city's permit settings in Redis for an hour; after changing these
+-- rows, delete the key dynamic-offer-driver-app:permit:settings:<merchant_operating_city_id>:PICNIC.
 
 WITH city AS (
   SELECT id, merchant_id
@@ -23,22 +23,28 @@ WITH city AS (
   FROM atlas_driver_offer_bpp.merchant_operating_city
   WHERE merchant_short_id = 'NAMMA_YATRI_PARTNER' AND city = 'Guwahati'
 )
-INSERT INTO atlas_driver_offer_bpp.permit_document_config
-  (merchant_id, merchant_operating_city_id, permit_type, document_type, is_mandatory, check_expiry, lifetime_allowed, display_order, created_at, updated_at)
-SELECT city.merchant_id, city.id, 'PICNIC', d.document_type, d.is_mandatory, d.check_expiry, d.lifetime_allowed, d.display_order, now(), now()
+INSERT INTO atlas_driver_offer_bpp.document_verification_config
+  (merchant_id, merchant_operating_city_id, vehicle_category, document_type, permit_type, title,
+   is_mandatory, is_disabled, is_hidden, dependency_document_type, check_extraction, check_expiry,
+   supported_vehicle_classes_json, vehicle_class_check_type, rc_number_prefix_list, max_retry_count,
+   is_default_enabled_on_manual_verification, "order", document_fields_json, created_at, updated_at)
+SELECT city.merchant_id, city.id, 'CAR', d.document_type, 'PICNIC', d.title,
+   d.is_mandatory, false, false, '{}', false, d.check_expiry,
+   '[]'::json, 'Infix', '{}', 0,
+   true, d.display_order, CASE WHEN d.document_type = 'RoadTax' THEN '[{"_type":"FieldBool","isMandatory":false,"name":"Lifetime","requestKey":"lifetime"}]'::json END, now(), now()
 FROM city, (VALUES
-  ('RC', true, true, false, 1),
-  ('INSURANCE', true, true, false, 2),
-  ('PUC', true, true, false, 3),
-  ('ROAD_TAX', true, true, true, 4),
-  ('DRIVING_LICENCE', true, true, false, 5),
-  ('CHALLAN_STATUS', true, false, false, 6),
-  ('APPLICANT_AADHAAR', true, false, false, 7),
-  ('DRIVER_AADHAAR', true, false, false, 8),
-  ('FITNESS', false, true, false, 9),
-  ('VEHICLE_PERMIT', false, true, false, 10),
-  ('SPEED_LIMITER', false, true, false, 11)
-) AS d(document_type, is_mandatory, check_expiry, lifetime_allowed, display_order)
+  ('VehicleRegistrationCertificate', 'Registration certificate', true, true, 1),
+  ('VehicleInsurance', 'Insurance', true, true, 2),
+  ('VehiclePUC', 'Pollution under control certificate', true, true, 3),
+  ('RoadTax', 'Road tax', true, true, 4),
+  ('DriverLicense', 'Driving licence', true, true, 5),
+  ('ChallanStatus', 'Challan status', true, false, 6),
+  ('ApplicantAadhaar', 'Applicant photo ID', true, false, 7),
+  ('DriverAadhaar', 'Driver photo ID', true, false, 8),
+  ('VehicleFitnessCertificate', 'Fitness certificate', false, true, 9),
+  ('VehiclePermit', 'Vehicle permit', false, true, 10),
+  ('SpeedLimiter', 'Speed limiter certificate', false, true, 11)
+) AS d(document_type, title, is_mandatory, check_expiry, display_order)
 ON CONFLICT DO NOTHING;
 
 -- Times are minutes of the day in IST: 420 is 07:00, 1080 is 18:00.

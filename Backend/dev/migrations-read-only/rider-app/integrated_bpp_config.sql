@@ -71,3 +71,8 @@ ALTER TABLE atlas_app.integrated_bpp_config ADD COLUMN payment_gateway_reference
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.integrated_bpp_config ADD COLUMN pass_ticket_overlap_warning_time integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.integrated_bpp_config ADD COLUMN signing_private_key text ;

@@ -10,6 +10,7 @@ imports:
   BlockReasonFlag: Tools.Error
   AddressDocumentType: Domain.Types.DriverInformation
   DisabledReasonFlag: Domain.Types.DriverInformation
+  EnabledReasonFlag: Domain.Types.DriverInformation
   InitiatedBy: Domain.Types.InitiatedBy
   IndianState: Kernel.Types.Beckn.Context
 
@@ -67,6 +68,7 @@ FleetOwnerInformation:
     approved: Maybe Bool
     isNew: Maybe Bool
     disabledReasonFlag: Maybe DisabledReasonFlag
+    enabledReasonFlag: Maybe EnabledReasonFlag
     initiatedBy: Maybe InitiatedBy
     latestScheduledCommissionAggregationPeriodEnd: Maybe UTCTime # latest period an AggregatedCommission job has been enqueued for; enqueue-time idempotency marker
     enableCashRide: Maybe Bool

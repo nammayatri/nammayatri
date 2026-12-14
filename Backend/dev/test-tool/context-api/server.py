@@ -2343,7 +2343,15 @@ HASKELL_SERVICE_HEALTH = [
 def _probe_haskell_services():
     """One-shot probe of each haskell service's HTTP health endpoint. Returns:
         { "ready": bool, "services": [{name, port, path, up, status, error?}] }
-    Never sleeps. Safe to call from request handlers."""
+    Never sleeps. Safe to call from request handlers.
+
+    Readiness is gated ONLY on rider-app / driver-app / mock-registry HTTP probes.
+    Flapping process-compose infra (clickhouse, redis-cluster shards, kafka,
+    location-tracking, notification-service, config-sync-server, …) is reported
+    for visibility but must NOT block collection runs or local-testing-data seed
+    — those services are unused by most Postman flows and often Restart forever
+    on local Macs without blocking the apps.
+    """
     import urllib.request
     import urllib.error
 
@@ -2365,9 +2373,18 @@ def _probe_haskell_services():
             all_ok = False
         results.append(entry)
 
+    # Non-blocking: surface process-compose noise without failing ready.
     for name, state in _process_compose_not_ready():
-        all_ok = False
-        results.append({"name": name, "port": None, "path": None, "up": False, "status": state, "error": f"process-compose: {state}"})
+        results.append(
+            {
+                "name": name,
+                "port": None,
+                "path": None,
+                "up": True,  # treat as non-blocking so UI wait filters don't loop
+                "status": state,
+                "error": f"process-compose: {state} (non-blocking)",
+            }
+        )
 
     return {"ready": all_ok, "services": results}
 
@@ -2375,6 +2392,14 @@ def _probe_haskell_services():
 STACK_OPTIONAL_PROCESSES = {
     "test-dashboard", "control-centre", "db-manager-frontend", "db-manager-backend",
     "metabase", "metabase-setup", "victoria-metrics", "log-cleaner",
+    # Infra that flaps locally / unused by most collections — never block seed or runs.
+    # Readiness is HTTP-only (rider/driver/mock); these names are skipped from wait noise.
+    "clickhouse-db", "clickhouse-db-init",
+    "cluster1-n1", "cluster1-n2", "cluster1-n3", "cluster1-n4", "cluster1-n5", "cluster1-n6",
+    "kafka", "kafka-ui", "redis", "zookeeper",
+    "location-tracking-service", "notification-service",
+    "config-sync-server", "nammayatri-init", "test-context-api",
+    "osrm-server", "passetto-service", "passetto-db",
 }
 
 

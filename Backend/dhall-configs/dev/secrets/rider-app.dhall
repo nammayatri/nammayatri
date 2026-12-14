@@ -40,6 +40,9 @@ in  { dbUserId = "atlas_app_user"
     , clickHousePassword = ""
     , locationTrackingServiceKey = "ae288466-2add-11ee-be56-0242ac120002"
     , zendeskWebhookToken = "changeme-zendesk-webhook-token"
+    , xyneDeskMetaVerifyToken = "changeme-xyne-desk-meta-verify-token"
+    , xyneDeskFacebookAppSecret = "changeme-xyne-desk-facebook-app-secret"
+    , xyneDeskInstagramAppSecret = "changeme-xyne-desk-instagram-app-secret"
     , ondcTokenMap
     , googleSAPrivateKey
     , parkingApiKey = "test-parking-api-key"

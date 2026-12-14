@@ -21,6 +21,7 @@ back to a few fixed Bangalore places when Photon can't be reached.
 
 import base64
 import math
+import re
 import os
 import urllib.request
 import json as _json
@@ -395,16 +396,107 @@ def _place_details(handler):
     }
 
 
+# Reverse geocoding (latlng → address) is answered by Photon's reverse search over OpenStreetMap: the real places,
+# streets and areas at a point, as Google-style results (a named place first, then the street, the area, the city).
+_REVERSE_CACHE = {}
+_REVERSE_RADIUS_KM = 0.15
+# OpenStreetMap kinds that are a place riders know (not a road, an area or an address)
+_NOT_LANDMARK_KEYS = {"highway", "place", "boundary", "landuse", "building"}
+_LANDMARK_VALUES = {
+    "mall", "hospital", "clinic", "school", "college", "university", "place_of_worship", "temple", "church", "mosque",
+    "park", "stadium", "bus_station", "station", "halt", "subway_entrance", "cinema",
+    "townhall", "marketplace", "supermarket", "department_store", "hotel", "attraction", "museum", "lake", "garden",
+}
+_LANDMARK_WORDS = re.compile(r"\b(mall|hospital|college|university|school|temple|church|masjid|mosque|metro|station|"
+                             r"tech ?park|it park|park|tower|stadium|lake|circle|junction|bus stand|depot|market)\b", re.I)
+
+
+def _reverse_components(props):
+    """Google address_components from a Photon feature's properties."""
+    comps = []
+
+    def add(name, types):
+        if name and all(name != c["long_name"] for c in comps):
+            comps.append({"long_name": name, "short_name": name, "types": types})
+
+    if props.get("osm_key") not in _NOT_LANDMARK_KEYS and props.get("name"):
+        # a landmark riders know (a mall, hospital, college, temple, park, station, tech park...); a small shop is
+        # only a store
+        known = props.get("osm_value") in _LANDMARK_VALUES or _LANDMARK_WORDS.search(props["name"])
+        add(props["name"], ["point_of_interest", "establishment"] if known else ["store"])
+    if props.get("osm_key") == "highway" and props.get("name"):
+        add(props["name"], ["route"])
+    add(props.get("street"), ["route"])
+    add(props.get("locality"), ["sublocality_level_2", "sublocality", "political"])
+    add(props.get("district"), ["sublocality_level_1", "sublocality", "political"])
+    add(props.get("city"), ["locality", "political"])
+    add(props.get("state"), ["administrative_area_level_1", "political"])
+    add(props.get("postcode"), ["postal_code"])
+    add(props.get("country"), ["country", "political"])
+    return comps
+
+
+def _photon_reverse(lat, lon):
+    """Google geocode results for a point from Photon's reverse search, nearest first; [] when Photon fails."""
+    key = (round(lat, 5), round(lon, 5))
+    if key in _REVERSE_CACHE:
+        return _REVERSE_CACHE[key]
+    params = {"lat": lat, "lon": lon, "limit": 5, "radius": _REVERSE_RADIUS_KM, "lang": "en"}
+    req = urllib.request.Request(f"{_PHOTON_URL}/reverse?{urlencode(params)}", headers={"User-Agent": _USER_AGENT})
+    features = []
+    for _attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=_PHOTON_TIMEOUT_S * 2) as resp:
+                features = _json.loads(resp.read()).get("features", [])
+            break
+        except Exception:
+            features = []
+    results = []
+    for f in features:
+        flon, flat = f["geometry"]["coordinates"][:2]
+        props = f.get("properties", {})
+        comps = _reverse_components(props)
+        if not comps:
+            continue
+        results.append(
+            {
+                "address_components": comps,
+                "formatted_address": ", ".join(c["long_name"] for c in comps if "postal_code" not in c["types"]),
+                "geometry": {"location": {"lat": float(flat), "lng": float(flon)}, "location_type": "APPROXIMATE"},
+                "place_id": _photon_place_id(_photon_label(props) or f"{flat},{flon}", float(flat), float(flon)),
+                "types": ["point_of_interest"] if comps[0]["types"][0] == "point_of_interest" else ["street_address"],
+            }
+        )
+    if results:
+        _REVERSE_CACHE[key] = results
+    return results
+
+
 def _geocode(handler):
     """Geocoding API. place_id (a place picked from search) → that place, as real Google
-    answers; latlng (map pin / GPS) → that point; neither → the default point."""
+    answers; latlng (map pin / GPS) → the real address there (Photon reverse); neither → the default point."""
     qp = _qp(handler)
     place_id = qp.get("place_id", [""])[0]
     if place_id:
         pid, address, lat, lon = _place_for_id(place_id)
     else:
         lat, lon = _parse_lat_lon(qp.get("latlng", [""])[0]) or (12.97, 77.59)
-        pid, address = "mock_place_id", "Mock Address, Mock City, Mock State, India"
+        real = _photon_reverse(lat, lon)
+        if real:
+            return {"results": real, "status": "OK"}
+        # Photon unreachable: the point itself, with no made-up area or city
+        return {
+            "results": [
+                {
+                    "address_components": [{"long_name": "India", "short_name": "IN", "types": ["country"]}],
+                    "formatted_address": f"{lat:.5f}, {lon:.5f}",
+                    "geometry": {"location": {"lat": lat, "lng": lon}, "location_type": "APPROXIMATE"},
+                    "place_id": f"{lat:.6f}_{lon:.6f}",
+                    "types": ["street_address"],
+                }
+            ],
+            "status": "OK",
+        }
     return {
         "results": [
             {

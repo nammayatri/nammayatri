@@ -185,14 +185,15 @@ updateTicketId issueId ticketId = do
     [Set BeamIR.ticketId (Just ticketId), Set BeamIR.updatedAt $ T.utcToLocalTime T.utc now]
     [Is BeamIR.id (Eq $ getId issueId)]
 
--- | Persists the primary ticketId and (when the merchant has a secondary
--- provider) its ticketId in one write.
-updateTicketIds :: BeamFlow m r => Id IssueReport -> Text -> Maybe Text -> m ()
-updateTicketIds issueId ticketId additionalTicketId = do
+-- | Persists the primary ticketId, the secondary provider's ticketId (if
+-- any) and the human-facing ticket number (if any) in one write.
+updateTicketIds :: BeamFlow m r => Id IssueReport -> Text -> Maybe Text -> Maybe Text -> m ()
+updateTicketIds issueId ticketId additionalTicketId ticketDisplayId = do
   now <- getCurrentTime
   updateOneWithKV
     [ Set BeamIR.ticketId (Just ticketId),
       Set BeamIR.additionalTicketIds additionalTicketId,
+      Set BeamIR.ticketDisplayId ticketDisplayId,
       Set BeamIR.updatedAt $ T.utcToLocalTime T.utc now
     ]
     [Is BeamIR.id (Eq $ getId issueId)]
@@ -291,6 +292,7 @@ instance ToTType' BeamIR.IssueReport IssueReport where
         BeamIR.mediaFiles = getId <$> mediaFiles,
         BeamIR.ticketId = ticketId,
         BeamIR.additionalTicketIds = additionalTicketIds,
+        BeamIR.ticketDisplayId = ticketDisplayId,
         BeamIR.createdAt = T.utcToLocalTime T.utc createdAt,
         BeamIR.updatedAt = T.utcToLocalTime T.utc updatedAt,
         BeamIR.chats = chats,

@@ -216,6 +216,8 @@ data QuoteBreakupTitle
   | PLATFORM_FEE -- should this be in quote breakup?
   | TIME_BASED_FARE
   | DIST_BASED_FARE
+  | SEAT_CHARGE -- a shared-route run's charge for the seats it sold (the driver's fare)
+  | OCCUPANCY_DISCOUNT -- a shared-route seat's discount for the seats its run sold
   | EXTRA_DISTANCE_FARE
   | RIDE_DURATION_FARE
   | INSURANCE_CHARGES

@@ -3,6 +3,8 @@ module SharedLogic.DriverOnboarding.DocumentProtection
     readDocument,
     readDocumentIfAvailable,
     dropProcessingAccess,
+    dropImagesProcessingAccess,
+    dropRcImagesProcessingAccess,
     dropVehicleProcessingAccess,
     storeDocument,
   )
@@ -154,10 +156,25 @@ openSealedDocument image object = case image.encryptedDataKey >>= base64Decode o
 dropProcessingAccess :: (DocumentProtectionFlow m r, CacheFlow m r, EsqDBFlow m r) => DTC.TransporterConfig -> Id DP.Person -> m ()
 dropProcessingAccess transporterConfig personId = do
   mbVault <- asks (.documentVault)
-  when (isJust mbVault) $ do
-    images <- filter (isJust . (.encryptedDataKey)) <$> ImageQuery.findAllByPersonId transporterConfig personId
-    forM_ images $ \image ->
-      whenM (isSettled image) $ ImageQuery.updateEncryptedDataKey Nothing image.id
+  when (isJust mbVault) $
+    ImageQuery.findAllByPersonId transporterConfig personId >>= dropSettledKeys
+
+dropImagesProcessingAccess :: (MonadFlow m, MonadReader r m, CacheFlow m r, EsqDBFlow m r, HasField "documentVault" r (Maybe DocumentVault)) => [Id DImage.Image] -> m ()
+dropImagesProcessingAccess imageIds = do
+  mbVault <- asks (.documentVault)
+  when (isJust mbVault) $
+    catMaybes <$> mapM ImageQuery.findById imageIds >>= dropSettledKeys
+
+dropRcImagesProcessingAccess :: (MonadFlow m, MonadReader r m, CacheFlow m r, EsqDBFlow m r, HasField "documentVault" r (Maybe DocumentVault)) => Id DRC.VehicleRegistrationCertificate -> m ()
+dropRcImagesProcessingAccess rcId = do
+  mbVault <- asks (.documentVault)
+  when (isJust mbVault) $
+    ImageQuery.findAllByRcId (Just rcId.getId) >>= dropSettledKeys
+
+dropSettledKeys :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [DImage.Image] -> m ()
+dropSettledKeys images =
+  forM_ (filter (isJust . (.encryptedDataKey)) images) $ \image ->
+    whenM (isSettled image) $ ImageQuery.updateEncryptedDataKey Nothing image.id
 
 dropVehicleProcessingAccess :: (DocumentProtectionFlow m r, CacheFlow m r, EsqDBFlow m r) => DRC.VehicleRegistrationCertificate -> m ()
 dropVehicleProcessingAccess rc = do
@@ -175,7 +192,7 @@ isSettled image
 documentRowStatus :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DImage.Image -> m (Maybe VerificationStatus)
 documentRowStatus image = case image.imageType of
   DVC.DriverLicense -> fmap (.verificationStatus) <$> QDL.findByImageId image.id
-  DVC.VehicleRegistrationCertificate -> fmap (.verificationStatus) <$> QRC.findByImageId image.id
+  DVC.VehicleRegistrationCertificate -> fmap (.verificationStatus) <$> QRC.findByAnyImageId image.id
   DVC.PanCard -> fmap (.verificationStatus) <$> QPan.findByImageId image.id
   DVC.GSTCertificate -> fmap (.verificationStatus) <$> QGstin.findByImageId image.id
   DVC.UDYAMCertificate -> fmap (.verificationStatus) <$> QUdyam.findByImageId image.id

@@ -25,9 +25,7 @@ data PlatformFeeSlabT f = PlatformFeeSlabT
   deriving (Generic, B.Beamable)
 
 instance B.Table PlatformFeeSlabT where
-  data PrimaryKey PlatformFeeSlabT f
-    = PlatformFeeSlabId (B.C f Kernel.Prelude.Int) (B.C f Kernel.Prelude.Text)
-    deriving (Generic, B.Beamable)
+  data PrimaryKey PlatformFeeSlabT f = PlatformFeeSlabId (B.C f Kernel.Prelude.Int) (B.C f Kernel.Prelude.Text) deriving (Generic, B.Beamable)
   primaryKey = PlatformFeeSlabId <$> minDistanceMeters <*> slabSetId
 
 type PlatformFeeSlab = PlatformFeeSlabT Identity

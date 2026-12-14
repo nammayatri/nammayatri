@@ -239,6 +239,13 @@ data AppCfg = AppCfg
     zendeskWebhookToken :: Text,
     xyneWebhookSigningSecret :: Text,
     xyneWebhookBearerToken :: Text,
+    -- Relay for the Xyne desk's Facebook Page and Instagram webhooks
+    -- (Domain.Action.UI.MetaXyneDeskWebhook). Deployment-wide, like the
+    -- xyneWebhook* values above: one Meta App per platform, one Xyne.
+    xyneDeskIngestUrl :: BaseUrl,
+    xyneDeskMetaVerifyToken :: Text,
+    xyneDeskFacebookAppSecret :: Text,
+    xyneDeskInstagramAppSecret :: Text,
     -- No meta-prefixed config left here at all: metaBotEnabled was
     -- redundant with meta_config.enabled (per-row), and metaTrackerEnabled
     -- was redundant with the tracker loop's own per-tick check of that same
@@ -407,6 +414,13 @@ data AppEnv = AppEnv
     zendeskWebhookToken :: Text,
     xyneWebhookSigningSecret :: Text,
     xyneWebhookBearerToken :: Text,
+    -- Relay for the Xyne desk's Facebook Page and Instagram webhooks
+    -- (Domain.Action.UI.MetaXyneDeskWebhook). Deployment-wide, like the
+    -- xyneWebhook* values above: one Meta App per platform, one Xyne.
+    xyneDeskIngestUrl :: BaseUrl,
+    xyneDeskMetaVerifyToken :: Text,
+    xyneDeskFacebookAppSecret :: Text,
+    xyneDeskInstagramAppSecret :: Text,
     -- No meta-prefixed config left here at all: metaBotEnabled was
     -- redundant with meta_config.enabled (per-row), and metaTrackerEnabled
     -- was redundant with the tracker loop's own per-tick check of that same

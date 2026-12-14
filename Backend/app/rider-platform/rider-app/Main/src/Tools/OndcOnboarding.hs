@@ -1,6 +1,7 @@
 module Tools.OndcOnboarding
   ( decryptChallenge,
     signRequestId,
+    signingSeed,
     x25519PrivateFromDer,
     x25519PublicFromDer,
   )
@@ -97,3 +98,10 @@ signRequestId (Base64 key) requestId =
     Right sk ->
       let sig = Ed25519.sign sk (Ed25519.toPublic sk) (TE.encodeUtf8 requestId)
        in Right (TE.decodeUtf8 (B64.encode (convert sig)))
+
+-- | A stored signing key: base64 of the 32-byte Ed25519 seed, the shape the app key has.
+-- Go's 64-byte seed-plus-public form is refused; store its first 32 bytes.
+signingSeed :: Text -> Maybe Base64
+signingSeed txt = case decodeB64 "signing key" txt of
+  Right seed | BS.length seed == 32 -> Just (Base64 seed)
+  _ -> Nothing

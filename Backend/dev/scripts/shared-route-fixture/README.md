@@ -36,19 +36,18 @@ Once module C's publish tool exists it writes this same shape; until then load t
 Changing a stop, trip or time means re-importing (GIMS `POST /feeds/corp_chennai/reload`) and re-applying
 `shared-route-extra-setup.sql`, whose fares are keyed on the stop codes.
 
-## Materialising and driving runs
+## Planning and driving runs
 
-Runs come from the driver platform's shared-run engine, a daily allocator job, not from the apps. Once the feed is in GIMS
-and the config half is applied (`shared_run_config.feeds` names `corp_chennai`), arm the job once for the city from the
-dashboard's scheduler trigger (`POST /scheduler/trigger` with job name `MaterialiseSharedRunsTrigger`, the merchant and city
-ids in `jobData`, and `scheduledAt` now). The job runs in the allocator, so it must be up (`, run-mobility-stack-dev` starts
-it); its log line `shared runs materialised for city ...` counts, per service day, the trips read, the runs created, the
-ones that already existed and the ones handed to the bus bound to the route. It re-arms itself a day later and a second
-run creates nothing. The bus `TN01SH0001` is bound to `CORP-ACME-1`, so both of
-the day's runs land on driver 1 as UPCOMING rides. The driver then uses the ordinary ride API to start and end the run
-and to arrive at and depart its stops (a stop where nobody boards or alights is departed by the arrive call itself), and the
-shared cab's `GET /sharedCab/session` and `POST /sharedCab/booking/{bookingId}/operations` for the passenger list, boarding,
-no-shows and drops: on a run those answer from the ride's bookings instead of a cab session.
+Runs are made by the rider platform, not by a job on the driver side. The corporate shuttle planner
+(`SharedLogic.CorporateShuttle.Trips`) turns the day's confirmed interests into seats (one search request, quote and
+booking per rider) and sends each seat's Beckn init and confirm to the driver platform; the first seat's init creates the
+run (one booking on the driver side, keyed by route, trip and service day), the first seat's confirm hands it to the
+driver of a vehicle bound to the route (`vehicle_route_mapping`) or, in manual mode, to the driver ops named, through the
+same accept a dashboard assignment of a scheduled booking uses. The bus `TN01SH0001` is bound to `CORP-ACME-1`, so both of
+the day's runs land on driver 1 as UPCOMING rides. The driver then uses the ordinary ride API to start and end the run and
+to arrive at and depart its stops (a stop where nobody boards or alights is departed by the arrive call itself; a rider
+who did not turn up is named in the depart call's `noShowBookingIds`). Each stop event reaches the rider platform, which
+starts, ends or cancels the seats boarding or alighting there as any ride is started, ended or cancelled.
 
 ## Who is who
 

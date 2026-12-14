@@ -143,7 +143,8 @@ cancelBooking' notifyBAP booking mbDriver transporter = do
       fork "FleetEngine: cancel trip on ride cancelled" $
         FleetEngine.notifyTripCancelled booking.merchantOperatingCityId ride.id
       when (ride.status == SRide.INPROGRESS) $ DSC.recordOnRideChange booking.merchantOperatingCityId False
-      updateOnRideStatusWithAdvancedRideCheck (cast ride.driverId) mbRide
+      -- An UPCOMING scheduled ride never set on_ride; the flag belongs to whatever ride the driver is on now.
+      unless (ride.status == SRide.UPCOMING) $ updateOnRideStatusWithAdvancedRideCheck (cast ride.driverId) mbRide
       -- Mirrors cancelRideTransaction: without this the gate keeps pointing at the cancelled booking and benches the driver from every later scheduled pool.
       when booking.isScheduled $ do
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)

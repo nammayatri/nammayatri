@@ -151,6 +151,7 @@ import qualified Lib.Yudhishthira.Types.TagActionNotificationConfig as DTANC
 import qualified Lib.Yudhishthira.TypesTH as YTH
 import SharedLogic.Allocator (AllocatorJobType (..))
 import qualified SharedLogic.BehaviourManagement.EventsWindow as BEWindow
+import qualified SharedLogic.BehaviourManagement.LowRating as BLowRating
 import qualified SharedLogic.BehaviourManagement.Packs as BPacks
 import qualified SharedLogic.BehaviourManagement.Visibility as BehaviorVisibility
 import SharedLogic.CancellationFault (FaultVerdict, FaultVerdictData)
@@ -232,12 +233,13 @@ instance YTH.GenericDefaults DDVC.FieldInfo where
           DDVC.dropdownValues = Just ["defaultText"],
           DDVC.fields = Nothing,
           DDVC.isMandatory = True,
+          DDVC.isUnique = Just False,
           DDVC.name = "defaultText",
           DDVC.placeholder = Just "defaultText",
           DDVC.regexValidation = Just "defaultText",
           DDVC.requestKey = Just "defaultText",
           DDVC.hint = Just "defaultText",
-          DDVC.fieldConstraints = Just (DDFC.TextConstraints {DDFC.autoCaseCorrect = Just DDFC.Upper, DDFC.trimSpaces = Just True, DDFC.removeCharacters = Just ["defaultText"], DDFC.minLength = Just 1, DDFC.maxLength = Just 64}),
+          DDVC.fieldConstraints = Just (DDFC.TextConstraints {DDFC.autoCaseCorrect = Just DDFC.Upper, DDFC.trimSpaces = Just True, DDFC.removeCharacters = Just ["defaultText"], DDFC.minLength = Just 1, DDFC.maxLength = Just 64, DDFC.partSeparator = Just "-"}),
           DDVC.images = Just [DDVC.ImageInfo {DDVC.title = "defaultText", DDVC.text = Just "defaultText", DDVC.imageUrl = Just "defaultUrl"}]
         }
     ]
@@ -1323,7 +1325,7 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       invalidateConfigInMem LYT.MerchantServiceUsageConfigDriver
     LYT.DocumentVerificationConfig -> do
       cfg :: DDVC.DocumentVerificationConfig <- parseConfigData req.configData
-      SQDVC.create cfg
+      SQDVC.create cfg {DDVC.permitType = Just (fromMaybe DDVC.NONE cfg.permitType)}
       invalidateConfigInMem LYT.DocumentVerificationConfig
       invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
     LYT.GoHomeConfig -> do
@@ -1460,7 +1462,10 @@ transporterConfigPatchErrors merchantOpCityId rules = do
                   <$> Wallet.walletClassConfig patched.merchantId.getId merchantOpCityId.getId FAccount.DRIVER
                   <*> CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
               else pure []
-          pure $ walletErrors <> BEWindow.eventsWindowSizeErrors current.eventsWindowSize patched.eventsWindowSize
+          pure $
+            walletErrors
+              <> BEWindow.eventsWindowSizeErrors current.eventsWindowSize patched.eventsWindowSize
+              <> BLowRating.lowRatingThresholdErrors current.lowRatingThreshold patched.lowRatingThreshold
         _ -> pure []
 
 -- { os :: DeviceType,

@@ -29,6 +29,8 @@ library
       Tools.DynamicLogic
       Tools.SharedRedisKeys
       Utils.Common.CrossCloudProxy
+      Utils.Common.CrossCloudProxy.LoginRoutes
+      Utils.Common.CrossCloudProxy.SignedClientIp
       Utils.Common.Events
       Utils.Common.JWT.Config
       Utils.Common.JWT.TransitClaim

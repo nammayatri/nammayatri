@@ -4,7 +4,7 @@ module API.Types.UI.TicketService where
 
 import qualified API.Types.UI.ParkingBooking
 import qualified Dashboard.Common
-import Data.Aeson (eitherDecode, encode)
+import Data.Aeson
 import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Text
@@ -79,6 +79,16 @@ data DirectTicketBookingResp = DirectTicketBookingResp
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingBookingCounts = ParkingBookingCounts {booked :: Kernel.Prelude.Int, entered :: Kernel.Prelude.Int, notEntered :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingEntryStatus
+  = Entered
+  | NotEntered
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
 data ParkingZonePin = ParkingZonePin
   { distanceMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -295,17 +305,7 @@ data TicketPlaceAvailability = TicketPlaceAvailability {closedDays :: [Kernel.Pr
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ParkingBookingCounts = ParkingBookingCounts {booked :: Kernel.Prelude.Int, entered :: Kernel.Prelude.Int, notEntered :: Kernel.Prelude.Int}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data ParkingEntryStatus
-  = Entered
-  | NotEntered
-  deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
-
-data TicketPlaceBookingList = TicketPlaceBookingList {bookings :: [API.Types.UI.TicketService.TicketBookingDetails], parkingCounts :: Kernel.Prelude.Maybe ParkingBookingCounts, summary :: Dashboard.Common.Summary}
+data TicketPlaceBookingList = TicketPlaceBookingList {bookings :: [API.Types.UI.TicketService.TicketBookingDetails], summary :: Dashboard.Common.Summary, parkingCounts :: Kernel.Prelude.Maybe ParkingBookingCounts}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

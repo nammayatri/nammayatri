@@ -21,6 +21,7 @@ where
 
 import qualified Control.Exception as E
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Email.Flow as Email
 import qualified Email.Types as EmailT
@@ -32,6 +33,7 @@ import Kernel.Types.Error
 import Kernel.Types.HideSecrets
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Network.HTTP.Types.URI as URI
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantMessage as CQMM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -42,12 +44,13 @@ import qualified Tools.Fields as Fields
 data SendWelcomeEmailReq = SendWelcomeEmailReq
   { email :: Text,
     roleName :: Text,
-    password :: Text
+    password :: Text,
+    resetPasswordLink :: Maybe Text
   }
   deriving (Generic, FromJSON, ToJSON, ToSchema)
 
 instance HideSecrets SendWelcomeEmailReq where
-  hideSecrets req = req {password = ""}
+  hideSecrets req = req {password = "", resetPasswordLink = Nothing}
 
 defaultSubject :: Text
 defaultSubject = "Welcome to Control Centre"
@@ -99,7 +102,9 @@ sendWelcomeEmail apiKey merchantShortIdText city req = do
 renderTemplate :: SendWelcomeEmailReq -> Text -> Text -> Text
 renderTemplate req supportEmail =
   replacePlaceholder "password" req.password
+    . replacePlaceholder "resetPasswordLink" (fromMaybe "" req.resetPasswordLink)
     . replacePlaceholder "supportEmail" supportEmail
+    . replacePlaceholder "emailEncoded" (TE.decodeUtf8 $ URI.urlEncode True $ TE.encodeUtf8 req.email)
     . replacePlaceholder "email" req.email
     . replacePlaceholder "role" req.roleName
   where

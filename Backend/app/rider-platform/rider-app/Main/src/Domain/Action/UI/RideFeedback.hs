@@ -1,4 +1,4 @@
--- | Ride feedback for the rider app, from booking confirmation to drop-off. Questions, answers and targeting
+-- | Ride feedback for the rider app, from booking confirmation to after the ride is completed. Questions, answers and targeting
 -- live in the driver platform (dynamic-offer-driver-app): these handlers check the rider owns the booking,
 -- forward the call there with the driver platform's booking id (it works out the stage and the ride), and
 -- run the actions an answer triggers (see SharedLogic.RideFeedback.Actions).
@@ -44,8 +44,8 @@ getBookingFeedbackQuestions (mbPersonId, _) bookingId mbLanguage = do
   booking <- fetchOwnedBooking personId bookingId
   merchant <- fetchMerchant booking
   now <- getCurrentTime
-  -- Bookings served by this merchant's own driver platform, from confirmation until the ride ends.
-  case (booking.bppBookingId, booking.status `elem` [DBS.CONFIRMED, DBS.AWAITING_REASSIGNMENT, DBS.TRIP_ASSIGNED]) of
+  -- Bookings served by this merchant's own driver platform, from confirmation on, unless cancelled.
+  case (booking.bppBookingId, booking.status `elem` [DBS.CONFIRMED, DBS.AWAITING_REASSIGNMENT, DBS.TRIP_ASSIGNED, DBS.COMPLETED]) of
     (Just bppBookingId, True) | servedByOwnDriverPlatform merchant booking -> do
       language <- resolveLanguage personId mbLanguage
       res <- CallBPPInternal.rideFeedbackQuestions merchant.driverOfferApiKey merchant.driverOfferBaseUrl bppBookingId.getId (Just language)

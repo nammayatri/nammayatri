@@ -170,12 +170,14 @@ getDriverPoolConfig ::
   Maybe Meters ->
   SearchRepeatType ->
   Int ->
+  -- | The search try's estimated fare, exposed to the dynamic logic as extraDimensions.estimatedFare.
+  HighPrecMoney ->
   DSR.SearchRequest ->
   m DriverPoolConfig
-getDriverPoolConfig merchantOpCityId serviceTier tripCategory area tripDistance searchRepeatType searchRepeatCounter sreq = do
+getDriverPoolConfig merchantOpCityId serviceTier tripCategory area tripDistance searchRepeatType searchRepeatCounter estimatedFare sreq = do
   config <-
-    getDriverPoolConfigFromDB merchantOpCityId (Just serviceTier) (show tripCategory) area tripDistance searchRepeatType searchRepeatCounter sreq
-      |<|>| getDriverPoolConfigFromDB merchantOpCityId (Just serviceTier) "All" area tripDistance searchRepeatType searchRepeatCounter sreq
+    getDriverPoolConfigFromDB merchantOpCityId (Just serviceTier) (show tripCategory) area tripDistance searchRepeatType searchRepeatCounter estimatedFare sreq
+      |<|>| getDriverPoolConfigFromDB merchantOpCityId (Just serviceTier) "All" area tripDistance searchRepeatType searchRepeatCounter estimatedFare sreq
   when (isNothing config) do
     logError $ "Could not find the config for merchantOpCityId:" <> getId merchantOpCityId <> " and serviceTier:" <> show serviceTier <> " and tripCategory:" <> show tripCategory <> " and tripDistance:" <> show tripDistance
     throwError $ InvalidRequest $ "DriverPool Configs not found for MerchantOperatingCity: " <> merchantOpCityId.getId
@@ -195,9 +197,10 @@ getDriverPoolConfigFromDB ::
   Maybe Meters ->
   SearchRepeatType ->
   Int ->
+  HighPrecMoney ->
   DSR.SearchRequest ->
   m (Maybe DriverPoolConfig)
-getDriverPoolConfigFromDB merchantOpCityId serviceTier tripCategory area mbDist searchRepeatType searchRepeatCounter sreq = do
+getDriverPoolConfigFromDB merchantOpCityId serviceTier tripCategory area mbDist searchRepeatType searchRepeatCounter estimatedFare sreq = do
   configs <- getConfig (DriverPoolConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, tripDistance = Nothing, area = Nothing, vehicleVariant = Nothing, tripCategory = Nothing}) (Just (CDP.findAllByMerchantOpCityIdInRideFlow merchantOpCityId sreq.configInExperimentVersions Nothing))
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc -- bounds, all these params, timeDiffFromUTC
@@ -209,7 +212,7 @@ getDriverPoolConfigFromDB merchantOpCityId serviceTier tripCategory area mbDist 
   let customerTags = convertTags <$> sreq.customerNammaTags
   now <- getCurrentTime
   let timeToPickupSeconds = round (diffUTCTime sreq.startTime now) :: Int
-  let otherDimensions = A.Object $ KM.fromList [("serviceTier", toJSON serviceTier), ("tripCategory", toJSON tripCategory), ("area", toJSON area), ("tripDistance", toJSON mbDist), ("searchRepeatType", toJSON searchRepeatType), ("searchRepeatCounter", toJSON searchRepeatCounter), ("customerTags", toJSON customerTags), ("timeToPickupSeconds", toJSON timeToPickupSeconds)]
+  let otherDimensions = A.Object $ KM.fromList [("serviceTier", toJSON serviceTier), ("tripCategory", toJSON tripCategory), ("area", toJSON area), ("tripDistance", toJSON mbDist), ("searchRepeatType", toJSON searchRepeatType), ("searchRepeatCounter", toJSON searchRepeatCounter), ("customerTags", toJSON customerTags), ("timeToPickupSeconds", toJSON timeToPickupSeconds), ("estimatedFare", toJSON estimatedFare)]
   case dpc' of
     Just dpc -> do
       let config = Config dpc (Just otherDimensions)

@@ -361,9 +361,11 @@ let AllocatorJobType =
       | ProcessEndRideFinance
       | WalletIntegrityCheck
       | ChargeWalletPenalty
-      | MaterialiseSharedRuns
       | JudgeBehaviour
       | CancelUnassignedScheduledBooking
+      | CompleteStaleNudgeRide
+      | CoinAutoWithdraw
+      | ApplyPreferencePolicy
       >
 
 let jobRetryOnExceptionMapx =
@@ -384,6 +386,7 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.ProcessEndRideFinance, mapValue = True }
       , { mapKey = AllocatorJobType.WalletIntegrityCheck, mapValue = True }
       , { mapKey = AllocatorJobType.ChargeWalletPenalty, mapValue = True }
+      , { mapKey = AllocatorJobType.ApplyPreferencePolicy, mapValue = True }
       , { mapKey = AllocatorJobType.SendScheduledSearchRequestToDriver
         , mapValue = True
         }
@@ -481,10 +484,10 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.CheckBetterDriverSearchProximity
         , mapValue = True
         }
-      , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
       , { mapKey = AllocatorJobType.CancelUnassignedScheduledBooking
         , mapValue = True
         }
+      , { mapKey = AllocatorJobType.CompleteStaleNudgeRide, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -587,13 +590,27 @@ let rideEventsPublisherCfg =
             else  None { kafkaTopic : Text }
         }
 
+let ijBehaviorTickRedisEnabled =
+      env:IJ_BEHAVIOR_TICK_REDIS_PUBLISH_ENABLED ? True
+
+let ijBehaviorTickKafkaEnabled =
+      env:IJ_BEHAVIOR_TICK_KAFKA_PUBLISH_ENABLED ? False
+
 let ijBehaviorTickRedisCfg =
       { streamPrefix = "ij_behavior_tick_stream_", shardCount = +10 }
 
+let ijBehaviorTickKafkaCfg = { kafkaTopic = "ij-behavior-tick" }
+
 let ijBehaviorTickPublisherCfg =
       Some
-        { redisConfig = Some ijBehaviorTickRedisCfg
-        , kafkaConfig = None { kafkaTopic : Text }
+        { redisConfig =
+            if    ijBehaviorTickRedisEnabled
+            then  Some ijBehaviorTickRedisCfg
+            else  None { streamPrefix : Text, shardCount : Integer }
+        , kafkaConfig =
+            if    ijBehaviorTickKafkaEnabled
+            then  Some ijBehaviorTickKafkaCfg
+            else  None { kafkaTopic : Text }
         }
 
 let dashboardLoginRateLimitOptions =

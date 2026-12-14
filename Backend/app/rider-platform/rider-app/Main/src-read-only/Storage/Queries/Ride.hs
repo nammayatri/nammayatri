@@ -23,9 +23,6 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.Ride as Beam
 import Storage.Queries.RideExtra as ReExport
 
-findByBPPRideId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Ride.BPPRide -> m (Maybe Domain.Types.Ride.Ride)
-findByBPPRideId bppRideId = do findOneWithKV [Se.Is Beam.bppRideId $ Se.Eq (Kernel.Types.Id.getId bppRideId)]
-
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Ride.Ride -> m (Maybe Domain.Types.Ride.Ride)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
@@ -75,11 +72,12 @@ updateCancellationFeeStatus cancellationFeeStatus id = do
 updateCollectedFare ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Common.Price ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Ride.Ride -> (Domain.Types.RideStatus.RideStatus -> m ()))))
-updateCollectedFare collectedFare collectedFareAt collectedFareTollPendingConfirmation id status = do
+  (Kernel.Prelude.Maybe Kernel.Types.Common.Price -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Ride.Ride -> (Domain.Types.RideStatus.RideStatus -> m ())))))
+updateCollectedFare collectedFare collectedFareDiscount collectedFareAt collectedFareTollPendingConfirmation id status = do
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.collectedFare (Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount collectedFare),
+      Se.Set Beam.collectedFareDiscount (Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount collectedFareDiscount),
       Se.Set Beam.collectedFareAt collectedFareAt,
       Se.Set Beam.collectedFareTollPendingConfirmation collectedFareTollPendingConfirmation,
       Se.Set Beam.updatedAt _now

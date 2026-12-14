@@ -15,6 +15,19 @@ import Storage.Queries.Transformers.DocumentVerificationConfig
 
 -- Extra code goes here --
 
+-- | Driver onboarding settings only: rows of a permit type belong to that permit.
+findAllByMerchantOpCityId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Int -> Maybe Int -> Id MerchantOperatingCity -> m [DocumentVerificationConfig]
+findAllByMerchantOpCityId limit offset merchantOperatingCityId =
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Is BeamODC.merchantOperatingCityId $ Se.Eq (getId merchantOperatingCityId),
+          Se.Is BeamODC.permitType $ Se.Eq (Just NONE)
+        ]
+    ]
+    (Se.Asc BeamODC.order)
+    limit
+    offset
+
 defaultVehicleDocumentTypes :: [DocumentType]
 defaultVehicleDocumentTypes = [VehicleRegistrationCertificate, VehiclePermit, VehicleFitnessCertificate, VehicleInsurance, VehiclePUC, VehicleInspectionForm, SubscriptionPlan, VehicleLeft, VehicleRight, VehicleFrontInterior, VehicleBackInterior, VehicleFront, VehicleBack, Odometer, VehicleNOC, InspectionHub]
 
@@ -42,7 +55,9 @@ findByDimensions ::
 findByDimensions merchantOperatingCityId mbDocumentType mbVehicleCategory mbOnboardingType =
   findAllWithKV
     [ Se.And $
-        [Se.Is BeamODC.merchantOperatingCityId $ Se.Eq (getId merchantOperatingCityId)]
+        [ Se.Is BeamODC.merchantOperatingCityId $ Se.Eq (getId merchantOperatingCityId),
+          Se.Is BeamODC.permitType $ Se.Eq (Just NONE)
+        ]
           <> [Se.Is BeamODC.documentType $ Se.Eq dt | Just dt <- [mbDocumentType]]
           <> [Se.Is BeamODC.vehicleCategory $ Se.Eq vc | Just vc <- [mbVehicleCategory]]
           <> [Se.Is BeamODC.onboardingType $ Se.Eq ot | Just ot <- [mbOnboardingType]]
@@ -63,7 +78,8 @@ update config = do
     [ Se.And
         [ Se.Is BeamODC.merchantOperatingCityId $ Se.Eq $ getId config.merchantOperatingCityId,
           Se.Is BeamODC.documentType $ Se.Eq config.documentType,
-          Se.Is BeamODC.onboardingType $ Se.Eq config.onboardingType
+          Se.Is BeamODC.onboardingType $ Se.Eq config.onboardingType,
+          Se.Is BeamODC.permitType $ Se.Eq config.permitType
         ]
     ]
 
@@ -76,5 +92,6 @@ updateSupportedVehicleClassesJSON merchantOperatingCityId supportedVehicleClasse
     ]
     [ Se.Is BeamODC.merchantOperatingCityId $ Se.Eq $ getId merchantOperatingCityId,
       Se.Is BeamODC.documentType $ Se.Eq VehicleRegistrationCertificate,
-      Se.Is BeamODC.vehicleCategory $ Se.Eq vehicleCategory
+      Se.Is BeamODC.vehicleCategory $ Se.Eq vehicleCategory,
+      Se.Is BeamODC.permitType $ Se.Eq (Just NONE)
     ]

@@ -73,9 +73,9 @@ data ServiceHandle m = ServiceHandle
     -- | Create a ticket on the primary provider and (rider-app only) on the
     -- at-most-one secondary provider configured on the merchant. The returned
     -- tuple pairs the primary provider's response with the secondary's
-    -- ticketId, if that call succeeded. Driver-app returns 'Nothing' for the
+    -- response, if that call succeeded. Driver-app returns 'Nothing' for the
     -- secondary component.
-    createTicket :: Id Merchant -> Id MerchantOperatingCity -> TIT.CreateTicketReq -> m (TIT.CreateTicketResp, Maybe Text),
+    createTicket :: Id Merchant -> Id MerchantOperatingCity -> TIT.CreateTicketReq -> m (TIT.CreateTicketResp, Maybe TIT.CreateTicketResp),
     -- | Update the primary provider's ticket (using 'req.ticketId') and, when
     -- present, best-effort update the secondary provider's mirrored ticket
     -- using its own ticketId. Pass 'Nothing' to update only the primary —
@@ -150,7 +150,9 @@ data ServiceHandle m = ServiceHandle
     -- the call a no-op. Only XyneSpaces has a matching endpoint.
     mbUpdateTicketCsat :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.UpdateTicketCsatReq -> m ()),
     mbKapturePullTicket :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.KapturePullTicketReq -> m TIT.KapturePullTicketResp),
-    mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool)
+    mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool),
+    mbSyncChatOnResolved :: Maybe (Id MerchantOperatingCity -> m Bool),
+    mbDriverPendingAsInProgress :: Maybe (Id MerchantOperatingCity -> m Bool)
   }
 
 data IssueReportCreationContext = IssueReportCreationContext
@@ -1039,12 +1041,14 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       Right _ -> pure ()
     ticketResponse <- withTryCatch "createTicket:issueReport" (issueHandle.createTicket merchantId mocId ticket)
     case ticketResponse of
-      Right (primaryResp, additionalId) -> do
-        QIR.updateTicketIds issueReport.id primaryResp.ticketId additionalId
+      Right (primaryResp, mbSecondaryResp) -> do
+        let additionalId = (.ticketId) <$> mbSecondaryResp
+            displayId = (mbSecondaryResp >>= (.ticketDisplayId)) <|> primaryResp.ticketDisplayId
+        QIR.updateTicketIds issueReport.id primaryResp.ticketId additionalId displayId
         -- issueReport (built before this API call) still has ticketId/additionalTicketIds
         -- as Nothing; use the updated value below so forwarding carries the real
         -- provider ticket id rather than falling back on the internal issueReportId.
-        let issueReportWithTicket = issueReport {D.ticketId = Just primaryResp.ticketId, D.additionalTicketIds = additionalId}
+        let issueReportWithTicket = issueReport {D.ticketId = Just primaryResp.ticketId, D.additionalTicketIds = additionalId, D.ticketDisplayId = displayId}
         -- Replay whatever pre-ticket history didn't already become the ticket
         -- body, in order.
         forwardResolvedHistory remainingHistory issueReportWithTicket identifier issueHandle
@@ -1091,6 +1095,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             deleted = False,
             ticketId = Nothing,
             additionalTicketIds = Nothing,
+            ticketDisplayId = Nothing,
             ticketFormFields = Nothing,
             createdAt = now,
             updatedAt = now,
@@ -2010,13 +2015,19 @@ recreateIssueChatsWith resolvePlaceholder issueReport language identifier =
                 label = (.label) . fst =<< mbIssueOptionTranslation
             pure [mkChatDetail item.chatId item.timestamp Text USER (mbIssueOption <&> (.option)) Nothing Nothing label]
           IssueDescription -> pure [mkChatDetail item.chatId item.timestamp Text USER (Just issueReport.description) Nothing Nothing Nothing]
-          MediaFile -> do
-            mediaFile <- CQMF.findById (Id item.chatId) identifier >>= fromMaybeM (FileDoesNotExist item.chatId)
-            let mediaUrl = case mediaFile.status of
-                  Just D.COMPLETED -> Just mediaFile.url
-                  Nothing -> Just mediaFile.url
-                  _ -> Nothing
-            pure [mkChatDetail item.chatId item.timestamp (mediaTypeToMessageType mediaFile._type) USER mediaUrl Nothing Nothing Nothing]
+          -- A dangling media reference must not fail the whole chat history
+          -- (and with it the dashboard issue info call) — skip just that entry.
+          MediaFile ->
+            CQMF.findById (Id item.chatId) identifier >>= \case
+              Nothing -> do
+                logWarning $ "Skipping missing media file " <> item.chatId <> " in chats of issue report " <> issueReport.id.getId
+                pure []
+              Just mediaFile -> do
+                let mediaUrl = case mediaFile.status of
+                      Just D.COMPLETED -> Just mediaFile.url
+                      Nothing -> Just mediaFile.url
+                      _ -> Nothing
+                pure [mkChatDetail item.chatId item.timestamp (mediaTypeToMessageType mediaFile._type) USER mediaUrl Nothing Nothing Nothing]
       )
       issueReport.chats
   where
@@ -2064,6 +2075,15 @@ mediaFileToTicketUri iHandle mf = do
 -------------------------------------------------------------------------
 -- Live chat (rider/driver-side) --------------------------------------
 
+-- | The 'DCM.ChatSenderType' a rider/driver's own live chat messages are
+-- stored under for the given side. Dashboard unread counts and mark-read must
+-- use this too, or driver-side messages are never seen as unread.
+chatSenderTypeFor :: Identifier -> DCM.ChatSenderType
+chatSenderTypeFor = \case
+  CUSTOMER -> DCM.SENDER_RIDER
+  DRIVER -> DCM.SENDER_DRIVER
+  IGM -> DCM.SENDER_DRIVER
+
 -- | Rider (or driver) posts a chat message against an existing issue.
 -- Enforces that the caller owns the issue before persisting. After the local
 -- ChatMessage row is written, the message is forwarded to the merchant's
@@ -2090,10 +2110,7 @@ createChatMessage personId issueReportId identifier issueHandle req = do
   now <- getCurrentTime
   msgId <- generateGUID
   let mediaIds = fromMaybe [] req.mediaFileIds
-      senderType = case identifier of
-        CUSTOMER -> DCM.SENDER_RIDER
-        DRIVER -> DCM.SENDER_DRIVER
-        IGM -> DCM.SENDER_DRIVER
+      senderType = chatSenderTypeFor identifier
       chatMsg =
         DCM.ChatMessage
           { id = msgId,
