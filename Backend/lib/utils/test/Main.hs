@@ -18,7 +18,7 @@ import Network.Wai (Application, Request, defaultRequest, pathInfo, rawPathInfo,
 import Network.Wai.Handler.Warp (testWithApplication)
 import Network.Wai.Internal (ResponseReceived (..))
 import Test.Hspec
-import Utils.Common.CrossCloudProxy (AuthRoute (..), AuthRouting (..), ForwardSecrets (..), ForwardSigning (..), LoginKind (..), LoginRoutingConfig (..), UnverifiedIdToken (..), appSecretCodeOf, authRouteOf, cloudBaseUrlsFrom, cloudOfAuthId, crossCloudProxyMiddleware, firstCompleteOwner, forwardedClientIpMiddleware, parseLoginRoutingConfig, readUnverifiedIdToken, routesLoginForCity, signForward, throttledLogger, verifyForward, xffWithClientIp)
+import Utils.Common.CrossCloudProxy (AuthRoute (..), AuthRouting (..), ForwardSecrets (..), ForwardSigning (..), LoginKind (..), LoginRoutingConfig (..), UnverifiedIdToken (..), appSecretCodeOf, authRouteOf, cloudBaseUrlsFrom, cloudOfAuthId, crossCloudProxyMiddleware, firstCompleteOwner, forwardedClientIpMiddleware, parseForwarderEnabled, parseLoginRoutingConfig, readUnverifiedIdToken, routesLoginForCity, signForward, throttledLogger, verifyForward, xffWithClientIp)
 import Utils.Common.RateLimit
 
 main :: IO ()
@@ -581,6 +581,14 @@ loginProxySpec = describe "crossCloudProxyMiddleware, logins without a token" $ 
     outcome <- throughLoginProxy routingOn secret =<< postWithBody ["v2", "auth", awsTaggedId, "verify"] clientXff otpBody
     outcome.servedHere `shouldBe` Just otpBody
     outcome.reachedGcp `shouldBe` Nothing
+  it "forwards nothing while the forwarder is off" $ do
+    outcome <- throughLoginProxyWith (Just "{\"enabled\": false}") routingOn secret =<< postWithBody ["v2", "auth", gcpTaggedId, "verify"] clientXff otpBody
+    outcome.servedHere `shouldBe` Just otpBody
+    outcome.reachedGcp `shouldBe` Nothing
+  it "reads the forwarder switch, and rejects a row without enabled" $ do
+    parseForwarderEnabled "{\"enabled\": false}" `shouldBe` Right False
+    parseForwarderEnabled "{\"enabled\": true}" `shouldBe` Right True
+    parseForwarderEnabled "{\"enable\": false}" `shouldSatisfy` either (const True) (const False)
   it "never forwards a login another cloud already forwarded" $ do
     req <- postWithBody ["v2", "auth"] clientXff loginBody
     outcome <- throughLoginProxy routingOn secret req {requestHeaders = ("x-ny-forwarded-from", "GCP") : requestHeaders req}
@@ -610,7 +618,10 @@ data ProxyTestEnv = ProxyTestEnv
 -- the routing switch and signing secret given. Every login belongs to city @moc-1@ on
 -- GCP, a local server that records what reaches it.
 throughLoginProxy :: Text -> Maybe ByteString -> Request -> IO LoginProxyOutcome
-throughLoginProxy routingSwitch mbSecret req = do
+throughLoginProxy = throughLoginProxyWith Nothing
+
+throughLoginProxyWith :: Maybe Text -> Text -> Maybe ByteString -> Request -> IO LoginProxyOutcome
+throughLoginProxyWith forwarderSwitch routingSwitch mbSecret req = do
   servedRef <- newIORef Nothing
   gcpRef <- newIORef Nothing
   lookupsRef <- newIORef []
@@ -632,7 +643,8 @@ throughLoginProxy routingSwitch mbSecret req = do
               resolveAuthOwner = \_ lookupBody -> do
                 liftIO $ modifyIORef' lookupsRef (lookupBody :)
                 pure (Just ("moc-1", (GCP, gcpUrl))),
-              resolveCloudOwner = \cloud -> pure (if cloud == GCP then Just (GCP, gcpUrl) else Nothing)
+              resolveCloudOwner = \cloud -> pure (if cloud == GCP then Just (GCP, gcpUrl) else Nothing),
+              loadForwarderConfig = pure forwarderSwitch
             }
         signing = ForwardSigning (ForwardSecrets mbSecret Nothing) 3
     R.withFlowRuntime Nothing $ \flowRt -> do

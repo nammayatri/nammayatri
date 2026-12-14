@@ -41,6 +41,7 @@ import Utils.Common.CrossCloudProxy.SignedClientIp
 
 -- | Forwards a UI request landing on the wrong cloud to the cloud owning the
 -- person's merchant operating city and relays the response back verbatim.
+-- The @cross_cloud_forwarder@ system config turns all forwarding off.
 -- Resolution errors fail open (request served locally); once the forward is
 -- attempted there is no local fallback — a failed forward responds 502, so a
 -- non-idempotent operation can never execute on both clouds.
@@ -58,22 +59,25 @@ crossCloudProxyMiddleware ::
 crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigning resolveOwner authRouting app req respond
   | not isEligiblePath = app req respond
   | isJust (lookup forwardedFromHeader (Wai.requestHeaders req)) = app req respond
-  | otherwise =
-    case lookup "token" (Wai.requestHeaders req) of
-      Nothing
-        | Just authRoute <- authRouteOf req -> routeLogin authRoute
-      Nothing -> app req respond
-      Just token -> do
-        mbTarget <-
-          runFlowR flowRt appEnv (withLogTag "CrossCloudProxy" $ resolveOwner (TE.decodeUtf8With TE.lenientDecode token))
-            `catch` \(SomeException _) -> pure Nothing
-        case mbTarget of
-          Just (ownerCloud, ownerUrl)
-            | isOtherCloud ownerCloud -> do
-              -- Token calls are forwarded as before, signed when possible.
-              clientIpHeaders <- signedClientIpHeaders forwardSigning podCloud req
-              forward clientIpHeaders Nothing ownerCloud ownerUrl
-          _ -> app req respond
+  | otherwise = do
+    forwarderOn <- loadForwarderSwitch
+    if not forwarderOn
+      then app req respond
+      else case lookup "token" (Wai.requestHeaders req) of
+        Nothing
+          | Just authRoute <- authRouteOf req -> routeLogin authRoute
+        Nothing -> app req respond
+        Just token -> do
+          mbTarget <-
+            runFlowR flowRt appEnv (withLogTag "CrossCloudProxy" $ resolveOwner (TE.decodeUtf8With TE.lenientDecode token))
+              `catch` \(SomeException _) -> pure Nothing
+          case mbTarget of
+            Just (ownerCloud, ownerUrl)
+              | isOtherCloud ownerCloud -> do
+                -- Token calls are forwarded as before, signed when possible.
+                clientIpHeaders <- signedClientIpHeaders forwardSigning podCloud req
+                forward clientIpHeaders Nothing ownerCloud ownerUrl
+            _ -> app req respond
   where
     isEligiblePath = case Wai.pathInfo req of
       (firstSegment : _) -> firstSegment `elem` uiPrefixes
@@ -104,6 +108,11 @@ crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigni
             (loginBody, bufferedReq) <- bufferRequestBody req
             mbOwner <- maybe (pure Nothing) ownerOfTaggedId (appSecretCodeOf loginBody)
             forwardLoginOrServe mbOwner bufferedReq (Just loginBody)
+
+    -- A missing row or a failed read leaves the forwarder on.
+    loadForwarderSwitch =
+      fromMaybe True
+        <$> runLookup flowRt appEnv (Just <$> (authRouting.loadForwarderConfig >>= decodeForwarderConfig))
 
     -- Routing switch, cached by the app, so no restart to turn it off. Any failure = off.
     loadRoutingConfig =
@@ -181,8 +190,18 @@ crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigni
 data AuthRouting env = AuthRouting
   { loadLoginRoutingConfig :: FlowR env (Maybe Text),
     resolveAuthOwner :: LoginKind -> LBS.ByteString -> FlowR env (Maybe (Text, (CloudType, BaseUrl))),
-    resolveCloudOwner :: CloudType -> FlowR env (Maybe (CloudType, BaseUrl))
+    resolveCloudOwner :: CloudType -> FlowR env (Maybe (CloudType, BaseUrl)),
+    loadForwarderConfig :: FlowR env (Maybe Text)
   }
+
+decodeForwarderConfig :: HasLog env => Maybe Text -> FlowR env Bool
+decodeForwarderConfig = \case
+  Nothing -> pure True
+  Just raw -> case parseForwarderEnabled raw of
+    Right isEnabled -> pure isEnabled
+    Left err -> do
+      logError $ "Cross-cloud forwarder stays on: system config " <> forwarderConfigId <> " is invalid: " <> T.pack err
+      pure True
 
 -- | Parses the switch; invalid = off (and logged).
 decodeLoginRoutingConfig :: HasLog env => Maybe Text -> FlowR env LoginRoutingConfig

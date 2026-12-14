@@ -45,7 +45,7 @@ import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 crossCloudProxy :: Http.Manager -> CCP.ForwardSigning -> Env -> Wai.Middleware
 crossCloudProxy manager forwardSigning env =
   case env.appEnv.cloudType of
-    Just podCloud | podCloud /= UNAVAILABLE -> CCP.crossCloudProxyMiddleware env.flowRuntime env.appEnv podCloud [UI.uiApiPrefix] manager forwardSigning resolveOwner (CCP.AuthRouting loadLoginRoutingConfig resolveAuthOwner resolveCloudOwner)
+    Just podCloud | podCloud /= UNAVAILABLE -> CCP.crossCloudProxyMiddleware env.flowRuntime env.appEnv podCloud [UI.uiApiPrefix] manager forwardSigning resolveOwner (CCP.AuthRouting loadLoginRoutingConfig resolveAuthOwner resolveCloudOwner loadForwarderConfig)
     _ -> identity
 
 resolveOwner :: Text -> Flow (Maybe (CloudType, BaseUrl))
@@ -66,6 +66,12 @@ data AuthRoutingReq = AuthRoutingReq
 instance FromJSON AuthRoutingReq where
   parseJSON = A.withObject "AuthRoutingReq" $ \obj ->
     AuthRoutingReq <$> obj A..:? "identifierType" <*> obj A..: "merchantId" <*> obj A..:? "merchantOperatingCity"
+
+-- | Forwarder switch, cached 30s, so a change needs no restart.
+loadForwarderConfig :: Flow (Maybe Text)
+loadForwarderConfig =
+  IM.withInMemCache [CQMOC.crossCloudProxyCacheKeyPrefix, CCP.forwarderConfigId] 30 $
+    QSC.findById CCP.forwarderConfigId
 
 -- | Login routing switch, cached 30s, so a change needs no restart.
 loadLoginRoutingConfig :: Flow (Maybe Text)
