@@ -16,6 +16,7 @@ module Domain.Action.Internal.PopulateTipAmount where
 
 import qualified Data.Aeson as Aeson
 import qualified Data.List as List
+import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import Data.Time hiding (secondsToNominalDiffTime)
 import qualified Domain.Types.Booking as Fields
@@ -32,12 +33,14 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance (AccountRole (..), FinanceCtx, transfer)
+import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as FITxn
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import qualified Lib.Finance.FinanceM as Fields
 import qualified Lib.Finance.Invoice.Interface as InvoiceI
 import qualified Lib.Finance.Invoice.Service as InvoiceSvc
 import qualified Lib.Finance.Ledger.Service as LedgerSvc
+import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTax
 import qualified SharedLogic.Finance.InvoiceRegeneration as InvoiceRegen
 import SharedLogic.Finance.PostActions (runFinance)
 import qualified SharedLogic.Finance.Wallet as Wallet
@@ -129,7 +132,14 @@ populateTipAmount rideId tipAmount apiKey = ActorInfo.withRequestIdActorInfo $ d
                     -- Avoid duplicate Tip rows if this is run multiple times
                     nonTipLineItems = List.filter (\li -> li.descriptionType /= Just InvoiceI.Tip) priorLineItems
                     newLineItems = nonTipLineItems <> [tipLineItem]
-                    newInvoiceInput = invoiceToInput priorInv ctx newLineItems
+                -- Rebuild taxableBaseByEntryRef from the prior invoice's ITT
+                -- rows so the regenerated invoice carries the same per-component
+                -- taxable base as the original ride end. Otherwise the writer
+                -- falls back to its legacy formula (totalAmount − entry.amount
+                -- − extCharges), which bloats taxable_value on multi-component
+                -- invoices and drifts the per-row gst_rate from the real rate.
+                priorBaseByRef <- rebuildTaxableBaseByEntryRef priorInv.invoiceNumber
+                let newInvoiceInput = invoiceToInput priorInv ctx newLineItems priorBaseByRef
                     -- Exclude any prior Tips entries — the new Tips entry supersedes them.
                     -- (Handles the case where a pre-ride Tip entry was created at ride end.)
                     priorEntryIds = map (.id) $ List.filter (\e -> e.referenceType /= Wallet.walletReferenceTips) priorCtx.priorEntries
@@ -167,8 +177,20 @@ populateTipAmount rideId tipAmount apiKey = ActorInfo.withRequestIdActorInfo $ d
         | otherwise -> error "PopulateTipAmount.parseLineItems: prior invoice has line item without typed itemType"
       Aeson.Error err -> error $ "PopulateTipAmount.parseLineItems: prior invoice lineItems failed to decode: " <> T.pack err
 
-    invoiceToInput :: FInvoice.Invoice -> FinanceCtx -> [InvoiceI.InvoiceLineItem] -> InvoiceI.InvoiceInput
-    invoiceToInput inv ctx lineItems =
+    -- Each ITT row stamps its originating ledger-entry referenceType on write
+    -- (Invoice.Service). Direct read — no matching by tax amount (which
+    -- collides when two components produce equal amounts at different rates).
+    -- Sibling entries sharing a ref (collected + subsidy on a fixed-price
+    -- ride) sum their slices back to the base via fromListWith (+). Rows
+    -- written before this column existed have referenceType = Nothing; those
+    -- entries fall through to the writer's legacy formula on the new invoice.
+    rebuildTaxableBaseByEntryRef :: Text -> Flow (M.Map Text HighPrecMoney)
+    rebuildTaxableBaseByEntryRef priorInvoiceNumber = do
+      (priorItts :: [FITxn.IndirectTaxTransaction]) <- QIndirectTax.findByInvoiceNumber (Just priorInvoiceNumber)
+      pure $ M.fromListWith (+) [(ref, itt.taxableValue) | itt <- priorItts, Just ref <- [itt.referenceType]]
+
+    invoiceToInput :: FInvoice.Invoice -> FinanceCtx -> [InvoiceI.InvoiceLineItem] -> M.Map Text HighPrecMoney -> InvoiceI.InvoiceInput
+    invoiceToInput inv ctx lineItems taxableBaseByEntryRef' =
       InvoiceI.InvoiceInput
         { invoiceType = inv.invoiceType,
           entityReferenceId = inv.entityReferenceId,
@@ -197,6 +219,7 @@ populateTipAmount rideId tipAmount apiKey = ActorInfo.withRequestIdActorInfo $ d
           tanOfDeductee = Nothing,
           lineItems = lineItems,
           gstBreakdown = Nothing, -- regeneration: tax already booked at original ride end
+          taxableBaseByEntryRef = taxableBaseByEntryRef',
           currency = inv.currency,
           dueAt = inv.dueAt,
           merchantId = inv.merchantId,

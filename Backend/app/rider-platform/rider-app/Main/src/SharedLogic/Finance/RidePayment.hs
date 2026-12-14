@@ -179,6 +179,7 @@ import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransactionExtra as QIndirectTaxExtra
 import qualified Lib.Finance.Storage.Queries.Invoice as QInvoice
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QInvoiceExtra
+import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
 import qualified Lib.Finance.Utils.GstBreakdown as GstBreakdown
 import qualified SharedLogic.InvoiceEmailSchedule as SInvoiceEmailSchedule
 import qualified Tools.Fields as Fields
@@ -915,6 +916,7 @@ buildRidePaymentInvoiceConfig ctx taxRegime gstRates rideFare taxAmount tollFare
                 mkDeductionLineItem "Discount" OfferDiscount offerDiscountAmount False
               ],
           gstBreakdown = invoiceGstBreakdown taxRegime gstRates (preDiscountTax + tollTaxAmount + parkingChargeTax + airportEntryFeeTax + cancellationTax + paymentChargeTax),
+          taxableBaseByEntryRef = mempty, -- BAP: no ITT writes on rider-side invoice; fallback is fine
           isVat = taxRegime == Tax.VAT,
           issuedToTaxNo = Nothing,
           issuedByTaxNo = Nothing,
@@ -1253,6 +1255,7 @@ createPendingCancellationFeeLedger ctx taxRegime gstRates cancellationFee cancel
               ],
           referenceId = Just ctx.referenceId,
           gstBreakdown = invoiceGstBreakdown taxRegime gstRates (cancellationGST + paymentChargeVat),
+          taxableBaseByEntryRef = mempty, -- BAP: no ITT writes on rider-side invoice; fallback is fine
           isVat = taxRegime == Tax.VAT,
           issuedToTaxNo = Nothing,
           issuedByTaxNo = Nothing,
@@ -1400,7 +1403,11 @@ regenerateRideTipInvoice rideId tipAmount = do
                     itemType = Just Adjustment
                   }
               newLineItems = priorLineItems <> [tipLineItem]
-          priorTaxTxn <- listToMaybe <$> QIndirectTaxExtra.findByInvoiceNumbers [priorInv.invoiceNumber]
+          -- Summarise the prior invoice's ITT rows into an invoice-level view:
+          -- each row now carries only a scaled slice of the breakdown, so a
+          -- single-row pick would produce a partial GST breakdown on the
+          -- regenerated invoice.
+          priorTaxTxn <- summariseInvoiceTaxTxns <$> QIndirectTaxExtra.findByInvoiceNumbers [priorInv.invoiceNumber]
           let priorIsVat = maybe False (\txn -> txn.totalGstAmount == 0 && fromMaybe 0 txn.totalTaxAmount > 0) priorTaxTxn
               priorGstBreakdown = (\txn -> GstAmountBreakdown {cgstAmount = Just txn.cgstAmount, sgstAmount = Just txn.sgstAmount, igstAmount = Just txn.igstAmount}) <$> mfilter (const (not priorIsVat)) priorTaxTxn
           -- Step 4: create the new invoice first — only void old one after success
@@ -1433,6 +1440,7 @@ regenerateRideTipInvoice rideId tipAmount = do
                   tanOfDeductee = Nothing,
                   lineItems = newLineItems,
                   gstBreakdown = priorGstBreakdown,
+                  taxableBaseByEntryRef = mempty, -- regenerated invoice; fallback formula kept
                   currency = priorInv.currency,
                   dueAt = priorInv.dueAt,
                   merchantId = priorInv.merchantId,
@@ -1508,6 +1516,7 @@ createRefundInvoice rideId refundsRequestId splits = do
               tanOfDeductee = Nothing,
               lineItems = lineItems,
               gstBreakdown = Nothing,
+              taxableBaseByEntryRef = mempty, -- refund invoice; no ITT entries written anyway
               currency = srcInv.currency,
               dueAt = srcInv.dueAt,
               merchantId = srcInv.merchantId,

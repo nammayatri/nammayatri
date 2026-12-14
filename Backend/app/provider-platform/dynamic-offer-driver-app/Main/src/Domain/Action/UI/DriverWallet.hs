@@ -1787,6 +1787,7 @@ recordAirportCashRecharge (driverId, merchantId, mocId) amount referenceId mbRea
                 referenceId = Nothing,
                 lineItems = [InvoiceLineItem {description = "Airport Cash Recharge", descriptionType = Just AirportCashRecharge, quantity = 1, unitPrice = amount, lineTotal = amount, isExternalCharge = False, groupId = Just "g-airport", itemType = Just Fare}],
                 gstBreakdown = Nothing,
+                taxableBaseByEntryRef = mempty, -- single-entry; fallback formula is correct
                 isVat = isVatMerchant transporterConfig,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,

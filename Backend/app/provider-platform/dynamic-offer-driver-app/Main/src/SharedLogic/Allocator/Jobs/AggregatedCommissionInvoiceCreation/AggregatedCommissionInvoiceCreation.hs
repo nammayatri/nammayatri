@@ -251,6 +251,7 @@ emitInvoice merchant moc sellerName sellerAddress info recipientId recipientType
                 tanOfDeductee = Nothing,
                 lineItems = concatMap flattenInvoice commissions,
                 gstBreakdown = Nothing, -- per-line VAT already booked on underlying Commission rows
+                taxableBaseByEntryRef = mempty, -- aggregated commission; no ledger entries → no ITT writes
                 currency = moc.currency,
                 dueAt = Nothing,
                 periodStart = Just pStart,

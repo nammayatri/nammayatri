@@ -278,6 +278,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
                 tanOfDeductee = Nothing,
                 lineItems = concatMap feeLineItems (zip [1 ..] (sortOn (\f -> (f.startTime, isNothing f.splitOfDriverFeeId)) invoiceableFees)),
                 gstBreakdown = gstBreakdown,
+                taxableBaseByEntryRef = mempty, -- single-entry postpaid fee; fallback formula is correct
                 currency = currency,
                 dueAt = Nothing,
                 merchantId = merchantId.getId,
@@ -318,7 +319,10 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
                       isVat = False,
                       issuedToTaxNo = gstinOfParty,
                       issuedByTaxNo = sellerGstin,
-                      taxRateOverride = planGstRate
+                      taxRateOverride = planGstRate,
+                      -- Standalone post-invoice writer (not the per-entry
+                      -- Invoice.Service loop); no ledger-entry referenceType to carry.
+                      referenceType = Nothing
                     }
               )
               `catch` (\(e :: SomeException) -> logError $ "Failed to create GST entry for postpaid fee invoice " <> inv.invoiceNumber <> ": " <> show e)

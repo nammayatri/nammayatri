@@ -31,6 +31,7 @@ data IndirectTaxTransactionT f = IndirectTaxTransactionT
     merchantId :: B.C f Kernel.Prelude.Text,
     merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
     referenceId :: B.C f Kernel.Prelude.Text,
+    referenceType :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     sacCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     saleType :: B.C f (Kernel.Prelude.Maybe Lib.Finance.Domain.Types.IndirectTaxTransaction.SaleType),
     sgstAmount :: B.C f Kernel.Types.Common.HighPrecMoney,

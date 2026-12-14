@@ -102,13 +102,16 @@ import qualified Lib.Finance.Domain.Types.Account
 import Lib.Finance.Domain.Types.DirectTaxTransaction ()
 import qualified Lib.Finance.Domain.Types.DirectTaxTransaction as FinanceDirectTax
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as FinanceIndirectTax
+import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.DirectTaxTransaction as QDirectTax
 import qualified Lib.Finance.Storage.Queries.DirectTaxTransactionExtra as QDirectTaxExtra
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTax
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransactionExtra as QIndirectTaxExtra
+import qualified Lib.Finance.Storage.Queries.Invoice as QFinanceInvoice
 import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerExtra
+import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
 import Lib.GateInfo.Geometry (pointInPolygon)
 import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import qualified Lib.Types.SpecialLocation as SL
@@ -850,9 +853,23 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
         let settledEntry = listToMaybe $ filter (\e -> isJust e.settlementStatus) walletCreditEntries
         let payStatus = settledEntry >>= (fmap show . (.settlementStatus))
         let payRef = settledEntry >>= (.settlementId)
-        -- Indirect tax (GST)
+        -- Indirect tax (GST). Summarise across all RideFare rows for the
+        -- booking: each row now carries only a scaled slice of cgst/sgst/igst
+        -- and a per-component taxable_value after the invoice service's
+        -- per-entry allocation. Keep only rows belonging to an active
+        -- (non-Voided, non-Cancelled) invoice — tip regeneration voids the
+        -- prior invoice without deleting its ITT rows and writes a fresh set
+        -- for the replacement, so summing both would double-count. Matches
+        -- the "is this invoice live" convention used by the invoice list.
         indirectTaxTxns <- QIndirectTax.findByReferenceId bookingIdStr
-        let mbRideFareTxn = listToMaybe $ filter (\txn -> txn.transactionType == FinanceIndirectTax.RideFare) indirectTaxTxns
+        bookingInvoices <- QFinanceInvoice.findByReferenceId (Just bookingIdStr)
+        let activeInvoiceNums = [inv.invoiceNumber | inv <- bookingInvoices, inv.status `notElem` [FInvoice.Voided, FInvoice.Cancelled]]
+            isFromActive mbNum = maybe False (`elem` activeInvoiceNums) mbNum
+            mbRideFareTxn =
+              summariseInvoiceTaxTxns $
+                filter
+                  (\txn -> txn.transactionType == FinanceIndirectTax.RideFare && isFromActive txn.invoiceNumber)
+                  indirectTaxTxns
         let gvRideValue = mbRideFareTxn <&> (.taxableValue)
         let gstFlag = Just (isJust mbRideFareTxn)
         let gstR = mbRideFareTxn <&> (.gstRate)

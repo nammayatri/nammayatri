@@ -33,6 +33,7 @@ module Lib.Finance.Invoice.Service
 where
 
 import qualified Data.Aeson as Aeson
+import qualified Data.Map.Strict as M
 import Domain.Types.Invoice (InvoiceType (..), IssuedToType)
 import qualified Domain.Types.Invoice as DInvoiceType
 import Kernel.Beam.Functions (ToTType' (..))
@@ -361,21 +362,65 @@ createInvoiceWithLayout layout input entryIds = do
   -- Create IndirectTaxTransaction for GST/VAT entries (toAccount is GOVERNMENT_INDIRECT)
   -- Create DirectTaxTransaction for TDS entries (toAccount is GOVERNMENT_DIRECT)
   entries <- catMaybes <$> mapM QLedger.findById entryIds
-  forM_ entries $ \entry -> do
-    mbToAccount <- QAccount.findById entry.toAccountId
+  -- Resolve to-accounts once and sum all GovtIndirect transfers up front. An
+  -- invoice can issue multiple GovtIndirect entries (e.g. RideGST +
+  -- AirportEntryFeeChargesGST on a special-zone booking, or collected +
+  -- discounted GST on a discount flow). Each ITT row's cgst/sgst/igst is a
+  -- proportional slice of the invoice breakdown, keyed off this total, so the
+  -- stored breakdowns sum back to the invoice total without double-counting.
+  entriesWithAccounts <-
+    forM entries $ \entry -> do
+      mbToAccount <- QAccount.findById entry.toAccountId
+      pure (entry, mbToAccount)
+  let invoiceTotalGovtIndirectTax =
+        sum
+          [ entry.amount
+            | (entry, Just toAcc) <- entriesWithAccounts,
+              toAcc.counterpartyType == Just GOVERNMENT_INDIRECT
+          ]
+
+      totalTaxPerReference =
+        M.fromListWith
+          (+)
+          [ (entry.referenceType, entry.amount)
+            | (entry, Just toAcc) <- entriesWithAccounts,
+              toAcc.counterpartyType == Just GOVERNMENT_INDIRECT
+          ]
+  forM_ entriesWithAccounts $ \(entry, mbToAccount) -> do
     case mbToAccount of
       Just toAccount
         | toAccount.counterpartyType == Just GOVERNMENT_INDIRECT -> do
           let extCharges = sum $ map (.lineTotal) $ filter (.isExternalCharge) input.lineItems
               txnType = invoiceTypeToTransactionType input.invoiceType
               isVat = input.isVat
+              scaledBreakdown = scaleGstBreakdown entry.amount invoiceTotalGovtIndirectTax input.gstBreakdown
+              -- Use the per-entry base when the caller provides one (multi-entry
+              -- invoices like airport rides, where each tax entry's base differs).
+              -- When multiple entries share a referenceType (e.g. collected +
+              -- subsidy splits on an online fixed-price discount) allocate the
+              -- mapped base proportionally by this entry's share of the
+              -- reference's total tax — so Σ taxable across sibling rows
+              -- recovers the full mapped base and each row's tax_rate equals
+              -- the actual component rate.
+              taxableValueForEntry =
+                case M.lookup entry.referenceType input.taxableBaseByEntryRef of
+                  Just mappedBase ->
+                    let totalForRef =
+                          fromMaybe entry.amount (M.lookup entry.referenceType totalTaxPerReference)
+                     in if totalForRef > 0
+                          then mappedBase * (entry.amount / totalForRef)
+                          else mappedBase
+                  Nothing ->
+                    -- Fallback: legacy single-entry formula (correct for
+                    -- single-entry invoices from callers that pass mempty).
+                    totalAmount - entry.amount - extCharges
               indirectTaxInput =
                 IndirectTaxInput
                   { transactionType = txnType,
                     referenceId = entry.referenceId,
-                    taxableValue = totalAmount - entry.amount - extCharges,
+                    taxableValue = taxableValueForEntry,
                     totalTaxAmount = entry.amount,
-                    gstBreakdown = input.gstBreakdown,
+                    gstBreakdown = scaledBreakdown,
                     taxCreditType = Output,
                     counterpartyId = input.issuedToId,
                     gstinOfParty = if isVat then Nothing else input.gstinOfParty,
@@ -387,7 +432,8 @@ createInvoiceWithLayout layout input entryIds = do
                     isVat = isVat,
                     issuedToTaxNo = input.issuedToTaxNo,
                     issuedByTaxNo = input.issuedByTaxNo,
-                    taxRateOverride = Nothing
+                    taxRateOverride = Nothing,
+                    referenceType = Just entry.referenceType
                   }
           void $ createIndirectTaxEntry indirectTaxInput
         | toAccount.counterpartyType == Just GOVERNMENT_DIRECT -> do
@@ -416,6 +462,22 @@ createInvoiceWithLayout layout input entryIds = do
       _ -> pure ()
 
   pure $ Right invoice
+
+scaleGstBreakdown ::
+  HighPrecMoney ->
+  HighPrecMoney ->
+  Maybe GstAmountBreakdown ->
+  Maybe GstAmountBreakdown
+scaleGstBreakdown _ 0 mbBreakdown = mbBreakdown
+scaleGstBreakdown entryAmount invoiceTotalTax mbBreakdown = do
+  breakdown <- mbBreakdown
+  let fraction = entryAmount / invoiceTotalTax
+  pure $
+    GstAmountBreakdown
+      { cgstAmount = (* fraction) <$> breakdown.cgstAmount,
+        sgstAmount = (* fraction) <$> breakdown.sgstAmount,
+        igstAmount = (* fraction) <$> breakdown.igstAmount
+      }
 
 -- | Create a standalone indirect tax (GST/VAT) transaction without an invoice.
 --   When isVat=True, GST-specific columns are zeroed out and new generic columns are populated.
@@ -477,6 +539,7 @@ createIndirectTaxEntry input = do
             externalCharges = input.externalCharges,
             merchantId = input.merchantId,
             merchantOperatingCityId = input.merchantOperatingCityId,
+            referenceType = input.referenceType,
             createdBy = Just actorInfo.actorType,
             createdById = actorInfo.actorId,
             updatedBy = Just actorInfo.actorType,
