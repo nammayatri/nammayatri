@@ -320,6 +320,14 @@ data DriverDetailsResp = DriverDetailsResp {drivers :: [DriverDetails]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DriverFleetLinkOutcome
+  = INVITED
+  | INVITE_RESENT
+  | ALREADY_IN_FLEET
+  | REQUEST_ACCEPTED
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data DriverInfo = DriverInfo
   { routeCode :: Kernel.Prelude.Text,
     driverName :: Kernel.Prelude.Text,
@@ -1041,7 +1049,7 @@ data PilotRideInfo = PilotRideInfo
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ProcessedDriverInfo = ProcessedDriverInfo {driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver, phoneNo :: Kernel.Prelude.Text}
+data ProcessedDriverInfo = ProcessedDriverInfo {driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver, phoneNo :: Kernel.Prelude.Text, fleetLink :: Kernel.Prelude.Maybe DriverFleetLinkOutcome}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
