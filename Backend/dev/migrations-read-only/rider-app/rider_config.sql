@@ -1092,3 +1092,8 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN default_otp_less_ride boolean ;
 ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_max_window_mins integer ;
 ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_arrival_alert_secs integer ;
 ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_arrival_alert_min_secs integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN metro_business_hours_enabled boolean ;
