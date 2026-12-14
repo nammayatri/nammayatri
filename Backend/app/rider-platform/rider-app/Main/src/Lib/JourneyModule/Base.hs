@@ -8,6 +8,7 @@ import qualified BecknV2.FRFS.Enums as Spec
 import qualified BecknV2.OnDemand.Enums as BecknSpec
 import qualified BecknV2.OnDemand.Enums as Enums
 import Control.Monad.Extra (mapMaybeM)
+import qualified Data.List as List
 import Domain.Action.UI.EditLocation as DEditLocation
 import qualified Domain.Action.UI.Location as DLoc
 import Domain.Action.UI.Ride as DRide
@@ -120,6 +121,7 @@ import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import qualified Storage.Queries.JourneyLegMapping as QJourneyLegMapping
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.RouteDetails as QRouteDetails
 import qualified Storage.Queries.SearchRequest as QSearchRequest
 import Tools.Error
 import Tools.Maps as Maps
@@ -169,11 +171,12 @@ init ::
   APITypes.MultimodalUserPreferences ->
   [Spec.ServiceTierType] ->
   [DFRFSQuote.FRFSQuoteType] ->
+  Bool ->
   m (Maybe (DJourney.Journey, [DJourneyLeg.JourneyLeg]))
-init journeyReq userPreferences blacklistedServiceTiers blacklistedFareQuoteTypes = do
+init journeyReq userPreferences blacklistedServiceTiers blacklistedFareQuoteTypes deferFares = do
   journeyId <- Common.generateGUID
-  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = journeyReq.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist journeyReq.merchantOperatingCityId.getId)
-  searchReq <- QSearchRequest.findById journeyReq.parentSearchId >>= fromMaybeM (SearchRequestNotFound journeyReq.parentSearchId.getId)
+  riderConfig <- measureLatency (getConfig (RiderConfigDimensions {merchantOperatingCityId = journeyReq.merchantOperatingCityId.getId}) Nothing) "JM.init getConfig RiderConfig" >>= fromMaybeM (RiderConfigDoesNotExist journeyReq.merchantOperatingCityId.getId)
+  searchReq <- measureLatency (QSearchRequest.findById journeyReq.parentSearchId) "JM.init findSearchRequest" >>= fromMaybeM (SearchRequestNotFound journeyReq.parentSearchId.getId)
   let fromLocation = searchReq.fromLocation
   let toLocation = searchReq.toLocation
   let legsWithContext = zip3 (Nothing : map Just journeyReq.legs) journeyReq.legs (map Just (KP.tail journeyReq.legs) ++ [Nothing])
@@ -183,7 +186,10 @@ init journeyReq userPreferences blacklistedServiceTiers blacklistedFareQuoteType
       "JM.init:getFare"
       ( \(idx, (mbPrev, leg, mbNext)) -> do
           let travelMode = legTripMode (straightLineDistance leg) journeyReq.maximumWalkDistance leg
-          legFare@(_, mbTotalLegFare) <- measureLatency (JLI.getFare leg.fromArrivalTime journeyReq.personId journeyReq.merchantId journeyReq.merchantOperatingCityId journeyReq.routeLiveInfo leg travelMode (Just journeyReq.parentSearchId.getId) blacklistedServiceTiers blacklistedFareQuoteTypes journeyReq.isSingleMode journeyReq.userPreferredServiceTier) ("multimodal getFare " <> show travelMode)
+          legFare@(_, mbTotalLegFare) <-
+            if deferFares
+              then pure (False, Nothing)
+              else measureLatency (JLI.getFare leg.fromArrivalTime journeyReq.personId journeyReq.merchantId journeyReq.merchantOperatingCityId journeyReq.routeLiveInfo leg travelMode (Just journeyReq.parentSearchId.getId) blacklistedServiceTiers blacklistedFareQuoteTypes journeyReq.isSingleMode journeyReq.userPreferredServiceTier) ("multimodal getFare " <> show travelMode)
           let onboardedSingleModeVehicle =
                 if DTrip.isFrfsTransitMode travelMode
                   then
@@ -201,7 +207,7 @@ init journeyReq userPreferences blacklistedServiceTiers blacklistedFareQuoteType
                           busVehicleVariant = liveInfo.busVehicleVariant
                         }
                   else Nothing
-          journeyLeg <- JL.mkJourneyLeg idx (mbPrev, leg, mbNext) fromLocation toLocation journeyReq.merchantId journeyReq.merchantOperatingCityId journeyId journeyReq.parentSearchId journeyReq.maximumWalkDistance mbTotalLegFare Nothing onboardedSingleModeVehicle ((.serviceType) <$> journeyReq.routeLiveInfo) journeyReq.busLocationData (if busEquivalent travelMode == DTrip.Bus then journeyReq.userPreferredServiceTier else Nothing)
+          journeyLeg <- measureLatency (JL.mkJourneyLeg idx (mbPrev, leg, mbNext) fromLocation toLocation journeyReq.merchantId journeyReq.merchantOperatingCityId journeyId journeyReq.parentSearchId journeyReq.maximumWalkDistance mbTotalLegFare Nothing onboardedSingleModeVehicle ((.serviceType) <$> journeyReq.routeLiveInfo) journeyReq.busLocationData (if busEquivalent travelMode == DTrip.Bus then journeyReq.userPreferredServiceTier else Nothing)) "JM.init mkJourneyLeg"
           return (legFare, journeyLeg)
       )
       (zip [0 :: Int ..] legsWithContext)
@@ -214,34 +220,185 @@ init journeyReq userPreferences blacklistedServiceTiers blacklistedFareQuoteType
       measureLatency (void $ mapConcurrentlyInChunks (length journeyLeg) "JM.init:createLeg" QJourneyLeg.create journeyLeg) "QJourneyLeg.create all legs"
       hasUserPreferredTransitTypesFlag <- hasUserPreferredTransitTypes journeyLeg userPreferences
       hasUserPreferredTransitModesFlag <- hasUserPreferredTransitModes journeyLeg userPreferences
-      journey <- JL.mkJourney journeyReq.isSingleMode searchReq.riderId journeyReq.startTime journeyReq.endTime journeyReq.estimatedDistance journeyReq.estimatedDuration journeyId journeyReq.parentSearchId journeyReq.merchantId journeyReq.merchantOperatingCityId journeyReq.legs journeyReq.maximumWalkDistance (searchReq.recentLocationId) journeyReq.relevanceScore hasUserPreferredTransitTypesFlag hasUserPreferredTransitModesFlag fromLocation toLocation
-      QJourney.create journey
+      builtJourney <- JL.mkJourney journeyReq.isSingleMode searchReq.riderId journeyReq.startTime journeyReq.endTime journeyReq.estimatedDistance journeyReq.estimatedDuration journeyId journeyReq.parentSearchId journeyReq.merchantId journeyReq.merchantOperatingCityId journeyReq.legs journeyReq.maximumWalkDistance (searchReq.recentLocationId) journeyReq.relevanceScore hasUserPreferredTransitTypesFlag hasUserPreferredTransitModesFlag fromLocation toLocation
+      let journey = if deferFares then builtJourney {DJourney.hasPreferredServiceTier = Nothing} else builtJourney
+      measureLatency (QJourney.create journey) "JM.init QJourney.create"
+      when deferFares $
+        Redis.setExp
+          (journeysFirstPricingInputKey journeyId)
+          ( JL.JourneyPricingInput
+              { journeyInitData = journeyReq,
+                journeyLegIds = map (.id) journeyLeg,
+                busTransitTypes = userPreferences.busTransitTypes,
+                subwayTransitTypes = userPreferences.subwayTransitTypes,
+                blacklistedServiceTiers = blacklistedServiceTiers,
+                blacklistedFareQuoteTypes = blacklistedFareQuoteTypes
+              }
+          )
+          journeysFirstStateExpiry
       logDebug $ "journey for multi-modal: " <> show journey
       return $ Just (journey, journeyLeg)
   where
     straightLineDistance leg = highPrecMetersToMeters $ distanceBetweenInMeters (LatLong leg.startLocation.latLng.latitude leg.startLocation.latLng.longitude) (LatLong leg.endLocation.latLng.latitude leg.endLocation.latLng.longitude)
-    hasUserPreferredTransitTypes legs userPrefs = do
-      let relevantLegs = filter (\leg -> busEquivalent leg.mode `elem` [DTrip.Bus, DTrip.Subway]) legs
-          checkLeg leg =
-            case busEquivalent leg.mode of
-              DTrip.Bus -> checkTransitType userPrefs.busTransitTypes leg.liveVehicleAvailableServiceTypes
-              DTrip.Subway -> checkTransitType userPrefs.subwayTransitTypes leg.liveVehicleAvailableServiceTypes
-              _ -> True
-      return (all checkLeg relevantLegs)
-      where
-        checkTransitType :: Maybe [Spec.ServiceTierType] -> Maybe [Spec.ServiceTierType] -> Bool
-        checkTransitType userPreferredServiceTiers availableServiceTiers =
-          case userPreferredServiceTiers of
-            Nothing -> True
-            Just preferred ->
-              case availableServiceTiers of
-                Nothing -> False
-                Just types -> any (`elem` preferred) types
+    hasUserPreferredTransitTypes legs userPrefs = return (legsMatchPreferredTransitTypes userPrefs.busTransitTypes userPrefs.subwayTransitTypes legs)
     hasUserPreferredTransitModes legs userPrefs = do
       return (all (\leg -> any (`elem` userPrefs.allowedTransitModes) [leg.mode, busEquivalent leg.mode]) legs)
 
 getJourney :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id DJourney.Journey -> m DJourney.Journey
 getJourney id = QJourney.findByPrimaryKey id >>= fromMaybeM (JourneyNotFound id.getId)
+
+legsMatchPreferredTransitTypes :: Maybe [Spec.ServiceTierType] -> Maybe [Spec.ServiceTierType] -> [DJourneyLeg.JourneyLeg] -> Bool
+legsMatchPreferredTransitTypes busTransitTypes subwayTransitTypes legs =
+  all checkLeg (filter (\leg -> busEquivalent leg.mode `elem` [DTrip.Bus, DTrip.Subway]) legs)
+  where
+    checkLeg :: DJourneyLeg.JourneyLeg -> Bool
+    checkLeg leg =
+      case busEquivalent leg.mode of
+        DTrip.Bus -> checkTransitType busTransitTypes leg.liveVehicleAvailableServiceTypes
+        DTrip.Subway -> checkTransitType subwayTransitTypes leg.liveVehicleAvailableServiceTypes
+        _ -> True
+    checkTransitType :: Maybe [Spec.ServiceTierType] -> Maybe [Spec.ServiceTierType] -> Bool
+    checkTransitType userPreferredServiceTiers availableServiceTiers =
+      case userPreferredServiceTiers of
+        Nothing -> True
+        Just preferred ->
+          case availableServiceTiers of
+            Nothing -> False
+            Just types -> any (`elem` preferred) types
+
+journeysFirstStateExpiry :: Redis.ExpirationTime
+journeysFirstStateExpiry = 21600
+
+journeysFirstPricingLockExpiry :: Redis.ExpirationTime
+journeysFirstPricingLockExpiry = 30
+
+journeysFirstPricingWait :: KP.NominalDiffTime
+journeysFirstPricingWait = 10
+
+journeysFirstStuckAfter :: KP.NominalDiffTime
+journeysFirstStuckAfter = 15
+
+journeysFirstFareStateKey :: Id Fields.SearchRequest -> Text
+journeysFirstFareStateKey searchId = "multimodal:journeysFirst:fareState:" <> searchId.getId
+
+journeysFirstPricingInputKey :: Id DJourney.Journey -> Text
+journeysFirstPricingInputKey journeyId = "multimodal:journeysFirst:pricingInput:" <> journeyId.getId
+
+journeysFirstPricingLockKey :: Id DJourney.Journey -> Text
+journeysFirstPricingLockKey journeyId = "multimodal:journeysFirst:pricingLock:" <> journeyId.getId
+
+setJourneysFirstFareState :: JL.GetFareFlow m r => Id Fields.SearchRequest -> Id DJourney.Journey -> JL.JourneyFareState -> m ()
+setJourneysFirstFareState searchId journeyId fareState = Redis.hSetExp (journeysFirstFareStateKey searchId) journeyId.getId fareState journeysFirstStateExpiry
+
+getJourneysFirstFareStates :: JL.GetFareFlow m r => Id Fields.SearchRequest -> m [(Text, JL.JourneyFareState)]
+getJourneysFirstFareStates searchId = Redis.hGetAll (journeysFirstFareStateKey searchId)
+
+getJourneysFirstFareState :: JL.GetFareFlow m r => Id Fields.SearchRequest -> Id DJourney.Journey -> m (Maybe JL.JourneyFareState)
+getJourneysFirstFareState searchId journeyId = Redis.hGet (journeysFirstFareStateKey searchId) journeyId.getId
+
+priceJourneysFirstJourney :: JL.GetFareFlow m r => Id Fields.SearchRequest -> Id DJourney.Journey -> m ()
+priceJourneysFirstJourney searchId journeyId = do
+  gotLock <- Redis.tryLockRedis (journeysFirstPricingLockKey journeyId) journeysFirstPricingLockExpiry
+  when gotLock $ do
+    result <- withTryCatch "journeysFirst:priceJourney" (priceJourneysFirstJourneyUnderLock searchId journeyId)
+    Redis.unlockRedis (journeysFirstPricingLockKey journeyId)
+    case result of
+      Left err -> logError $ "journeysFirst pricing failed for journey " <> journeyId.getId <> ": " <> show err
+      Right () -> pure ()
+
+priceJourneysFirstJourneyUnderLock :: JL.GetFareFlow m r => Id Fields.SearchRequest -> Id DJourney.Journey -> m ()
+priceJourneysFirstJourneyUnderLock searchId journeyId = do
+  mbFareState <- getJourneysFirstFareState searchId journeyId
+  whenJust mbFareState $ \fareState ->
+    when (fareState.fareStatus == JL.FARE_PENDING) $ do
+      priced <- withTryCatch "journeysFirst:computeFares" $ do
+        input <- Redis.get (journeysFirstPricingInputKey journeyId) >>= fromMaybeM (InternalError ("journeysFirst pricing input missing for journey " <> journeyId.getId))
+        measureLatency (computeJourneysFirstFares journeyId input) "journeysFirst computeFares"
+      (newStatus, notAvailableLegIds) <- case priced of
+        Right fareResult -> pure fareResult
+        Left err -> do
+          logError $ "journeysFirst fares failed for journey " <> journeyId.getId <> ": " <> show err
+          legs <- QJourneyLeg.getJourneyLegs journeyId
+          pure (JL.FARE_UNAVAILABLE, map (.id) (filter (\leg -> leg.mode /= DTrip.Walk) legs))
+      setJourneysFirstFareState searchId journeyId (JL.JourneyFareState newStatus fareState.isFirstJourney notAvailableLegIds)
+      markJourneysFirstAllLoadedIfPriced searchId
+
+computeJourneysFirstFares :: JL.GetFareFlow m r => Id DJourney.Journey -> JL.JourneyPricingInput -> m (JL.JourneyFareStatus, [Id DJourneyLeg.JourneyLeg])
+computeJourneysFirstFares journeyId input = do
+  let journeyReq = input.journeyInitData
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = journeyReq.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist journeyReq.merchantOperatingCityId.getId)
+  legFares <-
+    mapConcurrentlyInChunks
+      (length journeyReq.legs)
+      "JM.journeysFirst:getFare"
+      ( \(leg, legId) -> do
+          let travelMode = legTripMode (journeysFirstStraightLineDistance leg) journeyReq.maximumWalkDistance leg
+          legFare <- measureLatency (JLI.getFare leg.fromArrivalTime journeyReq.personId journeyReq.merchantId journeyReq.merchantOperatingCityId journeyReq.routeLiveInfo leg travelMode (Just journeyReq.parentSearchId.getId) input.blacklistedServiceTiers input.blacklistedFareQuoteTypes journeyReq.isSingleMode journeyReq.userPreferredServiceTier) ("multimodal getFare " <> show travelMode)
+          return (legId, legFare)
+      )
+      (zip journeyReq.legs input.journeyLegIds)
+  forM_ legFares $ \(legId, (_, mbLegFare)) ->
+    whenJust mbLegFare $ \legFare -> do
+      QJourneyLeg.updateEstimatedFaresAndServiceTypes (Just legFare.estimatedMinFare) (Just legFare.estimatedMaxFare) legFare.liveVehicleAvailableServiceTypes legId
+      let tierRoutes = maybe [] (concatMap (.availableRoutesInfo)) legFare.possibleRoutes
+      unless (null tierRoutes) $
+        QRouteDetails.updateAlternateShortNamesAndRouteIds (List.nub (map (.shortName) tierRoutes)) (Just (List.nub (map (.routeCode) tierRoutes))) legId.getId
+  pricedLegs <- QJourneyLeg.getJourneyLegs journeyId
+  QJourney.updateHasPreferredServiceTier (Just (legsMatchPreferredTransitTypes input.busTransitTypes input.subwayTransitTypes pricedLegs)) journeyId
+  let missingFareLegIds = [legId | (legId, (isFareMandatory, Nothing)) <- legFares, isFareMandatory]
+  return $
+    if not riderConfig.multimodalTesting && not (null missingFareLegIds)
+      then (JL.FARE_UNAVAILABLE, missingFareLegIds)
+      else (JL.FARE_READY, [])
+
+journeysFirstStraightLineDistance :: MultiModalLeg -> Meters
+journeysFirstStraightLineDistance leg = highPrecMetersToMeters $ distanceBetweenInMeters (LatLong leg.startLocation.latLng.latitude leg.startLocation.latLng.longitude) (LatLong leg.endLocation.latLng.latitude leg.endLocation.latLng.longitude)
+
+markJourneysFirstAllLoadedIfPriced :: JL.GetFareFlow m r => Id Fields.SearchRequest -> m ()
+markJourneysFirstAllLoadedIfPriced searchId = do
+  fareStates <- getJourneysFirstFareStates searchId
+  unless (any (\(_, fareState) -> fareState.fareStatus == JL.FARE_PENDING) fareStates) $
+    QSearchRequest.updateAllJourneysLoaded (Just True) searchId
+
+ensureJourneysFirstJourneyPriced :: JL.GetFareFlow m r => DJourney.Journey -> m (Maybe JL.JourneyFareState)
+ensureJourneysFirstJourneyPriced journey = do
+  let searchId = Id journey.searchRequestId
+  mbFareState <- getJourneysFirstFareState searchId journey.id
+  case mbFareState of
+    Just fareState
+      | fareState.fareStatus == JL.FARE_PENDING -> do
+        priceJourneysFirstJourney searchId journey.id
+        now <- getCurrentTime
+        waitForJourneysFirstPricing searchId journey.id (addUTCTime journeysFirstPricingWait now)
+    _ -> return mbFareState
+
+waitForJourneysFirstPricing :: JL.GetFareFlow m r => Id Fields.SearchRequest -> Id DJourney.Journey -> UTCTime -> m (Maybe JL.JourneyFareState)
+waitForJourneysFirstPricing searchId journeyId deadline = do
+  mbFareState <- getJourneysFirstFareState searchId journeyId
+  case mbFareState of
+    Just fareState
+      | fareState.fareStatus == JL.FARE_PENDING -> do
+        now <- getCurrentTime
+        if now >= deadline
+          then throwError (JourneyFarePending journeyId.getId)
+          else do
+            threadDelayMilliSec 200
+            waitForJourneysFirstPricing searchId journeyId deadline
+    _ -> return mbFareState
+
+journeysFirstMarkFareNotAvailableLegs :: Maybe JL.JourneyFareState -> [JL.LegInfo] -> [JL.LegInfo]
+journeysFirstMarkFareNotAvailableLegs Nothing legs = legs
+journeysFirstMarkFareNotAvailableLegs (Just fareState) legs =
+  map (\leg -> leg {JL.fareNotAvailable = Just (leg.journeyLegId `elem` fareState.fareNotAvailableLegIds)}) legs
+
+journeysFirstStuckJourneyIds :: UTCTime -> [(Text, JL.JourneyFareState)] -> [DJourney.Journey] -> [Id DJourney.Journey]
+journeysFirstStuckJourneyIds now fareStates journeys =
+  [ journey.id
+    | journey <- journeys,
+      Just fareState <- [KP.lookup journey.id.getId fareStates],
+      fareState.fareStatus == JL.FARE_PENDING,
+      diffUTCTime now journey.createdAt > journeysFirstStuckAfter
+  ]
 
 multiModalTravelModeToBecknVehicleCategory :: DTrip.MultimodalTravelMode -> Maybe BecknSpec.VehicleCategory
 multiModalTravelModeToBecknVehicleCategory = categoryOf . busEquivalent
@@ -764,23 +921,25 @@ addAllLegs journey mbOldJourneyLegs newJourneyLegs blacklistedServiceTiers black
   let filteredOldLegs = filter (\leg1 -> all (\leg2 -> leg1.sequenceNumber /= leg2.sequenceNumber) newJourneyLegs) oldLegs
   let allLegs = sortBy (comparing (.sequenceNumber)) (filteredOldLegs ++ newJourneyLegs)
   toLocation <- journey.toLocation & fromMaybeM (InvalidRequest "To location nothing for Journey / Parent Search Request")
-  forM_ (traverseWithTriplets allLegs) $ \(mbPrevJourneyLeg, journeyLeg, mbNextJourneyLeg) -> do
-    when (isNothing journeyLeg.legSearchId) $ do
-      -- In case of retry of this function, if search has already triggered then it will not do it again
-      case journeyLeg.mode of
-        DTrip.Taxi -> do
-          snappedLeg <- snapJourneyLegToNearestGate journeyLeg
-          let originAddress = mkAddress (mbPrevJourneyLeg >>= (.toStopDetails)) journeyLeg.mode journey.fromLocation.address
-          let destinationAddress = mkAddress (mbNextJourneyLeg >>= (.fromStopDetails)) journeyLeg.mode toLocation.address
-          void $ measureLatency (addTaxiLeg journey snappedLeg originAddress destinationAddress (upsertJourneyLegAction journeyLeg)) ("addLeg taxi " <> show journeyLeg.sequenceNumber)
-        DTrip.Metro -> do
-          void $ measureLatency (addMetroLeg journey journeyLeg (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) ("addLeg metro " <> show journeyLeg.sequenceNumber)
-        DTrip.Subway -> do
-          void $ measureLatency (addSubwayLeg journey journeyLeg (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) ("addSubwayLeg leg: " <> show journeyLeg.sequenceNumber)
-        DTrip.Walk ->
-          measureLatency (upsertJourneyLegAction journeyLeg journeyLeg.id.getId) ("addLeg walk upsert " <> show journeyLeg.sequenceNumber)
-        DTrip.Bus -> measureLatency (addBus journeyLeg) ("addLeg bus " <> show journeyLeg.sequenceNumber)
-        DTrip.SharedCab -> measureLatency (addBus journeyLeg) ("addLeg sharedCab " <> show journeyLeg.sequenceNumber)
+  let legTriplets = traverseWithTriplets allLegs
+  void $
+    flip (mapConcurrentlyInChunks (length legTriplets) "addAllLegs") legTriplets $ \(mbPrevJourneyLeg, journeyLeg, mbNextJourneyLeg) -> do
+      when (isNothing journeyLeg.legSearchId) $ do
+        -- In case of retry of this function, if search has already triggered then it will not do it again
+        case journeyLeg.mode of
+          DTrip.Taxi -> do
+            snappedLeg <- snapJourneyLegToNearestGate journeyLeg
+            let originAddress = mkAddress (mbPrevJourneyLeg >>= (.toStopDetails)) journeyLeg.mode journey.fromLocation.address
+            let destinationAddress = mkAddress (mbNextJourneyLeg >>= (.fromStopDetails)) journeyLeg.mode toLocation.address
+            void $ measureLatency (addTaxiLeg journey snappedLeg originAddress destinationAddress (upsertJourneyLegAction journeyLeg)) ("addLeg taxi " <> show journeyLeg.sequenceNumber)
+          DTrip.Metro -> do
+            void $ measureLatency (addMetroLeg journey journeyLeg (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) ("addLeg metro " <> show journeyLeg.sequenceNumber)
+          DTrip.Subway -> do
+            void $ measureLatency (addSubwayLeg journey journeyLeg (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) ("addSubwayLeg leg: " <> show journeyLeg.sequenceNumber)
+          DTrip.Walk ->
+            measureLatency (upsertJourneyLegAction journeyLeg journeyLeg.id.getId) ("addLeg walk upsert " <> show journeyLeg.sequenceNumber)
+          DTrip.Bus -> measureLatency (addBus journeyLeg) ("addLeg bus " <> show journeyLeg.sequenceNumber)
+          DTrip.SharedCab -> measureLatency (addBus journeyLeg) ("addLeg sharedCab " <> show journeyLeg.sequenceNumber)
   where
     addBus journeyLeg = void $ addBusLeg journey journeyLeg journeyLeg.userBookedBusServiceTierType (upsertJourneyLegAction journeyLeg) blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass
     upsertJourneyLegAction :: JL.SearchRequestFlow m r c => DJourneyLeg.JourneyLeg -> Text -> m ()
