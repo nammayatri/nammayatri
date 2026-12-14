@@ -57,7 +57,6 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Queries.SpecialLocation as QSL
 import qualified Lib.Types.GateInfoExtra as GIE
 import qualified Lib.Types.SpecialLocation as SL
-import qualified SharedLogic.Booking as SLB
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Clickhouse.SearchRequest as CHSearchRequest
@@ -201,7 +200,6 @@ tripCategoryKind = \case
   Delivery _ -> "Delivery"
   EasyBooking _ -> "EasyBooking"
   IntercityRental _ _ -> "IntercityRental"
-  SharedRoute _ -> "SharedRoute"
 
 matchesTripCategory :: Maybe Text -> TripCategory -> Bool
 matchesTripCategory mbKind tripCategory = all (== tripCategoryKind tripCategory) mbKind
@@ -381,7 +379,7 @@ zoneRequestRows ctx windowMin = do
               { searchRequest = sr,
                 state = reqState,
                 attempts = 1 + maximum (0 : map (.tryRepeatCounter) srTries),
-                hasLiveBooking = any (\b -> b.status `notElem` SLB.replacedBookingStatuses) mbLatestBooking,
+                hasLiveBooking = any (\b -> b.status /= SRB.REALLOCATED) mbLatestBooking,
                 riderName = sr.riderName <|> ((.riderName) =<< mbLatestBooking),
                 vehicleServiceTier = ((.vehicleServiceTier) <$> mbLatestBooking) <|> ((.tryServiceTier) =<< mbLatestTry),
                 vehicleServiceTierName = ((.vehicleServiceTierName) <$> mbLatestBooking) <|> ((.tryServiceTierName) =<< mbLatestTry)
@@ -390,7 +388,7 @@ zoneRequestRows ctx windowMin = do
   pure (rows, isPartial || triesCut)
 
 -- | Where a transaction stands. The booking decides once there is one; until then the latest search try.
--- A reallocated (or rescheduled) booking means the transaction is searching again: the search try made
+-- A reallocated booking means the transaction is searching again: the search try made
 -- after that booking decides, and until it shows up the transaction is looking for a driver (the try
 -- from before the booking says COMPLETED, which is no longer true). A dynamic-offer booking reused by
 -- BPP reallocation (enableBppReallocation) goes back to NEW and gets a new search try, made after the
@@ -398,7 +396,7 @@ zoneRequestRows ctx windowMin = do
 requestState :: UTCTime -> Maybe CHSearchTry.ZoneSearchTry -> Maybe QBookingLite.BookingLite -> Maybe Common.ZoneRequestState
 requestState now mbLatestTry = \case
   Just booking
-    | booking.status `elem` SLB.replacedBookingStatuses ->
+    | booking.status == SRB.REALLOCATED ->
       Just . maybe Common.LOOKING_FOR_DRIVER tryState $ mfilter (\searchTry -> searchTry.tryCreatedAt > booking.createdAt) mbLatestTry
     | otherwise -> Just $ case booking.status of
       SRB.CANCELLED -> Common.CANCELLED
