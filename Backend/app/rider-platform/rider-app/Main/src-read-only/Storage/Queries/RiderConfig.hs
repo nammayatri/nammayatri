@@ -49,7 +49,8 @@ findExotelAppletMappingByMOCID merchantOperatingCityId = do findOneWithKV [Se.Is
 updateAppAttestationConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -61,7 +62,9 @@ updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
 updateCallingConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateCallingConfig enableShareNumberWithDriver pushConsentToBpp merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV

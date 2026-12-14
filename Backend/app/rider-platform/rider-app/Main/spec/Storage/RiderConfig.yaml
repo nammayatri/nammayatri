@@ -75,6 +75,8 @@ RiderConfig:
       enum: "STRAIGHT_LINE,MAPS"
     ExternalSOSFlow:
       enum: "ERSS,GJ112,Trinity"
+    SharedCabCallMode:
+      enum: "MASKED,DIRECT"
     # Corporate shuttle per-city timings, all in seconds before the rider boards (their stop's time on their trip), and
     # the seats on one shuttle. Every field but confirmBeforeSec and planner is required: a city without this config cannot plan or show shuttle
     # rides.
