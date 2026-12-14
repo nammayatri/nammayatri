@@ -381,7 +381,8 @@ createInvoiceWithLayout layout input entryIds = do
                     merchantOperatingCityId = input.merchantOperatingCityId,
                     isVat = isVat,
                     issuedToTaxNo = input.issuedToTaxNo,
-                    issuedByTaxNo = input.issuedByTaxNo
+                    issuedByTaxNo = input.issuedByTaxNo,
+                    taxRateOverride = Nothing
                   }
           void $ createIndirectTaxEntry indirectTaxInput
         | toAccount.counterpartyType == Just GOVERNMENT_DIRECT -> do
@@ -439,7 +440,7 @@ createIndirectTaxEntry input = do
                     fromMaybe 0 defaultBreakdown.sgstAmount,
                     fromMaybe 0 defaultBreakdown.igstAmount
                   )
-      computedTaxRate = if input.taxableValue > 0 then realToFrac (taxAmount / input.taxableValue) * 100.0 else 0.0
+      computedTaxRate = fromMaybe (if input.taxableValue > 0 then realToFrac (taxAmount / input.taxableValue) * 100.0 else 0.0) input.taxRateOverride
       saleType = if input.isVat then Nothing else Just (if isJust input.gstinOfParty then B2B else B2C)
       taxTxn =
         IndirectTaxTransaction
@@ -587,6 +588,7 @@ findByIssuedTo = QInvoice.findByIssuedTo
 invoiceTypeToTransactionType :: InvoiceType -> TransactionType
 invoiceTypeToTransactionType invoiceType = case invoiceType of
   SubscriptionPurchase -> Subscription
+  SubscriptionFee -> Subscription
   Ride -> IndirectTax.RideFare
   RideCancellation -> Cancellation
   Commission -> BuyerCommission
@@ -597,6 +599,7 @@ invoiceTypeToTransactionType invoiceType = case invoiceType of
 invoiceTypeToDirectTransactionType :: InvoiceType -> DirectTax.TransactionType
 invoiceTypeToDirectTransactionType invoiceType = case invoiceType of
   SubscriptionPurchase -> DirectTax.Subscription
+  SubscriptionFee -> DirectTax.Subscription
   Ride -> DirectTax.RideFare
   RideCancellation -> DirectTax.Cancellation
   Commission -> DirectTax.BuyerCommission
@@ -619,6 +622,7 @@ sacCodeForTransactionType = \case
 invoiceTypeToPurpose :: InvoiceType -> Text
 invoiceTypeToPurpose = \case
   SubscriptionPurchase -> purposeSubscription
+  SubscriptionFee -> purposeSubscription -- postpaid fees share the subscription invoice-number series
   Ride -> purposeRideFare
   RideCancellation -> purposeCancellation
   Commission -> purposeCommission

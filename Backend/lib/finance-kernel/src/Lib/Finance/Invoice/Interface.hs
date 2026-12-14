@@ -61,6 +61,8 @@ data LineItemDescription
   | WalletTopup
   | AirportCashRecharge
   | CashbackOffer
+  | GovernmentCharges
+  | RoundOff
   | OfferDiscount
   | RideFareRefund
   | RideFareRefundTax
@@ -176,7 +178,8 @@ data IndirectTaxInput = IndirectTaxInput
     -- VAT integration fields
     isVat :: Bool,
     issuedToTaxNo :: Maybe Text,
-    issuedByTaxNo :: Maybe Text
+    issuedByTaxNo :: Maybe Text,
+    taxRateOverride :: Maybe Double
   }
   deriving (Eq, Show, Generic)
 
