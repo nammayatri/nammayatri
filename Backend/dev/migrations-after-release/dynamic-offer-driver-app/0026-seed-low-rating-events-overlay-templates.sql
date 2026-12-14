@@ -16,12 +16,13 @@
 INSERT INTO atlas_driver_offer_bpp.merchant_overlay
   (id, merchant_id, merchant_operating_city_id, overlay_key, language, title, description, ok_button_text)
 SELECT gen_random_uuid()::text,
-       (SELECT merchant_id FROM atlas_driver_offer_bpp.merchant_operating_city ORDER BY id LIMIT 1),
+       city.merchant_id,
        'default', texts.overlay_key, texts.language, texts.title, texts.description, texts.ok_button_text
 FROM (VALUES
     ('LOW_RATING_NUDGE_EVENTS', 'ENGLISH', 'Your ratings are dropping', 'Riders rated some of your recent rides low. Good service keeps your account in good standing.', 'Ok, Got it'),
     ('LOW_RATING_WARN_EVENTS', 'ENGLISH', 'Warning!', 'Too many low ratings in your recent rides. Continuing may get your account blocked.', 'Ok, Got it')
 ) AS texts(overlay_key, language, title, description, ok_button_text)
+CROSS JOIN (SELECT merchant_id FROM atlas_driver_offer_bpp.merchant_operating_city ORDER BY id LIMIT 1) AS city
 WHERE NOT EXISTS (
     SELECT 1 FROM atlas_driver_offer_bpp.merchant_overlay existing
     WHERE existing.merchant_operating_city_id = 'default'
