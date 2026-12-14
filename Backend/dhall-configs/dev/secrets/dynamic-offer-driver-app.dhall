@@ -33,6 +33,7 @@ in  { dbUserId = "atlas_driver_offer_bpp_user"
     , clickHousePassword = ""
     , locDBUserId = "atlas_person_location_user"
     , locationTrackingServiceKey = "ae288466-2add-11ee-be56-0242ac120002"
+    , voiceAssistantServiceKey = "5b9f2c1e-7d4a-4e8b-9c3f-1a2b3c4d5e02"
     , appBackendApikey = "test-bap-api-key"
     , internalKey = "test-bpp-api-key"
     , ondcTokenMap
