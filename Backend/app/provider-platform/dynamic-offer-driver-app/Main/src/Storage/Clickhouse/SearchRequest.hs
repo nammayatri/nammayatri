@@ -36,8 +36,7 @@ data SearchRequestT f = SearchRequestT
     pickupZoneGateId :: C f (Maybe Text),
     riderId :: C f (Maybe Text),
     startTime :: C f (Maybe UTCTime),
-    createdAt :: C f UTCTime,
-    sign :: C f Int
+    createdAt :: C f UTCTime
   }
   deriving (Generic)
 
@@ -59,17 +58,13 @@ searchRequestTTable =
       pickupZoneGateId = "pickup_zone_gate_id",
       riderId = "rider_id",
       startTime = "start_time",
-      createdAt = "created_at",
-      sign = "sign"
+      createdAt = "created_at"
     }
 
 type SearchRequest = SearchRequestT Identity
 
 $(TH.mkClickhouseInstances ''SearchRequestT 'SELECT_FINAL_MODIFIER)
 
--- | The city's searches created since @since@, newest first, at most @limit@, and whether the read
--- reached @limit@. search_request is a
--- collapsing table: only rows with sign 1 are live.
 findAllByCitySince ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Id DMOC.MerchantOperatingCity ->
@@ -87,7 +82,6 @@ findAllByCitySince merchantOpCityId since limit =
             ( \searchRequest ->
                 searchRequest.merchantOperatingCityId CH.==. Just merchantOpCityId
                   CH.&&. searchRequest.createdAt >=. since
-                  CH.&&. searchRequest.sign CH.==. 1
             )
             (CH.all_ @CH.APP_SERVICE_CLICKHOUSE searchRequestTTable)
 
