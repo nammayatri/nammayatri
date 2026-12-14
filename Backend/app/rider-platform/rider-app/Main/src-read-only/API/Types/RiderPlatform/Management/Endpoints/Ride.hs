@@ -221,6 +221,7 @@ data RideInfoRes = RideInfoRes
     fareProductType :: Domain.Types.FareProductType,
     tripCategory :: Domain.Types.TripCategory,
     endOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    returnOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     estimateFareBP :: Kernel.Prelude.Maybe [EstimateBreakup],
     merchantOperatingCityId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     estimatedDistance :: Kernel.Prelude.Maybe Kernel.Types.Distance.HighPrecMeters,
