@@ -49,7 +49,8 @@ findExotelAppletMappingByMOCID merchantOperatingCityId = do findOneWithKV [Se.Is
 updateAppAttestationConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -61,7 +62,9 @@ updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
 updateCallingConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateCallingConfig enableShareNumberWithDriver pushConsentToBpp merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -130,6 +133,7 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.dailyMinRidesForNudging dailyMinRidesForNudging,
       Se.Set Beam.dailyOffenceSuspensionTimeHours dailyOffenceSuspensionTimeHours,
       Se.Set Beam.dashboardMediaFileUrlPattern dashboardMediaFileUrlPattern,
+      Se.Set Beam.defaultOtpLessRide defaultOtpLessRide,
       Se.Set Beam.defaultServiceTierOrderConfig (Just defaultServiceTierOrderConfig),
       Se.Set Beam.distanceToNearestStopThreshold distanceToNearestStopThreshold,
       Se.Set Beam.distanceWeightage distanceWeightage,
@@ -386,6 +390,7 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             dailyMinRidesForNudging = dailyMinRidesForNudging,
             dailyOffenceSuspensionTimeHours = dailyOffenceSuspensionTimeHours,
             dashboardMediaFileUrlPattern = dashboardMediaFileUrlPattern,
+            defaultOtpLessRide = defaultOtpLessRide,
             defaultServiceTierOrderConfig = fromMaybe Domain.Types.ServiceTierType.allServiceTiersTypes defaultServiceTierOrderConfig,
             distanceToNearestStopThreshold = distanceToNearestStopThreshold,
             distanceWeightage = distanceWeightage,
@@ -639,6 +644,7 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.dailyMinRidesForNudging = dailyMinRidesForNudging,
         Beam.dailyOffenceSuspensionTimeHours = dailyOffenceSuspensionTimeHours,
         Beam.dashboardMediaFileUrlPattern = dashboardMediaFileUrlPattern,
+        Beam.defaultOtpLessRide = defaultOtpLessRide,
         Beam.defaultServiceTierOrderConfig = Just defaultServiceTierOrderConfig,
         Beam.distanceToNearestStopThreshold = distanceToNearestStopThreshold,
         Beam.distanceWeightage = distanceWeightage,

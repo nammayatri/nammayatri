@@ -333,6 +333,7 @@ RiderConfig:
     minDistanceBetweenStops: Maybe Meters # One-way stop changes: a new stop closer than this (straight line) to the point before or after it on the trip is refused; Nothing = 10 m, 0 = no check
     enableShareNumberWithDriver: Maybe Bool
     pushConsentToBpp: Maybe Bool
+    defaultOtpLessRide: Maybe Bool # true = no ride OTP needed, unless the rider chose to keep it; Nothing = OTP needed
     nearbyBusMaxTimeThreshold: Maybe Int
     specialVehicleNotificationConfigs: "Maybe [SpecialVehicleNotificationConfig]"
     offerListCacheVersion: Maybe Text

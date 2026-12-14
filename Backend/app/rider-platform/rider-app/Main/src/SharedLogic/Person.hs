@@ -14,9 +14,11 @@
 
 module SharedLogic.Person where
 
+import Control.Applicative ((<|>))
 import Data.Time hiding (getCurrentTime)
 import Data.Time.Calendar.WeekDate
 import qualified Domain.Action.UI.PersonDefaultEmergencyNumber as DPDEN
+import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingStatus as DB
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -62,6 +64,15 @@ riderPersonToSafetySettingsPersonDefaults person =
       safetyCenterDisabledOnDate = person.safetyCenterDisabledOnDate,
       shareTripWithEmergencyContactOption = DPDEN.toSafetyRideShare <$> person.shareTripWithEmergencyContactOption
     }
+
+-- | Whether the ride starts without the ride OTP: always for meter rides, else the rider's own
+-- choice, else the default of the booking's city.
+isOtpLessRide :: (CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> Maybe Bool -> m Bool
+isOtpLessRide booking riderChoice = case booking.bookingDetails of
+  DRB.MeterRideDetails _ -> pure True
+  _ -> do
+    mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+    pure $ fromMaybe False (riderChoice <|> (mbRiderConfig >>= (.defaultOtpLessRide)))
 
 backfillPersonStats :: (EsqDBFlow m r, EsqDBReplicaFlow m r, CacheFlow m r, CoreMetrics m, ClickhouseFlow m r) => Id DP.Person -> Id DMOC.MerchantOperatingCity -> m ()
 backfillPersonStats personId merchantOpCityid = do
