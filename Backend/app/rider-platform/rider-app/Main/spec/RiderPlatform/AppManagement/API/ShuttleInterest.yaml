@@ -46,6 +46,11 @@ types:
     stopRequestType: Maybe ShuttleStopRequestType
     # the rider's home-side stop once set (a GIMS stop they picked, or the one the planner gave their location on approval)
     stopName: "Maybe !Text"
+    # where the evening shuttle drops the rider and its stop (the pickup and its stop, unless they set another place)
+    eveningDropLat: Maybe Double
+    eveningDropLon: Maybe Double
+    eveningDropAddress: "Maybe !Text"
+    eveningDropStopName: "Maybe !Text"
     # the rider's base route stops each way, as GIMS serves them (shuttle_interest); none when not on the base that way
     morningStopCode: "Maybe !Text"
     eveningStopCode: "Maybe !Text"
@@ -74,6 +79,10 @@ types:
     dropLat: Double
     dropLon: Double
     dropAddress: "!Text"
+    # where the evening shuttle drops them (the pickup unless they set another place)
+    eveningDropLat: Maybe Double
+    eveningDropLon: Maybe Double
+    eveningDropAddress: "Maybe !Text"
 
   ShuttleInterestMapResp:
     points: "[ShuttleInterestMapPoint]"
@@ -319,6 +328,12 @@ types:
     pickupAddress: "!Text"
     stopCode: "Maybe !Text"
     stopName: "Maybe !Text"
+    # the evening drop and its stop the rider asked for (the pickup and its stop unless they set another place)
+    eveningDropLat: Maybe Double
+    eveningDropLon: Maybe Double
+    eveningDropAddress: "Maybe !Text"
+    eveningStopCode: "Maybe !Text"
+    eveningStopName: "Maybe !Text"
     status: Maybe ShuttleStopStatus
     reviewNote: "Maybe !Text"
     reviewedAt: Maybe UTCTime
