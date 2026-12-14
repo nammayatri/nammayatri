@@ -33,7 +33,6 @@ import qualified Domain.Types.FleetOperatorStats as DFS
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.SubscriptionPurchase as DSP
 import qualified Domain.Types.TransporterConfig as TC
-import qualified Domain.Types.Vehicle as Fields
 import Kernel.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CH
 import qualified Kernel.Storage.Hedis as Redis
@@ -52,7 +51,7 @@ import qualified Storage.Queries.DriverOperatorAssociationExtra as QDOA
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOperatorStatsExtra as QFleetOpsExtra
 import qualified Storage.Queries.SubscriptionPurchaseExtra as QSubscriptionPurchase
-import qualified Storage.Queries.VehicleExtra as QVehicle
+import qualified Storage.Queries.VehicleRegistrationCertificateExtra as QVRC
 
 fleetAnalyticsTopic :: Text
 fleetAnalyticsTopic = "fleet-analytics-realtime"
@@ -240,7 +239,7 @@ reconcileOperatorRedis found stats = do
           pure 1
 
 -- Active drivers, active vehicles, and online drivers are current row counts, not
--- running totals. One link, vehicle, and driver-info read for the page, then one MGET.
+-- running totals. One link, active-RC, and driver-info read for the page, then one MGET.
 -- Recon sets Redis to that Postgres count in either direction.
 reconcileFleetLiveRedis ::
   ( MonadFlow m,
@@ -283,29 +282,29 @@ pageFleetLiveCounts fleetOwnerIds = do
           Set.union
           [(fleetOwnerId, Set.singleton driverId.getId) | (fleetOwnerId, driverId) <- links]
       driverIds = Set.toList $ Set.unions (Map.elems grouped)
-  vehicles <-
-    if null driverIds
-      then pure []
-      else QVehicle.findAllByDriverIds (map Id.Id driverIds)
+  -- Active vehicles are RCs the fleet owns that a driver has active, not the fleet drivers' vehicles.
+  -- On a DB error the page is skipped rather than written with a made-up 0.
+  mbVehicleCounts <- QVRC.findActiveRCCountsByFleetOwnerIds fleetOwnerIds
   infos <-
     if null driverIds
       then pure []
       else QDI.findAllByDriverIds driverIds
-  let vehiclesByDriver = Map.fromListWith (+) [(vehicle.driverId.getId, 1 :: Int) | vehicle <- vehicles]
-      onlineDrivers =
+  let onlineDrivers =
         Set.fromList
           [info.driverId.getId | info <- infos, info.driverFlowStatus == Just DDF.ONLINE]
-  pure $
-    Map.fromList
-      [ let drivers = Map.findWithDefault Set.empty fleetOwnerId grouped
-         in ( fleetOwnerId,
-              ( Set.size drivers,
-                sum [Map.findWithDefault 0 driverId vehiclesByDriver | driverId <- Set.toList drivers],
-                Set.size (Set.intersection drivers onlineDrivers)
+  pure $ case mbVehicleCounts of
+    Nothing -> Map.empty
+    Just vehicleCounts ->
+      Map.fromList
+        [ let drivers = Map.findWithDefault Set.empty fleetOwnerId grouped
+           in ( fleetOwnerId,
+                ( Set.size drivers,
+                  fromMaybe 0 (lookup fleetOwnerId vehicleCounts),
+                  Set.size (Set.intersection drivers onlineDrivers)
+                )
               )
-            )
-        | fleetOwnerId <- fleetOwnerIds
-      ]
+          | fleetOwnerId <- fleetOwnerIds
+        ]
 
 fleetLiveKeyValues :: Text -> Int -> Int -> Int -> [(Text, Text, Int)]
 fleetLiveKeyValues fleetOwnerId drivers vehicles online =
