@@ -29,6 +29,8 @@ module Tools.Verification
     extractPanImageWithPriorityList,
     extractGSTImage,
     extractAadhaarImage,
+    extractDLPhoto,
+    isDLPhotoEnabled,
     validateFaceImage,
     faceCompare,
     verifySdkResp,
@@ -62,6 +64,7 @@ import Kernel.External.Verification as Reexport hiding
   ( detectImage,
     extractAadhaarImage,
     extractDLImage,
+    extractDLPhoto,
     extractGSTImage,
     extractPanImage,
     extractRCImage,
@@ -71,6 +74,7 @@ import Kernel.External.Verification as Reexport hiding
     fetchAndExtractVerifiedPan,
     getTask,
     getVerifiedAadhaarXML,
+    isDLPhotoEnabled,
     nameCompare,
     searchAgent,
     validateFaceImage,
@@ -380,6 +384,27 @@ extractDLImage ::
   m ExtractDLImageResp
 extractDLImage _merchantId merchantOpCityId req allowOperatorSwitch =
   Verification.extractDLImage (mkImageExtractionHandler merchantOpCityId allowOperatorSwitch) req
+
+-- | The driver's photo cropped from a DL image (Ekatra return_photo), as a short-lived URL. Nothing
+-- when Ekatra is not configured for the city or its config does not enable returnPhoto.
+extractDLPhoto ::
+  ServiceFlow m r =>
+  Id DMOC.MerchantOperatingCity ->
+  ExtractDLImageReq ->
+  m (Maybe Text)
+extractDLPhoto merchantOpCityId req =
+  findEkatraConfig merchantOpCityId >>= maybe (pure Nothing) (`Verification.extractDLPhoto` req)
+
+isDLPhotoEnabled :: ServiceFlow m r => Id DMOC.MerchantOperatingCity -> m Bool
+isDLPhotoEnabled merchantOpCityId = maybe False Verification.isDLPhotoEnabled <$> findEkatraConfig merchantOpCityId
+
+findEkatraConfig :: ServiceFlow m r => Id DMOC.MerchantOperatingCity -> m (Maybe VerificationServiceConfig)
+findEkatraConfig merchantOpCityId = do
+  mbMerchantServiceConfig <-
+    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, merchantId = Nothing, serviceName = Just (DMSC.VerificationService VT.Ekatra)}) Nothing
+  pure $ case (.serviceConfig) <$> mbMerchantServiceConfig of
+    Just (DMSC.VerificationServiceConfig vsc) -> Just vsc
+    _ -> Nothing
 
 mkImageExtractionHandler ::
   ( ServiceFlow m r,

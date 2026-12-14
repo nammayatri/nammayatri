@@ -302,6 +302,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Types as SOnboardingFlags
+import SharedLogic.DriverOnboarding.ProfilePhoto (storeDriverProfilePhoto)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnlineHoursCache as DriverOnlineHoursCache
 import SharedLogic.DriverPool as DP
@@ -2823,30 +2824,33 @@ driverPhotoUpload (driverId, merchantId, merchantOpCityId) DriverPhotoUploadReq 
     let req = IF.FaceValidationReq {file = image, brisqueFeatures}
     void $ validateFaceImage merchantId merchantOpCityId req
 
-  filePath <- S3.createFilePath basePath ("driver-" <> getId driverId) fileType imageExtension
-  let fileUrl =
-        transporterConfig.mediaFileUrlPattern
-          & T.replace "<DOMAIN>" domain
-          & T.replace "<FILE_PATH>" filePath
+  case imageType_ of
+    ProfilePhoto -> do
+      storeDriverProfilePhoto transporterConfig person image imageExtension
+      pure Success
+    _ -> do
+      filePath <- S3.createFilePath basePath ("driver-" <> getId driverId) fileType imageExtension
+      let fileUrl =
+            transporterConfig.mediaFileUrlPattern
+              & T.replace "<DOMAIN>" domain
+              & T.replace "<FILE_PATH>" filePath
 
-  result <- withTryCatch "S3:put:driverPhotoUpload" $ S3.put (T.unpack filePath) image
-  case result of
-    Left err -> throwError $ InternalError ("S3 Upload Failed: " <> show err)
-    Right _ -> do
-      case imageType_ of
-        ProfilePhoto -> whenJust person.faceImageId $ \mediaFileId -> do
-          QPerson.updateMediaId driverId Nothing
-          MFQuery.deleteById mediaFileId
-        QrImage -> whenJust person.qrImageId $ \mediaFileId -> do
-          QPerson.updateQrMediaId driverId Nothing
-          MFQuery.deleteById mediaFileId
-        VehiclePhoto -> do
-          whenJust mbRc $ \rc -> do
-            whenJust rc.vehicleImageId $ \mediaFileId -> do
-              QRC.updateVehicleImageId Nothing rc.id
-              QVehicle.updateVehicleImageId Nothing driverId
+      result <- withTryCatch "S3:put:driverPhotoUpload" $ S3.put (T.unpack filePath) image
+      case result of
+        Left err -> throwError $ InternalError ("S3 Upload Failed: " <> show err)
+        Right _ -> do
+          case imageType_ of
+            ProfilePhoto -> pure () -- handled above by storeDriverProfilePhoto
+            QrImage -> whenJust person.qrImageId $ \mediaFileId -> do
+              QPerson.updateQrMediaId driverId Nothing
               MFQuery.deleteById mediaFileId
-  createMediaEntry driverId Common.AddLinkAsMedia {url = fileUrl, fileType} filePath imageType_ mbRc
+            VehiclePhoto -> do
+              whenJust mbRc $ \rc -> do
+                whenJust rc.vehicleImageId $ \mediaFileId -> do
+                  QRC.updateVehicleImageId Nothing rc.id
+                  QVehicle.updateVehicleImageId Nothing driverId
+                  MFQuery.deleteById mediaFileId
+      createMediaEntry driverId Common.AddLinkAsMedia {url = fileUrl, fileType} filePath imageType_ mbRc
   where
     validateContentType = do
       case fileType of
