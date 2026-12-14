@@ -1383,7 +1383,7 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
             Left err -> do
               logError $ "Queue dispatch: queue fetch failed for variant " <> show variant <> ", skipping it: " <> show err
               pure []
-      let queueDriverIds = nub $ (.driverId) <$> sortOn (.queuePosition) queueEntries
+      let queueDriverIds = nub $ (.driverId) <$> sortOn (\d -> (maybe True (const False) d.queueEntryTime, d.queueEntryTime, d.queuePosition, d.driverId.getId)) queueEntries
           queueRank = Map.fromList (zip queueDriverIds [0 :: Int ..])
           maxLocationAge = maybe dedicatedDriverMaxLocationAge (fromIntegral . getSeconds) driverPoolCfg.driverPositionInfoExpiry
       queueCandidates <-
