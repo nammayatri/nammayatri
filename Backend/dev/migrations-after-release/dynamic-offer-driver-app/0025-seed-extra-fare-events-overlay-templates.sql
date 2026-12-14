@@ -16,10 +16,11 @@
 INSERT INTO atlas_driver_offer_bpp.merchant_overlay
   (id, merchant_id, merchant_operating_city_id, overlay_key, language, title, description, image_url, ok_button_text)
 SELECT gen_random_uuid()::text,
-       (SELECT merchant_id FROM atlas_driver_offer_bpp.merchant_operating_city ORDER BY id LIMIT 1),
+       city.merchant_id,
        'default', keys.overlay_key, texts.language, texts.title, texts.description,
        'https://assets.moving.tech/beckn/common/driver/images/ny_ic_asked_extra_fare.png', texts.ok_button_text
 FROM (VALUES ('EXTRA_FARE_NUDGE_EVENTS'), ('EXTRA_FARE_WARN_EVENTS')) AS keys(overlay_key)
+CROSS JOIN (SELECT merchant_id FROM atlas_driver_offer_bpp.merchant_operating_city ORDER BY id LIMIT 1) AS city
 CROSS JOIN (VALUES
     ('ENGLISH', 'Warning!', 'Do not ask customers for extra payment. Continuing to do so may result in getting blocked', 'Ok, Got it')
 ) AS texts(language, title, description, ok_button_text)
