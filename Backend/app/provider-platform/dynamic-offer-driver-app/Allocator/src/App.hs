@@ -112,7 +112,6 @@ import SharedLogic.MediaFileDocument (mediaFileDocumentComplete)
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as Storage
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
-import System.Environment (lookupEnv)
 import qualified Tools.ActorInfo as ActorInfo
 import "dynamic-offer-driver-app" Tools.Beam.UtilsTH (HasSchemaName (..), currentSchemaName)
 
@@ -132,13 +131,11 @@ putJobHandlerInListWrapper flowRt env jobHandler =
     optionsLocal <- MVar.newMVar mempty
     let flowRt' = flowRt {R._optionsLocal = optionsLocal}
     -- Per-job IO profile, only when IO_PROFILE_DIR is set (see Kernel.Tools.IOProfiler): one file per job,
-    -- named by job id, closed once the job and every fork it started have finished.
-    mbProfileDir <- lookupEnv "IO_PROFILE_DIR"
-    mbProfiler <- case mbProfileDir of
-      Nothing -> pure Nothing
-      Just dir ->
-        IOP.newIOProfiler dir jobId.getId ("job/" <> show (fromSing jobType)) $ \summary ->
-          runFlowR flowRt' env $ logTagInfo "IO_PROFILE" summary
+    -- named by job id, closed once the job and every fork it started have finished. The variable is read
+    -- once; sampling (IO_PROFILE_SAMPLE_EVERY) and the file cap (IO_PROFILE_MAX_FILES) apply to jobs too.
+    mbProfiler <-
+      IOP.newIOProfilerFromEnv jobId.getId ("job/" <> show (fromSing jobType)) $ \summary ->
+        runFlowR flowRt' env $ logTagInfo "IO_PROFILE" summary
     let env' = env {Fields.loggerEnv = env.loggerEnv {ioProfiler = mbProfiler}}
     ( runFlowR flowRt' env' $ do
         whenJust mbProfiler $ \profiler -> L.setOptionLocal EIOP.IOProfileSinkKey (IOP.profilerSink profiler)
