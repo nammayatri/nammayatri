@@ -520,7 +520,7 @@ invalidateRCAndRemoveVehicleForReminder rcId driverId merchantOpCityId reason = 
       DomainRC.removeVehicle False driverId
       QDRCA.deactivateRCForDriver False driverId rc.id
       when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $
-        Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
+        Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount rc.fleetOwnerId driverId
     _ -> return ()
   -- Legacy only: under the unified flow `approved` is derived by the recompute the caller runs
   -- once every invalidation is done.

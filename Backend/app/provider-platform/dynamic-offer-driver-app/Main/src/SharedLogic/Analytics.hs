@@ -682,17 +682,12 @@ decrementFleetOwnerAnalyticsActiveDriverCount transporterConfig mbFleetOwnerId d
 
 incrementFleetOwnerAnalyticsActiveVehicleCount ::
   ( MonadFlow m,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    Redis.HedisFlow m r,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+    Redis.HedisFlow m r
   ) =>
-  TC.TransporterConfig ->
   Maybe Text ->
   Id DP.Person ->
   m ()
-incrementFleetOwnerAnalyticsActiveVehicleCount _transporterConfig mbFleetOwnerId driverId = do
+incrementFleetOwnerAnalyticsActiveVehicleCount mbFleetOwnerId driverId = do
   when (isNothing mbFleetOwnerId) $ logTagError "AnalyticsUpdateActiveVehicleCount" $ "No fleet owner found for linked vehicle of driver: " <> show driverId
   whenJust mbFleetOwnerId $ \fleetOwnerId -> incrementActiveVehicleCount fleetOwnerId
   where
@@ -705,17 +700,12 @@ incrementFleetOwnerAnalyticsActiveVehicleCount _transporterConfig mbFleetOwnerId
 
 decrementFleetOwnerAnalyticsActiveVehicleCount ::
   ( MonadFlow m,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    Redis.HedisFlow m r,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+    Redis.HedisFlow m r
   ) =>
-  TC.TransporterConfig ->
   Maybe Text ->
   Id DP.Person ->
   m ()
-decrementFleetOwnerAnalyticsActiveVehicleCount _transporterConfig mbFleetOwnerId driverId = do
+decrementFleetOwnerAnalyticsActiveVehicleCount mbFleetOwnerId driverId = do
   when (isNothing mbFleetOwnerId) $ logTagError "AnalyticsUpdateActiveVehicleCount" $ "No fleet owner found for linked vehicle of driver: " <> show driverId
   whenJust mbFleetOwnerId $ \fleetOwnerId -> decrementActiveVehicleCount fleetOwnerId
   where

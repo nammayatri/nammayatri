@@ -4670,8 +4670,8 @@ postDriverFleetVehicleChangeFleetOwner merchantShortId opCity rcNo req = do
   linkRCToFleet transporterConfig newFleetOwner.id rc
   whenJust mbActiveAssoc $ \activeAssoc ->
     when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ do
-      Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig (Just currentFleetOwnerId) activeAssoc.driverId
-      Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig (Just newFleetOwner.id.getId) activeAssoc.driverId
+      Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount (Just currentFleetOwnerId) activeAssoc.driverId
+      Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount (Just newFleetOwner.id.getId) activeAssoc.driverId
   pure Success
 
 validateNewFleetOwner :: Text -> Flow DP.Person
