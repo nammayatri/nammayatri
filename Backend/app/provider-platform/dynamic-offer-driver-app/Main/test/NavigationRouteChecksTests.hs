@@ -4,6 +4,10 @@
 -- | What decides whether a route follows the quoted one: its length, how much of the quote it covers, and its loops.
 module NavigationRouteChecksTests (tests) where
 
+import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as KM
+import "dynamic-offer-driver-app" Domain.Action.UI.Route (NavigationRouteRes (..))
+import qualified "mobility-core" Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import "mobility-core" Kernel.External.Maps.Types (LatLong (..))
 import "mobility-core" Kernel.Types.Common (Meters (..))
 import "dynamic-offer-driver-app" SharedLogic.Navigation.RouteChecks
@@ -91,12 +95,33 @@ tests =
         let (before, after) = splitAtMeters quote 1234 straight
         isAbout 1234 (lineMeters before)
         isAbout 1766 (lineMeters after)
-        take 1 (reverse before) @?= take 1 after
+        take 1 (reverse before) @?= take 1 after,
+      testCase "a driver beside a route's start is as far from it as from the route" $
+        metersFromLineStart 300 (move (move start east 100) north 40) straight `isAboutMaybe` 40,
+      testCase "a driver further along a route than its start is as far from it as from the start's end" $
+        metersFromLineStart 300 (move start east 1000) straight `isAboutMaybe` 700,
+      testCase "a line of fewer than two points has no start to be near" $
+        metersFromLineStart 300 start [start] @?= Nothing,
+      testCase "a quote is told from another by its points and length" $ do
+        quoteFingerprint quote @?= quoteFingerprint (quoteOf 3000)
+        assertBool "another length" $ quoteFingerprint quote /= quoteFingerprint (quoteOf 3100)
+        assertBool "other points" $ quoteFingerprint quote /= quoteFingerprint SearchRoute {quotedPoints = blockRound, quotedMeters = 3000},
+      testCase "the navigation route reads as OSRM's route with the lead-in added" $ do
+        let osrm = OSRM.NavigationRouteResp {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True}
+            withLead mbLeadIn = A.toJSON NavigationRouteRes {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True, leadIn = mbLeadIn}
+        case (A.toJSON osrm, withLead Nothing, withLead (Just [start])) of
+          (A.Object old, A.Object none, A.Object some) -> do
+            KM.delete "leadIn" none @?= old
+            KM.lookup "leadIn" some @?= Just (A.toJSON [start])
+          _ -> assertBool "not JSON objects" False
     ]
 
 -- | Within 1 %, and at least 5.
 isAbout :: Double -> Double -> Assertion
 isAbout expected actual = assertBool ("expected about " <> show expected <> ", got " <> show actual) $ abs (actual - expected) <= max 5 (0.01 * expected)
+
+isAboutMaybe :: Maybe Double -> Double -> Assertion
+isAboutMaybe actual expected = maybe (assertBool "no distance" False) (isAbout expected) actual
 
 isAboutAll :: [Double] -> [Double] -> Assertion
 isAboutAll actual expected = do

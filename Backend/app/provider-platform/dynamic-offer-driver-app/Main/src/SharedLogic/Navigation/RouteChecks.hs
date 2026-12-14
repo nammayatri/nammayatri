@@ -42,6 +42,8 @@ module SharedLogic.Navigation.RouteChecks
     splitAtMeters,
     lineBetween,
     resampleLine,
+    metersFromLineStart,
+    quoteFingerprint,
   )
 where
 
@@ -560,3 +562,25 @@ resampleLine quote spacing maxPoints points = case (points, lastMay points) of
     segments = max 1 (min (floor (total / spacing)) (maxPoints - 1))
     pointAt :: Int -> Maybe Maps.LatLong
     pointAt i = lastMay (fst (splitAtMeters quote (total * fromIntegral i / fromIntegral segments) points))
+
+-- Joining a route
+
+-- | How far @from@ is from a route's first @withinMeters@ (in a straight line, to the nearest point of it). Nothing for
+-- a line of fewer than two points.
+metersFromLineStart :: Double -> Maps.LatLong -> Line -> Maybe Double
+metersFromLineStart withinMeters from line = minimumMay [metersToPieceWithin a b startMeters | (a, b, startMeters) <- pieces, startMeters < withinMeters]
+  where
+    -- on a flat map around the driver, who is then at (0, 0)
+    spots = flattenAround from line
+    driver :: Spot
+    driver = (0, 0)
+    pieces = zip3 spots (drop 1 spots) (metersTo spots)
+    -- a piece running past @withinMeters@ counts only up to it, however long the piece is
+    metersToPieceWithin a b startMeters =
+      let partWithin = if apart a b <= 0 then 1 else (withinMeters - startMeters) / apart a b
+       in apart driver (between a b (min partWithin (closestPart driver a b)))
+
+-- | Tells one quote from another, for a route made from a quote that may since have changed (a ride's quote is
+-- replaced when its destination is edited): its point count, length and ends.
+quoteFingerprint :: SearchRoute -> Text
+quoteFingerprint quote = show (length quote.quotedPoints, round quote.quotedMeters :: Int, headMay quote.quotedPoints, lastMay quote.quotedPoints)
