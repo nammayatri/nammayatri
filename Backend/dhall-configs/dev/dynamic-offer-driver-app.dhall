@@ -366,6 +366,7 @@ let AllocatorJobType =
       | CompleteStaleNudgeRide
       | CoinAutoWithdraw
       | ApplyPreferencePolicy
+      | BulkSetDriverActivity
       >
 
 let jobRetryOnExceptionMapx =

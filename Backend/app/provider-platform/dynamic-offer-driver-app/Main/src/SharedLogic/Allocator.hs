@@ -25,6 +25,7 @@ import qualified Data.Map as M
 import Data.Singletons.TH
 import qualified Domain.Action.WebhookHandler as AWebhook
 import qualified Domain.Types.Booking as DB
+import qualified Domain.Types.Common as DCommon
 import qualified Domain.Types.DailyStats as DS
 import qualified Domain.Types.FarePolicy as DFP
 import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
@@ -137,6 +138,7 @@ data AllocatorJobType
   | CancelUnassignedScheduledBooking
   | CompleteStaleNudgeRide
   | ApplyPreferencePolicy
+  | BulkSetDriverActivity
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -232,6 +234,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
   restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
   restoreAnyJobInfo SApplyPreferencePolicy jobData = AnyJobInfo <$> restoreJobInfo SApplyPreferencePolicy jobData
+  restoreAnyJobInfo SBulkSetDriverActivity jobData = AnyJobInfo <$> restoreJobInfo SBulkSetDriverActivity jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1133,3 +1136,19 @@ data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
 instance JobInfoProcessor 'ApplyPreferencePolicy
 
 type instance JobContent 'ApplyPreferencePolicy = ApplyPreferencePolicyJobData
+
+-- | One slice of a bulk driver status change that Plasma asked for
+-- (Domain.Action.Internal.BulkSetDriverActivity): each driver goes through the same
+-- 'Domain.Action.UI.Driver.setActivity' the app calls.
+data BulkSetDriverActivityJobData = BulkSetDriverActivityJobData
+  { -- | Drivers of another merchant in 'driverIds' are skipped. Each driver keeps their own city
+    -- (read from their Person row), as the app's login token gave it.
+    merchantId :: Id DM.Merchant,
+    driverIds :: [Id DP.Person],
+    mode :: DCommon.DriverMode
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'BulkSetDriverActivity
+
+type instance JobContent 'BulkSetDriverActivity = BulkSetDriverActivityJobData
