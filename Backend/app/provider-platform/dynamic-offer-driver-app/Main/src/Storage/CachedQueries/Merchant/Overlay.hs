@@ -22,6 +22,7 @@ import Kernel.External.Types (Language)
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import qualified Lib.Yudhishthira.Types as LYT
 import Storage.Beam.Yudhishthira ()
 import qualified Storage.Queries.Overlay as Queries
@@ -76,8 +77,9 @@ clearMerchantIdPNKeyLangaugeUdf merchantOpCityId overlayKey language udf1 vehicl
     Nothing
 
 clearCache :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> m ()
-clearCache merchantOperatingCityId =
+clearCache merchantOperatingCityId = do
   DynamicLogic.clearConfigCache
     (cast merchantOperatingCityId)
     (LYT.DRIVER_CONFIG LYT.Overlay)
     Nothing
+  invalidateConfigInMem LYT.Overlay

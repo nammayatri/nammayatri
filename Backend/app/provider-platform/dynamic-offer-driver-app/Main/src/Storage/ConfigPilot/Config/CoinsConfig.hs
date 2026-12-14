@@ -41,6 +41,7 @@ instance ConfigDimensions CoinsConfigDimensions where
   configDBFetch a = Just (QCoinsConfig.findAllByMerchantOptCityId (Id a.merchantOptCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG CoinsConfig)
       (Id a.merchantOptCityId)

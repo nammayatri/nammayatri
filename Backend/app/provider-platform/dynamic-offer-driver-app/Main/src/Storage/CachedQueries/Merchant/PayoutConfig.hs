@@ -31,6 +31,7 @@ import Domain.Types.VehicleCategory
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import qualified Lib.Yudhishthira.Types as LYT
 import Storage.Beam.Yudhishthira ()
 import qualified Storage.Queries.PayoutConfig as Queries
@@ -83,11 +84,12 @@ clearCache merchantOpCityId isPayoutEnabled =
     Nothing
 
 clearCacheById :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> m ()
-clearCacheById merchantOpCityId =
+clearCacheById merchantOpCityId = do
   DynamicLogic.clearConfigCache
     (cast merchantOpCityId)
     (LYT.DRIVER_CONFIG LYT.PayoutConfig)
     Nothing
+  invalidateConfigInMem LYT.PayoutConfig
 
 clearCacheByCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> VehicleCategory -> m ()
 clearCacheByCategory merchantOpCityId vehicleCategory =

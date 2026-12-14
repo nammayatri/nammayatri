@@ -36,6 +36,7 @@ instance ConfigDimensions MerchantServiceConfigDimensions where
   configFallback a = (\svc -> maybeToList <$> SQ.findByServiceAndCity svc (Id a.merchantOperatingCityId)) <$> a.serviceName
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG MerchantServiceConfig)
       (Id a.merchantOperatingCityId)

@@ -37,6 +37,8 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
+import qualified Lib.Yudhishthira.Types as LYT
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.MerchantServiceUsageConfig as Queries
 
@@ -74,9 +76,10 @@ updateWhatsappProvidersPriorityList whatsappProvidersPriorityList merchantOperat
   clearCache merchantOperatingCityId
 
 -- Call it after any update
-clearCache :: Hedis.HedisFlow m r => Id MerchantOperatingCity -> m ()
+clearCache :: (MonadFlow m, CacheFlow m r) => Id MerchantOperatingCity -> m ()
 clearCache merchantOperatingCityId = do
   Hedis.runInMultiCloudRedisWrite $ Hedis.del (makeMerchantOperatingCityIdKey merchantOperatingCityId)
+  invalidateConfigInMem LYT.MerchantServiceUsageConfigRider
 
 updateMerchantServiceUsageConfig :: (CacheFlow m r, EsqDBFlow m r) => MerchantServiceUsageConfig -> m ()
 updateMerchantServiceUsageConfig cfg = do

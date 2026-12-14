@@ -30,6 +30,7 @@ import Domain.Types.MerchantOperatingCity
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Types as LYT
 import Storage.Beam.Yudhishthira ()
@@ -54,7 +55,9 @@ findByMerchantOpCityIdAndTripDistanceAndAreaAndDVeh :: (CacheFlow m r, EsqDBFlow
 findByMerchantOpCityIdAndTripDistanceAndAreaAndDVeh merchantOpCityId tripDistance serviceTier tripCategory area mbConfigVersionMap extraDimensions = find (\config -> config.tripDistance == tripDistance && config.vehicleVariant == serviceTier && config.tripCategory == tripCategory && config.area == area) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap extraDimensions
 
 clearCache :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> m ()
-clearCache id = DynamicLogic.clearConfigCache (cast id) (LYT.DRIVER_CONFIG LYT.DriverPoolConfig) Nothing
+clearCache id = do
+  DynamicLogic.clearConfigCache (cast id) (LYT.DRIVER_CONFIG LYT.DriverPoolConfig) Nothing
+  invalidateConfigInMem LYT.DriverPoolConfig
 
 update :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DriverPoolConfig -> m ()
 update = Queries.updateByPrimaryKey

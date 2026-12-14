@@ -1,9 +1,14 @@
 -- | Config getter: re-exports getConfig for external use.
 module Lib.ConfigPilot.Config.GetterInternal
   ( getConfigImpl,
+    resolveActiveLogics,
+    applyActiveLogics,
     selectActiveElementVersions,
     invalidateConfigInMem,
     configPilotInMemKey,
+    configPilotRedisKey,
+    configPilotL2TtlSeconds,
+    withRegisteredRedisCache,
     getCodeVersion,
     PersonIdKey (..),
   )
@@ -13,6 +18,7 @@ import Data.Aeson ((.=))
 import qualified Data.Aeson as A
 import qualified Data.Text as T
 import Data.Time (timeToTimeOfDay, utctDayTime)
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified EulerHS.Language as L
 import EulerHS.Types (OptionEntity)
 import Kernel.Beam.Types (TxnIdKey (..))
@@ -24,7 +30,7 @@ import Kernel.Tools.Metrics.CoreMetrics.Types (CoreMetrics)
 import Kernel.Types.CacheFlow (HasInMemEnv)
 import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, MonadFlow, getCurrentTime, logDebug, throwError)
+import Kernel.Utils.Common (CacheFlow, MonadFlow, getCurrentTime, logDebug, throwError, withTryCatch)
 import Lib.ConfigPilot.Interface.Types (ConfigDimensions (..))
 import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicRollout as CADLR
@@ -122,6 +128,21 @@ getConfigImpl ::
   Id LYT.MerchantOperatingCity ->
   m b
 getConfigImpl activeElementVersions wrappedConfig logicDomain merchantOpCityId = do
+  logics <- resolveActiveLogics activeElementVersions logicDomain merchantOpCityId
+  applyActiveLogics logics wrappedConfig logicDomain merchantOpCityId
+
+-- | The dynamic-logic patches to apply for these selected versions (the base rollout when none
+-- is selected). They depend only on the versions, domain and city, not on the row, so resolve
+-- them once and apply them to every row with 'applyActiveLogics': each call reads the base
+-- rollout and the logic elements from Redis/KV.
+resolveActiveLogics ::
+  forall m r.
+  BeamFlow.BeamFlow m r =>
+  [Int] ->
+  LYT.LogicDomain ->
+  Id LYT.MerchantOperatingCity ->
+  m [A.Value]
+resolveActiveLogics activeElementVersions logicDomain merchantOpCityId = do
   effectiveVersions <- case activeElementVersions of
     [] -> do
       mbBase <- CADLR.findBaseRolloutByMerchantOpCityAndDomain merchantOpCityId logicDomain
@@ -134,8 +155,19 @@ getConfigImpl activeElementVersions wrappedConfig logicDomain merchantOpCityId =
           pure []
     versions -> pure versions
   allActiveElements <- CADLE.findByDomainAndVersions Nothing Nothing logicDomain effectiveVersions
-  let baseLogics = map (.logic) allActiveElements
   logDebug $ "CP Log: [APPLY] domain=" <> show logicDomain <> " mocId=" <> merchantOpCityId.getId <> " versions=" <> show effectiveVersions <> " elementsFound=" <> show (length allActiveElements)
+  pure $ map (.logic) allActiveElements
+
+-- | Apply patches from 'resolveActiveLogics' to one row.
+applyActiveLogics ::
+  forall b m r.
+  (FromJSON b, ToJSON b, BeamFlow.BeamFlow m r) =>
+  [A.Value] ->
+  LYT.Config b ->
+  LYT.LogicDomain ->
+  Id LYT.MerchantOperatingCity ->
+  m b
+applyActiveLogics baseLogics wrappedConfig logicDomain merchantOpCityId = do
   resp <- LYTU.runLogics baseLogics wrappedConfig
   case A.fromJSON resp.result of
     A.Success (cfg :: LYT.Config b) -> do
@@ -149,6 +181,84 @@ getConfigImpl activeElementVersions wrappedConfig logicDomain merchantOpCityId =
 -- that every field in the dimensions record automatically included.
 configPilotInMemKey :: ConfigDimensions a => a -> [Text]
 configPilotInMemKey dims = ["ConfigPilot", show (getConfigType dims), dimensionsCacheKey dims]
+
+-- | The Redis (L2) hash for one config type and one release: @ConfigPilot:<type>:c:<release>@.
+--
+-- The release is part of the key, not of each field, because Redis TTLs are per key: every
+-- 'Hedis.withRedisCache' fill sets the hash's TTL, so with every release's fields in one hash
+-- the hash never expired while any pod kept filling it, and each release's copy stayed
+-- forever (TranslationRider reached 273 MB, mostly field names of past releases). Now a
+-- release's hash expires on its own once no pod of that release fills it.
+configPilotRedisKey :: ConfigType -> Text -> Text
+configPilotRedisKey cfgType release = "ConfigPilot:" <> show cfgType <> ":c:" <> release
+
+-- | The releases that have written a 'configPilotRedisKey' hash for a config type, so
+-- 'invalidateConfigInMem' can delete them all: a sorted set, member = release, score = unix time
+-- of its latest registration.
+configPilotReleasesKey :: ConfigType -> Text
+configPilotReleasesKey cfgType = "ConfigPilot:" <> show cfgType <> ":release_index"
+
+-- | How long past a release's latest registration its hash can still exist: the hash TTL, plus
+-- a margin for the time between registering and writing (one fill: a DB read).
+releaseRetentionSeconds :: Hedis.ExpirationTime -> Integer
+releaseRetentionSeconds ttl = toInteger ttl + 3600
+
+-- | Record that this release is about to write its hash for @cfgType@, and say whether the
+-- record is confirmed (read back from the master). Call it before every write and write only if
+-- it returns 'True' (see 'withRegisteredRedisCache'): a hash that exists then always has its
+-- release in the set with a score no older than its last write, so an invalidation at any
+-- moment finds it. Redis errors are logged and give 'False', so a config read never fails on it.
+registerConfigPilotRelease :: (MonadFlow m, CacheFlow m r) => ConfigType -> Text -> Hedis.ExpirationTime -> m Bool
+registerConfigPilotRelease cfgType release ttl = do
+  let releasesKey = configPilotReleasesKey cfgType
+  now <- floor . utcTimeToPOSIXSeconds <$> getCurrentTime
+  Hedis.zAddExp releasesKey release now (fromInteger (releaseRetentionSeconds ttl))
+  confirmed <- withTryCatch "registerConfigPilotRelease:zScore" (Hedis.withMasterRedis $ Hedis.zScore releasesKey release)
+  pure $ case confirmed of
+    Right (Just score) -> score >= fromInteger now
+    _ -> False
+
+-- | 'Hedis.withRedisCache' for 'configPilotRedisKey' hashes: on a miss, register the release
+-- first ('registerConfigPilotRelease') and write the hash only if that is confirmed; otherwise
+-- return the fetched value uncached. A hash is therefore never written without its release being
+-- findable by 'invalidateConfigInMem' (e.g. when the registry's shard is failing).
+withRegisteredRedisCache ::
+  (ToJSON b, FromJSON b, MonadFlow m, CacheFlow m r) =>
+  ConfigType ->
+  Text ->
+  Text ->
+  m b ->
+  m b
+withRegisteredRedisCache cfgType release field fill =
+  case Hedis.buildRedisCacheField [field] of
+    Nothing -> fill
+    Just cacheField -> do
+      let hashKey = configPilotRedisKey cfgType release
+      Hedis.safeHGet hashKey cacheField >>= \case
+        Just res -> pure res
+        Nothing -> do
+          registered <- registerConfigPilotRelease cfgType release configPilotL2TtlSeconds
+          res <- fill
+          when registered $ Hedis.hSetExp hashKey cacheField res configPilotL2TtlSeconds
+          pure res
+
+-- | Delete every registered release's L2 hash for @cfgType@, plus the single pre-release-key hash
+-- that pods of older releases fill. Members are never removed while their hash can still exist
+-- (only those registered longer ago than 'releaseRetentionSeconds'), so a fill that registers
+-- during an invalidation is never dropped from the set; the set holds the releases of the last
+-- few hours.
+delConfigPilotRedis :: (MonadFlow m, CacheFlow m r) => ConfigType -> m ()
+delConfigPilotRedis cfgType = do
+  let releasesKey = configPilotReleasesKey cfgType
+  releases <- map decodeUtf8 <$> Hedis.withMasterRedis (Hedis.zRange releasesKey 0 (-1))
+  forM_ releases $ Hedis.del . configPilotRedisKey cfgType
+  now <- floor . utcTimeToPOSIXSeconds <$> getCurrentTime
+  void $ Hedis.zRemRangeByScore releasesKey 0 (fromInteger (now - releaseRetentionSeconds configPilotL2TtlSeconds))
+  Hedis.delRedisCacheBucket ("ConfigPilot:" <> show cfgType)
+
+-- | TTL of a 'configPilotRedisKey' hash, refreshed on each write.
+configPilotL2TtlSeconds :: Hedis.ExpirationTime
+configPilotL2TtlSeconds = 14400
 
 getCodeVersion :: MonadIO m => m Text
 getCodeVersion = do
@@ -165,10 +275,10 @@ invalidateConfigInMem cfgType = do
   now <- getCurrentTime
   let val = A.object ["forceCleanupTimestamp" .= timeOfDayFromUTCTime now, "forceCleanupKeyPrefix" .= keyPrefix]
   Hedis.setExp "inmem:force:cleanup:timeofday" val 600
-  Hedis.delRedisCacheBucket keyPrefix -- L2 under caller's keyModifier
+  delConfigPilotRedis cfgType -- L2 under caller's keyModifier
   Hedis.withCrossAppRedis $ do
     Hedis.setExp "inmem:force:cleanup:timeofday" val 600
-    Hedis.delRedisCacheBucket keyPrefix -- L2 unprefixed (kafka-consumers / cross-app readers)
+    delConfigPilotRedis cfgType -- L2 unprefixed (kafka-consumers / cross-app readers)
   logDebug $ "Redis Key Deleted (prefixed + unprefixed): " <> keyPrefix
   IM.refreshInMem keyPrefix -- L1: clear in-mem across pods via the shudhi sidecar (the Redis flag above is the TTL-based fallback)
   logDebug $ "InMemKey Key Deleted : " <> keyPrefix

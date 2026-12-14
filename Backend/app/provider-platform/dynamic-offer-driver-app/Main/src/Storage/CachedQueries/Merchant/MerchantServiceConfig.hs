@@ -37,6 +37,8 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
+import qualified Lib.Yudhishthira.Types as LYT
 import qualified Storage.Queries.MerchantServiceConfig as Queries
 import qualified Storage.Queries.MerchantServiceConfigExtra as QueriesExtra
 import Storage.Queries.Transformers.MerchantServiceConfig (getServiceName)
@@ -115,11 +117,15 @@ makeServiceNameKey :: ServiceName -> Text
 makeServiceNameKey serviceName = "driver-offer:CachedQueries:MerchantServiceConfig:ServiceName-" <> show serviceName
 
 -- Call it after any update
-clearCache :: Hedis.HedisFlow m r => ServiceName -> Id DMOC.MerchantOperatingCity -> m ()
-clearCache serviceName opCity = Hedis.runInMultiCloudRedisWrite $
-  Hedis.withCrossAppRedis $ do
-    Hedis.del (makeServiceAndCityKey serviceName opCity)
-    Hedis.del (makeServiceNameKey serviceName)
+clearCache :: (MonadFlow m, CacheFlow m r) => ServiceName -> Id DMOC.MerchantOperatingCity -> m ()
+clearCache serviceName opCity = do
+  Hedis.runInMultiCloudRedisWrite $
+    Hedis.withCrossAppRedis $ do
+      Hedis.del (makeServiceAndCityKey serviceName opCity)
+      Hedis.del (makeServiceNameKey serviceName)
+      -- the city's list, which Config Pilot's fetch reads
+      Hedis.del (makeMerchantOpCityIdKey opCity)
+  invalidateConfigInMem LYT.MerchantServiceConfigDriver
 
 upsertMerchantServiceConfig :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => MerchantServiceConfig -> Id DMOC.MerchantOperatingCity -> m ()
 upsertMerchantServiceConfig = Queries.upsertMerchantServiceConfig

@@ -29,6 +29,7 @@ instance ConfigDimensions CancellationReasonDimensions where
   getConfigType _ = CancellationReason
   getConfigList a =
     LCP.resolveConfigList
+      LCP.ByDimensions
       a
       (LYT.RIDER_CONFIG CancellationReason)
       (Id a.merchantOperatingCityId)

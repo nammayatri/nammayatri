@@ -37,6 +37,7 @@ instance ConfigDimensions DriverPoolConfigDimensions where
   configDBFetch a = Just (QDriverPoolConfig.findAllByMerchantOpCityId Nothing Nothing (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG DriverPoolConfig)
       (Id a.merchantOperatingCityId)

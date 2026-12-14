@@ -34,6 +34,7 @@ instance ConfigDimensions MerchantMessageDimensions where
   configDBFetch a = Just (QMerchantMessage.findAllByMerchantOpCityId (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.DRIVER_CONFIG MerchantMessage)
       (Id a.merchantOperatingCityId)

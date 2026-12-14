@@ -36,6 +36,7 @@ instance ConfigDimensions PayoutConfigDimensions where
   configDBFetch a = Just (QPayoutConfig.findAllByMerchantOpCityId (Id a.merchantOperatingCityId))
   getConfigList a =
     LCP.resolveConfigList
+      LCP.WholeCity
       a
       (LYT.RIDER_CONFIG PayoutConfigRider)
       (Id a.merchantOperatingCityId)

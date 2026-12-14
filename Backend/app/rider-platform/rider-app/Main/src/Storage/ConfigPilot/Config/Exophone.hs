@@ -40,6 +40,7 @@ instance ConfigDimensions ExophoneDimensions where
           Just pn -> maybeToList <$> SQ.findByPrimaryPhone (Id a.merchantOperatingCityId) pn
           Nothing -> SQ.findAllByMerchantOperatingCityId (Id a.merchantOperatingCityId)
      in LCP.resolveConfigList
+          LCP.ByDimensions
           a
           (LYT.RIDER_CONFIG ExophoneRider)
           (Id a.merchantOperatingCityId)
