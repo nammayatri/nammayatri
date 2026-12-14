@@ -30,6 +30,9 @@ data ClientFeature
   | -- | Navigates rides with the app's in-app navigation (@/navigation/route@), so the drop leg's route is worth
     -- making while the driver waits at pickup.
     IN_APP_NAVIGATION
+  | -- | Starts location updates on the @DRIVER_SET_ONLINE@ push, after the backend has set the
+    -- driver online itself (Plasma's bulk go-online), without calling @setActivity@ again.
+    BACKEND_SET_ONLINE
   deriving stock (Show, Eq, Ord, Enum, Bounded)
 
 -- | The names in an @x-client-features@ header value, trimmed and without empty or repeated ones.
