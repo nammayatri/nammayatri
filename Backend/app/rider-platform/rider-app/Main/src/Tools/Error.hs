@@ -1681,3 +1681,22 @@ instance IsHTTPError RescheduleError where
     RescheduleInProgress -> E409
 
 instance IsAPIError RescheduleError
+
+data CRISError
+  = CRISMobileNumberRequired
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''CRISError
+
+instance IsBaseError CRISError where
+  toMessage = \case
+    CRISMobileNumberRequired -> Just "Mobile number is required to use metro tickets. Please add your mobile number."
+
+instance IsHTTPError CRISError where
+  toErrorCode = \case
+    CRISMobileNumberRequired -> "MOBILE_NUMBER_REQUIRED"
+
+  toHttpCode = \case
+    CRISMobileNumberRequired -> E400
+
+instance IsAPIError CRISError
