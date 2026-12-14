@@ -2423,8 +2423,7 @@ mkPayoutOrderStatusRespFromPayout orderId pObj =
       refunds = Nothing,
       payments = Nothing,
       fulfillments = Nothing,
-      customerId = pObj.customerId,
-      merchantTopUpAmount = Nothing
+      customerId = pObj.customerId
     }
 
 txnStripeProccessingKey :: Text -> Text
@@ -2894,8 +2893,8 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
         createPayoutOrderResp.idAssignedByServiceProvider
         createPayoutOrderResp.transferStatus
         createPayoutOrderResp.transferId
-        (Just (createPayoutServiceReq.transferAmount + fromMaybe 0 createPayoutOrderResp.merchantTopUpAmount))
-        createPayoutOrderResp.merchantTopUpAmount
+        (Just createPayoutServiceReq.transferAmount)
+        Nothing
       latestPayoutOrder <- QPayoutOrder.findByOrderId createPayoutServiceReq.orderId
       forM_ latestPayoutOrder $ \order ->
         void $ withTryCatch "afterPayoutOrderCreated" (afterPayoutOrderCreated order)
