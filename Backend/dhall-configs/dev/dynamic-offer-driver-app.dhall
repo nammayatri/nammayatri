@@ -337,6 +337,7 @@ let AllocatorJobType =
       | ScheduledBatchPayout
       | PayoutStatusCheck
       | BulkPayoutStatusCheck
+      | WalletPayoutRetry
       | SettlementReportIngestion
       | PgSettlementIngestion
       | CheckPickupZoneArrival
@@ -455,6 +456,7 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.ScheduledBatchPayout, mapValue = True }
       , { mapKey = AllocatorJobType.PayoutStatusCheck, mapValue = True }
       , { mapKey = AllocatorJobType.BulkPayoutStatusCheck, mapValue = True }
+      , { mapKey = AllocatorJobType.WalletPayoutRetry, mapValue = True }
       , { mapKey = AllocatorJobType.ConnectAccountChargeDeduction
         , mapValue = True
         }

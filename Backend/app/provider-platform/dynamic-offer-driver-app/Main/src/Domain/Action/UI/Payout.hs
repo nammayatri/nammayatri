@@ -98,6 +98,7 @@ import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPR
 import qualified Lib.Payment.Payout.Request as PayoutRequest
 import qualified Lib.Payment.Payout.RequestStatus as RequestStatus
+import Lib.Payment.Payout.Retry (parkPayoutForRetry, stripeLedgerTransferMade)
 import Lib.Payment.Payout.StatusCheck (isPayoutOrderFailed, isPayoutOrderSuccess)
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
@@ -618,9 +619,18 @@ settlePayoutEntities hooks merchantId merchantOperatingCityId payoutStatus amoun
         (updPayoutStatus, _) <- callPayoutServiceAction payoutOrder.orderId driverId payoutConfig
         person <- QP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
-        whenJust mbPayoutReq $ \payoutReq ->
-          settleDriverWalletPayoutLedger merchantOperatingCityId payoutOrder person transporterConfig payoutReq amount updPayoutStatus
-        hooks.notifyWalletPayout person payoutOrder updPayoutStatus amount
+        parked <- forM mbPayoutReq $ \payoutReq -> do
+          mbTransfer <-
+            if isPayoutOrderFailed updPayoutStatus
+              then QTransfer.findByReference walletReferencePayout payoutReq.id.getId
+              else pure Nothing
+          case mbTransfer of
+            Just transfer
+              | stripeLedgerTransferMade transfer payoutReq payoutOrder && transfer.status `notElem` [DTransfer.SUCCEEDED, DTransfer.FAILED, DTransfer.REVERSED] ->
+                parkPayoutForRetry payoutReq.id (fromMaybe (show updPayoutStatus) payoutOrder.responseMessage) $> True
+            _ -> settleDriverWalletPayoutLedger merchantOperatingCityId payoutOrder person transporterConfig payoutReq amount updPayoutStatus $> False
+        unless (parked == Just True) $
+          hooks.notifyWalletPayout person payoutOrder updPayoutStatus amount
     _ -> pure ()
   where
     updateDFeeStatusForPayoutRegistrationRefund driverId = do
