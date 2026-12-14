@@ -66,7 +66,8 @@ data MatchEnv = MatchEnv
 matchCover :: ServiceFlow m r => Maybe Text -> Text -> OSRM.OSRMCfg -> SearchRoute -> OSRM.NavigationRouteResp -> m (Either Text MatchedRoute)
 matchCover entityId cityId osrmCfg quote plain = do
   deadline <- addUTCTime maxMatchCoverTime <$> getCurrentTime
-  let env = MatchEnv {matchUrl = osrmCfg.osrmUrl, routeUrl = osrmCfg.osrmUrl, ..}
+  -- /match goes to the permissive-profile OSRM when the city has one; routes stay on osrmUrl
+  let env = MatchEnv {matchUrl = fromMaybe osrmCfg.osrmUrl osrmCfg.osrmPermissiveUrl, routeUrl = osrmCfg.osrmUrl, ..}
   mbBest <- bestMatch env >>= mapM (fillGaps env >=> removeLoops env)
   pure $ case mbBest of
     Nothing -> Left "no_match"
