@@ -2769,6 +2769,7 @@ ScheduledPayoutConfig:
     bulkStatusCheckIntervalMinutes: Maybe Int
     # Most batches one status-check run takes (1..500); the rest go in the next run. Absent: 50.
     bulkStatusCheckBatchLimit: Maybe Int
+    payoutRetryIntervalMinutes: Maybe Int
     createdAt: UTCTime
     updatedAt: UTCTime
   constraints:

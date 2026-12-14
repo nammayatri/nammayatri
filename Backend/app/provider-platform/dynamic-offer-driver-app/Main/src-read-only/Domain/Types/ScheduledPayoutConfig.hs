@@ -34,6 +34,7 @@ data ScheduledPayoutConfig = ScheduledPayoutConfig
     minimumPayoutAmount :: Kernel.Types.Common.HighPrecMoney,
     orderType :: Kernel.Prelude.Text,
     payoutCategory :: Lib.Payment.Domain.Types.Common.EntityName,
+    payoutRetryIntervalMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     remark :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rescheduleBufferMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     timeDiffFromUtc :: Kernel.Types.Common.Seconds,
@@ -51,4 +52,4 @@ data ScheduledPayoutFrequency
   | EVERY_N_DAYS
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''ScheduledPayoutFrequency))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ScheduledPayoutFrequency)

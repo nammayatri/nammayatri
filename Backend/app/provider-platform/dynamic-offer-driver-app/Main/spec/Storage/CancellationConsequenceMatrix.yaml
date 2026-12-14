@@ -12,6 +12,7 @@ imports:
   Centesimal: Kernel.Types.Common
   ScheduledAcceptanceMode: Domain.Types.Ride
   CohortJourneyMapping: Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping
+  ConsequenceCollectionMode: Domain.Types.ConsequenceCollectionMode
 
 # One row = "given who was at fault and why, in this city, for this kind of trip — what
 # exactly happens to whom and how it is collected". Replaces the USER_CANCELLATION_DUES
@@ -41,10 +42,6 @@ imports:
 CancellationConsequenceMatrix:
   tableName: cancellation_consequence_matrix
   derives: "Generic,Show,ToJSON,FromJSON,Eq"
-
-  types:
-    ConsequenceCollectionMode:
-      enum: "NextRideDues,ImmediateCapture,PayBeforeNextRide"
 
   fields:
     id: Id CancellationConsequenceMatrix

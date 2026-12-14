@@ -111,7 +111,7 @@ getPayoutTransferNeedsReview merchantShortId opCity mbLimit mbOffset _mbRequesto
   (merchant, merchantOpCity, _) <- resolveMerchantOpCityAndTz merchantShortId opCity
   let limit = max 0 (min 100 (fromMaybe 20 mbLimit))
       offset = max 0 (fromMaybe 0 mbOffset)
-  parked <- TransferReview.listParkedTransfers merchant.id.getId merchantOpCity.id.getId limit offset
+  parked <- TransferReview.listParkedTransfers merchant.id.getId merchantOpCity.id.getId Nothing limit offset
   pure ApiPayout.TransferReviewListRes {items = map toReviewItem parked}
   where
     toReviewItem p =

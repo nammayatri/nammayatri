@@ -256,16 +256,18 @@ findAllByMerchantAndStatus ::
   Text -> -- merchant id
   Maybe Text -> -- merchant operating city id
   [Domain.TransferStatus] ->
+  Maybe Text ->
   Maybe Int -> -- limit
   Maybe Int -> -- offset
   m [Domain.Transfer]
-findAllByMerchantAndStatus merchantId mbCityId statuses limit offset =
+findAllByMerchantAndStatus merchantId mbCityId statuses mbLastError limit offset =
   findAllWithOptionsKV
     [ Se.And
         ( [ Se.Is Beam.merchantId $ Se.Eq merchantId,
             Se.Is Beam.status $ Se.In statuses
           ]
             <> [Se.Is Beam.merchantOperatingCityId $ Se.Eq cityId | Just cityId <- [mbCityId]]
+            <> [Se.Is Beam.lastError $ Se.Eq (Just lastError) | Just lastError <- [mbLastError]]
         )
     ]
     (Se.Desc Beam.updatedAt)

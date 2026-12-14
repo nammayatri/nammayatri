@@ -117,7 +117,8 @@ update (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
 updateAppAttestationConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -129,7 +130,10 @@ updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
 updateCallingMode ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CallingOption -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())))
+  Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CallingOption ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateCallingMode callingMode driverCallingOption forceDirectCalling merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -143,7 +147,8 @@ updateCallingMode callingMode driverCallingOption forceDirectCalling merchantOpe
 updateCustomerPayableFareBreakupSubItemsConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.FareBreakupNode] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateCustomerPayableFareBreakupSubItemsConfig customerPayableFareBreakupSubItemsConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -155,7 +160,9 @@ updateCustomerPayableFareBreakupSubItemsConfig customerPayableFareBreakupSubItem
 updateWalletItemGroupsConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode] ->
-  (Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode] -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ()))
+  Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode] ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateWalletItemGroupsConfig walletItemGroupsConfig walletItemGroupsDashboardConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV

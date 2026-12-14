@@ -30,7 +30,9 @@ createMany = traverse_ create
 deleteByMerchantOpCityIdAndMessageKeyVehicleCategory ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.MerchantMessage.MessageKey -> (Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory -> m ()))
+  Domain.Types.MerchantMessage.MessageKey ->
+  Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory ->
+  m ()
 deleteByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOperatingCityId messageKey vehicleCategory = do
   deleteWithKV
     [ Se.And
@@ -49,7 +51,9 @@ findAllByMerchantOpCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam
 findAllByMerchantOpCityIdAndMessageKeyAndVehicleCategory ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.MerchantMessage.MessageKey -> (Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory -> m [Domain.Types.MerchantMessage.MerchantMessage]))
+  Domain.Types.MerchantMessage.MessageKey ->
+  Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory ->
+  m [Domain.Types.MerchantMessage.MerchantMessage]
 findAllByMerchantOpCityIdAndMessageKeyAndVehicleCategory merchantOperatingCityId messageKey vehicleCategory = do
   findAllWithKV
     [ Se.And
@@ -62,7 +66,10 @@ findAllByMerchantOpCityIdAndMessageKeyAndVehicleCategory merchantOperatingCityId
 findByMerchantOpCityIdDomainChannelAndLanguage ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Kernel.Prelude.Maybe Domain.Types.MerchantMessage.MessageDomain -> (Kernel.Prelude.Maybe Domain.Types.MerchantMessage.MediaChannel -> (Kernel.External.Types.Language -> m (Maybe Domain.Types.MerchantMessage.MerchantMessage))))
+  Kernel.Prelude.Maybe Domain.Types.MerchantMessage.MessageDomain ->
+  Kernel.Prelude.Maybe Domain.Types.MerchantMessage.MediaChannel ->
+  Kernel.External.Types.Language ->
+  m (Maybe Domain.Types.MerchantMessage.MerchantMessage)
 findByMerchantOpCityIdDomainChannelAndLanguage merchantOperatingCityId domain channel language = do
   findOneWithKV
     [ Se.And
@@ -76,7 +83,10 @@ findByMerchantOpCityIdDomainChannelAndLanguage merchantOperatingCityId domain ch
 findByMerchantOpCityIdMessageKeyLanguageVehicleCategory ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.MerchantMessage.MessageKey -> (Kernel.External.Types.Language -> (Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.MerchantMessage.MerchantMessage))))
+  Domain.Types.MerchantMessage.MessageKey ->
+  Kernel.External.Types.Language ->
+  Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory ->
+  m (Maybe Domain.Types.MerchantMessage.MerchantMessage)
 findByMerchantOpCityIdMessageKeyLanguageVehicleCategory merchantOperatingCityId messageKey language vehicleCategory = do
   findOneWithKV
     [ Se.And

@@ -37,17 +37,19 @@ findBySubscriberId subscriberId = do findOneWithKV [Se.Is Beam.subscriberId $ Se
 updateCloudConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Version.CloudType ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.BaseUrl -> (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.BaseUrl ->
+  Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  m ()
 updateCloudConfig cloudType cloudBaseUrl id = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.cloudType ((Kernel.Prelude.fmap Kernel.Prelude.show) cloudType),
-      Se.Set Beam.cloudBaseUrl ((Kernel.Prelude.fmap showBaseUrl) cloudBaseUrl),
+    [ Se.Set Beam.cloudType (Kernel.Prelude.fmap Kernel.Prelude.show cloudType),
+      Se.Set Beam.cloudBaseUrl (Kernel.Prelude.fmap showBaseUrl cloudBaseUrl),
       Se.Set Beam.updatedAt _now
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateGatewayAndRegistryPriorityList :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.GatewayAndRegistryService] -> (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> m ())
+updateGatewayAndRegistryPriorityList :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.GatewayAndRegistryService] -> Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> m ()
 updateGatewayAndRegistryPriorityList gatewayAndRegistryPriorityList id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.gatewayAndRegistryPriorityList (Kernel.Prelude.Just gatewayAndRegistryPriorityList), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -62,8 +64,8 @@ updateByPrimaryKey (Domain.Types.Merchant.Merchant {..}) = do
     [ Se.Set Beam.businessId businessId,
       Se.Set Beam.cipherText cipherText,
       Se.Set Beam.city city,
-      Se.Set Beam.cloudBaseUrl ((Kernel.Prelude.fmap showBaseUrl) cloudBaseUrl),
-      Se.Set Beam.cloudType ((Kernel.Prelude.fmap Kernel.Prelude.show) cloudType),
+      Se.Set Beam.cloudBaseUrl (Kernel.Prelude.fmap showBaseUrl cloudBaseUrl),
+      Se.Set Beam.cloudType (Kernel.Prelude.fmap Kernel.Prelude.show cloudType),
       Se.Set Beam.country country,
       Se.Set Beam.description description,
       Se.Set Beam.enabled enabled,
