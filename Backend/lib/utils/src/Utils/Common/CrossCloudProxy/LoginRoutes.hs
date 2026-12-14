@@ -18,6 +18,8 @@ module Utils.Common.CrossCloudProxy.LoginRoutes
   ( AuthRoute (..),
     LoginKind (..),
     authRouteOf,
+    forwarderConfigId,
+    parseForwarderEnabled,
     LoginRoutingConfig (..),
     loginRoutingConfigId,
     loginRoutingOff,
@@ -88,6 +90,17 @@ authRouteOf req
     ["auth", "otp", authId, "resend"] -> Just (AuthById authId)
     ["auth", "email", authId, "verify", "v2"] -> Just (AuthById authId)
     _ -> Nothing
+
+forwarderConfigId :: Text
+forwarderConfigId = "cross_cloud_forwarder"
+
+newtype ForwarderConfig = ForwarderConfig Bool
+
+instance FromJSON ForwarderConfig where
+  parseJSON = A.withObject "ForwarderConfig" $ \obj -> ForwarderConfig <$> obj A..: "enabled"
+
+parseForwarderEnabled :: Text -> Either String Bool
+parseForwarderEnabled raw = (\(ForwarderConfig isEnabled) -> isEnabled) <$> A.eitherDecodeStrict (TE.encodeUtf8 raw)
 
 -- | Login routing switch (system config), e.g.
 -- @{"enabled": true, "merchantOperatingCityIds": ["<id>"]}@.
