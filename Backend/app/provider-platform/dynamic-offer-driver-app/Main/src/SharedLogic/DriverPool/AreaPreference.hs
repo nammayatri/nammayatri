@@ -41,6 +41,8 @@ module SharedLogic.DriverPool.AreaPreference
     driverAreaPreferenceFromTags,
     areaPreferenceTagNamesToClear,
     tagNamesForSelection,
+    withAreaSelection,
+    withAreaEnabled,
     matchesRadius,
     isAreaPreferenceEnabled,
     isAreaPreferenceEnabledJson,
@@ -211,6 +213,19 @@ tagNamesForSelection :: DriverAreaPreference -> [(Text, Text)]
 tagNamesForSelection = \case
   PreferredGeohashCells cells -> [(areaPreferenceCellTagName geohash, mkCellTagValue areaName) | (geohash, areaName) <- cells]
   PreferredRadius center radius -> [(areaPreferenceRadiusTagName, mkRadiusTagValue center radius)]
+
+-- | Replace the driver's area tags with this selection (the enabled toggle is left as is).
+withAreaSelection :: DriverAreaPreference -> [LYT.TagNameValueExpiry] -> [LYT.TagNameValueExpiry]
+withAreaSelection pref tags = retained <> newTags
+  where
+    cleared = areaPreferenceTagNamesToClear tags
+    retained = filter (maybe True ((`notElem` cleared) . fst) . splitTagNameValue) tags
+    newTags = [LYT.TagNameValueExpiry (name <> "#" <> value) | (name, value) <- tagNamesForSelection pref]
+
+withAreaEnabled :: Bool -> [LYT.TagNameValueExpiry] -> [LYT.TagNameValueExpiry]
+withAreaEnabled enabled tags =
+  filter (\t -> (fst <$> splitTagNameValue t) /= Just areaPreferenceEnabledTagName) tags
+    <> [LYT.TagNameValueExpiry (areaPreferenceEnabledTagName <> "#" <> mkEnabledTagValue enabled)]
 
 -- | True when the ride's drop point falls inside the driver's chosen radius.
 -- Drop only -- pickup is deliberately not considered (product decision: the
