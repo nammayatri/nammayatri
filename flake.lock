@@ -911,11 +911,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795695487,
-        "narHash": "sha256-mLxJzbOOXzvOi7bje7QF7hFYBDN+5jrgOQS9yphyzsE=",
+        "lastModified": 1796984233,
+        "narHash": "sha256-CECmot4G6JEZY1OBXby4W9XNvSargpRqUON9CeQLO+4=",
         "owner": "nammayatri",
         "repo": "euler-hs",
-        "rev": "b8fef669db6dd6562ae4172965895735185d7bf4",
+        "rev": "f25a843d4b8413da42e261dfedd1018c4ab50474",
         "type": "github"
       },
       "original": {
@@ -6428,15 +6428,16 @@
         "prometheus-haskell": "prometheus-haskell_2"
       },
       "locked": {
-        "lastModified": 1797244358,
-        "narHash": "sha256-/tU4HeEGCza6g+gHyezxtK5RW79MBxuIbSDiyJ8wZsE=",
+        "lastModified": 1797252736,
+        "narHash": "sha256-Q7ZAWcsvFyLLsJe6FtlnLlIhFW5Sq2IH3vMQ4/GZssU=",
         "owner": "nammayatri",
         "repo": "shared-kernel",
-        "rev": "aed2bb078de6fc509760c4803191abb703b5da03",
+        "rev": "5f8904c0610e6870d1f9753de7f0d444bc8fde6b",
         "type": "github"
       },
       "original": {
         "owner": "nammayatri",
+        "ref": "backend/feat/driver-set-online-fcm-type",
         "repo": "shared-kernel",
         "type": "github"
       }
