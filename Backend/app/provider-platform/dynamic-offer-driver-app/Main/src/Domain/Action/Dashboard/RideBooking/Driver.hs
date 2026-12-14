@@ -95,6 +95,7 @@ import qualified Lib.Finance.Domain.Types.Account as FinanceAccount
 import qualified Lib.Finance.Storage.Queries.Account as QFinanceAccount
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified SharedLogic.Analytics as Analytics
+import qualified SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.BehaviourManagement.CancellationRate as SCR
 import qualified SharedLogic.DriverFee as SLDriverFee
 import SharedLogic.DriverOnboarding
@@ -1024,10 +1025,13 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
       Driver.checkRCAssociationForFleet personId.getId rc
       RCQuery.updateFleetOwnerId mbFleetOwnerId rc.id
       -- An RC with no fleet that a driver already has active was never counted by any fleet,
-      -- so it joins this fleet's active vehicle count here.
-      when (isNothing rc.fleetOwnerId && transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics) $
-        QRCAssociation.findActiveAssociationByRC rc.id True >>= mapM_ \activeAssoc ->
-          Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId activeAssoc.driverId
+      -- so it joins this fleet's active vehicle count here. Only when the key exists: a missing key
+      -- is rebuilt from the fleet's vehicles, which already include this one.
+      when (isNothing rc.fleetOwnerId && transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics) $ do
+        keyExists <- isJust <$> Redis.get @Int (AnalyticsExtra.makeFleetAnalyticsKey requestor.id.getId AnalyticsExtra.ACTIVE_VEHICLE_COUNT)
+        when keyExists $
+          QRCAssociation.findActiveAssociationByRC rc.id True >>= mapM_ \activeAssoc ->
+            Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId activeAssoc.driverId
     createRCAssociationIfNotExists personId requestor.role rc transporterConfig now
     throwError $ InvalidRequest "RC already exists for this vehicle number, please activate."
 
