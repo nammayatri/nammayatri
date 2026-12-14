@@ -232,16 +232,17 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
 -- fare, stays close to it.
 --
 -- Left, with the reason logged for monitoring, when the route is to be made without guidance: no ride in
--- progress (the pickup leg), a ride with stops, more than one destination asked for, tolls to be avoided (the
--- quote may use them), the quote no longer cached, or the driver further than 'leadInMaxMeters' in a straight line
--- from the start of the quote.
+-- progress (the pickup leg), a ride with stops, more than one destination asked for, the quote no longer cached, or
+-- the driver further than 'leadInMaxMeters' in a straight line from the start of the quote.
+--
+-- Tolls to be avoided (the app asks it for autos and bikes) do not stop the guidance: search offers an auto or a bike
+-- only on a quote with no toll it may not use, so the quote is a road the vehicle may take.
 dropLegToFollow :: ServiceFlow m r => Id DP.Person -> NavigationRouteReq -> m (Either Text (Id DRide.Ride, SearchRoute))
 dropLegToFollow personId req =
   QRide.getInProgressByDriverId personId >>= \case
     Nothing -> pure $ Left "no_ride_in_progress"
     Just ride
       | fromMaybe False ride.hasStops -> pure $ Left "ride_has_stops"
-      | fromMaybe False req.avoidTolls -> pure $ Left "tolls_to_be_avoided"
       | [_] <- req.waypoints ->
         cachedQuote ride <&> \case
           Left reason -> Left reason

@@ -57,7 +57,7 @@ module SharedLogic.SpecialZoneDriverDemand
 where
 
 import Control.Monad.Extra (mapMaybeM, partitionM)
-import Data.List (nub, partition, sortOn)
+import Data.List (nubBy, partition, sortOn)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
@@ -824,10 +824,10 @@ checkAndNotifyDriverDemand merchantOpCityId merchantId gate variant mbServiceTie
             sortedDriversByVariant <-
               forM calloutVariants $ \cv -> do
                 queueResp <- measuringDurationToLog INFO ("checkAndNotifyDriverDemand.getQueueDrivers cv=" <> show cv) $ LTSFlow.getQueueDrivers specialLocationId (show cv)
-                pure (show cv, sortOn (.queuePosition) queueResp.drivers)
-            let allSortedDrivers = concatMap snd sortedDriversByVariant
-                queueVariantMap = mkQueueVariantMap sortedDriversByVariant
-                queueDriverIds = nub $ map (.driverId) allSortedDrivers
+                pure (show cv, queueResp.drivers)
+            let mergedQueue = mergeQueuesByEntryTime sortedDriversByVariant
+                queueVariantMap = Map.fromList [(d.driverId, cv) | (cv, d) <- mergedQueue]
+                queueDriverIds = map (\(_, d) -> d.driverId) mergedQueue
             logInfo $
               "Notifying drivers gateId=" <> gateId <> " variant=" <> variant
                 <> " needed="
@@ -901,10 +901,10 @@ forceNotifyDriverDemand merchantOpCityId merchantId gate vehicleType needed mbPr
             sortedDriversByVariant <-
               forM calloutVariants $ \cv -> do
                 queueResp <- measuringDurationToLog INFO ("forceNotifyDriverDemand.getQueueDrivers cv=" <> show cv) $ LTSFlow.getQueueDrivers specialLocationId (show cv)
-                pure (show cv, sortOn (.queuePosition) queueResp.drivers)
-            let allSortedDrivers = concatMap snd sortedDriversByVariant
-                queueVariantMap = mkQueueVariantMap sortedDriversByVariant
-                queueDriverIds = nub $ filter (`notElem` priorityDriverIds) $ map (.driverId) allSortedDrivers
+                pure (show cv, queueResp.drivers)
+            let mergedQueue = filter (\(_, d) -> d.driverId `notElem` priorityDriverIds) $ mergeQueuesByEntryTime sortedDriversByVariant
+                queueVariantMap = Map.fromList [(d.driverId, cv) | (cv, d) <- mergedQueue]
+                queueDriverIds = map (\(_, d) -> d.driverId) mergedQueue
             eligibleNearGate <- filterInBatches 50 remaining specialLocationId vehicleType gateId gate.enableQueueFilter merchantId gate queueVariantMap queueDriverIds
             notifyDrivers merchantOpCityId merchantId gate specialLocationId vehicleType mbServiceTier cooldown triggerSource mbIsDemandHigh mbTriggerRequestId (take remaining eligibleNearGate)
           else pure 0
@@ -1215,9 +1215,24 @@ filterEligibleDrivers merchantId specialLocationId vehicleType gateId mbFilterAi
         removeDriverFromQueue specialLocationId (Map.lookup driver driverVariantMap) merchantId driver reason
   pure (eligibleDrivers, driverVariantMap)
 
-mkQueueVariantMap :: [(Text, [Fields.QueueDriverEntry])] -> Map.Map (Id DP.Person) Text
-mkQueueVariantMap sortedDriversByVariant =
-  Map.fromListWith (flip const) [(d.driverId, cv) | (cv, ds) <- sortedDriversByVariant, d <- ds]
+-- | Merge per-variant LTS queues into one list ordered by queue entry timestamp
+--   (oldest-waiting driver first), deduped by driverId. Entries missing a
+--   queueEntryTime (legacy LTS) fall back to the per-variant queuePosition and
+--   land after timestamped entries, so a rolling LTS deploy degrades gracefully.
+mergeQueuesByEntryTime :: [(Text, [Fields.QueueDriverEntry])] -> [(Text, Fields.QueueDriverEntry)]
+mergeQueuesByEntryTime variantEntries =
+  let flat = [(cv, d) | (cv, ds) <- variantEntries, d <- ds]
+      ordered =
+        sortOn
+          ( \(_, d) ->
+              ( isNothing d.queueEntryTime,
+                d.queueEntryTime,
+                d.queuePosition,
+                d.driverId.getId
+              )
+          )
+          flat
+   in nubBy ((==) `on` (\(_, d) -> d.driverId)) ordered
 
 removeDriverFromQueue ::
   ( CoreMetrics m,
