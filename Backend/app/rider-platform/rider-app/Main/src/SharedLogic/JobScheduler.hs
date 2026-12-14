@@ -492,8 +492,8 @@ instance JobInfoProcessor 'DailyPassStatusUpdate
 
 type instance JobContent 'DailyPassStatusUpdate = DailyPassStatusUpdateJobData
 
--- | One Pass: resolve reservations that outlived their booking, and credit purses whose grant never
--- landed. Re-queues itself, so one row per city keeps the feature self-healing.
+-- | One Pass: resolve reservations that outlived their booking. Re-queues itself, so one row per city
+-- keeps it running.
 data OnePassSweepJobData = OnePassSweepJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity

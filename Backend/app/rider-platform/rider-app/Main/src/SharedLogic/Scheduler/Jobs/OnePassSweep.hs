@@ -12,8 +12,8 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | One Pass's self-healing pass: reservations that outlived their booking, and purses whose grant
--- never landed.
+-- | One Pass's self-healing pass over reservations that outlived their booking. It does not retry
+-- grants.
 --
 -- Everything One Pass does is idempotent, which is what makes a sweep sufficient rather than a
 -- liability. A pod that dies between reserving points and confirming a ticket leaves a PENDING
