@@ -733,6 +733,7 @@ library
       SharedLogic.DriverOnboarding.OnboardingFlags.Flow
       SharedLogic.DriverOnboarding.OnboardingFlags.Guard
       SharedLogic.DriverOnboarding.OnboardingFlags.Types
+      SharedLogic.DriverOnboarding.ProfilePhoto
       SharedLogic.DriverOnboarding.Status
       SharedLogic.DriverOnboarding.UniqueFields
       SharedLogic.DriverOnboarding.VehicleDocs
