@@ -19,6 +19,7 @@ module SharedLogic.DriverPreferencePolicy
     enforcePreferenceLocks,
     preferenceControls,
     isLockedOrHidden,
+    managedByText,
     saveDriverPrefLock,
     validatePreferencePolicy,
     validateCampaignPolicy,
@@ -179,9 +180,7 @@ enforcePreferenceLocks driver cityId update = do
         manager = if byCampaign then TK.ManagedByCampaign else TK.ManagedByFleet
     -- Cash ride keeps main's code and text for a fleet driver.
     when (preference == CashRide) $ throwError cashRideManagedByFleet
-    managedBy <-
-      fromMaybe (TK.preferenceLockMessageText manager)
-        <$> CQTranslations.findTextByKey (Just cityId) (fromMaybe ENGLISH driver.language) (TK.PreferenceLock_Message manager)
+    managedBy <- managedByText cityId driver manager
     throwError $ DriverPreferenceLocked (fromMaybe managedBy lockMsg)
   pure fleetPolicy
   where
@@ -246,6 +245,12 @@ isLockedOrHidden p fleetPolicy =
 -- value would make it the driver's choice and outlive the lock.
 valueToSave :: DriverPreferenceLocks -> DriverPreference -> Maybe Bool -> Maybe Bool
 valueToSave locks p sent = if isJust (lockedToggle locks p) then Nothing else sent
+
+-- | Who manages a locked preference, in the driver's language (English when no translation row exists).
+managedByText :: PolicyFlow m r => Id MerchantOperatingCity -> Person -> TK.PreferenceLockMessage -> m Text
+managedByText cityId driver manager =
+  fromMaybe (TK.preferenceLockMessageText manager)
+    <$> CQTranslations.findTextByKey (Just cityId) (fromMaybe ENGLISH driver.language) (TK.PreferenceLock_Message manager)
 
 -- | Upsert the lock row of a fleet or campaign. Dispatch and the driver APIs read it from there, so no driver is written.
 -- Higher priority wins when a driver is under several. Validate the policy before writing anything else of the caller's.
