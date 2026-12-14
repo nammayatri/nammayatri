@@ -42,6 +42,7 @@ import Lib.LocationUpdates.TollTypes
   )
 import Toll.Domain.Types.Toll
 import Toll.Domain.Types.TollGate (TollGate (..), geoPolygonToLatLongRings, lineStringToSegments)
+import Toll.SharedLogic.RouteCrossings (scanCrossings)
 import Toll.Storage.BeamFlow (BeamFlow)
 import Toll.Storage.CachedQueries.Toll (findAllTollsByMerchantOperatingCity)
 
@@ -320,41 +321,30 @@ getAggregatedTollChargesAndNamesOnRoute ::
   [Toll] ->
   TollChargesAndNamesAndIds ->
   m TollChargesAndNamesAndIds
-getAggregatedTollChargesAndNamesOnRoute _ _ _ [] _ tollChargesAndNamesAndIds = return tollChargesAndNamesAndIds
-getAggregatedTollChargesAndNamesOnRoute _ _ _ [_] _ tollChargesAndNamesAndIds = return tollChargesAndNamesAndIds
-getAggregatedTollChargesAndNamesOnRoute _ _ _ _ [] tollChargesAndNamesAndIds = return tollChargesAndNamesAndIds
-getAggregatedTollChargesAndNamesOnRoute mbTracking chargedTollIds mbPreviousSegment route@(p1 : p2 : ps) tolls tollChargesAndNamesAndIds = do
-  let currentRouteSegment = LineSegment p1 p2
-      allTollCombinationsWithStartGates = filter (tollStartsOnRouteSegment mbPreviousSegment currentRouteSegment) tolls
-  if not $ null allTollCombinationsWithStartGates
-    then do
-      case getExitTollAndRemainingRoute route allTollCombinationsWithStartGates of
-        Just (exitSegment, remainingRoute, toll) ->
-          getAggregatedTollChargesAndNamesOnRoute
-            mbTracking
-            chargedTollIds
-            (Just exitSegment)
-            remainingRoute
-            tolls
-            (addTollChargeWithinMaxCount chargedTollIds toll tollChargesAndNamesAndIds)
-        Nothing -> do
-          whenJust mbTracking $ \tracking -> do
-            let key = tollStartGateTrackingKey tracking.trackingScope tracking.trackingDriverId
-            mbExistingPendingTolls :: Maybe [Toll] <- Hedis.safeGet key
-            let allPendingTolls = fromMaybe [] mbExistingPendingTolls <> allTollCombinationsWithStartGates
-                uniquePendingTolls = nubBy (\toll1 toll2 -> getId toll1.id == getId toll2.id) allPendingTolls
-            Hedis.setExp key uniquePendingTolls 21600 -- 6 hours
-          return tollChargesAndNamesAndIds
-    else getAggregatedTollChargesAndNamesOnRoute mbTracking chargedTollIds (Just currentRouteSegment) (p2 : ps) tolls tollChargesAndNamesAndIds
+getAggregatedTollChargesAndNamesOnRoute mbTracking chargedTollIds mbPreviousSegment route tolls initialTollInfo = do
+  let routeSegments = zipWith LineSegment route (drop 1 route)
+      (matchedTolls, unmatchedStarts) =
+        scanCrossings tollStartsOnRouteSegment tollEndsOnRouteSegment mbPreviousSegment routeSegments tolls
+      tollInfo = foldl' (flip (addTollChargeWithinMaxCount chargedTollIds)) initialTollInfo matchedTolls
+  whenJust mbTracking $ \tracking ->
+    unless (null unmatchedStarts) $ do
+      let key = tollStartGateTrackingKey tracking.trackingScope tracking.trackingDriverId
+      mbExistingPendingTolls :: Maybe [Toll] <- Hedis.safeGet key
+      let allPendingTolls = fromMaybe [] mbExistingPendingTolls <> unmatchedStarts
+          uniquePendingTolls = nubBy (\toll1 toll2 -> getId toll1.id == getId toll2.id) allPendingTolls
+      Hedis.setExp key uniquePendingTolls 21600 -- 6 hours
+  pure tollInfo
 
 {- Author: Khuzema Khomosi
   Best Case Time Complexity - O(No. of points in routes)
-  Worst Case Time Complexity - O(No. of points in route * No. of gate segments of eligible tolls)
+  Reverse-index scan - one end-gate pass and at most two start-gate passes per segment.
+  The index adds logarithmic lookup/update overhead in the number of eligible tolls.
 
   This function first finds all the eligible Tolls whose entry gates lie within the Route's bounding box.
   For each two points of the route, it finds all the tolls whose entry gates intersect the two points of the route.
-  If it finds some entry gates of tolls intersecting the route points, then it goes further on the route to find the exit gate intersecting the toll.
-  Once the exit gate is found, it add's the toll and slices the route further to check for anymore tolls if exists till it reaches the end of the route.
+  The nearest exit for each toll is indexed in one reverse pass over the route. A matching exit
+  consumes the span up to and including that exit. An unmatched entry becomes pending but does
+  not prevent the rest of the route from being scanned.
 
   A gate may be a LineGate or a PolyGate; a PolyGate is treated as the closed run of line segments
   forming its boundary, so both kinds are crossed on exactly the same condition.
