@@ -110,17 +110,12 @@ getFleetOwnersInfoMerchantBased mbFleetOwnerId mbRequestorId hasFleetMemberHiera
 -- here directly have to do the same, or a fleet member acting on behalf of an
 -- owner would be treated as the owner themselves.
 --
--- The three leading arguments come from the caller's dashboard session:
--- their merchant's @hasFleetMemberHierarchy@, whether their role is a fleet
--- owner's, and whether it is a dashboard admin's.
-getMbFleetOwnerAndRequestorIdMerchantBased :: Maybe Bool -> Bool -> Bool -> Text -> Maybe Text -> Flow (Maybe Text, Text)
-getMbFleetOwnerAndRequestorIdMerchantBased hasFleetMemberHierarchy isRequestorFleetOwner isRequestorAdmin requestorId mbFleetOwnerId =
+-- The two leading arguments come from the caller's dashboard session:
+-- their merchant's @hasFleetMemberHierarchy@ and whether their role is a fleet
+-- owner's.
+getMbFleetOwnerAndRequestorIdMerchantBased :: Maybe Bool -> Bool -> Text -> Maybe Text -> Flow (Maybe Text, Text)
+getMbFleetOwnerAndRequestorIdMerchantBased hasFleetMemberHierarchy isRequestorFleetOwner requestorId mbFleetOwnerId =
   case hasFleetMemberHierarchy of
-    -- An admin is not a fleet member and has no driver-side person row, so
-    -- resolving their memberships below fails with PERSON_NOT_FOUND. They act
-    -- on the fleet they name, as an operator does when there is no hierarchy;
-    -- the action itself recognises the admin (e.g. processDriverByAdmin).
-    _ | isRequestorAdmin && isJust mbFleetOwnerId -> return (mbFleetOwnerId, requestorId)
     Just False ->
       -- MSIL: requestor is fleet owner or operator, access check happens here
       if isRequestorFleetOwner
@@ -136,8 +131,8 @@ getMbFleetOwnerAndRequestorIdMerchantBased hasFleetMemberHierarchy isRequestorFl
 
 -- | As 'getMbFleetOwnerAndRequestorIdMerchantBased', for endpoints where the
 -- fleet owner is mandatory.
-getFleetOwnerAndRequestorIdMerchantBased :: Maybe Bool -> Bool -> Bool -> Text -> Maybe Text -> Flow (Text, Text)
-getFleetOwnerAndRequestorIdMerchantBased hasFleetMemberHierarchy isRequestorFleetOwner isRequestorAdmin requestorId mbFleetOwnerId = do
-  (mbFleetOwnerId', requestorId') <- getMbFleetOwnerAndRequestorIdMerchantBased hasFleetMemberHierarchy isRequestorFleetOwner isRequestorAdmin requestorId mbFleetOwnerId
+getFleetOwnerAndRequestorIdMerchantBased :: Maybe Bool -> Bool -> Text -> Maybe Text -> Flow (Text, Text)
+getFleetOwnerAndRequestorIdMerchantBased hasFleetMemberHierarchy isRequestorFleetOwner requestorId mbFleetOwnerId = do
+  (mbFleetOwnerId', requestorId') <- getMbFleetOwnerAndRequestorIdMerchantBased hasFleetMemberHierarchy isRequestorFleetOwner requestorId mbFleetOwnerId
   fleetOwnerId <- mbFleetOwnerId' & fromMaybeM (InvalidRequest "fleetOwnerId required")
   return (fleetOwnerId, requestorId')

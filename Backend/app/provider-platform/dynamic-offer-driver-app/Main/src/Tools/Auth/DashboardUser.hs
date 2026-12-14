@@ -32,7 +32,6 @@ module Tools.Auth.DashboardUser
     dashboardRequestorId,
     requestorHasFleetMemberHierarchy,
     requestorIsFleetOwner,
-    requestorIsAdmin,
     checkFleetOwnerVerification,
     resolveRequestorTopic,
     updateDashboardPersonRole,
@@ -236,12 +235,6 @@ requestorHasFleetMemberHierarchy dashboardUser = dashboardUser.merchant.hasFleet
 -- denormalised onto the person row.
 requestorIsFleetOwner :: DashboardUser -> Bool
 requestorIsFleetOwner dashboardUser = DDashboardPerson.isFleetOwner dashboardUser.person
-
--- | Whether the caller is a dashboard admin. An admin is not a fleet member
--- and has no driver-side person row, so fleet routes let them act on the
--- fleet they name instead of resolving their fleet memberships.
-requestorIsAdmin :: DashboardUser -> Bool
-requestorIsAdmin dashboardUser = DDashboardPerson.isAdmin dashboardUser.person
 
 -- | Refuse an unverified fleet owner.
 --
