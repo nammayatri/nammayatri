@@ -562,23 +562,17 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
 
-  -- the city's deduction types (not only this page's), for the dashboard's type filter; read alongside the page.
-  -- New types only come with the monthly invoices, so the list is cached for an hour instead of read per call.
+  -- the deduction types of the invoices the list covers (all pages, not only this one), for the dashboard's
+  -- type filter; read alongside the page. Without both dates it would read every invoice, so it's skipped.
   deductionTypesFork <-
     awaitableFork "invoiceList->deductionTypes" $
-      if mbInvoiceType == Just AggregatedCommission
-        then do
-          let typesKey = "FinanceInvoice:DeductionTypes:" <> merchantOpCityId.getId
-          referenceIds <-
-            Redis.safeGet typesKey >>= \case
-              Just cached -> pure cached
-              Nothing -> do
-                found <- QFinanceInvoiceExtra.findDistinctReferenceIds merchantOpCityId.getId AggregatedCommission
-                Redis.setExp typesKey found 3600
-                pure found
+      case (mbInvoiceType, mbFrom, mbTo) of
+        (Just AggregatedCommission, Just _, Just _) -> do
+          inRange <- QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange merchantOpCityId.getId mbFrom mbTo mbInvoiceType Nothing mbFleetOwnerOrDriverId Nothing (fromMaybe [] mbIssuedToTypes) [] Nothing Nothing
+          let referenceIds = nub (mapMaybe (.referenceId) inRange)
           nameOf <- DDriverWallet.walletItemNamer merchantOpCityId ENGLISH referenceIds
           pure [API.DeductionTypeOption {referenceId, name = nameOf referenceId (DDriverWallet.referenceTypeToItemName (isJust merchant.vatNumber) referenceId)} | referenceId <- referenceIds]
-        else pure []
+        _ -> pure []
 
   mbResolvedReferenceId <- forM mbReferenceId $ \referenceId -> maybe referenceId (.bookingId.getId) <$> QRide.findById (Id referenceId)
   invoicesAll <- fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbResolvedReferenceId mbStatus mbTo

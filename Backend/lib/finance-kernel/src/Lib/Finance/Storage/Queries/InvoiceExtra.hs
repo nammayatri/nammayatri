@@ -2,15 +2,10 @@ module Lib.Finance.Storage.Queries.InvoiceExtra where
 
 import Data.List (nub)
 import Data.Time (UTCTime (UTCTime), utctDay)
-import qualified Database.Beam as B
 import qualified Domain.Types.Invoice as DInvoiceSpec
-import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
-import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.Prelude
-import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id (Id, getId)
-import Kernel.Utils.Common (throwError)
 import qualified Lib.Finance.Domain.Types.Invoice as DInvoice
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Beam.Invoice as Beam
@@ -256,29 +251,3 @@ findLatestAggregatedCommissionByCreatedAt now = do
     (Just 1)
     Nothing
     <&> listToMaybe
-
--- | The referenceIds (deduction types) of a city's invoices of one type, each once. Read from the
---   database: KV has no DISTINCT.
-findDistinctReferenceIds :: (BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> DInvoiceSpec.InvoiceType -> m [Kernel.Prelude.Text]
-findDistinctReferenceIds merchantOpCityId invoiceType = do
-  dbConf <- getReplicaBeamConfig
-  res <-
-    L.runDB dbConf $
-      L.findRows $
-        B.select $
-          B.nub_ $
-            fmap Beam.referenceId $
-              B.filter_ (\i -> Beam.merchantOperatingCityId i B.==. B.val_ merchantOpCityId B.&&. Beam.invoiceType i B.==. B.val_ invoiceType) $
-                B.all_ (invoices invoiceDB)
-  case res of
-    Left err -> throwError $ InternalError ("Invoice referenceIds failed: " <> show err)
-    Right referenceIds -> pure (catMaybes referenceIds)
-
--- A one-table database for 'findDistinctReferenceIds', which runs as a plain beam query.
-newtype InvoiceDB f = InvoiceDB {invoices :: f (B.TableEntity Beam.InvoiceT)}
-  deriving (Generic)
-
-instance B.Database be InvoiceDB
-
-invoiceDB :: (HasSchemaName Beam.InvoiceT) => B.DatabaseSettings be InvoiceDB
-invoiceDB = B.defaultDbSettings `B.withDbModification` B.dbModification {invoices = Beam.invoiceTable}
