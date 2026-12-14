@@ -30,4 +30,7 @@ WHERE NOT EXISTS (
       AND existing.language = texts.language
       AND existing.udf1 IS NULL
       AND existing.vehicle_category IS NULL
-);
+)
+-- On an empty database (CI, fresh dev box) this runs before config-sync loads any city, so the
+-- merchant_id subquery above is NULL; skip the insert there instead of failing NOT NULL.
+AND EXISTS (SELECT 1 FROM atlas_driver_offer_bpp.merchant_operating_city);
