@@ -3526,8 +3526,7 @@ getDriverRegistrationPayoutOrderStatus merchantShortId opCity driverId orderId =
         customerId = Nothing,
         idAssignedByServiceProvider = Nothing,
         transferStatus = Nothing,
-        transferId = Nothing,
-        merchantTopUpAmount = Nothing
+        transferId = Nothing
       }
 
 mapTxnStatusToPayoutStatus :: Payment.TransactionStatus -> PayoutTypes.PayoutOrderStatus
