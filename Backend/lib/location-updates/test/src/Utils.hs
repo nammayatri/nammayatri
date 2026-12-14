@@ -117,6 +117,5 @@ osrmConfig =
     OSRMCfg
       { osrmUrl = fromJust $ parseBaseUrl "localhost:5001",
         radiusDeviation = Just 20,
-        trafficConfig = Nothing,
-        osrmPermissiveUrl = Nothing
+        trafficConfig = Nothing
       }
