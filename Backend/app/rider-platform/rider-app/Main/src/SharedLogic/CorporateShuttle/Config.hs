@@ -23,6 +23,7 @@ import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import qualified SharedLogic.CorporateShuttle.Places as Places
 import qualified SharedLogic.CorporateShuttle.TripRules as Rules
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import Tools.Error (GenericError (InvalidRequest))
@@ -64,20 +65,23 @@ cityTimeDiff cityId = do
 
 -- | The form the shuttle runs on. Every change a rider makes waits for ops; meanwhile (and after ops reject it) they are
 -- planned and seated on the form ops last approved, which previousForm keeps (marked approved: see approvedFormKey). A
--- request with no approved form before it (a first request, or a form saved before this rule) is the form itself.
-inEffect :: DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest
-inEffect i
+-- request with no approved form before it (a first request, or a form saved before this rule) is the form itself. The
+-- places are the rider's each way (SharedLogic.CorporateShuttle.Places): the approved form's, with the row's columns
+-- copying its morning ones.
+inEffect :: (DShuttleInterest.ShuttleInterest, Places.Places) -> (DShuttleInterest.ShuttleInterest, Places.Places)
+inEffect (i, places)
   | i.stopStatus `elem` [Just DShuttleInterest.PENDING_APPROVAL, Just DShuttleInterest.REJECTED],
     Just approved <- i.previousForm >>= AT.parseMaybe approvedForm =
     approved i
-  | otherwise = i
+  | otherwise = (i, places)
 
 -- | previousForm's key that marks it as a form ops approved.
 approvedFormKey :: A.Key
 approvedFormKey = "approved"
 
--- | An approved form kept in previousForm, laid over the rider's row: their place, commute and stop as ops approved them.
-approvedForm :: A.Value -> AT.Parser (DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest)
+-- | An approved form kept in previousForm, laid over the rider's row: their places, commute and stops as ops approved
+-- them.
+approvedForm :: A.Value -> AT.Parser (DShuttleInterest.ShuttleInterest -> (DShuttleInterest.ShuttleInterest, Places.Places))
 approvedForm = A.withObject "ApprovedShuttleForm" $ \o -> do
   approved <- o A..:? approvedFormKey
   unless (approved == Just True) $ fail "not an approved form"
@@ -96,23 +100,28 @@ approvedForm = A.withObject "ApprovedShuttleForm" $ \o -> do
   stopLat <- o A..:? "stopLat"
   stopLon <- o A..:? "stopLon"
   stopRequestType <- o A..:? "stopRequestType"
+  let morningHome = Places.Home {lat = pickupLat, lon = pickupLon, address = pickupAddress}
+      morningStop = (\c n la lo -> Places.Stop {code = c, name = n, lat = la, lon = lo}) <$> stopCode <*> stopName <*> stopLat <*> stopLon
+  (eveningHome, eveningStop) <- Places.parseEvening o morningHome morningStop
   pure $ \i ->
-    i
-      { DShuttleInterest.pickupLat = pickupLat,
-        DShuttleInterest.pickupLon = pickupLon,
-        DShuttleInterest.pickupAddress = pickupAddress,
-        DShuttleInterest.dropLat = dropLat,
-        DShuttleInterest.dropLon = dropLon,
-        DShuttleInterest.dropAddress = dropAddress,
-        DShuttleInterest.tripType = tripType,
-        DShuttleInterest.pickupTime = pickupTime,
-        DShuttleInterest.dropTime = dropTime,
-        DShuttleInterest.daysOfWeek = daysOfWeek,
-        DShuttleInterest.stopCode = stopCode,
-        DShuttleInterest.stopName = stopName,
-        DShuttleInterest.stopLat = stopLat,
-        DShuttleInterest.stopLon = stopLon,
-        DShuttleInterest.stopRequestType = stopRequestType,
-        -- ops approved this form: it is planned
-        DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED
-      }
+    ( i
+        { DShuttleInterest.pickupLat = pickupLat,
+          DShuttleInterest.pickupLon = pickupLon,
+          DShuttleInterest.pickupAddress = pickupAddress,
+          DShuttleInterest.dropLat = dropLat,
+          DShuttleInterest.dropLon = dropLon,
+          DShuttleInterest.dropAddress = dropAddress,
+          DShuttleInterest.tripType = tripType,
+          DShuttleInterest.pickupTime = pickupTime,
+          DShuttleInterest.dropTime = dropTime,
+          DShuttleInterest.daysOfWeek = daysOfWeek,
+          DShuttleInterest.stopCode = stopCode,
+          DShuttleInterest.stopName = stopName,
+          DShuttleInterest.stopLat = stopLat,
+          DShuttleInterest.stopLon = stopLon,
+          DShuttleInterest.stopRequestType = stopRequestType,
+          -- ops approved this form: it is planned
+          DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED
+        },
+      Places.Places {morningHome, eveningHome, morningStop, eveningStop}
+    )

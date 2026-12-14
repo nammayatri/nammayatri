@@ -17,6 +17,8 @@ module SharedLogic.CorporateShuttle.Planning
 
     -- * Riders
     Rider (..),
+    legRiders,
+    riderOfLeg,
     Pickup (..),
     Unserved (..),
     showMeters,
@@ -123,12 +125,33 @@ plannerProblems cfg =
 
 -- Riders ---------------------------------------------------------------------------------------------------------------
 
--- | An employee: where they live (their saved pickup, exactly), when they want to reach the office and leave it (minutes
--- after midnight), and on which days.
-data Rider = Rider {riderId :: Text, home :: Maps.LatLong, toOffice :: Maybe Int, fromOffice :: Maybe Int, riderDays :: [Text]}
+-- | An employee: where the morning shuttle picks them up (home: their saved pickup, exactly, or their stop) and where the
+-- evening one drops them (eveningHome: the same place unless they set another), when they want to reach the office and
+-- leave it (minutes after midnight), and on which days.
+data Rider = Rider {riderId :: Text, home :: Maps.LatLong, eveningHome :: Maps.LatLong, toOffice :: Maybe Int, fromOffice :: Maybe Int, riderDays :: [Text]}
 
--- | A shared pickup point (also where the evening shuttle drops them): a transit stop or a main road, with the transit
--- stop's name when it is one, and who uses it.
+-- | The riders as the planner places them, one place each: a rider who is dropped in the evening where they are picked up
+-- in the morning is one rider, at one pickup point both ways; one dropped somewhere else is two, the morning one (their
+-- id) and the evening one (their id and eveningLegSuffix), each at their own point and riding only their own way. A
+-- rider riding only one way is planned at that way's place. The plan's riders are the employees again with riderOfLeg.
+legRiders :: [Rider] -> [Rider]
+legRiders = concatMap split
+  where
+    split r
+      | isNothing r.fromOffice = [r]
+      | isNothing r.toOffice || samePlace r.home r.eveningHome = [r {home = if isNothing r.toOffice then r.eveningHome else r.home}]
+      | otherwise = [r {fromOffice = Nothing}, r {riderId = r.riderId <> eveningLegSuffix, home = r.eveningHome, toOffice = Nothing}]
+    samePlace a b = a.lat == b.lat && a.lon == b.lon
+
+eveningLegSuffix :: Text
+eveningLegSuffix = "#EVENING"
+
+-- | The employee a planned rider (legRiders) is.
+riderOfLeg :: Text -> Text
+riderOfLeg rid = fromMaybe rid (T.stripSuffix eveningLegSuffix rid)
+
+-- | A shared pickup point (also where the evening shuttle drops whoever it picks up there in the morning): a transit stop
+-- or a main road, with the transit stop's name when it is one, and who uses it.
 data Pickup = Pickup {pickupAt :: Maps.LatLong, pickupRoad :: Maybe Text, pickupRiders :: [Text]}
 
 -- | Someone the plan does not serve (in one slot, or at all): who, why (a code) and the detail ops read.

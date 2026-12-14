@@ -106,6 +106,14 @@ types:
     dropTime: Maybe TimeOfDay # required for TO_HOME and ROUND_TRIP
     daysOfWeek: "[DayOfWeek]"
     stopCode: "Maybe !Text" # a GIMS stop (/shuttle/stops or /shuttle/stops/nearby): required when the company's stop mode is GIMS stops; none in any-location mode: the pickup location is the request. Either waits for ops
+    # where the evening shuttle drops the rider, when it is not where the morning one picks them up (none: the same place,
+    # and the same stop). Its stop as for the pickup: a GIMS stop in GIMS-stops mode, none in any-location mode
+    eveningDropLat: Maybe Double
+    eveningDropLon: Maybe Double
+    eveningDropAddress: "Maybe !Text"
+    eveningDropLocationSource: Maybe ShuttleLocationSource
+    eveningDropAccuracyMeters: Maybe Double
+    eveningStopCode: "Maybe !Text"
 
   # The caller's saved interest form, to prefill the form when they come back to edit it.
   ShuttleInterestDetails:
@@ -126,7 +134,12 @@ types:
     daysOfWeek: "[DayOfWeek]"
     pausedFrom: Maybe Day # the rider paused the shuttle from this date
     pausedUntil: Maybe Day # through this date; none with pausedFrom: stopped until they resume
-    stop: Maybe ShuttleInterestStop # the rider's stop; none: a new location the planner has not given a stop yet
+    stop: Maybe ShuttleInterestStop # the rider's morning stop; none: a new location the planner has not given a stop yet
+    # where the evening shuttle drops them and its stop (the same as the pickup and its stop when they did not set another)
+    eveningDropLat: Maybe Double
+    eveningDropLon: Maybe Double
+    eveningDropAddress: "Maybe !Text"
+    eveningStop: Maybe ShuttleInterestStop
     morningRouteId: "Maybe !Text" # their base route each way (shuttle_interest), once ops saved the base
     eveningRouteId: "Maybe !Text"
     submittedAt: UTCTime
