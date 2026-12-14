@@ -31,9 +31,11 @@ where
 import qualified API.Types.ProviderPlatform.IncentiveJourney.IncentiveJourney as Common
 import qualified AWS.S3 as S3
 import qualified Dashboard.Common
+import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.Time (Day)
+import qualified Domain.Action.UI.DriverAreaPreference as DAreaPref
 import qualified Domain.Types.DriverPreferenceLock as DPL
 import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.Merchant as DM
@@ -53,6 +55,7 @@ import qualified Lib.IncentiveJourney.Common as IJC
 import qualified Lib.IncentiveJourney.Domain.Action.Dashboard.Provider as LibProvider
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3 as DBulkAssign
+import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
 import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
@@ -329,6 +332,7 @@ postIncentiveJourneyCohortJourneyCreate ::
   Common.CreateCohortJourneyMappingReq ->
   Environment.Flow Common.CreateCohortJourneyMappingRes
 postIncentiveJourneyCohortJourneyCreate merchantShortId opCity req = do
+  validateCampaignAreaPreference merchantShortId opCity req.controlFeatures
   mbPolicy <- DPP.validateCampaignPolicy (Mg.parseControlFeatures req.controlFeatures)
   -- The create makes the campaign's id, so its lock row can only follow it. If the row's save fails, the error is
   -- reported and the campaign locks nothing (the row is the only record of what it locks) until it is saved again.
@@ -354,6 +358,7 @@ putIncentiveJourneyCohortJourneyUpdate ::
   Common.UpdateCohortJourneyMappingReq ->
   Environment.Flow APISuccess
 putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity req = do
+  validateCampaignAreaPreference merchantShortId opCity req.controlFeatures
   -- An update without controlFeatures keeps the stored ones, and so the lock. With them, the policy is checked first,
   -- then the update runs (it checks the campaign is this merchant's and city's, and the rest of the request) and only
   -- then is the lock saved: a rejected update writes nothing. Should the lock save fail after it, sending the same
@@ -376,6 +381,16 @@ saveCampaignLock merchantShortId opCity cjmId mbPolicy = do
   cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign cjmId.getId (maybe DPP.defaultCampaignLockPriority snd mbPolicy) (fst <$> mbPolicy)
 
+validateCampaignAreaPreference ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Maybe A.Value ->
+  Environment.Flow ()
+validateCampaignAreaPreference merchantShortId opCity controlFeatures = do
+  merchant <- SMerchant.findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  void $ DAreaPref.campaignAreaPreference merchantOpCityId controlFeatures
+
 getIncentiveJourneyCohortJourneyList ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
@@ -395,16 +410,20 @@ postIncentiveJourneyAssign ::
   Kernel.Types.Beckn.Context.City ->
   Common.AssignUserToIncentiveJourneyReq ->
   Environment.Flow APISuccess
-postIncentiveJourneyAssign merchantShortId opCity =
-  LibProvider.postIncentiveJourneyAssign mkHandle (ShortId merchantShortId.getShortId) opCity
+postIncentiveJourneyAssign merchantShortId opCity req = do
+  res <- LibProvider.postIncentiveJourneyAssign mkHandle (ShortId merchantShortId.getShortId) opCity req
+  when req.enabled $ DAreaPref.applyCampaignAreaPreference DCJM.Assigned (cast req.cohortJourneyMappingId) [cast req.driverId]
+  pure res
 
 postIncentiveJourneyOptIn ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
   Common.OptInIncentiveJourneyReq ->
   Environment.Flow APISuccess
-postIncentiveJourneyOptIn merchantShortId =
-  LibProvider.postIncentiveJourneyOptIn mkHandle (ShortId merchantShortId.getShortId)
+postIncentiveJourneyOptIn merchantShortId opCity req = do
+  res <- LibProvider.postIncentiveJourneyOptIn mkHandle (ShortId merchantShortId.getShortId) opCity req
+  DAreaPref.applyCampaignAreaPreference DCJM.OptIn (cast req.cohortJourneyMappingId) [cast req.driverId]
+  pure res
 
 postIncentiveJourneyUnassign ::
   ShortId DM.Merchant ->

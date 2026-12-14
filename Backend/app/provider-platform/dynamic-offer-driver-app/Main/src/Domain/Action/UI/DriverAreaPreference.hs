@@ -11,10 +11,14 @@ module Domain.Action.UI.DriverAreaPreference
   ( getDriverAreaPreferenceGetInfo,
     postDriverAreaPreferenceUpdateInfo,
     getDriverAreaPreferenceList,
+    campaignAreaPreference,
+    applyCampaignAreaPreference,
   )
 where
 
 import qualified API.Types.UI.DriverAreaPreference as APIT
+import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as KM
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.Text as T
 import qualified Domain.Types.DriverPreferencePolicy as DDPP
@@ -24,12 +28,15 @@ import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (any, id, length, map, notElem, null)
+import EulerHS.Prelude hiding (any, forM_, id, length, map, notElem, null, toList, whenJust)
 import Kernel.Prelude
-import Kernel.Types.Common (Meters (..))
+import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common (fromMaybeM, throwError)
+import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
+import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
 import qualified SharedLogic.DriverPreferencePolicy as DPP
@@ -85,25 +92,12 @@ postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
   minCells <- getMinCells merchantOpCityId
   mbPref <- mapM (validateSelection merchantOpCityId minCells) req.selection
   let existingTags = fromMaybe [] person.driverTag
-      tagsAfterSelection = case mbPref of
-        Nothing -> existingTags
-        Just pref ->
-          let clearedNames = AreaPref.areaPreferenceTagNamesToClear existingTags
-              retained = filter (\t -> maybe True (`notElem` clearedNames) (tagNameOf t)) existingTags
-              newTags = [LYT.TagNameValueExpiry (name <> "#" <> value) | (name, value) <- AreaPref.tagNamesForSelection pref]
-           in retained <> newTags
+      tagsAfterSelection = maybe existingTags (`AreaPref.withAreaSelection` existingTags) mbPref
       -- A locked on/off sent back unchanged keeps the driver's own setting.
-      updatedTags = maybe tagsAfterSelection (`setEnabledTag` tagsAfterSelection) (DPP.valueToSave fleetPolicy DDPP.AreaPreference req.enabled)
+      updatedTags = maybe tagsAfterSelection (`AreaPref.withAreaEnabled` tagsAfterSelection) (DPP.valueToSave fleetPolicy DDPP.AreaPreference req.enabled)
   QPerson.updateDriverTag (if null updatedTags then Nothing else Just updatedTags) personId
   let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy
   pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells (Just updatedTags)
-  where
-    tagNameOf (LYT.TagNameValueExpiry txt) = case T.splitOn "#" txt of
-      (name : _) -> Just name
-      _ -> Nothing
-    setEnabledTag enabled tags =
-      filter (\t -> tagNameOf t /= Just AreaPref.areaPreferenceEnabledTagName) tags
-        <> [LYT.TagNameValueExpiry (AreaPref.areaPreferenceEnabledTagName <> "#" <> AreaPref.mkEnabledTagValue enabled)]
 
 getDriverAreaPreferenceList ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -121,8 +115,9 @@ isAreaPreferenceDisabledByFleet merchantOpCityId personId =
   maybe False (.disableDriverAreaAndDistancePreference) <$> FleetDriverSettings.getDriverFleetAutoAssignConfig personId merchantOpCityId
 
 getMinCells ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  Environment.Flow Int
+  m Int
 getMinCells merchantOpCityId = do
   transporterConfig <-
     getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
@@ -132,10 +127,11 @@ getMinCells merchantOpCityId = do
 -- | Reject selections that could never match anything, rather than silently
 -- storing a preference that makes the driver invisible to every ride.
 validateSelection ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
   Int ->
   APIT.AreaPreferenceSelection ->
-  Environment.Flow AreaPref.DriverAreaPreference
+  m AreaPref.DriverAreaPreference
 validateSelection merchantOpCityId minCells = \case
   APIT.SelectGeohashCells rawCells -> do
     let cells = filter (not . T.null) (map T.strip rawCells)
@@ -149,6 +145,74 @@ validateSelection merchantOpCityId minCells = \case
   APIT.SelectRadiusArea sel -> do
     when (sel.radiusMeters <= Meters 0) $ throwError (InvalidRequest "Radius must be greater than zero")
     pure $ AreaPref.PreferredRadius sel.center sel.radiusMeters
+
+-- Campaign areas: an entry {"feature":"AreaPreference","config":{"cells":[geohash..]}} in a campaign's controlFeatures.
+
+newtype AreaPreferenceEntry = AreaPreferenceEntry {config :: AreaPreferenceConfig}
+  deriving stock (Generic)
+  deriving anyclass (FromJSON)
+
+newtype AreaPreferenceConfig = AreaPreferenceConfig {cells :: Maybe [Text]}
+  deriving stock (Generic)
+  deriving anyclass (FromJSON)
+
+areaPreferenceEntries :: Maybe A.Value -> A.Result [AreaPreferenceEntry]
+areaPreferenceEntries controlFeatures =
+  traverse
+    (A.fromJSON . A.Object)
+    [ entry
+      | Just (A.Array entries) <- [controlFeatures],
+        A.Object entry <- toList entries,
+        KM.lookup "feature" entry == Just "AreaPreference"
+    ]
+
+-- | The campaign's cells, validated like a driver's own cell pick (400 when bad); no cells = no areas.
+campaignAreaPreference ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Maybe A.Value ->
+  m (Maybe AreaPref.DriverAreaPreference)
+campaignAreaPreference merchantOpCityId controlFeatures =
+  case areaPreferenceEntries controlFeatures of
+    A.Error err -> throwError (InvalidRequest $ "Invalid AreaPreference control feature: " <> T.pack err)
+    A.Success [] -> pure Nothing
+    A.Success [entry] ->
+      forM (mfilter (not . null) entry.config.cells) $ \cells -> do
+        minCells <- getMinCells merchantOpCityId
+        validateSelection merchantOpCityId minCells (APIT.SelectGeohashCells cells)
+    A.Success _ -> throwError (InvalidRequest "A campaign can have only one AreaPreference entry")
+
+-- | Written once when drivers join; a failing driver is logged and skipped so the rest still get it.
+-- joinedBy: Assigned for assign / bulk insert, OptIn for opt-in (an OptIn assign is only an invite).
+applyCampaignAreaPreference ::
+  (BeamFlow m r, MonadFlow m, CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  DCJM.CampaignUserLinkType ->
+  Kernel.Types.Id.Id DCJM.CohortJourneyMapping ->
+  [Kernel.Types.Id.Id Domain.Types.Person.Person] ->
+  m ()
+applyCampaignAreaPreference joinedBy cjmId driverIds = do
+  -- Never throws: the driver has already joined, so a bad campaign config is only logged.
+  campaign <- withTryCatch "applyCampaignAreaPreference" $ do
+    mbCjm <- QCJMExtra.findCohortJourneyMappingById cjmId
+    fmap join . forM (mfilter ((== joinedBy) . fromMaybe DCJM.Assigned . (.campaignUserLinkType)) mbCjm) $ \cjm ->
+      fmap (cjm.merchantOperatingCityId,)
+        <$> campaignAreaPreference (Kernel.Types.Id.cast cjm.merchantOperatingCityId) cjm.controlFeatures
+  mbPref <- either (\err -> Nothing <$ logError (logPrefix <> "unreadable: " <> show err)) pure campaign
+  whenJust mbPref $ \(cityId, pref) -> forM_ driverIds $ \driverId -> do
+    result <- withTryCatch "applyCampaignAreaPreference" $ do
+      person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+      let tags = fromMaybe [] person.driverTag
+          updated = AreaPref.withAreaEnabled True (AreaPref.withAreaSelection pref tags)
+          inCampaignCity = person.merchantOperatingCityId.getId == cityId.getId
+      unless inCampaignCity $
+        logInfo $ logPrefix <> "skipped: driver " <> driverId.getId <> " not in the campaign's city"
+      when (inCampaignCity && updated /= tags) $ do
+        QPerson.updateDriverTag (Just updated) driverId
+        logInfo $ logPrefix <> "written for driver " <> driverId.getId
+    whenLeft result $ \err ->
+      logError $ logPrefix <> "failed for driver " <> driverId.getId <> ": " <> show err
+  where
+    logPrefix = "Campaign " <> cjmId.getId <> " area preference "
 
 -- | Reconstruct the response purely from the driver's tag list -- no DB lookup
 -- needed at read time, since cell tags already carry their area name as the

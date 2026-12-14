@@ -144,12 +144,16 @@ instance FromJSON MgCampaignSnapshot where
     showAssuredLabel <- o A..:? "showAssuredLabel" A..!= False
     pure MgCampaignSnapshot {..}
 
--- | ShowAssuredLabel is not a perk, so it doesn't occupy the one-campaign-with-perks slot.
+-- | ShowAssuredLabel and AreaPreference are not perks, so they don't occupy the one-campaign-with-perks slot.
 valueHasControlFeatures :: Maybe Value -> Bool
 valueHasControlFeatures = \case
-  Just (A.Array xs) -> any (\case A.Object o -> AKM.lookup "feature" o /= Just "ShowAssuredLabel"; _ -> True) (V.toList xs)
+  Just (A.Array xs) -> any isPerk (V.toList xs)
   Just _ -> True
   Nothing -> False
+  where
+    isPerk = \case
+      A.Object o -> AKM.lookup "feature" o `notElem` [Just "ShowAssuredLabel", Just "AreaPreference"]
+      _ -> True
 
 cjmHasControlFeatures :: DCJM.CohortJourneyMapping -> Bool
 cjmHasControlFeatures cjm = valueHasControlFeatures cjm.controlFeatures

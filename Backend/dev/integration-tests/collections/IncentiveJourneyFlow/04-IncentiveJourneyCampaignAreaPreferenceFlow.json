@@ -1,0 +1,828 @@
+{
+  "info": {
+    "_postman_id": "5b0d7a52-4f1e-4c55-9a0e-6c2f1e7a3d04",
+    "name": "Incentive Journey Campaign Area Preference Flow",
+    "description": "Campaign controlFeatures AreaPreference: bad cells (too few / unconfigured) are rejected (400) on cohortJourney create/update; a single assign writes the campaign's geohash cells onto the driver, read back via driver/areaPreference/getInfo. See IncentiveJourneyFlow/Rules.md. OptIn campaign: assign is only an invite (no areas written); driver opt-in writes them.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.collectionVariables.get('_test_driver_number')) {",
+          "  var suffix = String(Math.floor(100000 + Math.random() * 899999));",
+          "  pm.collectionVariables.set('_test_driver_number', '9' + Math.floor(100000000 + Math.random() * 899999999));",
+          "  pm.collectionVariables.set('_test_area_cohort_name', 'INT_TEST_IJ_AREA_COHORT_' + suffix);",
+          "  pm.collectionVariables.set('_test_area_journey_name', 'INT_TEST_IJ_AREA_JOURNEY_' + suffix);",
+          "  var ist = new Date(Date.now() + (5 * 60 + 30) * 60 * 1000);",
+          "  var start = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - 1));",
+          "  var end = new Date(start.getTime()); end.setUTCDate(end.getUTCDate() + 2);",
+          "  pm.collectionVariables.set('_test_start_date', start.toISOString());",
+          "  pm.collectionVariables.set('_test_valid_till', end.toISOString());",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Driver Auth",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_authId', d.authId);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"mobileNumber\": \"{{_test_driver_number}}\",\n    \"mobileCountryCode\": \"+91\",\n    \"merchantId\": \"{{driver_merchant_id}}\",\n    \"merchantOperatingCity\": \"{{city}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "auth"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_token', d.token);",
+              "pm.environment.set('driver_id', d.person.id);",
+              "console.log('Driver ID:', d.person.id);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"otp\": \"{{login_otp}}\",\n    \"deviceToken\": \"test-device\"\n}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth/{{driver_authId}}/verify",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "auth",
+            "{{driver_authId}}",
+            "verify"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Area Preference Cells (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('list 200', function () { pm.response.to.have.status(200); });",
+              "var cells = pm.response.json().map(function (a) { return a.geohash; });",
+              "pm.test('city has at least 8 configured cells', function () { pm.expect(cells.length).to.be.at.least(8); });",
+              "pm.environment.set('ij_area_one_cell', JSON.stringify(cells.slice(0, 1)));",
+              "pm.environment.set('ij_area_cells', JSON.stringify(cells.slice(0, 4)));",
+              "pm.environment.set('ij_area_optin_cells', JSON.stringify(cells.slice(4, 8)));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/list"
+      }
+    },
+    {
+      "name": "Create Cohort (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_area_cohort_id', d.cohortId);",
+              "pm.test('Create cohort 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohort/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{_test_area_cohort_name}}\",\n  \"category\": \"integration-test-area\",\n  \"description\": \"Campaign area preference cohort\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Create Journey Daily (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_area_journey_id', d.journeyId);",
+              "pm.test('Create journey 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{_test_area_journey_name}}\",\n  \"description\": \"Campaign area preference journey\",\n  \"journeyType\": \"Daily\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Create Milestone RideCompleted GTE 1 (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Create milestone 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"journeyId\": \"{{ij_area_journey_id}}\",\n  \"name\": \"Complete 1 ride\",\n  \"description\": \"Area campaign milestone\",\n  \"order\": 1,\n  \"conditionType\": \"RideCompleted\",\n  \"conditionOperator\": \"GTE\",\n  \"conditionValue\": 1,\n  \"areaType\": \"Default\",\n  \"rewardType\": \"Coins\",\n  \"rewardValue\": 10,\n  \"timeBounds\": null\n}"
+        }
+      }
+    },
+    {
+      "name": "Create CJM With Too Few Cells Should Fail (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Too few cells rejected with 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{ij_area_cohort_id}}\",\n  \"journeyId\": \"{{ij_area_journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 2,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"campaignUserLinkType\": \"Assigned\",\n  \"controlFeatures\": [{\"feature\": \"AreaPreference\", \"enableIn\": \"AllDay\", \"config\": {\"cells\": {{ij_area_one_cell}}}}]\n}"
+        }
+      }
+    },
+    {
+      "name": "Create CJM With Unconfigured Cells Should Fail (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unconfigured cells rejected with 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{ij_area_cohort_id}}\",\n  \"journeyId\": \"{{ij_area_journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 2,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"campaignUserLinkType\": \"Assigned\",\n  \"controlFeatures\": [{\"feature\": \"AreaPreference\", \"enableIn\": \"AllDay\", \"config\": {\"cells\": [\"zzzzz0\", \"zzzzz1\", \"zzzzz2\", \"zzzzz3\"]}}]\n}"
+        }
+      }
+    },
+    {
+      "name": "Create CJM With AreaPreference Cells (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_area_cjm_id', d.cohortJourneyMappingId);",
+              "pm.test('Create CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{ij_area_cohort_id}}\",\n  \"journeyId\": \"{{ij_area_journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 2,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"campaignUserLinkType\": \"Assigned\",\n  \"controlFeatures\": [{\"feature\": \"AreaPreference\", \"enableIn\": \"AllDay\", \"config\": {\"cells\": {{ij_area_cells}}}}]\n}"
+        }
+      }
+    },
+    {
+      "name": "Update CJM With Too Few Cells Should Fail (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Bad update rejected with 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{ij_area_cjm_id}}\",\n  \"controlFeatures\": [{\"feature\": \"AreaPreference\", \"enableIn\": \"AllDay\", \"config\": {\"cells\": {{ij_area_one_cell}}}}]\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Area Preference Empty Before Join (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('no area yet', function () { pm.expect(pm.response.json().selectedGeohashAreas).to.eql([]); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/getInfo"
+      }
+    },
+    {
+      "name": "Assign Driver To Area Campaign (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Assign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_area_cjm_id}}\",\n  \"enabled\": true,\n  \"validTill\": \"{{_test_valid_till}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Area Preference Shows Campaign Area (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var geo = d.selectedGeohashAreas.map(function (a) { return a.geohash; }).sort();",
+              "pm.test('campaign cells written', function () { pm.expect(geo).to.eql(JSON.parse(pm.environment.get('ij_area_cells')).sort()); });",
+              "pm.test('matching on', function () { pm.expect(d.enabled).to.eql(true); });",
+              "pm.test('not locked', function () { pm.expect(d.lockedByFleet).to.eql(false); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/getInfo"
+      }
+    },
+    {
+      "name": "Unassign Driver Cleanup (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unassign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_area_cjm_id}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Create OptIn Journey Daily (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_area_optin_journey_id', d.journeyId);",
+              "pm.test('Create journey 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{_test_area_journey_name}}_OPTIN\",\n  \"description\": \"OptIn campaign area journey\",\n  \"journeyType\": \"Daily\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Create OptIn Milestone RideCompleted GTE 1 (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Create milestone 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"journeyId\": \"{{ij_area_optin_journey_id}}\",\n  \"name\": \"Complete 1 ride\",\n  \"description\": \"OptIn area campaign milestone\",\n  \"order\": 1,\n  \"conditionType\": \"RideCompleted\",\n  \"conditionOperator\": \"GTE\",\n  \"conditionValue\": 1,\n  \"areaType\": \"Default\",\n  \"rewardType\": \"Coins\",\n  \"rewardValue\": 10,\n  \"timeBounds\": null\n}"
+        }
+      }
+    },
+    {
+      "name": "Create OptIn CJM With AreaPreference Cells (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_area_optin_cjm_id', d.cohortJourneyMappingId);",
+              "pm.test('Create OptIn CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{ij_area_cohort_id}}\",\n  \"journeyId\": \"{{ij_area_optin_journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 2,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"campaignUserLinkType\": \"OptIn\",\n  \"controlFeatures\": [{\"feature\": \"AreaPreference\", \"enableIn\": \"AllDay\", \"config\": {\"cells\": {{ij_area_optin_cells}}}}]\n}"
+        }
+      }
+    },
+    {
+      "name": "Assign Driver Invite To OptIn Area Campaign (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Invite 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_area_optin_cjm_id}}\",\n  \"enabled\": true,\n  \"validTill\": \"{{_test_valid_till}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Area Preference Unchanged By OptIn Invite (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var geo = d.selectedGeohashAreas.map(function (a) { return a.geohash; }).sort();",
+              "pm.test('invite writes no campaign area', function () { pm.expect(geo).to.not.eql(JSON.parse(pm.environment.get('ij_area_optin_cells')).sort()); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/getInfo"
+      }
+    },
+    {
+      "name": "Driver UI OptIn To Area Campaign",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Opt-in 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/incentive/journey/optIn",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{ij_area_optin_cjm_id}}\",\n  \"validTill\": \"{{_test_valid_till}}\",\n  \"optInPeriod\": \"Daily\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Area Preference Shows OptIn Campaign Area (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var geo = d.selectedGeohashAreas.map(function (a) { return a.geohash; }).sort();",
+              "pm.test('opt-in writes campaign area', function () { pm.expect(geo).to.eql(JSON.parse(pm.environment.get('ij_area_optin_cells')).sort()); pm.expect(d.enabled).to.eql(true); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/getInfo"
+      }
+    },
+    {
+      "name": "Unassign Driver From OptIn Campaign Cleanup (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unassign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_area_optin_cjm_id}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Disable OptIn CJM Cleanup (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Disable CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{ij_area_optin_cjm_id}}\",\n  \"enabled\": false\n}"
+        }
+      }
+    },
+    {
+      "name": "Disable CJM Cleanup (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Disable CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{ij_area_cjm_id}}\",\n  \"enabled\": false\n}"
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "_test_driver_number",
+      "value": ""
+    }
+  ]
+}
