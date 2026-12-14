@@ -87,14 +87,16 @@ startConsumer appCfg appEnv = do
           >> L.setOption KBT.KafkaConn appEnv.kafkaProducerTools
       )
     flowRt'' <- runFlowR flowRt appEnv $ do
+      -- Every KV read throws "Tables not found in setMeshConfig" until KBT.Tables is set, so
+      -- load it before consuming, and keep refreshing after a failure instead of ending the loop.
+      initialLoaded <- tryLoadKvConfigs
       fork
         "Fetching Kv configs"
-        ( forever $ do
-            kvConfigs <-
-              QSC.findById "kv_configs" >>= pure . decodeFromText' @Tables
-                >>= fromMaybeM (InternalError "Couldn't find kv_configs table for kafka consumer")
-            L.setOption KBT.Tables kvConfigs
-            threadDelay (appCfg.kvConfigUpdateFrequency * 1000000)
+        ( let refreshKvConfigs everLoaded = do
+                threadDelay ((if everLoaded then appCfg.kvConfigUpdateFrequency else kvConfigsRetrySeconds) * 1000000)
+                loaded <- tryLoadKvConfigs
+                refreshKvConfigs (everLoaded || loaded)
+           in refreshKvConfigs initialLoaded
         )
       pure flowRt
     -- Opt-in in-memory cache management API for the shudhi sidecar, on its own port
@@ -105,6 +107,21 @@ startConsumer appCfg appEnv = do
     case appEnv.transport of
       Kafka -> startKafkaTransport flowRt'' appEnv
       RedisStream -> startRedisStreamTransport flowRt'' appEnv
+
+kvConfigsRetrySeconds :: Int
+kvConfigsRetrySeconds = 5
+
+tryLoadKvConfigs :: Flow Bool
+tryLoadKvConfigs = do
+  result <-
+    withTryCatch "loadKvConfigs" $
+      QSC.findById "kv_configs" >>= pure . decodeFromText' @Tables
+        >>= fromMaybeM (InternalError "Couldn't find kv_configs table for kafka consumer")
+  case result of
+    Right kvConfigs -> L.setOption KBT.Tables kvConfigs >> pure True
+    Left err -> do
+      logError $ "kafka-consumer.kv-configs-load-failed err=" <> show err
+      pure False
 
 ------------------------------------------------------------
 -- Kafka transport dispatch

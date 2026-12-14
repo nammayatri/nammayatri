@@ -34,29 +34,45 @@ processRideEnded event =
     -- producer_operation_duration{operation="rs-event:RideEndedEvent"} (seconds).
     void $
       withTimeGeneric "rs-event:RideEndedEvent" $ do
-        runHandlerAlways "publishToAnalyticsKafka" event Handlers.handleAnalyticsKafka
-        runHandlerAlways "publishRideInterpolation" event Handlers.handleRideInterpolation
-        runHandler FLEET_OPERATOR_STATS "updateFleetAndOperatorStats" event Handlers.handleFleetOperatorStats
-        runHandlerAlways "checkGpsTollBehavior" event Handlers.handleGpsTollBehavior
-        runHandlerAlways "incrementRCStatsAndReminders" event Handlers.handleRCStatsReminders
-        runHandlerAlways "notifyRideEnded" event Handlers.handleRideEndNotifications
-        runHandler LEADERBOARD "updateLeaderboard" event Handlers.handleLeaderboard
-        runHandlerAlways "sendReferralAndDriverToDriverReward" event Handlers.handleReferral
-        runHandlerAlways "migrateDriverOperatingCity" event Handlers.handleDriverCityMigration
-        runHandlerAlways "processDriverCoinsAndJourney" event Handlers.handleDriverCoinsAndJourney
+        -- A failing handler must not starve the ones after it; the first failure is rethrown
+        -- at the end so the transport retries, and only failed handlers run again.
+        failures <-
+          catMaybes
+            <$> sequence
+              [ runHandlerAlways "publishToAnalyticsKafka" event Handlers.handleAnalyticsKafka,
+                runHandlerAlways "publishRideInterpolation" event Handlers.handleRideInterpolation,
+                runHandler FLEET_OPERATOR_STATS "updateFleetAndOperatorStats" event Handlers.handleFleetOperatorStats,
+                runHandlerAlways "checkGpsTollBehavior" event Handlers.handleGpsTollBehavior,
+                runHandlerAlways "incrementRCStatsAndReminders" event Handlers.handleRCStatsReminders,
+                runHandlerAlways "notifyRideEnded" event Handlers.handleRideEndNotifications,
+                runHandler LEADERBOARD "updateLeaderboard" event Handlers.handleLeaderboard,
+                runHandlerAlways "sendReferralAndDriverToDriverReward" event Handlers.handleReferral,
+                runHandlerAlways "migrateDriverOperatingCity" event Handlers.handleDriverCityMigration,
+                runHandlerAlways "processDriverCoinsAndJourney" event Handlers.handleDriverCoinsAndJourney
+              ]
         runIsolated "recomputeUpgradeTiers" 30 event Handlers.handleUpgradeTiers
         runIsolated "sendCallBasedEndRideSms" 20 event Handlers.handleCallBasedEndRideSms
         runIsolated "deferredPanVerification" 30 event Handlers.handleDeferredPanVerification
         runIsolated "reportGoogleMobilityBilling" 20 event Handlers.handleGoogleMobilityBilling
+        whenJust (listToMaybe failures) throwM
 
-runHandler :: LeanFlowFeature -> Text -> RideEndedEvent -> (RideEndedEvent -> Flow ()) -> Flow ()
+runHandler :: LeanFlowFeature -> Text -> RideEndedEvent -> (RideEndedEvent -> Flow ()) -> Flow (Maybe SomeException)
 runHandler feature name event handler =
-  withLogTag name $ do
-    excluded <- CQLF.isFeatureExcluded feature
-    unless excluded $ runHandlerBody name event handler
+  withLogTag name $
+    captureFailure name $ do
+      excluded <- CQLF.isFeatureExcluded feature
+      unless excluded $ runHandlerBody name event handler
 
-runHandlerAlways :: Text -> RideEndedEvent -> (RideEndedEvent -> Flow ()) -> Flow ()
-runHandlerAlways name event handler = withLogTag name $ runHandlerBody name event handler
+runHandlerAlways :: Text -> RideEndedEvent -> (RideEndedEvent -> Flow ()) -> Flow (Maybe SomeException)
+runHandlerAlways name event handler = withLogTag name $ captureFailure name $ runHandlerBody name event handler
+
+captureFailure :: Text -> Flow () -> Flow (Maybe SomeException)
+captureFailure name action =
+  withTryCatch ("rs-handler:" <> name) action >>= \case
+    Right () -> pure Nothing
+    Left err -> do
+      logError $ "ride-events.handler-failed handler=" <> name <> " err=" <> show err
+      pure (Just err)
 
 runHandlerBody :: Text -> RideEndedEvent -> (RideEndedEvent -> Flow ()) -> Flow ()
 runHandlerBody name event handler =
