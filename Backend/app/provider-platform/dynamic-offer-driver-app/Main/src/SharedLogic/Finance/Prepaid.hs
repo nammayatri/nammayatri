@@ -842,6 +842,7 @@ creditPrepaidBalance counterpartyType ownerId creditAmount paidAmount mbTdsRate 
                                 else Nothing
                             ],
                     gstBreakdown = mbGstBreakdown, -- explicit CGST/SGST/IGST from caller, falls back to 50/50 in Service.hs if Nothing
+                    taxableBaseByEntryRef = mempty, -- single-entry subscription; fallback formula is correct
                     currency = currency,
                     dueAt = Nothing,
                     merchantId = merchantId,

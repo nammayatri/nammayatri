@@ -2857,3 +2857,21 @@ instance FromResponse BapProxyError where
   fromResponse (Response status _ _ body) = do
     APIError code message payload <- decode body
     pure $ BapProxyResponseError (codeToHttpCodeWith500Default (HTTP.statusCode status)) code message payload
+
+data EInvoiceError
+  = EInvoiceMissingTaxRecord Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''EInvoiceError
+
+instance IsBaseError EInvoiceError where
+  toMessage (EInvoiceMissingTaxRecord invoiceNumber) =
+    Just $ "No GST record (indirect_tax_transaction) for invoice \"" <> invoiceNumber <> "\"; nothing to report on e-invoice."
+
+instance IsHTTPError EInvoiceError where
+  toErrorCode = \case
+    EInvoiceMissingTaxRecord _ -> "E_INVOICE_MISSING_TAX_RECORD"
+  toHttpCode = \case
+    EInvoiceMissingTaxRecord _ -> E500
+
+instance IsAPIError EInvoiceError

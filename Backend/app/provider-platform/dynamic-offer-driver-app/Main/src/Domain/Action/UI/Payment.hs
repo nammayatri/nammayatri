@@ -645,6 +645,7 @@ mkTopupInvoiceConfig isVat order =
       referenceId = Nothing,
       lineItems = [InvoiceLineItem {description = "Wallet Top-up", descriptionType = Just WalletTopup, quantity = 1, unitPrice = order.amount, lineTotal = order.amount, isExternalCharge = False, groupId = Just "g-topup", itemType = Just Fare}],
       gstBreakdown = Nothing,
+      taxableBaseByEntryRef = mempty, -- single-entry invoice; fallback formula is correct
       isVat = isVat,
       issuedToTaxNo = Nothing,
       issuedByTaxNo = Nothing,

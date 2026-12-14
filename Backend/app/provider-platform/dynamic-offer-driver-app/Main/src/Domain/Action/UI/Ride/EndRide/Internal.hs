@@ -783,6 +783,20 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
            in catMaybes (rideAndTollLines <> commonLines)
         -- GST place of supply = the pickup State.
         mbPlaceOfSupply = gstPlaceOfSupply booking.fromLocation
+        -- Per-tax-entry taxable base: each ledger entry hitting GovtIndirect carries
+        -- a referenceType matching one of these keys; this map tells Invoice/Service
+        -- which fare component's base amount to stamp on that ITT row's taxable_value
+        -- (so cgst/sgst/igst/tax_rate are self-consistent per row AND sum to the
+        -- invoice's actual breakdown across rows). Zero-amount keys are harmless —
+        -- the corresponding tax entry doesn't fire so the map entry is unused.
+        rideTaxableBaseByEntryRef =
+          M.fromList
+            [ (walletReferenceRideTax taxRegime, baseFare),
+              (walletReferenceTollChargesTax taxRegime, tollAmount),
+              (walletReferenceParkingChargesTax taxRegime, parkingAmount),
+              (walletReferenceAirportEntryFeeChargesTax taxRegime, airportFeeAmount),
+              (walletReferenceCustomerCancellationTax taxRegime, carriedDuesBaseAmount)
+            ]
         rideInvoiceConfig =
           InvoiceConfig
             { invoiceType = BeckInvoice.Ride,
@@ -793,6 +807,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
               issuedById = ctx.supplierId,
               lineItems = rideLineItems,
               gstBreakdown = rideGstBreakdown,
+              taxableBaseByEntryRef = rideTaxableBaseByEntryRef,
               referenceId = Just booking.id.getId,
               isVat = isVat,
               issuedToTaxNo = Nothing,
@@ -968,6 +983,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
                         else Nothing
                     ],
                 gstBreakdown = Nothing,
+                taxableBaseByEntryRef = mempty, -- commission entries go to SellerRevenue, not GovtIndirect → no ITT writes
                 isVat = isVat,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,

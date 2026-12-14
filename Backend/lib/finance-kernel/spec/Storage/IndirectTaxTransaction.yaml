@@ -56,6 +56,13 @@ IndirectTaxTransaction:
     issuedToTaxNo: Maybe Text # SENSITIVE
     issuedByTaxNo: Maybe Text
     totalTaxAmount: Maybe HighPrecMoney
+    # Originating ledger-entry referenceType (e.g. "rideBaseFareRef",
+    # "airportFeeRef"). Set when the writer knows which fare component the
+    # tax entry was for. Enables regeneration flows (tip, correction) to
+    # recover the per-component taxable base from a prior invoice's ITT
+    # rows without ambiguity. Nullable so legacy rows and non-GST writers
+    # stay valid.
+    referenceType: Maybe Text
     merchantId: Text
     merchantOperatingCityId: Text
     createdAt: UTCTime

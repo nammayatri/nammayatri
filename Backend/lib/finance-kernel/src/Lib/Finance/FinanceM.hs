@@ -76,6 +76,7 @@ where
 import Control.Applicative ((<|>))
 import Control.Monad.Except (ExceptT, MonadError, runExceptT, throwError)
 import Control.Monad.State.Strict (MonadState, StateT, gets, modify', runStateT)
+import Data.Map.Strict (Map)
 import Domain.Types.Invoice (InvoiceType, IssuedToType)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -156,6 +157,10 @@ data InvoiceConfig = InvoiceConfig
     referenceId :: Maybe Text,
     lineItems :: [InvoiceLineItem],
     gstBreakdown :: Maybe GstAmountBreakdown,
+    -- Per-tax-entry taxable base, keyed by the ledger entry's referenceType
+    -- (e.g. "RideGST" → BaseRide amount). See 'InvoiceInput.taxableBaseByEntryRef'.
+    -- Leave empty on single-entry invoices (fallback formula is correct there).
+    taxableBaseByEntryRef :: Map Text HighPrecMoney,
     -- VAT integration fields
     isVat :: Bool,
     issuedToTaxNo :: Maybe Text,
@@ -876,6 +881,7 @@ invoiceInner ctx config = do
             tanOfDeductee = Nothing,
             lineItems = config.lineItems,
             gstBreakdown = config.gstBreakdown,
+            taxableBaseByEntryRef = config.taxableBaseByEntryRef,
             currency = ctx.currency,
             dueAt = Nothing,
             periodStart = config.periodStart,
@@ -971,7 +977,8 @@ recordIndirectTax config = do
             isVat = config.isVat,
             issuedToTaxNo = config.issuedToTaxNo,
             issuedByTaxNo = config.issuedByTaxNo,
-            taxRateOverride = Nothing
+            taxRateOverride = Nothing,
+            referenceType = Nothing
           }
   txn <- lift (createIndirectTaxEntry input)
   pure txn.id
