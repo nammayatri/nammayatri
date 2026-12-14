@@ -52,6 +52,7 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Domain.Action.Internal.ViolationDetection as VID
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.RideDetails as RD
+import qualified Domain.Action.UI.Route as DRoute
 import qualified Domain.Types as DTrip
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.DriverInformation as DDI
@@ -322,6 +323,9 @@ arrivedAtPickup rideId req = do
         -- retry meaningful; the BAP-side arrival handler is idempotent on redelivery.
         BP.sendDriverArrivalUpdateToBAP booking ride (Just now)
         QRide.updateArrival rideId now
+        -- Rides navigated in the app only (the check is the first thing it does): their drop leg's route is made
+        -- while the driver waits, so it is ready at the ride's start.
+        fork "Navigation drop route at pickup" $ DRoute.prepareGuidedRoute ride
         -- Extra Fare Mitigation warning --
         -- DEPRECATED, do not set: the flag is set only by the old extra-fare system, which runs only if
         -- transporter_config.issue_breach_config is set (it must stay unset). Extra fare now sends its

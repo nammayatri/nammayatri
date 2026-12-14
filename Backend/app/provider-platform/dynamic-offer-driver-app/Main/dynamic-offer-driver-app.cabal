@@ -845,6 +845,8 @@ library
       SharedLogic.MessageBuilder
       SharedLogic.MetricsLabels
       SharedLogic.MobileNumberValidation
+      SharedLogic.Navigation.MatchCover
+      SharedLogic.Navigation.RouteChecks
       SharedLogic.NudgeRide
       SharedLogic.NudgeRide.Payout
       SharedLogic.OndcCancellationReason
@@ -2765,7 +2767,7 @@ test-suite driver-app-test
       ClientFeaturesTests
       CollectPaymentTests
       MgMetricsTimeWindowTests
-      NavigationGuidePointsTests
+      NavigationRouteChecksTests
       NavigationTilesTests
       RideEditChargeTests
       StopChangeTests
