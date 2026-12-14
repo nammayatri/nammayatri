@@ -75,7 +75,6 @@ import qualified Storage.Queries.TicketPlace as QTP
 import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import Tools.Error
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as Wallet
 import qualified VehicleRecovery.Domain.Types.VehicleRecovery as DVR
 import qualified VehicleRecovery.Storage.Queries.VehicleRecovery as QVR
 
@@ -492,11 +491,10 @@ payOnline city place recovery now req = do
       commonPersonId = cast @DP.Person @DPayment.Person payerId
       createOrderCall = Payment.createOrder merchantId city.id (Just place.id) Payment.ParkingBooking (Just person.id.getId) person.clientSdkVersion Nothing
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  let createWalletCall = Wallet.createWallet merchantId city.id
   -- The gateway's configured order validity, as the FRFS orders pass it: the order gets a validTill, and the payment framework refunds a
   -- payment that lands after it or that no longer matches a towing.
   mbPaymentOrderValidity <- Payment.getPaymentOrderValidity merchantId city.id (Just place.id) Payment.ParkingBooking
-  let createOrderWithId orderId = DPayment.createOrderService commonMerchantId (Just $ cast city.id) commonPersonId mbPaymentOrderValidity Nothing Payment.ParkingBooking isMetroTestTransaction (createOrderReqFor orderId) createOrderCall (Just createWalletCall) False Nothing False
+  let createOrderWithId orderId = DPayment.createOrderService commonMerchantId (Just $ cast city.id) commonPersonId mbPaymentOrderValidity Nothing Payment.ParkingBooking isMetroTestTransaction (createOrderReqFor orderId) createOrderCall False Nothing False
   mbOpenOrder <- openOrder recovery
   -- Nothing back from the payment library means that the open order has expired, by the library's own rule (the same for every service).
   mbReused <- join <$> traverse (createOrderWithId . (.id.getId)) mbOpenOrder
