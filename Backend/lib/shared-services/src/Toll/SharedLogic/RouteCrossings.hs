@@ -15,7 +15,7 @@ module Toll.SharedLogic.RouteCrossings (scanCrossings, scanCrossingsWithPending)
 
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
-import Data.List (foldl')
+import Data.List (foldl', partition)
 import Prelude
 
 -- | Scan start and exit gates in route order. The nearest exit is indexed
@@ -29,12 +29,13 @@ scanCrossings ::
   [toll] ->
   ([toll], [toll])
 scanCrossings starts ends previous segments tolls =
-  let (matched, pending, _) = scanCrossingsWithPending starts ends (\_ _ -> False) previous segments tolls []
+  let (matched, pending, _, _) = scanCrossingsWithPending starts ends (\_ _ -> False) previous segments tolls []
    in (matched, pending)
 
 -- | Resolve cached exits as the route advances, including within a fresh
 -- crossing's consumed span. Cached alternatives sharing an entry resolve once.
--- Return completed tolls, new unmatched starts, and the remaining cached tolls.
+-- Return completed tolls, new unmatched starts, remaining cached tolls, and
+-- whether the forward scan observed a start that was already cached.
 scanCrossingsWithPending ::
   (Maybe segment -> segment -> toll -> Bool) ->
   (segment -> toll -> Bool) ->
@@ -43,10 +44,10 @@ scanCrossingsWithPending ::
   [segment] ->
   [toll] ->
   [toll] ->
-  ([toll], [toll], [toll])
-scanCrossingsWithPending _ _ _ _ _ [] [] = ([], [], [])
+  ([toll], [toll], [toll], Bool)
+scanCrossingsWithPending _ _ _ _ _ [] [] = ([], [], [], False)
 scanCrossingsWithPending starts ends sameEntry previous segments tolls initialPending =
-  walk IntSet.empty [] [] indexed initialPending
+  walk IntSet.empty [] [] indexed initialPending False
   where
     numberedTolls = zip [0 ..] tolls
     numberedSegments = zip3 [0 ..] (previous : map Just segments) segments
@@ -71,20 +72,21 @@ scanCrossingsWithPending starts ends sameEntry previous segments tolls initialPe
       Just j | maybe True ((j <) . fst) best -> Just (j, toll)
       _ -> best
 
-    walk _ matched newPending [] cached = (reverse matched, reverse newPending, cached)
-    walk !seen matched newPending ((i, segment, candidates) : rest) cached =
+    walk _ matched newPending [] cached refresh = (reverse matched, reverse newPending, cached, refresh)
+    walk !seen matched newPending ((i, segment, candidates) : rest) cached !refresh =
       let (matched', cached') = resolveCached segment matched cached
           -- An already-open entry is not a second crossing, even if it
           -- closes on this same segment.
-          eligible = filter (\(_, toll, _) -> not (any (sameEntry toll) cached)) candidates
+          (repeated, eligible) = partition (\(_, toll, _) -> any (sameEntry toll) cached) candidates
+          refresh' = refresh || not (null repeated)
        in case foldl' selectExit Nothing eligible of
             Nothing ->
               let (!seen', pending') = foldl' addPending (seen, newPending) eligible
-               in walk seen' matched' pending' rest cached'
+               in walk seen' matched' pending' rest cached' refresh'
             Just (j, toll) ->
               let (spanSegments, suffix) = splitAt (j - i) rest
                   (matched'', cached'') = foldl' (\(acc, pending) (_, step, _) -> resolveCached step acc pending) (matched', cached') spanSegments
-               in walk seen (toll : matched'') newPending suffix cached''
+               in walk seen (toll : matched'') newPending suffix cached'' refresh'
 
     resolveCached segment matched cached = case break (ends segment) cached of
       (_, []) -> (matched, cached)

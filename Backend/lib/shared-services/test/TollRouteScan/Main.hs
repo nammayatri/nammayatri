@@ -68,6 +68,9 @@ main = do
       c = ([14], [15])
       spanning = ([8], [16])
       scanBatch route' available cached =
+        let (matched, pendingStarts, remaining, _) = scanBatchWithRefresh route' available cached
+         in (matched, pendingStarts, remaining)
+      scanBatchWithRefresh route' available cached =
         scanCrossingsWithPending starts ends (\x y -> fst x == fst y) Nothing route' available cached
       (_, pending, _) = scanBatch [0 .. 4] [a, alternate, b, c] []
   expect "cache independent starts in the first batch" [a, alternate, b] pending
@@ -81,6 +84,12 @@ main = do
     ([b], [], [a, alternate]) (scanBatch [0 .. 12] [b] pending)
   expect "an independent pending exit at the fresh exit segment still counts"
     ([b, ([8], [10])], [], [a, alternate]) (scanBatch [7 .. 12] [([8], [10])] pending)
+  expect "repeated pending start requests refresh without adding a toll"
+    ([], [], [a, alternate], True) (scanBatchWithRefresh [0 .. 3] [a, alternate] [a, alternate])
+  expect "unrelated route leaves pending expiry alone"
+    ([], [], [a], False) (scanBatchWithRefresh [5 .. 8] [a] [a])
+  expect "cached entry that closes is removed even if its start repeats"
+    ([a], [], [], True) (scanBatchWithRefresh [0 .. 22] [a] [a])
   forM_ [1 .. 20000 :: Int] $ \seed -> do
     let stream = tail (iterate (\state -> (16807 * state) `mod` 2147483647) (toInteger seed))
         samples = map (fromInteger . (`mod` 11)) stream :: [Int]
@@ -90,7 +99,7 @@ main = do
         blocks = take (2 * m) (chunks n samples)
         gates = pair blocks
     expect ("oracle seed " ++ show seed) (reference False route' gates) (scan route' gates)
-  putStrLn "16 focused checks and 20,000 oracle comparisons passed"
+  putStrLn "19 focused checks and 20,000 oracle comparisons passed"
   where
     chunks 0 _ = repeat []
     chunks n xs = let (a, b) = splitAt n xs in a : chunks n b

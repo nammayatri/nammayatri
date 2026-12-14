@@ -303,11 +303,11 @@ getAggregatedTollChargesAndNamesOnRoute ::
 getAggregatedTollChargesAndNamesOnRoute mbTracking chargedTollIds mbPreviousSegment route tolls pendingTolls = do
   let routeSegments = zipWith LineSegment route (drop 1 route)
       sameEntry a b = a.tollStartGates == b.tollStartGates
-      (matchedTolls, unmatchedStarts, remainingPendingTolls) =
+      (matchedTolls, unmatchedStarts, remainingPendingTolls, refreshPending) =
         scanCrossingsWithPending tollStartsOnRouteSegment tollEndsOnRouteSegment sameEntry mbPreviousSegment routeSegments tolls pendingTolls
       tollInfo = foldl' (flip (addTollChargeWithinMaxCount chargedTollIds)) emptyTollInfo matchedTolls
   whenJust mbTracking $ \tracking ->
-    when (not (null unmatchedStarts) || length remainingPendingTolls /= length pendingTolls) $ do
+    when (refreshPending || not (null unmatchedStarts) || length remainingPendingTolls /= length pendingTolls) $ do
       let key = tollStartGateTrackingKey tracking.trackingScope tracking.trackingDriverId
           uniquePendingTolls =
             nubBy (\a b -> getId a.id == getId b.id) (remainingPendingTolls <> unmatchedStarts)
