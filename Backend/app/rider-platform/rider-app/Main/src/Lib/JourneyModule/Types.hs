@@ -350,10 +350,34 @@ data LegInfo = LegInfo
     observingFailures :: Maybe Bool,
     isCancellable :: Maybe Bool,
     isReschedulable :: Maybe Bool,
-    remainingRescheduleCount :: Maybe Int
+    remainingRescheduleCount :: Maybe Int,
+    fareNotAvailable :: Maybe Bool
   }
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data JourneyFareStatus = FARE_PENDING | FARE_READY | FARE_UNAVAILABLE
+  deriving stock (Show, Eq, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data JourneyFareState = JourneyFareState
+  { fareStatus :: JourneyFareStatus,
+    isFirstJourney :: Bool,
+    fareNotAvailableLegIds :: [Id DJL.JourneyLeg]
+  }
+  deriving stock (Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+data JourneyPricingInput = JourneyPricingInput
+  { journeyInitData :: JourneyInitData,
+    journeyLegIds :: [Id DJL.JourneyLeg],
+    busTransitTypes :: Maybe [Spec.ServiceTierType],
+    subwayTransitTypes :: Maybe [Spec.ServiceTierType],
+    blacklistedServiceTiers :: [Spec.ServiceTierType],
+    blacklistedFareQuoteTypes :: [Fields.FRFSQuoteType]
+  }
+  deriving stock (Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
 
 data AppliedPassInfo = AppliedPassInfo
   { purchasedPassPaymentId :: Id DPPP.PurchasedPassPayment,
@@ -748,7 +772,8 @@ mkLegInfoFromBookingAndRide booking mRide journeyLeg = do
         observingFailures = Nothing,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing
+        remainingRescheduleCount = Nothing,
+        fareNotAvailable = Nothing
       }
   where
     getBookingDetailsConstructor :: DBooking.BookingDetails -> Text
@@ -835,7 +860,8 @@ mkLegInfoFromSearchRequest DSR.SearchRequest {..} journeyLeg = do
         observingFailures = Nothing,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing
+        remainingRescheduleCount = Nothing,
+        fareNotAvailable = Nothing
       }
 
 mkWalkLegInfoFromWalkLegData :: (CacheFlow m r, EncFlow m r, EsqDBFlow m r, MonadFlow m) => Id DP.Person -> DJL.JourneyLeg -> m LegInfo
@@ -885,7 +911,8 @@ mkWalkLegInfoFromWalkLegData personId legData@DJL.JourneyLeg {..} = do
         observingFailures = Nothing,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing
+        remainingRescheduleCount = Nothing,
+        fareNotAvailable = Nothing
       }
   where
     mkLocation now location name =
@@ -1008,7 +1035,8 @@ mkLegInfoFromFrfsBooking booking journeyLeg = do
         observingFailures = Nothing,
         isCancellable = isCancellable,
         isReschedulable = isReschedulable,
-        remainingRescheduleCount = remainingRescheduleCount
+        remainingRescheduleCount = remainingRescheduleCount,
+        fareNotAvailable = Nothing
       }
   where
     mkLegExtraInfo qrDataList qrValidity ticketsCreatedAt journeyRouteDetails journeyLegInfo' ticketNo categories categoryBookingDetails commencingHours fareParameters integratedBPPConfig = do
@@ -1471,7 +1499,8 @@ mkStandaloneFrfsMinimalLegInfo frfsSearch mbFare mbSelectedServiceTier = do
         observingFailures = Nothing,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing
+        remainingRescheduleCount = Nothing,
+        fareNotAvailable = Nothing
       }
 
 mkLegInfoFromFrfsSearchRequest :: (CacheFlow m r, EncFlow m r, EsqDBFlow m r, MonadFlow m, HasShortDurationRetryCfg r c) => FRFSSR.FRFSSearch -> DJourneyLeg.JourneyLeg -> [DJourneyLeg.JourneyLeg] -> Maybe [FRFSPassOverride.PassCandidate] -> m LegInfo
@@ -1619,7 +1648,8 @@ mkLegInfoFromFrfsSearchRequest frfsSearch@FRFSSR.FRFSSearch {..} journeyLeg jour
         observingFailures = Just observingFailures,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing
+        remainingRescheduleCount = Nothing,
+        fareNotAvailable = Nothing
       }
   where
     shouldMatchDeviceId :: DPurchasedPass.PurchasedPass -> Maybe Text -> Bool
@@ -1844,7 +1874,7 @@ mkJourneyLeg idx (mbPrev, leg, mbNext) journeyStartLocation journeyEndLocation m
   journeyLegId <- generateGUID
   routeDetails <- mapM (mkRouteDetail merchantId merchantOpCityId journeyLegId fare) leg.routeDetails
   let travelMode = legTripMode straightLineDistance maximumWalkDistance leg
-  gates <- maybe (getGates (mbPrev, leg, mbNext) merchantId merchantOpCityId) (pure . Just) mbGates
+  gates <- maybe (measureLatency (getGates (mbPrev, leg, mbNext) merchantId merchantOpCityId) "mkJourneyLeg getGates") (pure . Just) mbGates
   let (fromStopDetails, toStopDetails) =
         case travelMode of
           DTrip.Walk -> do
@@ -2061,14 +2091,14 @@ getGates (mbPrev, currentLeg, mbNext) merchantId merchantOpCityId = do
         else runMaybeT $ do
           becknVehicleCategory <- hoistMaybe $ generalVehicleTypeToBecknVehicleCategory leg.mode
           let platformType = DTBC.MULTIMODAL
-          integratedBPPConfigs <- lift $ SIBC.findAllIntegratedBPPConfig merchantOpCityId becknVehicleCategory platformType
+          integratedBPPConfigs <- lift $ measureLatency (SIBC.findAllIntegratedBPPConfig merchantOpCityId becknVehicleCategory platformType) "getGates findAllIntegratedBPPConfig"
           stopCode <-
             if isEntrance
               then hoistMaybe (leg.fromStopDetails >>= (.stopCode))
               else hoistMaybe (leg.toStopDetails >>= (.stopCode))
           mbStation <-
             MaybeT $
-              SIBC.fetchFirstIntegratedBPPConfigRightResult integratedBPPConfigs (OTPRest.getStationByGtfsIdAndStopCode stopCode)
+              measureLatency (SIBC.fetchFirstIntegratedBPPConfigRightResult integratedBPPConfigs (OTPRest.getStationByGtfsIdAndStopCode stopCode)) "getGates getStationByGtfsIdAndStopCode"
           station <- hoistMaybe mbStation
           gates <- hoistMaybe station.gates
           lift $ logDebug $ "Station found with gates: " <> show gates <> show stopCode
@@ -2118,7 +2148,7 @@ getNearestGateFromLeg point merchantId merchantOpCityId gates = do
                     sourceDestinationMapping = Nothing,
                     distanceUnit = Meter
                   }
-          distances <- lift $ Maps.getMultimodalJourneyDistances merchantId merchantOpCityId Nothing req
+          distances <- lift $ measureLatency (Maps.getMultimodalJourneyDistances merchantId merchantOpCityId Nothing req) "getNearestGate getMultimodalJourneyDistances"
           nearest <- hoistMaybe $ minimumByMay (\r1 r2 -> compare r1.distance r2.distance) (toList distances)
           pure (nearest.destination)
 

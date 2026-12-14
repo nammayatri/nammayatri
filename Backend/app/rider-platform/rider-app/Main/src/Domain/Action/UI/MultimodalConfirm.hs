@@ -3,6 +3,7 @@
 
 module Domain.Action.UI.MultimodalConfirm
   ( postMultimodalInitiate,
+    initiateJourneyById,
     postMultimodalInitiateSimpl,
     postMultimodalConfirm,
     getMultimodalBookingInfo,
@@ -240,7 +241,24 @@ postMultimodalInitiate ::
     Kernel.Prelude.Maybe [ServiceTierType] ->
     Environment.Flow ApiTypes.JourneyInfoResp
   )
-postMultimodalInitiate (mbPersonId, _merchantId) journeyId mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers = withTimeAPI "multimodalInitiate" "total" $ do
+postMultimodalInitiate (mbPersonId, _merchantId) journeyId mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers = withTimeAPI "multimodalInitiate" "total" $ initiateJourneyById mbPersonId journeyId mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers
+
+initiateJourneyById ::
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) ->
+  Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Prelude.Maybe [ServiceTierType] ->
+  Environment.Flow ApiTypes.JourneyInfoResp
+initiateJourneyById mbPersonId journeyId mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers = do
+  mbFareState <-
+    if journeyId.getId == ""
+      then pure Nothing
+      else do
+        journeyToPrice <- JMU.measureLatency (JM.getJourney journeyId) "JM.getJourney initiate fareState"
+        checkJourneyOwner mbPersonId journeyToPrice
+        JMU.measureLatency (JM.ensureJourneysFirstJourneyPriced journeyToPrice) "ensureJourneysFirstJourneyPriced"
   runAction journeyId $ do
     journeyLegs <- JMU.measureLatency (QJourneyLeg.getJourneyLegs journeyId) "QJourneyLeg.getJourneyLegs postMultimodalInitiate"
     journey <- JMU.measureLatency (JM.getJourney journeyId) "JM.getJourney postMultimodalInitiate"
@@ -254,7 +272,7 @@ postMultimodalInitiate (mbPersonId, _merchantId) journeyId mbEnforceFRFSPass fil
           JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "addAllLegs"
           JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED
           JMU.measureLatency (JM.getAllLegsInfo journey.riderId journey.id) "JM.getAllLegsInfo"
-    JMU.measureLatency (generateJourneyInfoResponse journey legs) "generateJourneyInfoResponse"
+    JMU.measureLatency (generateJourneyInfoResponse journey (JM.journeysFirstMarkFareNotAvailableLegs mbFareState legs)) "generateJourneyInfoResponse"
 
 postMultimodalInitiateSimpl ::
   [DJourneyLeg.JourneyLeg] ->
