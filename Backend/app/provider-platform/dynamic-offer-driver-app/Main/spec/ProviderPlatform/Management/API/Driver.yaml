@@ -714,6 +714,25 @@ apis:
             response:
               type: APISuccess
 
+  - GET: # GetDriverCourtRecordReportAPI
+      endpoint: /{driverId}/courtRecord/report
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+      response:
+        type: CourtRecordReportRes
+      migrate:
+        capability: city-operations.driver.read
+      helperApi:
+        - GET:
+            endpoint: /{driverId}/courtRecord/report/{requestorId}
+            auth: ApiAuthV2
+            params:
+              driverId: Id Driver
+              requestorId: Text
+            response:
+              type: CourtRecordReportRes
+
   - POST: # postDriverAssociationChange
       endpoint: /{subjectId}/association/change
       auth: ApiAuthV2
@@ -755,6 +774,8 @@ types:
     - addressDocumentType: Maybe AddressDocumentType
     - addressState: Maybe IndianState
     - derive: "'HideSecrets"
+  CourtRecordReportRes:
+    - url: "!Text"
   UpdateDriverIdentityInfoReq:
     - nomineeName: Maybe Text
     - nomineeRelationship: Maybe Text

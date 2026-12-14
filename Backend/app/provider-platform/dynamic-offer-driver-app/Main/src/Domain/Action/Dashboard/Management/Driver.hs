@@ -76,6 +76,7 @@ module Domain.Action.Dashboard.Management.Driver
     postDriverAirportPreference,
     getDriverSearchRequestStats,
     getDriverIdentityInfo,
+    getDriverCourtRecordReport,
     postDriverIdentityInfoUpdate,
     postDriverAssociationChange,
     postDriverBulkBlock,
@@ -110,6 +111,7 @@ import qualified Domain.Action.Dashboard.Driver.Notification as DDN
 import qualified Domain.Action.Internal.DriverMode as DDriverMode
 import qualified Domain.Action.UI.Driver as DDriver
 import qualified Domain.Action.UI.DriverOnboarding.AadhaarVerification as AVD
+import qualified Domain.Action.UI.DriverOnboarding.CourtRecordCheck as CourtRecordCheck
 import qualified Domain.Action.UI.DriverOnboarding.Referral as DOR
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import qualified Domain.Action.UI.Plan as DTPlan
@@ -122,6 +124,7 @@ import qualified Domain.Types.DriverBlockReason as DBR
 import qualified Domain.Types.DriverBlockTransactions as DTDBT
 import Domain.Types.DriverFee as DDF
 import qualified Domain.Types.DriverFyEarnings as Fields
+import qualified Domain.Types.DriverIdentityInfo as Fields
 import qualified Domain.Types.DriverInformation as DrInfo
 import Domain.Types.DriverLicense
 import qualified Domain.Types.DriverLocation as Fields
@@ -2242,6 +2245,26 @@ getDriverIdentityInfo merchantShortId _opCity driverId requestorId = do
         addressDocumentType = castToCommon <$> info.addressDocumentType,
         addressState = info.addressState
       }
+
+getDriverCourtRecordReport ::
+  ShortId DM.Merchant ->
+  Context.City ->
+  Id Dashboard.Common.Driver ->
+  Text ->
+  Flow Common.CourtRecordReportRes
+getDriverCourtRecordReport merchantShortId opCity driverId requestorId = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  let personId = cast driverId
+  driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  unless (merchant.id == driver.merchantId && merchantOpCityId == driver.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
+  mbRequestor <- QPerson.findById (Id requestorId)
+  whenJust mbRequestor $ \requestor -> do
+    isValid <- isAssociationBetweenTwoPerson requestor driver
+    unless isValid $ throwError AccessDenied
+  mbCourtRecord <- (>>= (.courtRecord)) <$> QDII.findByDriverId personId
+  reportLink <- maybe (pure Nothing) CourtRecordCheck.reportUrl mbCourtRecord >>= fromMaybeM (InvalidRequest "No court record report for this driver")
+  pure Common.CourtRecordReportRes {url = reportLink}
 
 postDriverIdentityInfoUpdate ::
   ShortId DM.Merchant ->
