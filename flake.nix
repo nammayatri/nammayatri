@@ -21,7 +21,7 @@
 
     # Backend inputs
     shared-kernel = {
-      url = "github:nammayatri/shared-kernel";
+      url = "github:nammayatri/shared-kernel?ref=backend/feat/driver-set-online-fcm-type";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
