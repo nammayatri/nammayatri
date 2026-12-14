@@ -11,6 +11,8 @@ module SharedLogic.TimeWindowBooking
     parkingHoldSeconds,
     overlaps,
     peakOverlap,
+    StayFilter (..),
+    stayMatches,
     localDay,
   )
 where
@@ -147,6 +149,22 @@ parkingHoldSeconds = fromIntegral . max 0 . fromMaybe 300
 -- | An empty window (a stopped booking that never started) overlaps nothing.
 overlaps :: UTCTime -> UTCTime -> (UTCTime, UTCTime) -> Bool
 overlaps start end (s, e) = s < e && s < end && e > start
+
+-- | What a parking bookings request narrows the stays to besides dates, zone and entry status. Each part is independent and
+-- every part that is set must hold (AND), so a request can ask for any mix of them.
+data StayFilter category = StayFilter
+  { plate :: Maybe Text, -- the plate as it is compared: already normalized (capitals, letters and digits only)
+    category :: Maybe category, -- the vehicle type
+    liveAt :: Maybe UTCTime -- Just now: only the stays that cover that moment
+  }
+
+-- | Whether a stay passes the filter, given its normalized plate, vehicle type and window. A plate that is empty once normalized is
+-- neither a plate nor a match, so it passes nothing instead of everything. A stay is live from its start up to, not including, its end.
+stayMatches :: Eq category => StayFilter category -> Maybe Text -> Maybe category -> UTCTime -> UTCTime -> Bool
+stayMatches f stayPlate stayCategory start end =
+  maybe True (\p -> not (T.null p) && stayPlate == Just p) f.plate
+    && maybe True (\c -> stayCategory == Just c) f.category
+    && maybe True (\now -> start <= now && now < end) f.liveAt
 
 -- | Most windows active at once inside [start, end). Concurrency only rises at a window's start,
 -- so checking at start and at each later window start is enough.
