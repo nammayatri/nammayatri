@@ -27,6 +27,7 @@ import Kernel.Prelude hiding (forM_)
 import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (UTCTime)
+import qualified Lib.Types.SpecialLocation as SL
 import qualified Sequelize as Se
 import qualified SharedLogic.LocationMapping as SLM
 import qualified Storage.Beam.Booking as BeamB
@@ -260,6 +261,18 @@ updateMultipleById estimatedFare maxEstimatedDistance estimatedDistance mbEstima
       ]
         <> durationSets
     )
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
+-- | Saves the special location worked out again for an edited destination.
+updateSpecialLocationById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Text -> Maybe Text -> Maybe SL.Area -> Id Booking -> m ()
+updateSpecialLocationById specialLocationTag specialLocationName area bookingId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.specialLocationTag specialLocationTag,
+      Se.Set BeamB.specialLocationName specialLocationName,
+      Se.Set BeamB.area area,
+      Se.Set BeamB.updatedAt now
+    ]
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
 updateVehicleServiceTierAndFare :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Booking -> m ()
