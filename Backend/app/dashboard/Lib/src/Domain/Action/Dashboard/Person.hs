@@ -16,7 +16,7 @@
 module Domain.Action.Dashboard.Person where
 
 import Dashboard.Common
-import Data.Char (isDigit, isLower, isUpper)
+import Data.Char (isAlphaNum, isDigit, isLower, isUpper)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (partitionEithers)
 import qualified Data.HashMap.Strict as HM
@@ -1385,7 +1385,10 @@ data BulkUpsertPerson = BulkUpsertPerson
     vpa :: Maybe Text,
     -- | Parking clusters (TICKET_PLACE ids) a NEW person is limited to; written to person_resource_access in the same
     -- transaction as the person. Rejected on a row that matches an existing person (use the resource-access API for those).
-    clusterIds :: Maybe [Text]
+    clusterIds :: Maybe [Text],
+    -- | Towing agency rows only, and only through staff creation: the name of the entity created for the agency. Left out, it is the
+    -- agency's own name. The entity is new, one per agency; the caller never names an existing one.
+    entityName :: Maybe Text
   }
   deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
 
@@ -1434,7 +1437,8 @@ sanitizeBulkPerson p =
       entityIds = p.entityIds >>= sanitizeEntityIds,
       tokenNo = p.tokenNo >>= nonBlank,
       vpa = p.vpa >>= nonBlank,
-      clusterIds = p.clusterIds >>= sanitizeEntityIds
+      clusterIds = p.clusterIds >>= sanitizeEntityIds,
+      entityName = p.entityName >>= nonBlank
     }
 
 -- A row whose depot cell was blank said nothing about depots; only a genuinely empty list revokes.
@@ -1508,7 +1512,11 @@ bulkUpsert tokenInfo merchantShortId req = do
   let isStaffCreator = not isAdmin && "admin.user.write" `notElem` actorAccessSet.capabilities
   persons <-
     if not isStaffCreator
-      then pure personsRaw
+      then do
+        forM_ (zip [0 :: Int ..] personsRaw) $ \(idx, p) ->
+          when (isJust p.entityName) $
+            throwError (InvalidRequest ("Row " <> T.pack (show idx) <> ": entityName is only for a towing agency added through staff creation; create entities with the entity routes"))
+        pure personsRaw
       else restrictStaffCreation merchant.id req.operatingCity actorPersonId (zip personsRaw rowRoles)
   -- HashSet dedup: O(N) vs Data.List.nub's O(N^2).
   let phoneKeys = mapMaybe (\p -> (,) <$> p.mobileCountryCode <*> p.mobileNumber) persons
@@ -1538,8 +1546,15 @@ bulkUpsert tokenInfo merchantShortId req = do
           let requestedEntityIds = nubOrd $ concatMap (\p -> maybeToList p.entityId <> fromMaybe [] p.entityIds) persons
           requestedEntities <- QEntity.findAllByIds (Id <$> requestedEntityIds)
           let entityById = M.fromList [(e.id.getId, e) | e <- requestedEntities]
-          builtOps <- forM (zip3 [0 :: Int ..] (zip persons rowRoles) (zip encryptedTokenNos encryptedVpas)) $ \(idx, (p, role), (mbTokenEnc, mbVpaEnc)) ->
+          builtOps0 <- forM (zip3 [0 :: Int ..] (zip persons rowRoles) (zip encryptedTokenNos encryptedVpas)) $ \(idx, (p, role), (mbTokenEnc, mbVpaEnc)) ->
             resolvePersonOp tokenInfo actorIsSuperAdmin isStaffCreator merchant role conflicts entityById req.operatingCity now idx p mbTokenEnc mbVpaEnc
+          -- A new towing agency gets a new entity of its own, linked to it below with the other entity grants. This runs after every
+          -- row has been checked, so a refused batch creates no entity.
+          builtOps <- forM (zip builtOps0 persons) $ \(op, p) -> case (op, p.entityName) of
+            (InsertNewPerson pers acc _, Just name) -> do
+              entityId <- createAgencyEntity merchant.id name now
+              pure (InsertNewPerson pers acc [entityId])
+            _ -> pure op
           -- Held grants, loaded once: they decide which retired depots are re-sends rather than new
           -- attachments, and the sync below reuses them instead of re-querying.
           heldGrants <- QEntityAccess.findAllByPersonIdsAndMerchantId (opPersonId <$> builtOps) merchant.id
@@ -1593,8 +1608,9 @@ bulkUpsert tokenInfo merchantShortId req = do
       <> T.pack (show (length updatedIds))
   pure BulkUpsertPersonResp {totalCount = length createdIds + length updatedIds, createdPersonIds = createdIds, updatedPersonIds = updatedIds}
 
-towingAgentRoleName, parkingAreaManagerRoleName, parkingMarshalRoleName :: Text
+towingAgentRoleName, towingAgencyRoleName, parkingAreaManagerRoleName, parkingMarshalRoleName :: Text
 towingAgentRoleName = "TOWING_AGENT"
+towingAgencyRoleName = "TOWING_AGENCY"
 parkingAreaManagerRoleName = "PARKING_AREA_MANAGER"
 parkingMarshalRoleName = "PARKING_MARSHAL"
 
@@ -1616,10 +1632,10 @@ checkClusters callerScope clusters
   | Just own <- callerScope, not (all (`elem` own) clusters) = Left "clusterIds must be clusters assigned to you"
   | otherwise = Right ()
 
--- | Whether a caller may change the clusters of this person: a cluster role, and for a non-admin one their role manages.
+-- | Whether a caller may change the clusters of this person: a cluster role (area manager, marshal, towing agency), and for a non-admin one their role manages.
 canChangeClustersOf :: Bool -> [Id DRole.Role] -> DRole.Role -> Bool
 canChangeClustersOf callerIsAdmin accessibleRoles target =
-  target.name `elem` [parkingAreaManagerRoleName, parkingMarshalRoleName]
+  target.name `elem` [parkingAreaManagerRoleName, parkingMarshalRoleName, towingAgencyRoleName]
     && (callerIsAdmin || target.id `elem` accessibleRoles)
 
 data SetPersonClustersReq = SetPersonClustersReq
@@ -1680,17 +1696,30 @@ setPersonClusters tokenInfo merchantShortId req = do
 --   * only DASHBOARD_USER roles (never an admin tier),
 --   * entities must be ones the caller holds themselves; a tow agent is always attached to the caller's one entity, so an agency
 --     can only grow its own entity,
---   * a cluster role (area manager, marshal) must come with clusterIds, see checkClusters.
+--   * a towing agency gets a NEW entity of its own (created in bulkUpsert, named by entityName or else by the agency's own name):
+--     the row may not name an existing entity, so an entity is never shared by two agencies,
+--   * a cluster role (area manager, marshal, towing agency) must come with clusterIds, see checkClusters.
 -- Adding only, never updating, is enforced in resolvePersonOp (createOnly).
--- Takes what the caller holds (entity ids, cluster scope) and returns the row with its entities filled in; Left is the message.
+-- Takes what the caller holds (entity ids, cluster scope) and returns the row with its entities filled in, and for an agency the
+-- name of its new entity; Left is the message.
 staffRow :: [Text] -> Maybe [Text] -> BulkUpsertPerson -> DRole.Role -> Either Text BulkUpsertPerson
 staffRow actorEntities actorClusterScope p role = do
   let isTowingAgent = role.name == towingAgentRoleName
-      isClusterRole = role.name `elem` [parkingAreaManagerRoleName, parkingMarshalRoleName]
+      isTowingAgency = role.name == towingAgencyRoleName
+      isClusterRole = role.name `elem` [parkingAreaManagerRoleName, parkingMarshalRoleName, towingAgencyRoleName]
       requested = nubOrd (maybeToList p.entityId <> fromMaybe [] p.entityIds)
       clusters = fromMaybe [] p.clusterIds
+      agencyName = maybe (nonBlank (T.unwords (catMaybes [p.firstName, p.lastName]))) Just p.entityName
   unless (role.dashboardAccessType == DRole.DASHBOARD_USER) $
     Left ("role " <> role.name <> " is not assignable by your account")
+  when (isTowingAgency && (isJust p.entityId || isJust p.entityIds)) $
+    Left "an agency's entity is created for it: do not name an entity"
+  unless (isTowingAgency || isNothing p.entityName) $
+    Left "entityName is only for a towing agency"
+  agencyEntityName <-
+    if isTowingAgency
+      then maybe (Left "an agency needs a name (firstName) or an entityName for its entity") (Right . Just) agencyName
+      else Right Nothing
   unless (all (`elem` actorEntities) requested) $
     Left "you can only attach people to your own entity"
   -- An agency has one entity, and its agents always join it.
@@ -1704,8 +1733,28 @@ staffRow actorEntities actorClusterScope p role = do
   when isClusterRole $
     checkClusters actorClusterScope clusters
   unless (isClusterRole || null clusters) $
-    Left "clusterIds is only for area managers and marshals"
-  pure p {entityId = Nothing, entityIds = if null entities then p.entityIds else Just entities}
+    Left "clusterIds is only for area managers, marshals and towing agencies"
+  pure p {entityId = Nothing, entityIds = if null entities then p.entityIds else Just entities, entityName = agencyEntityName}
+
+-- | The entity of a new towing agency: a new row, named for the agency, with a short id that says it is an agency's ("TOW-" and
+-- eight characters of its id) so ops can tell it from a depot in the merchant's entity list. The caller links it to the agency.
+createAgencyEntity :: BeamFlow m r => Id DMerchant.Merchant -> Text -> UTCTime -> m (Id DE.Entity)
+createAgencyEntity merchantId name now = do
+  entityId <- generateGUID
+  let shortId = ShortId ("TOW-" <> T.toUpper (T.take 8 (T.filter isAlphaNum entityId.getId)))
+  mbTaken <- QEntity.findByMerchantAndShortId merchantId shortId
+  whenJust mbTaken $ \_ -> throwError (InternalError ("Entity short id " <> shortId.getShortId <> " is already taken; retry"))
+  QEntity.create
+    DE.Entity
+      { id = entityId,
+        merchantId,
+        entityName = name,
+        entityShortId = shortId,
+        deleted = False,
+        createdAt = now,
+        updatedAt = now
+      }
+  pure entityId
 
 restrictStaffCreation ::
   BeamFlow m r =>
