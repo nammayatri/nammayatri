@@ -90,6 +90,7 @@ library:
     - FileManagementUnitTests
   other-modules:
     - CsvSanitizationTests
+    - StaffCreationTests
     - WelcomeEmailTemplateTests
     - RegistrationUnitTests
     - VehicleAssociationUnitTests

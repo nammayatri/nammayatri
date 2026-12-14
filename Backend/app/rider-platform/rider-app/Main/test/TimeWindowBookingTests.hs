@@ -62,9 +62,29 @@ tests =
         peakOverlap (t "2026-01-01T06:00:00Z") (t "2026-01-01T09:00:00Z") [w "05:00" "06:30", w "06:30" "07:00", w "07:00" "08:00", w "08:30" "10:00", w "09:00" "10:00"] @?= 1,
       testCase "peak with nested windows" $
         peakOverlap (t "2026-01-01T06:00:00Z") (t "2026-01-01T09:00:00Z") [w "05:00" "08:00", w "06:30" "07:30", w "07:00" "07:10"] @?= 3,
-      testCase "empty window overlaps nothing" $ overlaps (t "2026-01-01T06:00:00Z") (t "2026-01-01T09:00:00Z") (w "07:00" "07:00") @?= False
+      testCase "empty window overlaps nothing" $ overlaps (t "2026-01-01T06:00:00Z") (t "2026-01-01T09:00:00Z") (w "07:00" "07:00") @?= False,
+      testGroup
+        "stayMatches"
+        [ testCase "no filter set passes every stay" $ stayMatches noFilter (Just "OD02AB1234") (Just "car") (at "06:00") (at "08:00") @?= True,
+          testCase "plate: the same plate passes" $ stayMatches noFilter {plate = Just "OD02AB1234"} (Just "OD02AB1234") Nothing (at "06:00") (at "08:00") @?= True,
+          testCase "plate: another plate does not" $ stayMatches noFilter {plate = Just "OD02AB1234"} (Just "OD02AB9999") Nothing (at "06:00") (at "08:00") @?= False,
+          testCase "plate: a stay without a plate does not" $ stayMatches noFilter {plate = Just "OD02AB1234"} Nothing Nothing (at "06:00") (at "08:00") @?= False,
+          testCase "plate: empty once normalized passes nothing, not everything" $ stayMatches noFilter {plate = Just ""} (Just "") Nothing (at "06:00") (at "08:00") @?= False,
+          testCase "vehicle type: same passes, other does not" $
+            (stayMatches noFilter {category = Just "car"} Nothing (Just "car") (at "06:00") (at "08:00"), stayMatches noFilter {category = Just "car"} Nothing (Just "bike") (at "06:00") (at "08:00")) @?= (True, False),
+          testCase "live: inside the stay" $ stayMatches noFilter {liveAt = Just (at "07:00")} Nothing Nothing (at "06:00") (at "08:00") @?= True,
+          testCase "live: exactly at the start" $ stayMatches noFilter {liveAt = Just (at "06:00")} Nothing Nothing (at "06:00") (at "08:00") @?= True,
+          testCase "live: exactly at the end is over" $ stayMatches noFilter {liveAt = Just (at "08:00")} Nothing Nothing (at "06:00") (at "08:00") @?= False,
+          testCase "live: before the start and after the end" $
+            (stayMatches noFilter {liveAt = Just (at "05:59")} Nothing Nothing (at "06:00") (at "08:00"), stayMatches noFilter {liveAt = Just (at "09:00")} Nothing Nothing (at "06:00") (at "08:00")) @?= (False, False),
+          testCase "all parts must hold together" $
+            (stayMatches noFilter {plate = Just "OD02AB1234", category = Just "car", liveAt = Just (at "07:00")} (Just "OD02AB1234") (Just "car") (at "06:00") (at "08:00"), stayMatches noFilter {plate = Just "OD02AB1234", category = Just "car", liveAt = Just (at "09:00")} (Just "OD02AB1234") (Just "car") (at "06:00") (at "08:00")) @?= (True, False)
+        ]
     ]
   where
     now = t "2026-01-01T05:30:00Z" -- 11:00 IST
     w a b = (t ("2026-01-01T" <> a <> ":00Z"), t ("2026-01-01T" <> b <> ":00Z"))
+    at a = t ("2026-01-01T" <> a <> ":00Z")
+    noFilter :: StayFilter String
+    noFilter = StayFilter {plate = Nothing, category = Nothing, liveAt = Nothing}
     isLeft = either (const True) (const False)

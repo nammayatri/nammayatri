@@ -376,6 +376,10 @@ apis:
         - to: UTCTime
         - serviceId: Id TicketService
         - entryStatus: ParkingEntryStatus
+        # parking places only, and each one narrows the list on its own; all that are sent combine with AND
+        - vehicleNumber: Text # the plate; case, spaces and dashes do not count ("od 02-ab 1234" = "OD02AB1234")
+        - categoryId: Id ServiceCategory # the vehicle type
+        - live: Bool # true: only the stays that cover the current moment; false or absent: no such narrowing
       mandatoryQuery:
         status: BookingStatus
       response:
