@@ -68,6 +68,7 @@ import qualified Domain.Types.SearchRequest as Fields
 import Domain.Types.TranslationKey (textAsReceived)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
+import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.Beam.Functions as B
 import Kernel.External.Encryption
 import qualified Kernel.External.Maps as Maps
@@ -97,8 +98,6 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrderOffer as QPaymentOrderO
 import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
-import Kernel.Beam.Functions (runInDashboardDb)
-import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import SharedLogic.DriverNumber (getDriverMobileNumber)
@@ -118,6 +117,7 @@ import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.FareBreakup as QFareBreakup
 import qualified Storage.Queries.OfferEntity as QOfferEntity
 import qualified Storage.Queries.Person as QP
+import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSearchRequest
