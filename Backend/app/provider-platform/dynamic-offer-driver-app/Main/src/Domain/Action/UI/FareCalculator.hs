@@ -83,6 +83,16 @@ runFareCalculation ::
 runFareCalculation merchant merchantOperatingCity pickupLatLong mbDropLatLong mbDistance mbDuration mbTripCategory = do
   let baseTripCategory = fromMaybe (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) mbTripCategory
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCity.id.getId)
+  -- Coordinates-only callers don't pre-compute distance / duration. Resolve them via the
+  -- merchant's configured maps provider (MerchantServiceUsageConfig picks OSRM vs Google)
+  -- so the fare reflects the actual route instead of collapsing to base-only.
+  (mbDistance', mbDuration', mbRoute) <- case (mbDistance, mbDuration, mbDropLatLong) of
+    (Just _, Just _, _) -> pure (mbDistance, mbDuration, Nothing)
+    (_, _, Just dropLL) -> do
+      let distanceWeightage = fromMaybe 20 transporterConfig.distanceWeightage
+      (_, d, t, r, _) <- calculateDistanceAndRoutes merchant.id merchantOperatingCity.id distanceWeightage [pickupLatLong, dropLL]
+      pure (mbDistance <|> d, mbDuration <|> t, r)
+    _ -> pure (mbDistance, mbDuration, Nothing)
   DBS.NearestOperatingAndSourceCity {sourceCity} <- DBS.getNearestOperatingAndSourceCity merchant pickupLatLong
   (isInterCity, isCrossCity, destinationTravelCityName, mbInterStateDestination) <- DBS.checkForIntercityOrCrossCity transporterConfig mbDropLatLong [] Nothing sourceCity merchant
   let candidateCategories =
@@ -91,7 +101,7 @@ runFareCalculation merchant merchantOperatingCity pickupLatLong mbDropLatLong mb
           ( [DTC.CrossCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName | isCrossCity]
               <> [DTC.InterCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName | isInterCity && not isCrossCity]
           )
-  responses <- mapM (\tc -> calculateFareUtil merchant.id merchantOperatingCity.id mbDropLatLong pickupLatLong mbDistance mbDuration Nothing tc Nothing [] mbInterStateDestination) candidateCategories
+  responses <- mapM (\tc -> calculateFareUtil merchant.id merchantOperatingCity.id mbDropLatLong pickupLatLong mbDistance' mbDuration' mbRoute tc Nothing [] mbInterStateDestination) candidateCategories
   pure $ API.Types.UI.FareCalculator.FareResponse {estimatedFares = [est | r <- responses, est <- r.estimatedFares]}
 
 calculateFareUtil ::
