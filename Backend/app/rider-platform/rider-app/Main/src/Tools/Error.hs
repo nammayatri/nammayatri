@@ -15,6 +15,7 @@
 module Tools.Error (module Tools.Error, SearchCancelErrors (..)) where
 
 import qualified Data.Text as T
+import Data.Time.Clock (UTCTime)
 import EulerHS.Prelude
 import Kernel.External.Types (Language)
 import Kernel.Types.Common (HighPrecMoney)
@@ -1685,3 +1686,19 @@ instance IsHTTPError RescheduleError where
     RescheduleInProgress -> E409
 
 instance IsAPIError RescheduleError
+
+newtype ScheduledBookingSyncError
+  = ScheduledBookingAwaitingDriver UTCTime
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''ScheduledBookingSyncError
+
+instance IsBaseError ScheduledBookingSyncError where
+  toMessage (ScheduledBookingAwaitingDriver openUntil) =
+    Just $ "Scheduled booking is waiting for its driver; it can be synced only after " <> show openUntil <> "."
+
+instance IsHTTPError ScheduledBookingSyncError where
+  toErrorCode (ScheduledBookingAwaitingDriver _) = "SCHEDULED_BOOKING_AWAITING_DRIVER"
+  toHttpCode (ScheduledBookingAwaitingDriver _) = E400
+
+instance IsAPIError ScheduledBookingSyncError

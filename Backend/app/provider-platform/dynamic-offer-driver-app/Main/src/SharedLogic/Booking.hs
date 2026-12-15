@@ -266,7 +266,13 @@ createRedisKeysForCombinations time mocId tripCategories serviceTiers =
 -- | Seconds a scheduled OTP-ride booking holds its OTP: until an hour past pickup instead of the hour
 -- after confirm an instant one gets, so no other booking in the city is handed the same OTP meanwhile.
 scheduledSpecialZoneOtpTtl :: UTCTime -> UTCTime -> Int
-scheduledSpecialZoneOtpTtl now startTime = max 3600 . ceiling $ diffUTCTime (addUTCTime 3600 startTime) now
+scheduledSpecialZoneOtpTtl now startTime = max 3600 . ceiling $ diffUTCTime (scheduledBookingOpenUntil startTime) now
+
+scheduledBookingOpenUntil :: UTCTime -> UTCTime
+scheduledBookingOpenUntil = addUTCTime 3600
+
+isScheduledBookingAwaitingDriver :: UTCTime -> DRB.Booking -> Bool
+isScheduledBookingAwaitingDriver now booking = booking.isScheduled && booking.status == DRB.NEW && now < scheduledBookingOpenUntil booking.startTime
 
 mkScheduledSpecialZoneOtpKey :: Id MerchantOperatingCity -> Text -> Text
 mkScheduledSpecialZoneOtpKey merchantOpCityId otpCode = "ScheduledSpecialZoneBooking:MerchantOperatingCityId:" <> merchantOpCityId.getId <> ":Otp:" <> otpCode

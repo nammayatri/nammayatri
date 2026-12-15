@@ -1251,6 +1251,7 @@ findStuckRideItems merchant opCity bookingIds now = do
           [ Se.Is BeamB.providerId $ Se.Eq merchant.id.getId,
             Se.Is BeamB.merchantOperatingCityId (Se.Eq $ Just opCity.id.getId),
             Se.Is BeamB.id $ Se.In $ getId <$> bookingIds,
+            Se.Is BeamB.startTime $ Se.LessThanOrEq now6HrBefore,
             Se.Is BeamB.tripCategory $ Se.In [Nothing, Just (DTC.OneWay DTC.OneWayOnDemandDynamicOffer), Just (DTC.OneWay DTC.OneWayOnDemandStaticOffer), Just (DTC.OneWay DTC.OneWayRideOtp)],
             Se.Or
               ( [Se.Is BeamB.merchantOperatingCityId $ Se.Eq (Just $ getId opCity.id)]
@@ -1288,7 +1289,9 @@ findRideBookingsById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Merchant 
 findRideBookingsById merchant moCity bookingIds = do
   bookings <- findBookingsById merchant moCity bookingIds
   rides <- findRidesByBookingId (bookings <&> (.id))
-  let tuple = map (\booking -> (getId booking.id, (booking, Kernel.Prelude.find (\ride -> ride.bookingId == booking.id) rides))) bookings
+  let ridesOf booking = filter (\ride -> ride.bookingId == booking.id) rides
+      pickRide booking = Kernel.Prelude.find (\ride -> ride.status /= DRide.CANCELLED) (ridesOf booking) <|> listToMaybe (ridesOf booking)
+      tuple = map (\booking -> (getId booking.id, (booking, pickRide booking))) bookings
   pure $ HashMap.fromList tuple
 
 findBookingsById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Merchant -> DMOC.MerchantOperatingCity -> [Id Booking] -> m [Booking]

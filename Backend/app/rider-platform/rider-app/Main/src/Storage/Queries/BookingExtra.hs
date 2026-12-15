@@ -475,6 +475,7 @@ findStuckBookings merchant moCity bookingIds now =
             Se.Is BeamB.status $ Se.In [NEW, CONFIRMED, TRIP_ASSIGNED],
             Se.Is BeamB.fareProductType $ Se.Not $ Se.In [DQuote.RENTAL, DQuote.INTER_CITY],
             Se.Is BeamB.createdAt $ Se.LessThanOrEq updatedTimestamp,
+            Se.Is BeamB.startTime $ Se.LessThanOrEq updatedTimestamp,
             Se.Or
               ( [Se.Is BeamB.merchantOperatingCityId $ Se.Eq $ Just (getId moCity.id)]
                   <> [Se.Is BeamB.merchantOperatingCityId $ Se.Eq Nothing | moCity.city == merchant.defaultCity]
