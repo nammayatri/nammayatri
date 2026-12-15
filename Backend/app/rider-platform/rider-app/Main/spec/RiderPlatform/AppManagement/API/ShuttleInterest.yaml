@@ -89,6 +89,9 @@ types:
     lon: Double
     sequence: Int
     minutesFromStart: Maybe Int # from the route's first stop
+    riders: "Maybe [!Text]" # person ids of the route's riders who board or leave here (none at the office); none for a stop from GIMS
+    riderWalkMeters: "Maybe [Int]" # each of those riders' walk from home to here along the streets, in the same order; none when not known
+    riderDirectMinutes: "Maybe [Maybe Int]" # each of those riders' drive straight between home and the office with the plan's traffic, in the same order; none where not known
 
   # A published trip on the day asked for (or on every day it runs, when no day is asked for).
   ShuttlePublishedTripInfo:
@@ -156,6 +159,7 @@ types:
 
   ShuttlePublishedRoutesResp:
     feedKey: "Maybe !Text" # corp_<city>, or none when the city has no published corporate feed
+    maxWalkMeters: Maybe Int # the furthest a rider should walk to a stop (planner.maxWalkMeters); a longer walk is one to look at
     routes: "[ShuttlePublishedRoute]"
     unserved: "[ShuttleUnservedRider]" # the base plan's riders it does not serve (in a slot, or at all), with why
 

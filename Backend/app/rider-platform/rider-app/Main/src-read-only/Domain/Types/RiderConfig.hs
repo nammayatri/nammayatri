@@ -370,14 +370,17 @@ data ShuttlePlannerConfig = ShuttlePlannerConfig
     bufferMaxMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     bufferWarnMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     defaultPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    endStopDetourSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     isolatedMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxPickupShiftMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxRideMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    mergeStopsMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersPerAuto :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersPerShuttle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersToRun :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    slotGapMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     testMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
