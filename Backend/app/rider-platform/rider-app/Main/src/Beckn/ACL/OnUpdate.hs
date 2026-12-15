@@ -277,6 +277,11 @@ parseEditDestinationSoftUpdate transactionId order messageId = do
   fare :: DecimalValue.DecimalValue <- order.orderQuote >>= (.quotationPrice) >>= (.priceValue) >>= DecimalValue.valueFromString & fromMaybeM (InvalidRequest "quote.price.value is not present in Soft Update Event.")
   currency :: Currency <- order.orderQuote >>= (.quotationPrice) >>= (.priceCurrency) >>= (readMaybe . T.unpack) & fromMaybeM (InvalidRequest "quote.price.currency is not present in Soft Update Event.")
   let fareBreakups = mapMaybe Common.mkDFareBreakup fareBreakups'
+      mbDiscountText = Utils.getTag Tag.DISCOUNT_AMOUNT tagGroups
+      discountAmount = mbDiscountText >>= decodeFromText
+  whenJust mbDiscountText $ \discountText ->
+    when (isNothing discountAmount) $
+      logWarning $ "Soft Update: DISCOUNT_AMOUNT tag does not parse, treated as no discount. BppBookingId: " <> bppBookingId.getId <> ", value: " <> discountText
   now <- getCurrentTime
   -- The BPP's deadline for confirming and answering this request; older BPPs leave quote.ttl out.
   let validTill = Utils.addDurationToUTCTime now <$> (order.orderQuote >>= (.quotationTtl) >>= Utils.parseISO8601Duration)
@@ -307,6 +312,7 @@ parseEditDestinationConfirmUpdate transactionId order messageId = do
       readLatLong gpsText = case T.splitOn "," gpsText of
         [latText, lonText] -> Maps.LatLong <$> readMaybe (T.unpack (T.strip latText)) <*> readMaybe (T.unpack (T.strip lonText))
         _ -> Nothing
+      finalDiscountAmount = Utils.getTag Tag.DISCOUNT_AMOUNT (order.orderFulfillments >>= listToMaybe >>= (.fulfillmentTags)) >>= decodeFromText
   return $
     DOnUpdate.OUEditDestConfirmUpdateReq $
       DOnUpdate.EditDestConfirmUpdateReq

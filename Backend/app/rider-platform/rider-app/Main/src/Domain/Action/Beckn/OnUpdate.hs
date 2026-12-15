@@ -244,6 +244,8 @@ data ValidatedEditDestErrorReq = ValidatedEditDestErrorReq
 data EditDestSoftUpdateReq = EditDestSoftUpdateReq
   { bppBookingId :: Id DRB.BPPBooking,
     fare :: Price,
+    -- | The offer discount on the new fare; Nothing when the offer no longer applies or from an older BPP.
+    discountAmount :: Maybe HighPrecMoney,
     fareBreakups :: [Common.DFareBreakup],
     newEstimatedDistance :: HighPrecMeters,
     currentPoint :: Maybe LatLong,
@@ -255,6 +257,8 @@ data EditDestSoftUpdateReq = EditDestSoftUpdateReq
 data EditDestConfirmUpdateReq = EditDestConfirmUpdateReq
   { bppBookingId :: Id DRB.BPPBooking,
     bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
+    -- | The discount the ride keeps after the edit (0 when none); Nothing from an older BPP that does not send it.
+    finalDiscountAmount :: Maybe HighPrecMoney,
     -- | The stops the BPP applied, or why they couldn't be read; only a stop change needs them.
     confirmedStops :: Either Text [UpdatedStop],
     transactionId :: Text
@@ -262,6 +266,7 @@ data EditDestConfirmUpdateReq = EditDestConfirmUpdateReq
 
 data ValidatedEditDestSoftUpdateReq = ValidatedEditDestSoftUpdateReq
   { fare :: Price,
+    discountAmount :: Maybe HighPrecMoney,
     fareBreakups :: [Common.DFareBreakup],
     newEstimatedDistance :: HighPrecMeters,
     currentPoint :: Maybe LatLong,
@@ -274,6 +279,7 @@ data ValidatedEditDestSoftUpdateReq = ValidatedEditDestSoftUpdateReq
 
 data ValidatedEditDestConfirmUpdateReq = ValidatedEditDestConfirmUpdateReq
   { bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
+    finalDiscountAmount :: Maybe HighPrecMoney,
     confirmedStops :: Either Text [UpdatedStop],
     booking :: DRB.Booking,
     ride :: Maybe DRide.Ride,
@@ -763,7 +769,7 @@ onUpdate' = \case
         currentPointLon = (.lon) <$> currentPoint
     breakups <- traverse (Common.buildFareBreakupV2 bookingUpdateRequestId.getId DFareBreakup.BOOKING_UPDATE_REQUEST) fareBreakups
     SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) breakups
-    QBUR.updateMultipleById Nothing (Just newEstimatedDistance) (Just fare.amount) Nothing currentPointLat currentPointLon bookingUpdateRequestId
+    QBUR.updateMultipleById Nothing (Just newEstimatedDistance) (Just fare.amount) discountAmount Nothing currentPointLat currentPointLon bookingUpdateRequestId
     whenJust validTill $ \validTill' -> QBUR.updateValidTillById (Just validTill') bookingUpdateRequestId
   OUValidatedEditDestConfirmUpdateReq ValidatedEditDestConfirmUpdateReq {..} -> do
     -- A stop change needs the stops the BPP applied; checked before anything is saved.
@@ -789,7 +795,8 @@ onUpdate' = \case
     SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) fareBreakups
     estimatedFare <- bookingUpdateRequest.estimatedFare & fromMaybeM (InternalError "Estimated fare not found for bookingUpdateRequestId")
     QRB.updateMultipleById True estimatedFare estimatedFare (convertHighPrecMetersToDistance bookingUpdateRequest.distanceUnit <$> bookingUpdateRequest.estimatedDistance) bookingUpdateRequest.bookingId
-    -- Only once the booking has the new stops (or drop) and fare, so the app never sees "accepted" without them.
+    whenJust finalDiscountAmount $ \finalDiscount -> QBUR.updateDiscountAmountById (mfilter (> 0) (Just finalDiscount)) bookingUpdateRequest.id
+    -- Only once the booking has the new stops (or drop), fare and discount, so the app never sees "accepted" without them.
     QBUR.updateBppStatusById (Just DBUR.DRIVER_ACCEPTED) bookingUpdateRequest.id
     whenJust ride $ \_ride -> do
       mbJourneyLeg <- QJourneyLeg.findByLegSearchId (Just booking.transactionId)
