@@ -16,6 +16,7 @@ import qualified API.Types.ProviderPlatform.Management.DriverReferral
 import qualified API.Types.ProviderPlatform.Management.DriverRegistration
 import qualified API.Types.ProviderPlatform.Management.DriverVehicleQuality
 import qualified API.Types.ProviderPlatform.Management.EntityInfo
+import qualified API.Types.ProviderPlatform.Management.FareCalculation
 import qualified API.Types.ProviderPlatform.Management.FarePolicyV2
 import qualified API.Types.ProviderPlatform.Management.FeedbackForm
 import qualified API.Types.ProviderPlatform.Management.FinanceManagement
@@ -69,6 +70,7 @@ data ManagementUserActionType
   | DRIVER_REGISTRATION API.Types.ProviderPlatform.Management.DriverRegistration.DriverRegistrationUserActionType
   | DRIVER_VEHICLE_QUALITY API.Types.ProviderPlatform.Management.DriverVehicleQuality.DriverVehicleQualityUserActionType
   | ENTITY_INFO API.Types.ProviderPlatform.Management.EntityInfo.EntityInfoUserActionType
+  | FARE_CALCULATION API.Types.ProviderPlatform.Management.FareCalculation.FareCalculationUserActionType
   | FARE_POLICY_V2 API.Types.ProviderPlatform.Management.FarePolicyV2.FarePolicyV2UserActionType
   | FEEDBACK_FORM API.Types.ProviderPlatform.Management.FeedbackForm.FeedbackFormUserActionType
   | FINANCE_MANAGEMENT API.Types.ProviderPlatform.Management.FinanceManagement.FinanceManagementUserActionType
@@ -119,6 +121,7 @@ instance Text.Show.Show ManagementUserActionType where
     DRIVER_REGISTRATION e -> "DRIVER_REGISTRATION/" <> show e
     DRIVER_VEHICLE_QUALITY e -> "DRIVER_VEHICLE_QUALITY/" <> show e
     ENTITY_INFO e -> "ENTITY_INFO/" <> show e
+    FARE_CALCULATION e -> "FARE_CALCULATION/" <> show e
     FARE_POLICY_V2 e -> "FARE_POLICY_V2/" <> show e
     FEEDBACK_FORM e -> "FEEDBACK_FORM/" <> show e
     FINANCE_MANAGEMENT e -> "FINANCE_MANAGEMENT/" <> show e
@@ -258,6 +261,15 @@ instance Text.Read.Read ManagementUserActionType where
                    r2
                  )
                  | r1 <- stripPrefix "ENTITY_INFO/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
+            ++ [ ( FARE_CALCULATION v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "FARE_CALCULATION/" r,
                    ( v1,
                      r2
                      ) <-
