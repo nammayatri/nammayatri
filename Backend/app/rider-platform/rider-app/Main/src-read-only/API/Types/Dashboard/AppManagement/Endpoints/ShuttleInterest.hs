@@ -275,7 +275,12 @@ data ShuttlePublishedRoute = ShuttlePublishedRoute
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttlePublishedRoutesResp = ShuttlePublishedRoutesResp {feedKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text, routes :: [ShuttlePublishedRoute], unserved :: [ShuttleUnservedRider]}
+data ShuttlePublishedRoutesResp = ShuttlePublishedRoutesResp
+  { feedKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    routes :: [ShuttlePublishedRoute],
+    unserved :: [ShuttleUnservedRider]
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -284,6 +289,9 @@ data ShuttlePublishedStop = ShuttlePublishedStop
     lon :: Kernel.Prelude.Double,
     minutesFromStart :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     name :: Kernel.Prelude.Text,
+    riderDirectMinutes :: Kernel.Prelude.Maybe [Kernel.Prelude.Maybe Kernel.Prelude.Int],
+    riderWalkMeters :: Kernel.Prelude.Maybe [Kernel.Prelude.Int],
+    riders :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     sequence :: Kernel.Prelude.Int,
     stopCode :: Kernel.Prelude.Text
   }

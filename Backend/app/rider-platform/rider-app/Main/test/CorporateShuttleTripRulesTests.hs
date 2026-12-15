@@ -52,6 +52,9 @@ noSettings =
       maxPickupShiftMinutes = Nothing,
       bufferWarnMinutes = Nothing,
       bufferMaxMinutes = Nothing,
+      slotGapMinutes = Nothing,
+      mergeStopsMeters = Nothing,
+      endStopDetourSec = Nothing,
       testMode = Nothing
     }
 

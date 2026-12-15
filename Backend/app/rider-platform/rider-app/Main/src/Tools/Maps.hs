@@ -36,10 +36,13 @@ module Tools.Maps
     getMapsServiceOverrideFromTags,
     getRoutesForService,
     getNearestPoints,
+    getOsrmRoute,
+    getGoogleRoute,
   )
 where
 
 import qualified Data.Text as T
+import Data.Time (defaultTimeLocale, formatTime)
 import qualified Domain.Action.UI.Person as Fields
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity (..))
@@ -47,6 +50,7 @@ import qualified Domain.Types.MerchantServiceConfig as DMSC
 import Domain.Types.MerchantServiceUsageConfig (MerchantServiceUsageConfig)
 import qualified Domain.Types.MerchantServiceUsageConfig as Fields
 import Domain.Types.Person (Person)
+import Kernel.External.Encryption (decrypt)
 import Kernel.External.Maps as Reexport hiding
   ( autoComplete,
     getDistance,
@@ -58,7 +62,10 @@ import Kernel.External.Maps as Reexport hiding
     snapToRoad,
   )
 import qualified Kernel.External.Maps as Maps
+import qualified Kernel.External.Maps.Google.MapsClient as GoogleMaps
+import qualified Kernel.External.Maps.Google.PolyLinePoints as PolyLinePoints
 import qualified Kernel.External.Maps.Interface.OSRM as OSRM
+import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRMRoads
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -288,6 +295,37 @@ getNearestPoints merchantId merchantOperatingCityId entityId req = do
   case merchantMapsServiceConfig.serviceConfig of
     DMSC.MapsServiceConfig (OSRMConfig osrmCfg) -> OSRM.getNearestPoints entityId (Just merchantOperatingCityId.getId) osrmCfg req
     _ -> throwError $ InternalError "OSRM maps service config expected for nearest API"
+
+-- | The city's OSRM route through points, in order, as OSRM gives it: its whole road line (getRoutes' is cut down to a few
+-- points), and each step's road classes and speeds. Nothing when OSRM finds no route.
+getOsrmRoute :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
+getOsrmRoute merchantId merchantOperatingCityId = runWithExplicitServiceConfig route merchantId merchantOperatingCityId Maps.OSRM Nothing
+  where
+    route entityId cityId config points = case config of
+      OSRMConfig cfg -> do
+        resp <- OSRMRoads.callOsrmRouteAPI entityId cityId (Maps.GetRoutesReq points (Just Maps.CAR) True) cfg.osrmUrl Maps.CAR (OSRMRoads.PointsList (toList points)) True
+        pure (listToMaybe resp.routes)
+      _ -> throwError $ InternalError "OSRM maps service config expected for routes"
+
+-- | Google's way from one point to another: (seconds, metres, road line); Nothing when Google has none. Leaving at a time:
+-- driving, with the traffic then. Without one: walking, on the streets and paths people can walk. The kernel's transit
+-- request is its only Google request with a departure time; it takes any travel mode.
+getGoogleRoute :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe UTCTime -> (LatLong, LatLong) -> m (Maybe (Int, Int, [LatLong]))
+getGoogleRoute merchantId merchantOperatingCityId mbDepartAt = runWithExplicitServiceConfig route merchantId merchantOperatingCityId Maps.Google Nothing
+  where
+    waypoint p = GoogleMaps.WayPointV2 (GoogleMaps.LocationV2 (GoogleMaps.LatLngV2 p.lat p.lon))
+    departureTime = formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ" <$> mbDepartAt
+    -- Google refuses a routing preference for a walk
+    (mode, preference) = if isJust mbDepartAt then (GoogleMaps.DRIVE, GoogleMaps.TRAFFIC_AWARE) else (GoogleMaps.WALK, GoogleMaps.ROUTING_PREFERENCE_UNSPECIFIED)
+    route entityId cityId config (from, to) = case config of
+      GoogleConfig cfg -> do
+        key <- decrypt cfg.googleKey
+        resp <- GoogleMaps.transitDirectionsAPI entityId cityId cfg.googleRouteConfig.url key (waypoint from) (waypoint to) (Just mode) False preference Nothing Nothing departureTime
+        pure $ do
+          found <- listToMaybe resp.routes
+          secs <- readMaybe (T.unpack (T.dropWhileEnd (== 's') found.duration)) :: Maybe Double
+          pure (round secs, found.distanceMeters, concat [PolyLinePoints.decode step.polyline.encodedPolyline | leg <- found.legs, step <- leg.steps])
+      _ -> throwError $ InternalError "Google maps service config expected for a Google route"
 
 callGetRoutesWrapper :: (ServiceFlow m r) => Bool -> Maybe Text -> Maybe Text -> MapsServiceConfig -> GetRoutesReq -> m GetRoutesResp
 callGetRoutesWrapper isAvoidToll entityId merchantCityId = Maps.getRoutes entityId merchantCityId isAvoidToll

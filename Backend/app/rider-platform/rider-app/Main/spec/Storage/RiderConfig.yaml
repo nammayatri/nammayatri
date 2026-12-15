@@ -97,8 +97,8 @@ RiderConfig:
     # for each session's fixed (FR) and dynamic (DR) routes once its cancellation window closes.
     ShuttlePlannerConfig:
       derive: "Eq"
-      maxWalkMeters: Maybe Int # 300: the furthest anyone walks to their pickup point
-      isolatedMeters: Maybe Int # 6000: someone with nobody else living this close gets no route
+      maxWalkMeters: Maybe Int # 500: the furthest anyone walks to their pickup point
+      isolatedMeters: Maybe Int # not used any more (everyone gets a route); kept for the configs that have it
       maxRideMinutes: Maybe Int # 40: the longest a route takes from its first stop to the office, or from it to the last
       stopWaitSec: Maybe Int # 60: how long the shuttle waits at each stop
       minRidersPerShuttle: Maybe Int # 4: the fewest riders a shuttle runs with
@@ -110,6 +110,9 @@ RiderConfig:
       maxPickupShiftMinutes: Maybe Int # 15: DR: how far a rider's pickup time may move from the base plan's
       bufferWarnMinutes: Maybe Int # 15: a ride this many minutes longer than driving straight there is flagged
       bufferMaxMinutes: Maybe Int # 20: a ride this many minutes longer than driving straight there is over the limit
+      slotGapMinutes: Maybe Int # 60: how far apart the two slots each way are at least
+      mergeStopsMeters: Maybe Int # 150: pickups this close are one stop, when everyone can walk there
+      endStopDetourSec: Maybe Int # 600: how much longer the shuttle may drive to reach the home at the end of its route
       testMode: Maybe Bool # false: allows short test windows and resetting a session from the control centre; never on in production
     ParkingConfig:
       derive: "Eq"
