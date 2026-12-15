@@ -37,6 +37,7 @@ python dev/mock-servers/server.py --port 8080
 | `/hyperverge/*` | HyperVerge verification |
 | `/gullak/*` | Gullak tokenization |
 | `/openai/*` | Azure OpenAI LLM |
+| `/umis/*` | UMIS student records (case by the mobile's last digit, see `services/umis.py`) |
 | `/health` | Health check |
 | `POST /mock/s3/put-text` | Write a text object into `Backend/s3/local/test-bucket/<key>` for the local mock bucket |
 | `X-Amz-Target: TrentService.*` | AWS KMS; control via `/mock/kms/{state,reset,config,alias,open-archive}` (dev-only keys in `kms/`) |

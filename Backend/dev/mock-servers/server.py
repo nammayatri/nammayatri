@@ -33,7 +33,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
 import status_store
-from services import juspay, stripe, paytm, exotel, acko, sos, kapture, whatsapp, mmi, nextbillion, gridline, transit, hyperverge, gullak, openai, cmrl, cris, ebix, mlpricing, ondc, fcm, sms, idfy, google, signzy, sandbox_proxy, sap, workbench_bap, kms, appattest, playintegrity
+from services import juspay, stripe, paytm, exotel, acko, sos, kapture, whatsapp, mmi, nextbillion, gridline, transit, hyperverge, gullak, openai, cmrl, cris, ebix, mlpricing, ondc, fcm, sms, idfy, google, signzy, sandbox_proxy, sap, workbench_bap, kms, appattest, playintegrity, umis
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("mock-server")
@@ -128,6 +128,7 @@ ROUTES = [
     ("/idfy",        idfy,        "idfy"),
     ("/maps",        google,      "google"),
     ("/signzy",      signzy,      "signzy"),
+    ("/umis",        umis,        "umis"),
 ]
 
 

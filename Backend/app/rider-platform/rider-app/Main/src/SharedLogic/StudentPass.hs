@@ -6,6 +6,7 @@ module SharedLogic.StudentPass
     processRoutePairs,
     uniqueRoutePairs,
     studentPassAmount,
+    stageFare,
     loadStudentPass,
     isAllowedStudentStatus,
     checkStudentPassRoute,
@@ -26,6 +27,7 @@ module SharedLogic.StudentPass
     studentPassTerm,
     resolveStudentPassTerm,
     activateStudentPass,
+    activationTtl,
   )
 where
 
@@ -251,9 +253,11 @@ saveStudentPassRoutes (mbPersonId, merchantId) detailsId req = do
 studentPassAmount :: DPassOverrideConfig.StudentPassConfig -> Int -> Environment.Flow HighPrecMoney
 studentPassAmount config numberOfStages = do
   stageFares <- QFRFSStageFare.findAllByFarePolicyId (Id.Id config.stageFarePolicyId)
-  let applicable = reverse (L.sortOn (.stage) (filter ((<= numberOfStages) . (.stage)) stageFares))
-  ((.amount) <$> listToMaybe applicable :: Maybe HighPrecMoney)
+  stageFare numberOfStages [(row.stage, row.amount) | row <- stageFares]
     & fromMaybeM (InvalidRequest $ "No student pass fare for " <> show numberOfStages <> " stages")
+
+stageFare :: Int -> [(Int, HighPrecMoney)] -> Maybe HighPrecMoney
+stageFare numberOfStages fares = snd <$> listToMaybe (L.sortOn (Down . fst) (filter ((<= numberOfStages) . fst) fares))
 
 verifyStudentPass ::
   Meters ->
@@ -261,9 +265,9 @@ verifyStudentPass ::
   [Text] ->
   [LatLong] ->
   Maybe Text ->
-  [NandiTypes.RouteStopMappingInMemoryServer] ->
+  [LatLong] ->
   DPassVerifyTransaction.PassVerifiedStatus
-verifyStudentPass thresholdMeters minMatchingStops studentRouteIds studentStops mbBusRouteCode routeStopMapping =
+verifyStudentPass thresholdMeters minMatchingStops studentRouteIds studentStops mbBusRouteCode busStops =
   let applicableRouteIds = filter (not . T.null) (map T.strip studentRouteIds)
       primaryMatch = case T.strip <$> mbBusRouteCode of
         Just rc | not (T.null rc) -> rc `elem` applicableRouteIds
@@ -271,8 +275,7 @@ verifyStudentPass thresholdMeters minMatchingStops studentRouteIds studentStops 
    in if primaryMatch
         then DPassVerifyTransaction.FULLY_VERIFIED
         else
-          let busStops = map (.stopPoint) routeStopMapping
-              isWithinThreshold bus user =
+          let isWithinThreshold bus user =
                 getMeters (highPrecMetersToMeters (distanceBetweenInMeters bus user)) <= getMeters thresholdMeters
               matchingStopCount = length [() | bus <- busStops, user <- studentStops, isWithinThreshold bus user]
            in if matchingStopCount >= minMatchingStops
@@ -749,9 +752,9 @@ activateStudentPass purchasedPass istTime mbBusRouteCode routeStopMapping saveTr
           (fromMaybe [] payment.studentApplicableRouteIds)
           studentStops
           mbBusRouteCode
-          routeStopMapping
+          (map (.stopPoint) routeStopMapping)
       countKey = "StudentPass:Activations:" <> payment.id.getId <> ":" <> show today
-      ttl = 86400 - floor (Time.utctDayTime istTime) + 3600
+      ttl = activationTtl istTime
   withLock ("StudentPass:ActivationLock:" <> payment.id.getId) 10 $ do
     used <- fromMaybe 0 <$> (Redis.get countKey :: Environment.Flow (Maybe Int))
     when (used >= limit) $ throwError (StudentPassActivationLimitReached limit)
@@ -759,3 +762,7 @@ activateStudentPass purchasedPass istTime mbBusRouteCode routeStopMapping saveTr
     saveTransaction status
     void $ Redis.incr countKey
     Redis.expire countKey ttl
+
+-- Seconds until an hour after the next IST midnight; istTime is the IST wall clock as a UTCTime.
+activationTtl :: Time.UTCTime -> Int
+activationTtl istTime = 86400 - floor (Time.utctDayTime istTime) + 3600

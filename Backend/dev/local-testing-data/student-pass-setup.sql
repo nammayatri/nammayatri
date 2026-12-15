@@ -34,11 +34,11 @@ WHERE p.pass_type_id = pt.id
   AND moc.id = p.merchant_operating_city_id
   AND moc.city = 'Chennai';
 
--- 3. UMIS service config; baseUrl is the local UMIS mock.
+-- 3. UMIS service config; baseUrl is the UMIS mock on the local mock server (dev/mock-servers/services/umis.py).
 INSERT INTO atlas_app.merchant_service_config (merchant_id, merchant_operating_city_id, service_name, config_json, created_at, updated_at)
 SELECT moc.merchant_id, moc.id, 'StudentVerification_UMIS',
   json_build_object(
-    'baseUrl', 'http://localhost:8091/',
+    'baseUrl', 'http://localhost:8080/umis/',
     'apiKey', '<ENCRYPTED_UMIS_API_KEY>',
     'maxMobileChanges', 5,
     'mobileChangeWindowDays', 30,
