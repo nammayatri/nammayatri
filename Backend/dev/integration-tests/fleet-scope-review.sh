@@ -206,7 +206,7 @@ status -X POST "$DRIVER/operator/dashboard/register" -H "token: $ADMIN_TOKEN" -H
 sleep 12
 OP_TOKEN=$(curl -s -m 30 -X POST "$DASH/user/login" -H 'Content-Type: application/json' -d "{\"email\":\"$OP_EMAIL\",\"password\":\"Review@12345\"}" | json "d['authToken']")
 check "an operator sends the consent OTP the old way, by the owner's phone" "$(status -X POST "$DRIVER/operator/fleet/link/sendOtp" -H "token: $OP_TOKEN" -H 'Content-Type: application/json' -d "{\"mobileNumber\":\"$OWNER_PHONE\",\"mobileCountryCode\":\"+91\"}")" 200
-check "the OTP is kept under that phone" "$(redis get "${REDIS_PREFIX}Fleet:Link:PhoneNo:+91$OWNER_PHONE")" '"'$OTP'"'
+check "the OTP is kept for that fleet, under that phone" "$(redis get "${REDIS_PREFIX}Fleet:Link:FleetId:$(person_of "$OWNER_TOKEN"):PhoneNo:+91$OWNER_PHONE")" '"'$OTP'"'
 drop_member_row "$FLEET_A"
 
 echo "== 13. the member a request acts for is the caller, never one it names (direct tree)"

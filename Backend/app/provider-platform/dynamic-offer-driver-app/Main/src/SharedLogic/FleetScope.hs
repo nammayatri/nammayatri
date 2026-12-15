@@ -34,6 +34,7 @@
 module SharedLogic.FleetScope
   ( authorizeFleetIds,
     scopedFleetOwnerId,
+    scopedOnboardingFleetOwnerId,
     scopedFleetOwnerIds,
     scopedMbFleetOwnerAndRequestorId,
     scopedFleetOwnerAndRequestorId,
@@ -112,6 +113,15 @@ import qualified "lib-dashboard" Tools.Auth.FleetScope as LibFleetScope
 -- fleet's own status where the merchant asks for it. See 'scopedFleetOwnerId' for how it is used.
 authorizeFleetIds :: DashboardUser -> [Text] -> Flow ()
 authorizeFleetIds user fleetIds = do
+  authorizeFleetIdsInScope user fleetIds
+  let mode = user.merchant.fleetScopeMode
+  when (mode /= DFSM.OFF && user.scope.fleetBound) $ checkFleetsVerified user mode fleetIds
+
+-- | The scope half of 'authorizeFleetIds': refuse, or in SHADOW log, a fleet the caller's authorized scope does
+-- not cover, whatever the fleet's own status. For the routes an unverified fleet needs in order to be verified
+-- ('scopedOnboardingFleetOwnerId'); every other route goes through 'authorizeFleetIds'.
+authorizeFleetIdsInScope :: DashboardUser -> [Text] -> Flow ()
+authorizeFleetIdsInScope user fleetIds = do
   let mode = user.merchant.fleetScopeMode
   when (mode /= DFSM.OFF && user.scope.fleetBound) $ do
     let outside = filter (`notElem` user.scope.fleetIds) fleetIds
@@ -121,7 +131,6 @@ authorizeFleetIds user fleetIds = do
         logTagError "FLEET_SCOPE_DENIED" detail
         throwError AccessDenied
       _ -> logTagError "FLEET_SCOPE_SHADOW_DIFF" $ "the old check allowed a fleet the assignments do not cover. " <> detail
-    checkFleetsVerified user mode fleetIds
 
 -- | A fleet whose documents are not verified yet cannot be changed, in a merchant that does not
 -- verify a fleet at login. This is what the person's @verified@ flag used to stand for; that flag was
@@ -467,12 +476,27 @@ restrictToScope user fleetOf entries
 -- | Which fleet this request is about, for the endpoints that act on one.
 scopedFleetOwnerId :: DashboardUser -> Maybe Text -> Flow Text
 scopedFleetOwnerId user mbRequestedFleetId = do
-  fleetOwnerId <-
-    if isEnforced user
-      then enforcedFleetId user mbRequestedFleetId
-      else SFleet.getFleetOwnerId (dashboardRequestorId user) mbRequestedFleetId
+  fleetOwnerId <- resolveFleetOwnerId user mbRequestedFleetId
   authorizeFleetIds user [fleetOwnerId]
   pure fleetOwnerId
+
+-- | As 'scopedFleetOwnerId', for the onboarding reads a fleet uses to get verified: which documents it needs and
+-- what it has uploaded. The fleet still has to be in the caller's scope, but it need not be verified yet: the
+-- verified gate blocks a fleet's writes until ops verify its documents, so it cannot also hide the documents to
+-- upload. Outside ENFORCE nothing changes, as 'authorizeFleetIds' gates nothing there either.
+scopedOnboardingFleetOwnerId :: DashboardUser -> Maybe Text -> Flow Text
+scopedOnboardingFleetOwnerId user mbRequestedFleetId = do
+  fleetOwnerId <- resolveFleetOwnerId user mbRequestedFleetId
+  authorizeFleetIdsInScope user [fleetOwnerId]
+  pure fleetOwnerId
+
+-- | The fleet a single-fleet request is about: from the caller's scope once fleet scope is enforced, otherwise
+-- by the old rule.
+resolveFleetOwnerId :: DashboardUser -> Maybe Text -> Flow Text
+resolveFleetOwnerId user mbRequestedFleetId =
+  if isEnforced user
+    then enforcedFleetId user mbRequestedFleetId
+    else SFleet.getFleetOwnerId (dashboardRequestorId user) mbRequestedFleetId
 
 -- | Which fleets this request is about, for the endpoints that can span several, with their names.
 scopedFleetOwnerIds :: DashboardUser -> Maybe Text -> Flow [(Text, Text)]

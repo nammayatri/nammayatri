@@ -468,6 +468,15 @@ findAllByMerchantIdPaged ::
 findAllByMerchantIdPaged merchantId limit offset =
   findAllWithOptionsDb [Se.Is Beam.merchantId (Se.Eq (getId merchantId))] (Se.Asc Beam.fleetOwnerPersonId) (Just limit) (Just offset)
 
+-- | A merchant's fleets that have this phone number as their own contact. Several fleets can share one.
+findAllByMerchantIdAndContactMobileNumber ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id DM.Merchant ->
+  DbHash ->
+  m [Domain.Types.FleetOwnerInformation.FleetOwnerInformation]
+findAllByMerchantIdAndContactMobileNumber merchantId mobileNumberHash =
+  findAllWithKV [Se.And [Se.Is Beam.merchantId $ Se.Eq (getId merchantId), Se.Is Beam.contactMobileNumberHash $ Se.Eq (Just mobileNumberHash)]]
+
 -- | Set the contact a fleet is reached on and nothing else. A handover uses it to move the contact to the
 -- new admin when they ask for that.
 updateContact ::

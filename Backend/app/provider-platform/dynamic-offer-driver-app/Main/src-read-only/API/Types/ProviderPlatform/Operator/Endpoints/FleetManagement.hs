@@ -57,7 +57,11 @@ data FleetOwnerSendOtpReq = FleetOwnerSendOtpReq {mobileNumber :: Kernel.Prelude
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data FleetOwnerSendOtpRes = FleetOwnerSendOtpRes {fleetOwnerId :: Kernel.Types.Id.Id Dashboard.Common.Person, name :: Kernel.Prelude.Text}
+data FleetOwnerSendOtpRes = FleetOwnerSendOtpRes
+  { fleetOwnerId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Person),
+    name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fleets :: Kernel.Prelude.Maybe [FleetToLink]
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -69,6 +73,13 @@ data FleetOwnerVerifyOtpReq = FleetOwnerVerifyOtpReq {fleetOwnerId :: Kernel.Typ
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 instance Kernel.Types.HideSecrets.HideSecrets FleetOwnerVerifyOtpReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data FleetToLink = FleetToLink {fleetOwnerId :: Kernel.Types.Id.Id Dashboard.Common.Person, name :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FleetToLink where
   hideSecrets = Kernel.Prelude.identity
 
 type GetFleetManagementFleets =

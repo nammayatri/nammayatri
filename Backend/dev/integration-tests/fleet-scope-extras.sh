@@ -495,10 +495,15 @@ CONSENT_FLEET=$(curl -s -m 20 -X POST "$DRIVER/fleet/v2/create" -H "token: $OWNE
 sleep 12
 PERSONS_BEFORE=$(psql -d atlas_dev -tAc "select count(*) from atlas_dashboard.person")
 check "the operator sends the consent OTP by fleet id alone" "$(status -X POST "$DRIVER/operator/fleet/link/sendOtp" -H "token: $OP_TOKEN" -H 'Content-Type: application/json' -d "{\"mobileNumber\":\"\",\"mobileCountryCode\":\"\",\"fleetId\":\"$CONSENT_FLEET\"}")" 200
-check "the OTP is kept under the fleet's contact phone" "$(redis get "${REDIS_PREFIX}Fleet:Link:PhoneNo:+91$CONTACT")" '"'$OTP'"'
-check "and not under the owner's own phone" "$(redis get "${REDIS_PREFIX}Fleet:Link:PhoneNo:+91$OWNER_PHONE")" ""
+check "the OTP is kept under the fleet's contact phone" "$(redis get "${REDIS_PREFIX}Fleet:Link:FleetId:$CONSENT_FLEET:PhoneNo:+91$CONTACT")" '"'$OTP'"'
+check "and not under the owner's own phone" "$(redis get "${REDIS_PREFIX}Fleet:Link:FleetId:$CONSENT_FLEET:PhoneNo:+91$OWNER_PHONE")" ""
 check "no dashboard person was made up for the fleet" "$(psql -d atlas_dev -tAc "select count(*) from atlas_dashboard.person where id='$CONSENT_FLEET'")" 0
 check "no dashboard person was created at all" "$(psql -d atlas_dev -tAc "select count(*) from atlas_dashboard.person")" "$PERSONS_BEFORE"
+# Another fleet with the same contact phone: the code sent for the first one must not link it.
+TWIN_FLEET=$(curl -s -m 20 -X POST "$DRIVER/fleet/v2/create" -H "token: $OWNER_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"fleetName\":\"Twin fleet\",\"fleetType\":\"NORMAL_FLEET\",\"contactMobileCountryCode\":\"+91\",\"contactMobileNumber\":\"$CONTACT\",\"contactEmail\":\"twin@example.com\"}" | json "d['fleetId']")
+sleep 12
+check "the code does not link another fleet that shares the contact phone" "$(TOKEN=$OP_TOKEN post_error_of "$DRIVER/operator/fleet/link/verifyOtp" "{\"fleetOwnerId\":\"$TWIN_FLEET\",\"otp\":\"$OTP\"}" | cut -d' ' -f1)" OTP_NOT_FOUND
 check "the operator verifies the code and links the fleet" "$(status -X POST "$DRIVER/operator/fleet/link/verifyOtp" -H "token: $OP_TOKEN" -H 'Content-Type: application/json' -d "{\"fleetOwnerId\":\"$CONSENT_FLEET\",\"otp\":\"$OTP\"}")" 200
 LINKS=0
 for _ in $(seq 1 12); do # the link is written through Redis; wait for the drainer to copy it

@@ -38,12 +38,14 @@ import Tools.Auth.DashboardUserAuth
 
 getOnboardingDocumentConfigs :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (API.Types.ProviderPlatform.Fleet.Onboarding.Role) -> Kernel.Prelude.Maybe (API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Onboarding.DocumentVerificationConfigList)
 getOnboardingDocumentConfigs a8 a7 a6 a5 a4 a3 a2 a1 = do
-  fleetOwnerId <- SharedLogic.FleetScope.scopedFleetOwnerId a6 Kernel.Prelude.Nothing
+  -- An onboarding read: the fleet asks which documents it needs before it is verified.
+  fleetOwnerId <- SharedLogic.FleetScope.scopedOnboardingFleetOwnerId a6 Kernel.Prelude.Nothing
   Domain.Action.Dashboard.Fleet.Onboarding.getOnboardingDocumentConfigs a8 a7 a6.person.language fleetOwnerId a5 a4 a3 a2 a1
 
 getOnboardingDocumentFlows :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.Flow [API.Types.ProviderPlatform.Fleet.Onboarding.OnboardingFlowAPIEntity])
 getOnboardingDocumentFlows a3 a2 a1 = do
-  fleetOwnerId <- SharedLogic.FleetScope.scopedFleetOwnerId a1 Kernel.Prelude.Nothing
+  -- An onboarding read, as for the document configs.
+  fleetOwnerId <- SharedLogic.FleetScope.scopedOnboardingFleetOwnerId a1 Kernel.Prelude.Nothing
   Domain.Action.Dashboard.Fleet.Onboarding.getOnboardingDocumentFlows a3 a2 a1.person.language fleetOwnerId
 
 getOnboardingFleetTypes :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.Flow [API.Types.ProviderPlatform.Fleet.Onboarding.FleetTypeAPIEntity])
@@ -52,7 +54,8 @@ getOnboardingFleetTypes merchantShortId opCity dashboardUser =
 
 getOnboardingRegisterStatus :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Domain.Types.VehicleCategory.VehicleCategory) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Onboarding.StatusRes)
 getOnboardingRegisterStatus a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 = do
-  fleetOwnerId <- SharedLogic.FleetScope.scopedFleetOwnerId a8 Kernel.Prelude.Nothing
+  -- An onboarding read: what the fleet has uploaded so far, which it needs before it is verified.
+  fleetOwnerId <- SharedLogic.FleetScope.scopedOnboardingFleetOwnerId a8 Kernel.Prelude.Nothing
   res <- Domain.Action.Dashboard.Fleet.Onboarding.getOnboardingRegisterStatus a10 a9 a8.person.language fleetOwnerId a7 a6 a5 a4 a3 a2 a1
   Kernel.Prelude.when (Kernel.Prelude.maybe fleetOwnerId Kernel.Types.Id.getId a7 Kernel.Prelude.== fleetOwnerId) $
     Tools.Auth.DashboardUserAuth.syncDashboardPersonVerified fleetOwnerId res.verified

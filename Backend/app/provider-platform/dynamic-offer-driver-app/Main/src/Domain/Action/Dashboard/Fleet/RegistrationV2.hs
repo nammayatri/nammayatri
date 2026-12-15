@@ -23,6 +23,7 @@ module Domain.Action.Dashboard.Fleet.RegistrationV2
     getRegistrationV2ProfileLanguage,
     getFleetContact,
     updateFleetContact,
+    contactCountryCodeOrMerchants,
     getRegistrationV2Contact,
     postRegistrationV2Contact,
   )
@@ -30,6 +31,7 @@ where
 
 import qualified API.Types.ProviderPlatform.Fleet.RegistrationV2 as Common
 import qualified API.Types.UI.DriverOnboardingV2 as Onboarding
+import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Common.AddressDocumentType as AddrCast
 import qualified Domain.Action.Dashboard.Fleet.Access as FleetAccess
 import Domain.Action.Dashboard.Fleet.Referral
@@ -772,7 +774,7 @@ createFleetAsPerson merchantShortId opCity creator dashboardMerchant req = do
   fleet <- createFleetOwnerDetails authReq merchant.id merchantOpCityId True deploymentVersion.getDeploymentVersion (Just enabled) Nothing fleetType
   decCreator <- decrypt creator
   let contactMobileNumber = req.contactMobileNumber <|> Just decCreator.mobileNumber
-      contactMobileCountryCode = if isJust req.contactMobileNumber then req.contactMobileCountryCode else Just decCreator.mobileCountryCode
+      contactMobileCountryCode = if isJust req.contactMobileNumber then contactCountryCodeOrMerchants merchant req.contactMobileCountryCode else Just decCreator.mobileCountryCode
       contactEmail = req.contactEmail <|> decCreator.email
   encMobileNumber <- mapM encrypt contactMobileNumber
   encEmail <- mapM encrypt contactEmail
@@ -847,17 +849,24 @@ getFleetContact fleetOwnerId = do
 updateFleetContact :: Text -> Common.UpdateFleetContactReq -> Flow APISuccess
 updateFleetContact fleetOwnerId req = do
   fleet <- QFOI.findByPrimaryKey (Id fleetOwnerId) >>= fromMaybeM (InvalidRequest "No such fleet")
-  when (isJust req.contactMobileNumber && isNothing req.contactMobileCountryCode) $
-    throwError $ InvalidRequest "contactMobileCountryCode is required with contactMobileNumber"
   -- A fleet is reached on a phone: the one given, or else its owner's own. A fleet made the new way has an owner with
   -- none, so for it a request without a phone would leave nobody to call.
   owner <- QP.findById fleet.fleetOwnerPersonId >>= fromMaybeM (PersonDoesNotExist fleetOwnerId)
   when (isNothing req.contactMobileNumber && isNothing owner.mobileNumber) $
     throwError $ InvalidRequest "A fleet needs a phone number to be reached on"
+  merchant <- QMerchant.findById owner.merchantId >>= fromMaybeM (MerchantNotFound owner.merchantId.getId)
+  let mobileCountryCode = if isJust req.contactMobileNumber then contactCountryCodeOrMerchants merchant req.contactMobileCountryCode else req.contactMobileCountryCode
   encMobileNumber <- mapM encrypt req.contactMobileNumber
   encEmail <- mapM encrypt req.contactEmail
-  QFOI.updateContact req.contactMobileCountryCode encMobileNumber encEmail fleet.fleetOwnerPersonId
+  QFOI.updateContact mobileCountryCode encMobileNumber encEmail fleet.fleetOwnerPersonId
   pure Success
+
+-- | The country code to store with a fleet's contact number: the one given with it, else the merchant's. A blank one
+-- counts as missing, so where the merchant has none either, none is stored.
+contactCountryCodeOrMerchants :: DMerchant.Merchant -> Maybe Text -> Maybe Text
+contactCountryCodeOrMerchants merchant mbCountryCode = given mbCountryCode <|> given merchant.mobileCountryCode
+  where
+    given = mfilter (not . T.null . T.strip)
 
 -- | The contact a fleet is reached on, for the proxied (provider-dashboard) route: the caller's own fleet, or the
 -- one an admin names.

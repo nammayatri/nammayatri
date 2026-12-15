@@ -135,6 +135,18 @@ requireMayManage tokenInfo fleetId = do
   allowed <- mayManageFleet tokenInfo fleetId
   unless allowed $ throwError AccessDenied
 
+-- | Fleet assignments are a fleet scope feature: on a merchant that has it off they are refused, so nobody invites,
+-- accepts or revokes something that gives no access there. A merchant that cannot be found counts as off.
+requireFleetScopeOn :: BeamFlow m r => Maybe (Id DMerchant.Merchant) -> m ()
+requireFleetScopeOn mbMerchantId = do
+  mbMerchant <- maybe (pure Nothing) QMerchant.findById mbMerchantId
+  when (maybe True ((== DFSM.OFF) . (.fleetScopeMode)) mbMerchant) $
+    throwError $ InvalidRequest "Fleet scope is off for this merchant"
+
+-- | The caller's home merchant, for the calls that name no fleet: the merchant '/user/capabilities' reports on.
+homeMerchantOf :: BeamFlow m r => TokenInfo -> m (Maybe (Id DMerchant.Merchant))
+homeMerchantOf tokenInfo = (>>= (.merchantId)) <$> QP.findById tokenInfo.personId
+
 -- | These persons' names, read together.
 namesOf :: BeamFlow m r => [Id DP.Person] -> m [(Id DP.Person, Text)]
 namesOf ids = map (\p -> (p.id, T.strip (p.firstName <> " " <> p.lastName))) <$> QP.findAllByIds (nub ids)
@@ -144,6 +156,8 @@ listFleetAssignments :: BeamFlow m r => TokenInfo -> Text -> m [FleetAssignmentA
 listFleetAssignments tokenInfo fleetId = do
   requireMayManage tokenInfo fleetId
   held <- QPRA.findAllByScopeAnyMerchant DPRA.FLEET fleetId
+  -- A fleet id belongs to one merchant, read from its assignments. A fleet with none is judged by the caller's merchant.
+  requireFleetScopeOn =<< maybe (homeMerchantOf tokenInfo) (pure . Just) (listToMaybe (map (.merchantId) held))
   personNames <- namesOf (map (.personId) held)
   roles <- QRole.findAllByIds (nub (map (.roleId) held))
   let roleNames = [(r.id, r.name) | r <- roles]
@@ -157,6 +171,7 @@ listFleetAssignments tokenInfo fleetId = do
 -- their own; reading someone else's takes an admin-tier role.
 listPersonAssignments :: BeamFlow m r => TokenInfo -> Id DP.Person -> m [PersonAssignmentAPIEntity]
 listPersonAssignments tokenInfo personId = do
+  requireFleetScopeOn =<< homeMerchantOf tokenInfo
   unless (personId == tokenInfo.personId) $ do
     caller <- QP.findById tokenInfo.personId >>= fromMaybeM (PersonDoesNotExist tokenInfo.personId.getId)
     callerRole <- QRole.findById caller.roleId >>= fromMaybeM (RoleDoesNotExist caller.roleId.getId)
@@ -183,6 +198,7 @@ listPersonAssignments tokenInfo personId = do
 -- finds an offer to accept.
 listMyFleetAssignments :: BeamFlow m r => TokenInfo -> m [FleetAssignmentAPIEntity]
 listMyFleetAssignments tokenInfo = do
+  requireFleetScopeOn =<< homeMerchantOf tokenInfo
   mine <- QPRA.findAllByPersonId tokenInfo.personId
   let shown = [a | a <- mine, a.scopeType == DPRA.FLEET, a.status /= DPRA.REVOKED]
   inviterNames <- namesOf [inviter | a <- shown, a.status == DPRA.INVITED, Just inviter <- [a.grantedBy]]
@@ -207,6 +223,7 @@ inviteToFleet tokenInfo fleetId req = do
   (roleId, fleetMerchantId) <- case [(a.roleId, a.merchantId) | a <- held, a.status == DPRA.ACTIVE] <> map (\a -> (a.roleId, a.merchantId)) (reverse (sortOn (.createdAt) held)) of
     r : _ -> pure r
     [] -> throwError $ InvalidRequest "This fleet has never had an assignment, so there is no role to offer"
+  requireFleetScopeOn (Just fleetMerchantId)
   let earlier = find (\a -> a.personId == invitee.id && a.roleId == roleId) held
   when (any (\a -> a.status `elem` [DPRA.ACTIVE, DPRA.INVITED]) earlier) $
     throwError $ InvalidRequest "This person already holds or has been offered a role on the fleet"
@@ -237,6 +254,7 @@ acceptFleetAssignment :: (BeamFlow m r, Auth.AuthFlow m r, Redis.HedisFlow m r) 
 acceptFleetAssignment tokenInfo assignmentId = do
   offered <- QPRA.findById assignmentId >>= fromMaybeM (InvalidRequest "No such offer")
   unless (offered.personId == tokenInfo.personId) $ throwError AccessDenied
+  requireFleetScopeOn (Just offered.merchantId)
   withFleetAssignmentsLocked offered.merchantId offered.scopeId $ do
     -- Read again under the lock: the offer may have been revoked, or answered, since it was first read.
     assignment <- QPRA.findById assignmentId >>= fromMaybeM (InvalidRequest "No such offer")
@@ -269,6 +287,7 @@ revokeFleetAssignment :: (BeamFlow m r, Redis.HedisFlow m r) => TokenInfo -> Id 
 revokeFleetAssignment tokenInfo assignmentId = do
   target <- QPRA.findById assignmentId >>= fromMaybeM (InvalidRequest "No such assignment")
   unless (target.scopeType == DPRA.FLEET) $ throwError $ InvalidRequest "Not a fleet assignment"
+  requireFleetScopeOn (Just target.merchantId)
   requireMayManage tokenInfo target.scopeId
   withFleetAssignmentsLocked target.merchantId target.scopeId $ do
     -- Read again under the lock, so two admins revoking each other cannot both see the other still active.
