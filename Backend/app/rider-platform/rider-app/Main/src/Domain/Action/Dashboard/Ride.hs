@@ -25,6 +25,8 @@ module Domain.Action.Dashboard.Ride
     getRideKaptureList,
     getRideTripRoute,
     getRidePickupRoute,
+    getRideTripRouteForMerchant,
+    getRidePickupRouteForMerchant,
     postRideSyncMultiple,
     postRidePayoutOfferSync,
     validateMultipleRideSyncReq,
@@ -735,7 +737,15 @@ getRideTripRoute ::
   Double ->
   Double ->
   Flow Maps.GetRoutesResp
-getRideTripRoute merchantShortId _ rideId pickupLocationLat pickupLocationLon =
+getRideTripRoute merchantShortId _ = getRideTripRouteForMerchant merchantShortId
+
+getRideTripRouteForMerchant ::
+  ShortId DM.Merchant ->
+  Id Common.Ride ->
+  Double ->
+  Double ->
+  Flow Maps.GetRoutesResp
+getRideTripRouteForMerchant merchantShortId rideId pickupLocationLat pickupLocationLon =
   mkGetLocation merchantShortId rideId pickupLocationLat pickupLocationLon False
 
 getRidePickupRoute ::
@@ -745,7 +755,15 @@ getRidePickupRoute ::
   Double ->
   Double ->
   Flow Maps.GetRoutesResp
-getRidePickupRoute merchantShortId _ rideId currLocationLat currLocationLon =
+getRidePickupRoute merchantShortId _ = getRidePickupRouteForMerchant merchantShortId
+
+getRidePickupRouteForMerchant ::
+  ShortId DM.Merchant ->
+  Id Common.Ride ->
+  Double ->
+  Double ->
+  Flow Maps.GetRoutesResp
+getRidePickupRouteForMerchant merchantShortId rideId currLocationLat currLocationLon =
   mkGetLocation merchantShortId rideId currLocationLat currLocationLon True
 
 postRideSyncMultiple ::
