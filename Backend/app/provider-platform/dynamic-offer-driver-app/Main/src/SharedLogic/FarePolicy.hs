@@ -41,12 +41,14 @@ import qualified Domain.Types.FareProduct as FareProduct
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Quote as DQuote
+import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SurgeConfig as Fields
 import Domain.Types.TransporterConfig (TransporterConfig (isDynamicPricingQARCalEnabled, isMLBasedDynamicPricingEnabled))
 import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleServiceTier as DVST
 import Domain.Utils (mapConcurrently)
 import GHC.Float (int2Double)
+import qualified Kernel.External.Maps.HasCoordinates as HasCoordinates
 import Kernel.Prelude
 import Kernel.Randomizer
 import Kernel.Storage.Clickhouse.Config
@@ -103,6 +105,69 @@ data FarePoliciesProduct = FarePoliciesProduct
     vehicleServiceTierMap :: HM.HashMap ServiceTierType DVST.VehicleServiceTier
   }
 
+-- | Everything that decides which fare policy a trip is priced with. 'getFarePolicy' prices it
+-- from the fare products, 'getFarePolicyByEstOrQuoteId' prefers the policy saved for an
+-- estimate or quote, and 'getFarePolicyOnEndRide' also re-prices when the drop moved into
+-- a special zone. Start from 'farePolicyRequest' and set only the fields the caller knows.
+data FarePolicyRequest = FarePolicyRequest
+  { fprMerchantOpCityId :: Id DMOC.MerchantOperatingCity,
+    fprTripCategory :: DTC.TripCategory,
+    fprServiceTier :: DVST.ServiceTierType,
+    fprArea :: Maybe SL.Area,
+    fprPricingTime :: Maybe UTCTime,
+    fprFromLocation :: Maybe LatLong,
+    fprToLocation :: Maybe LatLong,
+    fprFromGeohash :: Maybe Text,
+    fprToGeohash :: Maybe Text,
+    fprDistance :: Maybe Meters,
+    fprDuration :: Maybe Seconds,
+    fprBookingStartTime :: Maybe UTCTime,
+    fprIsDashboardRequest :: Bool,
+    fprDynamicLogicVersion :: Maybe Int,
+    fprTransactionId :: Maybe Text,
+    fprConfigsInExperimentVersions :: [LYT.ConfigVersionMap],
+    fprSpecialLocationName :: Maybe Text
+  }
+
+farePolicyRequest :: Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> FarePolicyRequest
+farePolicyRequest merchantOpCityId tripCategory serviceTier =
+  FarePolicyRequest
+    { fprMerchantOpCityId = merchantOpCityId,
+      fprTripCategory = tripCategory,
+      fprServiceTier = serviceTier,
+      fprArea = Nothing,
+      fprPricingTime = Nothing,
+      fprFromLocation = Nothing,
+      fprToLocation = Nothing,
+      fprFromGeohash = Nothing,
+      fprToGeohash = Nothing,
+      fprDistance = Nothing,
+      fprDuration = Nothing,
+      fprBookingStartTime = Nothing,
+      fprIsDashboardRequest = False,
+      fprDynamicLogicVersion = Nothing,
+      fprTransactionId = Nothing,
+      fprConfigsInExperimentVersions = [],
+      fprSpecialLocationName = Nothing
+    }
+
+-- | The request that prices one tier of a search again, as the search saw it (no pricing time, no booking start).
+farePolicyRequestForSearch :: DSR.SearchRequest -> DTC.TripCategory -> DVST.ServiceTierType -> FarePolicyRequest
+farePolicyRequestForSearch searchReq tripCategory serviceTier =
+  (farePolicyRequest searchReq.merchantOperatingCityId tripCategory serviceTier)
+    { fprArea = searchReq.area,
+      fprFromLocation = Just $ HasCoordinates.getCoordinates searchReq.fromLocation,
+      fprToLocation = HasCoordinates.getCoordinates <$> searchReq.toLocation,
+      fprFromGeohash = searchReq.fromLocGeohash,
+      fprToGeohash = searchReq.toLocGeohash,
+      fprDistance = searchReq.estimatedDistance,
+      fprDuration = searchReq.estimatedDuration,
+      fprDynamicLogicVersion = searchReq.dynamicPricingLogicVersion,
+      fprTransactionId = Just searchReq.transactionId,
+      fprConfigsInExperimentVersions = searchReq.configInExperimentVersions,
+      fprSpecialLocationName = searchReq.specialLocationName
+    }
+
 makeFarePolicyByEstOrQuoteIdKey :: Text -> Text
 makeFarePolicyByEstOrQuoteIdKey estOrQuoteId = "CachedQueries:FarePolicy:EstOrQuoteId-" <> estOrQuoteId
 
@@ -136,12 +201,12 @@ getScheduledRideMinWalletBalance quote transporterConfig = do
         Nothing -> scheduledRideMinWalletFloor . (.conditionalCharges) =<< quote.farePolicy
   pure $ mbFarePolicyFloor <|> transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides
 
-getFarePolicyByEstOrQuoteId :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
-getFarePolicyByEstOrQuoteId mbPricingTime mbFromlocaton mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration merchantOpCityId tripCategory vehicleServiceTier area estOrQuoteId mbBookingStartTime isDashboardRequest mbAppDynamicLogicVersion mbTransactionId configInExperimentVersions mbSpecialLocName =
+getFarePolicyByEstOrQuoteId :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Text -> FarePolicyRequest -> m FarePolicyD.FullFarePolicy
+getFarePolicyByEstOrQuoteId estOrQuoteId req =
   Hedis.runInMultiCloudRedisMaybeResult (Hedis.safeGet (makeFarePolicyByEstOrQuoteIdKey estOrQuoteId)) >>= \case
     Nothing -> do
       logWarning "Old Fare Policy Not Found, Hence using new fare policy."
-      getFarePolicy mbPricingTime mbFromlocaton mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration merchantOpCityId (fromMaybe False isDashboardRequest) tripCategory vehicleServiceTier area mbBookingStartTime mbAppDynamicLogicVersion mbTransactionId configInExperimentVersions mbSpecialLocName
+      getFarePolicy req
     Just a -> return $ coerce @(FarePolicyD.FullFarePolicyD 'Unsafe) @FarePolicyD.FullFarePolicy a
 
 cacheFarePolicyByQuoteId :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r) => Text -> FarePolicyD.FullFarePolicy -> m ()
@@ -183,18 +248,19 @@ getFarePolicyByBookingUpdateRequestId bookingUpdateRequestId =
   Hedis.runInMultiCloudRedisMaybeResult $
     fmap (coerce @(FarePolicyD.FullFarePolicyD 'Unsafe) @FarePolicyD.FullFarePolicy) <$> Hedis.safeGet (makeFarePolicyByBookingUpdateRequestIdKey bookingUpdateRequestId)
 
-getFarePolicyOnEndRide :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> LatLong -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
-getFarePolicyOnEndRide mbPricingTime mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration toLocationLatLong merchantOpCityId tripCategory vehicleServiceTier area estOrQuoteId mbBookingStartTime isDashboardRequest mbAppDynamicLogicVersion mbTransactionId configInExperimentVersions mbSpecialLocName = do
-  selectedFarePolicy <- case area of
+getFarePolicyOnEndRide :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => LatLong -> Text -> FarePolicyRequest -> m FarePolicyD.FullFarePolicy
+getFarePolicyOnEndRide toLocationLatLong estOrQuoteId req = do
+  selectedFarePolicy <- case req.fprArea of
     Just SL.Default -> handleFarePolicy
     Just (SL.Drop _) -> handleFarePolicy
-    _ -> getFarePolicyByEstOrQuoteId mbPricingTime mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration merchantOpCityId tripCategory vehicleServiceTier area estOrQuoteId mbBookingStartTime isDashboardRequest mbAppDynamicLogicVersion mbTransactionId configInExperimentVersions mbSpecialLocName
+    _ -> getFarePolicyByEstOrQuoteId estOrQuoteId req
   return selectedFarePolicy
   where
+    area = req.fprArea
     handleFarePolicy = do
       mbDropSpecialLocation <- QSpecialLocation.findSpecialLocationByLatLong' toLocationLatLong
-      let freshFarePolicy newArea newSpecialLocName = getFarePolicy mbPricingTime mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration merchantOpCityId (fromMaybe False isDashboardRequest) tripCategory vehicleServiceTier (Just newArea) mbBookingStartTime mbAppDynamicLogicVersion mbTransactionId configInExperimentVersions newSpecialLocName
-          cachedFarePolicy = getFarePolicyByEstOrQuoteId mbPricingTime mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration merchantOpCityId tripCategory vehicleServiceTier area estOrQuoteId mbBookingStartTime isDashboardRequest mbAppDynamicLogicVersion mbTransactionId configInExperimentVersions mbSpecialLocName
+      let freshFarePolicy newArea newSpecialLocName = getFarePolicy req {fprArea = Just newArea, fprSpecialLocationName = newSpecialLocName}
+          cachedFarePolicy = getFarePolicyByEstOrQuoteId estOrQuoteId req
           noZoneFarePolicy = case area of
             Just (SL.Drop _) -> freshFarePolicy SL.Default Nothing
             _ -> cachedFarePolicy
@@ -214,12 +280,12 @@ getFarePolicyOnEndRide mbPricingTime mbFromLocation mbToLocation mbFromLocGeohas
       return selectedFarePolicy'
 
     findDropFareProduct dropArea = do
-      let searchSources = FareProduct.getSearchSources (fromMaybe False isDashboardRequest)
-      FareProduct.getBoundedFareProduct mbPricingTime merchantOpCityId searchSources tripCategory vehicleServiceTier dropArea
-        |<|>| QFareProduct.findUnboundedByMerchantVariantArea merchantOpCityId searchSources tripCategory vehicleServiceTier dropArea
+      let searchSources = FareProduct.getSearchSources req.fprIsDashboardRequest
+      FareProduct.getBoundedFareProduct req.fprPricingTime req.fprMerchantOpCityId searchSources req.fprTripCategory req.fprServiceTier dropArea
+        |<|>| QFareProduct.findUnboundedByMerchantVariantArea req.fprMerchantOpCityId searchSources req.fprTripCategory req.fprServiceTier dropArea
 
-getFarePolicy :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> Bool -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Maybe UTCTime -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
-getFarePolicy mbPricingTime mbFromlocaton mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration merchantOpCityId isDashboard tripCategory serviceTier mbArea mbBookingStartTime mbAppDynamicLogicVersion mbTransactionId configsInExperimentVersions mbSpecialLocName = do
+getFarePolicy :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => FarePolicyRequest -> m FarePolicyD.FullFarePolicy
+getFarePolicy FarePolicyRequest {fprPricingTime = mbPricingTime, fprFromLocation = mbFromlocaton, fprToLocation = mbToLocation, fprFromGeohash = mbFromLocGeohash, fprToGeohash = mbToLocGeohash, fprDistance = mbDistance, fprDuration = mbDuration, fprMerchantOpCityId = merchantOpCityId, fprIsDashboardRequest = isDashboard, fprTripCategory = tripCategory, fprServiceTier = serviceTier, fprArea = mbArea, fprBookingStartTime = mbBookingStartTime, fprDynamicLogicVersion = mbAppDynamicLogicVersion, fprTransactionId = mbTransactionId, fprConfigsInExperimentVersions = configsInExperimentVersions, fprSpecialLocationName = mbSpecialLocName} = do
   case mbArea of
     Nothing -> do
       fareProduct <- getFareProduct' SL.Default serviceTier >>= fromMaybeM NoFareProduct

@@ -353,7 +353,7 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
     let safetyCharges = maybe 0 DCC.charge $ find (\ac -> DCC.SAFETY_PLUS_CHARGES == ac.chargeCategory) tripQuoteDetail.conditionalCharges
     farePolicy <-
       lookupOncePerKey farePolicyByTier tripQuoteDetail.vehicleServiceTier $
-        getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory tripQuoteDetail.vehicleServiceTier searchReq.area tripQuoteDetail.estimateOrQuoteId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
+        getFarePolicyByEstOrQuoteId tripQuoteDetail.estimateOrQuoteId (farePolicyRequestForSearch searchReq tripQuoteDetail.tripCategory tripQuoteDetail.vehicleServiceTier)
     -- Scheduled rides: when this driver is short of the minimum balance, send that minimum so the app can guide them to recharge.
     let getWalletFloor =
           lookupOncePerKey walletFloorByTier tripQuoteDetail.vehicleServiceTier $
@@ -682,7 +682,7 @@ buildSearchRequestForDriverWith driverReads searchTry searchReq tripQuoteDetails
 
   baseFare <- case tripQuoteDetail.tripCategory of
     DTC.Ambulance _ -> do
-      farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory dpRes.serviceTier searchReq.area searchTry.estimateId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
+      farePolicy <- getFarePolicyByEstOrQuoteId searchTry.estimateId (farePolicyRequestForSearch searchReq tripQuoteDetail.tripCategory dpRes.serviceTier)
       getBaseFare searchTry searchReq farePolicy dpRes.vehicleAge tripQuoteDetail transporterConfig
     _ -> pure tripQuoteDetail.baseFare
   deploymentVersion <- asks (.version)

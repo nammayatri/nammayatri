@@ -557,7 +557,23 @@ handler (UEditLocationReq EditLocationReq {..}) = do
             -- TODO: Currently isDashboard flagged is passed as False here, but fix it properly once we have edit destination from dashboard too
             let pricingTime = Just $ if booking.isScheduled then booking.startTime else booking.createdAt
             interStateDestination <- if DTC.isInterCityTrip booking.tripCategory then DSearch.getInterStateDestination booking.providerId srcPt dropLatLong else pure Nothing
-            farePolicy <- applyStateEntryPermitCharges interStateDestination <$> getFarePolicyOnEndRide pricingTime (Just srcPt) (Just dropLatLong) booking.fromLocGeohash booking.toLocGeohash (Just estimatedDistance) (Just duration) dropLatLong merchantOperatingCity.id booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just False) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
+            let farePolicyReq =
+                  (farePolicyRequest merchantOperatingCity.id booking.tripCategory booking.vehicleServiceTier)
+                    { fprArea = booking.area,
+                      fprPricingTime = pricingTime,
+                      fprFromLocation = Just srcPt,
+                      fprToLocation = Just dropLatLong,
+                      fprFromGeohash = booking.fromLocGeohash,
+                      fprToGeohash = booking.toLocGeohash,
+                      fprDistance = Just estimatedDistance,
+                      fprDuration = Just duration,
+                      fprBookingStartTime = Just booking.startTime,
+                      fprDynamicLogicVersion = booking.dynamicPricingLogicVersion,
+                      fprTransactionId = Just booking.transactionId,
+                      fprConfigsInExperimentVersions = booking.configInExperimentVersions,
+                      fprSpecialLocationName = booking.specialLocationName
+                    }
+            farePolicy <- applyStateEntryPermitCharges interStateDestination <$> getFarePolicyOnEndRide dropLatLong booking.quoteId farePolicyReq
             logTagInfo "Dynamic Pricing debugging update Ride soft update" $ "transactionId" <> booking.transactionId <> "farePolicy: " <> show farePolicy
             mbDomainDiscountPct <- CQDDC.resolveDomainDiscountPercentage booking.merchantOperatingCityId booking.emailDomain booking.businessEmailDomain booking.billingCategory farePolicy.vehicleServiceTier
             let farePolicy' =
