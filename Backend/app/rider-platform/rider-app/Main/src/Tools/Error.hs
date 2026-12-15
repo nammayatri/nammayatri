@@ -1700,3 +1700,21 @@ instance IsHTTPError CRISError where
     CRISMobileNumberRequired -> E400
 
 instance IsAPIError CRISError
+
+data BBPSError
+  = BBPSMobileNumberRequired
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''BBPSError
+
+instance IsBaseError BBPSError where
+  toMessage = \case
+    BBPSMobileNumberRequired -> Just "Mobile number is required to use BBPS. Please add your mobile number."
+
+instance IsHTTPError BBPSError where
+  toErrorCode = \case
+    BBPSMobileNumberRequired -> "MOBILE_NUMBER_REQUIRED"
+  toHttpCode = \case
+    BBPSMobileNumberRequired -> E400
+
+instance IsAPIError BBPSError

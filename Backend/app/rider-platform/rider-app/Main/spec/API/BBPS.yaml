@@ -17,10 +17,8 @@ types:
     billerId: Text
   BBPSSessionReq:
     deviceId: Text
-    mobileNumber: Text
   BBPSPaymentReq:
     transType: Text
-    mobileNumber: Text
     deviceId: Text
     billDetails: BBPSBillDetails
     bbpsTxnId: Text
