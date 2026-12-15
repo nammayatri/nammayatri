@@ -450,6 +450,7 @@ buildRideListItem QRide.RideItem {..} = do
         vehicleManufacturer = vehicleManufacturer,
         vehicleModel = vehicleModel,
         rideTags = rideTags,
+        isDashboardRequest = isDashboardRequest,
         invoiceId = financeInvoiceId,
         fleetOwnerId = Nothing,
         fleetOwnerName = Nothing,

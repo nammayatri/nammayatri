@@ -369,6 +369,7 @@ types:
     - tripStartTime: Maybe UTCTime
     - tripEndTime: Maybe UTCTime
     - rideTags: Maybe [TagNameValue]
+    - isDashboardRequest: Maybe Bool
     - invoiceId: "Maybe !Text" # Finance invoice id linked to the ride's booking (booking.financeInvoiceId)
     - driverId: Maybe (Id Driver)
     - fleetOwnerId: "Maybe !Text"
