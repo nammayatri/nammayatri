@@ -81,7 +81,6 @@ runFareCalculation ::
   Maybe DTC.TripCategory ->
   Environment.Flow API.Types.UI.FareCalculator.FareResponse
 runFareCalculation merchant merchantOperatingCity pickupLatLong mbDropLatLong mbDistance mbDuration mbTripCategory = do
-  let baseTripCategory = fromMaybe (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) mbTripCategory
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCity.id.getId)
   -- Coordinates-only callers don't pre-compute distance / duration. Resolve them via the
   -- merchant's configured maps provider (MerchantServiceUsageConfig picks OSRM vs Google)
@@ -95,12 +94,27 @@ runFareCalculation merchant merchantOperatingCity pickupLatLong mbDropLatLong mb
     _ -> pure (mbDistance, mbDuration, Nothing)
   DBS.NearestOperatingAndSourceCity {sourceCity} <- DBS.getNearestOperatingAndSourceCity merchant pickupLatLong
   (isInterCity, isCrossCity, destinationTravelCityName, mbInterStateDestination) <- DBS.checkForIntercityOrCrossCity transporterConfig mbDropLatLong [] Nothing sourceCity merchant
-  let candidateCategories =
-        nub $
-          baseTripCategory :
-          ( [DTC.CrossCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName | isCrossCity]
-              <> [DTC.InterCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName | isInterCity && not isCrossCity]
-          )
+  -- Mirrors the OneWay-preference, non-scheduled branch of Search.getTripCategories:
+  -- cross-city / inter-city drops expand to all three sub-variants; local drops to
+  -- RideOtp + OnDemandDynamicOffer. A caller-supplied tripCategory short-circuits.
+  let candidateCategories = case mbTripCategory of
+        Just tc -> [tc]
+        Nothing ->
+          nub $
+            if isInterCity
+              then
+                if isCrossCity
+                  then
+                    [ DTC.CrossCity DTC.OneWayOnDemandStaticOffer destinationTravelCityName,
+                      DTC.CrossCity DTC.OneWayRideOtp destinationTravelCityName,
+                      DTC.CrossCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName
+                    ]
+                  else
+                    [ DTC.InterCity DTC.OneWayOnDemandStaticOffer destinationTravelCityName,
+                      DTC.InterCity DTC.OneWayRideOtp destinationTravelCityName,
+                      DTC.InterCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName
+                    ]
+              else [DTC.OneWay DTC.OneWayRideOtp, DTC.OneWay DTC.OneWayOnDemandDynamicOffer]
   responses <- mapM (\tc -> calculateFareUtil merchant.id merchantOperatingCity.id mbDropLatLong pickupLatLong mbDistance' mbDuration' mbRoute tc Nothing [] mbInterStateDestination) candidateCategories
   pure $ API.Types.UI.FareCalculator.FareResponse {estimatedFares = [est | r <- responses, est <- r.estimatedFares]}
 
