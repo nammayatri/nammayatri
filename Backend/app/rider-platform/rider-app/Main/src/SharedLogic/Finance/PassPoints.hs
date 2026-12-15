@@ -185,9 +185,11 @@ purseAvailable merchantId personId merchantOperatingCityId purchasedPassId =
 grantPoints ::
   (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
+  -- | The row's @granted_points@; 'Nothing' grants what the term was bought for.
+  Maybe HighPrecMoney ->
   m (Either FinanceError LedgerEntry)
-grantPoints term
-  | term.amount <= 0 = pure . Left . AccountError InsufficientBalance $ "One Pass term " <> term.id.getId <> " was bought for " <> show term.amount <> ", nothing to grant"
+grantPoints term mbGrantedPoints
+  | granted <= 0 = pure . Left . AccountError InsufficientBalance $ "One Pass term " <> term.id.getId <> " resolves to " <> show granted <> " points, nothing to grant"
   | otherwise =
     getOrCreatePointsAccount term.merchantId.getId term.personId term.purchasedPassId passPointsCurrency >>= \case
       Left err -> pure (Left err)
@@ -202,7 +204,7 @@ grantPoints term
                   { fromAccountId = creditAcc.id,
                     toAccountId = pointsAcc.id,
                     concernedIndividualId = Just term.personId.getId,
-                    amount = term.amount,
+                    amount = granted,
                     currency = passPointsCurrency,
                     entryType = LiabilityCreated,
                     status = SETTLED,
@@ -218,9 +220,11 @@ grantPoints term
                   }
             invalidateAvailablePointsCache term.purchasedPassId
             case result of
-              Left err -> logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " amount=" <> show term.amount <> " err=" <> show err
-              Right entry -> logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " amount=" <> show term.amount <> " entryId=" <> entry.id.getId
+              Left err -> logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " err=" <> show err
+              Right entry -> logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " entryId=" <> entry.id.getId
             pure result
+  where
+    granted = fromMaybe term.amount mbGrantedPoints
 
 spendableStatuses :: [DPurchasedPass.StatusType]
 spendableStatuses = [DPurchasedPass.Active, DPurchasedPass.PreBooked]
