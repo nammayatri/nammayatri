@@ -134,7 +134,7 @@ activateBatch merchantOpCityId today budget = do
 --
 -- Narrowed to One Pass passes before any term is read, so a batch of ordinary passes costs one
 -- cached catalog lookup and no term reads. Each grant is tried alone: one rider's failure must not
--- stop the rest, and the One Pass sweep retries whatever is left.
+-- stop the rest. Nothing retries a failed grant.
 grantOnePassPointsForActivated ::
   ( EsqDBFlow m r,
     CacheFlow m r,
@@ -159,8 +159,7 @@ grantOnePassPointsForActivated purchasedPasses today = do
       forM_ (filter (\term -> term.startDate <= today) terms) $ \term ->
         void . withTryCatch "DailyPassStatusUpdate:grantOnePassPoints" $ DActionPass.grantOnePassPointsIfApplicable term
 
--- | Codes of the passes in this batch that are One Pass purses. Enabled and disabled alike: a
--- retired product must still credit the riders still holding it.
+-- | Codes of the passes in this batch that are One Pass purses.
 onePassPassCodes ::
   ( EsqDBFlow m r,
     CacheFlow m r,
@@ -169,18 +168,11 @@ onePassPassCodes ::
   [DPurchasedPass.PurchasedPass] ->
   m [Text]
 onePassPassCodes purchasedPasses = do
-  let passTypeIds = nub $ map (.passTypeId) purchasedPasses
-  passes <-
-    concat
-      <$> mapM
-        (\passTypeId -> (<>) <$> CQPass.findAllByPassTypeIdAndEnabled passTypeId True <*> CQPass.findAllByPassTypeIdAndEnabled passTypeId False)
-        passTypeIds
+  passes <- catalogPassesOf purchasedPasses
   fmap (map fst . filter snd) . forM passes $ \pass ->
     (pass.code,) . isJust . (FRFSPassOverride.entryPoints =<<) <$> FRFSPassOverride.entryFromPass pass
 
--- Codes of the passes in this batch that actually ask for a photo. Enabled and disabled
--- passes both count: retiring a product must not stop collecting photos from the riders
--- still holding it.
+-- Codes of the passes in this batch that actually ask for a photo.
 passCodesRequiringPhoto ::
   ( EsqDBFlow m r,
     CacheFlow m r,
@@ -189,13 +181,23 @@ passCodesRequiringPhoto ::
   [DPurchasedPass.PurchasedPass] ->
   m [Text]
 passCodesRequiringPhoto purchasedPasses = do
-  let passTypeIds = nub $ map (.passTypeId) purchasedPasses
-  passes <-
-    concat
-      <$> mapM
-        (\passTypeId -> (<>) <$> CQPass.findAllByPassTypeIdAndEnabled passTypeId True <*> CQPass.findAllByPassTypeIdAndEnabled passTypeId False)
-        passTypeIds
+  passes <- catalogPassesOf purchasedPasses
   pure [pass.code | pass <- passes, DPass.ProfilePicture `elem` pass.documentsRequired]
+
+-- Catalog rows behind a batch, enabled and disabled alike: retiring a product must not stop
+-- serving the riders still holding it.
+catalogPassesOf ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    MonadFlow m
+  ) =>
+  [DPurchasedPass.PurchasedPass] ->
+  m [DPass.Pass]
+catalogPassesOf purchasedPasses =
+  concat
+    <$> mapM
+      (\passTypeId -> (<>) <$> CQPass.findAllByPassTypeIdAndEnabled passTypeId True <*> CQPass.findAllByPassTypeIdAndEnabled passTypeId False)
+      (nub $ map (.passTypeId) purchasedPasses)
 
 scheduleTomorrow ::
   ( EsqDBFlow m r,

@@ -16,6 +16,7 @@ module SharedLogic.FRFSPassOverride
     FixedSaving (..),
     benefitForPayment,
     entryForPayment,
+    pointsConfigForPayment,
     entryFromPass,
     validateEntry,
     ApplicablePass (..),
@@ -282,6 +283,12 @@ entryForPayment :: (Log m, MonadFlow m) => DPPP.PurchasedPassPayment -> DPass.Pa
 entryForPayment payment pass = case payment.overrideBenefitConfigJson of
   Just config -> entryFromConfig ("paymentId=" <> payment.id.getId) (Just config)
   Nothing -> entryFromPass pass
+
+-- | The One Pass config of a term, if its pass is a points purse.
+pointsConfigForPayment :: (CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> m (Maybe PointsBenefitConfig)
+pointsConfigForPayment payment = case payment.passId of
+  Nothing -> pure Nothing
+  Just passId -> CQPass.findById passId >>= maybe (pure Nothing) (fmap (entryPoints =<<) . entryForPayment payment)
 
 entryFromConfig :: (Log m, MonadFlow m) => Text -> Maybe OverrideBenefitConfig -> m (Maybe OverrideBenefitEntry)
 entryFromConfig ref = \case

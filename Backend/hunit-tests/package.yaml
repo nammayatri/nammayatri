@@ -85,7 +85,6 @@ library:
   source-dirs: src
   exposed-modules:
     - Dashboard
-    - OnePassCoverageTests
     - FareUpdateReasonTests
     - FileManagementUnitTests
   other-modules:
