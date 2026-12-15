@@ -22,6 +22,7 @@ where
 import qualified API.Action.UI.AvailableForRides as AvailableForRides
 import qualified API.Action.UI.Cac as Cac
 import qualified API.Action.UI.CallFeedback as CallFeedback
+import qualified API.Action.UI.CancellationDetails as CancellationDetails
 import qualified API.Action.UI.CancellationReasonLookup as CancellationReasonLookup
 import qualified API.Action.UI.DemandHotspots as DemandHotspots
 import qualified API.Action.UI.Dispatcher as Dispatcher
@@ -209,6 +210,7 @@ type API =
            :<|> DriverSafetySettings.API
            :<|> PersonDefaultEmergencyContact.API
            :<|> CancellationReasonLookup.API
+           :<|> CancellationDetails.API
            :<|> QueueRank.API
            :<|> Aarokya.API
            :<|> LiwipStore.API
@@ -308,6 +310,7 @@ handler =
     :<|> DriverSafetySettings.handler
     :<|> PersonDefaultEmergencyContact.handler
     :<|> CancellationReasonLookup.handler
+    :<|> CancellationDetails.handler
     :<|> QueueRank.handler
     :<|> Aarokya.handler
     :<|> LiwipStore.handler
