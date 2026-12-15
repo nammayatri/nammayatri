@@ -353,6 +353,7 @@ data TransporterConfigT f = TransporterConfigT
     sendMembershipIdInProfile :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     sendSmsOnEnablement :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     separateDriverVehicleEnablement :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    showGrossFares :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     showRoutePerRequest :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     smsOtpAllowedCountryCodes :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     snapToRoadConfidenceThreshold :: B.C f Kernel.Prelude.Double,

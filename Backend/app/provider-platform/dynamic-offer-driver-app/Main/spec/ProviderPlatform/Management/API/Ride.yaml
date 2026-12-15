@@ -748,15 +748,29 @@ types:
     - estimated: Maybe PriceAPIEntity
     - actual: Maybe PriceAPIEntity
   RideFinanceInfoFare:
+    # Fare at booking before the offer discount
     - fareBeforeDiscountEstimated: PriceAPIEntity
+    # Offer discount at booking
     - discountEstimated: Maybe PriceAPIEntity
+    # Customer payable at booking: fare before discount minus the discount
     - grossEstimated: PriceAPIEntity
+    # Final fare before the offer discount
     - fareBeforeDiscountActual: Maybe PriceAPIEntity
+    # Offer discount on the final fare
     - discountActual: Maybe PriceAPIEntity
+    # Customer payable on the final fare
     - grossActual: Maybe PriceAPIEntity
+    # Driver earning at booking before commission, tax and payment charge deductions
+    - driverGrossEstimated: PriceAPIEntity
+    # Driver earning on the final fare (or cancellation compensation) before deductions, tips included
+    - driverGrossActual: Maybe PriceAPIEntity
+    # Driver net earning at booking after commission, tax and payment charge deductions
     - netEstimated: PriceAPIEntity
+    # Driver net earning on the final fare (or cancellation compensation) after deductions, tips included
     - netActual: Maybe PriceAPIEntity
+    # Amount the driver collects from the customer in cash
     - amountToCollectInCash: Maybe PriceAPIEntity
+    # Amount settled to the driver online
     - amountToBeSettledOnline: Maybe PriceAPIEntity
   FareBreakUpRes:
     - estimatedFareBreakUp: Maybe FareBreakUp

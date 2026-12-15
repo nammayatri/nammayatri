@@ -241,6 +241,7 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
                     { id = id,
                       driverId = driverId,
                       totalEarnings = 0.0,
+                      totalGrossEarnings = 0.0,
                       numRides = 0,
                       totalDistance = 0,
                       tollCharges = 0.0,

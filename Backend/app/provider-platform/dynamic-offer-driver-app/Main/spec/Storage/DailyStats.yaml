@@ -18,6 +18,7 @@ DailyStats:
     id : Text
     driverId : Id Person
     totalEarnings : HighPrecMoney
+    totalGrossEarnings: HighPrecMoney
     currency: Currency
     numRides : Int
     totalDistance : Meters
@@ -44,6 +45,7 @@ DailyStats:
     d2dActivatedValidRides: Int
 
   beamType:
+    totalGrossEarnings: Maybe HighPrecMoney
     distanceUnit: Maybe DistanceUnit
     activatedValidRides: Maybe Int
     referralCounts: Maybe Int
@@ -68,6 +70,7 @@ DailyStats:
 
   fromTType:
     totalEarnings: Kernel.Types.Common.mkAmountWithDefault totalEarningsAmount totalEarnings|E
+    totalGrossEarnings: Kernel.Prelude.fromMaybe (Kernel.Types.Common.mkAmountWithDefault totalEarningsAmount totalEarnings) totalGrossEarnings|E
     currency: Kernel.Prelude.fromMaybe Kernel.Types.Common.INR|I
     distanceUnit: Kernel.Prelude.fromMaybe Kernel.Types.Common.Meter|I
     referralEarnings: getHighPrecMoney
@@ -87,6 +90,7 @@ DailyStats:
   toTType:
     totalEarnings: Kernel.Prelude.roundToIntegral|I
     totalEarningsAmount:  Kernel.Prelude.Just|I
+    totalGrossEarnings: Kernel.Prelude.Just|I
     currency: Kernel.Prelude.Just|I
     distanceUnit: Kernel.Prelude.Just|I
     referralEarnings: Kernel.Prelude.Just|I
@@ -116,7 +120,7 @@ DailyStats:
 
     updateByDriverId:
       kvFunction: updateOneWithKV
-      params: [totalEarnings, numRides, totalDistance, tollCharges, bonusEarnings, totalRideTime]
+      params: [totalEarnings, totalGrossEarnings, numRides, totalDistance, tollCharges, bonusEarnings, totalRideTime]
       where:
         and: [driverId, merchantLocalDate]
 

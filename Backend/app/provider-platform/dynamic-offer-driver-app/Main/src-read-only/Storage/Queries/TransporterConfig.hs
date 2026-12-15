@@ -504,6 +504,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.sendMembershipIdInProfile sendMembershipIdInProfile,
       Se.Set Beam.sendSmsOnEnablement sendSmsOnEnablement,
       Se.Set Beam.separateDriverVehicleEnablement separateDriverVehicleEnablement,
+      Se.Set Beam.showGrossFares showGrossFares,
       Se.Set Beam.showRoutePerRequest showRoutePerRequest,
       Se.Set Beam.smsOtpAllowedCountryCodes smsOtpAllowedCountryCodes,
       Se.Set Beam.snapToRoadConfidenceThreshold snapToRoadConfidenceThreshold,

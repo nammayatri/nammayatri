@@ -36,7 +36,6 @@ import qualified "this" API.Types.ProviderPlatform.Management.Ride as MGMT
 import qualified "this" API.Types.ProviderPlatform.Management.Ride as RideListItem (RideListItem (..))
 import qualified Beckn.ACL.Common as BecknACL
 import BecknV2.OnDemand.FareBreakup.SubItems (FareUIComponentType (Deduction), FareUISubItem (..))
-import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
 import Data.Coerce (coerce)
 import Data.Either.Extra (mapLeft)
@@ -1284,7 +1283,7 @@ rideFinanceInfo mbLanguage ride = do
   -- A city without a groups config gets no charges at all, so the dashboard can keep its own fare table.
   charges <- maybe (pure []) (chargeGroups (fromMaybe ENGLISH mbLanguage) booking ride finalFareParams mbCancellationDues mbTransporterConfig) (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsDashboardConfig))
   -- Net, cash and online are worked out by the driver app's own function, so they always match what the driver sees.
-  let amounts = DRideCommon.computeRideAmounts (fromMaybe Tax.GST (mbTransporterConfig >>= (.taxConfig.taxRegime))) finalFareParams mbCancellationDues booking ride
+  let amounts = DRideCommon.computeRideAmounts finalFareParams mbCancellationDues booking ride
       price cur amt = PriceAPIEntity amt cur
       -- Gross is what the customer is charged: the fare before discount minus the discount.
       gross cur fareAmount mbDiscount = price cur (fareAmount - fromMaybe 0 mbDiscount)
@@ -1298,7 +1297,9 @@ rideFinanceInfo mbLanguage ride = do
               fareBeforeDiscountActual = price ride.currency <$> ride.fare,
               discountActual = price ride.currency <$> ride.discountAmount,
               grossActual = (\actualFare -> gross ride.currency actualFare ride.discountAmount) <$> ride.fare,
-              netEstimated = price booking.currency amounts.estimatedBaseFareV2,
+              driverGrossEstimated = price booking.currency amounts.estimatedBaseFareGross,
+              driverGrossActual = price ride.currency <$> (amounts.computedFareGross <|> amounts.cancellationCompensationGross),
+              netEstimated = price booking.currency amounts.estimatedBaseFareNet,
               netActual = price ride.currency <$> (amounts.computedFareNet <|> amounts.cancellationCompensationNet),
               amountToCollectInCash = price ride.currency <$> amounts.mbAmountToCollectInCash,
               amountToBeSettledOnline = price ride.currency <$> amounts.mbAmountToBeSettledOnline

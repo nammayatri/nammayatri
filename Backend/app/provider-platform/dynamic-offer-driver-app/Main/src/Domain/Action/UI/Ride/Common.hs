@@ -735,29 +735,36 @@ rideDriverTaxRates booking mbFullFarePolicy mbTransporterConfig =
 -- | A ride's driver-side amounts as the driver app shows them, before rounding: the net fare at booking and after
 -- the ride, the driver's compensation for a cancelled ride, and how much is collected in cash or settled online.
 data RideAmounts = RideAmounts
-  { estimatedBaseFareV2 :: HighPrecMoney,
+  { estimatedBaseFareGross :: HighPrecMoney,
+    estimatedBaseFareNet :: HighPrecMoney,
+    computedFareGross :: Maybe HighPrecMoney,
     computedFareNet :: Maybe HighPrecMoney,
+    cancellationCompensationGross :: Maybe HighPrecMoney,
     cancellationCompensationNet :: Maybe HighPrecMoney,
     mbAmountToCollectInCash :: Maybe HighPrecMoney,
     mbAmountToBeSettledOnline :: Maybe HighPrecMoney
   }
 
-computeRideAmounts :: Tax.Regime -> Maybe DFareParams.FareParameters -> Maybe DCDD.CancellationDuesDetails -> DRB.Booking -> DRide.Ride -> RideAmounts
-computeRideAmounts taxRegime finalFareParams mbCancellationDuesDetails booking ride =
-  RideAmounts {estimatedBaseFareV2, computedFareNet, cancellationCompensationNet, mbAmountToCollectInCash, mbAmountToBeSettledOnline}
+computeRideAmounts :: Maybe DFareParams.FareParameters -> Maybe DCDD.CancellationDuesDetails -> DRB.Booking -> DRide.Ride -> RideAmounts
+computeRideAmounts finalFareParams mbCancellationDuesDetails booking ride =
+  RideAmounts {estimatedBaseFareGross, estimatedBaseFareNet, computedFareGross, computedFareNet, cancellationCompensationGross, cancellationCompensationNet, mbAmountToCollectInCash, mbAmountToBeSettledOnline}
   where
     estimatedFareParams = booking.fareParams
+    taxRegime = if fromMaybe False estimatedFareParams.isVatTaxType then Tax.VAT else Tax.GST
     (customerBearsCharge, _) = paymentChargeBearers ride.paymentChargeBearer
     ridePaymentCharge = fromMaybe 0 ride.paymentCharge
     quoteTimeCharge = fromMaybe 0 estimatedFareParams.paymentProcessingFee + fromMaybe 0 estimatedFareParams.paymentProcessingFeeTax
     componentTaxOf fp = sum (map (fromMaybe 0) ([fp.govtCharges, fp.tollFareTax, fp.cancellationDuesTax] <> if edcCollectsParking then [] else [fp.parkingChargeTax, fp.airportEntryFeeTax]))
-    estimatedBaseFareGrossV2 = fareSum estimatedFareParams Nothing
     rideTipsAmount = fromMaybe 0 ride.tipAmount
     edcCollectsParking = SL.edcCollectsParking booking.fareSettlementType
-    estimatedBaseFareV2 = netTotalTaxInclusive taxRegime (Just (fromMaybe 0 booking.commission + fromMaybe 0 booking.cancellationDuesCommission)) booking.paymentCharge (booking.paymentChargeBearer >>= (readMaybe . T.unpack)) (componentTaxOf estimatedFareParams) (estimatedBaseFareGrossV2 - (if customerBearsCharge then quoteTimeCharge else 0))
+    estimatedBaseFareGross = fareSum estimatedFareParams Nothing - (if customerBearsCharge then quoteTimeCharge else 0)
+    estimatedBaseFareNet = netTotalTaxInclusive taxRegime (Just (fromMaybe 0 booking.commission + fromMaybe 0 booking.cancellationDuesCommission)) booking.paymentCharge (booking.paymentChargeBearer >>= (readMaybe . T.unpack)) (componentTaxOf estimatedFareParams) estimatedBaseFareGross
     chargedFareParams = fromMaybe estimatedFareParams finalFareParams
-    computedFareNet = (\fareAmt -> netTotalTaxInclusive taxRegime (Just (fromMaybe 0 ride.commission + fromMaybe 0 ride.cancellationDuesCommission)) ride.paymentCharge (ride.paymentChargeBearer >>= (readMaybe . T.unpack)) (componentTaxOf chargedFareParams) (fareAmt - (if customerBearsCharge then ridePaymentCharge else 0)) + rideTipsAmount) <$> ride.fare
-    cancellationCompensationNet = netTaxInclusive (mfilter (const (isJust (mbCancellationDuesDetails >>= (.paymentCharge)))) booking.paymentChargeDetails) taxRegime (mbCancellationDuesDetails >>= (.cancellationFeeTax)) (mbCancellationDuesDetails >>= (.cancellationCommission)) <$> ride.cancellationChargesOnCancel
+    fareAfterCustomerCharge = (\fareAmt -> fareAmt - (if customerBearsCharge then ridePaymentCharge else 0)) <$> ride.fare
+    computedFareGross = (+ rideTipsAmount) <$> fareAfterCustomerCharge
+    computedFareNet = (\fareAmt -> netTotalTaxInclusive taxRegime (Just (fromMaybe 0 ride.commission + fromMaybe 0 ride.cancellationDuesCommission)) ride.paymentCharge (ride.paymentChargeBearer >>= (readMaybe . T.unpack)) (componentTaxOf chargedFareParams) fareAmt + rideTipsAmount) <$> fareAfterCustomerCharge
+    cancellationCompensationGross = ride.cancellationChargesOnCancel
+    cancellationCompensationNet = netTaxInclusive (mfilter (const (isJust (mbCancellationDuesDetails >>= (.paymentCharge)))) booking.paymentChargeDetails) taxRegime (mbCancellationDuesDetails >>= (.cancellationFeeTax)) (mbCancellationDuesDetails >>= (.cancellationCommission)) <$> cancellationCompensationGross
     isCancelled = ride.status == DRide.CANCELLED
     cancelledRideAmount = max 0 (fromMaybe 0 cancellationCompensationNet)
     -- See `amount*` semantics matrix (Cash / Online / booth EDC):
@@ -841,20 +848,25 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
   mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing
   let mbDriverTaxRates = rideDriverTaxRates booking mbFullFarePolicy mbTransporterConfig
   let mbWaitingChargeInfo = mbFullFarePolicy >>= getWaitingChargeInfo booking.estimatedDistance rideDetails.vehicleAge
-      taxRegime = fromMaybe Tax.GST (mbTransporterConfig >>= (.taxConfig.taxRegime))
-      netOf component mbTaxConfig = netTaxExclusive (mbFullFarePolicy >>= (.commissionChargeConfig)) booking.paymentChargeDetails taxRegime (Just component) mbTaxConfig
+      taxRegime = if fromMaybe False estimatedFareParams.isVatTaxType then Tax.VAT else Tax.GST
+      showGrossFares = fromMaybe False (mbTransporterConfig >>= (.showGrossFares))
+      netOf component mbTaxConfig amount = if showGrossFares then amount else netTaxExclusive (mbFullFarePolicy >>= (.commissionChargeConfig)) booking.paymentChargeDetails taxRegime (Just component) mbTaxConfig amount
       tollNet = netOf FarePolicyD.TollChargesComponent (mbFullFarePolicy >>= (.tollTaxConfig))
       parkingNet = netOf FarePolicyD.ParkingChargeComponent (mbFullFarePolicy >>= (.parkingTaxConfig))
       waitingNet = netOf FarePolicyD.WaitingCharge (mbFullFarePolicy >>= (.rideTaxConfig))
       driverSelectedFareNet = netOf FarePolicyD.DriverSelectedFareComponent Nothing $ fromMaybe 0.0 estimatedFareParams.driverSelectedFare
       customerExtraFeeNet = netOf FarePolicyD.CustomerExtraFeeComponent Nothing <$> estimatedFareParams.customerExtraFee
-      cancellationDuesNet = netTaxInclusive booking.paymentChargeDetails taxRegime estimatedFareParams.cancellationDuesTax booking.cancellationDuesCommission $ fromMaybe 0 estimatedFareParams.customerCancellationDues
+      netInclusive mbChargeDetails mbTax mbCommission amount = if showGrossFares then amount else netTaxInclusive mbChargeDetails taxRegime mbTax mbCommission amount
+      cancellationDuesNet = netInclusive booking.paymentChargeDetails estimatedFareParams.cancellationDuesTax booking.cancellationDuesCommission $ fromMaybe 0 estimatedFareParams.customerCancellationDues
   mbCancellationDuesDetails <- if isJust ride.cancellationChargesOnCancel then QCDD.findByRideId ride.id else pure Nothing
-  let RideAmounts {estimatedBaseFareV2, computedFareNet, cancellationCompensationNet, mbAmountToCollectInCash, mbAmountToBeSettledOnline} = computeRideAmounts taxRegime finalFareParams mbCancellationDuesDetails booking ride
+  let RideAmounts {estimatedBaseFareGross, estimatedBaseFareNet, computedFareGross, computedFareNet, cancellationCompensationGross, cancellationCompensationNet, mbAmountToCollectInCash, mbAmountToBeSettledOnline} = computeRideAmounts finalFareParams mbCancellationDuesDetails booking ride
+      estimatedBaseFareV2 = if showGrossFares then estimatedBaseFareGross else estimatedBaseFareNet
+      computedFareShown = if showGrossFares then computedFareGross else computedFareNet
+      cancellationCompensationShown = if showGrossFares then cancellationCompensationGross else cancellationCompensationNet
       estimatedBaseFare = estimatedBaseFareV2 - driverSelectedFareNet
-      penalityChargeNet = netTaxInclusive Nothing taxRegime ride.cancellationFeeTaxIfCancelled Nothing <$> ride.cancellationFeeIfCancelled
+      penalityChargeNet = netInclusive Nothing ride.cancellationFeeTaxIfCancelled Nothing <$> ride.cancellationFeeIfCancelled
       isCancelled = ride.status == DRide.CANCELLED
-      cancelledRideAmount = max 0 (fromMaybe 0 cancellationCompensationNet)
+      cancelledRideAmount = max 0 (fromMaybe 0 cancellationCompensationShown)
   let initial = "" :: Text
   (nextStopLocation, lastStopLocation) <- case booking.tripCategory of
     DTC.Rental _ -> rentalNextAndLastStop ride booking
@@ -907,8 +919,8 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         vehicleColor = fromMaybe initial rideDetails.vehicleColor,
         vehicleVariant = fromMaybe DVeh.SEDAN rideDetails.vehicleVariant,
         vehicleModel = fromMaybe initial rideDetails.vehicleModel,
-        computedFare = roundToIntegral <$> computedFareNet,
-        computedFareWithCurrency = (\fare -> PriceAPIEntity (roundAmountByCurrency' ride.currency fare) ride.currency) <$> computedFareNet,
+        computedFare = roundToIntegral <$> computedFareShown,
+        computedFareWithCurrency = (\fare -> PriceAPIEntity (roundAmountByCurrency' ride.currency fare) ride.currency) <$> computedFareShown,
         estimatedDuration = booking.estimatedDuration,
         actualDuration = roundToIntegral <$> (diffUTCTime <$> ride.tripEndTime <*> ride.tripStartTime),
         estimatedBaseFare = roundToIntegral estimatedBaseFare,
@@ -986,7 +998,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         cancellationReasonCode = maybe (cancellationReason >>= (.reasonCode)) Just ride.cancellationReasonCode <&> (\(DTCR.CancellationReasonCode code) -> code),
         cancellationAdditionalInfo = maybe (cancellationReason >>= (.additionalInfo)) Just ride.cancellationAdditionalInfo,
         cancellationFaultVerdict = ride.cancellationFaultVerdict,
-        cancellationCompensation = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> cancellationCompensationNet,
+        cancellationCompensation = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> cancellationCompensationShown,
         tipAmount = flip PriceAPIEntity ride.currency <$> ride.tipAmount,
         penalityCharge = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> penalityChargeNet,
         senderDetails = booking.senderDetails <&> (\sd -> DeliveryPersonDetailsAPIEntity (sd.name) sd.primaryExophone),

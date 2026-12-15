@@ -309,6 +309,7 @@ incrementOnboardedCount refType referredEntityId transporterConfig = do
               { id = newId,
                 driverId = referredEntityId,
                 totalEarnings = 0.0,
+                totalGrossEarnings = 0.0,
                 numRides = 0,
                 totalDistance = 0,
                 tollCharges = 0.0,

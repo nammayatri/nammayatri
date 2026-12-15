@@ -1653,6 +1653,7 @@ TransporterConfig:
     airportEntryFeeCheckAtStartRide: Maybe Bool
     minBaseFare: Maybe HighPrecMoney
     allowFarePolicyUpdateBelowMinBaseFare: Maybe Bool
+    showGrossFares: Maybe Bool
     enableDirectWalletIncentives: Maybe Bool
     driverSearchBlacklistDurationSeconds: Maybe Seconds
     driverLocationStalenessThresholdSeconds: Maybe Seconds
