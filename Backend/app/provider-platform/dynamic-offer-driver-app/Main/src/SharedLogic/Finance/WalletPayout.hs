@@ -271,7 +271,7 @@ findEntryPayoutPlan ctx entryPayout = do
   when (entry.settlementStatus `elem` [Just LE.PROCESSING, Just LE.PAID_OUT]) $
     throwError (InvalidRequest $ "Ledger entry " <> entryId <> " is already paid out or in progress")
   when (entry.status == LE.PENDING) $ settleEntry entry.id
-  pb <- computePayoutableBalance counterparty ctx.mocId.getId ctx.driverId.getId
+  pb <- computePayoutableBalance counterparty ctx.driverId.getId
   when (entry.amount > pb.payoutableBalance) $
     throwError (InvalidRequest $ "The wallet's payable balance (" <> show pb.payoutableBalance <> ") is below the entry's amount")
   pure $

@@ -940,7 +940,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       markBookingInvoicesStatus FInvoice.Paid BeckInvoice.Ride booking.id
 
     -- A cash ride's fixed-price offer amount waits as a pending entry, off the wallet and the ride invoice, until ops approve its payout.
-    when (manualOfferRedemption && not isOnline && discountSubsidyAmount > 0) $ do
+    when (isManualOfferRedemption && not isOnline && discountSubsidyAmount > 0) $ do
       let offerAmount = roundToTwoDecimalPlaces discountSubsidyAmount
       offerResult <- runFinance ctx $ transferPending PlatformAsset OwnerLiability offerAmount walletReferenceOfferAmount
       (mbOfferEntryId, _) <- fromEitherM (\e -> InternalError ("Failed to record the offer amount: " <> show e)) offerResult
