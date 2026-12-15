@@ -12,12 +12,8 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | One Pass, where the pass domain meets the points purse.
---
--- 'SharedLogic.FRFSPassOverride' decides which passes apply to a leg and what they do to a fare, and
--- knows nothing about the ledger. 'SharedLogic.Finance.PassPoints' owns the purse, and knows nothing
--- about FRFS. This module is the only place that holds both, which is what keeps the finance-ledger
--- constraints off every FRFS search and confirm path that would otherwise have to carry them.
+-- | Where the pass domain meets the points purse, so 'SharedLogic.FRFSPassOverride' stays free of
+-- finance-ledger constraints.
 module SharedLogic.OnePass
   ( -- * Offering
     applicablePassesWithPoints,
@@ -87,11 +83,8 @@ applicablePassesWithPoints integratedBPPConfig person vehicleType tripTime mbCli
     balances <- purseBalancesFor person (FRFSPassOverride.pointsPassIds candidates)
     pure $ FRFSPassOverride.filterCandidatesForLeg (FRFSPassOverride.withPointsBalances balances candidates) vehicleType tripDay
 
--- | Spendable balance of each named purse. Reads go through the per-pass cache, so a journey asking
--- for the same purse once per leg costs one ledger read, not one per leg.
---
--- A purse that cannot be read is simply absent from the result: the caller treats that as "not
--- offerable", which is the safe direction.
+-- | Spendable balance of each named purse. A purse that cannot be read is absent from the result,
+-- which the caller treats as "not offerable".
 purseBalancesFor ::
   (OnePassFlow m r) =>
   DP.Person ->
@@ -107,24 +100,16 @@ purseBalancesFor person purchasedPassIds =
         pure Nothing
   where
     readOne purchasedPassId =
-      PassPoints.findPointsAccount person.merchantId.getId person.id purchasedPassId >>= \case
-        Nothing -> pure Nothing
-        Just account -> Just . (purchasedPassId,) <$> PassPoints.availablePoints person.merchantOperatingCityId purchasedPassId account
+      fmap (purchasedPassId,) <$> PassPoints.purseAvailable person.merchantId.getId person.id person.merchantOperatingCityId purchasedPassId
 
--- | Spendable balance of the purse behind one pass purchase, for callers that hold a term id — the
--- journey-level affordability check. 'Nothing' when the term or its purse does not exist, which that
--- check reads as "no purse to weigh against".
+-- | Spendable balance of the purse behind one term; 'Nothing' when the term or its purse does not exist.
 availablePointsForTermId ::
   (OnePassFlow m r) =>
   Id DPPP.PurchasedPassPayment ->
   m (Maybe HighPrecMoney)
 availablePointsForTermId termId =
-  QPurchasedPassPayment.findByPrimaryKey termId >>= \case
-    Nothing -> pure Nothing
-    Just term ->
-      PassPoints.findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
-        Nothing -> pure Nothing
-        Just account -> Just <$> PassPoints.availablePoints term.merchantOperatingCityId term.purchasedPassId account
+  QPurchasedPassPayment.findByPrimaryKey termId
+    >>= maybe (pure Nothing) (\term -> PassPoints.purseAvailable term.merchantId.getId term.personId term.merchantOperatingCityId term.purchasedPassId)
 
 -- ---------------------------------------------------------------------------
 -- Redemption
@@ -159,10 +144,7 @@ settleRedemptionForBooking ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DFRFSTicketBooking.FRFSTicketBooking ->
   m ()
-settleRedemptionForBooking booking =
-  termForBooking booking >>= \case
-    Nothing -> pure ()
-    Just term -> PassPoints.settleHold term booking.searchId
+settleRedemptionForBooking booking = withBookingTerm booking $ \term -> PassPoints.settleHold term booking.searchId
 
 -- | Return the points a booking reserved, because no ticket was issued.
 releaseRedemption ::
@@ -170,35 +152,25 @@ releaseRedemption ::
   DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m ()
-releaseRedemption booking reason =
-  termForBooking booking >>= \case
-    Nothing -> pure ()
-    Just term -> PassPoints.voidHold term booking.searchId reason
+releaseRedemption booking reason = withBookingTerm booking $ \term -> PassPoints.voidHold term booking.searchId reason
 
--- | Credit back the points a booking spent, because its ticket went away.
---
--- 'PassPoints.reverseSettled' decides between a reversal and a plain release by the entry's own
--- state, so a cancellation that lands before the settle is handled correctly too.
+-- | Credit back the points a booking spent, because its ticket went away. Voids instead when the
+-- redemption was only reserved.
 reverseRedemption ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m ()
-reverseRedemption booking reason =
-  termForBooking booking >>= \case
-    Nothing -> pure ()
-    Just term -> PassPoints.reverseSettled term booking.searchId reason
+reverseRedemption booking reason = withBookingTerm booking $ \term -> PassPoints.reverseSettled term booking.searchId reason
 
--- | Re-exported so the FRFS confirm path can ask the purse question without importing the ledger
--- layer directly.
+withBookingTerm :: (CacheFlow m r, EsqDBFlow m r) => DFRFSTicketBooking.FRFSTicketBooking -> (DPPP.PurchasedPassPayment -> m ()) -> m ()
+withBookingTerm booking f = termForBooking booking >>= maybe (pure ()) f
+
 hasReservationForSearch :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> Id DFRFSSearch.FRFSSearch -> m Bool
 hasReservationForSearch = PassPoints.hasReservationForSearch
 
--- | Booking states that ended with no ticket, so the points reserved for them are owed back.
---
--- One definition for both readers -- the booking handler, which sees a terminal status returned
--- rather than thrown, and the sweep, which finds it later -- so they cannot disagree about which
--- bookings release their reservation.
+-- | Booking states that ended with no ticket, so the points reserved for them are owed back. Shared
+-- by the booking handler and the sweep so they cannot disagree.
 terminalWithoutTicketStatuses :: [DFRFSTicketBookingStatus.FRFSTicketBookingStatus]
 terminalWithoutTicketStatuses =
   [ DFRFSTicketBookingStatus.FAILED,

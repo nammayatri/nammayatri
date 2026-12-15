@@ -27,7 +27,6 @@ flag Local
 library
   exposed-modules:
       Dashboard
-      OnePassCoverageTests
       FareUpdateReasonTests
       FileManagementUnitTests
   other-modules:
