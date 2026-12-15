@@ -91,59 +91,51 @@ types:
 
   # Corporate shuttle interest form. The person and the company come from the auth token and the verified work email.
   ShuttleInterestReq:
-    pickupLat: Double
-    pickupLon: Double
-    pickupAddress: "Maybe !Text" # the formatted address; resolved from the coordinates when not given
-    pickupLocationSource: Maybe ShuttleLocationSource # GPS (the phone's position) or MANUAL (an address searched for)
-    pickupAccuracyMeters: Maybe Double # GPS accuracy; a GPS pickup must come with it and be accurate enough
-    dropLat: Double
-    dropLon: Double
-    dropAddress: "Maybe !Text"
-    dropLocationSource: Maybe ShuttleLocationSource
-    dropAccuracyMeters: Maybe Double
+    homePickup: ShuttlePlaceReq # where the to-office shuttle picks them up (their home side)
+    # where the to-home shuttle drops them, when it is not homePickup (none: the same place, and the same stop)
+    homeDrop: Maybe ShuttlePlaceReq
+    office: ShuttlePlaceReq # their office; takes no stopCode
     tripType: ShuttleTripType
     pickupTime: Maybe TimeOfDay # required for TO_OFFICE and ROUND_TRIP
     dropTime: Maybe TimeOfDay # required for TO_HOME and ROUND_TRIP
     daysOfWeek: "[DayOfWeek]"
-    stopCode: "Maybe !Text" # a GIMS stop (/shuttle/stops or /shuttle/stops/nearby): required when the company's stop mode is GIMS stops; none in any-location mode: the pickup location is the request. Either waits for ops
-    # where the evening shuttle drops the rider, when it is not where the morning one picks them up (none: the same place,
-    # and the same stop). Its stop as for the pickup: a GIMS stop in GIMS-stops mode, none in any-location mode
-    eveningDropLat: Maybe Double
-    eveningDropLon: Maybe Double
-    eveningDropAddress: "Maybe !Text"
-    eveningDropLocationSource: Maybe ShuttleLocationSource
-    eveningDropAccuracyMeters: Maybe Double
-    eveningStopCode: "Maybe !Text"
+
+  # A place the rider chose on the form.
+  ShuttlePlaceReq:
+    lat: Double
+    lon: Double
+    address: "Maybe !Text" # the formatted address; resolved from the coordinates when not given
+    locationSource: Maybe ShuttleLocationSource # GPS (the phone's position) or MANUAL (an address searched for)
+    accuracyMeters: Maybe Double # GPS accuracy; a GPS location must come with it and be accurate enough
+    # its GIMS stop (/shuttle/stops or /shuttle/stops/nearby), home side only: required when the company's stop mode is
+    # GIMS stops; none in any-location mode: the place is the request. Either waits for ops
+    stopCode: "Maybe !Text"
 
   # The caller's saved interest form, to prefill the form when they come back to edit it.
   ShuttleInterestDetails:
     companyDomain: "!Text"
-    pickupLat: Double
-    pickupLon: Double
-    pickupAddress: "!Text"
-    pickupLocationSource: Maybe ShuttleLocationSource
-    pickupAccuracyMeters: Maybe Double
-    dropLat: Double
-    dropLon: Double
-    dropAddress: "!Text"
-    dropLocationSource: Maybe ShuttleLocationSource
-    dropAccuracyMeters: Maybe Double
+    homePickup: ShuttlePlace # its stop: the rider's morning stop; none: a new location the planner has not given a stop yet
+    homeDrop: Maybe ShuttlePlace # where the to-home shuttle drops them and its stop; none: the same as homePickup
+    office: ShuttlePlace
     tripType: ShuttleTripType
     pickupTime: Maybe TimeOfDay
     dropTime: Maybe TimeOfDay
     daysOfWeek: "[DayOfWeek]"
     pausedFrom: Maybe Day # the rider paused the shuttle from this date
     pausedUntil: Maybe Day # through this date; none with pausedFrom: stopped until they resume
-    stop: Maybe ShuttleInterestStop # the rider's morning stop; none: a new location the planner has not given a stop yet
-    # where the evening shuttle drops them and its stop (the same as the pickup and its stop when they did not set another)
-    eveningDropLat: Maybe Double
-    eveningDropLon: Maybe Double
-    eveningDropAddress: "Maybe !Text"
-    eveningStop: Maybe ShuttleInterestStop
     morningRouteId: "Maybe !Text" # their base route each way (shuttle_interest), once ops saved the base
     eveningRouteId: "Maybe !Text"
     submittedAt: UTCTime
     updatedAt: UTCTime
+
+  # A place on the rider's saved form, as they chose it.
+  ShuttlePlace:
+    lat: Double
+    lon: Double
+    address: "!Text"
+    locationSource: Maybe ShuttleLocationSource
+    accuracyMeters: Maybe Double
+    stop: Maybe ShuttleInterestStop # its stop (home side); none for the office, or before the planner gave it one
 
   ShuttleInterestStop:
     stopCode: "!Text"

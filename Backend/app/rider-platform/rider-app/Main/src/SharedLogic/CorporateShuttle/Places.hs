@@ -27,14 +27,10 @@ module SharedLogic.CorporateShuttle.Places
     load,
     loadAll,
     save,
-    toJsonPairs,
-    parseEvening,
   )
 where
 
 import Control.Applicative ((<|>))
-import qualified Data.Aeson as A
-import qualified Data.Aeson.Types as AT
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Domain.Types.Location as DL
@@ -239,35 +235,3 @@ homeAddress h = emptyAddress {title = Just h.address}
 -- | A stop's address: its name, and its code in the extras (as the shuttle's trips keep their stops).
 stopAddress :: Stop -> LocationAddress
 stopAddress s = emptyAddress {title = Just s.name, area = Just s.name, extras = Just s.code}
-
--- JSON (the approved form kept in shuttle_interest.previousForm) --------------------------------------------------------
-
--- | The evening places, as previousForm keeps them beside the morning ones (pickupLat ... and stopCode ...).
-toJsonPairs :: Places -> [(A.Key, A.Value)]
-toJsonPairs p =
-  [ ("eveningDropLat", A.toJSON p.eveningHome.lat),
-    ("eveningDropLon", A.toJSON p.eveningHome.lon),
-    ("eveningDropAddress", A.toJSON p.eveningHome.address),
-    ("eveningStopCode", A.toJSON ((.code) <$> p.eveningStop)),
-    ("eveningStopName", A.toJSON ((.name) <$> p.eveningStop)),
-    ("eveningStopLat", A.toJSON ((.lat) <$> p.eveningStop)),
-    ("eveningStopLon", A.toJSON ((.lon) <$> p.eveningStop))
-  ]
-
--- | The evening places of a kept form over its morning ones: a form kept before the evening had its own place is the
--- morning place and stop both ways.
-parseEvening :: A.Object -> Home -> Maybe Stop -> AT.Parser (Home, Maybe Stop)
-parseEvening o pickup pickupStop = do
-  dropLat <- o A..:? "eveningDropLat"
-  dropLon <- o A..:? "eveningDropLon"
-  dropAddress <- o A..:? "eveningDropAddress"
-  stopCode <- o A..:? "eveningStopCode"
-  stopName <- o A..:? "eveningStopName"
-  stopLat <- o A..:? "eveningStopLat"
-  stopLon <- o A..:? "eveningStopLon"
-  pure $ case (,) <$> dropLat <*> dropLon of
-    Nothing -> (pickup, pickupStop)
-    Just (la, lo) ->
-      ( Home {lat = la, lon = lo, address = fromMaybe pickup.address dropAddress},
-        (\c n sla slo -> Stop {code = c, name = n, lat = sla, lon = slo}) <$> stopCode <*> stopName <*> stopLat <*> stopLon
-      )

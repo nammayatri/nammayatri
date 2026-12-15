@@ -133,26 +133,18 @@ data ShuttleInterestItem = ShuttleInterestItem
     companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     createdAt :: Data.Time.UTCTime,
     daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
-    dropAddress :: Kernel.Prelude.Text,
-    dropLat :: Kernel.Prelude.Double,
-    dropLon :: Kernel.Prelude.Double,
     dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
     employeeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    eveningDropAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    eveningDropLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    eveningDropLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    eveningDropStopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     eveningStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     eveningStopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    homeDrop :: Kernel.Prelude.Maybe ShuttleRiderPlace,
+    homePickup :: ShuttleRiderPlace,
     morningStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     morningStopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    office :: ShuttleRiderPlace,
     passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
-    pickupAddress :: Kernel.Prelude.Text,
-    pickupLat :: Kernel.Prelude.Double,
-    pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
-    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopRequestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
     stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
@@ -168,18 +160,12 @@ data ShuttleInterestListResp = ShuttleInterestListResp {interests :: [ShuttleInt
 data ShuttleInterestMapPoint = ShuttleInterestMapPoint
   { companyDomain :: Kernel.Prelude.Text,
     companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    dropAddress :: Kernel.Prelude.Text,
-    dropLat :: Kernel.Prelude.Double,
-    dropLon :: Kernel.Prelude.Double,
     employeeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    eveningDropAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    eveningDropLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    eveningDropLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    homeDrop :: Kernel.Prelude.Maybe ShuttleRiderPlace,
+    homePickup :: ShuttleRiderPlace,
+    office :: ShuttleRiderPlace,
     passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
-    pickupAddress :: Kernel.Prelude.Text,
-    pickupLat :: Kernel.Prelude.Double,
-    pickupLon :: Kernel.Prelude.Double,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType
   }
   deriving stock (Generic)
@@ -315,6 +301,16 @@ data ShuttlePublishedTripInfo = ShuttlePublishedTripInfo
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleRiderPlace = ShuttleRiderPlace
+  { address :: Kernel.Prelude.Text,
+    lat :: Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Double,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleRoutesPublishResp = ShuttleRoutesPublishResp {fileName :: Kernel.Prelude.Text, gtfsZipBase64 :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -339,22 +335,14 @@ data ShuttleSessionStatusResp = ShuttleSessionStatusResp
 data ShuttleStopRequestItem = ShuttleStopRequestItem
   { companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     employeeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    eveningDropAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    eveningDropLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    eveningDropLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    eveningStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    eveningStopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    homeDrop :: Kernel.Prelude.Maybe ShuttleRiderPlace,
+    homePickup :: ShuttleRiderPlace,
     passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
-    pickupAddress :: Kernel.Prelude.Text,
-    pickupLat :: Kernel.Prelude.Double,
-    pickupLon :: Kernel.Prelude.Double,
     requestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
     reviewNote :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     reviewedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     status :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
-    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     submittedAt :: Data.Time.UTCTime
   }
   deriving stock (Generic)
