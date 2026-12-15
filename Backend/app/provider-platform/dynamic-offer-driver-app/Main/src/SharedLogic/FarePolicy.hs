@@ -24,7 +24,7 @@ import qualified Data.List as List
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
-import Data.Text as T hiding (elem, find, map, null)
+import Data.Text as T hiding (elem, find, map, null, zip)
 import Data.Time hiding (getCurrentTime)
 import Data.Time.Calendar.WeekDate
 import qualified Data.Vector as V
