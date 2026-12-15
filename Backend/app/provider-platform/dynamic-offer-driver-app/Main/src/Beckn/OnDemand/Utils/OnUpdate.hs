@@ -177,6 +177,18 @@ mkSafetyAlertTags reason =
 mkUpdatedDistanceTags :: Maybe HighPrecMeters -> Maybe [Spec.TagGroup]
 mkUpdatedDistanceTags = Tags.mkSingleTagGroup Tags.UPDATED_ESTIMATED_DISTANCE
 
+-- | The edit's fare preview tags: its distance, and the offer discount on the new fare when there is one.
+mkSoftUpdateTags :: Maybe HighPrecMeters -> Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkSoftUpdateTags estimatedDistance discountAmount =
+  mkUpdatedDistanceTags estimatedDistance <> mkOfferDiscountTags discountAmount
+
+-- | The discount the ride keeps once an edit is accepted; sent as 0 when there is none, so the BAP can tell it from an older BPP that sends nothing.
+mkConfirmUpdateTags :: Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkConfirmUpdateTags discountAmount = mkOfferDiscountTags (Just (fromMaybe 0 discountAmount))
+
+mkOfferDiscountTags :: Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkOfferDiscountTags discountAmount = Tags.buildTagGroups [Tags.DISCOUNT_AMOUNT ~=? (highPrecMoneyToText <$> discountAmount)]
+
 tfItems :: DRide.Ride -> DBooking.Booking -> Utils.MerchantShortId -> Maybe Meters -> Maybe FarePolicyD.FarePolicy -> Maybe Text -> Maybe [Spec.Item]
 tfItems ride booking shortId estimatedDistance mbFarePolicy mbPaymentId =
   Just

@@ -30,6 +30,7 @@ BookingUpdateRequest:
     travelledDistance: Maybe HighPrecMeters
     estimatedDistance : Maybe HighPrecMeters
     estimatedFare : Maybe HighPrecMoney
+    discountAmount : Maybe HighPrecMoney
     totalDistance : Maybe HighPrecMeters
     currentPointLat : Maybe Double
     currentPointLon : Maybe Double
@@ -78,7 +79,7 @@ BookingUpdateRequest:
         and: [bookingId]
     updateMultipleById:
       kvFunction: updateOneWithKV
-      params: [travelledDistance, estimatedDistance, estimatedFare, totalDistance, currentPointLat, currentPointLon, updatedAt]
+      params: [travelledDistance, estimatedDistance, estimatedFare, discountAmount, totalDistance, currentPointLat, currentPointLon, updatedAt]
       where: id
     updateStatusById:
       kvFunction: updateOneWithKV
@@ -95,4 +96,8 @@ BookingUpdateRequest:
     updateValidTillById:
       kvFunction: updateOneWithKV
       params: [validTill, updatedAt]
+      where: id
+    updateDiscountAmountById:
+      kvFunction: updateOneWithKV
+      params: [discountAmount, updatedAt]
       where: id

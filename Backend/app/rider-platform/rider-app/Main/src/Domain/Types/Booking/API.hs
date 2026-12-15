@@ -35,6 +35,7 @@ import Domain.Types.Booking
 import Domain.Types.BookingCancellationReason
 import qualified Domain.Types.BookingPartiesLink as Fields
 import Domain.Types.BookingStatus
+import qualified Domain.Types.BookingUpdateRequest as DBUR
 import qualified Domain.Types.BppDetails as DBppDetails
 import Domain.Types.CancellationReason
 import qualified Domain.Types.Exophone as DExophone
@@ -106,6 +107,7 @@ import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.BookingPartiesLink as QBPL
+import qualified Storage.Queries.BookingUpdateRequest as QBUR
 import qualified Storage.Queries.JourneyLeg as QJL
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
@@ -932,6 +934,13 @@ buildBookingStatusAPIEntity booking = do
 favouritebuildBookingAPIEntity :: DRide.Ride -> FavouriteBookingAPIEntity
 favouritebuildBookingAPIEntity ride = makeFavouriteBookingAPIEntity ride
 
+-- | The discount of the booking's latest edit the driver accepted, if any (0 when that edit kept none).
+acceptedEditDiscount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id Booking -> m (Maybe HighPrecMoney)
+acceptedEditDiscount bookingId = do
+  requests <- QBUR.findAllByBookingId bookingId
+  let accepted = filter ((== Just DBUR.DRIVER_ACCEPTED) . (.bppStatus)) requests
+  pure $ fromMaybe 0 . (.discountAmount) <$> listToMaybe (reverse (sortOn (.createdAt) accepted))
+
 buildRideAPIEntity ::
   ( MonadFlow m,
     CacheFlow m r,
@@ -973,9 +982,18 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
             QOfferEntity.findByEntityIdAndEntityType id.getId DOfferEntity.RIDE |<|>| pure (mfilter (isNothing . (.fixedPriceIncludedCharges)) mbBookingOfferEntity)
       let currency = booking.estimatedFare.currency
           mkPriceEntity = mkRoundedPriceAPIEntity . mkPrice (Just currency)
-      case mbOfferEntity of
+      -- An edit the driver accepted (a new drop or stops) re-prices the ride: the fare and discount are the BPP's from
+      -- that edit, while the booking's offer row keeps its booking-time amounts.
+      mbEditDiscount <-
+        if status `notElem` [DRide.COMPLETED, DRide.CANCELLED] && maybe False ((> 0) . (.discountAmount)) mbOfferEntity
+          then acceptedEditDiscount booking.id
+          else pure Nothing
+      let withEditDiscount entity = case mbEditDiscount of
+            Just discount -> entity {DOfferEntity.discountAmount = discount, DOfferEntity.amountSaved = discount, DOfferEntity.postOfferAmount = booking.estimatedFare.amount - discount}
+            Nothing -> entity
+      case withEditDiscount <$> mbOfferEntity of
         Just offerEntity -> do
-          let estimatedOfferEntity = fromMaybe offerEntity mbBookingOfferEntity
+          let estimatedOfferEntity = maybe offerEntity withEditDiscount mbBookingOfferEntity
           return $
             Just $
               SOffer.OffersRespAPIEntity

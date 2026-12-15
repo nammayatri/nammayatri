@@ -338,6 +338,7 @@ buildbookingUpdateRequest booking = do
         currentPointLat = Nothing,
         currentPointLon = Nothing,
         estimatedFare = Nothing,
+        discountAmount = Nothing,
         estimatedDistance = Nothing,
         oldEstimatedFare = booking.estimatedFare.amount,
         oldEstimatedDistance = distanceToHighPrecMeters <$> booking.estimatedDistance,

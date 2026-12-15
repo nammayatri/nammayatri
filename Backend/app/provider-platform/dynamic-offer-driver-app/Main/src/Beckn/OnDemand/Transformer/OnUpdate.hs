@@ -302,10 +302,10 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
         fulfillment <- case updateType of
           OU.SOFT_UPDATE -> do
             newDestination' <- newDestination & fromMaybeM (InternalError "New Destination not found for SOFT UPDATE")
-            let updateDetailsTagGroup = if isValueAddNP then UtilsOU.mkUpdatedDistanceTags bookingUpdateReqDetails.estimatedDistance else Nothing
+            let updateDetailsTagGroup = if isValueAddNP then UtilsOU.mkSoftUpdateTags bookingUpdateReqDetails.estimatedDistance bookingUpdateReqDetails.discountAmount else Nothing
                 personTag = if isValueAddNP then Utils.mkLocationTagGroupV2 currentLocation else Nothing
             Utils.mkFulfillmentV2SoftUpdate (Just driver) (Just driverStats) ride booking (Just vehicle) Nothing updateDetailsTagGroup personTag False False Nothing Nothing isValueAddNP newDestination' False 0
-          OU.CONFIRM_UPDATE -> Utils.mkFulfillmentV2 (Just driver) (Just driverStats) ride booking (Just vehicle) Nothing Nothing Nothing False False Nothing Nothing isValueAddNP Nothing False 0
+          OU.CONFIRM_UPDATE -> Utils.mkFulfillmentV2 (Just driver) (Just driverStats) ride booking (Just vehicle) Nothing (if isValueAddNP then UtilsOU.mkConfirmUpdateTags ride.discountAmount else Nothing) Nothing False False Nothing Nothing isValueAddNP Nothing False 0
         pure $
           Spec.Order
             { orderDocuments = Nothing,
@@ -326,8 +326,8 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
       Nothing -> do
         isValueAddNP <- CQVAN.isValueAddNP booking.bapId
         let distanceTagGroups = case updateType of
-              OU.SOFT_UPDATE -> UtilsOU.mkUpdatedDistanceTags bookingUpdateReqDetails.estimatedDistance
-              OU.CONFIRM_UPDATE -> Nothing
+              OU.SOFT_UPDATE -> UtilsOU.mkSoftUpdateTags bookingUpdateReqDetails.estimatedDistance bookingUpdateReqDetails.discountAmount
+              OU.CONFIRM_UPDATE -> UtilsOU.mkConfirmUpdateTags booking.discountAmount
             quote = withValidityTtl $ Utils.tfQuotationSU isValueAddNP fareParameters bookingUpdateReqDetails.estimatedFare
             fulfillment =
               Spec.Fulfillment
