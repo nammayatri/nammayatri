@@ -48,6 +48,7 @@ data DriverStatsT f = DriverStatsT
     totalReferralCounts :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     totalRides :: B.C f Kernel.Prelude.Int,
     totalRidesAssigned :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    totalTipAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     totalValidActivatedRides :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     updatedAt :: B.C f Kernel.Prelude.UTCTime,
     validCancellationTagsStatsStartDate :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),

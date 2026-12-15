@@ -757,12 +757,11 @@ computeRideAmounts finalFareParams mbCancellationDuesDetails booking ride =
     componentTaxOf fp = sum (map (fromMaybe 0) ([fp.govtCharges, fp.tollFareTax, fp.cancellationDuesTax] <> if edcCollectsParking then [] else [fp.parkingChargeTax, fp.airportEntryFeeTax]))
     rideTipsAmount = fromMaybe 0 ride.tipAmount
     edcCollectsParking = SL.edcCollectsParking booking.fareSettlementType
-    estimatedBaseFareGross = fareSum estimatedFareParams Nothing - (if customerBearsCharge then quoteTimeCharge else 0)
-    estimatedBaseFareNet = netTotalTaxInclusive taxRegime (Just (fromMaybe 0 booking.commission + fromMaybe 0 booking.cancellationDuesCommission)) booking.paymentCharge (booking.paymentChargeBearer >>= (readMaybe . T.unpack)) (componentTaxOf estimatedFareParams) estimatedBaseFareGross
+    estimatedBaseFareGross = fareSum estimatedFareParams Nothing
+    estimatedBaseFareNet = netTotalTaxInclusive taxRegime (Just (fromMaybe 0 booking.commission + fromMaybe 0 booking.cancellationDuesCommission)) booking.paymentCharge (booking.paymentChargeBearer >>= (readMaybe . T.unpack)) (componentTaxOf estimatedFareParams) (estimatedBaseFareGross - (if customerBearsCharge then quoteTimeCharge else 0))
     chargedFareParams = fromMaybe estimatedFareParams finalFareParams
-    fareAfterCustomerCharge = (\fareAmt -> fareAmt - (if customerBearsCharge then ridePaymentCharge else 0)) <$> ride.fare
-    computedFareGross = (+ rideTipsAmount) <$> fareAfterCustomerCharge
-    computedFareNet = (\fareAmt -> netTotalTaxInclusive taxRegime (Just (fromMaybe 0 ride.commission + fromMaybe 0 ride.cancellationDuesCommission)) ride.paymentCharge (ride.paymentChargeBearer >>= (readMaybe . T.unpack)) (componentTaxOf chargedFareParams) fareAmt + rideTipsAmount) <$> fareAfterCustomerCharge
+    computedFareGross = (+ rideTipsAmount) <$> ride.fare
+    computedFareNet = (\fareAmt -> netTotalTaxInclusive taxRegime (Just (fromMaybe 0 ride.commission + fromMaybe 0 ride.cancellationDuesCommission)) ride.paymentCharge (ride.paymentChargeBearer >>= (readMaybe . T.unpack)) (componentTaxOf chargedFareParams) (fareAmt - (if customerBearsCharge then ridePaymentCharge else 0)) + rideTipsAmount) <$> ride.fare
     cancellationCompensationGross = ride.cancellationChargesOnCancel
     cancellationCompensationNet = netTaxInclusive (mfilter (const (isJust (mbCancellationDuesDetails >>= (.paymentCharge)))) booking.paymentChargeDetails) taxRegime (mbCancellationDuesDetails >>= (.cancellationFeeTax)) (mbCancellationDuesDetails >>= (.cancellationCommission)) <$> cancellationCompensationGross
     isCancelled = ride.status == DRide.CANCELLED

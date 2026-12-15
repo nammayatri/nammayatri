@@ -161,6 +161,7 @@ updateByPrimaryKey (Domain.Types.DriverStats.DriverStats {..}) = do
       Se.Set Beam.totalReferralCounts (Kernel.Prelude.Just totalReferralCounts),
       Se.Set Beam.totalRides totalRides,
       Se.Set Beam.totalRidesAssigned totalRidesAssigned,
+      Se.Set Beam.totalTipAmount (Kernel.Prelude.Just totalTipAmount),
       Se.Set Beam.totalValidActivatedRides (Kernel.Prelude.Just totalValidActivatedRides),
       Se.Set Beam.updatedAt _now,
       Se.Set Beam.validCancellationTagsStatsStartDate validCancellationTagsStatsStartDate,

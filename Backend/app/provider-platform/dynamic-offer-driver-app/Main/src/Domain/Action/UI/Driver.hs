@@ -2709,10 +2709,11 @@ getStats (driverId, _, merchantOpCityId) date = do
       then secondsToMinutes <$> DriverOnlineHoursCache.getTodayOnlineDuration driverId transporterConfig.timeDiffFromUtc
       else pure (Minutes 0)
 
-  let totalEarningsOfDay = maybe 0.0 (\ds -> if fromMaybe False transporterConfig.showGrossFares then ds.totalGrossEarnings else ds.totalEarnings) driverDailyStats
+  let earningsOfDayExcludingTips = maybe 0.0 (\ds -> if fromMaybe False transporterConfig.showGrossFares then ds.totalGrossEarnings else ds.totalEarnings) driverDailyStats
       tipsEarningOfDay = maybe 0.0 (.tipAmount) driverDailyStats
+      totalEarningsOfDay = earningsOfDayExcludingTips + tipsEarningOfDay
       totalDistanceTravelledInKilometers = maybe 0 (.totalDistance) driverDailyStats `div` 1000
-      totalEarningOfDayExcludingTollCharges = totalEarningsOfDay - maybe 0.0 (.tollCharges) driverDailyStats
+      totalEarningOfDayExcludingTollCharges = earningsOfDayExcludingTips - maybe 0.0 (.tollCharges) driverDailyStats
       bonusEarning = maybe 0.0 (.bonusEarnings) driverDailyStats
       totalEarningsOfDayPerKm =
         if totalDistanceTravelledInKilometers.getMeters == 0
@@ -2744,7 +2745,7 @@ getEarnings (driverId, _, merchantOpCityId) from to earningType = do
       when (daysBetween > earningsWindowSize) $
         throwError $ InvalidRequest $ "For daily earnings, the date range must be less than or equal to " <> T.pack (show earningsWindowSize) <> " days (inclusive)."
       driverStats <- runInReplica $ SQDS.findAllInRangeByDriverId_ driverId from to
-      let dailyEarningData = CHDS.mkEarningsBar <$> map (\d -> (driverId, d.merchantLocalDate, if fromMaybe False transporterConfig.showGrossFares then d.totalGrossEarnings else d.totalEarnings, d.totalDistance, d.numRides, d.cancellationCharges, d.bonusEarnings)) driverStats
+      let dailyEarningData = CHDS.mkEarningsBar <$> map (\d -> (driverId, d.merchantLocalDate, (if fromMaybe False transporterConfig.showGrossFares then d.totalGrossEarnings else d.totalEarnings) + d.tipAmount, d.totalDistance, d.numRides, d.cancellationCharges, d.bonusEarnings)) driverStats
       pure $ mkEarningPeriodStatsRes transporterConfig.currency dailyEarningData
     DCommon.WEEKLY -> do
       when (weeksBetween > earningsWindowSize) $
@@ -4440,8 +4441,9 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
   case (maybeFrom, maybeTo) of
     (Nothing, Nothing) -> do
       stats <- runInReplica $ QDriverStats.findByPrimaryKey personId >>= fromMaybeM (InternalError $ "Driver Stats data not found for entity " <> show personId.getId)
-      let totalEarnings = if fromMaybe False transporterConfig.showGrossFares then stats.totalGrossEarnings else stats.totalEarnings
-          totalEarningsPerKm = calculateEarningsPerKm stats.totalDistance totalEarnings
+      let earningsExcludingTips = if fromMaybe False transporterConfig.showGrossFares then stats.totalGrossEarnings else stats.totalEarnings
+          totalEarnings = earningsExcludingTips + stats.totalTipAmount
+          totalEarningsPerKm = calculateEarningsPerKm stats.totalDistance earningsExcludingTips
       return $
         DCommon.DriverStatsRes
           { numDriversOnboarded = stats.numDriversOnboarded,
@@ -4461,8 +4463,9 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
       case mbStats of
         Nothing -> return defaultStats
         Just stats -> do
-          let totalEarnings = if fromMaybe False transporterConfig.showGrossFares then stats.totalGrossEarnings else stats.totalEarnings
-              totalEarningsPerKm = calculateEarningsPerKm stats.totalDistance totalEarnings
+          let earningsExcludingTips = if fromMaybe False transporterConfig.showGrossFares then stats.totalGrossEarnings else stats.totalEarnings
+              totalEarnings = earningsExcludingTips + stats.tipAmount
+              totalEarningsPerKm = calculateEarningsPerKm stats.totalDistance earningsExcludingTips
           return $
             DCommon.DriverStatsRes
               { numDriversOnboarded = stats.numDriversOnboarded,
@@ -4486,10 +4489,11 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
               aggMoney f = HighPrecMoney $ sum (map (getHighPrecMoney . f) statsList)
               aggMeters f = Meters $ sum (map (getMeters . f) statsList)
               aggMbSeconds f = Seconds $ sum (map (getSeconds . fromMaybe (Seconds 0) . f) statsList)
-              totalEarnings = aggMoney (\s -> if fromMaybe False transporterConfig.showGrossFares then s.totalGrossEarnings else s.totalEarnings)
+              earningsExcludingTips = aggMoney (\s -> if fromMaybe False transporterConfig.showGrossFares then s.totalGrossEarnings else s.totalEarnings)
+              totalEarnings = earningsExcludingTips + aggMoney (.tipAmount)
               totalDistance = aggMeters (.totalDistance)
               bonusEarnings = aggMoney (.bonusEarnings)
-              totalEarningsPerKm = calculateEarningsPerKm totalDistance totalEarnings
+              totalEarningsPerKm = calculateEarningsPerKm totalDistance earningsExcludingTips
           return $
             DCommon.DriverStatsRes
               { numDriversOnboarded = agg (.numDriversOnboarded),

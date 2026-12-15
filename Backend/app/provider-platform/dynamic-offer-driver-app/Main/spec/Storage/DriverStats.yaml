@@ -38,6 +38,7 @@ DriverStats:
     totalPayoutEarnings: HighPrecMoney
     # Lifetime ₹ from Incentive Journey rewards (Cash/NetOff/Coins→cash rate/SWO estimated fee saved). Not referral.
     totalIncentiveJourneyEarnings: HighPrecMoney
+    totalTipAmount: HighPrecMoney
     totalValidActivatedRides: Int
     totalReferralCounts: Int
     totalPayoutAmountPaid: Maybe HighPrecMoney
@@ -82,6 +83,7 @@ DriverStats:
     totalReferralCounts: Maybe Int
     totalPayoutEarnings: Maybe HighPrecMoney
     totalIncentiveJourneyEarnings: Maybe HighPrecMoney
+    totalTipAmount: Maybe HighPrecMoney
     validDriverCancellationTagCount: Maybe Int
     validCustomerCancellationTagCount: Maybe Int
     safetyPlusRideCount: Maybe Int
@@ -103,6 +105,7 @@ DriverStats:
     rating: Storage.Queries.Transformers.DriverStats.getRating totalRatings totalRatingScore|EM
     totalPayoutEarnings: Storage.Queries.Transformers.DailyStats.getHighPrecMoney|I
     totalIncentiveJourneyEarnings: Storage.Queries.Transformers.DailyStats.getHighPrecMoney|I
+    totalTipAmount: Kernel.Prelude.fromMaybe 0|I
     totalValidActivatedRides: Kernel.Prelude.fromMaybe 0|I
     totalReferralCounts: Kernel.Prelude.fromMaybe 0|I
     validDriverCancellationTagCount: Kernel.Prelude.fromMaybe 0|I
@@ -131,6 +134,7 @@ DriverStats:
     totalPayoutEarnings: Kernel.Prelude.Just|I
     totalPayoutEarningsAmount:  Kernel.Prelude.Just|I
     totalIncentiveJourneyEarnings: Kernel.Prelude.Just|I
+    totalTipAmount: Kernel.Prelude.Just|I
     totalValidActivatedRides: Kernel.Prelude.Just|I
     totalReferralCounts: Kernel.Prelude.Just|I
     validDriverCancellationTagCount: Kernel.Prelude.Just|I

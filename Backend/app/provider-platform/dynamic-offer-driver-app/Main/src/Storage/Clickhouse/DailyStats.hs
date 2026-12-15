@@ -19,6 +19,7 @@ data DailyStatsT f = DailyStatsT
     numRides :: C f Int,
     cancellationCharges :: C f Kernel.Types.Common.HighPrecMoney,
     bonusEarnings :: C f Kernel.Types.Common.HighPrecMoney,
+    tipAmount :: C f (Maybe Kernel.Types.Common.HighPrecMoney),
     -- CH stores seconds as Int; helpers return Int (avoids ClickhouseValue Seconds orphan).
     onlineDuration :: C f (Maybe Int)
   }
@@ -38,6 +39,7 @@ dailyStatsTTable =
       numRides = "num_rides",
       cancellationCharges = "cancellation_charges",
       bonusEarnings = "bonus_earnings",
+      tipAmount = "tip_amount",
       onlineDuration = "online_duration"
     }
 
@@ -95,8 +97,9 @@ aggregatePeriodStatsWithBoundaries driverId' fromDateU toDateU period showGrossF
                 rides = CH.sum_ ds.numRides
                 cancellationCharges = CH.sum_ ds.cancellationCharges
                 bonusEarnings = CH.sum_ ds.bonusEarnings
+                tips = CH.sum_ (CH.ifNull_ ds.tipAmount (CH.valColumn 0))
              in CH.groupBy (ds.driverId, periodStart') $ \(driverId, periodStart) ->
-                  (driverId, periodStart, earnings, distance, rides, cancellationCharges, bonusEarnings)
+                  (driverId, periodStart, earnings, distance, rides, cancellationCharges, bonusEarnings, tips)
         )
         $ CH.filter_
           ( \ds ->
@@ -105,7 +108,7 @@ aggregatePeriodStatsWithBoundaries driverId' fromDateU toDateU period showGrossF
                 CH.&&. ds.merchantLocalDate <=. toDateU
           )
           (CH.all_ @CH.APP_SERVICE_CLICKHOUSE dailyStatsTTable)
-  pure $ mkEarningsBar <$> res
+  pure $ (\(driverId, periodStart, earnings, distance, rides, cancellationCharges, bonusEarnings, tips) -> mkEarningsBar (driverId, periodStart, earnings + tips, distance, rides, cancellationCharges, bonusEarnings)) <$> res
 
 -- | Per-driver total rides in [fromDate, toDate] (one scan; bucket in memory).
 sumNumRidesByDriverBetween ::
