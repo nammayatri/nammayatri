@@ -31,5 +31,7 @@ tests =
       testCase "no saved list (an old app) supports nothing" $
         hasClientFeature STOP_EDITS Nothing @?= False,
       testCase "names are matched exactly, case included" $
-        hasClientFeature STOP_EDITS (Just ["stop_edits"]) @?= False
+        hasClientFeature STOP_EDITS (Just ["stop_edits"]) @?= False,
+      testCase "an app with the bulk go-online handler is told apart from one without" $
+        map (hasClientFeature BACKEND_SET_ONLINE) [Just ["STOP_EDITS", "BACKEND_SET_ONLINE"], Just ["STOP_EDITS"]] @?= [True, False]
     ]

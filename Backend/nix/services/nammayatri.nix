@@ -1708,13 +1708,15 @@ in
               # Tightened: ~60s of consecutive failures past initial_delay → kill
               # + restart (was ~210s). Haskell + migrations get a 90s startup
               # window before liveness starts checking.
+              # TEMP: 600s so a slow shared devbox can finish the ~430 startup
+              # migrations instead of being killed mid-migration and restarting them.
               liveness_probe = {
                 http_get = {
                   host = "127.0.0.1";
                   port = ports.dynamic-offer-driver-app-internal;
                   path = "/ui";
                 };
-                initial_delay_seconds = 90;
+                initial_delay_seconds = 600;
                 period_seconds = 10;
                 failure_threshold = 6;
                 timeout_seconds = 5;
