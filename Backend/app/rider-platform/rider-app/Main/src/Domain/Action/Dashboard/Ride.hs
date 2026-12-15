@@ -97,6 +97,8 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrderOffer as QPaymentOrderO
 import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
+import Kernel.Beam.Functions (runInDashboardDb)
+import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import SharedLogic.DriverNumber (getDriverMobileNumber)
@@ -299,6 +301,11 @@ buildRideListItem QRide.RideItem {..} = do
   customerPhoneNo <- mapM decrypt person.mobileNumber
   driverPhoneNo <- fromMaybe "" <$> getDriverMobileNumber ride
   let fareProductType = mkFareProductType bookingDetails
+  dashboardAgentName <- case dashboardAgentId of
+    Just agentId -> do
+      mbDashboardPerson <- runInDashboardDb $ QDashboardPerson.findById (Id agentId)
+      pure $ fmap (\p -> p.firstName <> " " <> p.lastName) mbDashboardPerson
+    Nothing -> pure Nothing
   pure
     Common.RideListItem
       { rideShortId = coerce @(ShortId DRide.Ride) @(ShortId Common.Ride) ride.shortId,
@@ -314,6 +321,9 @@ buildRideListItem QRide.RideItem {..} = do
         fareProductType = fareProductType,
         tripCategory = getTripCategory tripCategory fareProductType,
         isSafetyPlus = ride.isSafetyPlus,
+        isDashboardRequest = isDashboardRequest,
+        dashboardAgentId = dashboardAgentId,
+        dashboardAgentName = dashboardAgentName,
         ..
       }
 
@@ -450,6 +460,11 @@ rideInfo merchantId mbLanguage reqRideId = do
   let fareProductType = mkFareProductType booking.bookingDetails
   mbSos <- SafetyCQSos.findByRideId (cast ride.id)
   let mbSosId = (cast @SafetyDSos.Sos @Dashboard.Common.Sos . (.id)) <$> mbSos
+  dashboardAgentName <- case booking.dashboardAgentId of
+    Just agentId -> do
+      mbDashboardPerson <- runInDashboardDb $ QDashboardPerson.findById (Id agentId)
+      pure $ fmap (\p -> p.firstName <> " " <> p.lastName) mbDashboardPerson
+    Nothing -> pure Nothing
   -- The card the ride was charged to, found the same way as for the rider's own booking screen. A cash ride has
   -- no payment order, so no card.
   mbPaymentOrder <- B.runInReplica $ QPaymentOrder.findByDomainEntityId ride.id.getId
@@ -516,7 +531,10 @@ rideInfo merchantId mbLanguage reqRideId = do
         isScheduled = booking.isScheduled,
         customerId = Just (cast booking.riderId),
         paymentStatus = Just ride.paymentStatus,
-        cardInfo = (\card -> Common.RideCardDetails {cardBrand = card.cardBrand, cardType = card.cardType, cardLastFourDigits = card.cardLastFourDigits}) <$> mbCardInfo
+        cardInfo = (\card -> Common.RideCardDetails {cardBrand = card.cardBrand, cardType = card.cardType, cardLastFourDigits = card.cardLastFourDigits}) <$> mbCardInfo,
+        isDashboardRequest = booking.isDashboardRequest,
+        dashboardAgentId = booking.dashboardAgentId,
+        dashboardAgentName = dashboardAgentName
       }
 
 getRideOfferInfo :: Maybe Language -> DB.Booking -> DRide.Ride -> DP.Person -> Flow (Maybe Common.RideOfferInfo)
