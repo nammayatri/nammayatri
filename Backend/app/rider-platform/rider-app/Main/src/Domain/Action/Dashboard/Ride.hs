@@ -60,6 +60,7 @@ import Domain.Types.LocationAddress
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.OfferEntity as DOfferEntity
 import qualified Domain.Types.Person as DP
+import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified Domain.Types.PersonFlowStatus as DPFS
 import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
@@ -68,7 +69,6 @@ import qualified Domain.Types.SearchRequest as Fields
 import Domain.Types.TranslationKey (textAsReceived)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
-import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.Beam.Functions as B
 import Kernel.External.Encryption
 import qualified Kernel.External.Maps as Maps
@@ -107,6 +107,7 @@ import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Ride
+import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
@@ -304,7 +305,7 @@ buildRideListItem QRide.RideItem {..} = do
   dashboardAgentName <- case dashboardAgentId of
     Just agentId -> do
       mbDashboardPerson <- runInDashboardDb $ QDashboardPerson.findById (Id agentId)
-      pure $ fmap (\p -> p.firstName <> " " <> p.lastName) mbDashboardPerson
+      pure $ fmap (\(p :: DDashboardPerson.Person) -> p.firstName <> " " <> p.lastName) mbDashboardPerson
     Nothing -> pure Nothing
   pure
     Common.RideListItem
@@ -463,7 +464,7 @@ rideInfo merchantId mbLanguage reqRideId = do
   dashboardAgentName <- case booking.dashboardAgentId of
     Just agentId -> do
       mbDashboardPerson <- runInDashboardDb $ QDashboardPerson.findById (Id agentId)
-      pure $ fmap (\p -> p.firstName <> " " <> p.lastName) mbDashboardPerson
+      pure $ fmap (\(p :: DDashboardPerson.Person) -> p.firstName <> " " <> p.lastName) mbDashboardPerson
     Nothing -> pure Nothing
   -- The card the ride was charged to, found the same way as for the rider's own booking screen. A cash ride has
   -- no payment order, so no card.
