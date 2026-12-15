@@ -93,6 +93,9 @@ type API =
     :> QueryParam
          "status"
          Domain.Types.TicketBooking.BookingStatus
+    :> QueryParam
+         "vendorBookingId"
+         Data.Text.Text
     :> Get
          '[JSON]
          [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
@@ -345,8 +348,9 @@ getTicketBookingsV2 ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Domain.Types.TicketBooking.BookingStatus ->
+  Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
-getTicketBookingsV2 auth limit offset status = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketBookingsV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset status
+getTicketBookingsV2 auth limit offset status vendorBookingId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketBookingsV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset status vendorBookingId
 
 getTicketBookingsDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

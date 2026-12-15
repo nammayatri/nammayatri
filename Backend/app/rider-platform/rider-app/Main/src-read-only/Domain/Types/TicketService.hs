@@ -38,6 +38,7 @@ data TicketService = TicketService
     serviceDetails :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     shortDesc :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     subPlaceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace),
+    vendorId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
     createdAt :: Kernel.Prelude.UTCTime,

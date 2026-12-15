@@ -32,6 +32,7 @@ data TicketBookingT f = TicketBookingT
     ticketPlaceId :: B.C f Kernel.Prelude.Text,
     ticketSubPlaceId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     updatedAt :: B.C f Kernel.Prelude.UTCTime,
+    vendorBookingId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     vendorSplitDetails :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     visitDate :: B.C f Data.Time.Day,
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)
@@ -44,6 +45,6 @@ instance B.Table TicketBookingT where
 
 type TicketBooking = TicketBookingT Identity
 
-$(enableKVPG ''TicketBookingT ['id] [['personId], ['shortId]])
+$(enableKVPG ''TicketBookingT ['id] [['personId], ['shortId], ['vendorBookingId]])
 
 $(mkTableInstances ''TicketBookingT "ticket_booking")
