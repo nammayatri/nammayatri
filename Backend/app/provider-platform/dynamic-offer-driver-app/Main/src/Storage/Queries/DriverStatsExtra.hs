@@ -55,6 +55,7 @@ createInitialDriverStats currency distanceUnit driverId = do
             isValidRating = Just False,
             totalPayoutEarnings = 0.0,
             totalIncentiveJourneyEarnings = 0.0,
+            totalTipAmount = 0.0,
             totalPayoutAmountPaid = Nothing,
             totalValidActivatedRides = 0,
             totalReferralCounts = 0,
@@ -200,6 +201,17 @@ setCancelledRidesCountAndIncrementEarningsMissed (Id driverId') cancelledCount m
           Se.Set BeamDS.earningsMissedAmount $ Just (ds.earningsMissed + missedEarning)
         ]
         [Se.Is BeamDS.driverId (Se.Eq driverId')]
+
+updateTotalTipAmountByDelta :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> HighPrecMoney -> m ()
+updateTotalTipAmountByDelta (Id driverId') tipAmountDelta = do
+  now <- getCurrentTime
+  res <- findOneWithKV [Se.Is BeamDS.driverId (Se.Eq driverId')]
+  whenJust res $ \ds ->
+    updateOneWithKV
+      [ Se.Set BeamDS.updatedAt now,
+        Se.Set BeamDS.totalTipAmount $ Just (max 0 (ds.totalTipAmount + tipAmountDelta))
+      ]
+      [Se.Is BeamDS.driverId (Se.Eq driverId')]
 
 incrementTotalEarningsAndBonusEarnedAndLateNightTrip :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> HighPrecMoney -> HighPrecMoney -> HighPrecMoney -> Int -> m ()
 incrementTotalEarningsAndBonusEarnedAndLateNightTrip (Id driverId') increasedEarning increasedGrossEarning increasedBonus tripCount = do

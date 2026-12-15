@@ -45,6 +45,7 @@ data DriverStats = DriverStats
     totalReferralCounts :: Kernel.Prelude.Int,
     totalRides :: Kernel.Prelude.Int,
     totalRidesAssigned :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    totalTipAmount :: Kernel.Types.Common.HighPrecMoney,
     totalValidActivatedRides :: Kernel.Prelude.Int,
     updatedAt :: Kernel.Prelude.UTCTime,
     validCancellationTagsStatsStartDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,

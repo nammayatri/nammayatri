@@ -127,7 +127,7 @@ getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
   feedbackBadgeList <- B.runInReplica $ QFB.findByDriverId person.id
   totalUsersRated <- B.runInReplica $ QRating.findAllRatingUsersCountByPerson driverId
   mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing
-  let shownTotalEarnings = if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then driverStats.totalGrossEarnings else driverStats.totalEarnings
+  let shownTotalEarnings = (if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then driverStats.totalGrossEarnings else driverStats.totalEarnings) + driverStats.totalTipAmount
 
   let driverSummary =
         DriverInfo.DriverSummary

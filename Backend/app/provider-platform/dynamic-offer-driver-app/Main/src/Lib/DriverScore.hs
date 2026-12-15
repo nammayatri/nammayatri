@@ -388,6 +388,7 @@ createDriverStat currency distanceUnit driverId = do
             isValidRating = Just False,
             totalPayoutEarnings = 0.0,
             totalIncentiveJourneyEarnings = 0.0,
+            totalTipAmount = sum (map (fromMaybe 0 . (.tipAmount)) completedRides),
             totalPayoutAmountPaid = Nothing,
             totalValidActivatedRides = 0,
             totalReferralCounts = 0,

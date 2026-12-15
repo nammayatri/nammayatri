@@ -47,6 +47,7 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.DailyStats as QDailyStats
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.DriverStatsExtra as QDriverStats
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Tools.ActorInfo as ActorInfo
@@ -75,6 +76,7 @@ populateTipAmount rideId tipAmount apiKey = ActorInfo.withRequestIdActorInfo $ d
   case mbDailyStats of
     Just stats -> QDailyStats.updateTipAmountByDriverId (max 0 $ stats.tipAmount + tipAmountDelta) ride.driverId (utctDay localTime)
     Nothing -> logError $ "DailyStats not found during updation of tip amount for driverId : " <> show ride.driverId
+  QDriverStats.updateTotalTipAmountByDelta (cast ride.driverId) tipAmountDelta
 
   -- Void prior invoice document (only); preserve original ledger entries.
   -- Append Tips ledger entry; mint a new invoice that re-links original entries + the new Tips entry.

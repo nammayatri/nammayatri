@@ -139,3 +139,8 @@ ALTER TABLE atlas_driver_offer_bpp.driver_stats ADD COLUMN total_incentive_journ
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.driver_stats ADD COLUMN total_gross_earnings double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_stats ADD COLUMN total_tip_amount double precision ;

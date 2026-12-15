@@ -57,7 +57,7 @@ mkRideSummaryList :: Bool -> [DDS.DailyStats] -> [DriverRideSummaryResp]
 mkRideSummaryList showGrossFares =
   map
     ( \x ->
-        let shownEarnings = if showGrossFares then x.totalGrossEarnings else x.totalEarnings
+        let shownEarnings = (if showGrossFares then x.totalGrossEarnings else x.totalEarnings) + x.tipAmount
          in DriverRideSummaryResp
               { earnings = roundToIntegral shownEarnings,
                 earningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' x.currency shownEarnings) x.currency,
