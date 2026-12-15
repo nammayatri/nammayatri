@@ -1471,8 +1471,8 @@ grantOnePassPointsIfApplicable ::
 grantOnePassPointsIfApplicable term =
   FRFSPassOverride.pointsConfigForPayment term >>= \case
     Nothing -> pure ()
-    Just _ ->
-      PassPoints.grantPoints term >>= \case
+    Just pointsConfig ->
+      PassPoints.grantPoints term (DPassOverrideConfig.grantedPoints pointsConfig) >>= \case
         Left err -> logError $ "Pass: One Pass grant refused termId=" <> term.id.getId <> " err=" <> show err
         Right _ -> pure ()
 

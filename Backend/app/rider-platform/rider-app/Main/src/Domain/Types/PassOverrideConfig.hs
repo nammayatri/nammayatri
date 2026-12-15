@@ -20,8 +20,9 @@ data OverrideBenefitEntry
     PointsBenefit PointsBenefitConfig
   deriving (Generic, Show, Eq, ToSchema)
 
--- | One Pass. The granted amount is deliberately absent: it is always the term's own @amount@, so
--- that granted-equals-paid cannot be broken by a catalog row.
+-- | One Pass. The grant defaults to the term's own @amount@, so granted-equals-paid holds unless a
+-- row deliberately overrides it with @granted_points@ (a launch price below face value, or a cheap
+-- sandbox purse). An override makes Revenue and RideCredit stop netting to zero for that term.
 --
 -- Carries no service tiers. Unlike a route pass, One Pass is not priced against a tier — a bus
 -- ticket's tier comes from the vehicle the rider boards, and metro and subway have one tier each.
@@ -29,6 +30,9 @@ data PointsBenefitConfig = PointsBenefitConfig
   { -- | Modes this purse may buy tickets for. A pass for every mode lists them all; empty is
     -- rejected by 'validateEntry' rather than silently meaning "none".
     applicableVehicleTypes :: [Spec.VehicleCategory],
+    -- | Points credited on grant, when the face value differs from the price paid. 'Nothing' grants
+    -- exactly what the term was bought for.
+    grantedPoints :: Maybe HighPrecMoney,
     -- | Ceiling on any one ticket, so a whole purse cannot drain into a single long-distance fare.
     maxFarePerTicket :: Maybe HighPrecMoney,
     maxTicketsPerBooking :: Maybe Int,

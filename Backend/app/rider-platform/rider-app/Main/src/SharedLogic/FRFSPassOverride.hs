@@ -221,6 +221,8 @@ validatePoints :: PointsBenefitConfig -> Either Text PointsBenefitConfig
 validatePoints config
   | null config.applicableVehicleTypes =
     Left "points: applicable_vehicle_types is empty, so this pass could never buy a ticket"
+  | maybe False (<= 0) config.grantedPoints =
+    Left "points: granted_points must be positive"
   | maybe False (<= 0) config.maxFarePerTicket =
     Left "points: max_fare_per_ticket must be positive"
   | maybe False (<= 0) config.maxTicketsPerBooking =
