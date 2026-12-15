@@ -2843,7 +2843,7 @@ getTicketDashboardAgreement merchant templateName = do
           ( MerchantOperatingCityNotFound $
               "merchantId: " <> merchant.id.getId <> " ,city: " <> show merchant.defaultCity
           )
-  merchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKey merchantOperatingCityId messageKey Nothing >>= fromMaybeM (InvalidRequest "Template not found")
+  merchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOperatingCityId messageKey Nothing Nothing >>= fromMaybeM (InvalidRequest "Template not found")
   return $ Tickets.TicketDashboardAgreementTemplateResp {template = merchantMessage.message}
   where
     getMessageKey = \case

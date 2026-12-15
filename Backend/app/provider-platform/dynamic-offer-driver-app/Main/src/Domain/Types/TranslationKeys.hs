@@ -38,6 +38,7 @@ where
 
 import qualified Dashboard.Common.DriverCoins as DCoins
 import qualified DashboardAlert.Domain.Types.Audience as DAA
+import qualified Data.Text as T
 import qualified Domain.Types.Alert.AlertRequestType as DAlertType
 import qualified Domain.Types.Alert.OnboardingAlertAction as DOAA
 import Domain.Types.DocumentOnboardingStage (DocumentOnboardingStage (..), LegalStructure (..))
@@ -108,6 +109,9 @@ data TranslationKey
   | OfferRedemption_FareSplit FareSplitText
   | -- | Driver-facing reward type word on milestone overlays ({#rewardType#}).
     IncentiveJourney_RewardType DIJC.MilestoneRewardType
+  | -- Untyped: a name held or built by a config row (a cancellation reason, a coin event, a fare
+    -- sub-item). Stored and read under the name as given.
+    Untyped_Key Text
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -158,6 +162,7 @@ instance Show TranslationKey where
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
     OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
     IncentiveJourney_RewardType t -> dotted ["IncentiveJourney", "RewardType", keyName t]
+    Untyped_Key name -> T.unpack name
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -261,6 +266,7 @@ instance IsTranslationKey TranslationKey where
     OfferRedemption_Message _ -> Nothing
     OfferRedemption_FareSplit _ -> Nothing
     IncentiveJourney_RewardType _ -> Nothing
+    Untyped_Key _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =
@@ -547,6 +553,9 @@ data DriverPushKey
     DriverPush_ConfigAlert DAlertType.AlertRequestType DAA.DashboardAccessType
   | -- Alerts a bus trip raises to its fleet owner (the bell row and the push), by alert type
     DriverPush_FleetAlert DAlertType.AlertRequestType
+  | -- Untyped: a push name held by a config row (a scheduled notification, a nudge stage) or built
+    -- from what another service sends. Read under the name as given.
+    DriverPush_Untyped Text
   deriving stock (Eq, Generic)
 
 instance Show DriverPushKey where
@@ -556,6 +565,7 @@ instance Show DriverPushKey where
     DriverPush_IssueStatus status -> dotted ["DriverPush", "IssueStatus", keyName status]
     DriverPush_ConfigAlert requestType audience -> dotted ["DriverPush", "ConfigAlert", keyName requestType, keyName audience]
     DriverPush_FleetAlert requestType -> dotted ["DriverPush", "FleetAlert", keyName requestType]
+    DriverPush_Untyped name -> T.unpack name
     k -> dottedConstructorName k
 
 instance IsTranslationKey DriverPushKey where
@@ -802,6 +812,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Safety_LiveTrackingStopped -> Just "LIVE_TRACKING_STOPPED"
     DriverPush_ConfigAlert requestType audience -> Just ("CONFIG_ALERT_" <> configAlertRequestText requestType <> "_" <> keyName audience)
     DriverPush_FleetAlert _ -> Nothing
+    DriverPush_Untyped _ -> Nothing
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
 -- sender passes in code, so the row only carries the texts. Nothing for keys whose sender takes

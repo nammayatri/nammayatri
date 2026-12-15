@@ -12,17 +12,23 @@ import qualified Domain.Action.UI.RentalDetails as DRentalDetails
 import qualified Domain.Action.UI.SpecialZoneQuote as USpecialZoneQuote
 import Domain.Types.BppDetails as DBppDetails
 import qualified Domain.Types.DriverOffer as DDriverOffer
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Quote
 import Domain.Types.QuoteBreakup
 import Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.SpecialZoneQuote as DSpecialZoneQuote
+import Domain.Types.TranslationKey (KeyText, hasTextInUserLanguage, storedText)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTC
+import Kernel.External.Types (Language)
 import Kernel.Prelude
 import Kernel.Types.Common
 import Kernel.Types.Id
+import Kernel.Utils.Common (CacheFlow)
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Settlement as Settlement
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Tools.JSON as J
 import qualified Tools.Schema as S
 
@@ -145,3 +151,18 @@ mkQuoteAPIDetails grossRate tollCharges = \case
 
 mkQAPIEntityList :: Applicative m => Maybe PaymentCharge.PaymentChargeDetails -> [Quote] -> [DBppDetails.BppDetails] -> [Bool] -> m [QuoteAPIEntity]
 mkQAPIEntityList mbPaymentCharge quotes bppDetailList isValueAddNPList = pure (zipWith3 (makeQuoteAPIEntity mbPaymentCharge) quotes bppDetailList isValueAddNPList)
+
+-- | The text of a service tier (its name or short description). Ops may have translated it under
+-- the English text itself, so the order is:
+--
+-- 1. the keyed row in the reader's language;
+-- 2. the row stored under the English text;
+-- 3. the keyed English row.
+--
+-- The English text is read as a name only when step 1 finds nothing.
+findServiceTierText :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> RiderTranslationKey -> Text -> m KeyText
+findServiceTierText cityId language key text = do
+  keyed <- CQTranslations.findTextByKey cityId (Just language) key
+  if hasTextInUserLanguage keyed
+    then pure keyed
+    else (\underText -> if isJust (storedText underText) then underText else keyed) <$> CQTranslations.findTextByKey cityId (Just language) (Untyped_Key text)

@@ -55,6 +55,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MonetaryRewardConfig as DWC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DR
+import Domain.Types.TranslationKey (storedText)
 import qualified Domain.Types.TranslationKeys as TK
 import Domain.Types.TransporterConfig
 import Domain.Types.VehicleCategory as DTV
@@ -670,7 +671,7 @@ sendCoinsNotificationV3 merchantOpCityId driverId coinsValue (DCT.MetroRideCompl
   B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
     let language = fromMaybe L.ENGLISH driver.language
         entityData = Notify.CoinsNotificationData {coins = coinsValue, event = DCT.MetroRideCompleted metroRideType Nothing}
-     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_MetroMessage metroRideType) >>= processMessage driver entityData
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_MetroMessage metroRideType)) >>= processMessage driver entityData
   where
     processMessage driver entityData mbCoinsMessage =
       case mbCoinsMessage of
@@ -687,7 +688,7 @@ sendCoinsNotificationV2 :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFl
 sendCoinsNotificationV2 merchantOpCityId driverId amount coinsValue (DCT.BulkUploadFunctionV2 messageKey) = do
   B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
     let language = fromMaybe L.ENGLISH driver.language
-     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message messageKey) >>= processMessage driver amount
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message messageKey)) >>= processMessage driver amount
   where
     processMessage driver amount' mbCoinsMessage =
       case mbCoinsMessage of
@@ -708,7 +709,7 @@ sendCoinsNotification merchantOpCityId driverId coinsValue eventFunction =
     let language = fromMaybe L.ENGLISH driver.language
         queryType = if coinsValue > 0 then CoinAdded else CoinSubtracted
         entityData = Notify.CoinsNotificationData {coins = coinsValue, event = eventFunction}
-     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message queryType) >>= processMessage driver entityData
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message queryType)) >>= processMessage driver entityData
   where
     processMessage driver entityData mbCoinsMessage =
       case mbCoinsMessage of

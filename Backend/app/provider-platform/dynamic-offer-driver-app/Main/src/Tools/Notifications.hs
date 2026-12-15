@@ -142,7 +142,7 @@ import Domain.Types.RegistrationToken as RegToken
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.SearchTry
 import Domain.Types.ServiceTierType
-import Domain.Types.TranslationKey (PushName, TranslatedText, legacyOrKeyName, parseKey, pushNameText, untypedPushName)
+import Domain.Types.TranslationKey (TranslatedText, legacyOrKeyName, parseKey, storedText)
 import Domain.Types.TranslationKeys (DriverPushKey (..), PushWord (..), TranslationKey (..))
 import Domain.Types.Trip as Trip
 import qualified Domain.Types.TripTransaction as DTT
@@ -402,7 +402,7 @@ notifySoftBlocked person entity =
     Just pushKey -> do
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
       let language = fromMaybe ENGLISH person.language
-      blockedSTiers <- T.intercalate ", " <$> forM entity.blockedSTiers (\tier -> fromMaybe (show tier) <$> CQTranslations.findTextByKey (Just person.merchantOperatingCityId) language (ServiceTier_Name tier))
+      blockedSTiers <- T.intercalate ", " <$> forM entity.blockedSTiers (\tier -> fromMaybe (show tier) . storedText <$> CQTranslations.findTextByKey (Just person.merchantOperatingCityId) language (ServiceTier_Name tier))
       dynamicFCMNotifyPerson
         person.merchantOperatingCityId
         person.id
@@ -1691,9 +1691,9 @@ notifyOnRideStarted ride booking = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let merchantOperatingCityId = person.merchantOperatingCityId
   merchantOperatingCity <- CQMOC.findById merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOperatingCityId.getId)
-  offerAdjective <- fromMaybe (if merchantOperatingCity.language == KANNADA then "sakkath" else "great") <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) (fromMaybe ENGLISH person.language) (PushValue_Word OfferAdjective)
+  offerAdjective <- fromMaybe (if merchantOperatingCity.language == KANNADA then "sakkath" else "great") . storedText <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) (fromMaybe ENGLISH person.language) (PushValue_Word OfferAdjective)
   let notificationKey = if isAirConditioned then DriverPush_Ride_StartedAc else DriverPush_Ride_Started
-  mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlowByKey merchantOperatingCityId notificationKey (Just ride.tripCategory) Nothing person.language booking.configInExperimentVersions >>= fromMaybeM (InternalError "MerchantPushNotification not found for notifyOnRideStarted")
+  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId notificationKey (Just ride.tripCategory) Nothing person.language (Just booking.configInExperimentVersions) >>= fromMaybeM (InternalError "MerchantPushNotification not found for notifyOnRideStarted")
   let dynamicParams = [("offerAdjective", offerAdjective)]
   notifyDriverWithProviders merchantOperatingCityId Notification.TRIP_STARTED (pushContentOfRow mbMerchantPN dynamicParams) person person.deviceToken (Just ride.id) EmptyDynamicParam
 
@@ -2264,13 +2264,13 @@ sendSystemChatMessage ::
   ) =>
   Id DMOC.MerchantOperatingCity ->
   Person ->
-  PushName ->
+  DriverPushKey ->
   Id DRide.Ride ->
   [Text] ->
   m ()
-sendSystemChatMessage merchantOpCityId driver pushName rideId chatSuggestions' = do
-  let messageKey = pushNameText pushName
-  mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId pushName Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
+sendSystemChatMessage merchantOpCityId driver pushKey rideId chatSuggestions' = do
+  let messageKey = legacyOrKeyName pushKey
+  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId pushKey Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
   case mbMerchantPN of
     Nothing -> logWarning $ "No merchant_push_notification row found for system chat message key: " <> messageKey
     Just merchantPN -> do
@@ -2412,7 +2412,7 @@ notifyTicketCreated ::
   m ()
 notifyTicketCreated merchantOpCityId driver category = do
   let notifKey = "TICKET_CREATED_" <> T.intercalate "_" (T.words (T.toUpper category))
-  mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId (untypedPushName notifKey) Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
+  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId (DriverPush_Untyped notifKey) Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
   when (isNothing mbMerchantPN) $ logError $ "MISSED_FCM - " <> notifKey
   whenJust mbMerchantPN $ \merchantPN -> do
-    notifyDriverWithProviders merchantOpCityId Notification.DRIVER_NOTIFY (prebuiltPushContent merchantPN.title merchantPN.body) driver driver.deviceToken Nothing EmptyDynamicParam
+    notifyDriverWithProviders merchantOpCityId Notification.DRIVER_NOTIFY (pushContentOfRow merchantPN []) driver driver.deviceToken Nothing EmptyDynamicParam

@@ -4634,7 +4634,7 @@ acceptDriverRequest merchant merchantOpCityId transporterConfig driver fleetDriv
       SA.notifyOnFleetSubscriptionActivated merchantOpCityId driver fleetOwnerId
   mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Driver_FleetRequestApproved Nothing Nothing driver.language Nothing
   whenJust mbMerchantPN $ \merchantPN -> do
-    let notification = Notification.mkNotifReq driverId.getId (Notification.prebuiltPushContent merchantPN.title merchantPN.body)
+    let notification = Notification.mkNotifReq driverId.getId (Notification.pushContentOfRow merchantPN [])
     Notification.notifyDriverOnEvents merchantOpCityId driverId driver.deviceToken notification merchantPN.fcmNotificationType
 
 postDriverFleetDriverChangeFleetOwner ::

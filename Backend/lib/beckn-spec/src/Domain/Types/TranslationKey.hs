@@ -13,36 +13,47 @@
 -}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 
--- | Code-owned text keys.
+-- | Translation keys: every user-facing string the backend looks up by name is one constructor
+-- of a key type.
 --
--- Every user-facing string the backend looks up by name is one constructor of a key type.
--- The constructor is @Domain_Field Value@ and its 'show' is the stored form @Domain.Field.Value@,
--- so the database, the dashboard and the code all spell a key the same way. A key that replaced
--- an older free-text name keeps that name as its 'legacyKeyName', and a lookup asks for both.
+-- * Typed key: the constructor is @Domain_Field Value@ and its 'show' is the stored form
+--   @Domain.Field.Value@, so the database, the dashboard and the code spell a key the same way.
+-- * Legacy name: a key that replaced an older free-text name keeps it as its 'legacyKeyName',
+--   and a lookup asks for both.
+-- * Untyped key: a name the code does not own (held by a config row, or sent by another
+--   service). Its 'show' is the name as given. Never built from a string literal.
 module Domain.Types.TranslationKey
-  ( IsTranslationKey (..),
+  ( -- * Keys
+    IsTranslationKey (..),
     keyName,
     lookupNames,
     legacyOrKeyName,
     dotted,
     dottedConstructorName,
+
+    -- * What a read of a key found
+    KeyText,
+    mkKeyText,
+    storedText,
+    hasTextInUserLanguage,
+
+    -- * The text of an API field
     TranslatedText,
-    translatedTextToText,
-    textReadByKey,
+    translatedTextWithFallback,
+    optionalTranslatedText,
     textAsReceived,
-    PushName,
-    pushNameText,
-    pushNames,
-    untypedPushName,
+    translatedTextToText,
   )
 where
 
+import Control.Applicative ((<|>))
 import qualified Data.Text as T
 import GHC.Generics
 import Kernel.Prelude
 
 class Show k => IsTranslationKey k where
-  -- | Every key the code can produce: the registry and 'parseKey' read it.
+  -- | Every key the code can list; the dashboard editor and 'parseKey' read it. Keys named by free
+  -- text or by data (untyped keys) are not in it.
   allKeys :: [k]
 
   -- | The name the same lookup used before the key became an enum.
@@ -87,40 +98,46 @@ instance (GConstructorName f, GConstructorName g) => GConstructorName (f :+: g) 
 instance Constructor c => GConstructorName (C1 c f) where
   gConstructorName = conName
 
--- | Translatable text, in the reader's language. An API field of this type is filled by reading
--- a translation key through the app's "Storage.CachedQueries.Translations"; a string literal does
--- not fit it. It is sent as the same plain string as 'Text'.
+-- | What a read of a key found: its text in the reader's language, and its English text.
+--
+-- Only each app's "Storage.CachedQueries.Translations" makes one ('mkKeyText'), so text taken
+-- from it always belongs to a key.
+data KeyText = KeyText (Maybe Text) (Maybe Text)
+
+-- | The constructor of 'KeyText', for "Storage.CachedQueries.Translations" only: the
+-- @translation-keys-only@ pre-commit hook rejects it elsewhere.
+mkKeyText :: Maybe Text -> Maybe Text -> KeyText
+mkKeyText = KeyText
+
+-- | The key's text: in the reader's language, else English, else 'Nothing' (the key has no row).
+storedText :: KeyText -> Maybe Text
+storedText (KeyText inLanguage english) = inLanguage <|> english
+
+-- | Whether the read found the key's text in the reader's language ('storedText' is then that text, not the English one).
+hasTextInUserLanguage :: KeyText -> Bool
+hasTextInUserLanguage (KeyText inLanguage _) = isJust inLanguage
+
+-- | Translatable text in the reader's language: the type of an API field a user reads.
+--
+-- * Built from what a key read found ('translatedTextWithFallback', 'optionalTranslatedText'),
+--   or with 'textAsReceived'. Never from a string literal.
+-- * Sent as a plain string, like 'Text'.
 newtype TranslatedText = TranslatedText Text
   deriving stock (Generic)
   deriving newtype (Show, Eq, ToJSON, FromJSON, ToSchema)
 
-translatedTextToText :: TranslatedText -> Text
-translatedTextToText (TranslatedText text) = text
+-- | An API field: the key's text, else the fallback (the code's English, or the text ops typed).
+translatedTextWithFallback :: Text -> KeyText -> TranslatedText
+translatedTextWithFallback fallback = TranslatedText . fromMaybe fallback . storedText
 
--- | The text a key lookup returned. Only "Storage.CachedQueries.Translations" of each app calls it;
--- the @translation-keys-only@ pre-commit hook keeps it there.
-textReadByKey :: Text -> TranslatedText
-textReadByKey = TranslatedText
+-- | An optional API field: the key's text, else the fallback when there is one.
+optionalTranslatedText :: Maybe Text -> KeyText -> Maybe TranslatedText
+optionalTranslatedText fallback = fmap TranslatedText . (<|> fallback) . storedText
 
 -- | For text that comes from outside the code and is shown as given: typed by ops (a gate's own name),
 -- typed by a user, or sent by another service. Never a string literal: translatable text belongs to a key.
 textAsReceived :: Text -> TranslatedText
 textAsReceived = TranslatedText
 
--- | A name a push row (@merchant_push_notification.key@) is looked up by. A push the code sends
--- takes its names from a key ('pushNames'); a string literal does not fit it.
-newtype PushName = PushName Text
-  deriving newtype (Show, Eq)
-
-pushNameText :: PushName -> Text
-pushNameText (PushName text) = text
-
--- | The names a lookup asks for: the key's own name first, then its legacy name.
-pushNames :: IsTranslationKey k => k -> [PushName]
-pushNames = map PushName . lookupNames
-
--- | For a push name that comes from outside the code: held by a config row (a feedback rule, a
--- scheduled notification, a nudge stage) or sent by another service (the BPP's cancellation matrix,
--- a safety alert code). Never a string literal: a push the code names belongs to a key.
-untypedPushName :: Text -> PushName
-untypedPushName = PushName
+translatedTextToText :: TranslatedText -> Text
+translatedTextToText (TranslatedText text) = text

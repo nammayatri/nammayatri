@@ -16,10 +16,8 @@
 module Storage.CachedQueries.Merchant.MerchantPushNotification
   ( create,
     findAllByMerchantOpCityId,
-    findMatchingMerchantPN,
     findAllByMerchantOpCityIdInRideFlow,
     findMatchingMerchantPNByKey,
-    findMatchingMerchantPNInRideFlowByKey,
     clearCache,
     clearCacheById,
   )
@@ -28,7 +26,7 @@ where
 import Control.Applicative ((<|>))
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.MerchantPushNotification
-import Domain.Types.TranslationKey (PushName, lookupNames, pushNameText)
+import Domain.Types.TranslationKey (lookupNames)
 import Domain.Types.TranslationKeys (DriverPushKey)
 import Domain.Types.Trip
 import qualified Kernel.External.Notification as Notification
@@ -50,9 +48,6 @@ create = Queries.create
 findAllByMerchantOpCityId :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Maybe [LYT.ConfigVersionMap] -> m [MerchantPushNotification]
 findAllByMerchantOpCityId id mbConfigVersionMap =
   DynamicLogic.findAllConfigs (cast id) (LYT.DRIVER_CONFIG LYT.MerchantPushNotification) mbConfigVersionMap Nothing (Queries.findAllByMerchantOpCityId id)
-
-findMatchingMerchantPN :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> PushName -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPN merchantOperatingCityId pushName = findMatchingMerchantPNByNames merchantOperatingCityId [pushNameText pushName]
 
 -- | The row for the first of several names of one message: the reader's language wins over
 -- English, and an earlier name over a later one. So a row under a later name in the reader's
@@ -93,14 +88,10 @@ findAllByMerchantOpCityIdInRideFlow :: (CacheFlow m r, EsqDBFlow m r) => Id Merc
 findAllByMerchantOpCityIdInRideFlow id configVersionMap =
   findAllByMerchantOpCityId id (Just configVersionMap)
 
--- | 'findMatchingMerchantPN' for a code-owned key: the row under the key's own name or its
--- legacy name, the reader's language first ('findMatchingMerchantPNByNames').
+-- | The push row of a key: under the key's own name, then its legacy name; the reader's language
+-- first ('findMatchingMerchantPNByNames'). An untyped key has one name.
 findMatchingMerchantPNByKey :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DriverPushKey -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
 findMatchingMerchantPNByKey merchantOperatingCityId key = findMatchingMerchantPNByNames merchantOperatingCityId (lookupNames key)
-
-findMatchingMerchantPNInRideFlowByKey :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DriverPushKey -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe Language -> [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPNInRideFlowByKey merchantOperatingCityId key tripCategory subCategory personLanguage configVersionMap =
-  findMatchingMerchantPNByKey merchantOperatingCityId key tripCategory subCategory personLanguage (Just configVersionMap)
 
 makeMerchantOpCityIdAndMessageKeyAndTripCategory :: Id MerchantOperatingCity -> Text -> Maybe TripCategory -> Text
 makeMerchantOpCityIdAndMessageKeyAndTripCategory id messageKey tripCategory = "CachedQueries:MerchantPushNotification:MerchantOperatingCityId-" <> id.getId <> ":MessageKey-" <> messageKey <> ":TripCategory-" <> show tripCategory

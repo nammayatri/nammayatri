@@ -50,6 +50,7 @@ import Data.Time.Clock (diffUTCTime)
 import qualified Domain.Types.Booking as DBooking
 import Domain.Types.FareBreakup (FareBreakupAPIEntity (..))
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Kernel.External.Types as Lang
 import Kernel.Prelude
@@ -303,7 +304,7 @@ mkFareUpdateInfo bookingId merchantOpCityId mbLanguage input = do
       <> maybe "no fare change shown" showDecision mbFareUpdate
   forM mbFareUpdate $ \fareUpdate -> do
     let language = fromMaybe Lang.ENGLISH mbLanguage
-        getText t = CQTranslations.findTextByKeyWithFallback merchantOpCityId (Just language) (fareUpdateTextKey t) (englishText t)
+        getText t = fromMaybe (englishText t) . storedText <$> CQTranslations.findTextByKey merchantOpCityId (Just language) (fareUpdateTextKey t)
     sentence <- renderFareUpdateText language getText fareUpdate
     -- The text returned: tells a translation-row problem from a logic problem.
     logTagDebug "FareUpdateReason" $ "bookingId=" <> bookingId.getId <> ", language=" <> show language <> ", text=" <> sentence

@@ -2141,7 +2141,7 @@ customerReferralPayout ride currency isValidRide riderConfig person_ merchantId 
               if oldCustomer
                 then RiderPush_Referral_RewardAddVpa
                 else RiderPush_Referral_ReferredByRewardAddVpa
-        mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlowByKey merchantOperatingCityId pnKey Nothing Nothing person.language []
+        mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId pnKey Nothing Nothing person.language Nothing
         whenJust mbMerchantPN $ \merchantPN -> do
           let entityData = Notify.NotifReq {title = merchantPN.title, message = merchantPN.body}
           Notify.notifyPersonOnEvents person entityData merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)

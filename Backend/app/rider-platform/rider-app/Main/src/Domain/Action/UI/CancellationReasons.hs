@@ -20,6 +20,8 @@ import qualified Data.Text as Text
 import qualified Domain.Action.UI.CancelLogic as CancelLogic
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.Person as Person
+import Domain.Types.TranslationKey (translatedTextWithFallback)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import Kernel.Beam.Functions as B
 import qualified Kernel.External.Types as Lang
@@ -51,10 +53,9 @@ getCancellationReasonsForBooking booking mbLang = do
   let merchantOperatingCityId = booking.merchantOperatingCityId
       hasRideAssigned = isJust mbActiveRide
       isAC = fromMaybe False booking.isAirConditioned
-      language = fromMaybe Lang.ENGLISH mbLang
   configs <- CancelLogic.computeCancellationReasons (cast merchantOperatingCityId) hasRideAssigned isAC
   forM configs $ \CancelLogic.CancellationReasonConfig {code, iconUrl} -> do
-    text <- CQTranslations.findTranslatedTextByUntypedKey (cast merchantOperatingCityId) language code (mkDefaultText code)
+    text <- translatedTextWithFallback (mkDefaultText code) <$> CQTranslations.findTextByKey (cast merchantOperatingCityId) mbLang (Untyped_Key code)
     pure $ API.CancellationReasonEntity {code = code, iconUrl = iconUrl, text}
   where
     mkDefaultText :: Text -> Text

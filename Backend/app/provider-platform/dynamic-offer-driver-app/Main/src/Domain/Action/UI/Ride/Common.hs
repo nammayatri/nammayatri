@@ -97,9 +97,8 @@ import qualified Domain.Types.Rating as DRating
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as RD
 import qualified Domain.Types.StopInformation as DSI
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKey (TranslatedText, storedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (EarningsLabel (..), TranslationKey (..))
-import qualified Domain.Types.Translations as Fields
 import qualified Domain.Types.TransporterConfig as DTConf
 import qualified Domain.Types.VehicleVariant as DVeh
 import Environment (Flow)
@@ -610,14 +609,8 @@ buildFootnotes lang booking ride estimatedFareParams finalFareParams mbFreeWaiti
                   Just (UiTrByKey k _) -> [k]
                   Nothing -> [raw.title]
                   _ -> []
-          preferredRows <- catMaybes <$> mapM (CQTranslations.findByUntypedKey (Just ride.merchantOperatingCityId) lang) allKeys
-          fallbackRows <- if lang == KET.ENGLISH then pure [] else catMaybes <$> mapM (CQTranslations.findByUntypedKey (Just ride.merchantOperatingCityId) KET.ENGLISH) allKeys
-          let rows = preferredRows <> fallbackRows
-              (preferred, fallbacks) = partition (\t -> t.language == lang) rows
-              txMap =
-                HM.union
-                  (HM.fromList [(t.messageKey, t.message) | t <- preferred])
-                  (HM.fromList [(t.messageKey, t.message) | t <- fallbacks])
+          texts <- forM allKeys $ \k -> fmap (k,) . storedText <$> CQTranslations.findTextByKey (Just ride.merchantOperatingCityId) lang (Untyped_Key k)
+          let txMap = HM.fromList (catMaybes texts)
           pure $ mapMaybe (resolveRawComponent txMap) rawItems
 
 resolveRawComponent :: HM.HashMap Text Text -> FareUIComponentRaw -> Maybe FareUIComponent
@@ -664,17 +657,17 @@ resolveLabel ::
   KET.Language ->
   EarningsLabel ->
   m (Maybe Text)
-resolveLabel merchantOpCityId lang key = CQTranslations.findTextByKey (Just merchantOpCityId) lang (Earnings_Label key)
+resolveLabel merchantOpCityId lang key = storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) lang (Earnings_Label key)
 
 -- | A configured fare-breakup sub-item key is a name the transporter config holds, so its
--- label is read as an untyped key.
+-- label is read as an untyped key ('Untyped_Key').
 resolveConfiguredLabel ::
   (CacheFlow m r, EsqDBFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
   KET.Language ->
   Text ->
   m (Maybe Text)
-resolveConfiguredLabel merchantOpCityId lang key = fmap (.message) <$> CQTranslations.findByUntypedKey (Just merchantOpCityId) lang key
+resolveConfiguredLabel merchantOpCityId lang key = storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) lang (Untyped_Key key)
 
 data EarningsLabels = EarningsLabels
   { lblAmountPaid :: Maybe Text,
@@ -725,7 +718,7 @@ fixedPriceOfferMessage :: (CacheFlow m r, EsqDBFlow m r) => KET.Language -> DRB.
 fixedPriceOfferMessage language booking ride
   | isJust booking.fixedPriceIncludedCharges && ride.status == DRide.COMPLETED && maybe False (> 0) ride.discountAmount = do
     let mbOfferMessage = (ride.offerDriverMessages >>= decodeMessages) >>= \messages -> Map.lookup (pack (show language)) messages <|> Map.lookup (pack (show KET.ENGLISH)) messages
-    Just <$> maybe (CQTranslations.findTranslatedText (Just ride.merchantOperatingCityId) language (OfferRedemption_Message redemptionMethod) (defaultMessage redemptionMethod)) (pure . textAsReceived) mbOfferMessage
+    Just <$> maybe (translatedTextWithFallback (defaultMessage redemptionMethod) <$> CQTranslations.findTextByKey (Just ride.merchantOperatingCityId) language (OfferRedemption_Message redemptionMethod)) (pure . textAsReceived) mbOfferMessage
   | otherwise = pure Nothing
   where
     redemptionMethod = fromMaybe DOffer.MANUAL_REDEMPTION booking.fixedPriceRedemptionMethod
@@ -738,7 +731,7 @@ fixedPriceOfferMessage language booking ride
 -- | The booking's tier name in the reader's language; with no language, or in a special zone (whose own tier name ops typed), the stored name.
 translatedTierName :: (CacheFlow m r, EsqDBFlow m r) => Maybe KET.Language -> DRB.Booking -> m TranslatedText
 translatedTierName mbLanguage booking = case mbLanguage of
-  Just language | fromMaybe SL.Default booking.area == SL.Default -> CQTranslations.findTranslatedText (Just booking.merchantOperatingCityId) language (ServiceTier_Name booking.vehicleServiceTier) booking.vehicleServiceTierName
+  Just language | fromMaybe SL.Default booking.area == SL.Default -> translatedTextWithFallback booking.vehicleServiceTierName <$> CQTranslations.findTextByKey (Just booking.merchantOperatingCityId) language (ServiceTier_Name booking.vehicleServiceTier)
   _ -> pure (textAsReceived booking.vehicleServiceTierName)
 
 -- | Whether the customer, and whether the driver, bears the payment charge of a ride or booking.

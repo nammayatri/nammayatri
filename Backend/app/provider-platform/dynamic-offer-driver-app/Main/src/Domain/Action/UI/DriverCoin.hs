@@ -31,8 +31,8 @@ import qualified Domain.Types.PayoutConfig as Fields
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Plan as DPlan
 import Domain.Types.PurchaseHistory
+import Domain.Types.TranslationKey (storedText)
 import qualified Domain.Types.TranslationKeys as TK
-import qualified Domain.Types.Translations as Fields
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DVC
@@ -189,7 +189,7 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbO
     Nothing -> pure (coinSummary, Nothing)
   mbCampaignBonusLabel <-
     if any hasCampaignBonusLabel historyRows
-      then Just . fromMaybe (TK.coinLabelText TK.CampaignBonus) <$> CQTranslations.findTextByKey (Just merchantOpCityId) (fromMaybe ENGLISH driver.language) (TK.Coins_Label TK.CampaignBonus)
+      then Just . fromMaybe (TK.coinLabelText TK.CampaignBonus) . storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) (fromMaybe ENGLISH driver.language) (TK.Coins_Label TK.CampaignBonus)
       else pure Nothing
   let coinTransactionHistory = map (toTransactionHistoryItem mbCampaignBonusLabel displayNameByEvent) historyRows
   coinsExpiring <- B.runInReplica $ CHistory.getExpiringCoinsInXDay driverId transporterConfig.coinExpireTime timeDiffFromUtc
@@ -539,8 +539,8 @@ getCoinsInfo (driverId, merchantId, merchantOpCityId) = do
     mapM
       ( \activeConfg -> do
           let id = Text.strip (activeConfg.eventName <> "_" <> (show activeConfg.eventFunction))
-          translation <- CQTranslations.findByUntypedKey (Just merchantOpCityId) language id >>= fromMaybeM (CoinInfoTranslationNotFound id (show language))
-          case Text.splitOn " | " translation.message of
+          translation <- (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Untyped_Key id)) >>= fromMaybeM (CoinInfoTranslationNotFound id (show language))
+          case Text.splitOn " | " translation of
             [title, description] ->
               pure $
                 CoinInfo

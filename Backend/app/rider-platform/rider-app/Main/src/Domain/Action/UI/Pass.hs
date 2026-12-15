@@ -69,7 +69,8 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKey (storedText)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Utils (mapConcurrently)
 import qualified Environment
 import qualified EulerHS.Prelude as EHS
@@ -1044,12 +1045,12 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
-  nameTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey pass.id "name")
-  benefitTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey pass.id "benefitDescription")
-  descriptionTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey pass.id "description")
-  let name = maybe pass.name (Just . (.message)) nameTranslation
-  let benefitDescription = maybe pass.benefitDescription (.message) benefitTranslation
-  let description = maybe pass.description (Just . (.message)) descriptionTranslation
+  nameTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "name"))
+  benefitTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "benefitDescription"))
+  descriptionTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "description"))
+  let name = nameTranslation <|> pass.name
+  let benefitDescription = fromMaybe pass.benefitDescription benefitTranslation
+  let description = descriptionTranslation <|> pass.description
 
   offer <-
     withTryCatch
@@ -1130,13 +1131,13 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let passId = Id.cast purchasedPass.id :: Id.Id DPass.Pass
   let moid = purchasedPass.merchantOperatingCityId
-  nameTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey passId "name")
-  benefitTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey passId "benefitDescription")
-  descriptionTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey passId "description")
+  nameTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "name"))
+  benefitTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "benefitDescription"))
+  descriptionTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "description"))
 
-  let name = maybe purchasedPass.passName (Just . (.message)) nameTranslation
-  let benefitDescription = maybe purchasedPass.benefitDescription (.message) benefitTranslation
-  let description = maybe purchasedPass.passDescription (Just . (.message)) descriptionTranslation
+  let name = nameTranslation <|> purchasedPass.passName
+  let benefitDescription = fromMaybe purchasedPass.benefitDescription benefitTranslation
+  let description = descriptionTranslation <|> purchasedPass.passDescription
   let routeOriginalAmount = do
         payment <- mbPayment
         farePerTicket <- payment.maximumOverrideableFarePerTicket

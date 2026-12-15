@@ -33,7 +33,7 @@ import qualified Domain.Types.SearchReqLocation as DSSL
 import qualified Domain.Types.SearchRequest as DSR
 import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchTry as DST
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.VehicleVariant as DV
 import Kernel.External.Maps.Google.PolyLinePoints
@@ -272,7 +272,7 @@ mkSentEntityKey sReqFDId = "SRFD:SentEntity:" <> sReqFDId.getId
 translatedTierName :: (CacheFlow m r, EsqDBFlow m r) => Language -> DSR.SearchRequest -> SearchRequestForDriver -> m (Maybe TranslatedText)
 translatedTierName language searchRequest sReqFD =
   if fromMaybe SL.Default searchRequest.area == SL.Default
-    then forM sReqFD.vehicleServiceTierName (CQTranslations.findTranslatedText (Just sReqFD.merchantOperatingCityId) language (ServiceTier_Name sReqFD.vehicleServiceTier))
+    then forM sReqFD.vehicleServiceTierName (\fallback -> translatedTextWithFallback fallback <$> CQTranslations.findTextByKey (Just sReqFD.merchantOperatingCityId) language (ServiceTier_Name sReqFD.vehicleServiceTier))
     else pure (textAsReceived <$> sReqFD.vehicleServiceTierName)
 
 getSentEntity :: Redis.HedisFlow m r => SearchRequestForDriver -> m (Maybe SearchRequestForDriverAPIEntity)

@@ -59,7 +59,7 @@ import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Person
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKey (TranslatedText, optionalTranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (AcUsageMessage (..), TranslationKey (..))
 import Domain.Types.TransporterConfig
 import qualified Domain.Types.Vehicle as DVeh
@@ -185,10 +185,10 @@ mkDocumentVerificationConfigAPIEntityWithStage ::
   Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig ->
   Environment.Flow API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigAPIEntity
 mkDocumentVerificationConfigAPIEntityWithStage onboardingStages language verificationProvidersPriorityList config@Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig {..} = do
-  translatedTitle <- CQTranslations.findTranslatedText (Just merchantOperatingCityId) language (Document_Title documentType) title
-  translatedDescription <- CQTranslations.findOptionalTranslatedText (Just merchantOperatingCityId) language (Document_Description documentType) description
+  translatedTitle <- translatedTextWithFallback title <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (Document_Title documentType)
+  translatedDescription <- optionalTranslatedText description <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (Document_Description documentType)
   translatedFields <- traverse (translateDocumentFields merchantOperatingCityId language documentType) documentFields
-  translatedDisableWarning <- forM disableWarning $ CQTranslations.findTranslatedText (Just merchantOperatingCityId) language (Document_DisableWarning documentType)
+  translatedDisableWarning <- forM disableWarning $ \fallback -> translatedTextWithFallback fallback <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (Document_DisableWarning documentType)
   return $
     API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigAPIEntity
       { title = translatedTitle,
@@ -216,8 +216,8 @@ mkOnboardingStageAPIEntity ::
 mkOnboardingStageAPIEntity language config = do
   let Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig {..} = config
   (translatedHint, translatedMedia, translatedGuidelines) <- translateStageTexts language config
-  translatedTitle <- CQTranslations.findTranslatedText (Just merchantOperatingCityId) language (OnboardingStage_Title documentOnboardingStage) title
-  translatedDescription <- CQTranslations.findOptionalTranslatedText (Just merchantOperatingCityId) language (OnboardingStage_Description documentOnboardingStage) description
+  translatedTitle <- translatedTextWithFallback title <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (OnboardingStage_Title documentOnboardingStage)
+  translatedDescription <- optionalTranslatedText description <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (OnboardingStage_Description documentOnboardingStage)
   return $
     API.Types.UI.DriverOnboardingV2.DocumentOnboardingStageAPIEntity
       { stage = documentOnboardingStage,
@@ -233,7 +233,9 @@ mkOnboardingStageAPIEntity language config = do
 -- its key has text, else as configured.
 translateDocumentFields :: (CacheFlow m r, EsqDBFlow m r) => Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Language -> Domain.Types.DocumentVerificationConfig.DocumentType -> [Domain.Types.DocumentVerificationConfig.FieldInfo] -> m [API.Types.UI.DriverOnboardingV2.FieldInfo]
 translateDocumentFields merchantOpCityId language documentType fields = do
-  (textOf, optionalTextOf) <- CQTranslations.findTranslatedTextsCached merchantOpCityId language (SDO.documentFieldKeys documentType fields)
+  texts <- CQTranslations.findTextsByKeysInBatch merchantOpCityId language (SDO.documentFieldKeys documentType fields)
+  let textOf key fallback = translatedTextWithFallback fallback (texts key)
+      optionalTextOf key fallback = optionalTranslatedText fallback (texts key)
   let translate field =
         let fieldId = fromMaybe field.name field.requestKey
             translateImage (mbName, image) =
@@ -263,7 +265,9 @@ translateDocumentFields merchantOpCityId language documentType fields = do
 -- keys have text, else as configured; image and video links untouched.
 translateStageTexts :: (CacheFlow m r, EsqDBFlow m r) => Language -> Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig -> m (Maybe TranslatedText, Maybe [API.Types.UI.DriverOnboardingV2.MediaInfo], Maybe [API.Types.UI.DriverOnboardingV2.ImageInfo])
 translateStageTexts language config = do
-  (textOf, optionalTextOf) <- CQTranslations.findTranslatedTextsCached config.merchantOperatingCityId language (SDO.stageTextKeys config)
+  texts <- CQTranslations.findTextsByKeysInBatch config.merchantOperatingCityId language (SDO.stageTextKeys config)
+  let textOf key fallback = translatedTextWithFallback fallback (texts key)
+      optionalTextOf key fallback = optionalTranslatedText fallback (texts key)
   let translateGuideline (mbName, guideline) =
         API.Types.UI.DriverOnboardingV2.ImageInfo
           { title = maybe (textAsReceived guideline.title) (\name -> textOf (OnboardingStage_GuidelineTitle stage name) guideline.title) mbName,
@@ -283,7 +287,8 @@ translateStageTexts language config = do
 
 mkOnboardingFlowAPIEntity :: Language -> DOFC.DocumentOnboardingFlowConfig -> Environment.Flow API.Types.UI.DriverOnboardingV2.OnboardingFlowAPIEntity
 mkOnboardingFlowAPIEntity language flow = do
-  (textOf, _) <- CQTranslations.findTranslatedTextsCached flow.merchantOperatingCityId language (SDO.onboardingFlowTextKeys flow)
+  texts <- CQTranslations.findTextsByKeysInBatch flow.merchantOperatingCityId language (SDO.onboardingFlowTextKeys flow)
+  let textOf key fallback = translatedTextWithFallback fallback (texts key)
   pure
     API.Types.UI.DriverOnboardingV2.OnboardingFlowAPIEntity
       { vehicleCategory = flow.vehicleCategory,
@@ -663,9 +668,9 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
       translatedName <-
         if inSpecialZone
           then pure (textAsReceived (CQVST.applySpecialZoneName mbSpecialLocationId tier).name)
-          else CQTranslations.findTranslatedText (Just merchantOpCityId) personLanguage (ServiceTier_Name serviceTierType) name
-      translatedShortDescription <- CQTranslations.findOptionalTranslatedText (Just merchantOpCityId) personLanguage (ServiceTier_ShortDescription serviceTierType) shortDescription
-      translatedLongDescription <- CQTranslations.findOptionalTranslatedText (Just merchantOpCityId) personLanguage (ServiceTier_LongDescription serviceTierType) longDescription
+          else translatedTextWithFallback name <$> CQTranslations.findTextByKey (Just merchantOpCityId) personLanguage (ServiceTier_Name serviceTierType)
+      translatedShortDescription <- optionalTranslatedText shortDescription <$> CQTranslations.findTextByKey (Just merchantOpCityId) personLanguage (ServiceTier_ShortDescription serviceTierType)
+      translatedLongDescription <- optionalTranslatedText longDescription <$> CQTranslations.findTextByKey (Just merchantOpCityId) personLanguage (ServiceTier_LongDescription serviceTierType)
       pure
         API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTier
           { name = translatedName,
@@ -692,10 +697,10 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
       then do
         restrictionMessageItem <-
           if not isACAllowedForDriver
-            then CQTranslations.findOptionalTranslatedText (Just merchantOpCityId) personLanguage (AcUsage_Message Restricted) Nothing
+            then optionalTranslatedText Nothing <$> CQTranslations.findTextByKey (Just merchantOpCityId) personLanguage (AcUsage_Message Restricted)
             else
               if isACWorkingForVehicle
-                then CQTranslations.findOptionalTranslatedText (Just merchantOpCityId) personLanguage (AcUsage_Message Working) Nothing
+                then optionalTranslatedText Nothing <$> CQTranslations.findTextByKey (Just merchantOpCityId) personLanguage (AcUsage_Message Working)
                 else return Nothing
         return $
           Just $

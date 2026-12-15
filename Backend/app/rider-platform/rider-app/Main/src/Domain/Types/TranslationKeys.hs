@@ -23,6 +23,7 @@ module Domain.Types.TranslationKeys
 where
 
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified Data.Text as T
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.ServiceTierType as DST
 import Domain.Types.TranslationKey
@@ -78,6 +79,9 @@ data RiderTranslationKey
     StopChange_Error_StopAlreadyReached
   | StopChange_Error_StopTooClose
   | StopChange_Error_StopNotPending
+  | -- Untyped: a name held or built by a config row (a cancellation reason, a pass text), or sent
+    -- by another service. Stored and read under the name as given.
+    Untyped_Key Text
   deriving stock (Eq, Generic)
 
 instance Show RiderTranslationKey where
@@ -87,6 +91,7 @@ instance Show RiderTranslationKey where
     Offer_Title offerId -> dotted ["Offer", "Title", offerId]
     Offer_Description offerId -> dotted ["Offer", "Description", offerId]
     Offer_Tnc offerId -> dotted ["Offer", "Tnc", offerId]
+    Untyped_Key name -> T.unpack name
     k -> dottedConstructorName k
 
 instance IsTranslationKey RiderTranslationKey where
@@ -166,6 +171,7 @@ instance IsTranslationKey RiderTranslationKey where
     Offer_Title offerId -> Just ("OFFER_" <> offerId <> "_title")
     Offer_Description offerId -> Just ("OFFER_" <> offerId <> "_description")
     Offer_Tnc offerId -> Just ("OFFER_" <> offerId <> "_tnc")
+    Untyped_Key _ -> Nothing
 
 -- | Text stored in the rider @merchant_push_notification@ table.
 data RiderPushKey
@@ -266,6 +272,9 @@ data RiderPushKey
   | RiderPush_FavBus_NoBus
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
+  | -- Untyped: a push name held by a config row (a scheduled notification, a feedback rule) or
+    -- sent by another service. Read under the name as given.
+    RiderPush_Untyped Text
   deriving stock (Eq, Generic)
 
 instance Show RiderPushKey where
@@ -273,6 +282,7 @@ instance Show RiderPushKey where
     RiderPush_IssueStatus status -> dotted ["RiderPush", "IssueStatus", keyName status]
     RiderPush_Ride_EditDestError code -> dotted ["RiderPush", "Ride", "EditDestError", keyName code]
     RiderPush_Payment serviceType category -> dotted ["RiderPush", "Payment", keyName serviceType, keyName category]
+    RiderPush_Untyped name -> T.unpack name
     k -> dottedConstructorName k
 
 instance IsTranslationKey RiderPushKey where
@@ -472,6 +482,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_FavBus_Scheduled -> Just "FAV_BUS_REMINDER_SCHEDULED"
     RiderPush_FavBus_NoBus -> Just "FAV_BUS_REMINDER_NO_BUS"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
+    RiderPush_Untyped _ -> Nothing
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
 -- sender passes in code, so the row only carries the texts. Nothing for keys whose sender takes

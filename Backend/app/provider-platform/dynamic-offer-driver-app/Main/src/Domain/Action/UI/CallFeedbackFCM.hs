@@ -4,7 +4,8 @@ import Data.Text hiding (map)
 import qualified Domain.Types.CallFeedbackOptions as Fields
 import qualified Domain.Types.CallStatus as CallStatus
 import qualified Domain.Types.MerchantOperatingCity as MerchantOperatingCity
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKey (storedText)
+import Domain.Types.TranslationKeys (TranslationKey (..))
 import EulerHS.Prelude hiding (id, map, state)
 import Kernel.External.Types (Language)
 import Kernel.Prelude
@@ -33,9 +34,9 @@ makeCallFeedbackEntity callId category merchantOperatingCityId language = do
   optionsText <-
     mapM
       ( \option -> do
-          mbTranslation <- CQTranslations.findByUntypedKey (Just merchantOperatingCityId) language option.messageKey
+          mbTranslation <- storedText <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (Untyped_Key option.messageKey)
           case mbTranslation of
-            Just translation -> return $ Options {messageKey = option.messageKey, message = translation.message}
+            Just translation -> return $ Options {messageKey = option.messageKey, message = translation}
             Nothing -> throwError $ InternalError ("Translation not found for message key: " <> option.messageKey)
       )
       options

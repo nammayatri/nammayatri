@@ -50,7 +50,8 @@ where
 
 import qualified Data.Map.Strict as Map
 import qualified Domain.Types.MerchantOperatingCity as DMOC
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKey (hasTextInUserLanguage, storedText)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment (Flow)
 import qualified Environment as Fields
 import Kernel.External.Types as Lang
@@ -88,12 +89,12 @@ toKernelLanguage = \case
 lookupKey :: Id DMOC.MerchantOperatingCity -> SupportedLanguage -> Text -> Flow (Maybe Text)
 lookupKey mocId lang key = do
   let wantLang = toKernelLanguage lang
-  mRow <- CQTranslations.findByUntypedKeyInTable mocId wantLang key
-  case mRow of
-    Just row | row.language == wantLang -> pure (Just row.message)
-    Just row -> do
-      logError $ "Translations: missing row for key=" <> key <> " language=" <> show lang <> " -- using English fallback (got " <> show row.language <> ")"
-      pure (Just row.message)
+  found <- CQTranslations.findTextByKeyInTable mocId wantLang (Untyped_Key key)
+  case storedText found of
+    Just text | hasTextInUserLanguage found -> pure (Just text)
+    Just english -> do
+      logError $ "Translations: missing row for key=" <> key <> " language=" <> show lang <> " -- using English fallback (got " <> show Lang.ENGLISH <> ")"
+      pure (Just english)
     Nothing -> pure Nothing
 
 -- | Required DB lookup for a wired field — throws 'WhatsappBotTranslationNotFound'

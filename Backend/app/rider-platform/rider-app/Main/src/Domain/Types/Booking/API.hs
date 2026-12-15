@@ -56,6 +56,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as Trip
 import Domain.Types.VehicleVariant (VehicleVariant (..))
@@ -93,6 +94,7 @@ import SharedLogic.DriverNumber (getDriverMobileNumber)
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareUpdateReason as FareUpdate
 import qualified SharedLogic.Offer as SOffer
+import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.Type as SLT
@@ -102,7 +104,6 @@ import qualified Storage.CachedQueries.Exophone as CQExophone
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as QOMSC
 import qualified Storage.CachedQueries.Sos as CQSos
-import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -471,8 +472,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
     person <- QP.findById requesterId >>= fromMaybeM (PersonNotFound requesterId.getId)
     riderMobile <- mapM decrypt person.mobileNumber
     let language = fromMaybe Lang.ENGLISH person.language
-    serviceTierName <- traverse (CQTranslations.findTextByKeyOrUntypedKey booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType)) booking.serviceTierName
-    serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrUntypedKey booking.merchantOperatingCityId language (ServiceTier_ShortDescription booking.vehicleServiceTierType)) booking.serviceTierShortDesc
+    serviceTierName <- traverse (\text -> fromMaybe text . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) text) booking.serviceTierName
+    serviceTierShortDesc <- traverse (\text -> fromMaybe text . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_ShortDescription booking.vehicleServiceTierType) text) booking.serviceTierShortDesc
     let riderName =
           let names = catMaybes [person.firstName, person.middleName, person.lastName]
            in if null names then Nothing else Just $ T.intercalate " " names

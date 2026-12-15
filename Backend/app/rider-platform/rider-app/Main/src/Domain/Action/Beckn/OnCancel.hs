@@ -37,7 +37,7 @@ import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Ride as SRide
 import qualified Domain.Types.RideStatus as SRide
 import qualified Domain.Types.RiderConfig as DRC
-import Domain.Types.TranslationKey (untypedPushName)
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import Environment
 import Environment ()
 import Kernel.Beam.Functions
@@ -112,7 +112,7 @@ onCancel ValidatedBookingCancelledReq {..} = do
   -- rider push for the cancellation consequence, keyed by the matrix row's notification key
   unless abandonedPayScreen $
     whenJust customerCancellationNotificationKey $ \pnKey ->
-      fork "cancellationConsequencePN" $ Notify.notifyCancellationConsequence booking.riderId booking.id.getId [untypedPushName pnKey]
+      fork "cancellationConsequencePN" $ Notify.notifyCancellationConsequence booking.riderId booking.id.getId (RiderPush_Untyped pnKey)
   whenJust mbRide $ \ride -> do
     fareBreakupEntries <- traverse (Common.buildFareBreakupV2 ride.id.getId DFareBreakup.RIDE) fareBreakups
     SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) fareBreakupEntries

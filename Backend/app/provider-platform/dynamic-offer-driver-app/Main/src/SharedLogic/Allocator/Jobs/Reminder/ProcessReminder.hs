@@ -37,6 +37,7 @@ import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Reminder as DR
 import qualified Domain.Types.ReminderConfig as DRC
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (DocumentRejectReason (..), DriverPushKey (..), TranslationKey (..), documentRejectReasonText)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
@@ -838,7 +839,7 @@ sendInspectionOrTrainingNotification reminder driver merchantOpCityId notificati
               else (DriverPush_FleetOwner_DriverRequirementDue, "Driver " <> displayName <> " Required", "Driver " <> driver.firstName <> "'s " <> displayName <> " is due in " <> days <> " days. Please ensure they complete this requirement.")
           -- The requirement is a document type too, so its name row is reused; the English name stays the display name.
           templateParams language = do
-            requirementName <- fromMaybe displayName <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (Document_Name reminder.documentType)
+            requirementName <- fromMaybe displayName . storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (Document_Name reminder.documentType)
             pure [("driverName", driver.firstName), ("documentType", requirementName), ("days", days)]
           entityData = Aeson.object ["driverId" Aeson..= driver.id.getId, "documentType" Aeson..= show @Text notificationType, "isOverdue" Aeson..= isOverdue, "daysBeforeDue" Aeson..= daysBeforeDue]
 

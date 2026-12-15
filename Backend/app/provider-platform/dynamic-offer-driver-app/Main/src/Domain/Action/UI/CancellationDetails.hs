@@ -13,6 +13,8 @@ import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import qualified Domain.Types.Ride
+import Domain.Types.TranslationKey (translatedTextWithFallback)
+import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Environment
 import EulerHS.Prelude hiding (id)
@@ -80,7 +82,7 @@ getRideCancellationDetails (mbDriverId, _merchantId, _merchantOpCityId) rideId =
   let driverLanguage = fromMaybe Language.ENGLISH person.language
       mbReasonCode = (\(CancellationReasonCode code) -> code) <$> mbReasonCodeRaw
   reasonMessage <- forM mbReasonCode $ \code ->
-    CQTranslations.findTranslatedTextByUntypedKey (Just ride.merchantOperatingCityId) driverLanguage code (readableReasonCode code)
+    translatedTextWithFallback (readableReasonCode code) <$> CQTranslations.findTextByKey (Just ride.merchantOperatingCityId) driverLanguage (Untyped_Key code)
 
   -- Cancel time and distance live only on the booking's row. Use them only when that row was
   -- written for this ride, not carried over from an earlier ride of a reallocated booking.

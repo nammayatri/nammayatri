@@ -38,6 +38,7 @@ import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchRequestForDriver as SReqD
 import Domain.Types.SearchTry
 import qualified Domain.Types.ServiceTierType as DST
+import Domain.Types.TranslationKey (translatedTextWithFallback)
 import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TranslationKeys as TK
 import qualified Domain.Types.TransporterConfig as DTC
@@ -661,7 +662,8 @@ mkOfferFareSplit driver booking = case booking.discountAmount of
       isNothing booking.fareSettlementType,
       DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument -> do
       let fareSplitKey = TK.OfferRedemption_FareSplit
-      translated <- CQTranslations.findTranslatedTexts (Just booking.merchantOperatingCityId) (fromMaybe KET.ENGLISH driver.language) (map fareSplitKey [minBound .. maxBound])
+      texts <- CQTranslations.findTextsByKeys (Just booking.merchantOperatingCityId) (fromMaybe KET.ENGLISH driver.language) (map fareSplitKey [minBound .. maxBound])
+      let translated key english = translatedTextWithFallback english (texts key)
       pure $
         Just
           Notify.OfferFareSplit
