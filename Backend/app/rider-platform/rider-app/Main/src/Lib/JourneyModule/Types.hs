@@ -362,7 +362,7 @@ data JourneyFareStatus = FARE_PENDING | FARE_READY | FARE_UNAVAILABLE
 
 data JourneyFareState = JourneyFareState
   { fareStatus :: JourneyFareStatus,
-    isFirstJourney :: Bool,
+    keepVisible :: Bool,
     fareNotAvailableLegIds :: [Id DJL.JourneyLeg]
   }
   deriving stock (Show, Generic)
