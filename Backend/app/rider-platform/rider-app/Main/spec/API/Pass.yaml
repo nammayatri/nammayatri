@@ -54,19 +54,7 @@ types:
 
   StudentPassConfigAPIEntity:
     maxRoutePairs: Int
-    derive: "Show"
-
-  StudentPassRouteCheckReq:
-    passId: Id Pass
-    sourceStopCode: Text
-    destinationStopCode: Text
-    derive: "Show"
-
-  StudentPassRouteCheckResp:
-    serviceable: Bool
-    numberOfStages: Maybe Int
-    routeCodes: "[!Text]"
-    reverseServiceable: Bool
+    details: Maybe StudentPassDetailsAPIEntity
     derive: "Show"
 
   StudentPassRoutesReq:
@@ -98,19 +86,7 @@ types:
     linkStatus: StudentPassLinkStatus
     eligible: Bool
     studentName: "Maybe !Text"
-    gender: Maybe TranslatedText
-    emailId: "Maybe !Text"
-    communicationPostalAddress: "Maybe !Text"
-    communicationAddressDistrict: "Maybe !Text"
-    communicationAddressVillage: "Maybe !Text"
     currentStatusOfStudent: Maybe TranslatedText
-    instituteId: "Maybe !Text"
-    instituteName: "Maybe !Text"
-    academicYearOfJoining: "Maybe !Text"
-
-  StudentPassConfirmReq:
-    optionId: Int
-    derive: "Show"
 
   StudentPassDetailsAPIEntity:
     id: Id StudentPassDetails
@@ -120,9 +96,7 @@ types:
     currentStatusOfStudent: Maybe TranslatedText
     routePairs: "[RoutePair]"
     numberOfStages: Maybe Int
-
-  StudentPassDetailsResp:
-    details: Maybe StudentPassDetailsAPIEntity
+    derive: "Show"
 
   RoutePassAPIEntity:
     sourceStopCode: "Maybe !Text"
@@ -464,12 +438,12 @@ apis:
         type: APISuccess
 
   - POST:
-      endpoint: /studentPass/routes/check
+      endpoint: /studentPass/getFare
       auth: TokenAuth
       request:
-        type: StudentPassRouteCheckReq
+        type: StudentPassRoutesReq
       response:
-        type: StudentPassRouteCheckResp
+        type: StudentPassRoutesResp
 
   - POST:
       endpoint: /studentPass/{studentPassDetailsId}/routes
@@ -508,17 +482,11 @@ apis:
         type: "[StudentPassUMISOption]"
 
   - POST:
-      endpoint: /studentPass/{studentPassDetailsId}/confirm
+      endpoint: /studentPass/{studentPassDetailsId}/confirm/{optionId}
       auth: TokenAuth
       params:
         studentPassDetailsId: Id StudentPassDetails
-      request:
-        type: StudentPassConfirmReq
+        optionId: Int
       response:
         type: APISuccess
 
-  - GET:
-      endpoint: /studentPass/details
-      auth: TokenAuth
-      response:
-        type: StudentPassDetailsResp

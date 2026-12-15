@@ -239,14 +239,13 @@ type API =
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "studentPass"
-    :> "routes"
-    :> "check"
+    :> "getFare"
     :> ReqBody
          '[JSON]
-         API.Types.UI.Pass.StudentPassRouteCheckReq
+         API.Types.UI.Pass.StudentPassRoutesReq
     :> Post
          '[JSON]
-         API.Types.UI.Pass.StudentPassRouteCheckResp
+         API.Types.UI.Pass.StudentPassRoutesResp
     :<|> TokenAuth
     :> "studentPass"
     :> Capture
@@ -295,21 +294,15 @@ type API =
          "studentPassDetailsId"
          (Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails)
     :> "confirm"
-    :> ReqBody
-         '[JSON]
-         API.Types.UI.Pass.StudentPassConfirmReq
+    :> Capture
+         "optionId"
+         Kernel.Prelude.Int
     :> Post
          '[JSON]
          Kernel.Types.APISuccess.APISuccess
-    :<|> TokenAuth
-    :> "studentPass"
-    :> "details"
-    :> Get
-         '[JSON]
-         API.Types.UI.Pass.StudentPassDetailsResp
 
 handler :: Environment.FlowServer API
-handler = getMultimodalPassAvailablePasses :<|> postMultimodalPassSelect :<|> postMultimodalPassCalculateFare :<|> postMultimodalPassV2Select :<|> getMultimodalPassList :<|> postMultimodalPassVerify :<|> postMultimodalPassSwitchDeviceId :<|> getMultimodalPassTransactions :<|> getMultimodalPassFrfsStatistics :<|> postMultimodalPassActivateToday :<|> postMultimodalPassUploadProfilePicture :<|> postMultimodalPassUploadProfilePictureV1 :<|> getMultimodalPassPhoto :<|> postMultimodalPassSetPrefSrcAndDest :<|> postStudentPassRoutesCheck :<|> postStudentPassRoutes :<|> postStudentPassSendOtp :<|> postStudentPassVerifyOtp :<|> postStudentPassUmisRecords :<|> postStudentPassConfirm :<|> getStudentPassDetails
+handler = getMultimodalPassAvailablePasses :<|> postMultimodalPassSelect :<|> postMultimodalPassCalculateFare :<|> postMultimodalPassV2Select :<|> getMultimodalPassList :<|> postMultimodalPassVerify :<|> postMultimodalPassSwitchDeviceId :<|> getMultimodalPassTransactions :<|> getMultimodalPassFrfsStatistics :<|> postMultimodalPassActivateToday :<|> postMultimodalPassUploadProfilePicture :<|> postMultimodalPassUploadProfilePictureV1 :<|> getMultimodalPassPhoto :<|> postMultimodalPassSetPrefSrcAndDest :<|> postStudentPassGetFare :<|> postStudentPassRoutes :<|> postStudentPassSendOtp :<|> postStudentPassVerifyOtp :<|> postStudentPassUmisRecords :<|> postStudentPassConfirm
 
 getMultimodalPassAvailablePasses ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -445,13 +438,13 @@ postMultimodalPassSetPrefSrcAndDest ::
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postMultimodalPassSetPrefSrcAndDest auth purchasedPassId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassSetPrefSrcAndDest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassId req
 
-postStudentPassRoutesCheck ::
+postStudentPassGetFare ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
-  API.Types.UI.Pass.StudentPassRouteCheckReq ->
-  Environment.FlowHandler API.Types.UI.Pass.StudentPassRouteCheckResp
-postStudentPassRoutesCheck auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postStudentPassRoutesCheck (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
+  API.Types.UI.Pass.StudentPassRoutesReq ->
+  Environment.FlowHandler API.Types.UI.Pass.StudentPassRoutesResp
+postStudentPassGetFare auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postStudentPassGetFare (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postStudentPassRoutes ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -492,9 +485,6 @@ postStudentPassConfirm ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails ->
-  API.Types.UI.Pass.StudentPassConfirmReq ->
+  Kernel.Prelude.Int ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postStudentPassConfirm auth studentPassDetailsId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postStudentPassConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) studentPassDetailsId req
-
-getStudentPassDetails :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.Pass.StudentPassDetailsResp
-getStudentPassDetails auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.getStudentPassDetails (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
+postStudentPassConfirm auth studentPassDetailsId optionId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postStudentPassConfirm (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) studentPassDetailsId optionId

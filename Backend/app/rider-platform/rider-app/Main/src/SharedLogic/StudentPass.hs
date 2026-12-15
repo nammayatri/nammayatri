@@ -9,7 +9,7 @@ module SharedLogic.StudentPass
     stageFare,
     loadStudentPass,
     isAllowedStudentStatus,
-    checkStudentPassRoute,
+    studentPassGetFare,
     saveStudentPassRoutes,
     studentPassConfigFromPass,
     verifyStudentPass,
@@ -20,7 +20,6 @@ module SharedLogic.StudentPass
     verifyStudentPassOtp,
     getUMISRecords,
     confirmUMISRecord,
-    getStudentPassDetails,
     StudentPassTerm (..),
     isStudentPassType,
     studentPassListing,
@@ -191,31 +190,28 @@ isAllowedStudentStatus config = maybe False (\status -> normalise status `elem` 
   where
     normalise = T.toLower . T.strip
 
-checkStudentPassRoute ::
+studentPassGetFare ::
   (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) ->
-  PassAPI.StudentPassRouteCheckReq ->
-  Environment.Flow PassAPI.StudentPassRouteCheckResp
-checkStudentPassRoute (mbPersonId, merchantId) req = do
+  PassAPI.StudentPassRoutesReq ->
+  Environment.Flow PassAPI.StudentPassRoutesResp
+studentPassGetFare (mbPersonId, merchantId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
   rateLimitOptions <- asks (.searchRateLimitOptions)
-  checkSlidingWindowLimitWithOptions ("StudentPassRouteCheck:PersonId:" <> personId.getId) rateLimitOptions
+  checkSlidingWindowLimitWithOptions ("StudentPassGetFare:PersonId:" <> personId.getId) rateLimitOptions
   pass <- loadStudentPass merchantId req.passId
-  integratedBPPConfig <- studentPassIntegratedBPPConfig pass.merchantOperatingCityId
-  checkRoutePair integratedBPPConfig req.sourceStopCode req.destinationStopCode <&> \case
-    Nothing ->
-      PassAPI.StudentPassRouteCheckResp
-        { serviceable = False,
-          numberOfStages = Nothing,
-          routeCodes = [],
-          reverseServiceable = False
-        }
-    Just pairCheck ->
-      PassAPI.StudentPassRouteCheckResp
-        { serviceable = True,
-          numberOfStages = Just pairCheck.numberOfStages,
-          routeCodes = pairCheck.forwardRouteCodes,
-          reverseServiceable = not (null pairCheck.reverseRouteCodes)
-        }
+  config <- studentPassConfigFromPass pass
+  (_, _, numberOfStages, amount) <- routePairsFare config pass.merchantOperatingCityId req.routePairs
+  pure PassAPI.StudentPassRoutesResp {amount, numberOfStages}
+
+routePairsFare :: DPassOverrideConfig.StudentPassConfig -> Id.Id DMOC.MerchantOperatingCity -> [RoutePair] -> Environment.Flow ([Text], [RoutePair], Int, HighPrecMoney)
+routePairsFare config merchantOperatingCityId routePairs = do
+  let pairs = uniqueRoutePairs routePairs
+  when (null pairs || length pairs > config.maxRoutePairs) $
+    throwError (StudentPassTooManyRoutePairs config.maxRoutePairs)
+  integratedBPPConfig <- studentPassIntegratedBPPConfig merchantOperatingCityId
+  (routeIds, savedPairs, stages) <- processRoutePairs integratedBPPConfig pairs
+  amount <- studentPassAmount config stages
+  pure (routeIds, savedPairs, stages, amount)
 
 saveStudentPassRoutes ::
   (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) ->
@@ -233,11 +229,7 @@ saveStudentPassRoutes (mbPersonId, merchantId) detailsId req = do
     pass <- loadStudentPass merchantId req.passId
     config <- studentPassConfigFromPass pass
     unless (isAllowedStudentStatus config record.currentStatusOfStudent) $ throwError StudentNotEligible
-    let pairs = uniqueRoutePairs req.routePairs
-    when (null pairs || length pairs > config.maxRoutePairs) $
-      throwError (StudentPassTooManyRoutePairs config.maxRoutePairs)
-    integratedBPPConfig <- studentPassIntegratedBPPConfig details.merchantOperatingCityId
-    (routeIds, savedPairs, stages) <- processRoutePairs integratedBPPConfig pairs
+    (routeIds, savedPairs, stages, amount) <- routePairsFare config details.merchantOperatingCityId req.routePairs
     now <- getCurrentTime
     QStudentPassDetails.updateByPrimaryKey
       details
@@ -246,7 +238,6 @@ saveStudentPassRoutes (mbPersonId, merchantId) detailsId req = do
           DSPD.numberOfStages = Just stages,
           DSPD.updatedAt = now
         }
-    amount <- studentPassAmount config stages
     pure PassAPI.StudentPassRoutesResp {amount, numberOfStages = stages}
 
 -- The row with the highest stage not above numberOfStages; above every row, the highest row applies.
@@ -549,34 +540,23 @@ recordLinkStatus row recordHash = do
 -- A record linked to someone else shows only the name.
 umisOption :: PassAPI.StudentPassLinkStatus -> CachedUMISOption -> PassAPI.StudentPassUMISOption
 umisOption linkStatus option =
-  let student = option.student
-      visible :: Maybe a -> Maybe a
-      visible field = if linkStatus == PassAPI.LINKED_TO_OTHER then Nothing else field
-   in PassAPI.StudentPassUMISOption
-        { optionId = option.optionId,
-          linkStatus,
-          eligible = option.eligible && linkStatus /= PassAPI.LINKED_TO_OTHER,
-          studentName = student.studentName,
-          gender = visible (textAsReceived <$> student.gender),
-          emailId = visible student.emailId,
-          communicationPostalAddress = visible student.communicationPostalAddress,
-          communicationAddressDistrict = visible student.communicationAddressDistrict,
-          communicationAddressVillage = visible student.communicationAddressVillage,
-          currentStatusOfStudent = visible (textAsReceived <$> student.currentStatusOfStudent),
-          instituteId = visible student.instituteId,
-          instituteName = visible student.instituteName,
-          academicYearOfJoining = visible student.academicYearOfJoining
-        }
+  PassAPI.StudentPassUMISOption
+    { optionId = option.optionId,
+      linkStatus,
+      eligible = option.eligible && linkStatus /= PassAPI.LINKED_TO_OTHER,
+      studentName = option.student.studentName,
+      currentStatusOfStudent = if linkStatus == PassAPI.LINKED_TO_OTHER then Nothing else textAsReceived <$> option.student.currentStatusOfStudent
+    }
 
 -- The record comes from the options cache, never from the client; the lock on recordHash stops two accounts linking it at once.
-confirmUMISRecord :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> Id.Id DSPD.StudentPassDetails -> PassAPI.StudentPassConfirmReq -> Environment.Flow APISuccess
-confirmUMISRecord (mbPersonId, merchantId) detailsId req = do
+confirmUMISRecord :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> Id.Id DSPD.StudentPassDetails -> Int -> Environment.Flow APISuccess
+confirmUMISRecord (mbPersonId, merchantId) detailsId optionId = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
   withLock (rowLockKey personId) 10 $ do
     row <- ownedRow personId merchantId detailsId
     when (row.lookupStatus == DSPD.UMIS_NOT_FOUND) $ throwError StudentPassOptionsExpired
     cached <- readOptions row.id >>= fromMaybeM StudentPassOptionsExpired
-    option <- find ((== req.optionId) . (.optionId)) cached & fromMaybeM StudentPassOptionsExpired
+    option <- find ((== optionId) . (.optionId)) cached & fromMaybeM StudentPassOptionsExpired
     unless option.eligible $ throwError StudentNotEligible
     withLock (recordLockKey option.recordHash) 10 $ do
       mbRecord <- QUMISStudentDetails.findByRecordHash option.recordHash
@@ -624,23 +604,17 @@ upsertUMISRecord row recordHash student mbRecord = do
   maybe (QUMISStudentDetails.create record) (const $ QUMISStudentDetails.updateByPrimaryKey record) mbRecord
   pure record
 
-getStudentPassDetails :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> Environment.Flow PassAPI.StudentPassDetailsResp
-getStudentPassDetails (mbPersonId, merchantId) = do
-  personId <- mbPersonId & fromMaybeM (PersonNotFound "personId")
-  mbRow <- QStudentPassDetails.findByPersonId personId
-  details <- forM (mbRow >>= \row -> if row.merchantId == merchantId then Just row else Nothing) $ \row -> do
-    mbRecord <- maybe (pure Nothing) QUMISStudentDetails.findById row.umisStudentDetailsId
-    pure
-      PassAPI.StudentPassDetailsAPIEntity
-        { id = row.id,
-          status = row.lookupStatus,
-          studentName = mbRecord >>= (.studentName),
-          instituteName = mbRecord >>= (.instituteName),
-          currentStatusOfStudent = textAsReceived <$> (mbRecord >>= (.currentStatusOfStudent)),
-          routePairs = row.routePairs,
-          numberOfStages = row.numberOfStages
-        }
-  pure PassAPI.StudentPassDetailsResp {details}
+studentPassDetailsEntity :: DSPD.StudentPassDetails -> DUMIS.UMISStudentDetails -> PassAPI.StudentPassDetailsAPIEntity
+studentPassDetailsEntity row record =
+  PassAPI.StudentPassDetailsAPIEntity
+    { id = row.id,
+      status = row.lookupStatus,
+      studentName = record.studentName,
+      instituteName = record.instituteName,
+      currentStatusOfStudent = textAsReceived <$> record.currentStatusOfStudent,
+      routePairs = row.routePairs,
+      numberOfStages = row.numberOfStages
+    }
 
 data StudentPassTerm = StudentPassTerm
   { detailsId :: Id.Id DSPD.StudentPassDetails,
@@ -678,15 +652,21 @@ termFromRow config row = do
         dailyLimit = length row.routePairs
       }
 
--- The listing: eligible when LINKED with an allowed status; the stage fare once routes are saved, else pass.amount.
-studentPassListing :: Id.Id DP.Person -> DPass.Pass -> Environment.Flow (Bool, HighPrecMoney)
+-- The listing: eligible when LINKED with an allowed status; the stage fare once routes are saved, else pass.amount. Details only for a LINKED row.
+studentPassListing :: Id.Id DP.Person -> DPass.Pass -> Environment.Flow (Bool, HighPrecMoney, Maybe PassAPI.StudentPassDetailsAPIEntity)
 studentPassListing personId pass = do
   res <- Utils.withTryCatch "StudentPass:listing" $ do
     config <- studentPassConfigFromPass pass
     (row, record) <- linkedRowAndRecord personId pass
-    unless (isAllowedStudentStatus config record.currentStatusOfStudent) $ throwError StudentNotEligible
-    if null row.routePairs then pure pass.amount else (.amount) <$> termFromRow config row
-  pure $ either (const (False, pass.amount)) (True,) res
+    let details = Just (studentPassDetailsEntity row record)
+    if not (isAllowedStudentStatus config record.currentStatusOfStudent)
+      then pure (False, pass.amount, details)
+      else do
+        amount <- if null row.routePairs then pure pass.amount else (.amount) <$> termFromRow config row
+        pure (True, amount, details)
+  pure $ case res of
+    Left _ -> (False, pass.amount, Nothing)
+    Right listing -> listing
 
 -- calculateFare: the saved record, no UMIS call.
 studentPassTerm :: Id.Id DP.Person -> DPass.Pass -> Environment.Flow StudentPassTerm

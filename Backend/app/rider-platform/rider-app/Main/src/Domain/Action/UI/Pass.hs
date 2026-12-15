@@ -32,13 +32,12 @@ module Domain.Action.UI.Pass
     passEntityType,
     isEnabledCategory,
     isEnabledPassType,
-    postStudentPassRoutesCheck,
+    postStudentPassGetFare,
     postStudentPassRoutes,
     postStudentPassSendOtp,
     postStudentPassVerifyOtp,
     postStudentPassUmisRecords,
     postStudentPassConfirm,
-    getStudentPassDetails,
   )
 where
 
@@ -1014,10 +1013,10 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
   passType <- B.runInReplica $ QPassType.findById pass.passTypeId >>= fromMaybeM (PassTypeNotFound pass.passTypeId.getId)
 
   eligibilityResult <- SLE.checkPassPurchaseEligibility person.merchantOperatingCityId eligibilityLogics (SLE.mkPassEligibilityData person pass passType)
-  (eligibility, passAmount) <-
+  (eligibility, passAmount, mbStudentPassDetails) <-
     if passType.passEnum == Just DPassType.StudentPass
-      then (\(studentEligible, amount) -> (eligibilityResult.eligible && studentEligible, amount)) <$> StudentPass.studentPassListing person.id pass
-      else pure (eligibilityResult.eligible, pass.amount)
+      then (\(studentEligible, amount, details) -> (eligibilityResult.eligible && studentEligible, amount, details)) <$> StudentPass.studentPassListing person.id pass
+      else pure (eligibilityResult.eligible, pass.amount, Nothing)
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
@@ -1051,7 +1050,7 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
       else pure Nothing
   let mbFrfsOverrideConfig = mkFrfsOverrideConfig . DPassOverrideConfig.entryBenefit <$> mbOverrideEntry
       mbRoutePassConfig = mkRoutePassConfig <$> (mbOverrideEntry >>= DPassOverrideConfig.entryPricing)
-      mbStudentPassConfig = (\config -> PassAPI.StudentPassConfigAPIEntity {maxRoutePairs = config.maxRoutePairs}) <$> (pass.passExtraConfig >>= DPassOverrideConfig.extraStudentPassConfig)
+      mbStudentPassConfig = (\config -> PassAPI.StudentPassConfigAPIEntity {maxRoutePairs = config.maxRoutePairs, details = mbStudentPassDetails}) <$> (pass.passExtraConfig >>= DPassOverrideConfig.extraStudentPassConfig)
 
   return $
     PassAPI.PassAPIEntity
@@ -2426,13 +2425,13 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
             numberOfStages = Nothing
           }
 
-postStudentPassRoutesCheck ::
+postStudentPassGetFare ::
   ( Kernel.Prelude.Maybe (Id.Id DP.Person),
     Id.Id DM.Merchant
   ) ->
-  PassAPI.StudentPassRouteCheckReq ->
-  Environment.Flow PassAPI.StudentPassRouteCheckResp
-postStudentPassRoutesCheck = StudentPass.checkStudentPassRoute
+  PassAPI.StudentPassRoutesReq ->
+  Environment.Flow PassAPI.StudentPassRoutesResp
+postStudentPassGetFare = StudentPass.studentPassGetFare
 
 postStudentPassRoutes ::
   ( Kernel.Prelude.Maybe (Id.Id DP.Person),
@@ -2473,13 +2472,6 @@ postStudentPassConfirm ::
     Id.Id DM.Merchant
   ) ->
   Id.Id DSPD.StudentPassDetails ->
-  PassAPI.StudentPassConfirmReq ->
+  Int ->
   Environment.Flow APISuccess.APISuccess
 postStudentPassConfirm = StudentPass.confirmUMISRecord
-
-getStudentPassDetails ::
-  ( Kernel.Prelude.Maybe (Id.Id DP.Person),
-    Id.Id DM.Merchant
-  ) ->
-  Environment.Flow PassAPI.StudentPassDetailsResp
-getStudentPassDetails = StudentPass.getStudentPassDetails

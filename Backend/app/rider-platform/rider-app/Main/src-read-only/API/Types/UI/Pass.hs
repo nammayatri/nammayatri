@@ -259,11 +259,7 @@ data SetPassPrefSrcAndDestReq = SetPassPrefSrcAndDestReq {prefDest :: Data.Text.
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data StudentPassConfigAPIEntity = StudentPassConfigAPIEntity {maxRoutePairs :: Kernel.Prelude.Int}
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data StudentPassConfirmReq = StudentPassConfirmReq {optionId :: Kernel.Prelude.Int}
+data StudentPassConfigAPIEntity = StudentPassConfigAPIEntity {details :: Data.Maybe.Maybe StudentPassDetailsAPIEntity, maxRoutePairs :: Kernel.Prelude.Int}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -276,11 +272,7 @@ data StudentPassDetailsAPIEntity = StudentPassDetailsAPIEntity
     status :: Domain.Types.StudentPassDetails.StudentPassDetailsStatus,
     studentName :: Data.Maybe.Maybe Data.Text.Text
   }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data StudentPassDetailsResp = StudentPassDetailsResp {details :: Data.Maybe.Maybe StudentPassDetailsAPIEntity}
-  deriving stock (Generic)
+  deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data StudentPassLinkStatus
@@ -288,14 +280,6 @@ data StudentPassLinkStatus
   | LINKED_TO_YOU
   | LINKED_TO_OTHER
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data StudentPassRouteCheckReq = StudentPassRouteCheckReq {destinationStopCode :: Data.Text.Text, passId :: Kernel.Types.Id.Id Domain.Types.Pass.Pass, sourceStopCode :: Data.Text.Text}
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data StudentPassRouteCheckResp = StudentPassRouteCheckResp {numberOfStages :: Data.Maybe.Maybe Kernel.Prelude.Int, reverseServiceable :: Kernel.Prelude.Bool, routeCodes :: [Data.Text.Text], serviceable :: Kernel.Prelude.Bool}
-  deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data StudentPassRoutesReq = StudentPassRoutesReq {passId :: Kernel.Types.Id.Id Domain.Types.Pass.Pass, routePairs :: [Domain.Types.StudentPassDetails.RoutePair]}
@@ -311,16 +295,8 @@ data StudentPassSendOtpReq = StudentPassSendOtpReq {mobileNumber :: Data.Text.Te
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data StudentPassUMISOption = StudentPassUMISOption
-  { academicYearOfJoining :: Data.Maybe.Maybe Data.Text.Text,
-    communicationAddressDistrict :: Data.Maybe.Maybe Data.Text.Text,
-    communicationAddressVillage :: Data.Maybe.Maybe Data.Text.Text,
-    communicationPostalAddress :: Data.Maybe.Maybe Data.Text.Text,
-    currentStatusOfStudent :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
+  { currentStatusOfStudent :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     eligible :: Kernel.Prelude.Bool,
-    emailId :: Data.Maybe.Maybe Data.Text.Text,
-    gender :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
-    instituteId :: Data.Maybe.Maybe Data.Text.Text,
-    instituteName :: Data.Maybe.Maybe Data.Text.Text,
     linkStatus :: StudentPassLinkStatus,
     optionId :: Kernel.Prelude.Int,
     studentName :: Data.Maybe.Maybe Data.Text.Text
