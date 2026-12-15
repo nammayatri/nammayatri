@@ -7,6 +7,7 @@ module SharedLogic.CorporateShuttle.Config
     isPlannable,
     cityTimeDiff,
     inEffect,
+    approvedFormOf,
     approvedFormKey,
   )
 where
@@ -66,11 +67,16 @@ cityTimeDiff cityId = do
 -- planned and seated on the form ops last approved, which previousForm keeps (marked approved: see approvedFormKey). A
 -- request with no approved form before it (a first request, or a form saved before this rule) is the form itself.
 inEffect :: DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest
-inEffect i
+inEffect i = fromMaybe i (approvedFormOf i)
+
+-- | The form ops last approved, laid over the rider's row, while a change of theirs waits for ops (or after ops rejected
+-- it); Nothing when nothing waits, or for a request with no approved form before it.
+approvedFormOf :: DShuttleInterest.ShuttleInterest -> Maybe DShuttleInterest.ShuttleInterest
+approvedFormOf i
   | i.stopStatus `elem` [Just DShuttleInterest.PENDING_APPROVAL, Just DShuttleInterest.REJECTED],
     Just approved <- i.previousForm >>= AT.parseMaybe approvedForm =
-    approved i
-  | otherwise = i
+    Just (approved i)
+  | otherwise = Nothing
 
 -- | previousForm's key that marks it as a form ops approved.
 approvedFormKey :: A.Key

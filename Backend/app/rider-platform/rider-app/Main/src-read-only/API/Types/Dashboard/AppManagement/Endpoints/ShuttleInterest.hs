@@ -77,6 +77,24 @@ data ShuttleAnalysisRider = ShuttleAnalysisRider
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleApprovedForm = ShuttleApprovedForm
+  { daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
+    dropAddress :: Kernel.Prelude.Text,
+    dropLat :: Kernel.Prelude.Double,
+    dropLon :: Kernel.Prelude.Double,
+    dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    pickupAddress :: Kernel.Prelude.Text,
+    pickupLat :: Kernel.Prelude.Double,
+    pickupLon :: Kernel.Prelude.Double,
+    pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopRequestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
+    tripType :: Domain.Types.ShuttleInterest.ShuttleTripType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleCompanyStopModeItem = ShuttleCompanyStopModeItem
   { allowAnyLocation :: Kernel.Prelude.Bool,
     cityDefault :: Kernel.Prelude.Bool,
@@ -96,6 +114,17 @@ data ShuttleCompanyStopModeReq = ShuttleCompanyStopModeReq {allowAnyLocation :: 
 
 instance Kernel.Types.HideSecrets.HideSecrets ShuttleCompanyStopModeReq where
   hideSecrets = Kernel.Prelude.identity
+
+data ShuttleFormChange
+  = HOME
+  | OFFICE
+  | TRIP_TYPE
+  | PICKUP_TIME
+  | DROP_TIME
+  | DAYS
+  | STOP
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleHistoryResp = ShuttleHistoryResp {sessions :: [ShuttleHistorySession]}
   deriving stock (Generic)
@@ -129,7 +158,8 @@ data ShuttleHistorySession = ShuttleHistorySession
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleInterestItem = ShuttleInterestItem
-  { companyDomain :: Kernel.Prelude.Text,
+  { approvedForm :: Kernel.Prelude.Maybe ShuttleApprovedForm,
+    companyDomain :: Kernel.Prelude.Text,
     companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     createdAt :: Data.Time.UTCTime,
     daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
@@ -143,11 +173,14 @@ data ShuttleInterestItem = ShuttleInterestItem
     morningStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     morningStopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
+    pausedFrom :: Kernel.Prelude.Maybe Data.Time.Day,
+    pausedUntil :: Kernel.Prelude.Maybe Data.Time.Day,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     pickupAddress :: Kernel.Prelude.Text,
     pickupLat :: Kernel.Prelude.Double,
     pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    requestedChanges :: [ShuttleFormChange],
     stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopRequestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
     stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
@@ -355,7 +388,8 @@ data ShuttleStopGimsRoute = ShuttleStopGimsRoute {routeCode :: Kernel.Prelude.Te
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleStopRequestItem = ShuttleStopRequestItem
-  { companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+  { approvedForm :: Kernel.Prelude.Maybe ShuttleApprovedForm,
+    companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     employeeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -363,6 +397,7 @@ data ShuttleStopRequestItem = ShuttleStopRequestItem
     pickupLat :: Kernel.Prelude.Double,
     pickupLon :: Kernel.Prelude.Double,
     requestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
+    requestedChanges :: [ShuttleFormChange],
     reviewNote :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     reviewedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     status :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,

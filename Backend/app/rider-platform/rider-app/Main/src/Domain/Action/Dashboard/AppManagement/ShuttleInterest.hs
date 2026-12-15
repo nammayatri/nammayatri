@@ -257,8 +257,52 @@ mkItem employeeNames companyNames stopNames interest =
       ShuttleInterestAPI.eveningStopCode = interest.eveningStopCode,
       ShuttleInterestAPI.morningStopName = interest.morningStopCode >>= (`Map.lookup` stopNames),
       ShuttleInterestAPI.eveningStopName = interest.eveningStopCode >>= (`Map.lookup` stopNames),
+      ShuttleInterestAPI.approvedForm = approved,
+      ShuttleInterestAPI.requestedChanges = changes,
+      ShuttleInterestAPI.pausedFrom = interest.pausedFrom,
+      ShuttleInterestAPI.pausedUntil = interest.pausedUntil,
       ShuttleInterestAPI.createdAt = interest.createdAt,
       ShuttleInterestAPI.updatedAt = interest.updatedAt
+    }
+  where
+    (approved, changes) = requestedChangesOf interest
+
+-- | What a rider asks ops for: the form ops last approved (the one they ride on meanwhile) and the parts of the form they
+-- changed against it, by the fields ops review (see formKeyOf in Domain.Action.UI.ShuttleInterest). Nothing and none when
+-- nothing waits, or for a first request (which has no approved form before it).
+requestedChangesOf :: DShuttleInterest.ShuttleInterest -> (Maybe ShuttleInterestAPI.ShuttleApprovedForm, [ShuttleInterestAPI.ShuttleFormChange])
+requestedChangesOf i = case SShuttleConfig.approvedFormOf i of
+  Nothing -> (Nothing, [])
+  Just a -> (Just (mkApprovedForm a), [change | (change, True) <- changedAgainst a])
+  where
+    weekdays :: DShuttleInterest.ShuttleInterest -> [Int]
+    weekdays x = sort (nubOrd (map fromEnum x.daysOfWeek))
+    changedAgainst a =
+      [ (ShuttleInterestAPI.HOME, (a.pickupLat, a.pickupLon) /= (i.pickupLat, i.pickupLon)),
+        (ShuttleInterestAPI.OFFICE, (a.dropLat, a.dropLon) /= (i.dropLat, i.dropLon)),
+        (ShuttleInterestAPI.TRIP_TYPE, a.tripType /= i.tripType),
+        (ShuttleInterestAPI.PICKUP_TIME, a.pickupTime /= i.pickupTime),
+        (ShuttleInterestAPI.DROP_TIME, a.dropTime /= i.dropTime),
+        (ShuttleInterestAPI.DAYS, weekdays a /= weekdays i),
+        (ShuttleInterestAPI.STOP, (a.stopCode, a.stopRequestType) /= (i.stopCode, i.stopRequestType))
+      ]
+
+mkApprovedForm :: DShuttleInterest.ShuttleInterest -> ShuttleInterestAPI.ShuttleApprovedForm
+mkApprovedForm a =
+  ShuttleInterestAPI.ShuttleApprovedForm
+    { ShuttleInterestAPI.pickupLat = a.pickupLat,
+      ShuttleInterestAPI.pickupLon = a.pickupLon,
+      ShuttleInterestAPI.pickupAddress = a.pickupAddress,
+      ShuttleInterestAPI.dropLat = a.dropLat,
+      ShuttleInterestAPI.dropLon = a.dropLon,
+      ShuttleInterestAPI.dropAddress = a.dropAddress,
+      ShuttleInterestAPI.tripType = a.tripType,
+      ShuttleInterestAPI.pickupTime = a.pickupTime,
+      ShuttleInterestAPI.dropTime = a.dropTime,
+      ShuttleInterestAPI.daysOfWeek = a.daysOfWeek,
+      ShuttleInterestAPI.stopCode = a.stopCode,
+      ShuttleInterestAPI.stopName = a.stopName,
+      ShuttleInterestAPI.stopRequestType = a.stopRequestType
     }
 
 -- | The employee's saved pickup and drop, exactly as stored (never moved or generated), with their name and company.
@@ -2994,9 +3038,12 @@ getShuttleInterestStopRequests merchantShortId opCity mbStatus mbPassOrganizatio
                 ShuttleInterestAPI.status = i.stopStatus,
                 ShuttleInterestAPI.reviewNote = i.stopReviewNote,
                 ShuttleInterestAPI.reviewedAt = i.stopReviewedAt,
-                ShuttleInterestAPI.submittedAt = i.updatedAt
+                ShuttleInterestAPI.submittedAt = i.updatedAt,
+                ShuttleInterestAPI.approvedForm = approved,
+                ShuttleInterestAPI.requestedChanges = changes
               }
-            | i <- sortOn (Down . (.updatedAt)) interests
+            | i <- sortOn (Down . (.updatedAt)) interests,
+              let (approved, changes) = requestedChangesOf i
           ]
       }
 

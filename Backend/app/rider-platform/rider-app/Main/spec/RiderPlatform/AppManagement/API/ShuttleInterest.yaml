@@ -52,8 +52,36 @@ types:
     # the base stops' human names, resolved from GIMS; none when GIMS has no name for the code (or GIMS was unreachable)
     morningStopName: "Maybe !Text"
     eveningStopName: "Maybe !Text"
+    # the form ops last approved, which the rider rides on while a change waits (or after ops rejected it); none for a
+    # first request, or when nothing waits
+    approvedForm: Maybe ShuttleApprovedForm
+    # what the rider changed against approvedForm (empty when nothing waits, or for a first request)
+    requestedChanges: "[ShuttleFormChange]"
+    # the rider's pause: no trips from pausedFrom until pausedUntil (none: until they resume)
+    pausedFrom: Maybe Day
+    pausedUntil: Maybe Day
     createdAt: UTCTime
     updatedAt: UTCTime
+
+  # A part of the interest form a rider can change; every change waits for ops' review
+  ShuttleFormChange:
+    enum: "HOME,OFFICE,TRIP_TYPE,PICKUP_TIME,DROP_TIME,DAYS,STOP"
+
+  # The form ops last approved, as the rider rides on it
+  ShuttleApprovedForm:
+    pickupLat: Double
+    pickupLon: Double
+    pickupAddress: "!Text"
+    dropLat: Double
+    dropLon: Double
+    dropAddress: "!Text"
+    tripType: ShuttleTripType
+    pickupTime: Maybe TimeOfDay
+    dropTime: Maybe TimeOfDay
+    daysOfWeek: "[DayOfWeek]"
+    stopCode: "Maybe !Text"
+    stopName: "Maybe !Text"
+    stopRequestType: Maybe ShuttleStopRequestType
 
   ShuttleInterestListResp:
     interests: "[ShuttleInterestItem]"
@@ -323,6 +351,9 @@ types:
     reviewNote: "Maybe !Text"
     reviewedAt: Maybe UTCTime
     submittedAt: UTCTime
+    # the form ops last approved and what the rider changed against it (see ShuttleInterestItem)
+    approvedForm: Maybe ShuttleApprovedForm
+    requestedChanges: "[ShuttleFormChange]"
 
   ShuttleStopRequestListResp:
     requests: "[ShuttleStopRequestItem]"
