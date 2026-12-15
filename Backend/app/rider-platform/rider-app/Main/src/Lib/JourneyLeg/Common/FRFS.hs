@@ -311,6 +311,9 @@ getState mode searchId riderLastPoints movementDetected routeCodeForDetailedTrac
 --         when isBooking $ logDebug $ "CFRFS getState: Not finalizing state for booking with searchId: " <> searchId'.getId <> "for state: " <> show detailedStateData
 --         pure detailedStateData
 
+scheduledBusBoardingGrace :: NominalDiffTime
+scheduledBusBoardingGrace = 120
+
 getFare :: (CoreMetrics m, CacheFlow m r, EncFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, HedisLTSFlowEnv r, HasKafkaProducer r, Metrics.HasBAPMetrics m r, HasShortDurationRetryCfg r c, HasMasterCloudForwarder r) => Id DPerson.Person -> DMerchant.Merchant -> MerchantOperatingCity -> Spec.VehicleCategory -> Maybe Spec.ServiceTierType -> [FRFSRouteDetails] -> Maybe UTCTime -> Maybe Text -> Maybe Text -> Maybe Text -> [Spec.ServiceTierType] -> [DFRFSQuote.FRFSQuoteType] -> Bool -> Maybe Spec.ServiceTierType -> m (Bool, Maybe JT.GetFareResponse)
 getFare riderId merchant merchantOperatingCity vehicleCategory serviecType routeDetails mbFromArrivalTime agencyGtfsId mbSearchReqId mbProviderRouteId blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbPreferredServiceTier = do
   integratedBPPConfig <- SIBC.findIntegratedBPPConfigFromAgency agencyGtfsId merchantOperatingCity.id (frfsVehicleCategoryToBecknVehicleCategory vehicleCategory) DIBC.MULTIMODAL
@@ -369,24 +372,29 @@ getFare riderId merchant merchantOperatingCity vehicleCategory serviecType route
           -- Check for all possible buses available in next hour and just show fares for those buses to avoid confusion
           let startStationCode = (NE.head fareRouteDetails).startStopCode
           let endStationCode = (NE.last fareRouteDetails).endStopCode
-          (_, possibleRoutes, _) <- JMU.findPossibleRoutes Nothing startStationCode endStationCode arrivalTime integratedBPPConfig merchant.id merchantOperatingCity.id Enums.BUS True False False False
-          let selectedFareRouteCodes = mapMaybe (.routeCode) routeDetails
-          logDebug $ "filterAvailableBuses: selectedFareRouteCodes = " <> show selectedFareRouteCodes
-          logDebug $ "filterAvailableBuses: possibleRoutes count = " <> show (length possibleRoutes) <> ", details = " <> show (map (\r -> (r.serviceTier, map (.routeCode) r.availableRoutesInfo)) possibleRoutes)
-          let routeFilterResults =
-                map
-                  ( \route ->
-                      let routeCodes = map (.routeCode) route.availableRoutesInfo
-                          passesFilter = all (\rd -> rd `elem` routeCodes) selectedFareRouteCodes
-                       in (route.serviceTier, routeCodes, passesFilter)
-                  )
-                  possibleRoutes
-          logDebug $ "filterAvailableBuses: route filter analysis = " <> show routeFilterResults
-          let possibleServiceTiers = map (.serviceTier) $ filter (\route -> all (\rd -> rd `elem` map (.routeCode) route.availableRoutesInfo) selectedFareRouteCodes) possibleRoutes
-          logDebug $ "filterAvailableBuses: final possibleServiceTiers = " <> show possibleServiceTiers
-          let filteredFares = filter (\fare -> fare.vehicleServiceTier.serviceTierType `elem` possibleServiceTiers) fares
-          logDebug $ "filterAvailableBuses: returning possibleServiceTiers = " <> show possibleServiceTiers <> ", filteredFares count = " <> show (length filteredFares)
-          return ((Just possibleServiceTiers, filteredFares), Just possibleRoutes)
+          (_, possibleRoutes, _) <- JMU.findPossibleRoutes Nothing startStationCode endStationCode (addUTCTime (negate scheduledBusBoardingGrace) arrivalTime) integratedBPPConfig merchant.id merchantOperatingCity.id Enums.BUS True False False False
+          if null possibleRoutes
+            then do
+              logInfo $ "filterAvailableBuses: no bus schedule found from " <> startStationCode <> " to " <> endStationCode <> ", keeping the fares of every tier"
+              return ((Nothing, fares), Nothing)
+            else do
+              let selectedFareRouteCodes = mapMaybe (.routeCode) routeDetails
+              logDebug $ "filterAvailableBuses: selectedFareRouteCodes = " <> show selectedFareRouteCodes
+              logDebug $ "filterAvailableBuses: possibleRoutes count = " <> show (length possibleRoutes) <> ", details = " <> show (map (\r -> (r.serviceTier, map (.routeCode) r.availableRoutesInfo)) possibleRoutes)
+              let routeFilterResults =
+                    map
+                      ( \route ->
+                          let routeCodes = map (.routeCode) route.availableRoutesInfo
+                              passesFilter = all (\rd -> rd `elem` routeCodes) selectedFareRouteCodes
+                           in (route.serviceTier, routeCodes, passesFilter)
+                      )
+                      possibleRoutes
+              logDebug $ "filterAvailableBuses: route filter analysis = " <> show routeFilterResults
+              let possibleServiceTiers = map (.serviceTier) $ filter (\route -> all (\rd -> rd `elem` map (.routeCode) route.availableRoutesInfo) selectedFareRouteCodes) possibleRoutes
+              logDebug $ "filterAvailableBuses: final possibleServiceTiers = " <> show possibleServiceTiers
+              let filteredFares = filter (\fare -> fare.vehicleServiceTier.serviceTierType `elem` possibleServiceTiers) fares
+              logDebug $ "filterAvailableBuses: returning possibleServiceTiers = " <> show possibleServiceTiers <> ", filteredFares count = " <> show (length filteredFares)
+              return ((Just possibleServiceTiers, filteredFares), Just possibleRoutes)
         _ -> return ((Nothing, fares), Nothing)
 
     selectMinFare :: [FRFSFare] -> Maybe FRFSFare

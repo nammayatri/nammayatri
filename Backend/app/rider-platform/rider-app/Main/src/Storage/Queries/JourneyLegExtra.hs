@@ -44,12 +44,12 @@ create' :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (JL.JourneyLeg -> m ()
 create' = createWithKV
 
 create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (JL.JourneyLeg -> m ())
-create journeyLeg = do
-  forM_ (JL.routeDetails journeyLeg) $ \routeDetail -> do
-    RD.create routeDetail
-  create' journeyLeg
-  journeyLegMapping <- mkJourneyLegMapping
-  QJourneyLegMapping.create journeyLegMapping
+create = sequence_ . createSteps
+
+createSteps :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => JL.JourneyLeg -> [m ()]
+createSteps journeyLeg =
+  map RD.create (JL.routeDetails journeyLeg)
+    <> [create' journeyLeg, mkJourneyLegMapping >>= QJourneyLegMapping.create]
   where
     mkJourneyLegMapping = do
       journeyLegMappingId <- Common.generateGUID
