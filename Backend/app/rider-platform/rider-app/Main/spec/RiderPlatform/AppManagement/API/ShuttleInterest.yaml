@@ -334,6 +334,31 @@ types:
     note: "Maybe !Text"
     derive: "'HideSecrets"
 
+  # Run GIMS on riders' stop requests before ops review them: the city is planned as if those requests were approved (a
+  # trial plan, kept apart: the routes, the GTFS feed and the base are left as they are)
+  ShuttleStopGimsCheckReq:
+    personIds: "[Id Person]"
+    derive: "'HideSecrets"
+
+  # A route the trial plan puts the rider on, and the stop they board or leave at
+  ShuttleStopGimsRoute:
+    routeCode: "!Text"
+    routeName: "!Text"
+    stopCode: "!Text"
+    stopName: "!Text"
+    slots: "[!Text]" # HH:MM of the trips the rider is on
+
+  # served: the trial plan serves the rider (routes: where); else reason and detail say why not (as the unserved riders')
+  ShuttleStopGimsCheckItem:
+    personId: Id Person
+    served: Bool
+    routes: "[ShuttleStopGimsRoute]"
+    reason: "Maybe !Text"
+    detail: "Maybe !Text"
+
+  ShuttleStopGimsCheckResp:
+    results: "[ShuttleStopGimsCheckItem]"
+
   # A company's stop mode: allowAnyLocation true: employees pick any location; false: one of the company's GIMS stops.
   # cityDefault: the company has no mode of its own and follows the city's corporateShuttleConfig.allowNewStops.
   ShuttleCompanyStopModeItem:
@@ -555,6 +580,15 @@ apis:
         type: ShuttleStopRequestReviewReq
       response:
         type: APISuccess
+  - POST:
+      endpoint: /stopRequests/gimsCheck
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      request:
+        type: ShuttleStopGimsCheckReq
+      response:
+        type: ShuttleStopGimsCheckResp
   - GET:
       endpoint: /companies/stopMode
       auth: ApiAuthV2

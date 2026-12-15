@@ -38,6 +38,7 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     postShuttleInterestSessionWindow,
     getShuttleInterestStopRequests,
     postShuttleInterestStopRequestsReview,
+    postShuttleInterestStopRequestsGimsCheck,
     getShuttleInterestCompaniesStopMode,
     postShuttleInterestCompaniesStopMode,
     currentTestWindow,
@@ -504,6 +505,59 @@ planCity config merchantOperatingCity False = do
       Redis.setExp (unservedKey merchantOperatingCity) (noTimes <> concatMap snd results) (24 * 3600)
       Redis.setExp cacheKey planned (24 * 3600)
       logInfo ("Corporate shuttle: planned " <> show (length planned) <> " routes")
+
+-- | A trial plan for Run GIMS on stop requests: the city planned from the interest forms as if the trial riders' stop
+-- requests were approved, with the riders it does not serve. It is kept under its own key, so the base plan, its
+-- unserved riders and the GTFS feed are left as they are. Like the base plan it is planned on its own (a minute or two
+-- the first time); meanwhile the request says it is still planning and the control centre asks again.
+planTrial :: DIBC.IntegratedBPPConfig -> DMOC.MerchantOperatingCity -> Set.Set Text -> Environment.Flow ([(PlannedRoute, [DPlanTrip.PlanTrip])], [Unserved])
+planTrial config merchantOperatingCity trial = do
+  planner <- getPlannerConfig merchantOperatingCity
+  companies <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
+  let corporate = filter (\c -> not (null c.emailDomains)) companies
+  forM_ corporate $ \c ->
+    when (any (\o -> o.id /= c.id && orgCode o.name == orgCode c.name) corporate) $
+      throwError $
+        InvalidRequest ("Two companies in this city get the same route code " <> orgCode c.name <> "; rename one of them")
+  interestsByCompany <- forM corporate $ \c -> (c,) . map approved <$> allInterests merchantOperatingCity c
+  -- kept until a form, an office or the trial riders change
+  let fingerprint = hash (show [(c.id.getId, c.name, c.officeLat, c.officeLon, [formOf i | i <- is]) | (c, is) <- interestsByCompany] :: Text)
+      cacheKey = "CorporateShuttle:Trial:" <> planVersion <> ":" <> merchantOperatingCity.id.getId <> ":" <> plannerKey planner <> ":" <> show fingerprint
+  Redis.safeGet cacheKey >>= \case
+    Just cached -> pure cached
+    Nothing -> do
+      let lockKey = "CorporateShuttle:Planning:" <> cacheKey
+      started <- Redis.tryLockRedis lockKey 900
+      when started . fork "corporateShuttle:trialPlan" $ do
+        result <- withTryCatch "shuttleRoutes:trialPlan" (planIt planner cacheKey interestsByCompany)
+        either (\err -> logError ("Corporate shuttle: trial planning failed: " <> show err)) pure result
+        Redis.unlockRedis lockKey
+      waitForTrial cacheKey (20 :: Int)
+  where
+    -- the trial riders' stop requests, as if ops had approved them (only approved stops are planned)
+    approved i
+      | Set.member i.personId.getId trial = i {DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED}
+      | otherwise = i
+    formOf i = (i.personId.getId, (i.pickupLat, i.pickupLon), (i.stopLat, i.stopLon), (i.dropLat, i.dropLon), show i.tripType :: Text, (show i.pickupTime :: Text, show i.dropTime :: Text), map show i.daysOfWeek :: [Text], show i.stopStatus :: Text)
+    waitForTrial cacheKey n =
+      Redis.safeGet cacheKey >>= \case
+        Just cached -> pure cached
+        Nothing
+          | n <= 0 -> throwError (InvalidRequest planningMessage)
+          | otherwise -> liftIO (threadDelay 500000) >> waitForTrial cacheKey (n - 1)
+    planIt planner cacheKey interestsByCompany = do
+      let ridersByCompany = [(c, filter (\r -> isJust r.toOffice || isJust r.fromOffice) (ridersOf is)) | (c, is) <- interestsByCompany]
+          everyone = concatMap snd ridersByCompany
+          slots = DaySlots {morningSlots = RP.twoSlots (mapMaybe (.toOffice) everyone), eveningSlots = RP.twoSlots (mapMaybe (.fromOffice) everyone)}
+      results <- forM ridersByCompany $ \(c, rs) ->
+        withTryCatch "shuttleRoutes:trialPlanCompany" (planCompany config merchantOperatingCity planner slots c rs) >>= \case
+          Right res -> pure res
+          Left err -> do
+            logError ("Corporate shuttle: could not trial-plan " <> c.name <> "'s routes: " <> show err)
+            pure ([], [Unserved r.riderId "PLANNING_FAILED" ("Planning " <> c.name <> "'s routes failed") | r <- rs])
+      let withTimes = Set.fromList [r.riderId | (_, rs) <- ridersByCompany, r <- rs]
+          noTimes = [Unserved i.personId.getId "FORM_INCOMPLETE" "The interest form has no days, or no time to reach or leave the office" | (_, is) <- interestsByCompany, i <- is, not (Set.member i.personId.getId withTimes)]
+      Redis.setExp cacheKey (concatMap fst results, noTimes <> concatMap snd results) (24 * 3600)
 
 -- | The city's planner settings.
 getPlannerConfig :: DMOC.MerchantOperatingCity -> Environment.Flow RP.PlannerConfig
@@ -2976,6 +3030,50 @@ postShuttleInterestStopRequestsReview merchantShortId opCity req = do
     Right () -> pure ()
     Left err -> logError ("Corporate shuttle: could not tell " <> req.personId.getId <> " about their stop review: " <> show err)
   pure Success
+
+-- | Run GIMS on riders' stop requests before ops review them: the city is planned as if the requests were approved (a
+-- trial plan: the routes, the GTFS feed and the base are left as they are), and each rider gets the routes and stop it
+-- puts them on, or why it does not serve them. While it is planning it says so (the control centre asks again).
+postShuttleInterestStopRequestsGimsCheck :: Id.ShortId DMerchant.Merchant -> Context.City -> ShuttleInterestAPI.ShuttleStopGimsCheckReq -> Environment.Flow ShuttleInterestAPI.ShuttleStopGimsCheckResp
+postShuttleInterestStopRequestsGimsCheck merchantShortId opCity req = do
+  when (null req.personIds) $ throwError (InvalidRequest "Pick the requests to run GIMS on")
+  merchantOperatingCity <- findCity merchantShortId opCity
+  config <- findCorpConfig merchantOperatingCity >>= fromMaybeM (InvalidRequest "No corporate shuttle feed is configured for this city")
+  let riders = nubOrd (map (.getId) req.personIds)
+  (planned, unservedList) <- planTrial config merchantOperatingCity (Set.fromList riders)
+  let unserved = Map.fromList (map (\u -> (u.unservedRider, u)) unservedList)
+  pure
+    ShuttleInterestAPI.ShuttleStopGimsCheckResp
+      { ShuttleInterestAPI.results =
+          [ ShuttleInterestAPI.ShuttleStopGimsCheckItem
+              { ShuttleInterestAPI.personId = Id.Id rider,
+                ShuttleInterestAPI.served = not (null routes),
+                ShuttleInterestAPI.routes = routes,
+                -- a rider served only some of the way (one slot, one direction) keeps the planner's reason for the rest
+                ShuttleInterestAPI.reason = (.unservedReason) <$> u <|> (if null routes then Just "NOT_PLANNED" else Nothing),
+                ShuttleInterestAPI.detail = (.unservedDetail) <$> u
+              }
+            | rider <- riders,
+              let routes = gimsRoutesOf planned rider
+                  u = Map.lookup rider unserved
+          ]
+      }
+
+-- | The trial plan's routes that carry the rider, with the stop they board or leave at and their trips' slots.
+gimsRoutesOf :: [(PlannedRoute, [DPlanTrip.PlanTrip])] -> Text -> [ShuttleInterestAPI.ShuttleStopGimsRoute]
+gimsRoutesOf planned rider =
+  [ ShuttleInterestAPI.ShuttleStopGimsRoute
+      { ShuttleInterestAPI.routeCode = r.routeCode,
+        ShuttleInterestAPI.routeName = r.name,
+        ShuttleInterestAPI.stopCode = st.stopCode,
+        ShuttleInterestAPI.stopName = st.name,
+        ShuttleInterestAPI.slots = sort (nubOrd [slot | ((tid, _), ids) <- Map.toList r.tripRiders, rider `elem` ids, Just (slot, _) <- [Map.lookup tid r.tripSlots]])
+      }
+    | (r, _) <- planned,
+      st <- r.stops,
+      not st.isOffice,
+      rider `elem` st.stopRiders
+  ]
 
 -- | Each company's stop mode in the dashboard's city: any location or GIMS stops, and whether it follows the city's.
 getShuttleInterestCompaniesStopMode :: Id.ShortId DMerchant.Merchant -> Context.City -> Environment.Flow ShuttleInterestAPI.ShuttleCompanyStopModeListResp
