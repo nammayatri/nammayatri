@@ -121,7 +121,8 @@ data BppTransactionJoinT f = BppTransactionJoinT
     fleetMobileNumberHash :: C f (Maybe DbHash),
     vehicleManufacturer :: C f (Maybe Text),
     vehicleModel :: C f (Maybe Text),
-    rideTags :: C f (Maybe [Text])
+    rideTags :: C f (Maybe [Text]),
+    bookingIsDashboardRequest :: C f (Maybe Bool)
   }
   deriving (Generic)
 
@@ -208,7 +209,8 @@ bppTransactionJoinTTable =
       fleetMobileNumberHash = "fleet_mobile_number_hash",
       vehicleManufacturer = "vehicle_manufacturer",
       vehicleModel = "vehicle_model",
-      rideTags = "ride_tags"
+      rideTags = "ride_tags",
+      bookingIsDashboardRequest = "booking_is_dashboard_request"
     }
 
 type BppTransactionJoin = BppTransactionJoinT Identity
@@ -412,7 +414,8 @@ findAllRideItems _isDashboardRequest merchant opCities limitVal offsetVal mbBook
           rideDriverId = Just $ Id bppTxn.rideDriverId,
           rideSosId = Id <$> bppTxn.rideSosId,
           rideDriverDeviatedFromRoute = bppTxn.rideDriverDeviatedFromRoute,
-          rideSafetyAlertTriggered = bppTxn.rideSafetyAlertTriggered
+          rideSafetyAlertTriggered = bppTxn.rideSafetyAlertTriggered,
+          isDashboardRequest = bppTxn.bookingIsDashboardRequest
         }
 
 findAllRideItemsV2 ::
