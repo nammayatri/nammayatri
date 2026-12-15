@@ -344,11 +344,6 @@ search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfi
 syncSearchTimeoutMicros :: ET.Microseconds
 syncSearchTimeoutMicros = ET.Microseconds 5000000 -- 5 seconds
 
--- | How long the quote step waits for the prefetch it started before the driver call. It is normally
--- done by then; past this the step redoes the reads itself instead of holding up the whole search.
-quotesPrefetchTimeoutMicros :: ET.Microseconds
-quotesPrefetchTimeoutMicros = ET.Microseconds 1000000 -- 1 second
-
 withDpInputsPublishTag :: DSearch.SearchRes -> DSearch.SearchRes
 withDpInputsPublishTag res =
   res {DSearch.taggings = addPublishTag <$> res.taggings}
@@ -587,8 +582,6 @@ trySyncSearch dSearchRes becknTaxiReqV2 mbDpPublishKey = do
       bppUrl = dSearchRes.merchant.driverOfferBaseUrl
       bppMerchantId = dSearchRes.merchant.driverOfferMerchantId
       token = dSearchRes.merchant.driverOfferApiKey
-  -- The quote step's reads that don't depend on the prices run while the driver app prices.
-  prefetch <- awaitableFork "searchQuotesPrefetch" $ DQuote.prefetchSearchQuotes dSearchRes.searchRequest
   eRes <- withTryCatch "syncSearchDispatch" $ withTimeAPI "rideSearch" "bppSyncSearch" $ CallBPP.searchV2Sync bppUrl bppMerchantId token False mbDpPublishKey becknTaxiReqV2
   case eRes of
     Right onSearchReq -> do
@@ -597,14 +590,7 @@ trySyncSearch dSearchRes becknTaxiReqV2 mbDpPublishKey = do
       case eProc of
         Right (Just onSearchResult) -> do
           let DOnSearch.OnSearchResult {searchRequest, estimates, quotes, riderConfig, fareBreakupsByEntityId} = onSearchResult
-          -- Already done in the common case; a failed or late prefetch is redone inside the quote step.
-          mbPrefetch <- withTimeAPI "rideSearch" "awaitQuotesPrefetch" $
-            L.await (Just quotesPrefetchTimeoutMicros) prefetch >>= \case
-              Right p -> pure (Just p)
-              Left e -> do
-                logWarning $ "sync_search quotes prefetch failed or timed out for txn " <> txnId <> ": " <> T.pack (show e) <> "; redoing it inline"
-                pure Nothing
-          eQuotes <- withTryCatch "getQuotesInline" $ withTimeAPI "rideSearch" "getQuotesFromInMemory" $ DQuote.getQuotesFromInMemory searchRequest estimates quotes riderConfig fareBreakupsByEntityId mbPrefetch
+          eQuotes <- withTryCatch "getQuotesInline" $ withTimeAPI "rideSearch" "getQuotesFromInMemory" $ DQuote.getQuotesFromInMemory searchRequest estimates quotes riderConfig fareBreakupsByEntityId
           case eQuotes of
             Right quotesRes -> pure (Just quotesRes)
             Left e -> do

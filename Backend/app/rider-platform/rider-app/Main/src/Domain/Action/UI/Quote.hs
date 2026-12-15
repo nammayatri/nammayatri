@@ -23,8 +23,6 @@ module Domain.Action.UI.Quote
     mkSuggestedOption,
     getQuotes,
     getQuotesFromInMemory,
-    SearchQuotePrefetch,
-    prefetchSearchQuotes,
     estimateBuildLockKey,
     processActiveBooking,
     mkQAPIEntityList,
@@ -304,9 +302,7 @@ getQuotes searchRequestId mbAllowMultiple mbPaymentInstrument = do
     riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
     quoteList <- QQuote.findAllBySRId searchRequest.id
     estimateList <- QEstimate.findAllBySRId searchRequest.id
-    -- Polls come back empty until the driver app answers: no prices, no offers to read.
-    mbOfferContext <- if null quoteList && null estimateList then pure Nothing else loadSearchOffers searchRequest riderConfig
-    res <- buildGetQuotesRes "rideSearchResults" searchRequest estimateList quoteList HM.empty riderConfig mbOfferContext mbPaymentInstrument
+    res <- buildGetQuotesRes "rideSearchResults" searchRequest estimateList quoteList HM.empty riderConfig mbPaymentInstrument
     -- The sync path already has the suggestion in hand and overrides this field; on the
     -- polling path the shadow search has been persisting its estimates in the background
     -- since /rideSearch, so read them here.
@@ -319,64 +315,18 @@ getQuotes searchRequestId mbAllowMultiple mbPaymentInstrument = do
 -- estimate-build lock and the duplicate reads of searchRequest, estimates,
 -- quotes, and riderConfig that the polling 'getQuotes' performs, and the read-back of the fare
 -- breakups on_search just wrote (passed in, keyed by estimate/quote id).
---
--- The reads that don't depend on the prices come in the prefetch, which the sync search
--- starts while the driver app is pricing; without one (it failed) they are read here.
 getQuotesFromInMemory ::
   SSR.SearchRequest ->
   [DEstimate.Estimate] ->
   [SQuote.Quote] ->
   Maybe DRC.RiderConfig ->
   HM.HashMap Text [DFareBreakup.FareBreakup] ->
-  Maybe SearchQuotePrefetch ->
   Flow GetQuotesRes
-getQuotesFromInMemory searchRequest estimateList quoteList mbRiderConfig knownFareBreakups mbPrefetch = do
-  -- Without a prefetch the reads are done here; as on the polling path, nothing priced means no offers to read.
-  let loadOffers = if null quoteList && null estimateList then (\_ _ -> pure Nothing) else loadSearchOffers
-  SearchQuotePrefetch {activeBooking, mbOfferContext} <- maybe (loadSearchQuotePrefetchWith loadOffers searchRequest mbRiderConfig) pure mbPrefetch
-  withTimeAPI "rideSearch" "quotesActiveBooking" $
+getQuotesFromInMemory searchRequest estimateList quoteList mbRiderConfig knownFareBreakups = do
+  withTimeAPI "rideSearch" "quotesActiveBooking" $ do
+    activeBooking <- runInReplica $ QBooking.findLatestSelfAndPartyBookingByRiderId searchRequest.riderId
     whenJust (mfilter (not . SReschedule.isRescheduleOf searchRequest) activeBooking) $ \booking -> processActiveBooking booking searchRequest.isDashboardRequest OnSearch
-  buildGetQuotesRes "rideSearch" searchRequest estimateList quoteList knownFareBreakups mbRiderConfig mbOfferContext Nothing
-
--- | What the sync search's quote step reads that does not depend on the prices.
-data SearchQuotePrefetch = SearchQuotePrefetch
-  { activeBooking :: Maybe DBooking.Booking,
-    mbOfferContext :: Maybe SOffer.OfferContext
-  }
-
--- | Started by the sync search alongside its call to the driver app, so these reads are off
--- the critical path. The search request is the one the driver app is pricing.
---
--- A failed offer read fails this whole prefetch (it is not turned into "no offers" here), so the
--- caller redoes it inline in 'getQuotesFromInMemory', where a second failure is logged and shows no offers.
-prefetchSearchQuotes :: SSR.SearchRequest -> Flow SearchQuotePrefetch
-prefetchSearchQuotes searchRequest = withTimeAPI "rideSearch" "quotesPrefetch" $ do
-  mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
-  loadSearchQuotePrefetchWith tryLoadSearchOffers searchRequest mbRiderConfig
-
--- | The reads of a prefetch, with the offer step passed in: 'tryLoadSearchOffers' for the prefetch, which
--- must fail so the caller redoes it, and 'loadSearchOffers' for the inline path, which never fails on them.
-loadSearchQuotePrefetchWith :: (SSR.SearchRequest -> Maybe DRC.RiderConfig -> Flow (Maybe SOffer.OfferContext)) -> SSR.SearchRequest -> Maybe DRC.RiderConfig -> Flow SearchQuotePrefetch
-loadSearchQuotePrefetchWith loadOffers searchRequest mbRiderConfig = do
-  activeBooking <- runInReplica $ QBooking.findLatestSelfAndPartyBookingByRiderId searchRequest.riderId
-  mbOfferContext <- loadOffers searchRequest mbRiderConfig
-  pure SearchQuotePrefetch {..}
-
--- | 'Nothing' when ride-hailing offers are off for the city, or when the reads fail: the
--- search then shows no offers, as it did when a whole offer call failed.
-loadSearchOffers :: SSR.SearchRequest -> Maybe DRC.RiderConfig -> Flow (Maybe SOffer.OfferContext)
-loadSearchOffers searchRequest mbRiderConfig =
-  withTryCatch "loadSearchOffers" (tryLoadSearchOffers searchRequest mbRiderConfig) >>= \case
-    Left e -> do
-      logError $ "loadSearchOffers failed for search " <> searchRequest.id.getId <> ": " <> show e <> "; showing no offers"
-      pure Nothing
-    Right mbOfferContext -> pure mbOfferContext
-
--- | 'loadSearchOffers' without the catch: throws when an offer read fails.
-tryLoadSearchOffers :: SSR.SearchRequest -> Maybe DRC.RiderConfig -> Flow (Maybe SOffer.OfferContext)
-tryLoadSearchOffers searchRequest mbRiderConfig
-  | not (maybe False (.enableRideHailingOffers) mbRiderConfig) = pure Nothing
-  | otherwise = Just <$> SOffer.loadOfferContext (SOffer.isQuoteFlowCall (Just searchRequest) Nothing) searchRequest.merchantId searchRequest.riderId searchRequest.merchantOperatingCityId DOrder.RideHailing
+  buildGetQuotesRes "rideSearch" searchRequest estimateList quoteList knownFareBreakups mbRiderConfig Nothing
 
 -- | The first argument is the metric's datastore label, which keeps the sync path and polling apart.
 -- The fare-breakup map holds breakups the caller already has, by estimate/quote id; any id not in it
@@ -388,10 +338,9 @@ buildGetQuotesRes ::
   [SQuote.Quote] ->
   HM.HashMap Text [DFareBreakup.FareBreakup] ->
   Maybe DRC.RiderConfig ->
-  Maybe SOffer.OfferContext ->
   Maybe DMPMExtra.PaymentInstrument ->
   Flow GetQuotesRes
-buildGetQuotesRes timerLabel searchRequest estimateList quoteList knownFareBreakups mbRiderConfig mbOfferContext mbPaymentInstrument = do
+buildGetQuotesRes timerLabel searchRequest estimateList quoteList knownFareBreakups mbRiderConfig mbPaymentInstrument = do
   (journeyData, person, providerLookup) <- withTimeAPI timerLabel "quotesLoadContext" $ do
     journeyData <- getJourneys searchRequest searchRequest.hasMultimodalSearch
     person <- QP.findById searchRequest.riderId >>= fromMaybeM (PersonDoesNotExist searchRequest.riderId.getId)
@@ -399,11 +348,12 @@ buildGetQuotesRes timerLabel searchRequest estimateList quoteList knownFareBreak
     pure (journeyData, person, providerLookup)
   let mostFrequentVehicleCategory = SLS.mostFrequent person.lastUsedVehicleServiceTiers
       isReferredRide = isJust searchRequest.driverIdentifier
+      enableRideHailingOffers = maybe False (.enableRideHailingOffers) mbRiderConfig
       language = fromMaybe Lang.ENGLISH person.language
   mbPaymentCharge <- Settlement.resolvePaymentChargeDetails searchRequest.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
   (offers, estimates') <- withTimeAPI timerLabel "quotesAndEstimates" $ do
-    offers <- getOffers searchRequest mbOfferContext providerLookup quoteList knownFareBreakups language mbPaymentCharge
-    estimates' <- getEstimates searchRequest mbOfferContext isReferredRide providerLookup estimateList knownFareBreakups language mbPaymentCharge
+    offers <- getOffers searchRequest enableRideHailingOffers providerLookup quoteList knownFareBreakups language mbPaymentCharge
+    estimates' <- getEstimates searchRequest enableRideHailingOffers isReferredRide providerLookup estimateList knownFareBreakups language mbPaymentCharge
     pure (offers, estimates')
   let vehicleServiceTierOrderConfig = maybe [] (.userServiceTierOrderConfig) mbRiderConfig
       defaultServiceTierOrderConfig = maybe [] (.defaultServiceTierOrderConfig) mbRiderConfig
@@ -463,12 +413,12 @@ mkSuggestedEstimates shadow estimateList alternatives mbPaymentInstrument = do
     (Just _, Just rideDistanceSaved) -> do
       person <- QP.findById shadow.riderId >>= fromMaybeM (PersonDoesNotExist shadow.riderId.getId)
       riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = shadow.merchantOperatingCityId.getId}) Nothing
-      mbOfferContext <- loadSearchOffers shadow riderConfig
-      let isReferredRide = isJust shadow.driverIdentifier
+      let enableRideHailingOffers = maybe False (.enableRideHailingOffers) riderConfig
+          isReferredRide = isJust shadow.driverIdentifier
           language = fromMaybe Lang.ENGLISH person.language
       providerLookup <- buildProviderLookup estimateList []
       mbPaymentCharge <- Settlement.resolvePaymentChargeDetails shadow.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
-      apiEstimates <- getEstimates shadow mbOfferContext isReferredRide providerLookup estimateList HM.empty language mbPaymentCharge
+      apiEstimates <- getEstimates shadow enableRideHailingOffers isReferredRide providerLookup estimateList HM.empty language mbPaymentCharge
       pure . Just $
         SuggestedEstimates
           { searchId = shadow.id,
@@ -536,12 +486,12 @@ mkAlternateSuggestion shadow route isDefault estimateList mbPaymentInstrument =
     (Just _, Just rideDistanceSaved) -> do
       person <- QP.findById shadow.riderId >>= fromMaybeM (PersonDoesNotExist shadow.riderId.getId)
       riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = shadow.merchantOperatingCityId.getId}) Nothing
-      mbOfferContext <- loadSearchOffers shadow riderConfig
-      let isReferredRide = isJust shadow.driverIdentifier
+      let enableRideHailingOffers = maybe False (.enableRideHailingOffers) riderConfig
+          isReferredRide = isJust shadow.driverIdentifier
           language = fromMaybe Lang.ENGLISH person.language
       providerLookup <- buildProviderLookup estimateList []
       mbPaymentCharge <- Settlement.resolvePaymentChargeDetails shadow.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
-      apiEstimates <- getEstimates shadow mbOfferContext isReferredRide providerLookup estimateList HM.empty language mbPaymentCharge
+      apiEstimates <- getEstimates shadow enableRideHailingOffers isReferredRide providerLookup estimateList HM.empty language mbPaymentCharge
       pure . Just $
         AlternateSuggestion
           { searchId = shadow.id,
@@ -614,15 +564,15 @@ lookupProvider providerLookup bppId =
     Just v -> pure v
     Nothing -> throwError $ InternalError $ "BPP details not found for providerId:-" <> bppId
 
-getOffers :: SSR.SearchRequest -> Maybe SOffer.OfferContext -> HM.HashMap Text (BppDetails, Bool) -> [SQuote.Quote] -> HM.HashMap Text [DFareBreakup.FareBreakup] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [OfferRes]
-getOffers searchRequest mbOfferContext providerLookup quoteList0 knownFareBreakups language mbPaymentCharge = do
+getOffers :: SSR.SearchRequest -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [SQuote.Quote] -> HM.HashMap Text [DFareBreakup.FareBreakup] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [OfferRes]
+getOffers searchRequest enableRideHailingOffers providerLookup quoteList0 knownFareBreakups language mbPaymentCharge = do
   logDebug $ "search Request is : " <> show searchRequest
   let quoteList = case searchRequest.toLocation of
         Just _ -> sortByNearestDriverDistance quoteList0
         Nothing -> sortByEstimatedFare quoteList0
   logDebug $ "quotes are :-" <> show quoteList
   (bppDetailList, isValueAddNPList) <- unzip <$> forM quoteList (\q -> lookupProvider providerLookup q.providerId)
-  quoteEntities <- mkQuoteAPIEntitiesWithOffers searchRequest mbOfferContext quoteList knownFareBreakups bppDetailList isValueAddNPList language mbPaymentCharge
+  quoteEntities <- mkQuoteAPIEntitiesWithOffers searchRequest enableRideHailingOffers quoteList knownFareBreakups bppDetailList isValueAddNPList language mbPaymentCharge
   let quotes = case searchRequest.toLocation of
         Just _ ->
           case searchRequest.riderPreferredOption of
@@ -636,7 +586,7 @@ getOffers searchRequest mbOfferContext providerLookup quoteList0 knownFareBreaku
 
 mkQuoteAPIEntitiesWithOffers ::
   SSR.SearchRequest ->
-  Maybe SOffer.OfferContext ->
+  Bool ->
   [SQuote.Quote] ->
   HM.HashMap Text [DFareBreakup.FareBreakup] ->
   [BppDetails] ->
@@ -644,7 +594,7 @@ mkQuoteAPIEntitiesWithOffers ::
   Lang.Language ->
   Maybe PaymentCharge.PaymentChargeDetails ->
   Flow [QuoteAPIEntity]
-mkQuoteAPIEntitiesWithOffers searchReq mbOfferContext quoteList knownFareBreakups bppDetailList isValueAddNPList language mbPaymentCharge = do
+mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFareBreakups bppDetailList isValueAddNPList language mbPaymentCharge = do
   quotesWithBreakups <- forM quoteList $ \q -> (\fareBreakups -> (q, fareBreakups)) <$> knownOrStoredFareBreakups knownFareBreakups q.id.getId DFareBreakup.QUOTE
   let quoteEntitiesWithCtx =
         zip
@@ -659,16 +609,17 @@ mkQuoteAPIEntitiesWithOffers searchReq mbOfferContext quoteList knownFareBreakup
     -- No products means no basket to price, and the response is only ever read back by
     -- productId, so the provider can have nothing to say. Skipping saves a full round trip
     -- on every search that returns estimates but no quotes (the common on-demand case).
-    case mbOfferContext of
-      Just offerContext | not (null products) ->
+    if enableRideHailingOffers && not (null products)
+      then
         withTryCatch
           "getOffers:offerListWithBasket"
-          (SOffer.offerListWithBasketCtx offerContext Nothing searchReq.merchantId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just searchReq) Nothing)
+          (SOffer.offerListWithBasket searchReq.merchantId searchReq.riderId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just searchReq) Nothing)
           >>= \case
             Left _ -> pure []
             Right r -> pure r
-      _ -> pure []
+      else pure []
   let offerMap = Map.fromList productOffers
+  -- The rules depend only on the city, so fetch them once for the whole search, and only when some product has offers.
   cumulativeLogics <- if Map.null offerMap then pure [] else SOffer.getCumulativeOfferLogics searchReq.merchantOperatingCityId
   forM quoteEntitiesWithCtx $ \(quoteEntity, (productId, mbBreakup, _)) -> do
     mbOffer <- case Map.lookup productId offerMap of
@@ -710,27 +661,30 @@ knownOrStoredFareBreakups :: HM.HashMap Text [DFareBreakup.FareBreakup] -> Text 
 knownOrStoredFareBreakups known entityId entityType =
   maybe (SFareBreakupInfo.getFareBreakupsWithFallback entityId entityType (pure [])) pure (HM.lookup entityId known)
 
-getEstimates :: SSR.SearchRequest -> Maybe SOffer.OfferContext -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [DEstimate.Estimate] -> HM.HashMap Text [DFareBreakup.FareBreakup] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [UEstimate.EstimateAPIEntity]
-getEstimates searchRequest mbOfferContext isReferredRide providerLookup estimateList knownFareBreakups language mbPaymentCharge = do
+getEstimates :: SSR.SearchRequest -> Bool -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [DEstimate.Estimate] -> HM.HashMap Text [DFareBreakup.FareBreakup] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [UEstimate.EstimateAPIEntity]
+getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLookup estimateList knownFareBreakups language mbPaymentCharge = do
   let sortedEstimates = sortByEstimatedFare estimateList
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
   estimatesWithCtx <- forM sortedEstimates $ \e -> do
     fareBreakups <- knownOrStoredFareBreakups knownFareBreakups e.id.getId DFareBreakup.ESTIMATE
     let (mbBreakup, offerBaseAmount) = SOffer.offerFareCtx e.fareSettlementType e.estimatedFare.amount fareBreakups
         offerBasePrice = mkPrice (Just e.estimatedFare.currency) offerBaseAmount
     pure (e, mbBreakup, offerBasePrice)
-  let products = map (\(e, mbBreakup, price) -> (show e.vehicleServiceTierType, price, SOffer.chargesOutsideOffer mbBreakup)) estimatesWithCtx
+  let enableRideHailingOffers = maybe False (.enableRideHailingOffers) riderConfig
+      products = map (\(e, mbBreakup, price) -> (show e.vehicleServiceTierType, price, SOffer.chargesOutsideOffer mbBreakup)) estimatesWithCtx
   productOffers <-
     -- Same as the quotes path: an empty basket can only come back empty.
-    case mbOfferContext of
-      Just offerContext | not (null products) ->
+    if enableRideHailingOffers && not (null products)
+      then
         withTryCatch
           "getEstimates:offerListWithBasket"
-          (SOffer.offerListWithBasketCtx offerContext Nothing searchRequest.merchantId searchRequest.merchantOperatingCityId DOrder.RideHailing products sortedEstimates [] Nothing Nothing (Just searchRequest) Nothing)
+          (SOffer.offerListWithBasket searchRequest.merchantId searchRequest.riderId searchRequest.merchantOperatingCityId DOrder.RideHailing products sortedEstimates [] Nothing Nothing (Just searchRequest) Nothing)
           >>= \case
             Left _ -> pure []
             Right r -> pure r
-      _ -> pure []
+      else pure []
   let offerMap = Map.fromList productOffers
+  -- The rules depend only on the city, so fetch them once for the whole search, and only when some product has offers.
   cumulativeLogics <- if Map.null offerMap then pure [] else SOffer.getCumulativeOfferLogics searchRequest.merchantOperatingCityId
   estimates <- forM estimatesWithCtx $ \(estimate, mbBreakup, _) -> do
     let mbOfferResp = Map.lookup (show estimate.vehicleServiceTierType) offerMap
