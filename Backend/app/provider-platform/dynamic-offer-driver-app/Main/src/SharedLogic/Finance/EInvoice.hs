@@ -25,6 +25,7 @@ import qualified Kernel.External.GSTEInvoice.Types as GSTEInvoiceTypes
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
+import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
@@ -109,19 +110,22 @@ generateEInvoiceForInvoice invoice = do
             logDebug $ "GSTEInvoice: using " <> providerName cfg <> " sellerGstin=" <> seller.sellerGstin <> ctx
             decryptedGstin <- decrypt dg.gstin
             logDebug $ "GSTEInvoice: decrypted buyer GSTIN, stateCode=" <> gstinStateCode decryptedGstin <> ctx
+            indirectTax <-
+              (listToMaybe <$> QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber))
+                >>= fromMaybeM (InternalError "no GST record (indirect_tax_transaction) for this invoice, so there is no tax to report; skipping e-invoice")
+            logInfo $
+              "GSTEInvoice: indirect-tax record found taxRate="
+                <> show indirectTax.taxRate
+                <> " taxableValue="
+                <> show indirectTax.taxableValue
+                <> ctx
             logDebug $ "GSTEInvoice: fetching auth token." <> ctx
             authToken <- getOrRefreshAuthToken cfg
             logDebug $
               "GSTEInvoice: auth token obtained, tokenLength="
                 <> show (T.length authToken)
                 <> ctx
-            mbIndirectTax <- listToMaybe <$> QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
-            logInfo $
-              "GSTEInvoice: indirect-tax lookup result hasRecord="
-                <> show (isJust mbIndirectTax)
-                <> maybe "" (\t -> " taxRate=" <> show t.taxRate <> " taxableValue=" <> show t.taxableValue) mbIndirectTax
-                <> ctx
-            let payload = buildEInvoicePayload invoice dg decryptedGstin mbIndirectTax seller
+            let payload = buildEInvoicePayload invoice dg decryptedGstin indirectTax seller
             logDebug $
               "GSTEInvoice: built payload, calling GSP generateEInvoice. payload="
                 <> TL.toStrict (AesonText.encodeToLazyText payload)
@@ -198,15 +202,16 @@ buildEInvoicePayload ::
   FInvoice.Invoice ->
   DDriverGstin.DriverGstin ->
   Text -> -- decrypted driver GSTIN
-  Maybe IndirectTax.IndirectTaxTransaction ->
+  IndirectTax.IndirectTaxTransaction ->
   SellerGstin ->
   CITypes.EInvoicePayload
-buildEInvoicePayload inv dg decryptedGstin mbIndirectTax SellerGstin {..} =
-  let hsnCode = fromMaybe "" (mbIndirectTax >>= (.sacCode))
-      gstRate = money3 $ fromMaybe 18 (mbIndirectTax >>= (.taxRate))
-      igstAmount = money2 $ maybe 0 (realToFrac . (.igstAmount)) mbIndirectTax
-      cgstAmount = money2 $ maybe 0 (realToFrac . (.cgstAmount)) mbIndirectTax
-      sgstAmount = money2 $ maybe 0 (realToFrac . (.sgstAmount)) mbIndirectTax
+buildEInvoicePayload inv dg decryptedGstin indirectTax SellerGstin {..} =
+  let hsnCode = fromMaybe "" indirectTax.sacCode
+      igstAmount = money2 $ realToFrac indirectTax.igstAmount
+      cgstAmount = money2 $ realToFrac indirectTax.cgstAmount
+      sgstAmount = money2 $ realToFrac indirectTax.sgstAmount
+      recordTaxableValue = realToFrac indirectTax.taxableValue :: Double
+      gstRate = money3 $ fromMaybe (if recordTaxableValue > 0 then (igstAmount + cgstAmount + sgstAmount) / recordTaxableValue * 100 else 0) indirectTax.taxRate
       lineItems = case Aeson.fromJSON inv.lineItems of
         Aeson.Success xs -> xs :: [InvoiceLineItem]
         Aeson.Error err -> error $ "EInvoice.buildEInvoicePayload: invoice lineItems JSON failed to decode: " <> T.pack err
