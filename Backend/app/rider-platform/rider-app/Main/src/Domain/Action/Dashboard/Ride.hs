@@ -63,6 +63,7 @@ import Domain.Types.LocationAddress
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.OfferEntity as DOfferEntity
 import qualified Domain.Types.Person as DP
+import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified Domain.Types.PersonFlowStatus as DPFS
 import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
@@ -110,6 +111,7 @@ import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.Ride
+import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -121,6 +123,7 @@ import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.FareBreakup as QFareBreakup
 import qualified Storage.Queries.OfferEntity as QOfferEntity
 import qualified Storage.Queries.Person as QP
+import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSearchRequest
@@ -291,7 +294,13 @@ getRideList merchantShortId _ mbLimit mbOffset mbBookingStatus mbReqShortRideId 
     _ -> pure ()
   rideItems <- B.runInReplica $ QRide.findAllRideItems merchant.id limit_ offset_ mbBookingStatus mbShortRideId mbCustomerPhoneDBHash mbDriverPhoneHash mbFrom mbTo now
   logDebug (T.pack "rideItems: " <> T.pack (show $ length rideItems))
-  rideListItems <- traverse buildRideListItem rideItems
+  let allAgentIds = mapMaybe (.dashboardAgentId) rideItems
+  dashboardPersons <-
+    if null allAgentIds
+      then pure []
+      else runInDashboardDb $ QDashboardPerson.findAllByIds (map Id allAgentIds)
+  let agentNameMap = HM.fromList [(getId p.id, p.firstName <> " " <> p.lastName) | p <- dashboardPersons]
+  rideListItems <- traverse (buildRideListItem agentNameMap) rideItems
   let count = length rideListItems
   let summary = Common.Summary {totalCount = 10000, count}
   pure Common.RideListRes {totalItems = count, summary, rides = rideListItems}
@@ -299,11 +308,12 @@ getRideList merchantShortId _ mbLimit mbOffset mbBookingStatus mbReqShortRideId 
     maxLimit = 20
     defaultLimit = 10
 
-buildRideListItem :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => QRide.RideItem -> m Common.RideListItem
-buildRideListItem QRide.RideItem {..} = do
+buildRideListItem :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => HM.HashMap Text Text -> QRide.RideItem -> m Common.RideListItem
+buildRideListItem agentNameMap QRide.RideItem {..} = do
   customerPhoneNo <- mapM decrypt person.mobileNumber
   driverPhoneNo <- fromMaybe "" <$> getDriverMobileNumber ride
   let fareProductType = mkFareProductType bookingDetails
+  let dashboardAgentName = dashboardAgentId >>= (`HM.lookup` agentNameMap)
   pure
     Common.RideListItem
       { rideShortId = coerce @(ShortId DRide.Ride) @(ShortId Common.Ride) ride.shortId,
@@ -319,6 +329,9 @@ buildRideListItem QRide.RideItem {..} = do
         fareProductType = fareProductType,
         tripCategory = getTripCategory tripCategory fareProductType,
         isSafetyPlus = ride.isSafetyPlus,
+        isDashboardRequest = isDashboardRequest,
+        dashboardAgentId = dashboardAgentId,
+        dashboardAgentName = dashboardAgentName,
         ..
       }
 
@@ -455,6 +468,11 @@ rideInfo merchantId mbLanguage reqRideId = do
   let fareProductType = mkFareProductType booking.bookingDetails
   mbSos <- SafetyCQSos.findByRideId (cast ride.id)
   let mbSosId = (cast @SafetyDSos.Sos @Dashboard.Common.Sos . (.id)) <$> mbSos
+  dashboardAgentName <- case booking.dashboardAgentId of
+    Just agentId -> do
+      mbDashboardPerson <- runInDashboardDb $ QDashboardPerson.findById (Id agentId)
+      pure $ fmap (\(p :: DDashboardPerson.Person) -> p.firstName <> " " <> p.lastName) mbDashboardPerson
+    Nothing -> pure Nothing
   -- The card the ride was charged to, found the same way as for the rider's own booking screen. A cash ride has
   -- no payment order, so no card.
   mbPaymentOrder <- B.runInReplica $ QPaymentOrder.findByDomainEntityId ride.id.getId
@@ -521,7 +539,10 @@ rideInfo merchantId mbLanguage reqRideId = do
         isScheduled = booking.isScheduled,
         customerId = Just (cast booking.riderId),
         paymentStatus = Just ride.paymentStatus,
-        cardInfo = (\card -> Common.RideCardDetails {cardBrand = card.cardBrand, cardType = card.cardType, cardLastFourDigits = card.cardLastFourDigits}) <$> mbCardInfo
+        cardInfo = (\card -> Common.RideCardDetails {cardBrand = card.cardBrand, cardType = card.cardType, cardLastFourDigits = card.cardLastFourDigits}) <$> mbCardInfo,
+        isDashboardRequest = booking.isDashboardRequest,
+        dashboardAgentId = booking.dashboardAgentId,
+        dashboardAgentName = dashboardAgentName
       }
 
 getRideOfferInfo :: Maybe Language -> DB.Booking -> DRide.Ride -> DP.Person -> Flow (Maybe Common.RideOfferInfo)
