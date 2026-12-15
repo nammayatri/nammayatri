@@ -27,6 +27,7 @@ import Data.Ord (comparing)
 import Data.Text as T hiding (elem, find, map, null)
 import Data.Time hiding (getCurrentTime)
 import Data.Time.Calendar.WeekDate
+import qualified Data.Vector as V
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
 import Domain.Types.Common
@@ -1238,14 +1239,25 @@ localTimeToDayOfWeekAndHour localTime =
       hourOfDay = todHour $ localTimeOfDay localTime
    in (dayWeek, hourOfDay)
 
--- | 'Hedis.mGetClusterWithKeys' with the fallback the single-key 'Hedis.get' has: while
+-- | A cluster MGET with the behaviour the single-key 'Hedis.get' has: while
 -- 'hedisMigrationStage' is on, a key the cluster did not return is looked up in standalone
 -- Redis, where data not migrated yet still lives. The batch alone reads the cluster only.
+-- A value that is there but does not decode is logged and deleted (as 'Hedis.get' does), and
+-- is not looked up in standalone: the cluster has the key, so a standalone copy would be stale.
+-- This reads the raw bytes ('Hedis.mGetClusterRaw') because 'Hedis.mGetClusterWithKeys' drops
+-- undecodable values without deleting them, which makes them look missing.
 mGetClusterWithMigrationFallback :: (FromJSON a, MonadFlow m, CacheFlow m r) => [Text] -> m (Map.Map Text a)
 mGetClusterWithMigrationFallback keys = Hedis.withCrossAppRedis $ do
-  fromCluster <- Map.fromList <$> Hedis.mGetClusterWithKeys keys
+  raw <- zip keys . V.toList <$> Hedis.mGetClusterRaw keys
+  decoded <- forM [(k, bs) | (k, Just bs) <- raw] $ \(k, bs) -> case A.eitherDecodeStrict bs of
+    Right v -> pure (Just (k, v))
+    Left err -> do
+      logError $ "dynamic_pricing: value of Redis key " <> k <> " did not decode (" <> T.pack err <> "); deleting it"
+      Hedis.del k
+      pure Nothing
+  let fromCluster = Map.fromList (catMaybes decoded)
   migrating <- asks (.hedisMigrationStage)
-  let missing = [k | k <- keys, k `Map.notMember` fromCluster]
+  let missing = [k | (k, Nothing) <- raw]
   if migrating && not (null missing)
     then (fromCluster <>) . Map.fromList <$> Hedis.mGetStandaloneWithKeys missing
     else pure fromCluster
