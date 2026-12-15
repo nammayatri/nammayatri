@@ -11,6 +11,9 @@ BookingUpdateRequest:
     BookingUpdateRequestStatus:
       enum: "SOFT,CONFIRM"
       derive: "HttpInstance"
+    BookingUpdateRequestBppStatus:
+      enum: "DRIVER_ACCEPTED,DRIVER_REJECTED,DRIVER_UNANSWERED,NOT_POSSIBLE"
+      derive: "HttpInstance"
     ErrorObj:
       errorCode: Text
       errorMessage: Text
@@ -24,6 +27,7 @@ BookingUpdateRequest:
     travelledDistance: Maybe HighPrecMeters
     estimatedDistance : Maybe HighPrecMeters
     estimatedFare : Maybe HighPrecMoney
+    discountAmount : Maybe HighPrecMoney
     totalDistance : Maybe HighPrecMeters
     currentPointLat : Maybe Double
     currentPointLon : Maybe Double
@@ -35,6 +39,7 @@ BookingUpdateRequest:
     updatedAt: UTCTime
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
+    bppStatus : Maybe BookingUpdateRequestBppStatus
 
   beamType:
     distanceUnit: Maybe DistanceUnit
@@ -69,7 +74,7 @@ BookingUpdateRequest:
         and: [bookingId]
     updateMultipleById:
       kvFunction: updateOneWithKV
-      params: [travelledDistance, estimatedDistance, estimatedFare, totalDistance, currentPointLat, currentPointLon, updatedAt]
+      params: [travelledDistance, estimatedDistance, estimatedFare, discountAmount, totalDistance, currentPointLat, currentPointLon, updatedAt]
       where: id
     updateStatusById:
       kvFunction: updateOneWithKV
@@ -78,4 +83,12 @@ BookingUpdateRequest:
     updateErrorObjById:
       kvFunction: updateOneWithKV
       params: [errorObj, updatedAt]
+      where: id
+    updateDiscountAmountById:
+      kvFunction: updateOneWithKV
+      params: [discountAmount, updatedAt]
+      where: id
+    updateBppStatusById:
+      kvFunction: updateOneWithKV
+      params: [bppStatus, updatedAt]
       where: id

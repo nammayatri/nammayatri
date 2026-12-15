@@ -230,6 +230,11 @@ parseEditDestinationSoftUpdate transactionId order messageId = do
   fare :: DecimalValue.DecimalValue <- order.orderQuote >>= (.quotationPrice) >>= (.priceValue) >>= DecimalValue.valueFromString & fromMaybeM (InvalidRequest "quote.price.value is not present in Soft Update Event.")
   currency :: Currency <- order.orderQuote >>= (.quotationPrice) >>= (.priceCurrency) >>= (readMaybe . T.unpack) & fromMaybeM (InvalidRequest "quote.price.currency is not present in Soft Update Event.")
   let fareBreakups = mapMaybe Common.mkDFareBreakup fareBreakups'
+      mbDiscountText = Utils.getTag Tag.DISCOUNT_AMOUNT tagGroups
+      discountAmount = mbDiscountText >>= decodeFromText
+  whenJust mbDiscountText $ \discountText ->
+    when (isNothing discountAmount) $
+      logWarning $ "Soft Update: DISCOUNT_AMOUNT tag does not parse, treated as no discount. BppBookingId: " <> bppBookingId.getId <> ", value: " <> discountText
   return $
     DOnUpdate.OUEditDestSoftUpdateReq $
       DOnUpdate.EditDestSoftUpdateReq
@@ -244,6 +249,7 @@ parseEditDestinationSoftUpdate transactionId order messageId = do
 parseEditDestinationConfirmUpdate :: (MonadFlow m, CacheFlow m r) => Text -> Spec.Order -> Text -> m DOnUpdate.OnUpdateReq
 parseEditDestinationConfirmUpdate transactionId order messageId = do
   bppBookingId <- Id <$> (order.orderId & fromMaybeM (InvalidRequest "order_id is not present in Confirm Update Event."))
+  let finalDiscountAmount = Utils.getTag Tag.DISCOUNT_AMOUNT (order.orderFulfillments >>= listToMaybe >>= (.fulfillmentTags)) >>= decodeFromText
   return $
     DOnUpdate.OUEditDestConfirmUpdateReq $
       DOnUpdate.EditDestConfirmUpdateReq
