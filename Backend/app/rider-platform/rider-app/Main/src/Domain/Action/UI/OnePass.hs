@@ -90,7 +90,7 @@ getOnePass (mbCallerPersonId, merchantId) purchasedPassId = do
   case mbConfig of
     Nothing -> pure Nothing
     Just config -> do
-      availablePoints <- PassPoints.availablePointsForPass purchasedPass
+      availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable purchasedPass.merchantId.getId purchasedPass.personId purchasedPass.merchantOperatingCityId purchasedPass.id
       allTerms <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
       savedJourneys <- buildSavedJourneyAPIEntities purchasedPass
       -- Summed from the pass's own terms, not scanned out of the ledger: every grant is exactly one
@@ -189,16 +189,11 @@ getOnePassPurses (mbCallerPersonId, merchantId) = do
     -- Nothing for any pass that is not a purse, which is what makes a pass absent from this list a
     -- reliable "not a One Pass" for the client.
     purseFor :: DPPP.PurchasedPassPayment -> Environment.Flow (Maybe OnePassAPI.OnePassPurseAPIEntity)
-    purseFor term = do
-      mbPointsConfig <- case term.passId of
-        Nothing -> pure Nothing
-        Just passId ->
-          CQPass.findById passId
-            >>= maybe (pure Nothing) (fmap (FRFSPassOverride.entryPoints =<<) . FRFSPassOverride.entryForPayment term)
-      case mbPointsConfig of
+    purseFor term =
+      FRFSPassOverride.pointsConfigForPayment term >>= \case
         Nothing -> pure Nothing
         Just _ -> do
-          availablePoints <- PassPoints.availablePointsForTerm term
+          availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable term.merchantId.getId term.personId term.merchantOperatingCityId term.purchasedPassId
           allTerms <- QPurchasedPassPayment.findAllByPurchasedPassId term.purchasedPassId
           pure . Just $
             OnePassAPI.OnePassPurseAPIEntity
@@ -519,9 +514,4 @@ onePassConfigForPass purchasedPass = do
         sortOn
           (\payment -> (if payment.status == DPurchasedPass.Active then 0 else if PassPoints.isTermSpendable payment.status then 1 else 2 :: Int, payment.startDate))
           payments
-  case listToMaybe ordered of
-    Nothing -> pure Nothing
-    Just payment ->
-      maybe (pure Nothing) CQPass.findById payment.passId >>= \case
-        Nothing -> pure Nothing
-        Just pass -> (FRFSPassOverride.entryPoints =<<) <$> FRFSPassOverride.entryForPayment payment pass
+  maybe (pure Nothing) FRFSPassOverride.pointsConfigForPayment (listToMaybe ordered)

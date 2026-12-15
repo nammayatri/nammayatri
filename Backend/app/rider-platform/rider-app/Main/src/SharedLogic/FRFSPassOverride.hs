@@ -17,7 +17,6 @@ module SharedLogic.FRFSPassOverride
     benefitForPayment,
     entryForPayment,
     pointsConfigForPayment,
-    isPointsTerm,
     entryFromPass,
     validateEntry,
     ApplicablePass (..),
@@ -296,22 +295,11 @@ entryForPayment payment pass = case payment.overrideBenefitConfigJson of
   Just config -> entryFromConfig ("paymentId=" <> payment.id.getId) (Just config)
   Nothing -> entryFromPass pass
 
--- | The One Pass config of a term, only once it validates -- for callers that need its values (e.g.
--- a grant's multiplier). 'Nothing' here does NOT mean "not points"; use 'isPointsTerm' for that.
+-- | The One Pass config of a term, if its pass is a points purse.
 pointsConfigForPayment :: (CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> m (Maybe PointsBenefitConfig)
 pointsConfigForPayment payment = case payment.passId of
   Nothing -> pure Nothing
   Just passId -> CQPass.findById passId >>= maybe (pure Nothing) (fmap (entryPoints =<<) . entryForPayment payment)
-
--- | Whether a term's pass is tagged as a points purse, read straight off the stored config with no
--- validation gate -- so a row that fails 'validatePoints' still gets its purse settled/released.
-isPointsTerm :: (CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> m Bool
-isPointsTerm payment = case payment.passId of
-  Nothing -> pure False
-  Just passId ->
-    CQPass.findById passId <&> \case
-      Nothing -> False
-      Just pass -> maybe False (isJust . entryPoints) (firstEntry =<< (payment.overrideBenefitConfigJson <|> pass.overrideBenefitConfigJson))
 
 entryFromConfig :: (Log m, MonadFlow m) => Text -> Maybe OverrideBenefitConfig -> m (Maybe OverrideBenefitEntry)
 entryFromConfig ref = \case
