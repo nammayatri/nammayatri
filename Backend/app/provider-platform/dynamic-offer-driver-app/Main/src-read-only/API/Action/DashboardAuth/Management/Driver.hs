@@ -17,7 +17,7 @@ import qualified Domain.Action.DashboardAuth.Management.Driver
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortBy, sortOn)
+import EulerHS.Prelude
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess

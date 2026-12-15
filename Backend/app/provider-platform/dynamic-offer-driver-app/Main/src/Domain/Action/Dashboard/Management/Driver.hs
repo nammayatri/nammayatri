@@ -966,20 +966,29 @@ postDriverUpdateTagBulk merchantShortId opCity req = do
 postDriverUpdateByPhoneNumber :: ShortId DM.Merchant -> Context.City -> Text -> Common.UpdateDriverDataReq -> Flow APISuccess
 postDriverUpdateByPhoneNumber merchantShortId _ phoneNumber req = do
   mobileNumberHash <- getDbHash phoneNumber
-  aadhaarNumberHash <- getDbHash req.driverAadhaarNumber
-  aadhaarInfo <- QAadhaarCardExtra.findByAadhaarNumberHash (Just aadhaarNumberHash)
-  when (isJust aadhaarInfo) $ throwError AadhaarAlreadyLinked
+  mbAadhaarNumberHash <- traverse getDbHash req.driverAadhaarNumber
+  whenJust mbAadhaarNumberHash $ \aadhaarNumberHash -> do
+    aadhaarInfo <- QAadhaarCardExtra.findByAadhaarNumberHash (Just aadhaarNumberHash)
+    when (isJust aadhaarInfo) $ throwError AadhaarAlreadyLinked
   merchant <- findMerchantByShortId merchantShortId
   driver <- QPerson.findByMobileNumberAndMerchantAndRole "+91" mobileNumberHash merchant.id DP.DRIVER >>= fromMaybeM (InvalidRequest "Person not found")
   res <- QAadhaarCard.findByPrimaryKey driver.id
   case res of
     Just existingAadhaar -> do
-      QAadhaarCard.findByPhoneNumberAndUpdate (Just req.driverName) (Just req.driverGender) (Just req.driverDob) (Just aadhaarNumberHash) (bool Documents.INVALID Documents.VALID req.isVerified) driver.id
+      QAadhaarCard.findByPhoneNumberAndUpdate
+        (Just req.driverName)
+        (Just req.driverGender)
+        (Just req.driverDob)
+        mbAadhaarNumberHash
+        (maybe existingAadhaar.verificationStatus (bool Documents.INVALID Documents.VALID) req.isVerified)
+        driver.id
       void $ withTryCatch "postDriverUpdateByPhoneNumber:dropImagesProcessingAccess" $ dropImagesProcessingAccess (catMaybes [existingAadhaar.aadhaarFrontImageId, existingAadhaar.aadhaarBackImageId])
-    Nothing -> do
-      aadhaarEntity <- AVD.mkAadhaar merchant.id driver.merchantOperatingCityId driver.id req.driverName req.driverGender req.driverDob (Just req.driverAadhaarNumber) Nothing True Nothing
-      QAadhaarCard.create aadhaarEntity
-  QDriverInfo.updateAadhaarVerifiedState True (cast driver.id)
+      whenJust req.isVerified $ \isVerified -> QDriverInfo.updateAadhaarVerifiedState isVerified (cast driver.id)
+    Nothing ->
+      whenJust req.driverAadhaarNumber $ \aadhaarNumber -> do
+        aadhaarEntity <- AVD.mkAadhaar merchant.id driver.merchantOperatingCityId driver.id req.driverName req.driverGender req.driverDob (Just aadhaarNumber) Nothing True Nothing
+        QAadhaarCard.create aadhaarEntity
+        QDriverInfo.updateAadhaarVerifiedState True (cast driver.id)
   pure Success
 
 ---------------------------------------------------------------------

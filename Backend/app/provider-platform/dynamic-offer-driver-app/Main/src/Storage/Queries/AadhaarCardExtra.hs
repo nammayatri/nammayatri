@@ -24,13 +24,14 @@ findByPhoneNumberAndUpdate ::
 findByPhoneNumberAndUpdate nameOnCard driverGender dateOfBirth aadhaarNumberHash verificationStatus driverId = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.nameOnCard nameOnCard,
-      Se.Set Beam.driverGender driverGender,
-      Se.Set Beam.dateOfBirth dateOfBirth,
-      Se.Set Beam.aadhaarNumberHash aadhaarNumberHash,
-      Se.Set Beam.verificationStatus verificationStatus,
-      Se.Set Beam.updatedAt _now
-    ]
+    ( [ Se.Set Beam.nameOnCard nameOnCard,
+        Se.Set Beam.driverGender driverGender,
+        Se.Set Beam.dateOfBirth dateOfBirth,
+        Se.Set Beam.verificationStatus verificationStatus,
+        Se.Set Beam.updatedAt _now
+      ]
+        <> [Se.Set Beam.aadhaarNumberHash aadhaarNumberHash | isJust aadhaarNumberHash]
+    )
     [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 findByAadhaarNumberHash :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe DbHash -> m (Maybe Domain.AadhaarCard)

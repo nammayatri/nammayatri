@@ -895,8 +895,8 @@ types:
     - driverName: Text
     - driverGender: Text
     - driverDob: Text
-    - driverAadhaarNumber: Text
-    - isVerified: Bool
+    - driverAadhaarNumber: Maybe Text
+    - isVerified: Maybe Bool
   UpdateDriverNameReq:
     - firstName: Text
     - middleName: Maybe Text
