@@ -26,7 +26,10 @@ data LeanFlowFeature
   | DEMAND_HOTSPOTS
   | DYNAMIC_PRICING
   | DRIVER_ACCEPTANCE_SCORES
-  | FARE_PRODUCT_SNAPSHOT
+  | -- | Rollback switch, not a lean-mode cut: excluded, fare products are read from Redis key by key
+    -- instead of from the per-city in-memory snapshot. Needs @enabled: true@ in the @lean_flow@ config;
+    -- with @enabled: false@ the exclusion list is ignored and the snapshot stays on.
+    FARE_PRODUCT_SNAPSHOT
   deriving stock (Eq, Show, Read, Generic)
   deriving anyclass (ToJSON, FromJSON)
 

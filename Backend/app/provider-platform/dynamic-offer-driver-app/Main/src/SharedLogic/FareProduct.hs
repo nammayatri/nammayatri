@@ -31,7 +31,7 @@ import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Types.SpecialLocationPriority as Fields
 import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.FareProduct as QFareProduct
-import qualified Storage.CachedQueries.FareProductSnapshot as Snapshot
+import qualified Storage.CachedQueries.FareProductSnapshot as CQFareProductSnapshot
 import qualified Storage.CachedQueries.SystemConfigs.LeanFlow as CQLF
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Tools.Fields as Fields
@@ -70,22 +70,44 @@ getDropSpecialLocation merchantOpCityId dropSpecialLocation = do
 getSearchSources :: Bool -> [DFareProduct.SearchSource]
 getSearchSources isDashboard = [DFareProduct.ALL] <> (if isDashboard then [DFareProduct.DASHBOARD] else [DFareProduct.MOBILE_APP])
 
--- | The city's fare-product snapshot ('Snapshot.getFareProductSnapshot'), unless the
--- FARE_PRODUCT_SNAPSHOT feature is excluded (see 'CQLF.isFeatureExcluded'): then the lookups read
--- Redis key by key, each under the cache version it reads itself.
-getSnapshotUnlessExcluded :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m (Maybe Snapshot.FareProductSnapshot)
-getSnapshotUnlessExcluded merchantOpCityId =
+-- | Where the fare products of a city are read from: its snapshot, or Redis key by key (each key
+-- under the cache version its reader reads itself).
+data FareProductSource = FromSnapshot CQFareProductSnapshot.FareProductSnapshot | FromRedis
+
+-- | 'FromSnapshot', unless the FARE_PRODUCT_SNAPSHOT feature is excluded (see 'CQLF.isFeatureExcluded').
+getFareProductSource :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m FareProductSource
+getFareProductSource merchantOpCityId =
   CQLF.isFeatureExcluded FARE_PRODUCT_SNAPSHOT >>= \case
-    True -> pure Nothing
-    False -> Just <$> Snapshot.getFareProductSnapshot merchantOpCityId
+    True -> pure FromRedis
+    False -> FromSnapshot <$> CQFareProductSnapshot.getFareProductSnapshot merchantOpCityId
+
+findUnboundedForVariants :: (CacheFlow m r, EsqDBFlow m r) => FareProductSource -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> DTC.TripCategory -> SL.Area -> m [DFareProduct.FareProduct]
+findUnboundedForVariants source merchantOpCityId searchSources tripCategory area = case source of
+  FromSnapshot snapshot -> pure $ CQFareProductSnapshot.unboundedForVariants searchSources tripCategory area snapshot
+  FromRedis -> QFareProduct.findAllUnboundedFareProductForVariants merchantOpCityId searchSources tripCategory area
+
+findUnboundedForArea :: (CacheFlow m r, EsqDBFlow m r) => FareProductSource -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> SL.Area -> m [DFareProduct.FareProduct]
+findUnboundedForArea source merchantOpCityId searchSources area = case source of
+  FromSnapshot snapshot -> pure $ CQFareProductSnapshot.unboundedForArea searchSources area snapshot
+  FromRedis -> QFareProduct.findAllUnboundedFareProductForArea merchantOpCityId searchSources area
+
+findUnboundedByVariantArea :: (CacheFlow m r, EsqDBFlow m r) => FareProductSource -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> m (Maybe DFareProduct.FareProduct)
+findUnboundedByVariantArea source merchantOpCityId searchSources tripCategory serviceTier area = case source of
+  FromSnapshot snapshot -> pure $ CQFareProductSnapshot.unboundedByVariantArea searchSources tripCategory serviceTier area snapshot
+  FromRedis -> QFareProduct.findUnboundedByMerchantVariantArea merchantOpCityId searchSources tripCategory serviceTier area
+
+findBoundedByVariantArea :: (CacheFlow m r, EsqDBFlow m r) => FareProductSource -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> m [DFareProduct.FareProduct]
+findBoundedByVariantArea source merchantOpCityId searchSources tripCategory serviceTier area = case source of
+  FromSnapshot snapshot -> pure $ CQFareProductSnapshot.boundedByVariantArea searchSources tripCategory serviceTier area snapshot
+  FromRedis -> QFareProduct.findAllBoundedByMerchantVariantArea merchantOpCityId searchSources tripCategory serviceTier area
 
 getAllFareProducts :: (CacheFlow m r, EsqDBFlow m r, Esq.EsqDBReplicaFlow m r) => Maybe UTCTime -> Id Merchant -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> LatLong -> Maybe LatLong -> Maybe (Id DSpecialLocation.SpecialLocation) -> Maybe (Id DSpecialLocation.SpecialLocation) -> DTC.TripCategory -> m FareProducts
-getAllFareProducts mbPricingTime merchantId merchantOpCityId searchSources fromLocationLatLong mToLocationLatLong mbFromSpecialLocationId mbToSpecialLocationId tripCategory = do
-  mbSnapshot <- getSnapshotUnlessExcluded merchantOpCityId
-  getAllFareProductsFrom mbSnapshot mbPricingTime merchantId merchantOpCityId searchSources fromLocationLatLong mToLocationLatLong mbFromSpecialLocationId mbToSpecialLocationId tripCategory
+getAllFareProducts mbPricingTime _merchantId merchantOpCityId searchSources fromLocationLatLong mToLocationLatLong mbFromSpecialLocationId mbToSpecialLocationId tripCategory = do
+  source <- getFareProductSource merchantOpCityId
+  getAllFareProductsFrom source mbPricingTime merchantOpCityId searchSources fromLocationLatLong mToLocationLatLong mbFromSpecialLocationId mbToSpecialLocationId tripCategory
 
-getAllFareProductsFrom :: (CacheFlow m r, EsqDBFlow m r, Esq.EsqDBReplicaFlow m r) => Maybe Snapshot.FareProductSnapshot -> Maybe UTCTime -> Id Merchant -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> LatLong -> Maybe LatLong -> Maybe (Id DSpecialLocation.SpecialLocation) -> Maybe (Id DSpecialLocation.SpecialLocation) -> DTC.TripCategory -> m FareProducts
-getAllFareProductsFrom mbSnapshot mbPricingTime _merchantId merchantOpCityId searchSources fromLocationLatLong mToLocationLatLong mbFromSpecialLocationId mbToSpecialLocationId tripCategory = do
+getAllFareProductsFrom :: (CacheFlow m r, EsqDBFlow m r, Esq.EsqDBReplicaFlow m r) => FareProductSource -> Maybe UTCTime -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> LatLong -> Maybe LatLong -> Maybe (Id DSpecialLocation.SpecialLocation) -> Maybe (Id DSpecialLocation.SpecialLocation) -> DTC.TripCategory -> m FareProducts
+getAllFareProductsFrom source mbPricingTime merchantOpCityId searchSources fromLocationLatLong mToLocationLatLong mbFromSpecialLocationId mbToSpecialLocationId tripCategory = do
   -- If SpecialLocation IDs provided directly (fixed route search), use them
   case (mbFromSpecialLocationId, mbToSpecialLocationId) of
     (Just fromId, Just toId) ->
@@ -117,15 +139,11 @@ getAllFareProductsFrom mbSnapshot mbPricingTime _merchantId merchantOpCityId sea
         (Nothing, Just (dropSpecialLocation, _)) -> getDropFareProductsAndSpecialLocationTag dropSpecialLocation $ mkSpecialLocationTag "None" dropSpecialLocation.category "Drop"
         (Nothing, Nothing) -> getDefaultFareProducts
   where
-    findForVariants area = case mbSnapshot of
-      Just snapshot -> pure $ Snapshot.unboundedForVariants searchSources tripCategory area snapshot
-      Nothing -> QFareProduct.findAllUnboundedFareProductForVariants merchantOpCityId searchSources tripCategory area
-    findForArea area = case mbSnapshot of
-      Just snapshot -> pure $ Snapshot.unboundedForArea searchSources area snapshot
-      Nothing -> QFareProduct.findAllUnboundedFareProductForArea merchantOpCityId searchSources area
+    findForVariants area = findUnboundedForVariants source merchantOpCityId searchSources tripCategory area
+    findForArea area = findUnboundedForArea source merchantOpCityId searchSources area
     getBoundedOrDefaultFareProducts = mapM getBoundedOrDefaultFareProduct
     getBoundedOrDefaultFareProduct fareProduct = do
-      boundedFareProduct <- getBoundedFareProduct mbSnapshot mbPricingTime fareProduct.merchantOperatingCityId searchSources fareProduct.tripCategory fareProduct.vehicleServiceTier fareProduct.area
+      boundedFareProduct <- getBoundedFareProduct source mbPricingTime fareProduct.merchantOperatingCityId searchSources fareProduct.tripCategory fareProduct.vehicleServiceTier fareProduct.area
       return $ fromMaybe fareProduct boundedFareProduct
     withEnds mbPickupArea mbDropArea fareProducts = fareProducts {pickupArea = mbPickupArea, dropArea = mbDropArea}
     getPickupDropFareProducts pickupSpecialLocation dropSpecialLocation specialLocationTag = do
@@ -282,22 +300,18 @@ getFareProductByVariantArea :: (CacheFlow m r, EsqDBFlow m r, Esq.EsqDBReplicaFl
 getFareProductByVariantArea mbPricingTime merchantOpCityId searchSources tripCategory serviceTier area = do
   -- One tier and area: without InMem the snapshot decodes the whole city on every call, where the
   -- per-key readers decode one product.
-  mbSnapshot <-
-    Snapshot.isInMemEnabled >>= \case
-      True -> getSnapshotUnlessExcluded merchantOpCityId
-      False -> pure Nothing
-  getBoundedFareProduct mbSnapshot mbPricingTime merchantOpCityId searchSources tripCategory serviceTier area >>= \case
+  source <-
+    CQFareProductSnapshot.isInMemEnabled >>= \case
+      True -> getFareProductSource merchantOpCityId
+      False -> pure FromRedis
+  getBoundedFareProduct source mbPricingTime merchantOpCityId searchSources tripCategory serviceTier area >>= \case
     Just fareProduct -> pure (Just fareProduct)
-    Nothing -> case mbSnapshot of
-      Just snapshot -> pure $ Snapshot.unboundedByVariantArea searchSources tripCategory serviceTier area snapshot
-      Nothing -> QFareProduct.findUnboundedByMerchantVariantArea merchantOpCityId searchSources tripCategory serviceTier area
+    Nothing -> findUnboundedByVariantArea source merchantOpCityId searchSources tripCategory serviceTier area
 
-getBoundedFareProduct :: (CacheFlow m r, EsqDBFlow m r, Esq.EsqDBReplicaFlow m r) => Maybe Snapshot.FareProductSnapshot -> Maybe UTCTime -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> m (Maybe DFareProduct.FareProduct)
-getBoundedFareProduct mbSnapshot mbPricingTime merchantOpCityId searchSources tripCategory serviceTier area = do
-  fareProducts <- case mbSnapshot of
-    Just snapshot -> pure $ Snapshot.boundedByVariantArea searchSources tripCategory serviceTier area snapshot
-    Nothing -> QFareProduct.findAllBoundedByMerchantVariantArea merchantOpCityId searchSources tripCategory serviceTier area
-  pickBoundedFareProduct mbPricingTime merchantOpCityId fareProducts
+getBoundedFareProduct :: (CacheFlow m r, EsqDBFlow m r) => FareProductSource -> Maybe UTCTime -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> m (Maybe DFareProduct.FareProduct)
+getBoundedFareProduct source mbPricingTime merchantOpCityId searchSources tripCategory serviceTier area =
+  findBoundedByVariantArea source merchantOpCityId searchSources tripCategory serviceTier area
+    >>= pickBoundedFareProduct mbPricingTime merchantOpCityId
 
 -- | The bounded fare product whose time bound covers the pricing time (local to the city).
 pickBoundedFareProduct :: (CacheFlow m r, EsqDBFlow m r) => Maybe UTCTime -> Id DMOC.MerchantOperatingCity -> [DFareProduct.FareProduct] -> m (Maybe DFareProduct.FareProduct)

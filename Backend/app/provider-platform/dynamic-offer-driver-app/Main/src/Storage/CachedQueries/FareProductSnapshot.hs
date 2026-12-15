@@ -12,7 +12,16 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Storage.CachedQueries.FareProductSnapshot where
+module Storage.CachedQueries.FareProductSnapshot
+  ( FareProductSnapshot (..),
+    isInMemEnabled,
+    getFareProductSnapshot,
+    unboundedForVariants,
+    unboundedForArea,
+    unboundedByVariantArea,
+    boundedByVariantArea,
+  )
+where
 
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
