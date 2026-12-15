@@ -163,7 +163,7 @@ PayoutRequest:
 
   types:
     PayoutRequestStatus:
-      enum: "INITIATED,PROCESSING,CREDITED,AUTO_PAY_FAILED,RETRYING,FAILED,CANCELLED,CASH_PAID,CASH_PENDING,EXCLUDED"
+      enum: "INITIATED,PROCESSING,CREDITED,AUTO_PAY_FAILED,RETRYING,FAILED,CANCELLED,CASH_PAID,CASH_PENDING,EXCLUDED,APPROVAL_PENDING"
       derive: "HttpInstance"
 
     PayoutType:
@@ -214,6 +214,7 @@ PayoutRequest:
   constraints:
     id: PrimaryKey
     batchId: "!SecondaryKey"
+    entityRefId: "!SecondaryKey"
   queries:
     findById:
       kvFunction: findOneWithKV
