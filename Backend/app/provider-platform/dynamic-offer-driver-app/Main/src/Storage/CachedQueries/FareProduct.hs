@@ -16,6 +16,7 @@
 module Storage.CachedQueries.FareProduct where
 
 import Data.List (nub)
+import qualified Data.Map.Strict as Map
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
 import Domain.Types.FarePolicy
@@ -189,6 +190,19 @@ findAllBoundedByMerchantVariantAreaAtVersion version merchantOpCityId searchSour
   if null fareProducts && Queries.isInterCityWithCity tripCategory
     then findAllBoundedByMerchantVariantAreaAtVersion version merchantOpCityId searchSources (Queries.removeCityFromTripCategory tripCategory) serviceTier area
     else pure fareProducts
+
+-- | 'findAllBoundedByMerchantVariantAreaAtVersion' for many (city, trip category, tier,
+-- area) lookups at once: one MGET for all the cached values instead of one GET each.
+-- A key that is missing or does not decode, and a hit that needs the city-agnostic
+-- fallback, goes through the single-lookup path, so each result is what that path returns.
+findAllBoundedByMerchantVariantAreaManyAtVersion :: (CacheFlow m r, Esq.EsqDBFlow m r) => Integer -> [SearchSource] -> [(Id MerchantOperatingCity, DTC.TripCategory, DVST.ServiceTierType, SL.Area)] -> m [[FareProduct]]
+findAllBoundedByMerchantVariantAreaManyAtVersion version searchSources lookups = do
+  let keyOf (merchantOpCityId, tripCategory, serviceTier, area) = makeBoundedFareProductByMerchantVariantAreaKey version merchantOpCityId searchSources tripCategory serviceTier area
+  found <- Map.fromList <$> Hedis.withCrossAppRedis (Hedis.mGetClusterWithKeys @[FareProduct] (map keyOf lookups))
+  forM lookups $ \lookup'@(merchantOpCityId, tripCategory, serviceTier, area) ->
+    case Map.lookup (keyOf lookup') found of
+      Just fareProducts | not (null fareProducts && Queries.isInterCityWithCity tripCategory) -> pure fareProducts
+      _ -> findAllBoundedByMerchantVariantAreaAtVersion version merchantOpCityId searchSources tripCategory serviceTier area
 
 cacheBoundedFareProductByMerchantVariantArea :: (CacheFlow m r) => Integer -> Id MerchantOperatingCity -> [SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> [FareProduct] -> m ()
 cacheBoundedFareProductByMerchantVariantArea version merchantOpCityId searchSources tripCategory serviceTier area fareProducts = do
