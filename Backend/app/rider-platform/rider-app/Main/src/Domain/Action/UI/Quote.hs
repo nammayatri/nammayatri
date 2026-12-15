@@ -332,7 +332,13 @@ getQuotesFromInMemory ::
   Maybe SearchQuotePrefetch ->
   Flow GetQuotesRes
 getQuotesFromInMemory searchRequest estimateList quoteList mbRiderConfig knownFareBreakups mbPrefetch = do
-  SearchQuotePrefetch {activeBooking, searchOffers} <- maybe (loadSearchQuotePrefetch searchRequest mbRiderConfig) pure mbPrefetch
+  SearchQuotePrefetch {activeBooking = prefetchedActiveBooking, searchOffers} <- maybe (loadSearchQuotePrefetch searchRequest mbRiderConfig) pure mbPrefetch
+  -- The prefetch read ran while the driver app was pricing, concurrently with the cancellation of the
+  -- previous stuck booking, so a booking it saw as active may be cancelled by now. Only a prefetched
+  -- Nothing is trusted; a Just is re-read here (primary) so it is not cancelled a second time.
+  activeBooking <- case prefetchedActiveBooking of
+    Nothing -> pure Nothing
+    Just _ -> QBooking.findLatestSelfAndPartyBookingByRiderId searchRequest.riderId
   withTimeAPI "rideSearch" "quotesActiveBooking" $
     whenJust (mfilter (not . SReschedule.isRescheduleOf searchRequest) activeBooking) $ \booking -> processActiveBooking booking searchRequest.isDashboardRequest OnSearch
   buildGetQuotesRes "rideSearch" searchRequest estimateList quoteList knownFareBreakups mbRiderConfig searchOffers Nothing

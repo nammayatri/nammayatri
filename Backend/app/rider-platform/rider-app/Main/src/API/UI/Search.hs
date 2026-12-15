@@ -341,6 +341,10 @@ search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfi
           isValid = sReq.validTill > now
       return $ isNonScheduled && isValid
 
+-- | How long the quote step waits for the quotes prefetch before redoing it inline.
+quotesPrefetchTimeoutMicros :: ET.Microseconds
+quotesPrefetchTimeoutMicros = ET.Microseconds 2000000 -- 2 seconds
+
 syncSearchTimeoutMicros :: ET.Microseconds
 syncSearchTimeoutMicros = ET.Microseconds 5000000 -- 5 seconds
 
@@ -595,7 +599,7 @@ trySyncSearch dSearchRes becknTaxiReqV2 mbDpPublishKey = do
           -- Already done in the common case; a failed prefetch is redone inside the quote step.
           mbPrefetch <-
             withTimeAPI "rideSearch" "awaitQuotesPrefetch" $
-              L.await Nothing prefetch >>= \case
+              L.await (Just quotesPrefetchTimeoutMicros) prefetch >>= \case
                 Right p -> pure (Just p)
                 Left e -> do
                   logWarning $ "sync_search quotes prefetch failed for txn " <> txnId <> ": " <> T.pack (show e) <> "; redoing it inline"
