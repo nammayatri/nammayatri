@@ -106,6 +106,12 @@ makeUnboundedFareProductByMerchantIdAndAreaKey version merchantOpCityId searchSo
 findAllFareProductByMerchantOpCityId :: (CacheFlow m r, Esq.EsqDBFlow m r) => Id MerchantOperatingCity -> m [FareProduct]
 findAllFareProductByMerchantOpCityId merchantOpCityId = do
   version <- getCacheVersion merchantOpCityId
+  findAllFareProductByMerchantOpCityIdAtVersion version merchantOpCityId
+
+-- | 'findAllFareProductByMerchantOpCityId' under a cache version the caller has already read.
+-- A value that does not decode reads as a miss and is re-read from the DB and re-cached.
+findAllFareProductByMerchantOpCityIdAtVersion :: (CacheFlow m r, Esq.EsqDBFlow m r) => Integer -> Id MerchantOperatingCity -> m [FareProduct]
+findAllFareProductByMerchantOpCityIdAtVersion version merchantOpCityId =
   Hedis.withCrossAppRedis (Hedis.safeGet $ makeFareProductByMerchantOpCityIdKey version merchantOpCityId) >>= \case
     Just a -> pure a
     Nothing -> cacheAllFareProductByMerchantOpCityId version merchantOpCityId /=<< runInMasterDb (Queries.findAllFareProductByMerchantOpCityId merchantOpCityId True)

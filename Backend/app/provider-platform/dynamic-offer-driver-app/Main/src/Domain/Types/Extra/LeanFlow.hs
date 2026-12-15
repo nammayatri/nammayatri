@@ -26,6 +26,7 @@ data LeanFlowFeature
   | DEMAND_HOTSPOTS
   | DYNAMIC_PRICING
   | DRIVER_ACCEPTANCE_SCORES
+  | FARE_PRODUCT_SNAPSHOT
   deriving stock (Eq, Show, Read, Generic)
   deriving anyclass (ToJSON, FromJSON)
 

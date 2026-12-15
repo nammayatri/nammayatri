@@ -992,6 +992,7 @@ library
       Storage.CachedQueries.FareAdjustment
       Storage.CachedQueries.FarePolicy
       Storage.CachedQueries.FareProduct
+      Storage.CachedQueries.FareProductSnapshot
       Storage.CachedQueries.FleetOwnerDocumentVerificationConfig
       Storage.CachedQueries.GeohashArea
       Storage.CachedQueries.GoHomeConfig
@@ -2777,6 +2778,7 @@ test-suite driver-app-test
   other-modules:
       ClientFeaturesTests
       CollectPaymentTests
+      FareProductSnapshotTests
       MgMetricsTimeWindowTests
       NavigationRouteChecksTests
       NavigationTilesTests
@@ -2899,6 +2901,7 @@ test-suite driver-app-test
     , shared-services
     , singletons
     , singletons-th
+    , special-zone-a
     , split
     , stm
     , string-conversions
