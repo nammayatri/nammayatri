@@ -75,6 +75,16 @@ StudentPassDetails:
       kvFunction: findOneWithKV
       where: umisStudentDetailsId
 
+  extraIndexes:
+    - columns: [personId]
+      unique: true
+    - columns: [umisStudentDetailsId]
+      unique: true
+
+  extraOperations:
+    - GENERATE_INDEXES
+    - NO_DEFAULT_INDEXES
+
   excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]
 
 # One row per UMIS record a person has confirmed; deleted when no one links it.
@@ -133,5 +143,13 @@ UMISStudentDetails:
     deleteById:
       kvFunction: deleteWithKV
       where: id
+
+  extraIndexes:
+    - columns: [recordHash]
+      unique: true
+
+  extraOperations:
+    - GENERATE_INDEXES
+    - NO_DEFAULT_INDEXES
 
   excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]

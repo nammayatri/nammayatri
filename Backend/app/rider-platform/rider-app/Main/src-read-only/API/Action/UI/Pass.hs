@@ -283,6 +283,9 @@ type API =
          "studentPassDetailsId"
          (Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails)
     :> "umisRecords"
+    :> QueryParam
+         "passId"
+         (Kernel.Types.Id.Id Domain.Types.Pass.Pass)
     :> Post
          '[JSON]
          [API.Types.UI.Pass.StudentPassUMISOption]
@@ -480,8 +483,9 @@ postStudentPassUmisRecords ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
   ) ->
   Kernel.Types.Id.Id Domain.Types.StudentPassDetails.StudentPassDetails ->
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Pass.Pass) ->
   Environment.FlowHandler [API.Types.UI.Pass.StudentPassUMISOption]
-postStudentPassUmisRecords auth studentPassDetailsId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postStudentPassUmisRecords (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) studentPassDetailsId
+postStudentPassUmisRecords auth studentPassDetailsId passId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postStudentPassUmisRecords (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) studentPassDetailsId passId
 
 postStudentPassConfirm ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

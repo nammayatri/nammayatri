@@ -96,6 +96,7 @@ types:
   StudentPassUMISOption:
     optionId: Int
     linkStatus: StudentPassLinkStatus
+    eligible: Bool
     studentName: "Maybe !Text"
     gender: Maybe TranslatedText
     emailId: "Maybe !Text"
@@ -131,8 +132,8 @@ types:
     derive: "Show"
 
   PassCalculateFareReq:
-    sourceStopCode: Text
-    destinationStopCode: Text
+    sourceStopCode: Maybe Text
+    destinationStopCode: Maybe Text
     tripCount: Maybe Int
     validityDays: Maybe Int
     roundTrip: Maybe Bool
@@ -146,6 +147,7 @@ types:
     tripCount: Int
     validityDays: Maybe Int
     serviceTier: ServiceTierType
+    numberOfStages: Maybe Int
     derive: "Show"
 
   FrfsOverrideConfigAPIEntity:
@@ -500,6 +502,8 @@ apis:
       auth: TokenAuth
       params:
         studentPassDetailsId: Id StudentPassDetails
+      query:
+        passId: Id Pass
       response:
         type: "[StudentPassUMISOption]"
 

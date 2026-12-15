@@ -87,9 +87,9 @@ data PassAPIEntity = PassAPIEntity
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassCalculateFareReq = PassCalculateFareReq
-  { destinationStopCode :: Data.Text.Text,
+  { destinationStopCode :: Data.Maybe.Maybe Data.Text.Text,
     roundTrip :: Data.Maybe.Maybe Kernel.Prelude.Bool,
-    sourceStopCode :: Data.Text.Text,
+    sourceStopCode :: Data.Maybe.Maybe Data.Text.Text,
     tripCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
     validityDays :: Data.Maybe.Maybe Kernel.Prelude.Int
   }
@@ -98,6 +98,7 @@ data PassCalculateFareReq = PassCalculateFareReq
 
 data PassCalculateFareResp = PassCalculateFareResp
   { amount :: Kernel.Types.Common.HighPrecMoney,
+    numberOfStages :: Data.Maybe.Maybe Kernel.Prelude.Int,
     originalAmount :: Kernel.Types.Common.HighPrecMoney,
     perTripAmount :: Kernel.Types.Common.HighPrecMoney,
     referenceFare :: Kernel.Types.Common.HighPrecMoney,
@@ -315,6 +316,7 @@ data StudentPassUMISOption = StudentPassUMISOption
     communicationAddressVillage :: Data.Maybe.Maybe Data.Text.Text,
     communicationPostalAddress :: Data.Maybe.Maybe Data.Text.Text,
     currentStatusOfStudent :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
+    eligible :: Kernel.Prelude.Bool,
     emailId :: Data.Maybe.Maybe Data.Text.Text,
     gender :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     instituteId :: Data.Maybe.Maybe Data.Text.Text,

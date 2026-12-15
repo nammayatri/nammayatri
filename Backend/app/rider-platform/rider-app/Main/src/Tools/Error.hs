@@ -1693,6 +1693,7 @@ data StudentPassError
   | StudentPassRouteNotAdherent
   | StudentVerificationServiceError Text
   | StudentPassOptionsExpired
+  | StudentPassRequestInProgress
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''StudentPassError
@@ -1713,6 +1714,7 @@ instance IsBaseError StudentPassError where
     StudentPassRouteNotAdherent -> Just "This bus is not on the student pass routes."
     StudentVerificationServiceError reason -> Just $ "Student verification failed: " <> reason
     StudentPassOptionsExpired -> Just "The student records have expired. Fetch them again."
+    StudentPassRequestInProgress -> Just "A student pass request is already in progress. Try again shortly."
 
 instance IsHTTPError StudentPassError where
   toErrorCode = \case
@@ -1730,6 +1732,7 @@ instance IsHTTPError StudentPassError where
     StudentPassRouteNotAdherent -> "STUDENT_PASS_ROUTE_NOT_ADHERENT"
     StudentVerificationServiceError _ -> "STUDENT_VERIFICATION_SERVICE_ERROR"
     StudentPassOptionsExpired -> "STUDENT_PASS_OPTIONS_EXPIRED"
+    StudentPassRequestInProgress -> "STUDENT_PASS_REQUEST_IN_PROGRESS"
   toHttpCode = \case
     StudentPassOtpNotVerified -> E403
     StudentPassInvalidOtp -> E400
@@ -1745,5 +1748,6 @@ instance IsHTTPError StudentPassError where
     StudentPassRouteNotAdherent -> E400
     StudentVerificationServiceError _ -> E503
     StudentPassOptionsExpired -> E400
+    StudentPassRequestInProgress -> E409
 
 instance IsAPIError StudentPassError

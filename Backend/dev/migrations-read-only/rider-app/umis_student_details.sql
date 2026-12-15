@@ -19,3 +19,9 @@ ALTER TABLE atlas_app.umis_student_details ADD COLUMN record_hash bytea NOT NULL
 ALTER TABLE atlas_app.umis_student_details ADD COLUMN student_name text ;
 ALTER TABLE atlas_app.umis_student_details ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_app.umis_student_details ADD PRIMARY KEY ( id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.umis_student_details ADD CONSTRAINT umis_student_details_unique_idx_record_hash UNIQUE (record_hash);

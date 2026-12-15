@@ -269,10 +269,12 @@ postMultimodalPassSelectUtil isDashboard (mbPersonId, merchantId) passId mbDevic
   validityDays <- case mbRouteTerm of
     Just routeTerm -> pure routeTerm.validityDays
     Nothing -> RoutePassPricing.resolveValidityDays pass selection.validityDays
+  isStudentPass <- StudentPass.isStudentPassType pass
+  mbStudentTerm <- if isStudentPass then Just <$> StudentPass.resolveStudentPassTerm person pass else pure Nothing
 
   -- Use Redis lock to prevent race condition when purchasing pass
   let lockKey = mkPassPurchaseLockKey personId pass.passTypeId
-  Redis.whenWithLockRedisAndReturnValue lockKey 60 (purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm validityDays) >>= \case
+  Redis.whenWithLockRedisAndReturnValue lockKey 60 (purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm validityDays mbStudentTerm) >>= \case
     Left _ -> do
       logError $ "Pass purchase already in progress for personId: " <> personId.getId <> " and passTypeId: " <> pass.passTypeId.getId
       throwError (InvalidRequest "Pass purchase already in progress, please try again")
@@ -303,8 +305,9 @@ purchasePassWithPayment ::
   Maybe FRFSPassOverride.OverrideBenefitEntry ->
   Maybe RoutePassPricing.RoutePassTerm ->
   Maybe Int ->
+  Maybe StudentPass.StudentPassTerm ->
   m PassAPI.PassSelectionAPIEntity
-purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm validityDays = do
+purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm validityDays mbStudentTerm = do
   -- Check if pass is already purchased and active
   now <- getCurrentTime
   purchasedPassPaymentId <- generateGUID
@@ -318,7 +321,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
   passNumber <- getNextPassNumber
   let startDate = fromMaybe (DT.utctDay istTime) mbStartDay
       endDate = calculatePassEndDate startDate validityDays
-      purchaseAmount = maybe pass.amount (.amount) mbRouteTerm
+      purchaseAmount = maybe (maybe pass.amount (.amount) mbRouteTerm) (.amount) mbStudentTerm
 
   let (benefitType, benefitValue) = case pass.benefit of
         Nothing -> (Nothing, Nothing)
@@ -437,10 +440,10 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
             destinationStopCode = (.destinationStopCode) <$> mbRouteTerm,
             maximumOverrideableFarePerTicket = (.referenceFare) <$> mbRouteTerm,
             validityDays,
-            studentPassDetailsId = Nothing,
-            studentRoutePairs = Nothing,
-            studentApplicableRouteIds = Nothing,
-            studentNumberOfStages = Nothing,
+            studentPassDetailsId = (.detailsId) <$> mbStudentTerm,
+            studentRoutePairs = (.routePairs) <$> mbStudentTerm,
+            studentApplicableRouteIds = (.applicableRouteIds) <$> mbStudentTerm,
+            studentNumberOfStages = (.numberOfStages) <$> mbStudentTerm,
             createdAt = now,
             updatedAt = now
           }
@@ -1011,9 +1014,10 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
   passType <- B.runInReplica $ QPassType.findById pass.passTypeId >>= fromMaybeM (PassTypeNotFound pass.passTypeId.getId)
 
   eligibilityResult <- SLE.checkPassPurchaseEligibility person.merchantOperatingCityId eligibilityLogics (SLE.mkPassEligibilityData person pass passType)
-  let eligibility = eligibilityResult.eligible
-
-  let passAmount = pass.amount
+  (eligibility, passAmount) <-
+    if passType.passEnum == Just DPassType.StudentPass
+      then (\(studentEligible, amount) -> (eligibilityResult.eligible && studentEligible, amount)) <$> StudentPass.studentPassListing person.id pass
+      else pure (eligibilityResult.eligible, pass.amount)
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
@@ -2381,32 +2385,51 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
   eligibilityResult <- resolvePassEligibility person pass
   unless eligibilityResult.eligible $
     throwError (InvalidRequest $ "Not eligible to purchase pass " <> pass.code)
-  mbOverrideEntry <-
-    if pass.frfsPriceOverrideApplicable == Just True
-      then FRFSPassOverride.entryFromPass pass
-      else pure Nothing
-  config <- case mbOverrideEntry of
-    Just (FRFSPassOverride.PassTicketBenefit config) -> pure config
-    _ -> throwError (InvalidRequest "This pass is not priced by route")
-  routeTerm <-
-    RoutePassPricing.resolveRoutePassTerm person pass config $
-      RoutePassPricing.PassPurchaseSelection
-        { sourceStopCode = Just req.sourceStopCode,
-          destinationStopCode = Just req.destinationStopCode,
-          tripCount = req.tripCount,
-          validityDays = req.validityDays,
-          roundTrip = req.roundTrip
-        }
-  pure
-    PassAPI.PassCalculateFareResp
-      { amount = routeTerm.amount,
-        perTripAmount = routeTerm.perTripAmount,
-        referenceFare = routeTerm.referenceFare,
-        originalAmount = routeTerm.originalAmount,
-        tripCount = routeTerm.tripCount,
-        validityDays = routeTerm.validityDays,
-        serviceTier = routeTerm.serviceTier
-      }
+  isStudentPass <- StudentPass.isStudentPassType pass
+  if isStudentPass
+    then do
+      term <- StudentPass.studentPassTerm person.id pass
+      validityDays <- RoutePassPricing.resolveValidityDays pass req.validityDays
+      serviceTier <- listToMaybe pass.applicableVehicleServiceTiers & fromMaybeM (InvalidRequest "This pass has no service tier")
+      pure
+        PassAPI.PassCalculateFareResp
+          { amount = term.amount,
+            perTripAmount = term.amount,
+            referenceFare = term.amount,
+            originalAmount = term.amount,
+            tripCount = term.dailyLimit,
+            validityDays,
+            serviceTier,
+            numberOfStages = Just term.numberOfStages
+          }
+    else do
+      mbOverrideEntry <-
+        if pass.frfsPriceOverrideApplicable == Just True
+          then FRFSPassOverride.entryFromPass pass
+          else pure Nothing
+      config <- case mbOverrideEntry of
+        Just (FRFSPassOverride.PassTicketBenefit config) -> pure config
+        _ -> throwError (InvalidRequest "This pass is not priced by route")
+      routeTerm <-
+        RoutePassPricing.resolveRoutePassTerm person pass config $
+          RoutePassPricing.PassPurchaseSelection
+            { sourceStopCode = req.sourceStopCode,
+              destinationStopCode = req.destinationStopCode,
+              tripCount = req.tripCount,
+              validityDays = req.validityDays,
+              roundTrip = req.roundTrip
+            }
+      pure
+        PassAPI.PassCalculateFareResp
+          { amount = routeTerm.amount,
+            perTripAmount = routeTerm.perTripAmount,
+            referenceFare = routeTerm.referenceFare,
+            originalAmount = routeTerm.originalAmount,
+            tripCount = routeTerm.tripCount,
+            validityDays = routeTerm.validityDays,
+            serviceTier = routeTerm.serviceTier,
+            numberOfStages = Nothing
+          }
 
 postStudentPassRoutesCheck ::
   ( Kernel.Prelude.Maybe (Id.Id DP.Person),
@@ -2446,6 +2469,7 @@ postStudentPassUmisRecords ::
     Id.Id DM.Merchant
   ) ->
   Id.Id DSPD.StudentPassDetails ->
+  Maybe (Id.Id DPass.Pass) ->
   Environment.Flow [PassAPI.StudentPassUMISOption]
 postStudentPassUmisRecords = StudentPass.getUMISRecords
 
