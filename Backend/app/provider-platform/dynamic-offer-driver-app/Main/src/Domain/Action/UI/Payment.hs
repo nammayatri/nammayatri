@@ -36,6 +36,7 @@ import Domain.Action.UI.Ride.EndRide.Internal
 import qualified Domain.Action.UI.StclMembership as DStclMembership
 import qualified Domain.Action.WebhookHandler as AWebhook
 import Domain.Types.DriverFee
+import qualified Domain.Types.DriverGstin as Fields
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverPlan as Fields
 import qualified Domain.Types.FleetOwnerInformation as DFOI
