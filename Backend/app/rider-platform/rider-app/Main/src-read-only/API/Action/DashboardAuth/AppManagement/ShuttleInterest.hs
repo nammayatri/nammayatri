@@ -28,7 +28,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "shuttleInterest" :> (GetShuttleInterestList :<|> GetShuttleInterestMapPoints :<|> GetShuttleInterestPublishedRoutes :<|> PostShuttleInterestShuttleRoutesPublish :<|> GetShuttleInterestSubscriptions :<|> GetShuttleInterestSessionStatus :<|> GetShuttleInterestAnalysis :<|> PostShuttleInterestAnalysisCancel :<|> PostShuttleInterestSessionSelect :<|> PostShuttleInterestSessionReset :<|> PostShuttleInterestSessionInGims :<|> GetShuttleInterestHistory :<|> PostShuttleInterestSessionWindow :<|> GetShuttleInterestStopRequests :<|> PostShuttleInterestStopRequestsReview :<|> GetShuttleInterestCompaniesStopMode :<|> PostShuttleInterestCompaniesStopMode :<|> PostShuttleInterestManualRuns)
+type API = "shuttleInterest" :> (GetShuttleInterestList :<|> GetShuttleInterestMapPoints :<|> GetShuttleInterestPublishedRoutes :<|> PostShuttleInterestShuttleRoutesPublish :<|> GetShuttleInterestSubscriptions :<|> GetShuttleInterestSessionStatus :<|> GetShuttleInterestAnalysis :<|> PostShuttleInterestAnalysisCancel :<|> PostShuttleInterestSessionSelect :<|> PostShuttleInterestSessionReset :<|> PostShuttleInterestSessionInGims :<|> GetShuttleInterestHistory :<|> PostShuttleInterestSessionWindow :<|> GetShuttleInterestStopRequests :<|> PostShuttleInterestStopRequestsReview :<|> PostShuttleInterestStopRequestsGimsCheck :<|> GetShuttleInterestCompaniesStopMode :<|> PostShuttleInterestCompaniesStopMode :<|> PostShuttleInterestManualRuns)
 
 type GetShuttleInterestList =
   DashboardUserAuth
@@ -120,6 +120,12 @@ type PostShuttleInterestStopRequestsReview =
     "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_REVIEW"
     :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestStopRequestsReview
 
+type PostShuttleInterestStopRequestsGimsCheck =
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_GIMS_CHECK"
+    :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestStopRequestsGimsCheck
+
 type GetShuttleInterestCompaniesStopMode =
   DashboardUserAuth
     'APP_BACKEND_MANAGEMENT
@@ -139,7 +145,7 @@ type PostShuttleInterestManualRuns =
     :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestManualRuns
 
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
-handler merchantId city = getShuttleInterestList merchantId city :<|> getShuttleInterestMapPoints merchantId city :<|> getShuttleInterestPublishedRoutes merchantId city :<|> postShuttleInterestShuttleRoutesPublish merchantId city :<|> getShuttleInterestSubscriptions merchantId city :<|> getShuttleInterestSessionStatus merchantId city :<|> getShuttleInterestAnalysis merchantId city :<|> postShuttleInterestAnalysisCancel merchantId city :<|> postShuttleInterestSessionSelect merchantId city :<|> postShuttleInterestSessionReset merchantId city :<|> postShuttleInterestSessionInGims merchantId city :<|> getShuttleInterestHistory merchantId city :<|> postShuttleInterestSessionWindow merchantId city :<|> getShuttleInterestStopRequests merchantId city :<|> postShuttleInterestStopRequestsReview merchantId city :<|> getShuttleInterestCompaniesStopMode merchantId city :<|> postShuttleInterestCompaniesStopMode merchantId city :<|> postShuttleInterestManualRuns merchantId city
+handler merchantId city = getShuttleInterestList merchantId city :<|> getShuttleInterestMapPoints merchantId city :<|> getShuttleInterestPublishedRoutes merchantId city :<|> postShuttleInterestShuttleRoutesPublish merchantId city :<|> getShuttleInterestSubscriptions merchantId city :<|> getShuttleInterestSessionStatus merchantId city :<|> getShuttleInterestAnalysis merchantId city :<|> postShuttleInterestAnalysisCancel merchantId city :<|> postShuttleInterestSessionSelect merchantId city :<|> postShuttleInterestSessionReset merchantId city :<|> postShuttleInterestSessionInGims merchantId city :<|> getShuttleInterestHistory merchantId city :<|> postShuttleInterestSessionWindow merchantId city :<|> getShuttleInterestStopRequests merchantId city :<|> postShuttleInterestStopRequestsReview merchantId city :<|> postShuttleInterestStopRequestsGimsCheck merchantId city :<|> getShuttleInterestCompaniesStopMode merchantId city :<|> postShuttleInterestCompaniesStopMode merchantId city :<|> postShuttleInterestManualRuns merchantId city
 
 getShuttleInterestList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleInterestListResp
 getShuttleInterestList merchantShortId opCity dashboardUser passOrganizationId companyDomain limit offset =
@@ -266,6 +272,15 @@ postShuttleInterestStopRequestsReview merchantShortId opCity dashboardUser req =
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_REVIEW" dashboardUser (Kernel.Prelude.Just req)
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestStopRequestsReview merchantShortId opCity req
+    )
+
+postShuttleInterestStopRequestsGimsCheck :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleStopGimsCheckReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleStopGimsCheckResp
+postShuttleInterestStopRequestsGimsCheck merchantShortId opCity dashboardUser req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_GIMS_CHECK" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestStopRequestsGimsCheck merchantShortId opCity req
     )
 
 getShuttleInterestCompaniesStopMode :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleCompanyStopModeListResp
