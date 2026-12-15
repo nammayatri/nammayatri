@@ -29,12 +29,11 @@ types:
     passOrganizationId: Id PassOrganization
     companyName: "Maybe !Text"
     companyDomain: "!Text"
-    pickupLat: Double
-    pickupLon: Double
-    pickupAddress: "!Text"
-    dropLat: Double
-    dropLon: Double
-    dropAddress: "!Text"
+    # where the to-office shuttle picks the rider up, with their home-side stop once set (a GIMS stop they picked, or the
+    # one the planner gave their location on approval)
+    homePickup: ShuttleRiderPlace
+    homeDrop: Maybe ShuttleRiderPlace # where the to-home shuttle drops them and its stop; none: the same as homePickup
+    office: ShuttleRiderPlace
     tripType: ShuttleTripType
     pickupTime: Maybe TimeOfDay
     dropTime: Maybe TimeOfDay
@@ -44,13 +43,6 @@ types:
     stopStatus: Maybe ShuttleStopStatus
     # what the rider asked for: a GIMS stop or their own location; none when no request was raised
     stopRequestType: Maybe ShuttleStopRequestType
-    # the rider's home-side stop once set (a GIMS stop they picked, or the one the planner gave their location on approval)
-    stopName: "Maybe !Text"
-    # where the evening shuttle drops the rider and its stop (the pickup and its stop, unless they set another place)
-    eveningDropLat: Maybe Double
-    eveningDropLon: Maybe Double
-    eveningDropAddress: "Maybe !Text"
-    eveningDropStopName: "Maybe !Text"
     # the rider's base route stops each way, as GIMS serves them (shuttle_interest); none when not on the base that way
     morningStopCode: "Maybe !Text"
     eveningStopCode: "Maybe !Text"
@@ -59,6 +51,14 @@ types:
     eveningStopName: "Maybe !Text"
     createdAt: UTCTime
     updatedAt: UTCTime
+
+  # One of a rider's places, as they chose it, with its stop (home side; none for the office or before one is set)
+  ShuttleRiderPlace:
+    lat: Double
+    lon: Double
+    address: "!Text"
+    stopCode: "Maybe !Text"
+    stopName: "Maybe !Text"
 
   ShuttleInterestListResp:
     interests: "[ShuttleInterestItem]"
@@ -73,16 +73,9 @@ types:
     companyName: "Maybe !Text"
     companyDomain: "!Text"
     tripType: ShuttleTripType
-    pickupLat: Double
-    pickupLon: Double
-    pickupAddress: "!Text"
-    dropLat: Double
-    dropLon: Double
-    dropAddress: "!Text"
-    # where the evening shuttle drops them (the pickup unless they set another place)
-    eveningDropLat: Maybe Double
-    eveningDropLon: Maybe Double
-    eveningDropAddress: "Maybe !Text"
+    homePickup: ShuttleRiderPlace
+    homeDrop: Maybe ShuttleRiderPlace # none: the same as homePickup
+    office: ShuttleRiderPlace
 
   ShuttleInterestMapResp:
     points: "[ShuttleInterestMapPoint]"
@@ -323,17 +316,8 @@ types:
     passOrganizationId: Id PassOrganization
     companyName: "Maybe !Text"
     requestType: Maybe ShuttleStopRequestType
-    pickupLat: Double
-    pickupLon: Double
-    pickupAddress: "!Text"
-    stopCode: "Maybe !Text"
-    stopName: "Maybe !Text"
-    # the evening drop and its stop the rider asked for (the pickup and its stop unless they set another place)
-    eveningDropLat: Maybe Double
-    eveningDropLon: Maybe Double
-    eveningDropAddress: "Maybe !Text"
-    eveningStopCode: "Maybe !Text"
-    eveningStopName: "Maybe !Text"
+    homePickup: ShuttleRiderPlace # the pickup and its stop the rider asked for
+    homeDrop: Maybe ShuttleRiderPlace # the drop and its stop they asked for; none: the same as homePickup
     status: Maybe ShuttleStopStatus
     reviewNote: "Maybe !Text"
     reviewedAt: Maybe UTCTime

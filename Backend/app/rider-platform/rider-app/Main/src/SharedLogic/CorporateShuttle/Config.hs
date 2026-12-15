@@ -8,6 +8,7 @@ module SharedLogic.CorporateShuttle.Config
     cityTimeDiff,
     inEffect,
     approvedFormKey,
+    approvedPlacesKey,
   )
 where
 
@@ -79,49 +80,41 @@ inEffect (i, places)
 approvedFormKey :: A.Key
 approvedFormKey = "approved"
 
--- | An approved form kept in previousForm, laid over the rider's row: their places, commute and stops as ops approved
--- them.
+-- | previousForm's key that keeps the approved form's places each way (Places.Places, stops with their points), beside
+-- the app's form, whose stops carry no point.
+approvedPlacesKey :: A.Key
+approvedPlacesKey = "places"
+
+-- | An approved form kept in previousForm (the app's ShuttleInterestDetails, with approvedPlacesKey and the
+-- stopRequestType), laid over the rider's row: their places, office, commute and stops as ops approved them.
 approvedForm :: A.Value -> AT.Parser (DShuttleInterest.ShuttleInterest -> (DShuttleInterest.ShuttleInterest, Places.Places))
 approvedForm = A.withObject "ApprovedShuttleForm" $ \o -> do
   approved <- o A..:? approvedFormKey
   unless (approved == Just True) $ fail "not an approved form"
-  pickupLat <- o A..: "pickupLat"
-  pickupLon <- o A..: "pickupLon"
-  pickupAddress <- o A..: "pickupAddress"
-  dropLat <- o A..: "dropLat"
-  dropLon <- o A..: "dropLon"
-  dropAddress <- o A..: "dropAddress"
+  places <- o A..: approvedPlacesKey
+  office <- o A..: "office"
+  dropLat <- office A..: "lat"
+  dropLon <- office A..: "lon"
+  dropAddress <- office A..: "address"
   tripType <- o A..: "tripType"
   pickupTime <- o A..:? "pickupTime"
   dropTime <- o A..:? "dropTime"
   daysOfWeek <- o A..: "daysOfWeek"
-  stopCode <- o A..:? "stopCode"
-  stopName <- o A..:? "stopName"
-  stopLat <- o A..:? "stopLat"
-  stopLon <- o A..:? "stopLon"
   stopRequestType <- o A..:? "stopRequestType"
-  let morningHome = Places.Home {lat = pickupLat, lon = pickupLon, address = pickupAddress}
-      morningStop = (\c n la lo -> Places.Stop {code = c, name = n, lat = la, lon = lo}) <$> stopCode <*> stopName <*> stopLat <*> stopLon
-  (eveningHome, eveningStop) <- Places.parseEvening o morningHome morningStop
   pure $ \i ->
-    ( i
-        { DShuttleInterest.pickupLat = pickupLat,
-          DShuttleInterest.pickupLon = pickupLon,
-          DShuttleInterest.pickupAddress = pickupAddress,
-          DShuttleInterest.dropLat = dropLat,
-          DShuttleInterest.dropLon = dropLon,
-          DShuttleInterest.dropAddress = dropAddress,
-          DShuttleInterest.tripType = tripType,
-          DShuttleInterest.pickupTime = pickupTime,
-          DShuttleInterest.dropTime = dropTime,
-          DShuttleInterest.daysOfWeek = daysOfWeek,
-          DShuttleInterest.stopCode = stopCode,
-          DShuttleInterest.stopName = stopName,
-          DShuttleInterest.stopLat = stopLat,
-          DShuttleInterest.stopLon = stopLon,
-          DShuttleInterest.stopRequestType = stopRequestType,
-          -- ops approved this form: it is planned
-          DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED
-        },
-      Places.Places {morningHome, eveningHome, morningStop, eveningStop}
+    ( Places.withMorningColumns
+        places
+        i
+          { DShuttleInterest.dropLat = dropLat,
+            DShuttleInterest.dropLon = dropLon,
+            DShuttleInterest.dropAddress = dropAddress,
+            DShuttleInterest.tripType = tripType,
+            DShuttleInterest.pickupTime = pickupTime,
+            DShuttleInterest.dropTime = dropTime,
+            DShuttleInterest.daysOfWeek = daysOfWeek,
+            DShuttleInterest.stopRequestType = stopRequestType,
+            -- ops approved this form: it is planned
+            DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED
+          },
+      places
     )

@@ -242,23 +242,15 @@ mkItem employeeNames companyNames stopNames (row, places) =
       ShuttleInterestAPI.passOrganizationId = interest.passOrganizationId,
       ShuttleInterestAPI.companyName = Map.lookup interest.passOrganizationId companyNames,
       ShuttleInterestAPI.companyDomain = interest.companyDomain,
-      ShuttleInterestAPI.pickupLat = interest.pickupLat,
-      ShuttleInterestAPI.pickupLon = interest.pickupLon,
-      ShuttleInterestAPI.pickupAddress = interest.pickupAddress,
-      ShuttleInterestAPI.dropLat = interest.dropLat,
-      ShuttleInterestAPI.dropLon = interest.dropLon,
-      ShuttleInterestAPI.dropAddress = interest.dropAddress,
+      ShuttleInterestAPI.homePickup = homePickupOf places,
+      ShuttleInterestAPI.homeDrop = homeDropOf places,
+      ShuttleInterestAPI.office = officePlaceOf interest,
       ShuttleInterestAPI.tripType = interest.tripType,
       ShuttleInterestAPI.pickupTime = interest.pickupTime,
       ShuttleInterestAPI.dropTime = interest.dropTime,
       ShuttleInterestAPI.daysOfWeek = interest.daysOfWeek,
       ShuttleInterestAPI.stopStatus = interest.stopStatus,
       ShuttleInterestAPI.stopRequestType = interest.stopRequestType,
-      ShuttleInterestAPI.stopName = interest.stopName,
-      ShuttleInterestAPI.eveningDropLat = Just places.eveningHome.lat,
-      ShuttleInterestAPI.eveningDropLon = Just places.eveningHome.lon,
-      ShuttleInterestAPI.eveningDropAddress = Just places.eveningHome.address,
-      ShuttleInterestAPI.eveningDropStopName = (.name) <$> places.eveningStop,
       ShuttleInterestAPI.morningStopCode = interest.morningStopCode,
       ShuttleInterestAPI.eveningStopCode = interest.eveningStopCode,
       ShuttleInterestAPI.morningStopName = interest.morningStopCode >>= (`Map.lookup` stopNames),
@@ -283,18 +275,33 @@ mkMapPoint employeeNames companyNames (row, places) =
       ShuttleInterestAPI.companyName = Map.lookup interest.passOrganizationId companyNames,
       ShuttleInterestAPI.companyDomain = interest.companyDomain,
       ShuttleInterestAPI.tripType = interest.tripType,
-      ShuttleInterestAPI.pickupLat = interest.pickupLat,
-      ShuttleInterestAPI.pickupLon = interest.pickupLon,
-      ShuttleInterestAPI.pickupAddress = interest.pickupAddress,
-      ShuttleInterestAPI.dropLat = interest.dropLat,
-      ShuttleInterestAPI.dropLon = interest.dropLon,
-      ShuttleInterestAPI.dropAddress = interest.dropAddress,
-      ShuttleInterestAPI.eveningDropLat = Just places.eveningHome.lat,
-      ShuttleInterestAPI.eveningDropLon = Just places.eveningHome.lon,
-      ShuttleInterestAPI.eveningDropAddress = Just places.eveningHome.address
+      ShuttleInterestAPI.homePickup = homePickupOf places,
+      ShuttleInterestAPI.homeDrop = homeDropOf places,
+      ShuttleInterestAPI.office = officePlaceOf interest
     }
   where
     interest = Places.withMorningColumns places row
+
+-- | A rider's place as the dashboard shows it, with its stop when it has one.
+riderPlaceOf :: Places.Home -> Maybe Places.Stop -> ShuttleInterestAPI.ShuttleRiderPlace
+riderPlaceOf home stop =
+  ShuttleInterestAPI.ShuttleRiderPlace
+    { ShuttleInterestAPI.lat = home.lat,
+      ShuttleInterestAPI.lon = home.lon,
+      ShuttleInterestAPI.address = home.address,
+      ShuttleInterestAPI.stopCode = (.code) <$> stop,
+      ShuttleInterestAPI.stopName = (.name) <$> stop
+    }
+
+homePickupOf :: Places.Places -> ShuttleInterestAPI.ShuttleRiderPlace
+homePickupOf places = riderPlaceOf places.morningHome places.morningStop
+
+-- | None when the rider is dropped where they are picked up.
+homeDropOf :: Places.Places -> Maybe ShuttleInterestAPI.ShuttleRiderPlace
+homeDropOf places = if Places.sameHome places then Nothing else Just (riderPlaceOf places.eveningHome places.eveningStop)
+
+officePlaceOf :: DShuttleInterest.ShuttleInterest -> ShuttleInterestAPI.ShuttleRiderPlace
+officePlaceOf i = riderPlaceOf Places.Home {lat = i.dropLat, lon = i.dropLon, address = i.dropAddress} Nothing
 
 -- | The city's corporate shuttle routes, planned from the interest forms (the same plan the GTFS download gives): each
 -- with its stops in order and its trips with the days they run. With a day (e.g. monday), only the routes that run that
@@ -2984,16 +2991,8 @@ getShuttleInterestStopRequests merchantShortId opCity mbStatus mbPassOrganizatio
                 ShuttleInterestAPI.passOrganizationId = i.passOrganizationId,
                 ShuttleInterestAPI.companyName = Map.lookup i.passOrganizationId companyNames,
                 ShuttleInterestAPI.requestType = requestTypeOf i,
-                ShuttleInterestAPI.pickupLat = i.pickupLat,
-                ShuttleInterestAPI.pickupLon = i.pickupLon,
-                ShuttleInterestAPI.pickupAddress = i.pickupAddress,
-                ShuttleInterestAPI.stopCode = i.stopCode,
-                ShuttleInterestAPI.stopName = i.stopName,
-                ShuttleInterestAPI.eveningDropLat = Just places.eveningHome.lat,
-                ShuttleInterestAPI.eveningDropLon = Just places.eveningHome.lon,
-                ShuttleInterestAPI.eveningDropAddress = Just places.eveningHome.address,
-                ShuttleInterestAPI.eveningStopCode = (.code) <$> places.eveningStop,
-                ShuttleInterestAPI.eveningStopName = (.name) <$> places.eveningStop,
+                ShuttleInterestAPI.homePickup = homePickupOf places,
+                ShuttleInterestAPI.homeDrop = homeDropOf places,
                 ShuttleInterestAPI.status = i.stopStatus,
                 ShuttleInterestAPI.reviewNote = i.stopReviewNote,
                 ShuttleInterestAPI.reviewedAt = i.stopReviewedAt,

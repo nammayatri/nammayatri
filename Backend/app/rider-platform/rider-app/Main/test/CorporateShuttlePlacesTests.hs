@@ -105,15 +105,27 @@ tests =
         let i = Places.withMorningColumns split row {DSI.stopCode = Nothing, DSI.pickupAddress = "old"}
         (i.pickupAddress, i.stopCode, i.stopName) @?= ("Home", Just "S1", Just "Stop one"),
       testCase "a waiting change rides on the approved form, both ways" $ do
-        let approved = A.Object (KM.fromList (approvedMorning <> Places.toJsonPairs split))
-            waiting = row {DSI.stopStatus = Just DSI.PENDING_APPROVAL, DSI.previousForm = Just approved}
-            (_, p) = C.inEffect (waiting, Places.fromColumns waiting)
-        p @?= split,
-      testCase "an approved form kept before the evening had its own place is the morning one both ways" $ do
-        let waiting = row {DSI.stopStatus = Just DSI.REJECTED, DSI.previousForm = Just (A.Object (KM.fromList approvedMorning))}
-            (_, p) = C.inEffect (waiting, split)
-        p.eveningHome @?= home
-        p.eveningStop @?= Just stopOne,
+        let waiting =
+              row{DSI.stopStatus = Just DSI.PENDING_APPROVAL,
+                  DSI.previousForm = Just (approvedForm split),
+                  DSI.dropLat = 13.1,
+                  DSI.tripType = DSI.TO_OFFICE,
+                  DSI.pickupLat = 13.2,
+                  DSI.stopCode = Just "S5"
+                 }
+            (i, p) = C.inEffect (waiting, Places.fromColumns waiting)
+        p @?= split
+        (i.dropLat, i.dropLon, i.dropAddress, i.tripType, i.stopStatus) @?= (12.9, 77.6, "Office", DSI.ROUND_TRIP, Just DSI.APPROVED)
+        (i.pickupLat, i.pickupLon, i.stopCode) @?= (12.95, 77.65, Just "S1"),
+      testCase "a rejected change rides on the approved form too" $ do
+        let waiting = row {DSI.stopStatus = Just DSI.REJECTED, DSI.previousForm = Just (approvedForm split)}
+        snd (C.inEffect (waiting, Places.fromColumns waiting)) @?= split,
+      testCase "a kept form not marked approved is not ridden" $ do
+        let notApproved = case approvedForm split of
+              A.Object o -> A.Object (KM.delete "approved" o)
+              other -> other
+            waiting = row {DSI.stopStatus = Just DSI.PENDING_APPROVAL, DSI.previousForm = Just notApproved}
+        snd (C.inEffect (waiting, home `bothWays` stopOne)) @?= home `bothWays` stopOne,
       testCase "an approved form is ridden as it is" $
         snd (C.inEffect (row, split))
           @?= split,
@@ -130,19 +142,15 @@ tests =
         map (.home) (P.legRiders [rider "a" (LatLong 1 1) (LatLong 2 2) (Just 540) Nothing]) @?= [LatLong 1 1]
     ]
   where
-    approvedMorning =
-      [ ("approved", A.Bool True),
-        ("pickupLat", A.toJSON (12.95 :: Double)),
-        ("pickupLon", A.toJSON (77.65 :: Double)),
-        ("pickupAddress", A.String "Home"),
-        ("dropLat", A.toJSON (12.9 :: Double)),
-        ("dropLon", A.toJSON (77.6 :: Double)),
-        ("dropAddress", A.String "Office"),
-        ("tripType", A.String "ROUND_TRIP"),
-        ("daysOfWeek", A.toJSON [DT.Monday]),
-        ("stopCode", A.String "S1"),
-        ("stopName", A.String "Stop one"),
-        ("stopLat", A.toJSON (12.951 :: Double)),
-        ("stopLon", A.toJSON (77.651 :: Double)),
-        ("stopRequestType", A.String "GIMS_STOP")
-      ]
+    bothWays h st = Places.Places {morningHome = h, eveningHome = h, morningStop = Just st, eveningStop = Just st}
+    -- as the app's form keeps it in previousForm: its office and commute, the places each way, the mark of approval
+    approvedForm places =
+      A.Object $
+        KM.fromList
+          [ ("approved", A.Bool True),
+            ("places", A.toJSON places),
+            ("office", A.object [("lat", A.toJSON (12.9 :: Double)), ("lon", A.toJSON (77.6 :: Double)), ("address", A.String "Office")]),
+            ("tripType", A.String "ROUND_TRIP"),
+            ("daysOfWeek", A.toJSON [DT.Monday]),
+            ("stopRequestType", A.String "GIMS_STOP")
+          ]

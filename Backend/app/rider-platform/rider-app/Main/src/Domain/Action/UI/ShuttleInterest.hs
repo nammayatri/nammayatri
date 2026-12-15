@@ -71,14 +71,14 @@ postShuttleInterest (mbPersonId, _) req = do
   validateRequest req
   -- the location the employee chose (their GPS position or the address they picked) is kept exactly; only a missing
   -- address is filled in, from those same coordinates
-  pickupAddress <- resolveAddress person "pickup" req.pickupLat req.pickupLon req.pickupAddress
-  dropAddress <- resolveAddress person "drop" req.dropLat req.dropLon req.dropAddress
-  let morningHome = Places.Home {lat = req.pickupLat, lon = req.pickupLon, address = pickupAddress}
-  -- the evening drop: their own when they set another place and ride home, else the pickup
-  eveningHome <- case eveningDropOf req of
-    Just (lat, lon) | needsDropTime req.tripType -> do
-      address <- resolveAddress person "evening drop" lat lon req.eveningDropAddress
-      pure Places.Home {lat, lon, address}
+  pickupAddress <- resolveAddress person "pickup" req.homePickup
+  officeAddress <- resolveAddress person "office" req.office
+  let morningHome = Places.Home {lat = req.homePickup.lat, lon = req.homePickup.lon, address = pickupAddress}
+  -- the home drop: their own when they set another place and ride home, else the pickup
+  eveningHome <- case homeDropOf req of
+    Just homeDrop | needsDropTime req.tripType -> do
+      address <- resolveAddress person "home drop" homeDrop
+      pure Places.Home {lat = homeDrop.lat, lon = homeDrop.lon, address}
     _ -> pure morningHome
   now <- getCurrentTime
   mbExisting <- QShuttleInterest.findByPrimaryKey personId
@@ -93,16 +93,16 @@ postShuttleInterest (mbPersonId, _) req = do
             { DShuttleInterest.personId = personId,
               DShuttleInterest.passOrganizationId = company.id,
               DShuttleInterest.companyDomain = companyDomain,
-              DShuttleInterest.pickupLat = req.pickupLat,
-              DShuttleInterest.pickupLon = req.pickupLon,
+              DShuttleInterest.pickupLat = req.homePickup.lat,
+              DShuttleInterest.pickupLon = req.homePickup.lon,
               DShuttleInterest.pickupAddress = pickupAddress,
-              DShuttleInterest.pickupLocationSource = req.pickupLocationSource,
-              DShuttleInterest.pickupAccuracyMeters = req.pickupAccuracyMeters,
-              DShuttleInterest.dropLat = req.dropLat,
-              DShuttleInterest.dropLon = req.dropLon,
-              DShuttleInterest.dropAddress = dropAddress,
-              DShuttleInterest.dropLocationSource = req.dropLocationSource,
-              DShuttleInterest.dropAccuracyMeters = req.dropAccuracyMeters,
+              DShuttleInterest.pickupLocationSource = req.homePickup.locationSource,
+              DShuttleInterest.pickupAccuracyMeters = req.homePickup.accuracyMeters,
+              DShuttleInterest.dropLat = req.office.lat,
+              DShuttleInterest.dropLon = req.office.lon,
+              DShuttleInterest.dropAddress = officeAddress,
+              DShuttleInterest.dropLocationSource = req.office.locationSource,
+              DShuttleInterest.dropAccuracyMeters = req.office.accuracyMeters,
               DShuttleInterest.tripType = req.tripType,
               -- a leg the employee did not ask for keeps no time
               DShuttleInterest.pickupTime = if needsPickupTime req.tripType then req.pickupTime else Nothing,
@@ -144,11 +144,9 @@ postShuttleInterest (mbPersonId, _) req = do
     Nothing -> QShuttleInterest.create interest
   pure Success
 
--- | The evening drop the form sets, when it is not the pickup (none: the same place).
-eveningDropOf :: API.ShuttleInterestReq -> Maybe (Double, Double)
-eveningDropOf req = case (req.eveningDropLat, req.eveningDropLon) of
-  (Just lat, Just lon) | (lat, lon) /= (req.pickupLat, req.pickupLon) -> Just (lat, lon)
-  _ -> Nothing
+-- | The home drop the form sets, when it is not the pickup (none: the same place).
+homeDropOf :: API.ShuttleInterestReq -> Maybe API.ShuttlePlaceReq
+homeDropOf req = mfilter (\d -> (d.lat, d.lon) /= (req.homePickup.lat, req.homePickup.lon)) req.homeDrop
 
 -- | The form ops last approved, kept while a change waits for them: the app shows the change against it, and the rider is
 -- planned on it until ops approve the change (SShuttleConfig.inEffect). Replacing an approved form (or one saved before
@@ -159,22 +157,18 @@ previousFormOf (old, places) = case old.stopStatus of
   Just DShuttleInterest.APPROVED -> Just (approvedSnapshot old places)
   Just _ -> old.previousForm
 
--- | An approved form as previousForm keeps it: the app's ShuttleInterestDetails, with the stops the planner needs each way
--- and the mark that ops approved it.
+-- | An approved form as previousForm keeps it: the app's ShuttleInterestDetails, with the places each way as the planner
+-- needs them (stops with their points), what the rider asked for, and the mark that ops approved it.
 approvedSnapshot :: DShuttleInterest.ShuttleInterest -> Places.Places -> A.Value
 approvedSnapshot i places = case A.toJSON (mkInterestDetails i places) of
   A.Object o ->
     A.Object $
       KM.union
-        ( KM.fromList $
+        ( KM.fromList
             [ (SShuttleConfig.approvedFormKey, A.Bool True),
-              ("stopCode", A.toJSON ((.code) <$> places.morningStop)),
-              ("stopName", A.toJSON ((.name) <$> places.morningStop)),
-              ("stopLat", A.toJSON ((.lat) <$> places.morningStop)),
-              ("stopLon", A.toJSON ((.lon) <$> places.morningStop)),
+              (SShuttleConfig.approvedPlacesKey, A.toJSON places),
               ("stopRequestType", A.toJSON i.stopRequestType)
             ]
-              <> Places.toJsonPairs places
         )
         o
   other -> other
@@ -254,7 +248,7 @@ baseStopOf person mbCompany (interest, places) = case interest.morningStopCode <
 -- decides what it takes:
 --
 -- * GIMS stops: one of the company's stops in GIMS (from /shuttle/stops or /shuttle/stops/nearby) each way; the evening
---   drop's own when it is another place, else the pickup's;
+--   home drop's own when it is another place, else the pickup's;
 -- * any location: their places themselves (the planner plans a stop at each once ops approve it), or GIMS stops.
 --
 -- A place left as it was keeps the stop the planner gave it. One place both ways always has one stop both ways. Every
@@ -269,7 +263,7 @@ formStops ::
   Places.Home ->
   Environment.Flow (Maybe Places.Stop, Maybe Places.Stop, DShuttleInterest.ShuttleStopRequestType)
 formStops person company shuttleCfg sameCompany req morningHome eveningHome =
-  case nonEmpty req.stopCode of
+  case nonEmpty req.homePickup.stopCode of
     Just code -> do
       moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
       (_, pickups) <- DShuttleSession.companyGimsStops moc company
@@ -281,11 +275,11 @@ formStops person company shuttleCfg sameCompany req morningHome eveningHome =
       eveningStop <-
         if sameHome
           then pure morningStop
-          else nonEmpty req.eveningStopCode & fromMaybeM (InvalidRequest "Pick the shuttle stop for your evening drop") >>= gimsStop
+          else nonEmpty (req.homeDrop >>= (.stopCode)) & fromMaybeM (InvalidRequest "Pick the shuttle stop for your home drop") >>= gimsStop
       pure (Just morningStop, Just eveningStop, DShuttleInterest.GIMS_STOP)
     Nothing
       | not (SShuttleConfig.allowsAnyLocation (Just shuttleCfg) company) -> throwError $ InvalidRequest "Pick one of your company's shuttle stops"
-      | isJust (nonEmpty req.eveningStopCode) -> throwError $ InvalidRequest "Pick the shuttle stop for your pickup too"
+      | isJust (nonEmpty (req.homeDrop >>= (.stopCode))) -> throwError $ InvalidRequest "Pick the shuttle stop for your pickup too"
       | otherwise -> do
         -- the same location keeps the stop the planner gave it
         let ownLocation = mfilter ((/= Just DShuttleInterest.GIMS_STOP) . (.stopRequestType) . fst) sameCompany
@@ -313,33 +307,31 @@ mkInterestDetails :: DShuttleInterest.ShuttleInterest -> Places.Places -> API.Sh
 mkInterestDetails i places =
   API.ShuttleInterestDetails
     { API.companyDomain = i.companyDomain,
-      API.pickupLat = places.morningHome.lat,
-      API.pickupLon = places.morningHome.lon,
-      API.pickupAddress = places.morningHome.address,
-      API.pickupLocationSource = i.pickupLocationSource,
-      API.pickupAccuracyMeters = i.pickupAccuracyMeters,
-      API.dropLat = i.dropLat,
-      API.dropLon = i.dropLon,
-      API.dropAddress = i.dropAddress,
-      API.dropLocationSource = i.dropLocationSource,
-      API.dropAccuracyMeters = i.dropAccuracyMeters,
+      API.homePickup = placeOf places.morningHome i.pickupLocationSource i.pickupAccuracyMeters places.morningStop,
+      -- the form keeps no GPS details for another drop place
+      API.homeDrop = if Places.sameHome places then Nothing else Just (placeOf places.eveningHome Nothing Nothing places.eveningStop),
+      API.office = placeOf Places.Home {lat = i.dropLat, lon = i.dropLon, address = i.dropAddress} i.dropLocationSource i.dropAccuracyMeters Nothing,
       API.tripType = i.tripType,
       API.pickupTime = i.pickupTime,
       API.dropTime = i.dropTime,
       API.daysOfWeek = i.daysOfWeek,
       API.pausedFrom = i.pausedFrom,
       API.pausedUntil = i.pausedUntil,
-      API.stop = stopOf places.morningStop,
-      API.eveningDropLat = Just places.eveningHome.lat,
-      API.eveningDropLon = Just places.eveningHome.lon,
-      API.eveningDropAddress = Just places.eveningHome.address,
-      API.eveningStop = stopOf places.eveningStop,
       API.morningRouteId = i.morningRouteId,
       API.eveningRouteId = i.eveningRouteId,
       API.submittedAt = i.createdAt,
       API.updatedAt = i.updatedAt
     }
   where
+    placeOf (h :: Places.Home) locationSource accuracyMeters mbStop =
+      API.ShuttlePlace
+        { API.lat = h.lat,
+          API.lon = h.lon,
+          API.address = h.address,
+          API.locationSource = locationSource,
+          API.accuracyMeters = accuracyMeters,
+          API.stop = stopOf mbStop
+        }
     stopOf mbStop = (\(s :: Places.Stop) status -> API.ShuttleInterestStop {API.stopCode = s.code, API.name = s.name, API.status = status}) <$> mbStop <*> i.stopStatus
 
 -- | Between the work-email OTP and the form: whether the caller can fill it, and for which company. The company's
@@ -372,16 +364,10 @@ needsDropTime tripType = tripType /= DShuttleInterest.TO_OFFICE
 
 validateRequest :: API.ShuttleInterestReq -> Environment.Flow ()
 validateRequest req = do
-  unless (validLatLon req.pickupLat req.pickupLon) $ throwError $ InvalidRequest "Invalid pickup location"
-  unless (validLatLon req.dropLat req.dropLon) $ throwError $ InvalidRequest "Invalid drop location"
-  checkGps "pickup" req.pickupLocationSource req.pickupAccuracyMeters
-  checkGps "drop" req.dropLocationSource req.dropAccuracyMeters
-  case (req.eveningDropLat, req.eveningDropLon) of
-    (Nothing, Nothing) -> pure ()
-    (Just lat, Just lon) -> do
-      unless (validLatLon lat lon) $ throwError $ InvalidRequest "Invalid evening drop location"
-      checkGps "evening drop" req.eveningDropLocationSource req.eveningDropAccuracyMeters
-    _ -> throwError $ InvalidRequest "The evening drop needs both its latitude and longitude"
+  checkPlace "pickup" req.homePickup
+  checkPlace "office" req.office
+  forM_ req.homeDrop (checkPlace "home drop")
+  when (isJust (mfilter (not . T.null) (T.strip <$> req.office.stopCode))) $ throwError $ InvalidRequest "The office takes no shuttle stop"
   when (needsPickupTime req.tripType && isNothing req.pickupTime) $
     throwError $
       InvalidRequest "Pickup time is required for this trip type"
@@ -390,6 +376,9 @@ validateRequest req = do
       InvalidRequest "Drop time is required for this trip type"
   when (null req.daysOfWeek) $ throwError $ InvalidRequest "Select at least one day of the week"
   where
+    checkPlace leg (place :: API.ShuttlePlaceReq) = do
+      unless (validLatLon place.lat place.lon) $ throwError $ InvalidRequest ("Invalid " <> leg <> " location")
+      checkGps leg place.locationSource place.accuracyMeters
     validLatLon lat lon = lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 && not (lat == 0 && lon == 0)
     -- a GPS location must say how accurate it is, and be accurate enough to plan a pickup point 500 m away from; else
     -- the employee is asked to search for their address instead of the form keeping an approximate point
@@ -405,8 +394,8 @@ maxGpsAccuracyMeters :: Double
 maxGpsAccuracyMeters = 50
 
 -- | The address given, or else the formatted address of those exact coordinates (the coordinates are never changed).
-resolveAddress :: DP.Person -> Text -> Double -> Double -> Maybe Text -> Environment.Flow Text
-resolveAddress person leg lat lon mbAddress = case mfilter (not . T.null) (T.strip <$> mbAddress) of
+resolveAddress :: DP.Person -> Text -> API.ShuttlePlaceReq -> Environment.Flow Text
+resolveAddress person leg API.ShuttlePlaceReq {lat, lon, address = mbAddress} = case mfilter (not . T.null) (T.strip <$> mbAddress) of
   Just address -> pure address
   Nothing -> do
     res <- withTryCatch "shuttleInterest:address" (Maps.getPlaceName person.merchantId person.merchantOperatingCityId Nothing (Maps.GetPlaceNameReq (Maps.ByLatLong (Maps.LatLong lat lon)) Nothing Nothing))
