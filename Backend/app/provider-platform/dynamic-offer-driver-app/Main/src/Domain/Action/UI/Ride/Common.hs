@@ -605,13 +605,14 @@ buildFootnotes lang booking ride estimatedFareParams finalFareParams mbFreeWaiti
 resolveRawComponent :: HM.HashMap Text Text -> FareUIComponentRaw -> Maybe FareUIComponent
 resolveRawComponent txMap raw =
   let ui = resolveUiTranslationFromMap txMap raw.title raw.uiTranslation
-   in if maybe False (T.isInfixOf "{{") ui
+      roundedAmount = roundAmountByCurrency' raw.price.currency raw.price.amount
+   in if maybe False (T.isInfixOf "{{") ui || roundedAmount == 0
         then Nothing
         else
           Just
             FareUIComponent
               { title = raw.title,
-                price = raw.price,
+                price = PriceAPIEntity roundedAmount raw.price.currency,
                 uiTranslation = ui,
                 section = raw.section,
                 _type = fromMaybe Info raw._type,
