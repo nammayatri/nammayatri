@@ -266,7 +266,7 @@ initiateJourneyById mbPersonId journeyId mbEnforceFRFSPass filterServiceAndJrnyT
         then JMU.measureLatency (JM.getAllLegsInfoFromLegs journey.riderId journey.id journeyLegs) "JM.getAllLegsInfoFromLegs"
         else do
           let (blacklistedServiceTiers, blacklistedFareQuoteTypes) = JMU.getBlacklistedFilters filterServiceAndJrnyType mbNewServiceTiers
-          JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "addAllLegs"
+          JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass (isJust mbFareState)) "addAllLegs"
           JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED
           JMU.measureLatency (JM.getAllLegsInfo journey.riderId journey.id) "JM.getAllLegsInfo"
     JMU.measureLatency (generateJourneyInfoResponse journey (JM.journeysFirstMarkFareNotAvailableLegs mbFareState legs)) "generateJourneyInfoResponse"
@@ -281,7 +281,7 @@ postMultimodalInitiateSimpl ::
   Environment.Flow ApiTypes.JourneyInfoResp
 postMultimodalInitiateSimpl journeyLegs journey blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass = do
   runAction journey.id $ do
-    JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "addAllLegs"
+    JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass False) "addAllLegs"
     JMU.measureLatency (JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED) "initiateSimpl updateJourneyStatus"
     legs <- JMU.measureLatency (JM.getAllLegsInfo journey.riderId journey.id) "JM.getAllLegsInfo"
     JMU.measureLatency (generateJourneyInfoResponse journey legs) "generateJourneyInfoResponse"

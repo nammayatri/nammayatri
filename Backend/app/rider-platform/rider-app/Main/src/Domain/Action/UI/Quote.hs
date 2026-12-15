@@ -42,7 +42,6 @@ import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import Data.Char (toLower)
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub)
-import Data.List.Split (chunksOf)
 import qualified Data.Map.Strict as Map
 import Data.OpenApi (ToSchema (..), genericDeclareNamedSchema)
 import qualified Domain.Action.UI.Cancel as DCancel
@@ -72,7 +71,7 @@ import qualified Domain.Types.SearchRequest as SSR
 import Domain.Types.ServiceTierType as DVST
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTrip
-import Domain.Utils (mapConcurrently)
+import Domain.Utils (mapConcurrentlyInChunks)
 import Environment
 import EulerHS.Prelude hiding (find, group, id, length, map, maximumBy, null, sum)
 import Kernel.Beam.Functions
@@ -265,7 +264,11 @@ data JourneyLeg = JourneyLeg
     liveVehicleAvailableServiceTypes :: Maybe [FRFSEnums.ServiceTierType],
     estimatedMinFare :: Maybe HighPrecMoney,
     estimatedMaxFare :: Maybe HighPrecMoney,
-    validTill :: Maybe UTCTime
+    validTill :: Maybe UTCTime,
+    fromStopName :: Maybe Text,
+    toStopName :: Maybe Text,
+    departureTime :: Maybe UTCTime,
+    routeInfo :: Maybe [Fields.LegRouteInfo]
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -722,34 +725,30 @@ getJourneys searchRequest hasMultimodalSearch = do
         forM (JM.journeysFirstStuckJourneyIds pollTime fareStates allJourneys) $ \stuckJourneyId ->
           fork "journeysFirst stuck pricing" $ JM.priceJourneysFirstJourney searchRequest.id stuckJourneyId
       let visibleJourneys = filter (isJourneyVisible fareStates) allJourneys
-      journeyData <-
-        fmap (catMaybes . concat) $
-          forM (chunksOf 4 visibleJourneys) $
-            mapConcurrently
-              ( \journey ->
-                  withTryCatch "getJourneys:buildJourneyData" (buildJourneyData (lookup journey.id.getId fareStates) journey) >>= \case
-                    Left err -> do
-                      logError $ "getJourneys: failed to build journey " <> journey.id.getId <> ": " <> show err
-                      pure Nothing
-                    Right jd -> pure (Just jd)
-              )
+      journeyData <- mapConcurrentlyInChunks maxConcurrentJourneyDataBuilds "getJourneys:buildJourneyData" (\journey -> buildJourneyData (lookup journey.id.getId fareStates) journey) visibleJourneys
       return . Just $ sortOn (.relevanceScore) journeyData
     _ -> return Nothing
   where
     isJourneyVisible :: [(Text, Fields.JourneyFareState)] -> DJ.Journey -> Bool
     isJourneyVisible fareStates journey =
       case lookup journey.id.getId fareStates of
-        Just fareState -> fareState.fareStatus /= Fields.FARE_UNAVAILABLE || fareState.isFirstJourney
+        Just fareState -> fareState.fareStatus /= Fields.FARE_UNAVAILABLE || fareState.keepVisible
         Nothing -> True
     buildJourneyData :: Maybe Fields.JourneyFareState -> DJ.Journey -> Flow JourneyData
     buildJourneyData mbFareState journey = do
       legsInfo <- JMU.measureLatency (JM.getAllLegsInfoWithoutSearch searchRequest.riderId journey.id) "getJourneys legsInfo"
       legs <- JMU.measureLatency (QJourneyLeg.getJourneyLegs journey.id) "getJourneys getJourneyLegs"
-      return $ mkJourneyData ((.fareStatus) <$> mbFareState) legsInfo journey legs
+      mbLegsRouteInfo <- forM mbFareState $ \_ -> JMU.measureLatency (JM.getJourneyLegsRouteInfo legs) "getJourneys legsRouteInfo"
+      return $ mkJourneyData ((.fareStatus) <$> mbFareState) mbLegsRouteInfo legsInfo journey legs
 
-mkJourneyData :: Maybe Fields.JourneyFareStatus -> [Fields.LegInfo] -> DJ.Journey -> [DJL.JourneyLeg] -> JourneyData
-mkJourneyData mbFareStatus legsInfo journey legs =
-  let journeyLegs =
+maxConcurrentJourneyDataBuilds :: Int
+maxConcurrentJourneyDataBuilds = 4
+
+mkJourneyData :: Maybe Fields.JourneyFareStatus -> Maybe (Map.Map (Id DJL.JourneyLeg) [Fields.LegRouteInfo]) -> [Fields.LegInfo] -> DJ.Journey -> [DJL.JourneyLeg] -> JourneyData
+mkJourneyData mbFareStatus mbLegsRouteInfo legsInfo journey legs =
+  let displayField :: Maybe a -> Maybe a
+      displayField value = if isJust mbLegsRouteInfo then value else Nothing
+      journeyLegs =
         map
           ( \journeyLeg ->
               let legInfo = find (\leg -> Just leg.searchId == journeyLeg.legSearchId) legsInfo
@@ -769,7 +768,11 @@ mkJourneyData mbFareStatus legsInfo journey legs =
                       distance = journeyLeg.distance,
                       estimatedMinFare = (legInfo >>= (.estimatedMinFare) <&> (.amount)) <|> journeyLeg.estimatedMinFare,
                       estimatedMaxFare = (legInfo >>= (.estimatedMaxFare) <&> (.amount)) <|> journeyLeg.estimatedMaxFare,
-                      validTill = legInfo >>= (.validTill)
+                      validTill = legInfo >>= (.validTill),
+                      fromStopName = displayField (journeyLeg.fromStopDetails >>= (.name)),
+                      toStopName = displayField (journeyLeg.toStopDetails >>= (.name)),
+                      departureTime = displayField journeyLeg.fromDepartureTime,
+                      routeInfo = mbLegsRouteInfo >>= Map.lookup journeyLeg.id
                     }
           )
           legs
