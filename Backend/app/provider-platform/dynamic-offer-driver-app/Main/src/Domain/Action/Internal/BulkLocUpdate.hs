@@ -30,9 +30,11 @@ import Kernel.Types.APISuccess
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.LocationUpdates
 import qualified Lib.LocationUpdates as LocUpd
+import qualified Lib.LocationUpdates.Internal as LUI
 import qualified SharedLogic.CallBAP as CallBAP
 import qualified SharedLogic.External.LocationTrackingService.Types as LTS
 import SharedLogic.Ride as SRide
@@ -51,8 +53,8 @@ data BulkLocUpdateReq = BulkLocUpdateReq
   deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
 
 bulkLocUpdate :: BulkLocUpdateReq -> Flow APISuccess
-bulkLocUpdate req = do
-  ride <- QRide.findById req.rideId >>= fromMaybeM (RideNotFound req.rideId.getId)
+bulkLocUpdate req = withTimeAPI "bulkLocUpdate" "total" $ do
+  ride <- withTimeAPI "bulkLocUpdate" "findRide" $ QRide.findById req.rideId >>= fromMaybeM (RideNotFound req.rideId.getId)
   -- The location service only sends a ride's own driver, while the ride is on. NEW is kept because the service
   -- is told the ride started just before the ride row is set to INPROGRESS.
   unless (ride.driverId == req.driverId) $ throwError NotAnExecutor
@@ -70,14 +72,14 @@ addRideLocations req ride = do
       accLoc = NE.filter (\w -> maybe True (< 50) w.acc) loc
       accPoints = map (\w -> LatLong w.lat w.lon) accLoc
   logDebug $ "BulkLocUpdate = " <> show rideId <> " " <> show driverId <> " " <> show loc
-  transportConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  transportConfig <- withTimeAPI "bulkLocUpdate" "getTransporterConfig" $ getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
+  booking <- withTimeAPI "bulkLocUpdate" "findBooking" $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
   merchantId <- fromMaybeM (InternalError "Ride does not have a merchantId") $ ride.merchantId
   let minUpdatesToTriggerSnapToRoad = getMinLocUpdateCountForDistanceCalculation transportConfig ride.tripCategory
-  defaultRideInterpolationHandler <- LocUpd.buildRideInterpolationHandler merchantId ride.merchantOperatingCityId (Just rideId) False (Just minUpdatesToTriggerSnapToRoad)
+  defaultRideInterpolationHandler <- timedInterpolationHandler <$> withTimeAPI "bulkLocUpdate" "buildInterpolationHandler" (LocUpd.buildRideInterpolationHandler merchantId ride.merchantOperatingCityId (Just rideId) False (Just minUpdatesToTriggerSnapToRoad))
   rectificationServiceConfig <-
     if DC.shouldRectifyDistantPointsSnapToRoadFailure booking.tripCategory
-      then Just <$> TM.getServiceConfigForRectifyingSnapToRoadDistantPointsFailure booking.providerId booking.merchantOperatingCityId
+      then Just <$> withTimeAPI "bulkLocUpdate" "getRectificationServiceConfig" (TM.getServiceConfigForRectifyingSnapToRoadDistantPointsFailure booking.providerId booking.merchantOperatingCityId)
       else pure Nothing
   let isTollApplicable = DC.isTollApplicableForTrip booking.vehicleServiceTier booking.tripCategory
   let passedThroughDrop = any (isDropInsideThreshold booking transportConfig) accPoints
@@ -87,7 +89,7 @@ addRideLocations req ride = do
       mkWaypointWithTime w = (LatLong w.lat w.lon, fromMaybe nowTs w.ts)
       allWaypointsWithTime = fmap mkWaypointWithTime loc
       accWaypointsWithTime = map mkWaypointWithTime accLoc
-  _ <- addIntermediateRoutePoints defaultRideInterpolationHandler rectificationServiceConfig isTollApplicable transportConfig.enableTollCrossedNotifications rideId driverId passedThroughDrop (booking.tripCategory == DC.OneWay DC.MeterRide) accWaypointsWithTime allWaypointsWithTime
+  _ <- withTimeAPI "bulkLocUpdate" "addIntermediateRoutePoints" $ addIntermediateRoutePoints defaultRideInterpolationHandler rectificationServiceConfig isTollApplicable transportConfig.enableTollCrossedNotifications rideId driverId passedThroughDrop (booking.tripCategory == DC.OneWay DC.MeterRide) accWaypointsWithTime allWaypointsWithTime
 
   let buffertime' = getArrivalTimeBufferOfVehicle transportConfig.arrivalTimeBufferOfVehicle booking.vehicleServiceTier
   whenJust (nonEmpty accPoints) $ \accPointsNE ->
@@ -116,6 +118,20 @@ addRideLocations req ride = do
           CallBAP.sendRideEstimatedEndTimeRangeUpdateToBAP booking updatedRide
   pure Success
   where
+    -- Times the handler's Redis and maps steps under "bulkLocUpdate", so the cost inside
+    -- 'addIntermediateRoutePoints' splits into point bookkeeping, snap-to-road and the DB writes.
+    timedInterpolationHandler ih =
+      ih
+        { LUI.addPoints = \driverId points -> withTimeAPI "bulkLocUpdate" "ih.addPoints" $ ih.addPoints driverId points,
+          LUI.getWaypointsNumber = withTimeAPI "bulkLocUpdate" "ih.getWaypointsNumber" . ih.getWaypointsNumber,
+          LUI.getFirstNwaypoints = \driverId n -> withTimeAPI "bulkLocUpdate" "ih.getFirstNwaypoints" $ ih.getFirstNwaypoints driverId n,
+          LUI.deleteFirstNwaypoints = \driverId n -> withTimeAPI "bulkLocUpdate" "ih.deleteFirstNwaypoints" $ ih.deleteFirstNwaypoints driverId n,
+          LUI.interpolatePointsAndCalculateDistanceAndToll = \a b c d e f -> withTimeAPI "bulkLocUpdate" "ih.snapToRoadDistanceAndToll" $ ih.interpolatePointsAndCalculateDistanceAndToll a b c d e f,
+          LUI.wrapDistanceCalculation = \driverId action -> withTimeAPI "bulkLocUpdate" "ih.wrapDistanceCalculation" $ ih.wrapDistanceCalculation driverId action,
+          LUI.updateDistance = \a b c d e f -> withTimeAPI "bulkLocUpdate" "ih.updateDistance" $ ih.updateDistance a b c d e f,
+          LUI.updateTollChargesAndNamesAndIds = \a b c d -> withTimeAPI "bulkLocUpdate" "ih.updateTollCharges" $ ih.updateTollChargesAndNamesAndIds a b c d,
+          LUI.updateRouteDeviation = \a b c d -> withTimeAPI "bulkLocUpdate" "ih.updateRouteDeviation" $ ih.updateRouteDeviation a b c d
+        }
     getMinLocUpdateCountForDistanceCalculation transporterConfig tripCategory =
       case tripCategory of
         (DC.OneWay DC.MeterRide) -> transporterConfig.meterRideBulkLocUpdateBatchSize
