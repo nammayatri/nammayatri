@@ -625,7 +625,7 @@ in  { esqDBCfg
     , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
     , exotelCallbackKeys = [] : List Text
-    , enforceSecurityChecks = True
+    , enforceSecurityChecks = False
     , zendeskWebhookToken = sec.zendeskWebhookToken
     , nearByDriverAPIRateLimitOptions
     , seatBookingConfirmAPIRateLimitOptions

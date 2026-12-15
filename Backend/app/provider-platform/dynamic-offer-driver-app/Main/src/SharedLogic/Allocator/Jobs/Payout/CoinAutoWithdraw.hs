@@ -154,8 +154,7 @@ processDriver autoCfgs transporterConfig merchantId merchantOpCityId driverInfo 
       when (step > 0 && coinBalance >= minCoins) $ do
         let withdrawable = (coinBalance `div` step) * step
         when (withdrawable >= minCoins) $ do
-          let req = DCoin.ConvertCoinToCashReq {coins = withdrawable, coinRedemptionType = Just DPH.DirectPayout}
-          result <- try @_ @SomeException $ DCoin.handler (driverId, merchantId, merchantOpCityId) req
+          result <- try @_ @SomeException $ DCoin.handler (driverId, merchantId, merchantOpCityId) (Just DPH.DirectPayout)
           case result of
             Right _ -> logInfo $ "CoinAutoWithdraw: withdrew " <> show withdrawable <> " coins for driverId: " <> driverId.getId
             Left err -> logError $ "CoinAutoWithdraw: failed for driverId: " <> driverId.getId <> " | error: " <> show err

@@ -535,7 +535,8 @@ createPrepaidHold counterpartyType ownerId amount currency merchantId merchantOp
                       merchantId = merchantId,
                       merchantOperatingCityId = merchantOperatingCityId,
                       settlementStatus = Nothing,
-                      isOnline = Nothing
+                      isOnline = Nothing,
+                      expiresAt = Nothing
                     }
               pure $ fmap (const ()) res
           Just _ -> do
@@ -558,7 +559,8 @@ createPrepaidHold counterpartyType ownerId amount currency merchantId merchantOp
                       merchantId = merchantId,
                       merchantOperatingCityId = merchantOperatingCityId,
                       settlementStatus = Nothing,
-                      isOnline = Nothing
+                      isOnline = Nothing,
+                      expiresAt = Nothing
                     }
             entryRes <- createEntry entryInput
             case entryRes of
@@ -764,7 +766,8 @@ creditPrepaidBalance counterpartyType ownerId creditAmount paidAmount mbTdsRate 
                         merchantId = merchantId,
                         merchantOperatingCityId = merchantOperatingCityId,
                         settlementStatus = Nothing,
-                        isOnline = Nothing
+                        isOnline = Nothing,
+                        expiresAt = Nothing
                       }
               result <- createEntryWithBalanceUpdate creditEntry
               pure $ either (const Nothing) (Just . (.id)) result
@@ -988,7 +991,8 @@ debitPrepaidBalanceDirect counterpartyType ownerId debitAmount revenueAmount cur
                           merchantId = merchantId,
                           merchantOperatingCityId = merchantOperatingCityId,
                           settlementStatus = Nothing,
-                          isOnline = Nothing
+                          isOnline = Nothing,
+                          expiresAt = Nothing
                         }
                 void $ createEntryWithBalanceUpdate debitEntry
           when (revenueAmount > 0) $
@@ -1252,7 +1256,8 @@ handleSubscriptionExpiry stalePurchase = do
                         merchantId = merchantId,
                         merchantOperatingCityId = merchantOperatingCityId,
                         settlementStatus = Nothing,
-                        isOnline = Nothing
+                        isOnline = Nothing,
+                        expiresAt = Nothing
                       }
               void $ createEntryWithBalanceUpdate creditTransferEntry
         _ -> do
