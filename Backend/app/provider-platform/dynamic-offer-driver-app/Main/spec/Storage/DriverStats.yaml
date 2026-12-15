@@ -18,6 +18,7 @@ DriverStats:
     numDriversOnboarded: Int
     numFleetsOnboarded: Int
     totalEarnings : HighPrecMoney
+    totalGrossEarnings: HighPrecMoney
     bonusEarned : HighPrecMoney
     lateNightTrips : Int
     earningsMissed : HighPrecMoney
@@ -71,6 +72,7 @@ DriverStats:
 
   beamType:
     totalDistance: Double
+    totalGrossEarnings: Maybe HighPrecMoney
     numDriversOnboarded: Maybe Int
     numFleetsOnboarded: Maybe Int
     coinCovertedToCashLeft: Maybe HighPrecMoney
@@ -90,6 +92,7 @@ DriverStats:
     d2cReferralCount: Maybe Int
   fromTType:
     totalEarnings: Kernel.Types.Common.mkAmountWithDefault totalEarningsAmount totalEarnings|E
+    totalGrossEarnings: Kernel.Prelude.fromMaybe (Kernel.Types.Common.mkAmountWithDefault totalEarningsAmount totalEarnings) totalGrossEarnings|E
     bonusEarned: Kernel.Types.Common.mkAmountWithDefault bonusEarnedAmount bonusEarned|E
     earningsMissed: Kernel.Types.Common.mkAmountWithDefault earningsMissedAmount earningsMissed|E
     coinCovertedToCashLeft: Kernel.Prelude.fromMaybe 0|I
@@ -118,6 +121,7 @@ DriverStats:
     currency: Kernel.Prelude.Just|I
     bonusEarned: Kernel.Prelude.roundToIntegral bonusEarned|E
     totalEarningsAmount: Kernel.Prelude.Just|I
+    totalGrossEarnings: Kernel.Prelude.Just|I
     bonusEarnedAmount: Kernel.Prelude.Just|I
     earningsMissed: Kernel.Prelude.roundToIntegral earningsMissed|E
     earningsMissedAmount: Kernel.Prelude.Just|I

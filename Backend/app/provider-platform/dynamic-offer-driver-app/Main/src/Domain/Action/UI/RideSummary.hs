@@ -19,10 +19,13 @@ import Domain.Types.DailyStats as DDS
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DM
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.TransporterConfig as DTC
 import Kernel.Prelude
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DailyStats as SQDS
 
 data DriverRideSummaryResp = DriverRideSummaryResp
@@ -44,24 +47,26 @@ newtype DriverRideSummaryListResp = DriverRideSummaryListResp
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
 listDailyRidesSummary :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Id Merchant.Merchant -> Id DM.MerchantOperatingCity -> [Day] -> m DriverRideSummaryListResp
-listDailyRidesSummary driverId _ _ req = do
+listDailyRidesSummary driverId _ merchantOpCityId req = do
+  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
   dailyStatsList <- mapM (SQDS.findByDriverIdAndDate driverId) req
-  let list = mkRideSummaryList (catMaybes dailyStatsList)
+  let list = mkRideSummaryList (fromMaybe False (mbTransporterConfig >>= (.showGrossFares))) (catMaybes dailyStatsList)
   return $ DriverRideSummaryListResp {..}
 
-mkRideSummaryList :: [DDS.DailyStats] -> [DriverRideSummaryResp]
-mkRideSummaryList =
+mkRideSummaryList :: Bool -> [DDS.DailyStats] -> [DriverRideSummaryResp]
+mkRideSummaryList showGrossFares =
   map
     ( \x ->
-        DriverRideSummaryResp
-          { earnings = roundToIntegral x.totalEarnings,
-            earningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' x.currency x.totalEarnings) x.currency,
-            rideDistance = x.totalDistance,
-            rideDistanceWithUnit = convertMetersToDistance x.distanceUnit x.totalDistance,
-            rideDate = x.merchantLocalDate,
-            noOfRides = x.numRides,
-            tipAmount = PriceAPIEntity x.tipAmount x.currency,
-            cancellationCharges = PriceAPIEntity (roundAmountByCurrency' x.currency x.cancellationCharges) x.currency,
-            rideDuration = x.totalRideTime
-          }
+        let shownEarnings = if showGrossFares then x.totalGrossEarnings else x.totalEarnings
+         in DriverRideSummaryResp
+              { earnings = roundToIntegral shownEarnings,
+                earningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' x.currency shownEarnings) x.currency,
+                rideDistance = x.totalDistance,
+                rideDistanceWithUnit = convertMetersToDistance x.distanceUnit x.totalDistance,
+                rideDate = x.merchantLocalDate,
+                noOfRides = x.numRides,
+                tipAmount = PriceAPIEntity x.tipAmount x.currency,
+                cancellationCharges = PriceAPIEntity (roundAmountByCurrency' x.currency x.cancellationCharges) x.currency,
+                rideDuration = x.totalRideTime
+              }
     )
