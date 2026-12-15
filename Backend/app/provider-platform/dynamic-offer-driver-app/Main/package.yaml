@@ -252,6 +252,7 @@ tests:
       - mobility-core
       - beckn-spec
       - beckn-services
+      - special-zone-a
       - aeson
       - tasty
       - tasty-hunit
