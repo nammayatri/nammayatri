@@ -505,9 +505,9 @@ getDriverRateCard (mbPersonId, _, merchantOperatingCityId) reqDistance reqDurati
     getRateCardForServiceTier mbDistance mbDuration mbPickupLatLon transporterConfig tripCategory distanceUnit currency serviceTierType = do
       now <- getCurrentTime
       eitherFullFarePolicy <-
-        withTryCatch "getFarePolicyWithServiceTierType" (getFarePolicy Nothing mbPickupLatLon Nothing Nothing Nothing Nothing Nothing merchantOperatingCityId False tripCategory serviceTierType Nothing Nothing Nothing Nothing [] Nothing)
+        withTryCatch "getFarePolicyWithServiceTierType" (getFarePolicy (farePolicyRequest merchantOperatingCityId tripCategory serviceTierType) {fprFromLocation = mbPickupLatLon})
           >>= \case
-            Left _ -> withTryCatch "getOneWayOnDemandFarePolicy" $ getFarePolicy Nothing Nothing Nothing Nothing Nothing Nothing Nothing merchantOperatingCityId False (Delivery OneWayOnDemandDynamicOffer) serviceTierType Nothing Nothing Nothing Nothing [] Nothing
+            Left _ -> withTryCatch "getOneWayOnDemandFarePolicy" $ getFarePolicy (farePolicyRequest merchantOperatingCityId (Delivery OneWayOnDemandDynamicOffer) serviceTierType)
             Right farePolicy -> return $ Right farePolicy
       case eitherFullFarePolicy of
         Left _ -> return Nothing
