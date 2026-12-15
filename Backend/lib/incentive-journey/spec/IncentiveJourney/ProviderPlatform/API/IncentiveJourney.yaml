@@ -600,6 +600,8 @@ types:
     # includeExtraCharges (Bool, default false — campaign-level: false subtracts parking from NetOff
     # earnings for this CJM; true keeps parking; toll always kept in net).
     # Top-level periodDays below is also accepted and merged into this JSON.
+    # Nudge-payout JSON: payoutAmountPerKm (Double, > 0), bufferDistanceKm (Double, >= 0, required
+    # when payoutAmountPerKm is set), maxDeadKm (Double, >= 0, optional).
     - streakEndRewardMetadata: Maybe Value
     # Assigned (default) = legacy bulk/auto-apply. OptIn = driver must opt in per period.
     - campaignUserLinkType: Maybe CampaignUserLinkType
@@ -625,8 +627,8 @@ types:
     - streakEndRewardValue: Maybe Int
     - streakEndRewardExpirationAt: Maybe Int
     - streakEndSubscriptionWaiveOff: Maybe SubscriptionWaiveOffConfig
-    # Full replace when Just (send considerExtraEarning / includeExtraCharges here to toggle).
-    # Omit/Nothing keeps existing metadata.
+    # Full replace when Just (send considerExtraEarning / includeExtraCharges / payoutAmountPerKm /
+    # bufferDistanceKm / maxDeadKm here to set). Omit/Nothing keeps existing metadata.
     - streakEndRewardMetadata: Maybe Value
     # Just True clears streak-end type/value/expiry/metadata/SWO.
     - clearStreakEndReward: Maybe Bool
@@ -674,7 +676,7 @@ types:
     - streakEndRewardValue: Maybe Int
     - streakEndRewardExpirationAt: Maybe Int
     - streakEndSubscriptionWaiveOff: Maybe SubscriptionWaiveOffConfig
-    # Full streak-end metadata (MG slabs, percentSlabs, periodDays, …) for dashboard edit/show.
+    # Full streak-end metadata (MG slabs, percentSlabs, periodDays, payoutAmountPerKm, bufferDistanceKm, maxDeadKm, …).
     - streakEndRewardMetadata: Maybe Value
     - createdAt: UTCTime
     - updatedAt: UTCTime
