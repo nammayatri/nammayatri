@@ -25,6 +25,7 @@ module SharedLogic.StudentPass
     studentPassListing,
     studentPassTerm,
     resolveStudentPassTerm,
+    activateStudentPass,
   )
 where
 
@@ -46,6 +47,8 @@ import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
 import qualified Domain.Types.PassType as DPassType
 import qualified Domain.Types.PassVerifyTransaction as DPassVerifyTransaction
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.PurchasedPass as DPurchasedPass
+import Domain.Types.PurchasedPassPayment (PurchasedPassPayment (..))
 import qualified Domain.Types.RouteStopMapping as Fields
 import qualified Domain.Types.Station as Fields
 import Domain.Types.StudentPassDetails (RoutePair (..))
@@ -85,6 +88,7 @@ import qualified Storage.CachedQueries.PassType as CQPassType
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import qualified Storage.Queries.FRFSStageFare as QFRFSStageFare
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.StudentPassDetails as QStudentPassDetails
 import qualified Storage.Queries.UMISStudentDetails as QUMISStudentDetails
 import Tools.Error
@@ -718,3 +722,40 @@ refreshRecord row record = do
       hashed <- forM students $ \student -> (,student) <$> recordHashOf student.studentName row.mobileNumber.hash
       forM (snd <$> find ((== record.recordHash) . fst) hashed) $ \student ->
         upsertUMISRecord row record.recordHash student (Just record)
+
+-- One activation per saved route pair per IST day; a transaction is saved only when the bus is on the routes.
+activateStudentPass ::
+  DPurchasedPass.PurchasedPass ->
+  Time.UTCTime ->
+  Maybe Text ->
+  [NandiTypes.RouteStopMappingInMemoryServer] ->
+  (DPassVerifyTransaction.PassVerifiedStatus -> Environment.Flow ()) ->
+  Environment.Flow ()
+activateStudentPass purchasedPass istTime mbBusRouteCode routeStopMapping saveTransaction = do
+  let today = Time.utctDay istTime
+  payment <-
+    QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus (Just 1) (Just 0) purchasedPass.id [DPurchasedPass.Active] today
+      >>= fromMaybeM (PurchasedPassPaymentNotFound purchasedPass.id.getId) . listToMaybe
+  routePairs <- payment.studentRoutePairs & fromMaybeM StudentPassRoutesNotSet
+  when (null routePairs) $ throwError StudentPassRoutesNotSet
+  passId <- payment.passId & fromMaybeM (PassNotFound purchasedPass.id.getId)
+  config <- CQPass.findById passId >>= fromMaybeM (PassNotFound passId.getId) >>= studentPassConfigFromPass
+  let limit = length routePairs
+      studentStops = concatMap (\pair -> catMaybes [pair.srcLatLong, pair.destLatLong]) routePairs
+      status =
+        verifyStudentPass
+          (Meters config.distanceThresholdMeters)
+          config.minMatchingStops
+          (fromMaybe [] payment.studentApplicableRouteIds)
+          studentStops
+          mbBusRouteCode
+          routeStopMapping
+      countKey = "StudentPass:Activations:" <> payment.id.getId <> ":" <> show today
+      ttl = 86400 - floor (Time.utctDayTime istTime) + 3600
+  withLock ("StudentPass:ActivationLock:" <> payment.id.getId) 10 $ do
+    used <- fromMaybe 0 <$> (Redis.get countKey :: Environment.Flow (Maybe Int))
+    when (used >= limit) $ throwError (StudentPassActivationLimitReached limit)
+    when (status == DPassVerifyTransaction.NOT_VERIFIED) $ throwError StudentPassRouteNotAdherent
+    saveTransaction status
+    void $ Redis.incr countKey
+    Redis.expire countKey ttl

@@ -1721,8 +1721,6 @@ postMultimodalPassVerify (mbCallerPersonId, merchantId) purchasedPassId passVeri
             Right rsm -> return rsm
       Nothing -> return []
 
-  let mbVerifyStatus = Nothing :: Maybe DPassVerifyTransaction.PassVerifiedStatus
-
   let sourceStop =
         getNearestStop routeStopMapping passVerifyReq.currentLat passVerifyReq.currentLon
           <|> (listToMaybe routeStopMapping <&> (.stopCode))
@@ -1744,16 +1742,13 @@ postMultimodalPassVerify (mbCallerPersonId, merchantId) purchasedPassId passVeri
             merchantId = Just merchantId,
             merchantOperatingCityId = Just person.merchantOperatingCityId,
             isActuallyValid = Just $ fromMaybe True vehicleInfo.isActuallyValid,
-            verificationStatus = mbVerifyStatus,
+            verificationStatus = Nothing,
             passEnum = mbPassEnum
           }
-  QPassVerifyTransaction.create passVerifyTransaction
-
-  case mbVerifyStatus of
-    Just DPassVerifyTransaction.NOT_VERIFIED ->
-      throwError $ PassVerificationFailed purchasedPassId.getId "This pass is not valid for this bus route"
-    Just _ -> pure ()
-    Nothing -> pure ()
+  if mbPassEnum == Just DPassType.StudentPass
+    then StudentPass.activateStudentPass purchasedPass istTime vehicleInfo.routeCode routeStopMapping $ \status ->
+      QPassVerifyTransaction.create passVerifyTransaction {DPassVerifyTransaction.verificationStatus = Just status}
+    else QPassVerifyTransaction.create passVerifyTransaction
 
   return APISuccess.Success
   where
