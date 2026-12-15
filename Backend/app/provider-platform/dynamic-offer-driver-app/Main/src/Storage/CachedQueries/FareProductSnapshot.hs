@@ -21,6 +21,7 @@ import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Kernel.Prelude
 import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.InMem as IM
+import Kernel.Types.CacheFlow (InMemEnv (..))
 import Kernel.Types.Id
 import qualified Kernel.Types.TimeBound as TB
 import Kernel.Utils.Common (CacheFlow, Seconds)
@@ -42,6 +43,11 @@ newtype FareProductSnapshot = FareProductSnapshot {fareProducts :: [FareProduct]
 -- | Only reclaims the entries of old versions: an entry is immutable, its key holds the version.
 snapshotTtl :: Seconds
 snapshotTtl = 300
+
+-- | Whether this pod keeps snapshots in memory. Without it every 'getFareProductSnapshot' reads and
+-- decodes the whole city from Redis.
+isInMemEnabled :: CacheFlow m r => m Bool
+isInMemEnabled = asks (.inMemEnv.enableInMem)
 
 getFareProductSnapshot :: (CacheFlow m r, Esq.EsqDBFlow m r) => Id MerchantOperatingCity -> m FareProductSnapshot
 getFareProductSnapshot merchantOpCityId = do

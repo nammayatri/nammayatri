@@ -280,7 +280,12 @@ getAllFareProductsFrom mbSnapshot mbPricingTime _merchantId merchantOpCityId sea
 -- the pricing time, else the unbounded one.
 getFareProductByVariantArea :: (CacheFlow m r, EsqDBFlow m r, Esq.EsqDBReplicaFlow m r) => Maybe UTCTime -> Id DMOC.MerchantOperatingCity -> [DFareProduct.SearchSource] -> DTC.TripCategory -> DVST.ServiceTierType -> SL.Area -> m (Maybe DFareProduct.FareProduct)
 getFareProductByVariantArea mbPricingTime merchantOpCityId searchSources tripCategory serviceTier area = do
-  mbSnapshot <- getSnapshotUnlessExcluded merchantOpCityId
+  -- One tier and area: without InMem the snapshot decodes the whole city on every call, where the
+  -- per-key readers decode one product.
+  mbSnapshot <-
+    Snapshot.isInMemEnabled >>= \case
+      True -> getSnapshotUnlessExcluded merchantOpCityId
+      False -> pure Nothing
   getBoundedFareProduct mbSnapshot mbPricingTime merchantOpCityId searchSources tripCategory serviceTier area >>= \case
     Just fareProduct -> pure (Just fareProduct)
     Nothing -> case mbSnapshot of
@@ -296,6 +301,7 @@ getBoundedFareProduct mbSnapshot mbPricingTime merchantOpCityId searchSources tr
 
 -- | The bounded fare product whose time bound covers the pricing time (local to the city).
 pickBoundedFareProduct :: (CacheFlow m r, EsqDBFlow m r) => Maybe UTCTime -> Id DMOC.MerchantOperatingCity -> [DFareProduct.FareProduct] -> m (Maybe DFareProduct.FareProduct)
+pickBoundedFareProduct _ _ [] = pure Nothing
 pickBoundedFareProduct mbPricingTime merchantOpCityId fareProducts = do
   mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
   let timeDiffFromUtc = maybe (Seconds 19800) (.timeDiffFromUtc) mbTransporterConfig
