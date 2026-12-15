@@ -29,6 +29,18 @@ findAllByBookingId bookingId = do findAllWithKV [Se.And [Se.Is Beam.bookingId $ 
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest)
 findById id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
+updateBppStatusById ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestBppStatus ->
+  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+updateBppStatusById bppStatus id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.bppStatus bppStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
+updateDiscountAmountById ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
+  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+updateDiscountAmountById discountAmount id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.discountAmount discountAmount, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateErrorObjById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.ErrorObj ->
@@ -45,13 +57,14 @@ updateErrorObjById errorObj id = do
 updateMultipleById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters ->
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ()))))))
-updateMultipleById travelledDistance estimatedDistance estimatedFare totalDistance currentPointLat currentPointLon id = do
+  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())))))))
+updateMultipleById travelledDistance estimatedDistance estimatedFare discountAmount totalDistance currentPointLat currentPointLon id = do
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.travelledDistance travelledDistance,
       Se.Set Beam.estimatedDistance estimatedDistance,
       Se.Set Beam.estimatedFare estimatedFare,
+      Se.Set Beam.discountAmount discountAmount,
       Se.Set Beam.totalDistance totalDistance,
       Se.Set Beam.currentPointLat currentPointLat,
       Se.Set Beam.currentPointLon currentPointLon,
@@ -76,8 +89,10 @@ updateByPrimaryKey (Domain.Types.BookingUpdateRequest.BookingUpdateRequest {..})
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.bookingId (Kernel.Types.Id.getId bookingId),
+      Se.Set Beam.bppStatus bppStatus,
       Se.Set Beam.currentPointLat currentPointLat,
       Se.Set Beam.currentPointLon currentPointLon,
+      Se.Set Beam.discountAmount discountAmount,
       Se.Set Beam.distanceUnit (Kernel.Prelude.Just distanceUnit),
       Se.Set Beam.errorCode (Domain.Types.BookingUpdateRequest.errorCode <$> errorObj),
       Se.Set Beam.errorMessage (Domain.Types.BookingUpdateRequest.errorMessage <$> errorObj),
@@ -100,9 +115,11 @@ instance FromTType' Beam.BookingUpdateRequest Domain.Types.BookingUpdateRequest.
       Just
         Domain.Types.BookingUpdateRequest.BookingUpdateRequest
           { bookingId = Kernel.Types.Id.Id bookingId,
+            bppStatus = bppStatus,
             createdAt = createdAt,
             currentPointLat = currentPointLat,
             currentPointLon = currentPointLon,
+            discountAmount = discountAmount,
             distanceUnit = Kernel.Prelude.fromMaybe Kernel.Types.Common.Meter distanceUnit,
             errorObj = Domain.Types.BookingUpdateRequest.ErrorObj <$> errorCode <*> errorMessage,
             estimatedDistance = estimatedDistance,
@@ -122,9 +139,11 @@ instance ToTType' Beam.BookingUpdateRequest Domain.Types.BookingUpdateRequest.Bo
   toTType' (Domain.Types.BookingUpdateRequest.BookingUpdateRequest {..}) = do
     Beam.BookingUpdateRequestT
       { Beam.bookingId = Kernel.Types.Id.getId bookingId,
+        Beam.bppStatus = bppStatus,
         Beam.createdAt = createdAt,
         Beam.currentPointLat = currentPointLat,
         Beam.currentPointLon = currentPointLon,
+        Beam.discountAmount = discountAmount,
         Beam.distanceUnit = Kernel.Prelude.Just distanceUnit,
         Beam.errorCode = Domain.Types.BookingUpdateRequest.errorCode <$> errorObj,
         Beam.errorMessage = Domain.Types.BookingUpdateRequest.errorMessage <$> errorObj,

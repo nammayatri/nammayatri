@@ -33,3 +33,13 @@ ALTER TABLE atlas_app.booking_update_request ADD COLUMN error_obj text ;
 ALTER TABLE atlas_app.booking_update_request ADD COLUMN error_message text ;
 ALTER TABLE atlas_app.booking_update_request ADD COLUMN error_code text ;
 ALTER TABLE atlas_app.booking_update_request DROP COLUMN error_obj;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.booking_update_request ADD COLUMN discount_amount double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.booking_update_request ADD COLUMN bpp_status text ;

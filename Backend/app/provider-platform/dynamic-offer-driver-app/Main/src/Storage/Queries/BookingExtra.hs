@@ -433,6 +433,13 @@ updateDiscountAmount bookingId discount = do
     [Se.Set BeamB.discountAmount $ Just discount, Se.Set BeamB.updatedAt now]
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
+updateDiscountAmountById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe HighPrecMoney -> Id Booking -> m ()
+updateDiscountAmountById discount bookingId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [Se.Set BeamB.discountAmount discount, Se.Set BeamB.updatedAt now]
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
 updateBookingDeposit :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe HighPrecMoney -> Id Booking -> m ()
 updateBookingDeposit bookingDeposit bookingId = do
   now <- getCurrentTime
