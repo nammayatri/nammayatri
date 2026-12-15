@@ -413,6 +413,7 @@ library
       Domain.Action.UI.DriverOnboarding.BankAccountVerification
       Domain.Action.UI.DriverOnboarding.CourtRecordCheck
       Domain.Action.UI.DriverOnboarding.DigiLockerCallback
+      Domain.Action.UI.DriverOnboarding.DLTakeover
       Domain.Action.UI.DriverOnboarding.DocumentRegistration
       Domain.Action.UI.DriverOnboarding.DriverLicense
       Domain.Action.UI.DriverOnboarding.GstVerification
@@ -640,6 +641,7 @@ library
       SharedLogic.Allocator.Jobs.Payout.PayoutStatusCheck
       SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout
       SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout
+      SharedLogic.Allocator.Jobs.Payout.WalletPayoutRetry
       SharedLogic.Allocator.Jobs.PickupProgress.CheckDriverPickupProgress
       SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy
       SharedLogic.Allocator.Jobs.Reconciliation.Reconciliation
@@ -714,6 +716,7 @@ library
       SharedLogic.ClientFeatures
       SharedLogic.DashboardAlert
       SharedLogic.DeleteDriver
+      SharedLogic.DLTransferNotice
       SharedLogic.DriverCancellationPenalty
       SharedLogic.DriverFee
       SharedLogic.DriverFleetOperatorAssociation

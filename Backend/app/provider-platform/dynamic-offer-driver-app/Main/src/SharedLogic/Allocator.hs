@@ -112,6 +112,7 @@ data AllocatorJobType
   | ScheduledBatchPayout
   | PayoutStatusCheck
   | BulkPayoutStatusCheck
+  | WalletPayoutRetry
   | SettlementReportIngestion
   | PgSettlementIngestion
   | CheckPickupZoneArrival
@@ -207,6 +208,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SScheduledBatchPayout jobData = AnyJobInfo <$> restoreJobInfo SScheduledBatchPayout jobData
   restoreAnyJobInfo SPayoutStatusCheck jobData = AnyJobInfo <$> restoreJobInfo SPayoutStatusCheck jobData
   restoreAnyJobInfo SBulkPayoutStatusCheck jobData = AnyJobInfo <$> restoreJobInfo SBulkPayoutStatusCheck jobData
+  restoreAnyJobInfo SWalletPayoutRetry jobData = AnyJobInfo <$> restoreJobInfo SWalletPayoutRetry jobData
   restoreAnyJobInfo SSettlementReportIngestion jobData = AnyJobInfo <$> restoreJobInfo SSettlementReportIngestion jobData
   restoreAnyJobInfo SPgSettlementIngestion jobData = AnyJobInfo <$> restoreJobInfo SPgSettlementIngestion jobData
   restoreAnyJobInfo SCheckPickupZoneArrival jobData = AnyJobInfo <$> restoreJobInfo SCheckPickupZoneArrival jobData
@@ -785,6 +787,16 @@ data BulkPayoutStatusCheckJobData = BulkPayoutStatusCheckJobData
 instance JobInfoProcessor 'BulkPayoutStatusCheck
 
 type instance JobContent 'BulkPayoutStatusCheck = BulkPayoutStatusCheckJobData
+
+data WalletPayoutRetryJobData = WalletPayoutRetryJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'WalletPayoutRetry
+
+type instance JobContent 'WalletPayoutRetry = WalletPayoutRetryJobData
 
 data ConnectAccountChargeDeductionJobData = ConnectAccountChargeDeductionJobData
   { merchantId :: Id DM.Merchant,

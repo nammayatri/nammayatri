@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "dea4148f-9bf8-4344-ac20-b991f2638869",
     "name": "Incentive Journey MG Campaign OptIn Flow",
-    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: Local OFFLINE onlineMinutes bank (backdate OnlineHours + OFFLINE → poll ij:bm; wall-clock if CH empty) then ONLINE again. List fork does not bank open ONLINE. CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
+    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: OFFLINE → assert campaign ij:bm onlineMinutes untouched (toggle writes nothing) → ONLINE again → Saarthi onlineTime refresh (200 + lastUpdatedAt). List fork does not bank open ONLINE. CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -1161,105 +1161,14 @@
       }
     },
     {
-      "name": "Backdate OnlineHours for OFFLINE bank (Local)",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"pattern\": \"driver-offer:OnlineHours:{{{driver_id}}}\",\n  \"target\": \"cluster\"\n}"
-        },
-        "url": {
-          "raw": "{{mockServerUrl}}/mock/redis/get",
-          "host": [
-            "{{mockServerUrl}}"
-          ],
-          "path": [
-            "mock",
-            "redis",
-            "get"
-          ]
-        }
-      },
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "var driverId = pm.environment.get('driver_id');",
-              "var curKey = pm.collectionVariables.get('_test_current_period_key') || '';",
-              "var day = curKey.indexOf('Day:') === 0 ? curKey.slice(4) : curKey;",
-              "var base = (pm.environment.get('mockServerUrl') || '').replace(/\\/$/, '');",
-              "pm.test('offline-bank hook vars present', function () {",
-              "  pm.expect(driverId).to.be.ok;",
-              "  pm.expect(day).to.be.ok;",
-              "  pm.expect(base).to.be.ok;",
-              "});",
-              "// Closed-session bank uses [lastOnlineAt, now]; backdate so OFFLINE credits without real wait.",
-              "var lastOnlineAt = new Date(Date.now() - 120 * 1000).toISOString();",
-              "var hoursKey = 'driver-offer:OnlineHours:{' + driverId + '}';",
-              "var hoursVal = JSON.stringify({ day: day, totalOnline: 0, lastOnlineAt: lastOnlineAt });",
-              "var ops = [];",
-              "['cluster', 'standalone'].forEach(function (target) {",
-              "  ops.push({ url: base + '/mock/redis/set', body: { key: hoursKey, value: hoursVal, target: target, ttl: 345600 } });",
-              "});",
-              "var i = 0;",
-              "function next() {",
-              "  if (i >= ops.length) return;",
-              "  var op = ops[i++];",
-              "  pm.sendRequest({ url: op.url, method: 'POST', header: { 'Content-Type': 'application/json' }, body: { mode: 'raw', raw: JSON.stringify(op.body) } }, function (err, res) {",
-              "    if (err || !res || res.code >= 400) {",
-              "      console.log('offline-bank redis op failed', op.url, err || (res && res.code), res && res.text && res.text());",
-              "    } else {",
-              "      console.log('offline-bank redis op ok', op.body.key, op.body.target);",
-              "    }",
-              "    next();",
-              "  });",
-              "}",
-              "next();"
-            ]
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "var wait = 800; var t0 = Date.now(); while (Date.now() - t0 < wait) {}",
-              "pm.test('OnlineHours backdate verify request 200', function () { pm.response.to.have.status(200); });",
-              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "var keys = d.keys || {};",
-              "var driverId = pm.environment.get('driver_id');",
-              "var hoursKey = 'driver-offer:OnlineHours:{' + driverId + '}';",
-              "var raw = keys[hoursKey];",
-              "pm.test('OnlineHours cache backdated (lastOnlineAt set)', function () {",
-              "  pm.expect(raw, hoursKey).to.be.ok;",
-              "  var obj = JSON.parse(raw);",
-              "  pm.expect(obj.lastOnlineAt).to.be.a('string').and.not.empty;",
-              "  var ageMs = Date.now() - Date.parse(obj.lastOnlineAt);",
-              "  pm.expect(ageMs, 'lastOnlineAt age').to.be.at.least(60 * 1000);",
-              "});",
-              "console.log('OnlineHours after backdate', raw);"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Driver setActivity OFFLINE (bank onlineMinutes)",
+      "name": "Driver setActivity OFFLINE (toggle does not write campaign onlineMinutes)",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('OFFLINE 200 (closed-session onlineMinutes bank)', function () { pm.response.to.have.status(200); });"
+              "pm.test('OFFLINE 200', function () { pm.response.to.have.status(200); });"
             ]
           }
         }
@@ -1303,7 +1212,7 @@
       }
     },
     {
-      "name": "Poll Redis current-period onlineMinutes after OFFLINE bank (Local)",
+      "name": "Assert OFFLINE left campaign onlineMinutes untouched (Local)",
       "request": {
         "method": "POST",
         "header": [
@@ -1334,61 +1243,21 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "var MAX_ATTEMPTS = 12;",
-              "var POLL_MS = 2000;",
-              "var attempt = 0;",
-              "var base = (pm.environment.get('mockServerUrl') || '').replace(/\\/$/, '');",
-              "var driverId = pm.environment.get('driver_id');",
-              "var cjmId = pm.environment.get('ij_mg_cjm_id');",
-              "var curKey = pm.collectionVariables.get('_test_current_period_key');",
-              "var key = 'ij:bm:onlineMinutes:' + driverId + ':' + cjmId + ':' + curKey + ':daily';",
-              "function poll() {",
-              "  pm.sendRequest({",
-              "    url: base + '/mock/redis/get',",
-              "    method: 'POST',",
-              "    header: { 'Content-Type': 'application/json' },",
-              "    body: { mode: 'raw', raw: JSON.stringify({ pattern: key, target: 'cluster' }) }",
-              "  }, function (err, res) {",
-              "    attempt++;",
-              "    var n = 0;",
-              "    if (!err && res && res.code === 200) {",
-              "      try {",
-              "        var keys = (res.json().keys || {});",
-              "        var v = keys[key];",
-              "        if (v != null && v !== '') n = parseInt(v, 10) || 0;",
-              "      } catch (e) {}",
-              "      console.log('offline-bank onlineMinutes attempt', attempt, 'value=', n, 'key=', key);",
-              "      if (n >= 1) {",
-              "        pm.test('OFFLINE banked onlineMinutes into ij:bm', function () {",
-              "          pm.expect(n, 'onlineMinutes').to.be.at.least(1);",
-              "        });",
-              "        return;",
-              "      }",
-              "    }",
-              "    if (attempt >= MAX_ATTEMPTS) {",
-              "      pm.test('OFFLINE onlineMinutes Redis poll failed', function () {",
-              "        throw new Error('Expected ij:bm onlineMinutes>=1 for ' + curKey + ' after OFFLINE bank (backdated OnlineHours). Attempts=' + MAX_ATTEMPTS);",
-              "      });",
-              "      return;",
-              "    }",
-              "    var t0 = Date.now(); while (Date.now() - t0 < POLL_MS) {}",
-              "    poll();",
-              "  });",
-              "}",
-              "pm.test('offline-bank poll vars present', function () {",
-              "  pm.expect(base).to.be.ok;",
-              "  pm.expect(driverId).to.be.ok;",
-              "  pm.expect(cjmId).to.be.ok;",
-              "  pm.expect(curKey).to.be.ok;",
-              "});",
-              "poll();"
+              "// Campaign onlineMinutes come only from POST /driver/onlineTime/refresh (CH pings) and closed-period settle; the ONLINE/OFFLINE toggle writes nothing.",
+              "pm.test('redis get 200', function () { pm.response.to.have.status(200); });",
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var key = 'ij:bm:onlineMinutes:' + pm.environment.get('driver_id') + ':' + pm.environment.get('ij_mg_cjm_id') + ':' + pm.collectionVariables.get('_test_current_period_key') + ':daily';",
+              "var v = (d.keys || {})[key];",
+              "pm.test('OFFLINE did not bank onlineMinutes into ij:bm', function () {",
+              "  pm.expect(v == null || v === '' || parseInt(v, 10) === 0, key + '=' + v).to.be.true;",
+              "});"
             ]
           }
         }
       ]
     },
     {
-      "name": "Driver setActivity ONLINE (restore after bank)",
+      "name": "Driver setActivity ONLINE (restore)",
       "event": [
         {
           "listen": "test",
@@ -1434,6 +1303,57 @@
               "key": "mode",
               "value": "%22ONLINE%22"
             }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Saarthi onlineTime refresh (incremental CH, lastUpdatedAt)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('onlineTime refresh 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('refresh returns today totals + lastUpdatedAt', function () {",
+              "  pm.expect(d.date).to.be.a('string').and.not.empty;",
+              "  pm.expect(d.onlineSeconds).to.be.a('number').and.at.least(0);",
+              "  pm.expect(d.pingCount).to.be.a('number').and.at.least(0);",
+              "  pm.expect(d.lastUpdatedAt).to.be.a('string').and.not.empty;",
+              "  pm.expect(Math.abs(Date.now() - Date.parse(d.lastUpdatedAt)), 'lastUpdatedAt ~ now').to.be.below(5 * 60 * 1000);",
+              "});",
+              "console.log('onlineTime refresh', JSON.stringify(d));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/onlineTime/refresh",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "onlineTime",
+            "refresh"
           ]
         }
       }

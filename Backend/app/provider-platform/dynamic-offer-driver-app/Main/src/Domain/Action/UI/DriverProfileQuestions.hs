@@ -160,11 +160,11 @@ getDriverProfileQues (mbPersonId, _merchantId, _merchantOpCityId) isImages = do
   driverId <- mbPersonId & fromMaybeM (PersonNotFound "No person id passed")
   driverProfile <- DPQ.findByPersonId driverId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-  mbVehicle <- QVehicle.findById driverId
-  vehicleImage <- case mbVehicle of
-    Just vehicle -> do
-      fetchVehicleImage vehicle.vehicleImageId
-    Nothing -> pure Nothing
+  let withImages = isImages == Just True
+  vehicleImage <-
+    if withImages
+      then QVehicle.findById driverId >>= maybe (pure Nothing) (fetchVehicleImage . (.vehicleImageId))
+      else pure Nothing
   profileImage <- case person.faceImageId of
     Just mediaId -> do
       mediaEntry <- runInReplica $ QMF.findById mediaId >>= fromMaybeM (FileDoNotExist driverId.getId)
@@ -176,7 +176,7 @@ getDriverProfileQues (mbPersonId, _merchantId, _merchantOpCityId) isImages = do
 
   case driverProfile of
     Just res ->
-      getImages (maybe [] (Id <$>) res.imageIds)
+      (if withImages then getImages (maybe [] (Id <$>) res.imageIds) else pure [])
         >>= \images ->
           pure $
             API.Types.UI.DriverProfileQuestions.DriverProfileQuesRes
@@ -185,10 +185,10 @@ getDriverProfileQues (mbPersonId, _merchantId, _merchantOpCityId) isImages = do
                 pledges = res.pledges,
                 drivingSince = res.drivingSince,
                 vehicleTags = fromMaybe [] res.vehicleTags,
-                otherImages = if isImages == Just True then images else [], -- fromMaybe [] res.images
+                otherImages = images,
                 profileImage = profileImage,
                 otherImageIds = fromMaybe [] res.imageIds,
-                vehicleImage = if isImages == Just True then vehicleImage else Nothing,
+                vehicleImage = vehicleImage,
                 selfDeclarations = res.selfDeclarations
               }
     Nothing ->

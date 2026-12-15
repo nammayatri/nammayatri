@@ -67,6 +67,17 @@ types:
     plateMatchesRc: Double
     isRealPhoto: Double
     photoQuality: Double
+  # No Show: selfieImage is a base64 photo.
+  DLTakeoverReq:
+    driverLicenseNumber: Text
+    driverDateOfBirth: UTCTime
+    dateOfIssue: Maybe UTCTime
+    vehicleCategory: Maybe VehicleCategory
+    dlImageId1: Id Image
+    dlImageId2: Maybe (Id Image)
+    selfieImage: Text # base64, from the HyperVerge SDK
+    selfieTransactionId: Text # HyperVerge workflow transaction id of the selfie
+    selfieFileExtension: Maybe Text
   ValidationStatus:
     enum: "APPROVED,DECLINED,AUTO_APPROVED,AUTO_DECLINED,NEEDS_REVIEW"
     derive: "Read"
@@ -429,6 +440,15 @@ apis:
         type: RCTakeoverPhotoReq
       response:
         type: RCTakeoverPhotoResp
+  # Driving license takeover. A fresh HyperVerge selfie and fresh DL checks prove the license is the caller's;
+  # it then moves to the caller and is unlinked from any other driver.
+  - POST:
+      endpoint: /driver/dl/takeover
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: DLTakeoverReq
+      response:
+        type: APISuccess
   - POST:
       endpoint: /driver/updateAirCondition
       auth: TokenAuth PROVIDER_TYPE

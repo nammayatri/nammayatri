@@ -56,7 +56,8 @@ data SubwayLegRequestConfirmData = SubwayLegRequestConfirmData
 
 data SubwayLegRequestCancelData = SubwayLegRequestCancelData
   { searchId :: Id FRFSSearch.FRFSSearch,
-    cancellationType :: Spec.CancellationType
+    cancellationType :: Spec.CancellationType,
+    isDashboard :: Bool
   }
 
 data SubwayLegRequestGetStateData = SubwayLegRequestGetStateData

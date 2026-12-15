@@ -13,6 +13,7 @@ module SharedLogic.Finance.WalletPayout
     initiateWalletPayoutWith,
     reversalPendingPrefix,
     WalletPayoutPlan (..),
+    walletPayoutRetryHandle,
   )
 where
 
@@ -50,6 +51,8 @@ import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
 import qualified Lib.Payment.Payout.Bulk.Transaction as BulkTransaction
 import qualified Lib.Payment.Payout.Bulk.Types as Bulk
 import qualified Lib.Payment.Payout.Request as PayoutRequest
+import qualified Lib.Payment.Payout.Retry as PayoutRetry
+import Lib.Payment.Payout.StatusCheck (isPayoutOrderFailed)
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPR
@@ -438,9 +441,15 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             logError $ "Wallet payout needs review for " <> ctx.driverId.getId <> " | payoutRequest " <> pr.id.getId <> ": " <> reviewReason
             pure Nothing
           _ -> do
-            -- Forked so the batch claim, under each wallet lock, does not wait on FCM.
-            fork ("WalletPayoutInitiatedNotify:" <> pr.id.getId) initiatedPush
-            maybe (pure Nothing) QPayoutOrder.findByOrderId transfer.railOrderId
+            mbOrder <- maybe (pure Nothing) QPayoutOrder.findByOrderId transfer.railOrderId
+            case mbOrder of
+              Just order
+                | payoutServiceFlow == IPayout.StripeFlow && isJust order.transferId && isPayoutOrderFailed order.status ->
+                  PayoutRetry.parkPayoutForRetry pr.id (fromMaybe (show order.status) order.responseMessage)
+              _ ->
+                -- Forked so the batch claim, under each wallet lock, does not wait on FCM.
+                fork ("WalletPayoutInitiatedNotify:" <> pr.id.getId) initiatedPush
+            pure mbOrder
   where
     -- HDFC CBX gives no bank name: use the IFSC bank code and the account's last 4 digits.
     bankLabel :: IPayout.PayoutServiceFlow -> Maybe DDBA.DriverBankAccount -> (Maybe Text, Maybe Text)
@@ -452,3 +461,25 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
 
     nonBlank :: Maybe Text -> Maybe Text
     nonBlank = mfilter (not . T.null) . fmap T.strip
+
+walletPayoutRetryHandle :: (WalletPayoutFlow m r, PaymentBeamFlow.BeamFlow m r) => PayoutRetry.Handle m
+walletPayoutRetryHandle =
+  PayoutRetry.Handle
+    { transferReferenceType = walletReferencePayout,
+      executePayout = executeWalletPayoutWithoutTransfer
+    }
+
+executeWalletPayoutWithoutTransfer :: (WalletPayoutFlow m r, PaymentBeamFlow.BeamFlow m r) => PR.PayoutRequest -> m PayoutRequest.ExecutionOutcome
+executeWalletPayoutWithoutTransfer pr = do
+  let mocId = Id pr.merchantOperatingCityId
+  person <- QPerson.findById (Id pr.beneficiaryId) >>= fromMaybeM (PersonNotFound pr.beneficiaryId)
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = pr.merchantOperatingCityId}) Nothing >>= fromMaybeM (TransporterConfigNotFound pr.merchantOperatingCityId)
+  (payoutServiceFlow, payoutServiceName, mbPersonBankAccount) <-
+    Payout.getCreatePayoutServiceFlow (Payout.SubscriptionConfigOption PREPAID_SUBSCRIPTION) DEMSC.PayoutService person.clientSdkVersion mocId person.id
+  PayoutRequest.executePayoutRequestWithOutcome
+    (Just 0)
+    transporterConfig.currency
+    payoutServiceFlow
+    pr
+    (Payout.createPayoutOrder payoutServiceName mocId person.id mbPersonBankAccount)
+    afterPayoutOrderCreated

@@ -23,6 +23,7 @@ module Lib.IncentiveJourney.Evaluation
     bumpMetricCountInCurrentMetrics,
     bumpMetricCountInCurrentMetricsWithRedisFloor,
     setMetricCountSplitInCurrentMetrics,
+    copyMetricCountSplit,
     bumpInsideRideCountersInCurrentMetrics,
     enrichCurrentMetricsWithDerivedRates,
     metricInsideKey,
@@ -141,21 +142,37 @@ stripDerivedCurrentMetrics :: AKM.KeyMap A.Value -> AKM.KeyMap A.Value
 stripDerivedCurrentMetrics o =
   foldl' (\acc k -> AKM.delete (AKey.fromText k) acc) o derivedCurrentMetricsKeys
 
--- | Force-set a campaign behaviour counter with an Inside/OutsideTimebound split.
--- Flat base = inside + outside (same as 'lookupMetricInt'). Unlike 'mergeCurrentMetrics'
--- (max-only), this can lower inflated toggle onlineMinutes at settle / refresh.
--- Callers split ping-credited intervals with Window.onlineMinutesInsideOutsideIntervals
--- against the milestone timeBounds (legacy banking already bumps in/out the same way).
+-- | Set a campaign behaviour counter from an Inside/OutsideTimebound split (settle / Saarthi
+-- refresh). Callers split ping-credited intervals with Window.onlineMinutesInsideOutsideIntervals
+-- against the milestone timeBounds. Flat base = inside + outside (same as 'lookupMetricInt').
+--
+-- Raise-only: a driver's online minutes must never go down on screen or in payout, so the two
+-- values read (Inside, and the all-day total = max(Inside + Outside, flat)) each keep
+-- max(existing, ping) — a ping recompute that comes out lower (late/out-of-order pings) never
+-- lowers what was already shown. Outside is the remainder (total − Inside), so taking the larger
+-- Inside from one source and the larger Outside from the other can never count a minute twice.
 setMetricCountSplitInCurrentMetrics :: Maybe A.Value -> Text -> Int -> Int -> Maybe A.Value
 setMetricCountSplitInCurrentMetrics mbExisting baseName inside outside =
-  let ins = max 0 inside
-      out = max 0 outside
-      total = ins + out
+  let current k = maybe 0 round (lookupNumber mbExisting k)
+      curIns = current (metricInsideKey baseName)
+      curAll = max (curIns + current (metricOutsideKey baseName)) (current baseName)
+      ins = max curIns (max 0 inside)
+      total = max curAll (max 0 inside + max 0 outside)
+      out = max 0 (total - ins)
       o = stripDerivedCurrentMetrics (currentMetricsObject mbExisting)
       updated =
         AKM.insert (AKey.fromText baseName) (A.Number (fromIntegral total)) $
           AKM.insert (AKey.fromText (metricInsideKey baseName)) (A.Number (fromIntegral ins)) $
             AKM.insert (AKey.fromText (metricOutsideKey baseName)) (A.Number (fromIntegral out)) o
+   in enrichCurrentMetricsWithDerivedRates (Just (A.Object updated))
+
+-- | Copy baseName + its Inside/OutsideTimebound keys from src over dst exactly (other dst keys
+-- kept), then refresh rates. Keys missing in src are left as in dst.
+copyMetricCountSplit :: Maybe A.Value -> Maybe A.Value -> Text -> Maybe A.Value
+copyMetricCountSplit src dst baseName =
+  let srcObj = currentMetricsObject src
+      copyKey acc k = maybe acc (\v -> AKM.insert (AKey.fromText k) v acc) (AKM.lookup (AKey.fromText k) srcObj)
+      updated = foldl' copyKey (currentMetricsObject dst) [baseName, metricInsideKey baseName, metricOutsideKey baseName]
    in enrichCurrentMetricsWithDerivedRates (Just (A.Object updated))
 
 -- | Progressive merge: never lower an existing numeric stats field with a smaller bag value
@@ -239,6 +256,7 @@ bumpMetricCountInCurrentMetricsWithRedisFloor mbExisting baseName insideTimeBoun
 
 -- | Raise InsideTimebound to at least redisFloor (Redis ij:bm SoT), keep flat base in sync,
 -- then refresh rates. Flat keys from ride-end merges must not lag Inside (acceptanceRate 200%).
+-- Flat only rises: it may already include OutsideTimebound / all-day counts above redisFloor.
 ensureMetricInsideAtLeast :: Maybe A.Value -> Text -> Int -> Maybe A.Value
 ensureMetricInsideAtLeast mbMetrics baseName redisFloor =
   let insideKey = metricInsideKey baseName
@@ -251,8 +269,8 @@ ensureMetricInsideAtLeast mbMetrics baseName redisFloor =
         else
           let o = currentMetricsObject mbMetrics
               updated =
-                AKM.insert flatKey (A.Number (fromIntegral redisFloor)) $
-                  AKM.insert (AKey.fromText insideKey) (A.Number (fromIntegral redisFloor)) o
+                AKM.insert flatKey (A.Number (fromIntegral (max curFlat redisFloor))) $
+                  AKM.insert (AKey.fromText insideKey) (A.Number (fromIntegral (max curInside redisFloor))) o
            in enrichCurrentMetricsWithDerivedRates (Just (A.Object updated))
 
 -- | Ride-end inside the milestone window: add the ride to the ride counters' *InsideTimebound keys.

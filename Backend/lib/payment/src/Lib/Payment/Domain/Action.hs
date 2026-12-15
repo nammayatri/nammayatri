@@ -2894,7 +2894,6 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
         createPayoutOrderResp.transferStatus
         createPayoutOrderResp.transferId
         (Just createPayoutServiceReq.transferAmount)
-        Nothing
       latestPayoutOrder <- QPayoutOrder.findByOrderId createPayoutServiceReq.orderId
       forM_ latestPayoutOrder $ \order ->
         void $ withTryCatch "afterPayoutOrderCreated" (afterPayoutOrderCreated order)

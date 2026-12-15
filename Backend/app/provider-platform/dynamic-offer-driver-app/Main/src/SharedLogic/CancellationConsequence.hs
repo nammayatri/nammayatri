@@ -29,6 +29,7 @@ import Data.Ord (Down (..))
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.CancellationConsequenceMatrix as DCCM
 import qualified Domain.Types.Common as DTC
+import qualified Domain.Types.ConsequenceCollectionMode as CollectionMode
 import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.Extra.CancellationConsequenceMatrix as DExtra
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -237,7 +238,7 @@ computeCustomerCharge row fareBasis mbBookingDeposit =
     _ -> CustomerChargeBreakup Nothing Nothing Nothing Nothing
 
 shouldCarryForwardDues :: Maybe DCCM.CancellationConsequenceMatrix -> Bool
-shouldCarryForwardDues mbRow = (mbRow >>= (.collectionMode)) `notElem` [Just DCCM.ImmediateCapture, Just DCCM.PayBeforeNextRide]
+shouldCarryForwardDues mbRow = (mbRow >>= (.collectionMode)) `notElem` [Just CollectionMode.ImmediateCapture, Just CollectionMode.PayBeforeNextRide]
 
 customerFeeTaxConfig :: DCCM.CancellationConsequenceMatrix -> Maybe Tax.TaxConfig
 customerFeeTaxConfig row =

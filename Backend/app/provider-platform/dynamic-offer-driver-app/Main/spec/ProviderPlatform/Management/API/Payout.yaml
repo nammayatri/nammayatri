@@ -282,8 +282,20 @@ apis:
       query:
         limit: Int
         offset: Int
+        reason: TransferReviewReason
       response:
         type: TransferReviewListRes
+      migrate:
+        capability: finance.payout.read
+
+  - GET:
+      endpoint: /payout/parked
+      auth: ApiAuthV2
+      query:
+        limit: Int
+        offset: Int
+      response:
+        type: ParkedPayoutListRes
       migrate:
         capability: finance.payout.read
 
@@ -339,6 +351,7 @@ types:
     - defaultPayoutRail: Maybe PayoutBatchRail
     - bulkStatusCheckIntervalMinutes: Maybe Int
     - bulkStatusCheckBatchLimit: Maybe Int
+    - payoutRetryIntervalMinutes: Maybe Int
   ScheduledPayoutFrequency:
     - enum: "DAILY, WEEKLY, MONTHLY, HOURLY, EVERY_N_DAYS"
     - derive: "Read, HttpInstance"
@@ -368,6 +381,7 @@ types:
     - bufferCheckEnabled: Maybe Bool
     - bulkStatusCheckIntervalMinutes: Maybe Int
     - bulkStatusCheckBatchLimit: Maybe Int
+    - payoutRetryIntervalMinutes: Maybe Int
     - vehicleCategory: Maybe VehicleCategory
     - orderType: "!Text"
     - remark: "Maybe !Text"
@@ -535,8 +549,23 @@ types:
     - canResolve: Bool
     - createdAt: UTCTime
     - updatedAt: UTCTime
+  ParkedPayoutListRes:
+    - items: [ParkedPayoutItem]
+  ParkedPayoutItem:
+    - payoutRequestId: "!Text"
+    - beneficiaryId: "!Text"
+    - amount: "Maybe HighPrecMoney"
+    - retryCount: Int
+    - maxRetries: Int
+    - lastFailure: "Maybe !Text"
+    - transferId: "Maybe !Text"
+    - createdAt: UTCTime
+    - updatedAt: UTCTime
+  TransferReviewReason:
+    - enum: "PAYOUT_RETRY_EXHAUSTED"
+    - derive: "Read, HttpInstance"
   TransferResolveAction:
-    - enum: "RECHECK, MARK_SUCCEEDED, MARK_FAILED"
+    - enum: "RECHECK, MARK_SUCCEEDED, MARK_FAILED, RETRY_PAYOUT"
   TransferResolveReq:
     - action: TransferResolveAction
     - reason: Text

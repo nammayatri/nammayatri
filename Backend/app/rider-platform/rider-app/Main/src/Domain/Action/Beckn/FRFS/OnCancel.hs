@@ -23,11 +23,13 @@ import Domain.Types.Merchant as Merchant
 import Environment
 import Kernel.Beam.Functions
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.FRFSCancel as FRFSCancel
 import qualified SharedLogic.FRFSCancelJourney as FRFSCancelJourney
+import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified Storage.CachedQueries.Merchant as QMerch
 import qualified Storage.Queries.FRFSTicketBooking as QTBooking
 
@@ -43,8 +45,9 @@ onCancel :: Merchant -> Booking.FRFSTicketBooking -> DOnCancel -> Flow ()
 onCancel merchant booking dOnCancel = do
   let booking' = booking {Booking.bppOrderId = Just dOnCancel.bppOrderId}
   mbSideEffectData <- onCancelCore merchant booking dOnCancel
-  whenJust mbSideEffectData $ \(mRiderNumber, mRiderMobileCountryCode, mRiderLanguage, fareParameters) ->
-    FRFSCancel.handleCancelledSideEffects booking' mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters
+  whenJust mbSideEffectData $ \(mRiderNumber, mRiderMobileCountryCode, mRiderLanguage, fareParameters) -> do
+    isDashboard <- fromMaybe False <$> Redis.get (FRFSUtils.makeDashboardOriginTtlKey booking'.id)
+    FRFSCancel.handleCancelledSideEffects booking' mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters isDashboard
   when (isFinalCancelStatus dOnCancel.orderStatus) $
     FRFSCancelJourney.cancelJourney booking'
   where

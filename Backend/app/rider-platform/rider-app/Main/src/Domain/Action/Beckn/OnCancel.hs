@@ -32,6 +32,7 @@ import qualified Domain.SharedLogic.Cancel as SharedCancel
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.BookingStatus as SRB
+import qualified Domain.Types.ConsequenceCollectionMode as CollectionMode
 import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Ride as SRide
 import qualified Domain.Types.RideStatus as SRide
@@ -64,7 +65,7 @@ data OnCancelReq = BookingCancelledReq
     cancellationReasonCode :: Maybe Text,
     fareBreakups :: [Common.DFareBreakup],
     -- BPP consequence-matrix handoff (on_cancel order tags); Nothing on old BPPs
-    collectionMode :: Maybe Text,
+    collectionMode :: Maybe CollectionMode.ConsequenceCollectionMode,
     customerCancellationNotificationKey :: Maybe Text,
     cancellationFaultParty :: Maybe Text,
     cancellationSettlement :: Settlement.SettlementTags
@@ -80,7 +81,7 @@ data ValidatedOnCancelReq = ValidatedBookingCancelledReq
     mbRide :: Maybe SRide.Ride,
     cancellationReasonCode :: Maybe Text,
     fareBreakups :: [Common.DFareBreakup],
-    collectionMode :: Maybe Text,
+    collectionMode :: Maybe CollectionMode.ConsequenceCollectionMode,
     customerCancellationNotificationKey :: Maybe Text,
     cancellationFaultParty :: Maybe Text,
     cancellationSettlement :: Settlement.SettlementTags
@@ -150,25 +151,17 @@ onSoftCancel messageId ValidatedBookingCancelledReq {..} = do
 -- | Immediate-capture is configured separately for rider- vs driver-initiated cancellations.
 -- When true we capture the fee now; when false the fee becomes a pending due.
 -- Defaults to true to preserve prior behaviour (rider-cancel always immediate, driver no-show immediate).
-resolveImmediateCapture :: DRC.RiderConfig -> Maybe Text -> SBCR.CancellationSource -> Bool
-resolveImmediateCapture riderConfig collectionMode cancellationSource =
-  case collectionMode of
-    -- The BPP's consequence matrix decided the collection mode (carried on the
-    -- on_cancel order tags) — it is authoritative when present.
-    Just "ImmediateCapture" -> True
-    Just "NextRideDues" -> False
-    Just "PayBeforeNextRide" -> False
-    -- Old BPP (no mode on the wire): legacy rider-config flags decide.
-    _ -> case cancellationSource of
-      SBCR.ByUser -> fromMaybe True riderConfig.immediateCaptureRiderCancellationFee
-      _ -> fromMaybe True riderConfig.immediateCaptureDriverCancellationFee
+resolveImmediateCapture :: DRC.RiderConfig -> Maybe CollectionMode.ConsequenceCollectionMode -> SBCR.CancellationSource -> Bool
+resolveImmediateCapture riderConfig collectionMode cancellationSource = case collectionMode of
+  Just mode -> mode == CollectionMode.ImmediateCapture
+  Nothing -> case cancellationSource of
+    SBCR.ByUser -> fromMaybe True riderConfig.immediateCaptureRiderCancellationFee
+    _ -> fromMaybe True riderConfig.immediateCaptureDriverCancellationFee
 
-resolveBapCollectsFee :: DRC.RiderConfig -> Maybe Text -> Bool
-resolveBapCollectsFee riderConfig collectionMode = case collectionMode of
-  Just "ImmediateCapture" -> True
-  Just "PayBeforeNextRide" -> True
-  Just "NextRideDues" -> False
-  _ -> riderConfig.settleCancellationFeeBeforeNextRide == Just True
+resolveBapCollectsFee :: DRC.RiderConfig -> Maybe CollectionMode.ConsequenceCollectionMode -> Bool
+resolveBapCollectsFee riderConfig = \case
+  Just mode -> mode /= CollectionMode.NextRideDues
+  Nothing -> riderConfig.settleCancellationFeeBeforeNextRide == Just True
 
 validateRequest ::
   ( CacheFlow m r,
