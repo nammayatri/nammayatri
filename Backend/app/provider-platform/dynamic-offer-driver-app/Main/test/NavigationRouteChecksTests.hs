@@ -6,7 +6,10 @@ module NavigationRouteChecksTests (tests) where
 
 import qualified Data.Aeson as A
 import qualified Data.Aeson.KeyMap as KM
+import qualified Data.List.NonEmpty as NE
+import Data.Maybe (mapMaybe)
 import "dynamic-offer-driver-app" Domain.Action.UI.Route (NavigationRouteRes (..))
+import qualified "mobility-core" Kernel.External.Maps.Google.PolyLinePoints as PolyLine
 import qualified "mobility-core" Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import "mobility-core" Kernel.External.Maps.Types (LatLong (..))
 import "mobility-core" Kernel.Types.Common (Meters (..))
@@ -96,12 +99,41 @@ tests =
         isAbout 1234 (lineMeters before)
         isAbout 1766 (lineMeters after)
         take 1 (reverse before) @?= take 1 after,
-      testCase "a driver beside a route's start is as far from it as from the route" $
-        metersFromLineStart 300 (move (move start east 100) north 40) straight `isAboutMaybe` 40,
-      testCase "a driver further along a route than its start is as far from it as from the start's end" $
-        metersFromLineStart 300 (move start east 1000) straight `isAboutMaybe` 700,
-      testCase "a line of fewer than two points has no start to be near" $
-        metersFromLineStart 300 start [start] @?= Nothing,
+      testCase "a driver beside a line anywhere along it is as far from it as from the line" $
+        metersFromLine (move (move start east 1000) north 40) straight `isAboutMaybe` 40,
+      testCase "a line of fewer than two points has nothing to be near" $
+        metersFromLine start [start] @?= Nothing,
+      testCase "a driver on a route part-way along it joins it where they are" $
+        case joinPoints 150 (Just east) (move start east 1000) turningRoute of
+          [joinPoint] -> do
+            assertBool ("off by " <> show joinPoint.metersOff) $ joinPoint.metersOff < 1
+            isAbout 1000 joinPoint.alongMeters
+            (joinPoint.stepIndex, joinPoint.againstHeading) @?= (0, False)
+          joins -> assertBool ("found " <> show joins) False,
+      testCase "a route running against the driver's heading is joined against it" $
+        map (.againstHeading) (joinPoints 150 (Just west) (move start east 1000) turningRoute) @?= [True],
+      testCase "a route that passes the driver twice can be joined on either pass, in route order" $
+        map (.alongMeters) (joinPoints 150 Nothing (move (move start east 500) north 100) uTurnRoute) `isAboutAll` [500, 1700],
+      testCase "a route joined part-way starts there as a departure, with the rest of it unchanged" $ do
+        let route = turningRoute
+        case joinPoints 150 Nothing (move start east 1000) route of
+          [joinPoint] -> do
+            let joined = cutRouteAt joinPoint route
+            isAbout 1500 joined.distance
+            case concatMap (.steps) joined.legs of
+              first : rest -> do
+                isAbout 500 first.distance
+                first.maneuver.maneuverType @?= "depart"
+                isAbout 90 first.maneuver.bearingAfter
+                rest @?= drop 1 (concatMap (.steps) route.legs)
+              [] -> assertBool "no steps" False
+            map (maybe 0 sum . (.distance)) (mapMaybe (.annotation) joined.legs) `isAboutAll` [1500]
+            isAbout 1500 (lineMeters (routeLine joined))
+          joins -> assertBool ("found " <> show joins) False,
+      testCase "a route joined at its start is unchanged" $
+        case joinPoints 150 Nothing start turningRoute of
+          joinPoint : _ -> cutRouteAt joinPoint turningRoute @?= turningRoute
+          [] -> assertBool "no join" False,
       testCase "a quote is told from another by its points and length" $ do
         quoteFingerprint quote @?= quoteFingerprint (quoteOf 3000)
         assertBool "another length" $ quoteFingerprint quote /= quoteFingerprint (quoteOf 3100)
@@ -150,6 +182,45 @@ east = 90
 north = 0
 south = 180
 west = 270
+
+-- | 1.5 km east from 'start', then 1 km north.
+turningRoute :: OSRM.NavigationRoute
+turningRoute = routeOf [walk start [(east, 1500)], walk (move start east 1500) [(north, 1000)]]
+
+-- | 1 km east from 'start', 200 m north, and 1 km back west.
+uTurnRoute :: OSRM.NavigationRoute
+uTurnRoute = routeOf [walk start [(east, 1000)], walk (move start east 1000) [(north, 200)], walk (move (move start east 1000) north 200) [(west, 1000)]]
+
+-- | A one-leg route with a step along each line, driven at 10 m/s, and an arrival.
+routeOf :: [[LatLong]] -> OSRM.NavigationRoute
+routeOf lines' =
+  OSRM.NavigationRoute {geometry = polyline6 points, distance = total, duration = total / 10, legs = [leg]}
+  where
+    points = concat (zipWith (\i l -> if i == (0 :: Int) then l else drop 1 l) [0 ..] lines')
+    pieces = concatMap (\l -> zipWith metersBetween l (drop 1 l)) lines'
+    total = sum pieces
+    leg = OSRM.NavigationRouteLeg {distance = total, duration = total / 10, steps = map stepOf (zip (0 : map lastHeading lines') lines') <> [arrival], annotation = Just OSRM.NavigationAnnotation {distance = Just pieces, duration = Just (map (/ 10) pieces), speed = Just (map (const 10) pieces), nodes = Nothing}}
+    stepOf (before, l) = step l (lineMeters l) "turn" before (firstHeading l)
+    arrival = step (take 1 (reverse points)) 0 "arrive" (lastHeading points) 0
+    step l meters kind before after =
+      OSRM.NavigationStep
+        { geometry = polyline6 l,
+          distance = meters,
+          duration = meters / 10,
+          name = Nothing,
+          maneuver = OSRM.NavigationManeuver {location = OSRM.Location (firstOf l), bearingBefore = before, bearingAfter = after, maneuverType = kind, modifier = Nothing, exit = Nothing},
+          intersections = OSRM.NavigationIntersection {location = OSRM.Location (firstOf l)} NE.:| []
+        }
+    firstHeading l = case l of
+      a : b : _ -> headingOf a b
+      _ -> 0
+    lastHeading = firstHeading . reverse . take 2 . reverse
+    headingOf (LatLong la1 lo1) (LatLong la2 lo2) = let h = atan2 ((lo2 - lo1) * cos (la1 * pi / 180)) (la2 - la1) * 180 / pi in if h < 0 then h + 360 else h
+    firstOf = \case
+      p : _ -> p
+      [] -> start
+    polyline6 = PolyLine.encode . map (\(LatLong la lo) -> LatLong (grid la * 10) (grid lo * 10))
+    grid x = fromIntegral (round (x * 1e6) :: Integer) / 1e6
 
 -- | Points every 10 m from @from@ along each (heading in degrees, length in metres) leg in turn.
 walk :: LatLong -> [(Double, Double)] -> [LatLong]
