@@ -106,6 +106,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceCustomerCancellationTax,
     walletReferenceWalletIncentive,
     walletReferenceIncentiveJourneyCash,
+    walletReferenceOfferAmount,
     walletCreditRefs,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
@@ -377,6 +378,10 @@ walletReferenceWalletIncentive = "WalletIncentive"
 walletReferenceIncentiveJourneyCash :: Text
 walletReferenceIncentiveJourneyCash = "IncentiveJourneyCash"
 
+-- | A cash ride's manual fixed-price offer amount: pending from ride end until ops approve its payout.
+walletReferenceOfferAmount :: Text
+walletReferenceOfferAmount = "OfferAmount"
+
 -- Per-component refund refTypes. Same string values as the BAP side
 -- (SharedLogic.Finance.RidePayment) so cap/settlement reconcile across BAP+BPP.
 -- All-caps VAT matches the ride-side 'TollVAT'.
@@ -475,6 +480,7 @@ walletCreditRefs =
     walletReferenceCancellationCommissionTax Tax.GST,
     walletReferenceWalletIncentive,
     walletReferenceIncentiveJourneyCash,
+    walletReferenceOfferAmount,
     walletReferenceTips,
     walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,
@@ -492,9 +498,9 @@ walletCreditRefs =
 --   instead of waiting for the payout cut-off. A TDS reimbursement refunds tax the owner
 --   already paid. Matched only among the owner's own wallet entries, so the platform-side
 --   entry that shares the "TDSReimbursement" reference type (Prepaid.creditPrepaidBalance) is
---   never picked up.
+--   never picked up. An offer amount settles only when ops approve its payout, which pays it at once.
 alwaysRedeemableWalletRefs :: [Text]
-alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType]
+alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType, walletReferenceOfferAmount]
 
 -- | Reference types for entries that represent merchant-to-driver transfers
 --   (amounts funded by the merchant, not by the rider's payment).

@@ -766,6 +766,7 @@ library
       SharedLogic.Finance.InvoiceRegeneration
       SharedLogic.Finance.LedgerAdjustment
       SharedLogic.Finance.LedgerAdjustmentCast
+      SharedLogic.Finance.OfferPayout
       SharedLogic.Finance.PostActions
       SharedLogic.Finance.PostpaidFeeInvoice
       SharedLogic.Finance.Prepaid

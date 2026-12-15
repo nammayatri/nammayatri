@@ -69,6 +69,23 @@ data AdhocPayoutResultItem = AdhocPayoutResultItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data OfferPayoutItem = OfferPayoutItem
+  { payoutRequestId :: Kernel.Prelude.Text,
+    beneficiaryId :: Kernel.Prelude.Text,
+    beneficiaryName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    amount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    bookingId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    rideId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    rideShortId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    createdAt :: Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OfferPayoutListRes = OfferPayoutListRes {items :: [OfferPayoutItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PayoutBatchListItem = PayoutBatchListItem
   { id :: Kernel.Prelude.Text,
     origin :: Lib.Payment.Domain.Types.PayoutBatch.PayoutBatchOrigin,
@@ -535,6 +552,24 @@ type GetPayoutPayoutScheduledPayoutConfigHelper =
            ScheduledPayoutConfigViewResp
   )
 
+type GetPayoutPayoutOfferPayouts =
+  ( "payout" :> "offerPayouts" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
+      :> QueryParam
+           "phoneNumber"
+           Kernel.Prelude.Text
+      :> MandatoryQueryParam "status" [Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus]
+      :> Get
+           '[JSON]
+           OfferPayoutListRes
+  )
+
+type PostPayoutPayoutApprove =
+  ( "payout" :> Capture "payoutRequestId" (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest) :> "approve"
+      :> Post
+           '[JSON]
+           Kernel.Types.APISuccess.APISuccess
+  )
+
 type GetPayoutPayout = ("payout" :> Capture "payoutRequestId" (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest) :> Get '[JSON] Lib.Payment.API.Payout.Types.PayoutRequestResp)
 
 type GetPayoutPayoutHelper =
@@ -801,8 +836,10 @@ data PayoutUserActionType
   | GET_PAYOUT_PAYOUT_REFERRAL_HISTORY
   | GET_PAYOUT_PAYOUT_ORDER
   | GET_PAYOUT_PAYOUT_SCHEDULED_PAYOUT_CONFIG
+  | GET_PAYOUT_PAYOUT_OFFER_PAYOUTS
   | GET_PAYOUT_PAYOUT
   | POST_PAYOUT_PAYOUT_RETRY
+  | POST_PAYOUT_PAYOUT_APPROVE
   | POST_PAYOUT_PAYOUT_CANCEL
   | POST_PAYOUT_PAYOUT_CASH
   | POST_PAYOUT_PAYOUT_VPA_DELETE

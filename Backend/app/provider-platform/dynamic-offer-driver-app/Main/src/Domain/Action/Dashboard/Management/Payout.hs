@@ -19,6 +19,8 @@ module Domain.Action.Dashboard.Management.Payout
     postPayoutPayoutReleaseHold,
     postPayoutBatchRecheck,
     getPayoutTransferNeedsReview,
+    getPayoutPayoutOfferPayouts,
+    postPayoutPayoutApprove,
     postPayoutTransferResolve,
   )
 where
@@ -26,6 +28,8 @@ where
 import qualified API.Types.ProviderPlatform.Management.Payout as ApiPayout
 import Control.Applicative ((<|>))
 import qualified "lib-dashboard" Dashboard.Common as DC
+import Data.Char (isDigit)
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Time (Day, minutesToTimeZone, utcToLocalTime)
 import qualified Domain.Action.Common.PayoutRequest as CommonPayout
@@ -36,6 +40,7 @@ import qualified Domain.Action.Dashboard.PayoutHoldRelease as PayoutHoldRelease
 import qualified Domain.Action.Dashboard.PayoutRequest as DashboardPayoutRequest
 import qualified Domain.Action.UI.Payout as UIPayout
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
+import Domain.Types.Extra.Plan (ServiceNames (PREPAID_SUBSCRIPTION))
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -49,7 +54,7 @@ import qualified Kernel.External.Payout.Interface as IPayout
 import qualified Kernel.External.Payout.Juspay.Types.Payout as Payout
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
-import Kernel.Types.APISuccess (APISuccess)
+import Kernel.Types.APISuccess (APISuccess (Success))
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id as Id
@@ -68,8 +73,11 @@ import qualified Lib.Payment.Payout.HoldRelease as TransferReview
 import Lib.Payment.Payout.StatusCheck (isPayoutOrderSuccess)
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPayoutRequest
+import qualified Lib.Payment.Storage.Queries.PayoutRequestExtra as QPayoutRequestExtra
 import Servant (ServerT, (:<|>) (..))
 import qualified SharedLogic.Finance.Wallet as WalletFinance
+import qualified SharedLogic.Finance.WalletPayout as WalletPayout
+import SharedLogic.Payout.Bulk.Driver (runInstantPayout)
 import qualified SharedLogic.Payout.RetimeScheduledBatchPayout as Retime
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -346,6 +354,10 @@ postPayoutPayoutCash ::
   PayoutTypes.PayoutCashUpdateReq ->
   Environment.Flow PayoutTypes.PayoutSuccess
 postPayoutPayoutCash merchantShortId opCity payoutRequestId _mbRequestorId req = do
+  -- A payout waiting for approval is paid only through approve, which settles its ledger entry.
+  mbRequest <- QPayoutRequest.findById payoutRequestId
+  when ((mbRequest <&> (.status)) == Just PayoutRequest.APPROVAL_PENDING) $
+    throwError (InvalidRequest "A payout waiting for approval can't be marked as cash; approve it instead")
   let (_history :<|> _getById :<|> _retry :<|> _cancel :<|> markCash :<|> _deleteVpa :<|> _updateVpa :<|> _refund) =
         payoutServer merchantShortId opCity
   markCash payoutRequestId req
@@ -664,6 +676,89 @@ getPayoutTransferNeedsReview merchantShortId opCity mbLimit mbOffset _mbRequesto
               createdAt = t.createdAt,
               updatedAt = t.updatedAt
             }
+
+getPayoutPayoutOfferPayouts ::
+  Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Text ->
+  Maybe Text ->
+  [PayoutRequest.PayoutRequestStatus] ->
+  Environment.Flow ApiPayout.OfferPayoutListRes
+getPayoutPayoutOfferPayouts merchantShortId opCity mbLimit mbOffset mbPhoneNumber _mbRequestorId statuses = do
+  (merchant, merchantOpCity, _) <- resolveMerchantOpCityAndTz merchantShortId opCity
+  let limit = max 0 (min 100 (fromMaybe 20 mbLimit))
+      offset = max 0 (fromMaybe 0 mbOffset)
+  mbPayee <- forM (mfilter (not . T.null) (T.strip <$> mbPhoneNumber)) (findPayeeByPhone merchant)
+  requests <- case mbPayee of
+    Just Nothing -> pure []
+    Just (Just payeeId) -> QPayoutRequestExtra.findOfferPayoutsByStatusInCity merchantOpCity.id.getId statuses (Just payeeId) limit offset
+    Nothing -> QPayoutRequestExtra.findOfferPayoutsByStatusInCity merchantOpCity.id.getId statuses Nothing limit offset
+  let bookingIds = mapMaybe (.entityRefId) requests
+  rides <- if null bookingIds then pure [] else QR.findRidesByBookingId (map Id.Id bookingIds)
+  beneficiaries <- if null requests then pure [] else QPerson.getDriversByIdIn (map (Id.Id . (.beneficiaryId)) requests)
+  let rideByBookingId = Map.fromList [(ride.bookingId.getId, ride) | ride <- rides]
+      nameByPersonId = Map.fromList [(person.id.getId, person.firstName) | person <- beneficiaries]
+      toItem pr =
+        let mbRide = pr.entityRefId >>= (`Map.lookup` rideByBookingId)
+         in ApiPayout.OfferPayoutItem
+              { payoutRequestId = pr.id.getId,
+                beneficiaryId = pr.beneficiaryId,
+                beneficiaryName = Map.lookup pr.beneficiaryId nameByPersonId,
+                amount = pr.amount,
+                bookingId = pr.entityRefId,
+                rideId = (.id.getId) <$> mbRide,
+                rideShortId = (.shortId.getShortId) <$> mbRide,
+                createdAt = pr.createdAt
+              }
+  pure ApiPayout.OfferPayoutListRes {items = map toItem requests}
+
+-- | The person with this phone number, with or without +91 or 91; Nothing when it is not a phone number or no one has it.
+findPayeeByPhone :: Domain.Types.Merchant.Merchant -> Text -> Environment.Flow (Maybe Text)
+findPayeeByPhone merchant phoneNumber = do
+  let digits = T.dropWhile (== '+') (T.filter (`notElem` [' ', '-']) phoneNumber)
+      phone = if T.length digits == 12 && "91" `T.isPrefixOf` digits then T.drop 2 digits else digits
+  if T.length phone == 10 && T.all isDigit phone
+    then do
+      phoneHash <- getDbHash phone
+      fmap (.id.getId) <$> QPerson.findByMobileNumberAndMerchant phoneHash merchant.id
+    else pure Nothing
+
+-- | Sends a payout waiting for approval: exactly its ledger entry, fee waived, to the wallet owner.
+postPayoutPayoutApprove ::
+  Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Id.Id PayoutRequest.PayoutRequest ->
+  Maybe Text ->
+  Environment.Flow APISuccess
+postPayoutPayoutApprove merchantShortId opCity payoutRequestId mbRequestorId = do
+  (merchant, merchantOpCity, _) <- resolveMerchantOpCityAndTz merchantShortId opCity
+  payoutRequest <- QPayoutRequest.findById payoutRequestId >>= fromMaybeM (InvalidRequest "Payout request not found")
+  unless (payoutRequest.merchantOperatingCityId == merchantOpCity.id.getId) $
+    throwError (InvalidRequest "Payout request belongs to another city")
+  logInfo $ "Approving payout request " <> payoutRequestId.getId <> " by " <> fromMaybe "unknown" mbRequestorId
+  ctx <- WalletPayout.loadPayoutContext (Just (Id.Id payoutRequest.beneficiaryId)) merchant.id merchantOpCity.id
+  WalletPayout.ensurePayoutsEnabled ctx
+  -- Resolved before the payout so a missing route or UPI id changes nothing.
+  (payoutServiceFlow, _, _) <- TP.getCreatePayoutServiceFlow (TP.SubscriptionConfigOption PREPAID_SUBSCRIPTION) DEMSC.PayoutService ctx.person.clientSdkVersion ctx.person.merchantOperatingCityId ctx.person.id
+  when (payoutServiceFlow == IPayout.JuspayFlow && isNothing ctx.payoutVpa) $
+    throwError (InvalidRequest "The driver has no payout UPI id")
+  runInstantPayout
+    ctx
+    WalletPayout.WalletPayoutParams
+      { payoutType = PayoutRequest.ADHOC,
+        mbMinimumPayoutOverride = Nothing,
+        throwOnBelowMinimum = True,
+        mbEntryPayout = Just WalletPayout.EntryPayout {payoutRequest}
+      }
+  -- A payout that was refused or failed on sending answers with the reason, not Success.
+  sent <- QPayoutRequest.findById payoutRequestId >>= fromMaybeM (InvalidRequest "Payout request not found")
+  when (sent.status `elem` [PayoutRequest.AUTO_PAY_FAILED, PayoutRequest.FAILED, PayoutRequest.CANCELLED]) $
+    throwError (InvalidRequest $ "The payout failed: " <> fromMaybe "no reason given" sent.failureReason)
+  when (sent.status == PayoutRequest.APPROVAL_PENDING) $
+    throwError (InvalidRequest "The payout was not sent")
+  pure Success
 
 -- | Only driver wallet payouts can be settled by hand here; inbound topups and refunds are listed for
 --   visibility but settle through their own flows, and HDFC bulk payouts end only through their batch.

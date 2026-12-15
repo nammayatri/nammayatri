@@ -288,3 +288,5 @@ statusToLifecycle = \case
   PayoutRequest.CASH_PENDING -> ReconT.Cancelled
   -- Never sent to a partner, so there is no PG leg to reconcile and nothing settled.
   PayoutRequest.EXCLUDED -> ReconT.Cancelled
+  -- Not sent until ops approve it.
+  PayoutRequest.APPROVAL_PENDING -> ReconT.Cancelled

@@ -80,6 +80,7 @@ toPaymentState CANCELLED = ST.CANCELLED
 toPaymentState CASH_PAID = ST.CASH_PAID
 toPaymentState CASH_PENDING = ST.CASH_PENDING
 toPaymentState EXCLUDED = ST.CANCELLED
+toPaymentState APPROVAL_PENDING = ST.PENDING
 
 getStatusMessage :: PayoutRequestStatus -> Text
 getStatusMessage INITIATED = "Payout scheduled"
@@ -92,6 +93,7 @@ getStatusMessage FAILED = "Payment failed/cancelled"
 getStatusMessage CASH_PAID = "Payment marked as cash paid"
 getStatusMessage CASH_PENDING = "Payment marked as cash pending"
 getStatusMessage EXCLUDED = "Payout excluded"
+getStatusMessage APPROVAL_PENDING = "Payout awaiting approval"
 
 toPaymentEvent :: PayoutRequestStatus -> ST.PaymentEvent
 toPaymentEvent INITIATED = ST.INITIATE
@@ -104,3 +106,4 @@ toPaymentEvent FAILED = ST.FAIL
 toPaymentEvent CASH_PAID = ST.CREDIT
 toPaymentEvent CASH_PENDING = ST.INITIATE
 toPaymentEvent EXCLUDED = ST.CANCEL
+toPaymentEvent APPROVAL_PENDING = ST.INITIATE

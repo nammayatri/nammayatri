@@ -126,6 +126,7 @@ import qualified SharedLogic.FareCalculator as FC
 import SharedLogic.FarePolicy
 import qualified SharedLogic.Finance.B2CQRCode as B2CQRCode
 import SharedLogic.Finance.GstBreakdown
+import SharedLogic.Finance.OfferPayout (createOfferPayoutRequest)
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Prepaid
 import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
@@ -133,6 +134,7 @@ import qualified SharedLogic.Finance.TdsRate as STds
 import SharedLogic.Finance.Wallet
 import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
 import qualified SharedLogic.MetricsLabels as SML
+import SharedLogic.Payment (roundToTwoDecimalPlaces)
 import SharedLogic.Ride (makeSubscriptionRunningBalanceLockKey, multipleRouteKey, searchRequestKey, updateOnRideStatusWithAdvancedRideCheck)
 import qualified SharedLogic.RideEvents.Publisher as RideEventsPublisher
 import Storage.Beam.Toll ()
@@ -936,6 +938,14 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       when (isNothing inv.placeOfSupply) $ QFInvoice.updatePlaceOfSupply mbPlaceOfSupply Nothing Nothing inv.id
     unless (maybe False (isOnlinePaymentInstrument . (.paymentInstrument)) mbPaymentMethod) $
       markBookingInvoicesStatus FInvoice.Paid BeckInvoice.Ride booking.id
+
+    -- A cash ride's fixed-price offer amount waits as a pending entry, off the wallet and the ride invoice, until ops approve its payout.
+    when (manualOfferRedemption && not isOnline && discountSubsidyAmount > 0) $ do
+      let offerAmount = roundToTwoDecimalPlaces discountSubsidyAmount
+      offerResult <- runFinance ctx $ transferPending PlatformAsset OwnerLiability offerAmount walletReferenceOfferAmount
+      (mbOfferEntryId, _) <- fromEitherM (\e -> InternalError ("Failed to record the offer amount: " <> show e)) offerResult
+      whenJust mbOfferEntryId $
+        createOfferPayoutRequest ctx offerAmount
 
     let commissionAlreadyCollectedAtBooth = SL.commissionCollectedAtBooth booking.fareSettlementType
         existingCommissionInvoice = find (\inv -> inv.invoiceType == BeckInvoice.Commission) existingRideInvoices
