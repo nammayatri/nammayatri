@@ -394,6 +394,7 @@ library
       Domain.Action.UI.CallFeedback
       Domain.Action.UI.CallFeedbackFCM
       Domain.Action.UI.CallStatus
+      Domain.Action.UI.CancellationDetails
       Domain.Action.UI.CancellationReason
       Domain.Action.UI.CancellationReasonLookup
       Domain.Action.UI.City
@@ -1423,6 +1424,7 @@ library
       API.Action.UI.AvailableForRides
       API.Action.UI.Cac
       API.Action.UI.CallFeedback
+      API.Action.UI.CancellationDetails
       API.Action.UI.CancellationReasonLookup
       API.Action.UI.DemandHotspots
       API.Action.UI.Dispatcher
@@ -1637,6 +1639,7 @@ library
       API.Types.ProviderPlatform.Permit.Permit
       API.Types.UI.AvailableForRides
       API.Types.UI.CallFeedback
+      API.Types.UI.CancellationDetails
       API.Types.UI.CancellationReasonLookup
       API.Types.UI.DemandHotspots
       API.Types.UI.Dispatcher
