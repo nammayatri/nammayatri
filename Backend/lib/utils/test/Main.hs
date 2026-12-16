@@ -352,12 +352,12 @@ crossCloudSpec = do
       authRouteOf (post ["ui", "auth"]) `shouldBe` Just (LoginStart OtpLogin)
       authRouteOf (post ["v2", "auth", "email", "v2"]) `shouldBe` Just (LoginStart EmailOtpLogin)
       authRouteOf (post ["v2", "social", "login"]) `shouldBe` Just (LoginStart SocialLogin)
-      authRouteOf (post ["v2", "social", "login", "v2"]) `shouldBe` Just (LoginStart (SocialLoginV2 Nothing))
+      authRouteOf (post ["v2", "social", "login", "v2"]) `shouldBe` Just (LoginStart (SocialLoginV2 Nothing Nothing))
       authRouteOf (post ["ui", "auth", "signature"]) `shouldBe` Just (LoginStart SignatureLogin)
       authRouteOf (post ["v2", "auth", "password"]) `shouldBe` Just (LoginStart PasswordLogin)
       authRouteOf (post ["ui", "auth", "attestation", "ios", "key"]) `shouldBe` Just (LoginStart AttestKeyRegistration)
-    it "keeps the forwarded IPs of a social login" $
-      authRouteOf ((post ["v2", "social", "login", "v2"]) {requestHeaders = [("x-forwarded-for", "1.2.3.4")]}) `shouldBe` Just (LoginStart (SocialLoginV2 (Just "1.2.3.4")))
+    it "keeps the forwarded IPs and the app's package name of a social login" $
+      authRouteOf ((post ["v2", "social", "login", "v2"]) {requestHeaders = [("x-forwarded-for", "1.2.3.4"), ("x-package", "in.juspay.nammayatri")]}) `shouldBe` Just (LoginStart (SocialLoginV2 (Just "1.2.3.4") (Just "in.juspay.nammayatri")))
     it "matches verify with its auth id" $ authRouteOf (post ["v2", "auth", "abc", "verify"]) `shouldBe` Just (AuthById "abc")
     it "matches resend with its auth id" $ authRouteOf (post ["ui", "auth", "otp", "abc", "resend"]) `shouldBe` Just (AuthById "abc")
     it "matches get-token, routed by the code in its body" $ authRouteOf (post ["ui", "auth", "get-token"]) `shouldBe` Just ByTempAppCode

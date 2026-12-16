@@ -88,7 +88,7 @@ resolveAuthOwner loginKind authBody = do
     CCP.AttestKeyRegistration -> cityOf $ \(body :: Attestation.RegisterKeyReq) -> idsOf <$> DReg.resolveAuthMerchantAndCity Nothing body.merchantId body.city
     CCP.EmailOtpLogin -> cityOf DSocial.resolveEmailAuthMerchantAndCity
     CCP.SocialLogin -> cityIfAny DSocial.resolveSocialLoginMerchantAndCity
-    CCP.SocialLoginV2 _ -> cityIfAny DSocial.resolveSocialLoginV2MerchantAndCity
+    CCP.SocialLoginV2 _ _ -> cityIfAny DSocial.resolveSocialLoginV2MerchantAndCity
     CCP.PasswordLogin -> pure Nothing
   case mbLoginCity of
     Nothing -> pure Nothing

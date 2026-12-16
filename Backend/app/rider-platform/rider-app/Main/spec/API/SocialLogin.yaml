@@ -89,6 +89,7 @@ apis:
       auth: NoAuth
       headers:
         x-forwarded-for: Text
+        x-package: Text
       request:
         type: API.Types.UI.SocialLogin.SocialLoginV2Req
       response:
@@ -107,6 +108,8 @@ apis:
       auth: NoAuth
       params:
         authId: Text
+      headers:
+        x-package: Text
       request:
         type: API.Types.UI.SocialLogin.EmailAuthVerifyV2Req
       response:
