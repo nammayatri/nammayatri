@@ -104,9 +104,14 @@ verify authId mbFleet fleetOwnerId mbOperatorId transporterConfig req = do
     mbActiveRide <- B.runInReplica $ QRideExtra.getUpcomingOrActiveByDriverId res.person.id
     when (isJust mbActiveRide) $ throwError (InvalidRequest "Driver has active rides. Please complete or cancel all rides before adding to fleet")
     wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig res.person.id
+    -- When the type changes, the onboarding-type push tells the driver which fleet they joined.
+    wasFleetDriver <- SOnboardingComms.isFleetDriver res.person.id
     QFDV.createFleetDriverAssociationWithLTSSync res.person.id (Id fleetOwnerId) mbOperatorId (Just transporterConfig.merchantId) (Just transporterConfig.merchantOperatingCityId)
     fleetLinkDriver <- QP.findById res.person.id >>= fromMaybeM (PersonNotFound res.person.id.getId)
     SOnboardingComms.setOnboardingAs transporterConfig SGuard.None fleetLinkDriver DDI.FLEET_DRIVER
+    when wasFleetDriver $
+      fork "Driver added to fleet notification" $
+        SOnboardingComms.notifyOnDriverFleetLink transporterConfig.merchantOperatingCityId fleetLinkDriver fleetOwnerId
     when wasIndividual $
       fork "Fleet subscription activated notification" $
         SA.notifyOnFleetSubscriptionActivated transporterConfig.merchantOperatingCityId fleetLinkDriver fleetOwnerId
