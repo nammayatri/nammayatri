@@ -36,8 +36,8 @@ module Tools.Maps
     getMapsServiceOverrideFromTags,
     getRoutesForService,
     getNearestPoints,
-    getOsrmRoute,
-    getGoogleRoute,
+    getRoadDetails,
+    getRouteAtDeparture,
   )
 where
 
@@ -296,10 +296,11 @@ getNearestPoints merchantId merchantOperatingCityId entityId req = do
     DMSC.MapsServiceConfig (OSRMConfig osrmCfg) -> OSRM.getNearestPoints entityId (Just merchantOperatingCityId.getId) osrmCfg req
     _ -> throwError $ InternalError "OSRM maps service config expected for nearest API"
 
--- | The city's OSRM route through points, in order, as OSRM gives it: its whole road line (getRoutes' is cut down to a few
--- points), and each step's road classes and speeds. Nothing when OSRM finds no route.
-getOsrmRoute :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
-getOsrmRoute merchantId merchantOperatingCityId = runWithExplicitServiceConfig route merchantId merchantOperatingCityId Maps.OSRM Nothing
+-- | The roads through points, in order, always from the city's OSRM (our other providers do not tell a road's class and
+-- speed): the whole road line (getRoutes' is cut down to a few points), and each step's road classes and speeds. Nothing
+-- when OSRM finds no route.
+getRoadDetails :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
+getRoadDetails merchantId merchantOperatingCityId = runWithExplicitServiceConfig route merchantId merchantOperatingCityId Maps.OSRM Nothing
   where
     route entityId cityId config points = case config of
       OSRMConfig cfg -> do
@@ -307,11 +308,13 @@ getOsrmRoute merchantId merchantOperatingCityId = runWithExplicitServiceConfig r
         pure (listToMaybe resp.routes)
       _ -> throwError $ InternalError "OSRM maps service config expected for routes"
 
--- | Google's way from one point to another: (seconds, metres, road line); Nothing when Google has none. Leaving at a time:
--- driving, with the traffic then. Without one: walking, on the streets and paths people can walk. The kernel's transit
--- request is its only Google request with a departure time; it takes any travel mode.
-getGoogleRoute :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe UTCTime -> (LatLong, LatLong) -> m (Maybe (Int, Int, [LatLong]))
-getGoogleRoute merchantId merchantOperatingCityId mbDepartAt = runWithExplicitServiceConfig route merchantId merchantOperatingCityId Maps.Google Nothing
+-- | The way from one point to another, from the provider the city's MerchantServiceUsageConfig.getRouteAtDeparture names:
+-- (seconds, metres, road line); Nothing when it has none. Leaving at a time: driving, with the traffic then by Google, as
+-- OSRM has it (no traffic) by OSRM. Without one: walking, on the streets and paths people can walk, by Google only (the
+-- city's OSRM knows only a car's roads). The kernel's transit request is its only Google request with a departure time; it
+-- takes any travel mode.
+getRouteAtDeparture :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe UTCTime -> (LatLong, LatLong) -> m (Maybe (Int, Int, [LatLong]))
+getRouteAtDeparture merchantId merchantOperatingCityId mbDepartAt = runWithServiceConfig route (.getRouteAtDeparture) merchantId merchantOperatingCityId Nothing
   where
     waypoint p = GoogleMaps.WayPointV2 (GoogleMaps.LocationV2 (GoogleMaps.LatLngV2 p.lat p.lon))
     departureTime = formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ" <$> mbDepartAt
@@ -325,7 +328,12 @@ getGoogleRoute merchantId merchantOperatingCityId mbDepartAt = runWithExplicitSe
           found <- listToMaybe resp.routes
           secs <- readMaybe (T.unpack (T.dropWhileEnd (== 's') found.duration)) :: Maybe Double
           pure (round secs, found.distanceMeters, concat [PolyLinePoints.decode step.polyline.encodedPolyline | leg <- found.legs, step <- leg.steps])
-      _ -> throwError $ InternalError "Google maps service config expected for a Google route"
+      OSRMConfig _
+        | isJust mbDepartAt -> do
+          mbRoute <- getRoadDetails merchantId merchantOperatingCityId (from :| [to])
+          pure $ (\found -> (round found.duration, round found.distance, map (.getLatLong) found.geometry.coordinates)) <$> mbRoute
+        | otherwise -> pure Nothing
+      _ -> throwError $ InternalError "Google or OSRM maps service config expected for getRouteAtDeparture"
 
 callGetRoutesWrapper :: (ServiceFlow m r) => Bool -> Maybe Text -> Maybe Text -> MapsServiceConfig -> GetRoutesReq -> m GetRoutesResp
 callGetRoutesWrapper isAvoidToll entityId merchantCityId = Maps.getRoutes entityId merchantCityId isAvoidToll

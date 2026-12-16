@@ -3,7 +3,7 @@
 --
 --   config       the city's rider_config.corporateShuttleConfig, the only config the planner goes by (seatsPerShuttle and
 --                its planner block: the base routes and each session's FR and DR)
---   maps         Google's routes, with the traffic, and walks for the base plan (getGoogleRoute); the city's OSRM for the
+--   maps         Google's routes, with the traffic, and walks for the base plan (getRouteAtDeparture); the city's OSRM for the
 --                roads themselves and whenever Google cannot answer. Nothing is known about a city in code
 --   candidates   where a shuttle may stop: the city's transit stops (its metro and bus GTFS feeds) and the roads a
 --                shuttle drives near the homes, a road's class told by the speed the road network holds for it
@@ -493,7 +493,7 @@ spacedAlong spacing reach line = go 0 (zip3 starts line (drop 1 line))
 narrowMeters :: RP.PlannerRules -> DMOC.MerchantOperatingCity -> [Maps.LatLong] -> Environment.Flow Double
 narrowMeters rules merchantOperatingCity line = case map snd (spacedAlong spacing lineMeters line) <> maybe [] pure (lastMay line) of
   a : rest@(_ : _) | lineMeters > rules.narrowStreetMeters -> do
-    followed <- either (const Nothing) identity <$> withTryCatch "shuttleRoutes:narrowStreets" (Maps.getOsrmRoute merchantOperatingCity.merchantId merchantOperatingCity.id (a :| rest))
+    followed <- either (const Nothing) identity <$> withTryCatch "shuttleRoutes:narrowStreets" (Maps.getRoadDetails merchantOperatingCity.merchantId merchantOperatingCity.id (a :| rest))
     pure $ case followed of
       Just route
         | route.distance <= 1.3 * lineMeters ->
@@ -648,7 +648,7 @@ classifyRoads rules merchantOperatingCity points =
     roadClass <- case cached of
       Just roadClass -> pure roadClass
       Nothing -> do
-        kind <- either (const Nothing) (>>= roadKindOf) <$> withTryCatch "shuttleRoutes:roadClass" (Maps.getOsrmRoute merchantOperatingCity.merchantId merchantOperatingCity.id (p :| [offsetBy p classProbeMeters 90]))
+        kind <- either (const Nothing) (>>= roadKindOf) <$> withTryCatch "shuttleRoutes:roadClass" (Maps.getRoadDetails merchantOperatingCity.merchantId merchantOperatingCity.id (p :| [offsetBy p classProbeMeters 90]))
         let roadClass = maybe 1 classOf kind
         when (isJust kind) . void . withTryCatch "shuttleRoutes:roadClassSave" $ Redis.setExp (classKey p) roadClass roadCacheSeconds
         pure roadClass
@@ -842,7 +842,7 @@ googleRoutes billTo mbDepartAt merchantOperatingCity pairs = do
     fromKept :: (Int, Int, [(Double, Double)]) -> (Int, Int, [Maps.LatLong])
     fromKept (secs, metres, line) = (secs, metres, [Maps.LatLong lat lon | (lat, lon) <- line])
     askGoogle pair =
-      withTryCatch "shuttleRoutes:googleRoute" (Maps.getGoogleRoute merchantOperatingCity.merchantId merchantOperatingCity.id mbDepartAt pair) >>= \case
+      withTryCatch "shuttleRoutes:googleRoute" (Maps.getRouteAtDeparture merchantOperatingCity.merchantId merchantOperatingCity.id mbDepartAt pair) >>= \case
         Right (Just found@(secs, metres, line@(_ : _))) -> do
           void . withTryCatch "shuttleRoutes:googleRouteSave" $ Redis.setExp (cacheKey pair) (secs, metres, [(q.lat, q.lon) | q <- line]) (24 * 3600)
           pure (Just found)
@@ -952,7 +952,7 @@ routeThrough merchantOperatingCity pts = case pts of
     Redis.safeGet cacheKey >>= \case
       Just (secs, meters, line) -> pure (secs, meters, [Maps.LatLong lat lon | (lat, lon) <- line])
       Nothing -> do
-        res <- withTryCatch "shuttleRoutes:route" (Maps.getOsrmRoute merchantOperatingCity.merchantId merchantOperatingCity.id (a :| rest))
+        res <- withTryCatch "shuttleRoutes:route" (Maps.getRoadDetails merchantOperatingCity.merchantId merchantOperatingCity.id (a :| rest))
         case res of
           Right (Just route) | line@(_ : _) <- map (.getLatLong) route.geometry.coordinates -> do
             let driven@(secs, metres, _) = (round route.duration :: Int, round route.distance :: Int, line)
