@@ -88,7 +88,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
-import Domain.Types.TranslationKey (translatedTextToText)
+import Domain.Types.TranslationKey (storedText, translatedTextToText)
 import Domain.Types.TranslationKeys (RcRuleFailure, TranslationKey (..), VerificationMessage (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.VehicleCategory as DVC
@@ -331,7 +331,13 @@ appendRcFailedRulesToVehicleDoc merchantOpCityId language rc vehicleDoc
       case (doc.documentType, doc.verificationStatus, doc.verificationMessage) of
         (DVC.VehicleRegistrationCertificate, status, Just msg)
           | status /= VALID -> do
-            msgWithReasons <- addVerificationReasons merchantOpCityId language (Just rc.failedRules) msg
+            translatedReasons <- addVerificationReasons merchantOpCityId language (Just rc.failedRules) ""
+            let rawReasons = T.intercalate ", " rc.failedRules
+                -- An INVALID RC's message is already its raw failed rules (getProcessedVehicleDocuments): translate them in place.
+                msgWithReasons =
+                  if not (T.null rawReasons) && rawReasons `T.isInfixOf` msg
+                    then T.replace rawReasons translatedReasons msg
+                    else msg <> translatedReasons
             pure doc {verificationMessage = Just msgWithReasons}
         _ -> pure doc
     pure vehicleDoc {documents = documents}
@@ -1675,7 +1681,7 @@ addVerificationReasons merchantOpCityId language mbReasons msg = do
       translatedReasons <- forM reasons $ \reason -> do
         let (key, value) = T.breakOn ":" reason
         translatedKey <- case find ((== key) . show) ([minBound .. maxBound] :: [RcRuleFailure]) of
-          Just failure -> fromMaybe key <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (RcRule_Failure failure)
+          Just failure -> fromMaybe key . storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (RcRule_Failure failure)
           Nothing -> pure key
         if T.null value
           then pure translatedKey

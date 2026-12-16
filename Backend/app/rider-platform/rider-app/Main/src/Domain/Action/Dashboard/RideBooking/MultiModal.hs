@@ -66,7 +66,7 @@ postMultiModalSendDirectMessage merchantShortId opCity req = do
   case req.channel of
     API.Types.Dashboard.RideBooking.MultiModal.WHATSAPP -> do
       merchantMessage <-
-        QMM.findByMerchantOperatingCityIdAndMessageKey merchantOpCityId req.messageKey Nothing
+        QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOpCityId req.messageKey Nothing Nothing
           >>= fromMaybeM (InvalidRequest $ "No WhatsApp template found for messageKey: " <> show req.messageKey)
       let variables = map (Just . snd) (fromMaybe [] req.variables)
       void $

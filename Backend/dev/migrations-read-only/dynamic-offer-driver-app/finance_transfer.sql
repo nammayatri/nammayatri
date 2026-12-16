@@ -37,3 +37,8 @@ ALTER TABLE atlas_driver_offer_bpp.finance_transfer ADD CONSTRAINT finance_trans
 ------- SQL updates -------
 
 CREATE INDEX CONCURRENTLY finance_transfer_idx_merchant_id_status ON atlas_driver_offer_bpp.finance_transfer USING btree (merchant_id, status);
+
+
+------- SQL updates -------
+
+CREATE INDEX CONCURRENTLY finance_transfer_idx_direction_scheduled_for_status ON atlas_driver_offer_bpp.finance_transfer USING btree (direction, scheduled_for, status);

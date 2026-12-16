@@ -1224,7 +1224,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             xyneExternalId = Just ticketExternalId,
             xyneBotLabel = mbBotLabel,
             xyneCustomerRating = Nothing,
-            xyneAirportType = Nothing
+            xyneAirportType = mbRide >>= (.airportType)
           }
 
     buildRideInfo :: (BeamFlow m r, EncFlow m r) => MerchantOperatingCity -> UTCTime -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> ServiceHandle m -> m TIT.RideInfo
@@ -1821,7 +1821,7 @@ getConfigValue language issueConfig mbRideInfoRes key = do
       estimateFareBreakup = maybe [] (.estimateFareBreakup) mbRideInfoRes
       freeWaitingMinutes = maybe 0.0 (.amount) (getEstimateFromArray "FREE_WAITING_TIME_IN_MINUTES" estimateFareBreakup)
       waitingChargeRatePerMin = maybe 0.0 (.amount) (getEstimateFromArray "WAITING_CHARGE_RATE_PER_MIN" estimateFareBreakup)
-      fareDecimals = getDisplayAccuracy $ maybe INR (.amount.currency) (listToMaybe fareBreakup)
+      fareDecimals = getAccuracy $ maybe INR (.amount.currency) (listToMaybe fareBreakup)
       vehicleNo = maybe "" (formatVehicleNo . (.vehicleNo)) mbRideInfoRes
       driverName = maybe "" (.driverName) mbRideInfoRes
       driverPhoneNo = fromMaybe "" $ (.driverPhoneNo) =<< mbRideInfoRes
@@ -1916,7 +1916,7 @@ fareInvoiceText rideInfo = maybe "" breakdownText rideInfo.fareBreakdown
     breakdownText breakdown =
       T.intercalate "<br><br>" $ [totalText] <> distanceText <> [breakupText]
       where
-        decimals = getDisplayAccuracy breakdown.currency
+        decimals = getAccuracy breakdown.currency
         money = formatMoney decimals $ case breakdown.currency of
           EUR -> "€"
           INR -> "₹"
@@ -2149,7 +2149,9 @@ xyneTicketFormFields req =
         req.subCategory >>= nonEmpty "Sub Category",
         req.name >>= nonEmpty "Customer Name",
         req.phoneNo >>= nonEmpty "Customer Phone Number",
-        req.xyneBotLabel >>= nonEmpty "Bot Label"
+        req.xyneBotLabel >>= nonEmpty "Bot Label",
+        (\rating -> ("Customer Rating", T.pack $ show rating)) <$> req.xyneCustomerRating,
+        req.xyneAirportType >>= nonEmpty "Airport Type"
       ]
         <> maybe [] rideFields req.rideDescription
         <> mediaField req.mediaFiles

@@ -12,7 +12,7 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Tools.Auth.Common (verifyPerson, cleanCachedTokens, cleanCachedToken, clearTokenCache, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
+module Tools.Auth.Common (verifyPerson, cacheVerifiedToken, cleanCachedTokens, cleanCachedToken, clearTokenCache, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
 
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RegistrationToken as DR
@@ -76,14 +76,29 @@ verifyPerson token = do
       let personId = sr.personId
       checkTokenActivityInRedis token currentTime
       -- Add token back to Redis with fresh expiry
-      setExRedis key personId authTokenCacheExpiry
+      cacheVerifiedToken token personId authTokenCacheExpiry
       return personId
   where
     getKeyRedis :: Redis.HedisFlow m r => Text -> m (Maybe (Id DP.Person))
     getKeyRedis = Redis.get
 
-    setExRedis :: Redis.HedisFlow m r => Text -> Id DP.Person -> Int -> m ()
-    setExRedis = Redis.setExp
+-- | Cache a token that was just verified against the DB, unless it was revoked meanwhile.
+-- The marker is read after the write: a revocation either marks the token before this read, and
+-- the entry is dropped here, or marks it later and then deletes the entry itself.
+cacheVerifiedToken ::
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  RegToken ->
+  Id DP.Person ->
+  Int ->
+  m ()
+cacheVerifiedToken token personId cacheExpiry = do
+  key <- authTokenCacheKey token
+  Redis.setExp key personId cacheExpiry
+  revokedKey <- tokenRevokedKey token
+  mbRevoked <- Redis.get @Bool revokedKey
+  when (isJust mbRevoked) $ deleteTokenCacheKeys token
 
 authTokenCacheKey ::
   HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text] =>
@@ -100,6 +115,18 @@ tokenActivityCacheKey ::
 tokenActivityCacheKey regToken = do
   authTokenCacheKeyPrefix <- asks (.authTokenCacheKeyPrefix)
   pure $ authTokenCacheKeyPrefix <> "activity:" <> regToken
+
+tokenRevokedKey ::
+  HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text] =>
+  RegToken ->
+  m Text
+tokenRevokedKey regToken = do
+  authTokenCacheKeyPrefix <- asks (.authTokenCacheKeyPrefix)
+  pure $ authTokenCacheKeyPrefix <> "revoked:" <> regToken
+
+-- | Has to outlast any request that read the token from the DB before it was revoked.
+tokenRevokedMarkerSecs :: Int
+tokenRevokedMarkerSecs = 300
 
 -- Check if token has been inactive for too long
 checkTokenActivityInRedis ::
@@ -124,9 +151,7 @@ checkTokenActivityInRedis token currentTime = do
           QR.deleteById regToken.id
 
         -- Clean up Redis keys (common for both cases)
-        Redis.del key
-        authKey <- authTokenCacheKey token
-        Redis.del authKey
+        cleanCachedToken token
         -- Throw token expired error
         Utils.throwError TokenExpired
 
@@ -200,6 +225,10 @@ clearTokenCache regTokens =
 -- | Drop the Redis cache (auth + activity) for a single token, leaving the
 -- person's other sessions untouched. Used on logout so one session can be
 -- ended without evicting the others.
+--
+-- The token is first marked as revoked, so a request that already read it from the DB does not
+-- cache it again ('cacheVerifiedToken'). The marker only stops caching, it never rejects: this
+-- also runs when a person is enabled, where the token stays valid.
 cleanCachedToken ::
   ( Redis.HedisFlow m r,
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
@@ -207,6 +236,17 @@ cleanCachedToken ::
   RegToken ->
   m ()
 cleanCachedToken token = do
+  revokedKey <- tokenRevokedKey token
+  Redis.setExp revokedKey True tokenRevokedMarkerSecs
+  deleteTokenCacheKeys token
+
+deleteTokenCacheKeys ::
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  RegToken ->
+  m ()
+deleteTokenCacheKeys token = do
   key <- authTokenCacheKey token
   void $ Redis.del key
   activityKey <- tokenActivityCacheKey token

@@ -2184,21 +2184,30 @@ getNearbySearchRequests (driverId, _, merchantOpCityId) searchTryIdReq = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let cancellationScoreRelatedConfig = mkCancellationScoreRelatedConfig transporterConfig
   cancellationRatio <- DP.getLatestCancellationRatio cancellationScoreRelatedConfig merchantOpCityId (cast driverId)
+  -- The language the tier names are shown in: read for the first card that is built, and kept for the rest.
+  driverLanguageRef <- newIORef Nothing
+  let getDriverLanguage =
+        readIORef driverLanguageRef >>= \case
+          Just language -> pure language
+          Nothing -> do
+            language <- fromMaybe Maps.ENGLISH . (.language) <$> (QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId))
+            writeIORef driverLanguageRef (Just language)
+            pure language
   -- Skip cards whose searchTry is no longer ACTIVE (e.g. the original round after a reallocation): accepting them only returns 409.
-  searchRequestForDriverAPIEntity <- catMaybes <$> mapM (buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig) nearbyReqs
+  searchRequestForDriverAPIEntity <- catMaybes <$> mapM (buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage) nearbyReqs
   case searchTryIdReq of
     Just stid -> do
       let filteredSearchRequestForDriverAPIEntity = filter (\srfd -> srfd.searchTryId == stid) searchRequestForDriverAPIEntity
       return $ GetNearbySearchRequestsRes filteredSearchRequestForDriverAPIEntity
     Nothing -> return $ GetNearbySearchRequestsRes searchRequestForDriverAPIEntity
   where
-    buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq = do
+    buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq = do
       let searchTryId = nearbyReq.searchTryId
       searchTry <- QST.findById searchTryId >>= fromMaybeM (SearchTryNotFound searchTryId.getId)
       if searchTry.status /= DST.ACTIVE
         then pure Nothing
-        else Just <$> (USRD.getSentEntity nearbyReq >>= maybe (buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq searchTry) pure)
-    buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq searchTry = do
+        else Just <$> (USRD.getSentEntity nearbyReq >>= maybe (buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq searchTry) pure)
+    buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq searchTry = do
       searchRequest <- runInReplica $ QSR.findById searchTry.requestId >>= fromMaybeM (SearchRequestNotFound searchTry.requestId.getId)
       (estimate :: Maybe Estimate) <- runInReplica $ QEst.findById (Id searchTry.estimateId)
       bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id searchRequest.bapId) Domain.MOBILITY
@@ -2213,8 +2222,8 @@ getNearbySearchRequests (driverId, _, merchantOpCityId) searchTryIdReq = do
       -- Scheduled rides: when this driver is short of the minimum balance, send that minimum so the app can guide them to recharge.
       nowForWalletFlag <- getCurrentTime
       mbScheduledRideMinWalletBalance <- FWallet.getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime nowForWalletFlag (pure $ scheduledRideMinWalletFloor farePolicy.conditionalCharges) driverId.getId
-      driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-      mbTierName <- USRD.translatedTierName (fromMaybe Maps.ENGLISH driver.language) searchRequest nearbyReq
+      driverLanguage <- getDriverLanguage
+      mbTierName <- USRD.translatedTierName driverLanguage searchRequest nearbyReq
       -- Seconds 0 as we don't know where he/she lies within the driver pool, anyways this API is not used in prod now.
       return $ (USRD.makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata popupDelaySeconds Nothing (Seconds 0) nearbyReq.vehicleServiceTier False isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharges safetyCharges (estimate >>= (.fareParams) >>= (.congestionCharge)) (estimate >>= (.fareParams) >>= (.petCharges)) (estimate >>= (.fareParams) >>= (.priorityCharges)) (estimate >>= (.fareParams) >>= (.tollCharges)) (estimate >>= (.fareParams) >>= (.govtCharges)) (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest Nothing) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
     mkCancellationScoreRelatedConfig :: TransporterConfig -> CancellationScoreRelatedConfig
@@ -2754,7 +2763,7 @@ getStats (driverId, _, merchantOpCityId) date = do
         tipsEarning = PriceAPIEntity tipsEarningOfDay currency,
         totalRidesOfDay = maybe 0 (.numRides) driverDailyStats,
         totalEarningsOfDay = roundToIntegral totalEarningsOfDay,
-        totalEarningsOfDayWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsOfDay) currency,
+        totalEarningsOfDayWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsOfDay) currency,
         totalValidRidesOfDay = validRideCountOfDriver,
         totalEarningsOfDayPerKm = roundToIntegral totalEarningsOfDayPerKm,
         totalEarningsOfDayPerKmWithCurrency = PriceAPIEntity totalEarningsOfDayPerKm currency,
@@ -2791,7 +2800,7 @@ getEarnings (driverId, _, merchantOpCityId) from to earningType = do
     mkEarningPeriodStatsRes :: Currency -> [CHDS.EarningsBar] -> DCommon.EarningPeriodStatsRes
     mkEarningPeriodStatsRes currency earningsBar =
       let earningData = map (\e -> DCommon.EarningPeriodStats {periodStart = e.periodStartDate, totalEarnings = roundToIntegral e.earnings, totalDistance = e.distance, totalRides = e.rides, cancellationCharges = roundToIntegral e.cancellationChargesReceived, tipAmount = roundToIntegral e.bonusEarningsReceived, totalEarningsWithCurrency = Just (roundedPrice e.earnings), cancellationChargesWithCurrency = Just (roundedPrice e.cancellationChargesReceived), tipAmountWithCurrency = Just (roundedPrice e.bonusEarningsReceived)}) earningsBar
-          roundedPrice amount = PriceAPIEntity (roundAmountByCurrency' currency amount) currency
+          roundedPrice amount = PriceAPIEntity (roundAmountByCurrency currency amount) currency
        in DCommon.EarningPeriodStatsRes {earnings = earningData}
 
     daysBetween :: Int
@@ -3165,7 +3174,7 @@ getDriverPayments (personId, _, merchantOpCityId) mbFrom mbTo mbStatus mbLimit m
       return
         DriverPaymentHistoryResp
           { totalEarnings = roundToIntegral totalEarnings,
-            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
             charges = roundToIntegral charges,
             chargesWithCurrency = PriceAPIEntity charges currency,
             ..
@@ -4481,10 +4490,10 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
             totalEarnings = roundToIntegral totalEarnings,
             totalDistance = stats.totalDistance,
             bonusEarnings = roundToIntegral stats.bonusEarned,
-            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
             totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-            totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-            bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency stats.bonusEarned) currency,
+            totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+            bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency stats.bonusEarned) currency,
             onlineDuration = stats.onlineDuration
           }
     (Just fromDate, Just toDate) | fromDate == toDate -> do
@@ -4503,10 +4512,10 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
                 totalEarnings = roundToIntegral totalEarnings,
                 totalDistance = stats.totalDistance,
                 bonusEarnings = roundToIntegral stats.bonusEarnings,
-                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
                 totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency stats.bonusEarnings) currency,
+                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency stats.bonusEarnings) currency,
                 onlineDuration = fromMaybe (Seconds 0) stats.onlineDuration
               }
     (Just fromDate, Just toDate) | fromIntegral (diffDays toDate fromDate) <= earningsWindowSize -> do
@@ -4531,10 +4540,10 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
                 totalEarnings = roundToIntegral totalEarnings,
                 totalDistance = totalDistance,
                 bonusEarnings = roundToIntegral bonusEarnings,
-                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
                 totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency bonusEarnings) currency,
+                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency bonusEarnings) currency,
                 onlineDuration = aggMbSeconds (.onlineDuration)
               }
     _ -> throwError (InvalidRequest "Invalid date range: Dates must be empty, same day, or max 7 days apart.")

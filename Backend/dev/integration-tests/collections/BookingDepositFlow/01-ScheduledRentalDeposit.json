@@ -1,0 +1,1359 @@
+{
+ "info": {
+  "_postman_id": "49353775-c62f-49cf-9681-805c68381a55",
+  "name": "01-ScheduledRentalDeposit",
+  "description": "Booking deposit on a scheduled ride, end to end (Bangalore, Juspay). Rentals are quote-based, so the on_search quote carries the fare policy's BOOKING_DEPOSIT conditional charge and the rider confirms the quote with supportsBookingDeposit=true. Setup (snapshotted first, restored last): a BOOKING_DEPOSIT conditional charge on the city's rental fare policies, and a DepositPayment_Juspay service config cloned from the city's Payment_Juspay one (a deposit top-up is minted under that service name). Flow: scheduled rental search (+2 h) -> quote -> confirm (deposit planned, confirm withheld) -> deposit PAYABLE -> pay-now order -> Juspay mock CHARGED -> status COVERED (wallet credited, deposit held, withheld confirm sent) -> booking confirmed -> driver accepts the scheduled booking -> start/end -> the deposit is unwound on completion and sent back to source. Self-contained and API-only.",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+ },
+ "event": [
+  {
+   "listen": "prerequest",
+   "script": {
+    "exec": [
+     "(function () {",
+     "  var envType = pm.environment.get('envType') || 'Local';",
+     "  if (envType === 'Local') return;",
+     "  var raw = (pm.request && pm.request.url && pm.request.url.toString()) || '';",
+     "  if (raw.indexOf('mockServerUrl') !== -1 || raw.indexOf('mock_fcm_url') !== -1) {",
+     "    if (pm.execution && typeof pm.execution.skipRequest === 'function') pm.execution.skipRequest();",
+     "  }",
+     "})();",
+     "if (!pm.collectionVariables.get('_test_driver_number')) {",
+     "    var dNum = '9' + Math.floor(100000000 + Math.random() * 899999999);",
+     "    var rNum = '8' + Math.floor(100000000 + Math.random() * 899999999);",
+     "    var regNo = 'KA' + String(Math.floor(10 + Math.random() * 89)) + String.fromCharCode(65 + Math.floor(Math.random() * 26)) + String.fromCharCode(65 + Math.floor(Math.random() * 26)) + String(Math.floor(1000 + Math.random() * 8999));",
+     "    pm.collectionVariables.set('_test_driver_number', dNum);",
+     "    pm.collectionVariables.set('_test_rider_number', rNum);",
+     "    pm.collectionVariables.set('_test_reg_no', regNo);",
+     "    console.log('Test driver:', dNum, 'rider:', rNum, 'reg:', regNo);",
+     "}"
+    ],
+    "type": "text/javascript"
+   }
+  }
+ ],
+ "item": [
+  {
+   "name": "Resolve BAP merchant and city ids (MerchantServiceConfig table)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test('MerchantServiceConfig table read', function () { pm.response.to.have.status(200); });",
+       "var rows = (d && d.configs) || [];",
+       "pm.test('city has service configs', function () { pm.expect(rows.length).to.be.above(0); });",
+       "var r = rows[0] || {};",
+       "pm.environment.set('_dep_bap_moc_id', r.merchantOperatingCityId);",
+       "pm.environment.set('_dep_bap_merchant_id', r.merchantId);",
+       "var juspay = rows.filter(function (x) { var s = JSON.stringify(x.serviceConfig || {}); return s.indexOf('\"PaymentServiceConfig\"') >= 0 && s.indexOf('Juspay') >= 0; })[0];",
+       "pm.environment.set('_dep_juspay_service_config', juspay ? JSON.stringify(juspay) : '');",
+       "var hasDeposit = rows.some(function (x) { return JSON.stringify(x.serviceConfig || {}).indexOf('\"DepositPaymentServiceConfig\"') >= 0; });",
+       "pm.environment.set('_dep_has_deposit_service', hasDeposit ? '1' : '');",
+       "console.log('BAP ids:', r.merchantId, r.merchantOperatingCityId, 'juspay config:', !!juspay, 'deposit service present:', hasDeposit);"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{bap_dashboard_token}}"
+     }
+    ],
+    "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/configPilot/MerchantServiceConfig/getTableDataFromDB"
+   },
+   "response": []
+  },
+  {
+   "name": "Ensure DepositPayment_Juspay service config (BAP): clone of the city's Juspay pay-now config",
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "// a deposit top-up is minted under DepositPaymentService Juspay (Tools.Payment); clone the city's Payment_Juspay row under that name",
+       "if (pm.environment.get('_dep_has_deposit_service') === '1') { console.log('DepositPayment_Juspay already configured; skipping'); pm.environment.set('_dep_deposit_service_row', '{}'); if (pm.execution && pm.execution.skipRequest) { pm.execution.skipRequest(); } }",
+       "else {",
+       "  var src = JSON.parse(pm.environment.get('_dep_juspay_service_config') || 'null');",
+       "  if (!src) { pm.environment.set('_dep_deposit_service_row', '{}'); }",
+       "  else {",
+       "    var row = JSON.parse(JSON.stringify(src));",
+       "    row.serviceConfig = JSON.parse(JSON.stringify(src.serviceConfig).replace('\"PaymentServiceConfig\"', '\"DepositPaymentServiceConfig\"'));",
+       "    row.createdAt = new Date().toISOString(); row.updatedAt = row.createdAt;",
+       "    pm.environment.set('_dep_deposit_service_row', JSON.stringify({configType: 'MerchantServiceConfig', configData: row}));",
+       "  }",
+       "}"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var code = pm.response.code; var txt = ''; try { txt = pm.response.text(); } catch (e) {}",
+       "pm.test('DepositPayment_Juspay service config created (or already present)', function () { pm.expect(code === 200 || /exist|duplicate|unique/i.test(txt), 'createRow ' + code + ' ' + txt.substring(0, 200)).to.be.true; });"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{bap_dashboard_token}}"
+     }
+    ],
+    "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/configPilot/MerchantServiceConfig/createRow",
+    "body": {
+     "mode": "raw",
+     "raw": "{{_dep_deposit_service_row}}"
+    }
+   },
+   "response": []
+  },
+  {
+   "name": "Snapshot Rental Fare Policies (BPP)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.environment.set('_dep_amount', 50);",
+       "var d = pm.response.json();",
+       "pm.test('Fare products listed', function () { pm.response.to.have.status(200); });",
+       "var ids = (d.fareProducts || []).filter(function (p) { return p.tripCategory && p.tripCategory.tag === 'Rental'; }).map(function (p) { return p.farePolicyId; });",
+       "ids = ids.filter(function (x, i) { return ids.indexOf(x) === i; });",
+       "pm.test('Rental fare policies found (quote-based, so the on_search quote carries the deposit)', function () { pm.expect(ids.length).to.be.above(0); });",
+       "var base = pm.variables.replaceIn('{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}');",
+       "var token = pm.environment.get('dashboard_token');",
+       "var snaps = [];",
+       "var isDeposit = function (c) { return c && c.chargeCategory === 'BOOKING_DEPOSIT'; };",
+       "var finish = function () {",
+       "    var restore = snaps.map(function (s) { var p = JSON.parse(JSON.stringify(s.policy)); var cc = (p.conditionalCharges || []).filter(function (c) { return !isDeposit(c); }); p.conditionalCharges = cc.length ? cc : null; return {farePolicyId: s.farePolicyId, policy: p}; });",
+       "    var testBody = {replacements: snaps.map(function (s) {",
+       "        var p = JSON.parse(JSON.stringify(s.policy));",
+       "        var cc = (p.conditionalCharges || []).filter(function (c) { return !isDeposit(c); });",
+       "        cc.push({chargeCategory: 'BOOKING_DEPOSIT', charge: Number(pm.environment.get('_dep_amount')), cgstPercentage: 0, sgstPercentage: 0});",
+       "        p.conditionalCharges = cc;",
+       "        return {farePolicyId: s.farePolicyId, policy: p};",
+       "    })};",
+       "    pm.environment.set('_fp_restore_body', JSON.stringify({replacements: restore}));",
+       "    pm.environment.set('_fp_test_body', JSON.stringify(testBody));",
+       "    console.log('Snapshotted rental fare policies:', restore.map(function (s) { return s.farePolicyId; }).join(', '));",
+       "};",
+       "var pending = ids.length;",
+       "ids.forEach(function (id) {",
+       "    pm.sendRequest({url: base + '/farePolicyV2/policy/' + id, method: 'GET', header: {token: token}}, function (err, res) {",
+       "        pm.test('Fare policy ' + id + ' fetched', function () { pm.expect(err).to.eql(null); pm.expect(res.code).to.eql(200); });",
+       "        snaps.push({farePolicyId: id, policy: res.json().policy});",
+       "        pending -= 1;",
+       "        if (pending === 0) finish();",
+       "    });",
+       "});"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/farePolicyV2/list?serviceTier=%22{{vehicle_variant}}%22"
+   },
+   "response": []
+  },
+  {
+   "name": "Apply BOOKING_DEPOSIT conditional charge to the rental policies (BPP)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('Deposit charge applied', function () { pm.response.to.have.status(200); });"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/farePolicyV2/bulkReplace",
+    "body": {
+     "mode": "raw",
+     "raw": "{{_fp_test_body}}"
+    }
+   },
+   "response": []
+  },
+  {
+   "name": "Driver Auth",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "var d = pm.response.json(); pm.environment.set('driver_authId', d.authId); pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"mobileNumber\": \"{{_test_driver_number}}\", \"mobileCountryCode\": \"+91\", \"merchantId\": \"{{driver_merchant_id}}\", \"merchantOperatingCity\": \"{{city}}\"}"
+    },
+    "url": {
+     "raw": "{{baseURL_namma_P}}/auth",
+     "host": [
+      "{{baseURL_namma_P}}"
+     ],
+     "path": [
+      "auth"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Driver OTP",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "var d = pm.response.json(); pm.environment.set('driver_token', d.token); pm.environment.set('driver_id', d.person.id); pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"otp\": \"{{login_otp}}\", \"deviceToken\": \"test-device\"}"
+    },
+    "url": {
+     "raw": "{{baseURL_namma_P}}/auth/{{driver_authId}}/verify",
+     "host": [
+      "{{baseURL_namma_P}}"
+     ],
+     "path": [
+      "auth",
+      "{{driver_authId}}",
+      "verify"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Add Vehicle (Dashboard)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"variant\": \"{{vehicle_variant}}\", \"registrationNo\": \"{{_test_reg_no}}\", \"vehicleClass\": \"{{vehicle_class}}\", \"vehicleCategory\": \"{{vehicle_category}}\", \"make\": \"{{vehicle_make}}\", \"model\": \"{{vehicle_model}}\", \"driverName\": \"Test Rental Driver\", \"colour\": \"White\"}"
+    },
+    "url": {
+     "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/addVehicle",
+     "host": [
+      "{{baseURL_BPP_Dashboard_Internal}}"
+     ],
+     "path": [
+      "{{dashboard_merchant_id}}",
+      "{{dashboard_city}}",
+      "driver",
+      "{{driver_id}}",
+      "addVehicle"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Enable Driver (Dashboard)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"canDowngradeToSedan\": false, \"canDowngradeToHatchback\": false, \"canDowngradeToTaxi\": false}"
+    },
+    "url": {
+     "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable",
+     "host": [
+      "{{baseURL_BPP_Dashboard_Internal}}"
+     ],
+     "path": [
+      "{{dashboard_merchant_id}}",
+      "{{dashboard_city}}",
+      "driver",
+      "{{driver_id}}",
+      "enable"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Subscribe Plan (Driver)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{}"
+    },
+    "url": {
+     "raw": "{{baseURL_namma_P}}/plan/{{plan_id}}/subscribe",
+     "host": [
+      "{{baseURL_namma_P}}"
+     ],
+     "path": [
+      "plan",
+      "{{plan_id}}",
+      "subscribe"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Enable Rental Switch (Driver Profile)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); }); console.log('canSwitchToRental set to true');"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"canSwitchToRental\": true}"
+    },
+    "url": {
+     "raw": "{{baseURL_namma_P}}/driver/profile",
+     "host": [
+      "{{baseURL_namma_P}}"
+     ],
+     "path": [
+      "driver",
+      "profile"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Set Driver Online",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); }); const s=Date.now(); while(Date.now()-s<2000){}"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{}"
+    },
+    "url": {
+     "raw": "{{baseURL_namma_P}}/driver/setActivity?active=true&mode=%22ONLINE%22",
+     "host": [
+      "{{baseURL_namma_P}}"
+     ],
+     "path": [
+      "driver",
+      "setActivity"
+     ],
+     "query": [
+      {
+       "key": "active",
+       "value": "true"
+      },
+      {
+       "key": "mode",
+       "value": "%22ONLINE%22"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "Driver Set Location",
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "exec": [
+       "pm.globals.set('current_time', new Date().toISOString().replace(/\\.\\d{3}/, ''));"
+      ],
+      "type": "text/javascript"
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     },
+     {
+      "key": "vt",
+      "value": "{{vehicle_variant}}"
+     },
+     {
+      "key": "dm",
+      "value": "ONLINE"
+     },
+     {
+      "key": "mId",
+      "value": "{{driver_merchant_id}}"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "[{\"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}, \"ts\": \"{{current_time}}\"}]"
+    },
+    "url": {
+     "raw": "{{baseUrl_lts}}/driver/location",
+     "host": [
+      "{{baseUrl_lts}}"
+     ],
+     "path": [
+      "driver",
+      "location"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Rider Auth",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "var d = pm.response.json(); pm.environment.set('rider_authId', d.authId); pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"mobileNumber\": \"{{_test_rider_number}}\", \"mobileCountryCode\": \"+91\", \"merchantId\": \"{{bap_short_id}}\"}"
+    },
+    "url": {
+     "raw": "{{baseUrl_app}}/auth",
+     "host": [
+      "{{baseUrl_app}}"
+     ],
+     "path": [
+      "auth"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Rider OTP",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "var d = pm.response.json(); pm.environment.set('rider_token', d.token); pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"otp\": \"{{login_otp}}\", \"deviceToken\": \"test-rider-device\"}"
+    },
+    "url": {
+     "raw": "{{baseUrl_app}}/auth/{{rider_authId}}/verify",
+     "host": [
+      "{{baseUrl_app}}"
+     ],
+     "path": [
+      "auth",
+      "{{rider_authId}}",
+      "verify"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Scheduled Rental Search (start in 2 h: a scheduled ride, so the deposit applies)",
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.environment.set('_dep_start_time', new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString());"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = pm.response.json(); pm.environment.set('searchId', d.searchId); pm.test('Status 200', function () { pm.response.to.have.status(200); }); const s=Date.now(); const w=parseInt(pm.environment.get('search_wait_ms')||'8000',10); while(Date.now()-s<w){}"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/rideSearch",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"fareProductType\": \"RENTAL\", \"contents\": {\"origin\": {\"address\": {\"area\": \"Test Rental Origin\", \"areaCode\": \"560001\", \"city\": \"{{city}}\", \"country\": \"India\", \"state\": \"{{state}}\"}, \"gps\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}}, \"isSourceManuallyMoved\": false, \"startTime\": \"{{_dep_start_time}}\", \"estimatedRentalDistance\": {{rental_distance_meters}}, \"estimatedRentalDuration\": {{rental_duration_seconds}}}}"
+    }
+   },
+   "response": []
+  },
+  {
+   "name": "Get Rental Quotes",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = pm.response.json();",
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+       "var quotes = d.quotes || [];",
+       "var want = pm.environment.get('vehicle_variant') || 'AUTO_RICKSHAW';",
+       "var pick = null;",
+       "for (var i = 0; i < quotes.length; i++) { var inner = quotes[i].onRentalCab || quotes[i].onDemandCab; if (inner && inner.vehicleVariant === want) { pick = inner; break; } }",
+       "if (!pick && quotes.length > 0) pick = quotes[0].onRentalCab || quotes[0].onDemandCab;",
+       "pm.test('a rental quote came back', function () { pm.expect(pick, 'no quotes: ' + JSON.stringify(d).slice(0, 300)).to.be.an('object'); });",
+       "if (pick) { pm.environment.set('quoteId', pick.id); console.log('Rental quote:', pick.id, pick.vehicleVariant, 'fare', JSON.stringify(pick.estimatedTotalFare)); }"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/rideSearch/{{searchId}}/results"
+   },
+   "response": []
+  },
+  {
+   "name": "Confirm Rental Quote (client supports the deposit)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+       "pm.environment.set('customer_bookingId', d.bookingId);",
+       "pm.test('the deposit was planned at confirm', function () { pm.expect(Number(d.bookingDepositAmount)).to.eql(Number(pm.environment.get('_dep_amount'))); });",
+       "pm.test('the confirm is withheld until the deposit is paid', function () { pm.expect(d.bookingFeePending).to.eql(true); });",
+       "console.log('Booking:', d.bookingId, 'deposit', d.bookingDepositAmount, 'pending', d.bookingFeePending);"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/rideSearch/quotes/{{quoteId}}/confirm?supportsBookingDeposit=true",
+    "body": {
+     "mode": "raw",
+     "raw": "{}"
+    }
+   },
+   "response": []
+  },
+  {
+   "name": "Deposit status: PAYABLE",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test('deposit is payable', function () { pm.expect(d.feeStatus).to.eql('PAYABLE'); });",
+       "pm.test('required amount is the deposit', function () { pm.expect(Number(d.requiredAmount)).to.eql(Number(pm.environment.get('_dep_amount'))); });"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/bookingDeposit/{{customer_bookingId}}/status"
+   },
+   "response": []
+  },
+  {
+   "name": "Create the deposit pay-now order (Juspay sheet)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test('an order was issued', function () { pm.expect(d.feeStatus).to.eql('PAYABLE'); pm.expect(d.sdkPayload, 'no sdkPayload').to.be.an('object'); });",
+       "var sp = d.sdkPayload || {};",
+       "var cands = [sp.order_id, sp.id, sp.orderId, sp.sdk_payload && sp.sdk_payload.payload && sp.sdk_payload.payload.orderId].filter(function (x) { return typeof x === 'string' && x.length > 0; });",
+       "cands = cands.filter(function (x, i) { return cands.indexOf(x) === i; });",
+       "pm.test('order id readable from the sheet payload', function () { pm.expect(cands.length).to.be.above(0); });",
+       "pm.environment.set('_dep_order_ids', JSON.stringify(cands));",
+       "console.log('deposit order ids:', JSON.stringify(cands));"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/bookingDeposit/{{customer_bookingId}}/paymentIntent/?isMockPayment=false",
+    "body": {
+     "mode": "raw",
+     "raw": "{}"
+    }
+   },
+   "response": []
+  },
+  {
+   "name": "Override Juspay: deposit order CHARGED (every id form)",
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var ids = JSON.parse(pm.environment.get('_dep_order_ids') || '[]');",
+       "pm.environment.set('_dep_order_id_0', ids[0] || '');",
+       "var resp = { status: 'CHARGED', amount: Number(pm.environment.get('_dep_amount')), effective_amount: Number(pm.environment.get('_dep_amount')), currency: 'INR', payment_method_type: 'UPI', payment_method: 'UPI' };",
+       "ids.slice(1).forEach(function (id) { pm.sendRequest({ url: pm.environment.get('mockServerUrl') + '/mock/override', method: 'POST', header: { 'Content-Type': 'application/json' }, body: { mode: 'raw', raw: JSON.stringify({ service: 'juspay', extract: 'path.2', match: '/orders', value: id, response: resp }) } }, function () {}); });"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {} pm.test('Mock override accepted', function () { pm.response.to.have.status(200); pm.expect(d.ok).to.be.true; });"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{mockServerUrl}}/mock/override",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"service\": \"juspay\", \"extract\": \"path.2\", \"match\": \"/orders\", \"value\": \"{{_dep_order_id_0}}\", \"response\": {\"status\": \"CHARGED\", \"amount\": {{_dep_amount}}, \"effective_amount\": {{_dep_amount}}, \"currency\": \"INR\", \"payment_method_type\": \"UPI\", \"payment_method\": \"UPI\"}}"
+    }
+   },
+   "response": []
+  },
+  {
+   "name": "Deposit status: COVERED (the status call syncs the order, credits the wallet, holds the deposit, sends the withheld confirm)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "function _resolve(u){ return String(u||'').replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
+       "function _hdr(){ var h={}; pm.request.headers.each(function(x){ if(!x.disabled){ h[x.key]=pm.variables.replaceIn(x.value); } }); return h; }",
+       "function _refetch(cb){ pm.sendRequest({ url:_resolve(pm.variables.replaceIn(pm.request.url.toString())), method:pm.request.method, header:_hdr() }, function(err,res){ var d=null; try{ d=res.json(); }catch(e){} cb(d, res ? res.code : 0); }); }",
+       "function _poll(n, ms){ _refetch(function(d, code){ if(_ok(d) || n<=0){ _assert(d, code); } else { setTimeout(function(){ _poll(n-1, ms); }, ms); } }); }",
+       "function _start(n, ms){ var d0=null; try{ d0=pm.response.json(); }catch(e){} if(_ok(d0)){ _assert(d0, pm.response.code); } else { _poll(n, ms); } }",
+       "function _ok(d){ return !!d && d.feeStatus === 'COVERED'; }",
+       "function _assert(d, code){ pm.test('status 200', function(){ pm.expect(code).to.eql(200); }); pm.test('deposit COVERED after the top-up landed', function(){ pm.expect(d && d.feeStatus, JSON.stringify(d)).to.eql('COVERED'); }); }",
+       "_start(15, 3000);"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/bookingDeposit/{{customer_bookingId}}/status"
+   },
+   "response": []
+  },
+  {
+   "name": "Clear Juspay overrides",
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var ids = JSON.parse(pm.environment.get('_dep_order_ids') || '[]'); ids.slice(1).forEach(function (id) { pm.sendRequest({ url: pm.environment.get('mockServerUrl') + '/mock/override', method: 'DELETE', header: { 'Content-Type': 'application/json' }, body: { mode: 'raw', raw: JSON.stringify({ service: 'juspay', extract: 'path.2', value: id }) } }, function () {}); });"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('Override cleared', function () { pm.response.to.have.status(200); });"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "DELETE",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{mockServerUrl}}/mock/override",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"service\": \"juspay\", \"extract\": \"path.2\", \"value\": \"{{_dep_order_id_0}}\"}"
+    }
+   },
+   "response": []
+  },
+  {
+   "name": "Booking CONFIRMED with the deposit held (poll)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "function _resolve(u){ return String(u||'').replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
+       "function _hdr(){ var h={}; pm.request.headers.each(function(x){ if(!x.disabled){ h[x.key]=pm.variables.replaceIn(x.value); } }); return h; }",
+       "function _refetch(cb){ pm.sendRequest({ url:_resolve(pm.variables.replaceIn(pm.request.url.toString())), method:pm.request.method, header:_hdr() }, function(err,res){ var d=null; try{ d=res.json(); }catch(e){} cb(d, res ? res.code : 0); }); }",
+       "function _poll(n, ms){ _refetch(function(d, code){ if(_ok(d) || n<=0){ _assert(d, code); } else { setTimeout(function(){ _poll(n-1, ms); }, ms); } }); }",
+       "function _start(n, ms){ var d0=null; try{ d0=pm.response.json(); }catch(e){} if(_ok(d0)){ _assert(d0, pm.response.code); } else { _poll(n, ms); } }",
+       "function _b(d){ return d && d.list && d.list[0]; }",
+       "function _ok(d){ var b=_b(d); return !!b && b.status !== 'NEW' && b.bookingDeposit && b.bookingDeposit.status === 'COVERED'; }",
+       "function _assert(d, code){ var b=_b(d);",
+       "  pm.test('booking list 200', function(){ pm.expect(code).to.eql(200); });",
+       "  pm.test('the confirm went out (booking no longer NEW)', function(){ pm.expect(b && b.status, 'booking ' + JSON.stringify(b && {status:b.status})).to.not.eql('NEW'); });",
+       "  pm.test('deposit COVERED on the booking', function(){ pm.expect(b && b.bookingDeposit && b.bookingDeposit.status).to.eql('COVERED'); pm.expect(Number(b && b.bookingDeposit && b.bookingDeposit.amount)).to.eql(Number(pm.environment.get('_dep_amount'))); });",
+       "}",
+       "_start(15, 3000);"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0"
+   },
+   "response": []
+  },
+  {
+   "name": "Driver: scheduled bookings list",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "function _resolve(u){ return String(u||'').replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
+       "function _hdr(){ var h={}; pm.request.headers.each(function(x){ if(!x.disabled){ h[x.key]=pm.variables.replaceIn(x.value); } }); return h; }",
+       "function _refetch(cb){ pm.sendRequest({ url:_resolve(pm.variables.replaceIn(pm.request.url.toString())), method:pm.request.method, header:_hdr() }, function(err,res){ var d=null; try{ d=res.json(); }catch(e){} cb(d, res ? res.code : 0); }); }",
+       "function _poll(n, ms){ _refetch(function(d, code){ if(_ok(d) || n<=0){ _assert(d, code); } else { setTimeout(function(){ _poll(n-1, ms); }, ms); } }); }",
+       "function _start(n, ms){ var d0=null; try{ d0=pm.response.json(); }catch(e){} if(_ok(d0)){ _assert(d0, pm.response.code); } else { _poll(n, ms); } }",
+       "function _ok(d){ return !!d && d.bookings && d.bookings.length > 0; }",
+       "function _assert(d, code){ pm.test('list 200', function(){ pm.expect(code).to.eql(200); }); var b = d && d.bookings && d.bookings[0]; pm.test('the scheduled rental is offered to the driver', function(){ pm.expect(b && b.bookingDetails && b.bookingDetails.id).to.be.a('string'); }); if (b) { pm.environment.set('_dep_bpp_booking_id', b.bookingDetails.id); console.log('BPP scheduled booking:', b.bookingDetails.id, b.bookingDetails.status); } }",
+       "_start(10, 3000);"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     }
+    ],
+    "url": "{{baseURL_namma_P}}/driver/scheduledBooking/list?limit=10&offset=0"
+   },
+   "response": []
+  },
+  {
+   "name": "Driver accepts the scheduled booking",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     }
+    ],
+    "url": "{{baseURL_namma_P}}/driver/accept/scheduledBooking?bookingId={{_dep_bpp_booking_id}}",
+    "body": {
+     "mode": "raw",
+     "raw": "{}"
+    }
+   },
+   "response": []
+  },
+  {
+   "name": "Rider: ride assigned, OTP captured (poll)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "function _resolve(u){ return String(u||'').replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
+       "function _hdr(){ var h={}; pm.request.headers.each(function(x){ if(!x.disabled){ h[x.key]=pm.variables.replaceIn(x.value); } }); return h; }",
+       "function _refetch(cb){ pm.sendRequest({ url:_resolve(pm.variables.replaceIn(pm.request.url.toString())), method:pm.request.method, header:_hdr() }, function(err,res){ var d=null; try{ d=res.json(); }catch(e){} cb(d, res ? res.code : 0); }); }",
+       "function _poll(n, ms){ _refetch(function(d, code){ if(_ok(d) || n<=0){ _assert(d, code); } else { setTimeout(function(){ _poll(n-1, ms); }, ms); } }); }",
+       "function _start(n, ms){ var d0=null; try{ d0=pm.response.json(); }catch(e){} if(_ok(d0)){ _assert(d0, pm.response.code); } else { _poll(n, ms); } }",
+       "function _b(d){ return d && d.list && d.list[0]; }",
+       "function _ok(d){ var b=_b(d); return !!b && b.status === 'TRIP_ASSIGNED' && b.rideList && b.rideList.length > 0; }",
+       "function _assert(d, code){ var b=_b(d); pm.test('booking list 200', function(){ pm.expect(code).to.eql(200); }); pm.test('TRIP_ASSIGNED', function(){ pm.expect(b && b.status).to.eql('TRIP_ASSIGNED'); }); if (b && b.rideList && b.rideList[0]) { pm.environment.set('ride_otp', b.rideList[0].rideOtp); pm.environment.set('rideId', b.rideList[0].id); } }",
+       "_start(15, 3000);"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0"
+   },
+   "response": []
+  },
+  {
+   "name": "Get Ride (Driver)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "var d = pm.response.json();",
+       "if (d.list && d.list.length > 0) {",
+       "    pm.environment.set('driver_ride_id', d.list[0].id);",
+       "    console.log('Rental Ride:', d.list[0].id, 'Status:', d.list[0].status);",
+       "}",
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     }
+    ],
+    "url": {
+     "raw": "{{baseURL_namma_P}}/driver/ride/list?limit=1&isActive=true",
+     "host": [
+      "{{baseURL_namma_P}}"
+     ],
+     "path": [
+      "driver",
+      "ride",
+      "list"
+     ],
+     "query": [
+      {
+       "key": "limit",
+       "value": "1"
+      },
+      {
+       "key": "isActive",
+       "value": "true"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "Driver Start Rental Ride",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); }); console.log('Rental ride started!');"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"rideOtp\": \"{{ride_otp}}\", \"point\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}, \"odometer\": {\"value\": 0, \"fileId\": \"test-odometer-start\"}}"
+    },
+    "url": {
+     "raw": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/start",
+     "host": [
+      "{{baseURL_namma_P}}"
+     ],
+     "path": [
+      "driver",
+      "ride",
+      "{{driver_ride_id}}",
+      "start"
+     ]
+    }
+   }
+  },
+  {
+   "name": "End Rental Ride",
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "exec": [
+       "const s=Date.now(); while(Date.now()-s<1500){}"
+      ],
+      "type": "text/javascript"
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); }); console.log('Rental ride ended');"
+      ],
+      "type": "text/javascript"
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{driver_token}}"
+     }
+    ],
+    "body": {
+     "mode": "raw",
+     "raw": "{\"point\": {\"lat\": {{stop_b_lat}}, \"lon\": {{stop_b_lon}}}, \"odometer\": {\"value\": 40, \"fileId\": \"test-odometer-end\"}}"
+    },
+    "url": {
+     "raw": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/end",
+     "host": [
+      "{{baseURL_namma_P}}"
+     ],
+     "path": [
+      "driver",
+      "ride",
+      "{{driver_ride_id}}",
+      "end"
+     ]
+    }
+   }
+  },
+  {
+   "name": "Deposit returned after the ride completes (poll)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "function _resolve(u){ return String(u||'').replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
+       "function _hdr(){ var h={}; pm.request.headers.each(function(x){ if(!x.disabled){ h[x.key]=pm.variables.replaceIn(x.value); } }); return h; }",
+       "function _refetch(cb){ pm.sendRequest({ url:_resolve(pm.variables.replaceIn(pm.request.url.toString())), method:pm.request.method, header:_hdr() }, function(err,res){ var d=null; try{ d=res.json(); }catch(e){} cb(d, res ? res.code : 0); }); }",
+       "function _poll(n, ms){ _refetch(function(d, code){ if(_ok(d) || n<=0){ _assert(d, code); } else { setTimeout(function(){ _poll(n-1, ms); }, ms); } }); }",
+       "function _start(n, ms){ var d0=null; try{ d0=pm.response.json(); }catch(e){} if(_ok(d0)){ _assert(d0, pm.response.code); } else { _poll(n, ms); } }",
+       "var RETURNED = ['REFUND_IN_PROGRESS', 'REFUNDED', 'RETURNED_TO_WALLET'];",
+       "function _b(d){ return d && d.list && d.list[0]; }",
+       "function _ok(d){ var b=_b(d); return !!b && b.status === 'COMPLETED' && b.bookingDeposit && RETURNED.indexOf(b.bookingDeposit.status) >= 0; }",
+       "function _assert(d, code){ var b=_b(d);",
+       "  pm.test('booking list 200', function(){ pm.expect(code).to.eql(200); });",
+       "  pm.test('booking COMPLETED', function(){ pm.expect(b && b.status).to.eql('COMPLETED'); });",
+       "  pm.test('the deposit went back (refund to source raised, or returned to the wallet)', function(){ pm.expect(RETURNED, 'deposit ' + JSON.stringify(b && b.bookingDeposit)).to.include(b && b.bookingDeposit && b.bookingDeposit.status); });",
+       "  pm.test('the deposit was never forfeited', function(){ pm.expect(b && b.bookingDeposit && b.bookingDeposit.status).to.not.eql('FORFEITED'); });",
+       "}",
+       "_start(20, 3000);"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=false&offset=0"
+   },
+   "response": []
+  },
+  {
+   "name": "Deposit status endpoint agrees",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test('not payable, not covered: returned', function () { pm.expect(['REFUND_IN_PROGRESS', 'REFUNDED', 'RETURNED_TO_WALLET']).to.include(d.feeStatus); });"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{rider_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/bookingDeposit/{{customer_bookingId}}/status"
+   },
+   "response": []
+  },
+  {
+   "name": "Restore Rental Fare Policies (BPP)",
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('Fare policies restored', function () { pm.response.to.have.status(200); });"
+      ]
+     }
+    }
+   ],
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/farePolicyV2/bulkReplace",
+    "body": {
+     "mode": "raw",
+     "raw": "{{_fp_restore_body}}"
+    }
+   },
+   "response": []
+  }
+ ]
+}

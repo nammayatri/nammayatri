@@ -43,6 +43,7 @@ import qualified Lib.Payment.Payout.Registration as Registration
 import qualified Lib.Payment.Payout.Status as PayoutStatus
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
@@ -69,7 +70,7 @@ getPayoutReferralEarnings ::
     Data.Time.Calendar.Day ->
     Environment.Flow API.Types.UI.ReferralPayout.ReferralEarningsRes
   )
-getPayoutReferralEarnings (mbPersonId, _merchantId, merchantOpCityId) fromDate toDate = do
+getPayoutReferralEarnings (mbPersonId, _merchantId, merchantOpCityId) fromDate toDate = withCityCurrencyRounding merchantOpCityId $ do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   earnings_ <- QDSE.findAllInRangeByDriverId_ personId fromDate toDate
   let totalCount ern = ern.referralCounts + ern.d2dReferralCounts

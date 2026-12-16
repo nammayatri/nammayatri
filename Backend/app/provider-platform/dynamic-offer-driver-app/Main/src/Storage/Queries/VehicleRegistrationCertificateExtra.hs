@@ -894,8 +894,8 @@ findAllActiveRCForFleetByLimitOffsetMF fleetOwnerIds (Id merchantId') merchantOp
           catMaybes <$> mapM fromTType' rcList
         Left _ -> pure []
 
-partialFindLastVehicleRCFleetMF :: (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r) => Text -> Id Merchant.Merchant -> Text -> [Text] -> Integer -> Integer -> Maybe Bool -> m [VehicleRegistrationCertificate]
-partialFindLastVehicleRCFleetMF certNumber (Id merchantId') merchantOperatingCityId fleetOwnerIds limit offset mbApproved = do
+partialFindLastVehicleRCFleetMF :: (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r) => Text -> Id Merchant.Merchant -> Text -> [Text] -> Integer -> Integer -> Maybe Documents.VerificationStatus -> Maybe Bool -> m [VehicleRegistrationCertificate]
+partialFindLastVehicleRCFleetMF certNumber (Id merchantId') merchantOperatingCityId fleetOwnerIds limit offset status mbApproved = do
   dbConf <- getReplicaBeamConfig
   certNumberHash <- getDbHash certNumber
   res <-
@@ -910,6 +910,7 @@ partialFindLastVehicleRCFleetMF certNumber (Id merchantId') merchantOperatingCit
                       rc.merchantId B.==?. B.val_ (Just merchantId')
                         B.&&?. rc.merchantOperatingCityId B.==?. B.val_ (Just merchantOperatingCityId)
                         B.&&?. (if null fleetOwnerIds then B.sqlBool_ (B.not_ (B.isNothing_ rc.fleetOwnerId)) else B.sqlBool_ (rc.fleetOwnerId `B.in_` (B.val_ . Just <$> fleetOwnerIds)))
+                        B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\s -> rc.verificationStatus B.==?. B.val_ s) status
                         B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\approved -> rc.approved B.==?. B.val_ (Just approved)) mbApproved
                         B.&&?. ( B.sqlBool_ (B.like_ (B.lower_ (B.coalesce_ [rc.unencryptedCertificateNumber] (B.val_ ""))) (B.val_ ("%" <> toLower certNumber <> "%")))
                                    B.||?. (rc.certificateNumberHash B.==?. B.val_ certNumberHash)

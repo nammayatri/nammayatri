@@ -48,6 +48,7 @@ data ShuttleInterest = ShuttleInterest
     pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
     previousForm :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    startDate :: Kernel.Prelude.Maybe Data.Time.Day,
     stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,

@@ -9,10 +9,12 @@ module SharedLogic.CorporateShuttle.Config
     inEffect,
     approvedFormKey,
     approvedPlacesKey,
+    approvedReview,
   )
 where
 
 import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Aeson.Types as AT
 import qualified Data.Text as T
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -101,6 +103,8 @@ approvedForm = A.withObject "ApprovedShuttleForm" $ \o -> do
   dropTime <- o A..:? "dropTime"
   daysOfWeek <- o A..: "daysOfWeek"
   stopRequestType <- o A..:? "stopRequestType"
+  -- a form approved before the rider chose a vehicle has no such key: the row's vehicle stands
+  vehicle <- if KM.member "vehiclePreference" o then Just <$> o A..:? "vehiclePreference" else pure Nothing
   pure $ \i ->
     ( Places.withMorningColumns
         places
@@ -113,8 +117,13 @@ approvedForm = A.withObject "ApprovedShuttleForm" $ \o -> do
             DShuttleInterest.dropTime = dropTime,
             DShuttleInterest.daysOfWeek = daysOfWeek,
             DShuttleInterest.stopRequestType = stopRequestType,
+            DShuttleInterest.vehiclePreference = fromMaybe i.vehiclePreference vehicle,
             -- ops approved this form: it is planned
             DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED
           },
       places
     )
+
+-- | Ops' note and review time on an approved form kept in previousForm (none for a form kept before they were).
+approvedReview :: A.Value -> (Maybe Text, Maybe UTCTime)
+approvedReview = fromMaybe (Nothing, Nothing) . AT.parseMaybe (A.withObject "ApprovedShuttleForm" $ \o -> (,) <$> o A..:? "stopReviewNote" <*> o A..:? "stopReviewedAt")

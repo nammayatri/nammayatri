@@ -27,7 +27,7 @@ import qualified Data.Aeson.KeyMap as KM
 import Data.Hashable (hash)
 import Data.List (nub, sort, sortOn)
 import qualified Data.Text as T
-import Data.Time (Day, addDays)
+import Data.Time (Day, addDays, dayOfWeek)
 import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.PassOrganization as DPassOrganization
@@ -111,8 +111,13 @@ postShuttleInterest (mbPersonId, _) req = do
               -- editing the form keeps a pause; it ends only by resuming
               DShuttleInterest.pausedFrom = mbExisting >>= (.pausedFrom),
               DShuttleInterest.pausedUntil = mbExisting >>= (.pausedUntil),
-              -- the vehicle ops chose for them is ops', not the form's: kept when the form is sent again
-              DShuttleInterest.vehiclePreference = mbExisting >>= (.vehiclePreference),
+              -- the vehicle they prefer (ANY: none); an older app sends none, and the one saved (theirs or ops') is kept
+              DShuttleInterest.vehiclePreference = case req.vehiclePreference of
+                Nothing -> mbExisting >>= (.vehiclePreference)
+                Just API.ANY -> Nothing
+                Just vehicle -> Just (show vehicle),
+              -- set below: subscribing sets it once, and editing the form keeps it
+              DShuttleInterest.startDate = mbExisting >>= (.startDate),
               DShuttleInterest.stopCode = Nothing,
               DShuttleInterest.stopName = Nothing,
               DShuttleInterest.stopLat = Nothing,
@@ -139,12 +144,52 @@ postShuttleInterest (mbPersonId, _) req = do
       -- it the rider rides on the form they approved before (previousForm). Sending the same form again keeps ops'
       -- review, unless they rejected it: then it goes to them again.
       unchanged = maybe False (\(old, oldPlaces) -> formKeyOf old oldPlaces == formKeyOf draft places && old.stopStatus /= Just DShuttleInterest.REJECTED) onBase
-      interest = if unchanged then draft else awaitingReview draft
-  Places.save interest places
+      -- withdrawing a change: the form ops approved before it, sent back as it was, is that form again, approved
+      withdrawn = do
+        (old, oldPlaces) <- onBase
+        guard (old.stopStatus `elem` [Just DShuttleInterest.PENDING_APPROVAL, Just DShuttleInterest.REJECTED])
+        let (approved, approvedPlaces) = SShuttleConfig.inEffect (old, oldPlaces)
+        guard (approved.stopStatus == Just DShuttleInterest.APPROVED && requestKeyOf approved approvedPlaces == requestKeyOf draft places)
+        let (note, reviewedAt) = maybe (Nothing, Nothing) SShuttleConfig.approvedReview old.previousForm
+        pure (approved {DShuttleInterest.stopReviewNote = note, DShuttleInterest.stopReviewedAt = reviewedAt, DShuttleInterest.updatedAt = now}, approvedPlaces)
+  (interest, savedPlaces) <- case withdrawn of
+    Just restored -> pure restored
+    Nothing -> do
+      startDate <- startDateOf person now onBase unchanged req (mbExisting >>= (.startDate))
+      let subscribing = isNothing (mbExisting >>= (.startDate)) && isJust startDate
+          form = if unchanged then draft else awaitingReview draft
+      pure
+        ( form
+            { DShuttleInterest.startDate = startDate,
+              -- subscribing again after discontinuing ends that stop
+              DShuttleInterest.pausedFrom = if subscribing then Nothing else form.pausedFrom,
+              DShuttleInterest.pausedUntil = if subscribing then Nothing else form.pausedUntil
+            },
+          places
+        )
+  Places.save interest savedPlaces
   case mbExisting of
     Just _ -> QShuttleInterest.updateByPrimaryKey interest
     Nothing -> QShuttleInterest.create interest
   pure Success
+
+-- | The start date the form saves. Once set it is fixed (none keeps it; discontinuing clears it). Setting it is
+-- subscribing: the form must be the one ops approved, sent unchanged, with the rider's stop on a route; the date a weekday
+-- they ride, from tomorrow on (today's plan is fixed already).
+startDateOf :: DP.Person -> UTCTime -> Maybe (DShuttleInterest.ShuttleInterest, Places.Places) -> Bool -> API.ShuttleInterestReq -> Maybe Day -> Environment.Flow (Maybe Day)
+startDateOf person now onBase unchanged req saved = case (req.startDate, saved) of
+  (Nothing, _) -> pure saved
+  (Just date, Just kept)
+    | date == kept -> pure saved
+    | otherwise -> throwError $ InvalidRequest "Your shuttle start date is set already"
+  (Just date, Nothing) -> do
+    let onRoute (old, _) = SShuttleConfig.isPlannable old && isJust (old.morningStopCode <|> old.eveningStopCode)
+    unless (maybe False onRoute onBase) $ throwError $ InvalidRequest "You can subscribe once your stop is approved and on a route"
+    unless unchanged $ throwError $ InvalidRequest "Subscribe with the commute that was approved; send changes to it on their own"
+    timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
+    when (date <= TripRules.localDay timeDiff now) $ throwError $ InvalidRequest "Pick a start date from tomorrow on"
+    unless (dayOfWeek date `elem` req.daysOfWeek) $ throwError $ InvalidRequest "Pick a day you go to the office"
+    pure (Just date)
 
 -- | The home drop the form sets, when it is not the pickup (none: the same place).
 homeDropOf :: API.ShuttleInterestReq -> Maybe API.ShuttlePlaceReq
@@ -169,22 +214,36 @@ approvedSnapshot i places = case A.toJSON (mkInterestDetails i places) of
         ( KM.fromList
             [ (SShuttleConfig.approvedFormKey, A.Bool True),
               (SShuttleConfig.approvedPlacesKey, A.toJSON places),
-              ("stopRequestType", A.toJSON i.stopRequestType)
+              ("stopRequestType", A.toJSON i.stopRequestType),
+              -- ops' review of it, given back when the rider withdraws a change to it
+              ("stopReviewNote", A.toJSON i.stopReviewNote),
+              ("stopReviewedAt", A.toJSON i.stopReviewedAt)
             ]
         )
         o
   other -> other
 
--- | What ops review on a form: the rider's places and stops each way and office, their commute, and what they asked for.
-formKeyOf :: DShuttleInterest.ShuttleInterest -> Places.Places -> (((Double, Double), (Double, Double)), (Double, Double), DShuttleInterest.ShuttleTripType, (Maybe TimeOfDay, Maybe TimeOfDay), [Int], (Maybe Text, Maybe Text, Maybe DShuttleInterest.ShuttleStopRequestType))
+type FormKey = (((Double, Double), (Double, Double)), (Double, Double), DShuttleInterest.ShuttleTripType, (Maybe TimeOfDay, Maybe TimeOfDay), [Int], (Maybe Text, Maybe Text, Maybe DShuttleInterest.ShuttleStopRequestType), Maybe Text)
+
+-- | What ops review on a form: the rider's places and stops each way and office, their commute, what they asked for and
+-- the vehicle they prefer. Not the start date: subscribing never sends the form to ops.
+formKeyOf :: DShuttleInterest.ShuttleInterest -> Places.Places -> FormKey
 formKeyOf i p =
   ( ((p.morningHome.lat, p.morningHome.lon), (p.eveningHome.lat, p.eveningHome.lon)),
     (i.dropLat, i.dropLon),
     i.tripType,
     (i.pickupTime, i.dropTime),
     sort (nub (map fromEnum i.daysOfWeek)),
-    ((.code) <$> p.morningStop, (.code) <$> p.eveningStop, i.stopRequestType)
+    ((.code) <$> p.morningStop, (.code) <$> p.eveningStop, i.stopRequestType),
+    i.vehiclePreference
   )
+
+-- | formKeyOf as the rider sends it: an own-location request carries no stop (the planner gives it one), so its stops are
+-- not compared.
+requestKeyOf :: DShuttleInterest.ShuttleInterest -> Places.Places -> FormKey
+requestKeyOf i p = case formKeyOf i p of
+  (homes, office, trip, times, days, (_, _, Just DShuttleInterest.CUSTOM_LOCATION), vehicle) -> (homes, office, trip, times, days, (Nothing, Nothing, Just DShuttleInterest.CUSTOM_LOCATION), vehicle)
+  key -> key
 
 -- | A changed form, sent to ops: it waits for their review, and the form they approved before stays the one ridden.
 awaitingReview :: DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest
@@ -319,6 +378,8 @@ mkInterestDetails i places =
       API.daysOfWeek = i.daysOfWeek,
       API.pausedFrom = i.pausedFrom,
       API.pausedUntil = i.pausedUntil,
+      API.vehiclePreference = i.vehiclePreference,
+      API.startDate = i.startDate,
       API.morningRouteId = i.morningRouteId,
       API.eveningRouteId = i.eveningRouteId,
       API.submittedAt = i.createdAt,
@@ -704,7 +765,8 @@ mkSubscription t =
     }
 
 -- | Pause the shuttle from a date, through untilDate or (without one) until the rider resumes: they are left out of every
--- session not yet planned on those dates. Trips on sessions whose cancellation window has closed stay booked (their routes are
+-- session not yet planned on those dates. Stopping it (no untilDate) is discontinuing: it also clears the start date, so
+-- the rider is no longer subscribed. Trips on sessions whose cancellation window has closed stay booked (their routes are
 -- final), and the answer says how many.
 postShuttleInterestPause :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.ShuttlePauseReq -> Environment.Flow API.ShuttlePauseResp
 postShuttleInterestPause (mbPersonId, _) req = do
@@ -715,7 +777,9 @@ postShuttleInterestPause (mbPersonId, _) req = do
   now <- getCurrentTime
   when (req.fromDate < TripRules.localDay timeDiff now) $ throwError $ InvalidRequest "A pause cannot start in the past"
   whenJust req.untilDate $ \untilDate -> when (untilDate < req.fromDate) $ throwError $ InvalidRequest "A pause cannot end before it starts"
-  QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.pausedFrom = Just req.fromDate, DShuttleInterest.pausedUntil = req.untilDate, DShuttleInterest.updatedAt = now}
+  -- stopping it (no end) also ends the subscription: subscribing again sets a new start date
+  let startDate = if isNothing req.untilDate then Nothing else interest.startDate
+  QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.pausedFrom = Just req.fromDate, DShuttleInterest.pausedUntil = req.untilDate, DShuttleInterest.startDate = startDate, DShuttleInterest.updatedAt = now}
   (tripsCancelled, tripsKept) <- DShuttleSession.cancelTripsInPause person req.fromDate req.untilDate
   pure API.ShuttlePauseResp {tripsCancelled, tripsKept}
 

@@ -382,15 +382,17 @@
               "var descs = JSON.parse(pm.environment.get('_fault_version_desc') || '{}');",
               "var isTest = function (v) { return (descs[String(v)] || '').indexOf('Integration test fault verdict') === 0; };",
               "var live = (d || []);",
-              "var leftover = live.length > 0 && live.every(function (r) { return (r.rollout || []).every(function (x) { return isTest(x.version); }); });",
-              "var restore;",
-              "if (leftover) {",
-              "  var good = Object.keys(descs).map(Number).filter(function (v) { return !isTest(v); }).sort(function (a, b) { return b - a; })[0];",
-              "  restore = [{ domain: { tag: 'CANCELLATION_FAULT_VERDICT' }, timeBounds: 'Unbounded', rollout: [{ rolloutPercentage: 100, version: good, versionDescription: 'restored' }] }];",
-              "  console.log('Live fault verdict rollout is a leftover test version; restore target version', good);",
-              "} else {",
-              "  restore = live.map(function (r) { return { domain: r.domain, timeBounds: r.timeBounds, rollout: (r.rollout || []).map(function (x) { return { rolloutPercentage: x.rolloutPercentage, version: x.version, versionDescription: x.versionDescription || 'restored' }; }) }; });",
-              "}",
+              "// leftover test versions (another suite's, or a crashed run of this one) would shadow ours and keep acting after we leave:",
+              "// they ride along at 0% on our rollout and on the restore (upsert cannot delete a version). No rollout live at all",
+              "// (the bundle ships none for this domain) is fine: the snapshot is then an empty rollout list.",
+              "var leftovers = []; live.forEach(function (r) { (r.rollout || []).forEach(function (x) { if (isTest(x.version)) { leftovers.push({ rolloutPercentage: 0, version: x.version, versionDescription: descs[String(x.version)] || 'Integration test fault verdict' }); } }); });",
+              "var kept = live.map(function (r) { return { domain: r.domain, timeBounds: r.timeBounds, rollout: (r.rollout || []).filter(function (x) { return !isTest(x.version); }).map(function (x) { return { rolloutPercentage: x.rolloutPercentage, version: x.version, versionDescription: x.versionDescription || 'restored' }; }) }; });",
+              "var restore = kept.length ? kept : [{ domain: { tag: 'CANCELLATION_FAULT_VERDICT' }, timeBounds: 'Unbounded', rollout: [] }];",
+              "if (live.length && !restore.some(function (r) { return r.rollout.length; })) { var good = Object.keys(descs).map(Number).filter(function (v) { return !isTest(v); }).sort(function (a, b) { return b - a; })[0]; if (good) { restore[0].rollout.push({ rolloutPercentage: 100, version: good, versionDescription: 'restored' }); console.log('Only test versions were live; restore target is the newest non-test version', good); } }",
+              "restore[0].rollout = restore[0].rollout.concat(leftovers);",
+              "pm.environment.set('_fault_leftover_entries', leftovers.map(function (x) { return ',' + JSON.stringify(x); }).join(''));",
+              "if (leftovers.length) { console.log('Leftover test fault-verdict versions rolled to 0% alongside ours:', JSON.stringify(leftovers.map(function (x) { return x.version; }))); }",
+              "if (!live.length) { console.log('No fault verdict rollout live for the city (the bundle ships none): nothing to restore'); }",
               "pm.test('Fault verdict rollout snapshot available', function () { pm.expect(restore.length).to.be.above(0); });",
               "pm.environment.set('_fault_rollout_snapshot', JSON.stringify(restore));",
               "console.log('Fault verdict rollout snapshot:', JSON.stringify(restore));"
@@ -416,7 +418,7 @@
         "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
         "body": {
           "mode": "raw",
-          "raw": "{\"domain\": {\"tag\": \"CANCELLATION_FAULT_VERDICT\"}, \"shouldUpdateRule\": true, \"updatePassword\": \"19071\", \"description\": \"Integration test fault verdict: customer_3_min\", \"inputData\": [{\"cancelledBy\": \"CancellationByCustomer\", \"cancellationReasonSelected\": null, \"timeOfCancellation\": 60, \"timeSinceBooking\": 200, \"timeSinceScheduledPickup\": null, \"isArrivedAtPickup\": true, \"driverWaitingTime\": 30, \"callAttemptByDriver\": false, \"callAttemptCount\": 0, \"actualCoveredDistance\": null, \"expectedCoveredDistance\": null, \"initialDistanceToPickup\": null, \"currentDistanceToPickup\": null, \"isAdvanceBooking\": false, \"isScheduled\": false, \"isPickupOrDestinationEdited\": false, \"pickupBehaviour\": null, \"pickupFaultSeconds\": 0, \"pickupDarkSeconds\": 0}], \"rules\": [{\"if\": [{\"and\": [{\"==\": [{\"var\": \"cancelledBy\"}, \"CancellationByCustomer\"]}, {\">=\": [{\"if\": [{\"==\": [{\"var\": \"timeSinceBooking\"}, null]}, 0, {\"var\": \"timeSinceBooking\"}]}, 180]}]}, {\"cat\": [{\"var\": \"\"}, {\"atFault\": \"CustomerAtFault\"}, {\"rule\": \"{{_fault_rule_name}}\"}]}, {\"cat\": [{\"var\": \"\"}, {\"atFault\": \"NoFault\"}, {\"rule\": \"it_no_fault\"}]}]}]}",
+          "raw": "{\"domain\": {\"tag\": \"CANCELLATION_FAULT_VERDICT\"}, \"shouldUpdateRule\": true, \"updatePassword\": \"19071\", \"description\": \"Integration test fault verdict: customer_3_min\", \"inputData\": [{\"cancelledBy\": \"CancellationByCustomer\", \"cancellationReasonSelected\": null, \"timeOfCancellation\": 60, \"timeSinceBooking\": 200, \"timeSinceScheduledPickup\": null, \"isArrivedAtPickup\": true, \"driverWaitingTime\": 30, \"callAttemptByDriver\": false, \"callAttemptCount\": 0, \"actualCoveredDistance\": null, \"expectedCoveredDistance\": null, \"initialDistanceToPickup\": null, \"currentDistanceToPickup\": null, \"isAdvanceBooking\": false, \"isScheduled\": false, \"isPickupOrDestinationEdited\": false, \"pickupBehaviour\": null, \"pickupFaultSeconds\": 0, \"pickupDarkSeconds\": 0}], \"rules\": [{\"if\": [{\"and\": [{\"==\": [{\"var\": \"cancelledBy\"}, \"CancellationByCustomer\"]}, {\">=\": [{\"if\": [{\"==\": [{\"var\": \"timeSinceBooking\"}, null]}, 0, {\"var\": \"timeSinceBooking\"}]}, 20]}]}, {\"cat\": [{\"var\": \"\"}, {\"atFault\": \"CustomerAtFault\"}, {\"rule\": \"{{_fault_rule_name}}\"}]}, {\"cat\": [{\"var\": \"\"}, {\"atFault\": \"NoFault\"}, {\"rule\": \"it_no_fault\"}]}]}]}",
           "options": {
             "raw": {
               "language": "json"
@@ -456,7 +458,7 @@
         "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
         "body": {
           "mode": "raw",
-          "raw": "[{\"domain\":{\"tag\":\"CANCELLATION_FAULT_VERDICT\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{fault_logic_version}},\"versionDescription\":\"Integration test fault verdict\"}]}]",
+          "raw": "[{\"domain\":{\"tag\":\"CANCELLATION_FAULT_VERDICT\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{fault_logic_version}},\"versionDescription\":\"Integration test fault verdict\"}{{_fault_leftover_entries}}]}]",
           "options": {
             "raw": {
               "language": "json"
@@ -470,7 +472,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 2000) {}"
+              "setTimeout(function () {}, 2000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ]
           }
         },
@@ -1492,7 +1494,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 65000) {}"
+              "setTimeout(function () {}, 3000); // async wait; was 65 s: the dev stack reads config through Redis only, which the rollout/config update invalidates at once"
             ]
           }
         },
@@ -1633,7 +1635,7 @@
               "pm.environment.set('searchId', d.searchId);",
               "console.log('Search ID:', d.searchId);",
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "const _delay = 5000; const _start = Date.now(); while (Date.now() - _start < _delay) {}"
+              "setTimeout(function () {}, 5000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -1738,7 +1740,8 @@
           "script": {
             "exec": [
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "// Wait for async select processing before next step\nconst _sel_delay = 8000; const _sel_start = Date.now(); while (Date.now() - _sel_start < _sel_delay) {}"
+              "// Wait for async select processing before next step",
+              "setTimeout(function () {}, 8000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -1781,7 +1784,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 1000) {}"
+              "setTimeout(function () {}, 1000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1803,7 +1806,7 @@
               "    var attempt = parseInt(pm.collectionVariables.get('_nearby_attempt') || '0');",
               "    if (attempt < 8) {",
               "        console.log('Pool empty (attempt', attempt + 1, ') — retrying...');",
-              "        var t0 = Date.now(); while (Date.now() - t0 < 5000) {}",
+              "        setTimeout(function () {}, 5000); /* async wait */",
               "        pm.collectionVariables.set('_nearby_attempt', String(attempt + 1));",
               "        pm.execution.setNextRequest(pm.info.requestName);",
               "    } else {",
@@ -1893,7 +1896,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 3000) {}"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1966,11 +1969,10 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "// The CustomerCancellation NammaTag rule fires when currentTime - bookingCreatedTime >= 180s.",
-              "// Busy-wait 185s to cross the window reliably.",
-              "console.log('Waiting 185s for 3-minute cancellation window to elapse...');",
-              "const start = Date.now();",
-              "while (Date.now() - start < 185000) { /* busy wait */ }",
+              "// The CustomerCancellation NammaTag rule fires when currentTime - bookingCreatedTime >= 20s locally (the suite rolls out its own rule).",
+              "// Wait 25s to cross the window reliably.",
+              "console.log('Waiting 25s for the (locally 20 s) cancellation window to elapse...');",
+              "setTimeout(function () {}, 25000); /* async wait; was 185 s: the suite's own fault-verdict rule uses a 20 s window locally (see Create Fault Verdict Logic) */",
               "console.log('3-minute window elapsed, proceeding to rider cancel.');"
             ],
             "type": "text/javascript"
@@ -2032,7 +2034,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 1000) {}"
+              "setTimeout(function () {}, 1000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -2085,7 +2087,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 3000) {}"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -2168,7 +2170,7 @@
             "type": "text/javascript",
             "exec": [
               "console.log('Waiting 8s for cancellation settlement fork...');",
-              "const s = Date.now(); while (Date.now() - s < 8000) {}"
+              "setTimeout(function () {}, 8000); /* async wait */"
             ]
           }
         },
@@ -2208,7 +2210,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "const s = Date.now(); while (Date.now() - s < 3000) {}"
+              "setTimeout(function () {}, 3000); /* async wait */"
             ]
           }
         },

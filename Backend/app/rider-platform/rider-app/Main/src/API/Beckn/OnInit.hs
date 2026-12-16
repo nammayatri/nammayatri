@@ -23,10 +23,8 @@ import qualified BecknV2.OnDemand.Types as Fields
 import qualified BecknV2.OnDemand.Utils.Common as Common
 import qualified Domain.Action.Beckn.OnInit as DOnInit
 import qualified Domain.Action.UI.Cancel as DCancel
-import qualified Domain.Action.UI.Payment as DPayment
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import Domain.Types.CancellationReason (CancellationReasonCode (..), CancellationStage (..))
-import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import Environment
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -34,9 +32,9 @@ import Kernel.Types.Error
 import Kernel.Utils.Common
 import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError
 import Kernel.Utils.Servant.SignatureAuth
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.DummySignatureAuth as DummySig
+import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.Booking as QRB
 import qualified Tools.ActorInfo as ActorInfo
@@ -68,33 +66,21 @@ onInit authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscrib
             (onInitRes, booking) <- DOnInit.onInit onInitReq
             fork "on init received pushing ondc logs" do
               void $ pushLogs "on_init" (toJSON reqV2) onInitRes.merchant.id.getId "MOBILITY"
-            -- Paytm EDC (BoothOnline): when requiresPaymentBeforeConfirm and paymentInstrument is BoothOnline,
-            -- create payment order and do NOT send confirm to BPP until payment succeeds.
-            -- Client must send paymentInstrument=BoothOnline (typed) in the confirm request.
-            let isPaytmEdcPaymentBeforeConfirm =
-                  booking.requiresPaymentBeforeConfirm
-                    && booking.paymentInstrument == Just DMPM.BoothOnline
-                isBookingDepositPaymentBeforeConfirm =
-                  booking.requiresPaymentBeforeConfirm
-                    && isJust booking.bookingDepositAmount
-                    && not isPaytmEdcPaymentBeforeConfirm
-                sendConfirm =
+            -- requiresPaymentBeforeConfirm (set by SharedLogic.Confirm) means Charges wait for money. Try
+            -- to fund them again now; held, the confirm goes; otherwise the top-up that lands resumes it
+            -- (SharedLogic.RiderPayment.BeforeConfirm, SharedLogic.RiderPayment.WithheldConfirm).
+            let sendConfirm =
                   handle (errHandler booking) . void . withShortRetry $ do
                     confirmBecknReq <- ACL.buildConfirmReqV2 onInitRes
                     Metrics.startMetricsBap Metrics.CONFIRM onInitRes.merchant.name transactionId booking.merchantOperatingCityId.getId
                     CallBPP.confirmV2 onInitRes.bppUrl confirmBecknReq onInitRes.merchant.id
-            if isPaytmEdcPaymentBeforeConfirm
-              then void $ DPayment.createRideBookingPaymentOrder booking
-              else
-                if isBookingDepositPaymentBeforeConfirm
-                  then whenJust booking.bookingDepositAmount $ \fee -> do
-                    reserveRes <- BookingDeposit.reserveBookingDeposit booking fee
-                    case reserveRes of
-                      BookingDeposit.Reserved ->
-                        handle (errHandler booking) $ DPayment.resumeBookingDepositConfirm booking.id
-                      BookingDeposit.Insufficient ->
-                        logInfo $ "Booking fee not covered by balance for " <> booking.id.getId <> "; withholding confirm until the rider pays"
-                  else sendConfirm
+            if not booking.requiresPaymentBeforeConfirm
+              then sendConfirm
+              else do
+                funded <- BeforeConfirm.authorizeAtOnInit booking
+                if funded
+                  then handle (errHandler booking) $ BeforeConfirm.resumeConfirm booking.id
+                  else logInfo $ "Booking " <> booking.id.getId <> " waits for its before-confirm payment; withholding confirm until it lands"
       else do
         let cancellationReason = "on_init API failure"
             cancelReq = buildCancelReq cancellationReason OnInit

@@ -25,6 +25,7 @@ import qualified Domain.Types.PersonStats as DPS
 import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SearchRequest as SSR
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.VehicleVariant as DV
 import qualified Domain.Types.Yudhishthira as Y
@@ -914,8 +915,8 @@ mergeStatsByOffer = foldr insertMerged []
 
 mkUsedOfferAPIEntity :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> DOfferStats.OfferStats -> DOffer.Offer -> Int -> m UsedOfferAPIEntity
 mkUsedOfferAPIEntity merchantOperatingCityId language stats offer uses = do
-  mbTitle <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Title offer.id.getId)
-  mbDescription <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Description offer.id.getId)
+  mbTitle <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Title offer.id.getId)
+  mbDescription <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Description offer.id.getId)
   pure
     UsedOfferAPIEntity
       { offerId = offer.id.getId,
@@ -982,9 +983,9 @@ translateOffer ::
   Payment.OfferResp ->
   m Payment.OfferResp
 translateOffer merchantOperatingCityId language Payment.OfferResp {..} = do
-  mbTitle <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Title offerId)
-  mbDescription <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Description offerId)
-  mbTnc <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Tnc offerId)
+  mbTitle <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Title offerId)
+  mbDescription <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Description offerId)
+  mbTnc <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Tnc offerId)
   let translatedDescription =
         Payment.OfferDescription
           { sponsoredBy = offerDescription.sponsoredBy,
@@ -1151,7 +1152,19 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
                           quote = mkQuoteData <$> mbQuote
                         }
             currency = maybe INR (\(_, p, _) -> p.currency) (listToMaybe products)
-        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider mbFixedIncludedCharges
+            -- Only offers still being chosen are held to their minimum app version; a booked offer is never taken away.
+            -- The search's own headers come first: the person row is updated in a fork and can still hold the previous app.
+            mbRiderAppVersion =
+              if isNothing mbBooking && isNothing mbRide
+                then
+                  Just
+                    DPayment.RiderAppVersion
+                      { osType = (.deviceType) <$> ((mbSearchReq >>= (.clientDevice)) <|> person.clientDevice),
+                        sdkVersion = (mbSearchReq >>= (.clientSdkVersion)) <|> person.clientSdkVersion,
+                        bundleVersion = (mbSearchReq >>= (.clientBundleVersion)) <|> person.clientBundleVersion
+                      }
+                else Nothing
+        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider mbRiderAppVersion mbFixedIncludedCharges
         let mbRideData = mkRideData <$> mbRide
             mbBookingData = mkBookingData <$> mbBooking
             language = fromMaybe ENGLISH (mbLanguage <|> person.language)

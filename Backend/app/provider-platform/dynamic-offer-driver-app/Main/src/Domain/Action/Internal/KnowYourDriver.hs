@@ -31,6 +31,7 @@ import qualified Domain.Types.LmsModule as Fields
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Rating as DRating
 import Domain.Types.Ride
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleVariant as DVeh
@@ -212,7 +213,7 @@ getDriverProfile withImages language person = do
     -- The badge's name in the reader's language, else the English text the rider platform sent.
     badgeInReaderLanguage feedback = case feedback.badgeKey of
       Just badgeKey -> do
-        badge <- fromMaybe feedback.badge <$> CQTranslations.findTextByKey (Just person.merchantOperatingCityId) (fromMaybe ENGLISH language) (FeedbackBadge_Name badgeKey)
+        badge <- fromMaybe feedback.badge . storedText <$> CQTranslations.findTextByKey (Just person.merchantOperatingCityId) (fromMaybe ENGLISH language) (FeedbackBadge_Name badgeKey)
         pure feedback {DFeedback.badge = badge}
       Nothing -> pure feedback
 

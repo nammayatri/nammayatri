@@ -53,6 +53,7 @@ import qualified Domain.Types.Overlay as DOverlay
 import qualified Domain.Types.PayoutConfig as Fields
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan (Plan (..), PlanBaseAmount (..))
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (TranslationKey (IncentiveJourney_RewardType))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
@@ -291,7 +292,7 @@ sendMilestoneCompletedOverlay merchantOpCityId driverId journey milestone _journ
       Nothing
   whenJust mOverlay $ \overlay -> do
     rewardTypeLabel <-
-      fromMaybe (IJ.englishDefaultRewardTypeLabel milestone.rewardType)
+      fromMaybe (IJ.englishDefaultRewardTypeLabel milestone.rewardType) . storedText
         <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (IncentiveJourney_RewardType milestone.rewardType)
     let displayReward = IJ.displayMilestoneRewardAmount awarded milestone
         applyTemplates = IJ.applyMilestoneOverlayTemplates journey milestone displayReward rewardTypeLabel
@@ -327,7 +328,7 @@ sendMilestoneWaivedOverlay merchantOpCityId driverId journey milestone _journeyM
       Nothing
   whenJust mOverlay $ \overlay -> do
     rewardTypeLabel <-
-      fromMaybe (IJ.englishDefaultRewardTypeLabel milestone.rewardType)
+      fromMaybe (IJ.englishDefaultRewardTypeLabel milestone.rewardType) . storedText
         <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (IncentiveJourney_RewardType milestone.rewardType)
     let applyTemplates = IJ.applyMilestoneOverlayTemplates journey milestone 0 rewardTypeLabel
         -- Keep DB actions / link (e.g. OPEN_LINK → incentive history). Do not overwrite with the overlay key.

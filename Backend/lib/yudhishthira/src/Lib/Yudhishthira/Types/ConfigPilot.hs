@@ -73,6 +73,7 @@ data ConfigType
   | PassCategory
   | IntegratedBPPConfig
   | IssueConfig
+  | RiderChargePolicy
   | IssueConfigRider
   | IssueConfigDriver
   | MonetaryRewardConfig

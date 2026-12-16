@@ -237,6 +237,7 @@ tests:
       - -with-rtsopts=-N
     dependencies:
       - rider-app
+      - finance-kernel
       - mobility-core
       - beckn-spec
       - shuttle-route-planner

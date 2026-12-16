@@ -4059,7 +4059,12 @@ getListOfVehiclesMultiFleet mbVehicleNo fleetOwnerIds mbLimit mbOffset mbStatus 
   let limit = fromIntegral $ min 10 $ fromMaybe 5 mbLimit
       offset = fromIntegral $ fromMaybe 0 mbOffset
   case mbVehicleNo of
-    Just vehicleNo -> RCQuery.partialFindLastVehicleRCFleetMF vehicleNo merchantId merchantOperatingCityId.getId fleetOwnerIds limit offset mbApproved
+    Just vehicleNo -> do
+      let mbVerificationStatus =
+            if mbStatus `elem` map Just [Common.Valid, Common.Invalid, Common.Pending]
+              then Just (castFleetVehicleStatus mbStatus)
+              else Nothing
+      RCQuery.partialFindLastVehicleRCFleetMF vehicleNo merchantId merchantOperatingCityId.getId fleetOwnerIds limit offset mbVerificationStatus mbApproved
     Nothing -> do
       case mbStatus of
         -- This Status is Associated with Driver and
@@ -4634,7 +4639,7 @@ acceptDriverRequest merchant merchantOpCityId transporterConfig driver fleetDriv
       SA.notifyOnFleetSubscriptionActivated merchantOpCityId driver fleetOwnerId
   mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Driver_FleetRequestApproved Nothing Nothing driver.language Nothing
   whenJust mbMerchantPN $ \merchantPN -> do
-    let notification = Notification.mkNotifReq driverId.getId (Notification.prebuiltPushContent merchantPN.title merchantPN.body)
+    let notification = Notification.mkNotifReq driverId.getId (Notification.pushContentOfRow merchantPN [])
     Notification.notifyDriverOnEvents merchantOpCityId driverId driver.deviceToken notification merchantPN.fcmNotificationType
 
 postDriverFleetDriverChangeFleetOwner ::

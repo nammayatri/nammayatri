@@ -32,6 +32,7 @@ import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
 import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
 import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoiceId)
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import Storage.Beam.Payment ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
@@ -54,7 +55,7 @@ getSubscriptionInvoices ::
   Maybe Int ->
   Maybe UTCTime ->
   Flow API.FinanceInvoiceListRes
-getSubscriptionInvoices (mbDriverId, _, _) mbFrom mbInvoiceType mbLimit mbOffset mbTo = do
+getSubscriptionInvoices (mbDriverId, _, merchantOpCityId) mbFrom mbInvoiceType mbLimit mbOffset mbTo = withCityCurrencyRounding merchantOpCityId $ do
   driverId <- mbDriverId & fromMaybeM (PersonNotFound "No person found")
   _driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
 

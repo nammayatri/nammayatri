@@ -51,7 +51,6 @@ import Lib.Scheduler.InMemManagement (withInMemManagement)
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as QAllJ
 import "rider-app" SharedLogic.FRFSSeller.Common (sellerAuthManagers)
 import SharedLogic.JobScheduler
-import "rider-app" SharedLogic.Scheduler.Jobs.BookingDepositExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.CallPoliceApi
 import SharedLogic.Scheduler.Jobs.Chakras
 import "rider-app" SharedLogic.Scheduler.Jobs.CheckExotelCallStatusAndNotifyBPP
@@ -61,7 +60,6 @@ import "rider-app" SharedLogic.Scheduler.Jobs.CheckRefundStatus
 import "rider-app" SharedLogic.Scheduler.Jobs.CrisRecon
 import "rider-app" SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
-import "rider-app" SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSTripCancel
 import "rider-app" SharedLogic.Scheduler.Jobs.FavouriteBusCard
@@ -76,6 +74,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.Payout.MetroIncentivePayout
 import "rider-app" SharedLogic.Scheduler.Jobs.PayoutStatusCheck
 import "rider-app" SharedLogic.Scheduler.Jobs.PostRideSafetyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.ReconcileRewardInflight
+import "rider-app" SharedLogic.Scheduler.Jobs.RiderChargeDeadline
 import "rider-app" SharedLogic.Scheduler.Jobs.SafetyCSAlert
 import "rider-app" SharedLogic.Scheduler.Jobs.SafetyIVR
 import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
@@ -152,7 +151,6 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env sendSafetyCSAlert
           & putJobHandlerInListWrapper flowRt env sendCustomerRefund
           & putJobHandlerInListWrapper flowRt env sendScheduledRidePopupToRider
-          & putJobHandlerInListWrapper flowRt env executePaymentIntentJob
           & putJobHandlerInListWrapper flowRt env executeCashRideCashbackPayoutJob
           & putJobHandlerInListWrapper flowRt env postRideSafetyNotification
           & putJobHandlerInListWrapper flowRt env runDailyJob
@@ -183,7 +181,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env dailyPassStatusUpdate
           & putJobHandlerInListWrapper flowRt env runSettlementReportIngestionJob
           & putJobHandlerInListWrapper flowRt env reconcileRewardInflight
-          & putJobHandlerInListWrapper flowRt env bookingDepositExpiryJob
+          & putJobHandlerInListWrapper flowRt env riderChargeDeadlineJob
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
           & putAppJobHandlerInListWrapper flowRt appEnv finaliseShuttleSessions
     }

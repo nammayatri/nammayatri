@@ -823,21 +823,23 @@ logout ::
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
   TokenInfo ->
+  Maybe Bool ->
   m LogoutRes
-logout tokenInfo = do
+logout tokenInfo mbLogoutFromAllDevices = do
   let personId = tokenInfo.personId
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   -- A person flagged allowMultiSession may hold several concurrent sessions, so logout ends
   -- only the token this request authenticated with. Everyone else is single-session, so wipe
-  -- all of their tokens (matching the login-time wipe). Use 'logoutAllMerchants' to end every
-  -- session regardless of the flag.
+  -- all of their tokens (matching the login-time wipe). logoutFromAllDevices = true wipes all
+  -- of them regardless of the flag.
   -- this function uses tokens from db, so should be called before transaction
-  let allowMultiSession = fromMaybe False person.allowMultiSession
-  case allowMultiSession of
-    True -> do
+  let logoutFromAllDevices = fromMaybe False mbLogoutFromAllDevices
+      allowMultiSession = fromMaybe False person.allowMultiSession
+  if allowMultiSession && not logoutFromAllDevices
+    then do
       Auth.cleanCachedToken tokenInfo.token
       QR.deleteByToken tokenInfo.token
-    _ -> do
+    else do
       Auth.cleanCachedTokens personId
       QR.deleteAllByPersonId personId
   -- The token no longer names a merchant; audit the logout against the person's

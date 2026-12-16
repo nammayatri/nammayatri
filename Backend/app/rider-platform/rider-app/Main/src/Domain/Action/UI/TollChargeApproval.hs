@@ -79,7 +79,7 @@ getPendingTollChargeApproval booking rideId = do
     pure
       TollChargeApprovalRequestRes
         { tollNames = pending.tollNames,
-          amount = roundAmountByCurrency' pending.currency (Settlement.grossTaxExclusive (.toll) mbPaymentCharge booking.riderTaxRates pending.amount),
+          amount = roundAmountByCurrency pending.currency (Settlement.grossTaxExclusive (.toll) mbPaymentCharge booking.riderTaxRates pending.amount),
           currency = pending.currency,
           requestedAt = pending.requestedAt,
           expiresAt = expiresAt
@@ -94,7 +94,7 @@ tollChargeApprovalDecision personId rideId req = do
   now <- getCurrentTime
   pending :: Internal.PendingTollChargeApproval <- Redis.safeGet (Internal.pendingTollChargeApprovalKey rideId) >>= fromMaybeM (InvalidRequest "There is no toll charge waiting for your approval")
   mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
-  unless (roundAmountByCurrency' pending.currency (Settlement.grossTaxExclusive (.toll) mbPaymentCharge booking.riderTaxRates pending.amount) == req.amount && addUTCTime (fromIntegral pending.approvalTimeoutSeconds) pending.requestedAt > now) $
+  unless (roundAmountByCurrency pending.currency (Settlement.grossTaxExclusive (.toll) mbPaymentCharge booking.riderTaxRates pending.amount) == req.amount && addUTCTime (fromIntegral pending.approvalTimeoutSeconds) pending.requestedAt > now) $
     throwError $ InvalidRequest "This toll charge request is no longer valid"
   requestId <- fromMaybeM (InvalidRequest "This toll charge request is no longer valid") pending.requestId
   merchant <- SMerchant.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)

@@ -59,7 +59,6 @@ CancellationDuesDetails:
     rideId: SecondaryKey
 
   sqlType:
-    cancellationAmount: integer
     cancellationFeeTaxBreakup: "json"
     cancellationCommissionTaxBreakup: "json"
     paymentChargeTaxBreakup: "json"

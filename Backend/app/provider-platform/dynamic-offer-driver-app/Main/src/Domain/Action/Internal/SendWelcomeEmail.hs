@@ -74,7 +74,7 @@ sendWelcomeEmail apiKey merchantShortIdText city req = do
     throwError (AuthBlocked "Invalid BPP dashboard token")
   merchant <- findMerchantByShortId (ShortId merchantShortIdText)
   merchantOpCity <- CQMOC.getMerchantOpCity merchant (Just city)
-  mbTemplate <- CQMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCity.id DMM.DASHBOARD_WELCOME_EMAIL Nothing Nothing
+  mbTemplate <- CQMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCity.id DMM.DASHBOARD_WELCOME_EMAIL Nothing Nothing Nothing
   let mbSupportEmail = case merchantOpCity.supportEmails of
         Just (supportEmail : _) -> Just supportEmail
         _ -> Nothing

@@ -35,17 +35,17 @@ InterCityDetails:
     roundTrip: Maybe Bool
 
   sqlType:
-    baseFare: numeric(30, 2)
-    perHourCharge: numeric(30, 2)
-    perExtraKmRate: numeric(30, 2)
-    perExtraMinRate: numeric(30, 2)
-    deadKmFare: numeric(30, 2)
+    baseFare: numeric(30, 2) # numeric
+    perHourCharge: numeric(30, 2) # numeric
+    perExtraKmRate: numeric(30, 2) # numeric
+    perExtraMinRate: numeric(30, 2) # numeric
+    deadKmFare: numeric(30, 2) # numeric
     kmPerPlannedExtraHour: numeric(30, 2)
-    plannedPerKmRateOneWay: numeric(30, 2)
-    plannedPerKmRateRoundTrip: numeric(30, 2)
+    plannedPerKmRateOneWay: numeric(30, 2) # numeric
+    plannedPerKmRateRoundTrip: numeric(30, 2) # numeric
     perDayMaxHourAllowance: int
     perDayMaxAllowanceInMins: int
-    nightShiftCharge: numeric(30, 2)
+    nightShiftCharge: numeric(30, 2) # numeric
     currency: character varying(255)
 
   beamFields:

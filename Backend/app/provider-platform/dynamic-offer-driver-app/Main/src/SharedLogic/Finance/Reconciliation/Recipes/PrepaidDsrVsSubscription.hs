@@ -189,4 +189,4 @@ allocatedPurchaseIds e =
 --   The float noise is stripped first (6 decimals): otherwise an amount on an
 --   exact half unit splits, 1202.074999999999995 → 1202.07 against 1202.075 → 1202.08.
 roundToMoneyUnit :: Currency -> HighPrecMoney -> HighPrecMoney
-roundToMoneyUnit currency = roundHighPrecMoney (getDisplayAccuracy currency) . roundHighPrecMoney 6
+roundToMoneyUnit currency = roundHighPrecMoney (getAccuracy currency) . roundHighPrecMoney 6

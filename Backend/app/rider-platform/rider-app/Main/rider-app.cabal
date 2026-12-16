@@ -462,6 +462,7 @@ library
       Domain.Types.Extra.IntegratedBPPConfig
       Domain.Types.Extra.InterCityDetails
       Domain.Types.Extra.LeanFlow
+      Domain.Types.Extra.MerchantClientConfig
       Domain.Types.Extra.MerchantMessage
       Domain.Types.Extra.MerchantPaymentMethod
       Domain.Types.Extra.MerchantServiceConfig
@@ -475,6 +476,7 @@ library
       Domain.Types.Extra.RefundRequest
       Domain.Types.Extra.RentalDetails
       Domain.Types.Extra.Ride
+      Domain.Types.Extra.RiderCharge
       Domain.Types.Extra.RiderConfig
       Domain.Types.Extra.RiderPreferences
       Domain.Types.Extra.ShuttleInterest
@@ -592,15 +594,11 @@ library
       SharedLogic.BetterRoutePointCache
       SharedLogic.BetterRoutePointSearch
       SharedLogic.Booking
-      SharedLogic.BookingDeposit
-      SharedLogic.BookingDepositLedger
-      SharedLogic.BookingDepositStatus
       SharedLogic.CallBPP
       SharedLogic.CallBPPInternal
       SharedLogic.CallFRFSBPP
       SharedLogic.CallIGMBPP
       SharedLogic.Cancel
-      SharedLogic.CancellationFee
       SharedLogic.Confirm
       SharedLogic.CorporateMembership
       SharedLogic.CorporateShuttle.Config
@@ -706,9 +704,21 @@ library
       SharedLogic.RideFeedback.Actions
       SharedLogic.RideFeedback.Types
       SharedLogic.RiderConsentPush
+      SharedLogic.RiderPayment.BeforeConfirm
+      SharedLogic.RiderPayment.Charge
+      SharedLogic.RiderPayment.Dues
+      SharedLogic.RiderPayment.Policy
+      SharedLogic.RiderPayment.Purpose.Cancellation
+      SharedLogic.RiderPayment.Purpose.Deposit
+      SharedLogic.RiderPayment.Purpose.RideFare
+      SharedLogic.RiderPayment.Purpose.Tip
+      SharedLogic.RiderPayment.Refund
+      SharedLogic.RiderPayment.TopUp
+      SharedLogic.RiderPayment.Wallet
+      SharedLogic.RiderPayment.Webhook
+      SharedLogic.RiderPayment.WithheldConfirm
       SharedLogic.RoutePassPricing
       SharedLogic.ScheduledNotifications
-      SharedLogic.Scheduler.Jobs.BookingDepositExpiry
       SharedLogic.Scheduler.Jobs.CallPoliceApi
       SharedLogic.Scheduler.Jobs.Chakras
       SharedLogic.Scheduler.Jobs.CheckExotelCallStatusAndNotifyBPP
@@ -718,7 +728,6 @@ library
       SharedLogic.Scheduler.Jobs.CrisRecon
       SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
       SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
-      SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
       SharedLogic.Scheduler.Jobs.FavouriteBusCard
       SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
       SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
@@ -733,6 +742,7 @@ library
       SharedLogic.Scheduler.Jobs.PayoutStatusCheck
       SharedLogic.Scheduler.Jobs.PostRideSafetyNotification
       SharedLogic.Scheduler.Jobs.ReconcileRewardInflight
+      SharedLogic.Scheduler.Jobs.RiderChargeDeadline
       SharedLogic.Scheduler.Jobs.SafetyCSAlert
       SharedLogic.Scheduler.Jobs.SafetyIVR
       SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
@@ -867,6 +877,7 @@ library
       Storage.ConfigPilot.Config.MerchantServiceUsageConfig
       Storage.ConfigPilot.Config.PassCategory
       Storage.ConfigPilot.Config.PayoutConfig
+      Storage.ConfigPilot.Config.RiderChargePolicy
       Storage.ConfigPilot.Config.RiderConfig
       Storage.ConfigPilot.Config.RideRelatedNotificationConfig
       Storage.ConfigPilot.Config.Translation
@@ -880,7 +891,6 @@ library
       Storage.Queries.BookingCancellationReasonExtra
       Storage.Queries.BookingExtra
       Storage.Queries.BookingPartiesLinkExtra
-      Storage.Queries.BookingPaymentExtra
       Storage.Queries.BusinessHourExtra
       Storage.Queries.CachedRouteResponseExtra
       Storage.Queries.CallStatusExtra
@@ -907,6 +917,7 @@ library
       Storage.Queries.JourneyExtra
       Storage.Queries.JourneyLegExtra
       Storage.Queries.LocationMappingExtra
+      Storage.Queries.MerchantClientConfigExtra
       Storage.Queries.MerchantExtra
       Storage.Queries.MerchantOperatingCityExtra
       Storage.Queries.MerchantPaymentMethodExtra
@@ -967,6 +978,7 @@ library
       Storage.Queries.Transformers.Journey
       Storage.Queries.Transformers.JourneyLeg
       Storage.Queries.Transformers.Merchant
+      Storage.Queries.Transformers.MerchantClientConfig
       Storage.Queries.Transformers.MerchantConfig
       Storage.Queries.Transformers.MerchantMessage
       Storage.Queries.Transformers.MerchantPaymentMethod
@@ -1344,7 +1356,6 @@ library
       Domain.Types.BookingCancellationReason
       Domain.Types.BookingLocation
       Domain.Types.BookingPartiesLink
-      Domain.Types.BookingPayment
       Domain.Types.BookingUpdateRequest
       Domain.Types.BppDetails
       Domain.Types.BusinessHour
@@ -1411,6 +1422,7 @@ library
       Domain.Types.Location
       Domain.Types.LocationMapping
       Domain.Types.Merchant
+      Domain.Types.MerchantClientConfig
       Domain.Types.MerchantConfig
       Domain.Types.MerchantMessage
       Domain.Types.MerchantOnboarding
@@ -1472,6 +1484,7 @@ library
       Domain.Types.RewardCouponUploadBatch
       Domain.Types.RewardUnlock
       Domain.Types.Ride
+      Domain.Types.RiderChargePolicy
       Domain.Types.RiderConfig
       Domain.Types.RideRelatedNotificationConfig
       Domain.Types.RiderPreferences
@@ -1527,7 +1540,6 @@ library
       Storage.Beam.BookingCancellationReason
       Storage.Beam.BookingLocation
       Storage.Beam.BookingPartiesLink
-      Storage.Beam.BookingPayment
       Storage.Beam.BookingUpdateRequest
       Storage.Beam.BppDetails
       Storage.Beam.BusinessHour
@@ -1594,6 +1606,7 @@ library
       Storage.Beam.Location
       Storage.Beam.LocationMapping
       Storage.Beam.Merchant
+      Storage.Beam.MerchantClientConfig
       Storage.Beam.MerchantConfig
       Storage.Beam.MerchantMessage
       Storage.Beam.MerchantOnboarding
@@ -1654,6 +1667,7 @@ library
       Storage.Beam.RewardCouponUploadBatch
       Storage.Beam.RewardUnlock
       Storage.Beam.Ride
+      Storage.Beam.RiderChargePolicy
       Storage.Beam.RiderConfig
       Storage.Beam.RideRelatedNotificationConfig
       Storage.Beam.RiderPreferences
@@ -1715,7 +1729,6 @@ library
       Storage.Queries.BookingCancellationReason
       Storage.Queries.BookingLocation
       Storage.Queries.BookingPartiesLink
-      Storage.Queries.BookingPayment
       Storage.Queries.BookingUpdateRequest
       Storage.Queries.BppDetails
       Storage.Queries.BusinessHour
@@ -1782,6 +1795,7 @@ library
       Storage.Queries.Location
       Storage.Queries.LocationMapping
       Storage.Queries.Merchant
+      Storage.Queries.MerchantClientConfig
       Storage.Queries.MerchantConfig
       Storage.Queries.MerchantMessage
       Storage.Queries.MerchantOnboarding
@@ -1807,7 +1821,6 @@ library
       Storage.Queries.OrphanInstances.Booking
       Storage.Queries.OrphanInstances.BookingCancellationReason
       Storage.Queries.OrphanInstances.BookingPartiesLink
-      Storage.Queries.OrphanInstances.BookingPayment
       Storage.Queries.OrphanInstances.BusinessHour
       Storage.Queries.OrphanInstances.CachedRouteResponse
       Storage.Queries.OrphanInstances.CallStatus
@@ -1832,6 +1845,7 @@ library
       Storage.Queries.OrphanInstances.JourneyLeg
       Storage.Queries.OrphanInstances.LocationMapping
       Storage.Queries.OrphanInstances.Merchant
+      Storage.Queries.OrphanInstances.MerchantClientConfig
       Storage.Queries.OrphanInstances.MerchantOperatingCity
       Storage.Queries.OrphanInstances.MerchantPaymentMethod
       Storage.Queries.OrphanInstances.MerchantServiceConfig
@@ -1920,6 +1934,7 @@ library
       Storage.Queries.RewardCouponUploadBatch
       Storage.Queries.RewardUnlock
       Storage.Queries.Ride
+      Storage.Queries.RiderChargePolicy
       Storage.Queries.RiderConfig
       Storage.Queries.RideRelatedNotificationConfig
       Storage.Queries.RiderPreferences
@@ -2274,6 +2289,7 @@ test-suite rider-app-test
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       PartnerOfferEnrollmentConfigTests
+      RiderPaymentTests
       StopDistanceTests
       TimeWindowBookingTests
       Paths_rider_app
@@ -2346,6 +2362,7 @@ test-suite rider-app-test
     , euler-hs
     , extra
     , filepath
+    , finance-kernel
     , geohash ==1.0.1
     , hashable
     , hedis

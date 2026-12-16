@@ -19,28 +19,28 @@ import qualified Lib.Finance.Storage.Beam.Transfer as Beam
 import Lib.Finance.Storage.Queries.TransferExtra as ReExport
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.Transfer.Transfer -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.Transfer.Transfer -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.Transfer.Transfer] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.Transfer.Transfer] -> m ()
 createMany = traverse_ create
 
-findAllByAccountId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.Transfer.Transfer])
+findAllByAccountId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.Transfer.Transfer]
 findAllByAccountId accountId = do findAllWithKV [Se.Is Beam.accountId $ Se.Eq (Kernel.Types.Id.getId accountId)]
 
-findById :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Transfer.Transfer -> m (Maybe Lib.Finance.Domain.Types.Transfer.Transfer))
+findById :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Transfer.Transfer -> m (Maybe Lib.Finance.Domain.Types.Transfer.Transfer)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByRailOrderId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Transfer.Transfer))
+findByRailOrderId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Transfer.Transfer)
 findByRailOrderId railOrderId = do findOneWithKV [Se.Is Beam.railOrderId $ Se.Eq railOrderId]
 
-findByReference :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Text -> Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Transfer.Transfer))
+findByReference :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Transfer.Transfer)
 findByReference referenceType referenceId = do findOneWithKV [Se.And [Se.Is Beam.referenceType $ Se.Eq referenceType, Se.Is Beam.referenceId $ Se.Eq referenceId]]
 
-findByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Transfer.Transfer -> m (Maybe Lib.Finance.Domain.Types.Transfer.Transfer))
+findByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Transfer.Transfer -> m (Maybe Lib.Finance.Domain.Types.Transfer.Transfer)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.Transfer.Transfer -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.Transfer.Transfer -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.Transfer.Transfer {..}) = do
   _now <- getCurrentTime
   updateWithKV

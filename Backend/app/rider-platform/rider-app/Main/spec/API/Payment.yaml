@@ -1,4 +1,5 @@
 imports:
+  CreateOrderResp: Kernel.External.Payment.Interface.Types
   CustomerCardListResp: Kernel.External.Payment.Interface.Types
   CustomerId: Kernel.External.Payment.Interface.Types
   PaymentMethodId: Kernel.External.Payment.Interface.Types
@@ -14,7 +15,6 @@ imports:
   RefundFareComponent: Domain.Types.FareBreakup
   FileType: AWS.S3
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
-  Ride: Domain.Types.Ride
   SupportReferences: Lib.Payment.Domain.Types.SupportReferences
 
 module: RidePayment
@@ -86,7 +86,8 @@ types:
     platformFeeDue: HighPrecMoney
     currency: Maybe Currency
   ClearDuesStatus:
-    enum: "SUCCESS,FAILED"
+    # PAYABLE: the dues top-up is a pay-now order; sdkPayload carries the sheet
+    enum: "SUCCESS,FAILED,PAYABLE"
     derive: "HttpInstance"
   ClearDuesReq:
     paymentMethodId: Maybe PaymentMethodId
@@ -98,6 +99,7 @@ types:
     ridesCleared: "[Id Ride]"
     # errorMessage is error text; errors are not keyed
     errorMessage: "Maybe !Text"
+    sdkPayload: Maybe CreateOrderResp
   VpaFromNumberResp:
     vpa: "!Text"
   StripePublishableKeyResp:

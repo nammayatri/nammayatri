@@ -17,6 +17,7 @@
 module Domain.Action.UI.DriverWallet
   ( getWalletBalance,
     getWalletTransactions,
+    groupLedgerItems,
     getWalletTransactions',
     getWalletTransactionHistory,
     getWalletTransactionHistory',
@@ -68,7 +69,7 @@ import Domain.Types.Plan (ServiceNames (YATRI_SUBSCRIPTION))
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as DRD
 import qualified Domain.Types.ScheduledPayoutConfig as Fields
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import qualified Domain.Types.Vehicle as Fields
@@ -130,6 +131,7 @@ import qualified SharedLogic.Finance.WalletAccount as WA
 import qualified SharedLogic.Finance.WalletAutopay as WalletAutopay
 import SharedLogic.Finance.WalletPayout (WalletPayoutParams (..), computePayoutFee, ensureInstantPayoutAllowed, ensurePayoutsEnabled, instantPayoutAllowedFor, loadPayoutContext)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import SharedLogic.Payout.Bulk.Driver (runInstantPayout)
 import SharedLogic.Payout.RetimeScheduledBatchPayout (nextQueuedSweepRunAt)
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -170,7 +172,7 @@ getWalletBalance ::
     ) ->
     Environment.Flow DriverWallet.WalletBalanceResponse
   )
-getWalletBalance (mbPersonId, _merchantId, _mocId) = do
+getWalletBalance (mbPersonId, _merchantId, mocId) = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   let counterparty = counterpartyFromRole person.role
@@ -181,7 +183,7 @@ getWalletBalance (mbPersonId, _merchantId, _mocId) = do
   let dwc = transporterConfig.driverWalletConfig
       baseResponse =
         DriverWallet.WalletBalanceResponse
-          { currentBalance = roundAmountByCurrency' transporterConfig.currency currentBalance,
+          { currentBalance = roundAmountByCurrency transporterConfig.currency currentBalance,
             walletStage = Nothing,
             minimumBalance = Nothing,
             blockerEnforced = Nothing,
@@ -193,7 +195,7 @@ getWalletBalance (mbPersonId, _merchantId, _mocId) = do
     then pure baseResponse
     else do
       withdrawable <- getWithdrawableBalance person counterparty
-      let walletResponse = baseResponse {DriverWallet.withdrawableBalance = roundAmountByCurrency' transporterConfig.currency <$> withdrawable}
+      let walletResponse = baseResponse {DriverWallet.withdrawableBalance = roundAmountByCurrency transporterConfig.currency <$> withdrawable}
       mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
       tiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
       isLive <- WA.isDriverWalletSubscriptionCity transporterConfig
@@ -281,7 +283,7 @@ getWalletTransactions' ::
   Kernel.Prelude.Maybe DriverWallet.AggregationLevel ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.Flow DriverWallet.WalletSummaryResponse
-getWalletTransactions' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbAggBy mbFetchEarnings = do
+getWalletTransactions' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbAggBy mbFetchEarnings = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
@@ -311,7 +313,7 @@ walletOwnerFor person transporterConfig = do
 -- | Gives a reference its item name in the reader's language, else the English name passed with it;
 -- the references are read here, each distinct one once.
 walletItemNamer :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Language -> [Text] -> Environment.Flow (Text -> Text -> TranslatedText)
-walletItemNamer mocId language refs = (\textOf ref -> textOf (Wallet_Item ref)) <$> CQTranslations.findTranslatedTexts (Just mocId) language (map Wallet_Item refs)
+walletItemNamer mocId language refs = (\texts ref english -> translatedTextWithFallback english (texts (Wallet_Item ref))) <$> CQTranslations.findTextsByKeys (Just mocId) language (map Wallet_Item refs)
 
 -- | 'walletRowItemName' in the reader's language: a gate fee showing its gate name keeps it, no key can stand in for it.
 translatedRowItemName :: (Text -> Text -> TranslatedText) -> Bool -> Text -> Maybe Text -> TranslatedText
@@ -323,7 +325,7 @@ walletItemGrouper :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.Merch
 walletItemGrouper mocId language mbGroups = do
   let groups = [(key, refs) | SubItems.FareBreakupNode key (SubItems.FareTags refs) <- fromMaybe [] mbGroups]
       groupKeyOfRef = Map.fromListWith (\_ firstKey -> firstKey) [(ref, key) | (key, refs) <- groups, ref <- refs]
-  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) <$> CQTranslations.findTranslatedTextByOpsKey (Just mocId) language key key)
+  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) . translatedTextWithFallback key <$> CQTranslations.findTextByKey (Just mocId) language (Untyped_Key key))
   pure $ \ref -> do
     key <- Map.lookup ref groupKeyOfRef <|> Map.lookup (Map.findWithDefault ref ref legacyReferenceTypes) groupKeyOfRef
     (key,) <$> Map.lookup key names
@@ -343,7 +345,10 @@ mergeConfiguredLines lineKeyOf merge items = mapMaybe emit indexed
 groupLedgerItems :: (Text -> Maybe (Text, TranslatedText)) -> [DriverWallet.WalletLedgerEntryItem] -> [DriverWallet.WalletLedgerEntryItem]
 groupLedgerItems groupOf = mergeConfiguredLines lineKeyOf merge
   where
-    lineKeyOf item = (\(key, _) -> (key, item.isCredit, item.isReversal)) <$> groupOf item.itemReference
+    -- Lines fold only with the same status: a VOIDED first attempt and the SETTLED retry of one
+    -- refund must stay two items, or the group reads as one voided line worth both (same key
+    -- shape as historyLineKeyOf).
+    lineKeyOf item = (\(key, _) -> (key, item.isCredit, item.isReversal, item.status)) <$> groupOf item.itemReference
     merge parts =
       let firstPart = NE.head parts
        in case groupOf firstPart.itemReference of
@@ -406,7 +411,7 @@ walletTransactionsFor itemGroupsOf language canWithdraw classCfg counterparty ow
             aggregateWalletRows nameOf groupOf (isVatMerchant transporterConfig) accountIds cutoff rows
           -- PENDING ride holds are still inside the wallet balance; Redis offer holds are too.
           redeemableBalance = max 0 (eligibility.redeemableBalance - dbHoldBalance - offerHoldBalance)
-          rounded = roundAmountByCurrency' transporterConfig.currency
+          rounded = roundAmountByCurrency transporterConfig.currency
           roundedItems =
             map
               ( \item ->
@@ -737,6 +742,7 @@ allWalletReferences =
     walletReferenceDiscounts,
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
+    walletReferenceNudgePayout,
     walletReferenceCustomerCancellationCharges,
     walletReferenceCommission,
     walletReferenceCancellationCommission,
@@ -818,6 +824,7 @@ referenceTypeToItemName isVat storedRef
   | ref == walletReferenceMinimumGuaranteeBonus = "Minimum Guarantee Bonus"
   | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
   | ref == walletReferenceOfferAmount = "Offer Amount"
+  | ref == walletReferenceNudgePayout = "Nudge Ride Payout"
   | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
   | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
   | ref == walletReferenceCommission = "Commission"
@@ -909,7 +916,7 @@ getWalletTransactionHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.Flow DriverWallet.WalletTransactionHistoryResponse
-getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = do
+getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = withCityCurrencyRounding mocId $ do
   validateInput
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
@@ -1121,7 +1128,7 @@ getWalletLedgerHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.Flow DriverWallet.WalletLedgerEntriesResponse
-getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset mbEntityId = do
+getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset mbEntityId = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   now <- getCurrentTime
   let fromDate = fromMaybe (Data.Time.UTCTime (Data.Time.utctDay now) 0) mbFromDate
@@ -1415,10 +1422,10 @@ getWalletPayoutHistory ::
     Kernel.Prelude.Maybe Kernel.Prelude.Int ->
     Environment.Flow DriverWallet.PayoutHistoryResponse
   )
-getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mbLimit mbOffset = do
+getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mbLimit mbOffset = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
-  let rounded = roundAmountByCurrency' transporterConfig.currency
+  let rounded = roundAmountByCurrency transporterConfig.currency
   let statuses = fromMaybe [] mbStatuses
       limit = mbLimit
       offset = mbOffset

@@ -66,6 +66,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MorthVerification as MorthDomain
 import qualified Domain.Types.Person as Person
 import Domain.Types.RCValidationRules
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (DocumentRejectReason (..), RcRuleFailure (..), TranslationKey (..), documentRejectReasonText)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
@@ -842,7 +843,7 @@ validateRCResponse merchantOpCityId rc rule language = do
 
 resolveTranslations :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> RcRuleFailure -> Text -> m Text
 resolveTranslations merchantOpCityId language messageKey value = do
-  mbTranslation <- CQTranslations.findTextByKey (Just merchantOpCityId) language (RcRule_Failure messageKey)
+  mbTranslation <- storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (RcRule_Failure messageKey)
   let translatedMessage = fromMaybe (show messageKey) mbTranslation
       placeholder = failureValuePlaceholder messageKey
       renderedMessage = maybe translatedMessage (\ph -> T.replace ph value translatedMessage) placeholder

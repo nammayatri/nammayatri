@@ -54,7 +54,7 @@ sendSMS apiKey merchantShortIdText city req = do
   let lookupTemplate key = do
         messageKey <- fromMaybeM (InvalidRequest $ "Invalid message key: " <> key) $ readMaybe (T.unpack key)
         merchantMessage <-
-          QMM.findByMerchantOperatingCityIdAndMessageKey merchantOpCityId messageKey Nothing
+          QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOpCityId messageKey Nothing Nothing
             >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId (show messageKey))
         pure (merchantMessage.message, fromMaybe smsCfg.sender merchantMessage.senderHeader, merchantMessage.templateId, merchantMessage.messageType)
 

@@ -15,6 +15,10 @@ imports:
   Value: Data.Aeson
 
 PgPayoutSettlementReport:
+  sqlType:
+    fulfillmentAmount: double precision # numeric
+    settlementAmount: double precision # numeric
+    txnAmount: double precision # numeric
   tableName: pg_payout_settlement_report
   derives: "Generic"
 
