@@ -146,16 +146,16 @@ getDriverProfile withImages language person = do
   let mbSafetyScoreFromTag = accessTagKey (TagName "SafetyScore") driverTagsJson
   let mbSafetyCohort = accessTagKey (TagName "SafetyCohort") driverTagsJson
   let driverSafetyScore = mbSafetyScoreFromTag <|> getSafetyScoreFromSafetyCohort mbSafetyCohort
-  -- Only a campaign member is checked; MgAssured is added while its label and auto-assign/pooling perk are live.
+  -- Only a campaign member is checked; a live Assured label sets the rider app's "Assured ride" FleetDriverEnabled tag.
   riderTags <- case driverTagsJson of
     A.Object o | any (CampaignTag.isIjCampaignTagName . AKey.toText) (AKM.keys o) -> do
       -- A failed check must not break the rider's driver profile.
       let perkSource = MgCampaign.resolveMgPerkSourceForPerson person.merchantOperatingCityId (Just person)
-          warn err = logWarning ("MgAssured label check failed for driver " <> person.id.getId <> ": " <> show err)
+          warn err = logWarning ("Assured label check failed for driver " <> person.id.getId <> ": " <> show err)
       assured <-
-        withTryCatch "knowYourDriver:mgAssuredLabel" (MgCampaign.isAssuredLabelActive <$> perkSource)
+        withTryCatch "knowYourDriver:assuredLabel" (MgCampaign.isAssuredLabelActive <$> perkSource)
           >>= either (($> False) . warn) pure
-      pure $ A.Object (if assured then AKM.insert "MgAssured" (A.String "true") o else o)
+      pure $ A.Object (if assured then AKM.insert "FleetDriverEnabled" (A.String "true") o else o)
     other -> pure other
   pure $
     DriverProfileRes
