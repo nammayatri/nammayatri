@@ -1,6 +1,7 @@
 module Domain.Action.UI.Invoice
   ( getInvoice,
     getInvoiceList,
+    bookingFareAmounts,
     govtChargesTitle,
     rideEditChargeTitle,
     taxBreakupItems,
@@ -88,9 +89,9 @@ getInvoice (mbPersonId, merchantId) from to = do
                   (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
                 ]
                   <> taxBreakupItems govtChargesLabel
-          mbInfoItems <- CHFBI.findFareBreakupItemsByEntityIdAndType booking.id.getId DFareBreakup.BOOKING booking.createdAt
-          fareBreakups <- mapM (getFareBreakup booking mbInfoItems) breakupItems
-          gateFeeBreakups <- getGateFeeBreakups booking mbInfoItems
+          fareAmounts <- bookingFareAmounts booking
+          let fareBreakups = fareBreakupsFor fareAmounts breakupItems
+              gateFeeBreakups = gateFeeBreakupsFor fareAmounts
           mbSource <- case booking.fromLocationId of
             Just fromLocId -> CHL.findLocationById fromLocId booking.createdAt
             Nothing -> return Nothing
@@ -103,7 +104,7 @@ getInvoice (mbPersonId, merchantId) from to = do
                 { date = booking.createdAt,
                   destination = maybe notAvailableText buildAddress mbDestination,
                   driverName = fromMaybe notAvailableText ride.driverName,
-                  faresList = catMaybes fareBreakups <> gateFeeBreakups,
+                  faresList = fareBreakups <> gateFeeBreakups,
                   rideEndTime = fromMaybe ride.updatedAt ride.rideEndTime,
                   rideStartTime = fromMaybe ride.createdAt ride.rideStartTime,
                   shortRideId = ride.shortId.getShortId,
@@ -114,31 +115,16 @@ getInvoice (mbPersonId, merchantId) from to = do
                   chargeableDistanceWithUnit = convertHighPrecMetersToDistance Meter <$> ride.chargeableDistance -- FIXME use proper unit
                 }
         Nothing -> return Nothing
-    getFareBreakup booking mbInfoItems (tag, title) =
-      case mbInfoItems of
-        Just infoItems ->
-          return $ (\item -> DTInvoice.FareBreakup {price = show item.amount, title}) <$> Kernel.Prelude.find ((== tag) . (.description)) infoItems
-        Nothing -> do
-          fareBreakup <- CHFB.findFareBreakupByBookingIdAndDescription booking.id tag booking.createdAt
-          case fareBreakup of
-            Just breakup -> return . Just $ DTInvoice.FareBreakup {price = maybe notAvailableText show breakup.amount, title}
-            Nothing -> return Nothing
-    -- A gate fee item's title carries an operator-configured name, so it cannot be
-    -- in the fixed list above. Pick them out of the stored breakups by their
-    -- GATE_FEE: prefix and show each under its configured name. Matching on the
-    -- prefix rather than "anything unrecognised" keeps the internal summary tags
-    -- (RIDE_FARE_*, PAYMENT_CHARGE_*, ...) off the invoice.
-    getGateFeeBreakups booking mbInfoItems = do
-      titledAmounts <- case mbInfoItems of
-        Just infoItems -> return [(item.description, show item.amount) | item <- infoItems]
-        Nothing -> do
-          breakups <- CHFB.findFareBreakupsByBookingId booking.id booking.createdAt
-          return [(breakup.description, maybe notAvailableText show breakup.amount) | breakup <- breakups]
-      return
-        [ DTInvoice.FareBreakup {price, title}
-          | (description, price) <- titledAmounts,
-            Just title <- [Enums.gateFeeBreakupItemName description]
-        ]
+    fareBreakupsFor fareAmounts breakupItems =
+      [ DTInvoice.FareBreakup {price, title}
+        | (tag, title) <- breakupItems,
+          Just price <- [snd <$> Kernel.Prelude.find ((== tag) . fst) fareAmounts]
+      ]
+    gateFeeBreakupsFor fareAmounts =
+      [ DTInvoice.FareBreakup {price, title}
+        | (description, price) <- fareAmounts,
+          Just title <- [Enums.gateFeeBreakupItemName description]
+      ]
     buildAddress loc =
       case loc.ward of
         Just w -> w
@@ -146,6 +132,23 @@ getInvoice (mbPersonId, merchantId) from to = do
           let parts = catMaybes [loc.area, loc.street, loc.building, loc.city]
            in if Kernel.Prelude.null parts then notAvailableText else T.intercalate ", " parts
     notAvailableText = "N/A"
+
+-- | A booking's fare items as (description, price) pairs, read once per booking.
+--
+-- Bookings since late July 2026 are in fare_breakup_info (one row per booking);
+-- older ones only in fare_breakup (one row per item), which this reads in a single
+-- query rather than one query per item. Shared by the app and dashboard invoices.
+--
+-- A gate fee item's title carries an operator-configured name, so callers pick
+-- gate fees out of this list by their GATE_FEE: prefix rather than by a fixed tag.
+bookingFareAmounts :: CHB.Booking -> Flow [(Text, Text)]
+bookingFareAmounts booking = do
+  mbInfoItems <- CHFBI.findFareBreakupItemsByEntityIdAndType booking.id.getId DFareBreakup.BOOKING booking.createdAt
+  case mbInfoItems of
+    Just infoItems -> return [(item.description, show item.amount) | item <- infoItems]
+    Nothing -> do
+      breakups <- CHFB.findFareBreakupsByBookingId booking.id booking.createdAt
+      return [(breakup.description, maybe "N/A" show breakup.amount) | breakup <- breakups]
 
 getInvoiceList ::
   (Maybe (Id DP.Person), Id DM.Merchant) ->

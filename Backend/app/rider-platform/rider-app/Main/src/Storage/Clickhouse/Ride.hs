@@ -66,13 +66,25 @@ findRideByBookingId ::
   UTCTime ->
   m (Maybe Ride)
 findRideByBookingId bookingId createdAt = do
-  ride <-
-    CH.findAll $
-      CH.select $
-        CH.filter_
-          ( \ride ->
-              ride.bookingId CH.==. bookingId
-                CH.&&. ride.createdAt >=. createdAt
+  -- The table is partitioned by week and sorted by created_at first, so the upper
+  -- bound is what keeps this to one or two partitions. A ride row is created at or
+  -- after its booking: within 15 hours for every ride on 10 Dec 2026. The wider
+  -- second window covers scheduled rides assigned long after booking.
+  mbRide <- findInWindow (addUTCTime oneDay createdAt)
+  case mbRide of
+    Just ride -> pure (Just ride)
+    Nothing -> findInWindow (addUTCTime (30 * oneDay) createdAt)
+  where
+    oneDay = 86400
+    findInWindow upTo =
+      listToMaybe
+        <$> CH.findAll
+          ( CH.select $
+              CH.filter_
+                ( \ride ->
+                    ride.bookingId CH.==. bookingId
+                      CH.&&. ride.createdAt >=. createdAt
+                      CH.&&. ride.createdAt <=. upTo
+                )
+                (CH.all_ @CH.APP_SERVICE_CLICKHOUSE rideTTable)
           )
-          (CH.all_ @CH.APP_SERVICE_CLICKHOUSE rideTTable)
-  return $ listToMaybe ride

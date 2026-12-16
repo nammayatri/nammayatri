@@ -36,7 +36,6 @@ import SharedLogic.Merchant (findMerchantByShortId)
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Clickhouse.Booking as CHB
-import qualified Storage.Clickhouse.FareBreakup as CHFB
 import qualified Storage.Clickhouse.Location as CHL
 import qualified Storage.Clickhouse.Ride as CHR
 import qualified Storage.Queries.Person as QP
@@ -90,8 +89,19 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                   (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
                 ]
                   <> UIInvoice.taxBreakupItems govtChargesLabel
-          fareBreakups <- mapM (getFareBreakup booking) breakupItems
-          gateFeeBreakups <- getGateFeeBreakups booking
+          fareAmounts <- UIInvoice.bookingFareAmounts booking
+          let fareBreakups =
+                [ Common.FareBreakup {price, title}
+                  | (tag, title) <- breakupItems,
+                    Just price <- [snd <$> Kernel.Prelude.find ((== tag) . fst) fareAmounts]
+                ]
+              -- A gate fee item's title carries an operator-configured name, so it
+              -- cannot be in the fixed list above: pick them out by their GATE_FEE: prefix.
+              gateFeeBreakups =
+                [ Common.FareBreakup {price, title}
+                  | (description, price) <- fareAmounts,
+                    Just title <- [Enums.gateFeeBreakupItemName description]
+                ]
           mbSource <- case booking.fromLocationId of
             Just fromLocId -> CHL.findLocationById fromLocId booking.createdAt
             Nothing -> return Nothing
@@ -104,7 +114,7 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                 { date = booking.createdAt,
                   destination = maybe notAvailableText buildAddress mbDestination,
                   driverName = fromMaybe notAvailableText ride.driverName,
-                  faresList = catMaybes fareBreakups <> gateFeeBreakups,
+                  faresList = fareBreakups <> gateFeeBreakups,
                   rideEndTime = fromMaybe ride.updatedAt ride.rideEndTime,
                   rideStartTime = fromMaybe ride.createdAt ride.rideStartTime,
                   shortRideId = ride.shortId.getShortId,
@@ -115,23 +125,6 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                   chargeableDistanceWithUnit = convertHighPrecMetersToDistance Meter <$> ride.chargeableDistance -- FIXME use proper unit
                 }
         Nothing -> return Nothing
-    getFareBreakup booking (tag, title) = do
-      fareBreakup <- CHFB.findFareBreakupByBookingIdAndDescription booking.id tag booking.createdAt
-      case fareBreakup of
-        Just breakup -> return . Just $ Common.FareBreakup {price = maybe notAvailableText show breakup.amount, title}
-        Nothing -> return Nothing
-    -- A gate fee item's title carries an operator-configured name, so it cannot be
-    -- in the fixed list above. Pick them out of the stored breakups by their
-    -- GATE_FEE: prefix and show each under its configured name. Matching on the
-    -- prefix rather than "anything unrecognised" keeps the internal summary tags
-    -- (RIDE_FARE_*, PAYMENT_CHARGE_*, ...) off the invoice.
-    getGateFeeBreakups booking = do
-      breakups <- CHFB.findFareBreakupsByBookingId booking.id booking.createdAt
-      return
-        [ Common.FareBreakup {price = maybe notAvailableText show breakup.amount, title}
-          | breakup <- breakups,
-            Just title <- [Enums.gateFeeBreakupItemName breakup.description]
-        ]
     buildAddress loc =
       case loc.ward of
         Just w -> w

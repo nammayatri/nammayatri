@@ -57,13 +57,24 @@ findLocationById ::
   UTCTime ->
   m (Maybe Location)
 findLocationById id createdAt = do
-  location <-
-    CH.findAll $
-      CH.select $
-        CH.filter_
-          ( \location ->
-              location.id CH.==. id
-                CH.&&. location.createdAt >=. addUTCTime (-604800) createdAt
+  -- A booking's location rows are written before the booking (search time): 29 s
+  -- before at the median, 2 s at the 99.9th percentile on 10 Dec 2026, never after.
+  -- Bounding both sides keeps the scan to one partition; the wider second window
+  -- covers the rare location reused from days earlier.
+  mbLocation <- findInWindow (addUTCTime (-3600) createdAt)
+  case mbLocation of
+    Just location -> pure (Just location)
+    Nothing -> findInWindow (addUTCTime (-14 * 86400) createdAt)
+  where
+    findInWindow fromTime =
+      listToMaybe
+        <$> CH.findAll
+          ( CH.select $
+              CH.filter_
+                ( \location ->
+                    location.id CH.==. id
+                      CH.&&. location.createdAt >=. fromTime
+                      CH.&&. location.createdAt <=. addUTCTime 300 createdAt
+                )
+                (CH.all_ @CH.APP_SERVICE_CLICKHOUSE locationTTable)
           )
-          (CH.all_ @CH.APP_SERVICE_CLICKHOUSE locationTTable)
-  return $ listToMaybe location
