@@ -228,6 +228,7 @@ createNudgeBookingAndRideInDB merchant driver vehicle merchantOpCityId driverLoc
             street = Nothing
           }
 
+  fromAddr <- getHotspotAddress merchant.id merchantOpCityId driverLoc emptyAddr
   toAddr <- getHotspotAddress merchant.id merchantOpCityId hotspotLoc emptyAddr
 
   let fromLocation =
@@ -235,7 +236,7 @@ createNudgeBookingAndRideInDB merchant driver vehicle merchantOpCityId driverLoc
           { id = fromLocId,
             lat = driverLoc.lat,
             lon = driverLoc.lon,
-            address = emptyAddr,
+            address = fromAddr,
             createdAt = now,
             updatedAt = now,
             merchantId = Just merchant.id,
