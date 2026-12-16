@@ -187,7 +187,7 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           distanceToPickupWithUnit = convertMetersToDistance nearbyReq.distanceUnit shownDistanceToPickup,
           durationToPickup = shownDurationToPickup,
           baseFare = roundToIntegral netBaseFare, -- net fare = gross fare - commission
-          baseFareWithCurrency = PriceAPIEntity (roundAmountByCurrency' nearbyReq.currency netBaseFare) nearbyReq.currency,
+          baseFareWithCurrency = PriceAPIEntity (roundAmountByCurrency nearbyReq.currency netBaseFare) nearbyReq.currency,
           customerExtraFee = roundToIntegral <$> customerExtraFee,
           customerExtraFeeWithCurrency = flip PriceAPIEntity searchTry.currency <$> customerExtraFee,
           fromLocation = convertDomainType searchRequest.fromLocation,

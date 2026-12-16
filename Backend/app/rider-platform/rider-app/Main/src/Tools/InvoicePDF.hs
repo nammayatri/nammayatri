@@ -36,7 +36,6 @@ import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.Process (readProcessWithExitCode)
 import System.Timeout (timeout)
-import Text.Printf (printf)
 
 -- import Kernel.External.Encryption (decrypt)
 
@@ -211,7 +210,8 @@ generateInvoiceHTML InvoiceData {..} =
       endDateIST = utcToIST endDate
       formattedStartDate = T.pack $ DT.formatTime DT.defaultTimeLocale "%b %-d" startDateIST
       formattedEndDate = T.pack $ DT.formatTime DT.defaultTimeLocale "%b %-d, %Y" endDateIST
-      formattedAmount = maybe "N/A" (\amt -> T.pack $ printf "%.2f" (fromRational (getHighPrecMoney amt) :: Double)) totalAmount
+      currency = maybe INR (.estimatedTotalFareWithCurrency.currency) (listToMaybe bookings)
+      formattedAmount = maybe "N/A" (highPrecMoneyToText . roundAmountByCurrency currency) totalAmount
       -- Escape all user-controlled data to prevent XSS
       safeCustomerName = escapeHtml customerName
       -- Logo section - only show if logoUrl is configured
@@ -303,9 +303,8 @@ generateRideCard booking =
       toAddress = maybe "Unknown" buildFullAddress $ getToLocationFromBooking booking
 
       -- Ride details - use actual computedPrice from ride (not estimated fare)
-      amount = case mbRide >>= (.computedPrice) of
-        Just price -> T.pack $ printf "%.0f" (fromIntegral price :: Double)
-        Nothing -> T.pack $ printf "%.0f" (fromIntegral booking.estimatedTotalFare :: Double) -- Fallback
+      price = fromMaybe booking.estimatedTotalFareWithCurrency (mbRide >>= (.computedPriceWithCurrency))
+      amount = highPrecMoneyToText (roundAmountByCurrency price.currency price.amount)
       driverName = maybe "N/A" (.driverName) mbRide
       vehicleNumber = maybe "N/A" (.vehicleNumber) mbRide
       rideId = maybe (T.take 10 $ getId booking.id) (.shortRideId.getShortId) mbRide

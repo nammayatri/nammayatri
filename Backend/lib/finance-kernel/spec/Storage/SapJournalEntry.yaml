@@ -55,6 +55,8 @@ SapJournalEntry:
   sqlType:
     glNumber: "text[]"
     glName: "text[]"
+    totalCreditAmount: double precision # numeric
+    totalDebitAmount: double precision # numeric
 
   constraints:
     id: PrimaryKey

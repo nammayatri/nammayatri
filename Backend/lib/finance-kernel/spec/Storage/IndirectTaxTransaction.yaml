@@ -7,6 +7,14 @@ imports:
   ActorType: Lib.Finance.Core.Types
 
 IndirectTaxTransaction:
+  sqlType:
+    cgstAmount: double precision # numeric
+    externalCharges: double precision # numeric
+    igstAmount: double precision # numeric
+    sgstAmount: double precision # numeric
+    taxableValue: double precision # numeric
+    totalGstAmount: double precision # numeric
+    totalTaxAmount: double precision # numeric
   tableName: indirect_tax_transaction
   derives: "Generic"
 

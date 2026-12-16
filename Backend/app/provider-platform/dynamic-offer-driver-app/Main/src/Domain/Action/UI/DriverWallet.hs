@@ -129,6 +129,7 @@ import qualified SharedLogic.Finance.WalletAccount as WA
 import qualified SharedLogic.Finance.WalletAutopay as WalletAutopay
 import SharedLogic.Finance.WalletPayout (WalletPayoutParams (..), computePayoutFee, ensureInstantPayoutAllowed, ensurePayoutsEnabled, instantPayoutAllowedFor, loadPayoutContext)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import SharedLogic.Payout.Bulk.Driver (runInstantPayout)
 import SharedLogic.Payout.RetimeScheduledBatchPayout (nextQueuedSweepRunAt)
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -169,7 +170,7 @@ getWalletBalance ::
     ) ->
     Environment.Flow DriverWallet.WalletBalanceResponse
   )
-getWalletBalance (mbPersonId, _merchantId, _mocId) = do
+getWalletBalance (mbPersonId, _merchantId, mocId) = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   let counterparty = counterpartyFromRole person.role
@@ -180,7 +181,7 @@ getWalletBalance (mbPersonId, _merchantId, _mocId) = do
   let dwc = transporterConfig.driverWalletConfig
       baseResponse =
         DriverWallet.WalletBalanceResponse
-          { currentBalance = roundAmountByCurrency' transporterConfig.currency currentBalance,
+          { currentBalance = roundAmountByCurrency transporterConfig.currency currentBalance,
             walletStage = Nothing,
             minimumBalance = Nothing,
             blockerEnforced = Nothing,
@@ -192,7 +193,7 @@ getWalletBalance (mbPersonId, _merchantId, _mocId) = do
     then pure baseResponse
     else do
       withdrawable <- getWithdrawableBalance person counterparty
-      let walletResponse = baseResponse {DriverWallet.withdrawableBalance = roundAmountByCurrency' transporterConfig.currency <$> withdrawable}
+      let walletResponse = baseResponse {DriverWallet.withdrawableBalance = roundAmountByCurrency transporterConfig.currency <$> withdrawable}
       mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
       tiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
       isLive <- WA.isDriverWalletSubscriptionCity transporterConfig
@@ -280,7 +281,7 @@ getWalletTransactions' ::
   Kernel.Prelude.Maybe DriverWallet.AggregationLevel ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.Flow DriverWallet.WalletSummaryResponse
-getWalletTransactions' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbAggBy mbFetchEarnings = do
+getWalletTransactions' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbAggBy mbFetchEarnings = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
@@ -405,7 +406,7 @@ walletTransactionsFor itemGroupsOf language canWithdraw classCfg counterparty ow
             aggregateWalletRows nameOf groupOf (isVatMerchant transporterConfig) accountIds cutoff rows
           -- PENDING ride holds are still inside the wallet balance; Redis offer holds are too.
           redeemableBalance = max 0 (eligibility.redeemableBalance - dbHoldBalance - offerHoldBalance)
-          rounded = roundAmountByCurrency' transporterConfig.currency
+          rounded = roundAmountByCurrency transporterConfig.currency
           roundedItems =
             map
               ( \item ->
@@ -906,7 +907,7 @@ getWalletTransactionHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.Flow DriverWallet.WalletTransactionHistoryResponse
-getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = do
+getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = withCityCurrencyRounding mocId $ do
   validateInput
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
@@ -1118,7 +1119,7 @@ getWalletLedgerHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.Flow DriverWallet.WalletLedgerEntriesResponse
-getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset mbEntityId = do
+getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset mbEntityId = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   now <- getCurrentTime
   let fromDate = fromMaybe (Data.Time.UTCTime (Data.Time.utctDay now) 0) mbFromDate
@@ -1412,10 +1413,10 @@ getWalletPayoutHistory ::
     Kernel.Prelude.Maybe Kernel.Prelude.Int ->
     Environment.Flow DriverWallet.PayoutHistoryResponse
   )
-getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mbLimit mbOffset = do
+getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mbLimit mbOffset = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
-  let rounded = roundAmountByCurrency' transporterConfig.currency
+  let rounded = roundAmountByCurrency transporterConfig.currency
   let statuses = fromMaybe [] mbStatuses
       limit = mbLimit
       offset = mbOffset

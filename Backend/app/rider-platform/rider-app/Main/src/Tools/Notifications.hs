@@ -854,7 +854,7 @@ notifyOnRideFareUpdated booking ride fare = do
     EmptyDynamicParam
     entity
     booking.tripCategory
-    [ ("fare", Price.showPriceWithRoundingWithoutCurrency fare),
+    [ ("fare", Price.highPrecMoneyToText $ Price.roundAmountByCurrency fare.currency fare.amount),
       ("currency", show fare.currency),
       ("driverName", ride.driverName)
     ]

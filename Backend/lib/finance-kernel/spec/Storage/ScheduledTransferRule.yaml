@@ -55,7 +55,7 @@ ScheduledTransferRule:
     updatedAt: UTCTime
 
   sqlType:
-    minimumAmount: numeric(30,2)
+    minimumAmount: numeric(30,2) # numeric
 
   default:
     isEnabled: "true"
