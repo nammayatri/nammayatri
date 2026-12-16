@@ -126,8 +126,11 @@ checkRoutePair integratedBPPConfig srcStopCode destStopCode
               numberOfStages = max 1 stage
             }
 
+-- A→B and B→A are one pair: processRoutePairs adds the reverse direction itself.
 uniqueRoutePairs :: [RoutePair] -> [RoutePair]
-uniqueRoutePairs = L.nubBy (\a b -> a.srcStopId == b.srcStopId && a.destStopId == b.destStopId)
+uniqueRoutePairs = L.nubBy (\a b -> stops a == stops b || stops a == swap (stops b))
+  where
+    stops pair = (pair.srcStopId, pair.destStopId)
 
 processRoutePairs :: DIBC.IntegratedBPPConfig -> [RoutePair] -> Environment.Flow ([Text], [RoutePair], Int)
 processRoutePairs integratedBPPConfig routePairs = do
@@ -227,6 +230,7 @@ saveStudentPassRoutes (mbPersonId, merchantId) detailsId req = do
     unless (details.lookupStatus == DSPD.LINKED) $ throwError StudentNotEligible
     record <- maybe (pure Nothing) QUMISStudentDetails.findById details.umisStudentDetailsId >>= fromMaybeM StudentNotEligible
     pass <- loadStudentPass merchantId req.passId
+    unless (pass.merchantOperatingCityId == details.merchantOperatingCityId) $ throwError (PassNotFound req.passId.getId)
     config <- studentPassConfigFromPass pass
     unless (isAllowedStudentStatus config record.currentStatusOfStudent) $ throwError StudentNotEligible
     (routeIds, savedPairs, stages, amount) <- routePairsFare config details.merchantOperatingCityId req.routePairs
@@ -268,7 +272,9 @@ verifyStudentPass thresholdMeters minMatchingStops studentRouteIds studentStops 
         else
           let isWithinThreshold bus user =
                 getMeters (highPrecMetersToMeters (distanceBetweenInMeters bus user)) <= getMeters thresholdMeters
-              matchingStopCount = length [() | bus <- busStops, user <- studentStops, isWithinThreshold bus user]
+              uniqueStudentStops = L.nubBy (\a b -> a.lat == b.lat && a.lon == b.lon) studentStops
+              matches = [(busIdx, userIdx) | (busIdx, bus) <- zip [0 :: Int ..] busStops, (userIdx, user) <- zip [0 :: Int ..] uniqueStudentStops, isWithinThreshold bus user]
+              matchingStopCount = min (length (L.nub (map fst matches))) (length (L.nub (map snd matches)))
            in if matchingStopCount >= minMatchingStops
                 then DPassVerifyTransaction.PARTIALLY_VERIFIED
                 else DPassVerifyTransaction.NOT_VERIFIED
@@ -348,7 +354,8 @@ data CachedUMISOption = CachedUMISOption
   { optionId :: Int,
     recordHash :: DbHash,
     student :: UMISStudentResp,
-    eligible :: Bool
+    eligible :: Bool,
+    fetchedAt :: Time.UTCTime
   }
   deriving (Generic, FromJSON, ToJSON)
 
@@ -368,6 +375,9 @@ recordLockKey recordHash = "StudentPass:RecordLock:" <> hashText recordHash
 withLock :: Text -> Int -> Environment.Flow a -> Environment.Flow a
 withLock key ttl action =
   Redis.whenWithLockRedisAndReturnValue key ttl action >>= either (const $ throwError StudentPassRequestInProgress) pure
+
+otpLockKey :: Id.Id DP.Person -> Text
+otpLockKey personId = "StudentPass:OtpLock:" <> personId.getId
 
 mobileChangesKey :: Id.Id DP.Person -> Text
 mobileChangesKey personId = "StudentPass:MobileChanges:" <> personId.getId
@@ -429,7 +439,7 @@ sendStudentPassOtp (mbPersonId, merchantId) req = do
   mobileHash <- getDbHash req.mobileNumber
   smsCfg <- asks (.smsCfg)
   otp <- maybe Utils.generateOTPCode pure ((show <$> useFakeSms smsCfg) <|> person.useFakeOtp)
-  Redis.setExp (otpKey person.id) (StudentPassOtp otp mobileHash 0) config.otpExpirySeconds
+  withLock (otpLockKey person.id) 10 $ Redis.setExp (otpKey person.id) (StudentPassOtp otp mobileHash 0) config.otpExpirySeconds
   SOTP.sendOTP SOTP.SMS otp person.id merchantId person.merchantOperatingCityId person.language (Just (fromMaybe "+91" person.mobileCountryCode)) (Just req.mobileNumber) Nothing Nothing Nothing Nothing
   pure Success
 
@@ -438,64 +448,70 @@ verifyStudentPassOtp :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> PassAPI.
 verifyStudentPassOtp (mbPersonId, merchantId) req = do
   (person, config) <- personAndUMISConfig mbPersonId merchantId
   mobileHash <- getDbHash req.mobileNumber
-  stored <- (Redis.get (otpKey person.id) :: Environment.Flow (Maybe StudentPassOtp)) >>= fromMaybeM StudentPassOtpNotVerified
-  unless (stored.mobileNumberHash == mobileHash) $ throwError StudentPassOtpNotVerified
-  when (stored.otp /= req.otp) $ do
-    checkSlidingWindowLimitWithOptions ("StudentPass:verifyOtp:" <> person.id.getId <> ":hitsCount") config.verifyOtpFailureRateLimit
-    let attempts = stored.attempts + 1
-    if attempts >= config.otpMaxAttempts
-      then Redis.del (otpKey person.id) >> throwError StudentPassOtpAttemptsExceeded
-      else do
-        Redis.setExp (otpKey person.id) (StudentPassOtp stored.otp stored.mobileNumberHash attempts) config.otpExpirySeconds
-        throwError StudentPassInvalidOtp
+  withLock (otpLockKey person.id) 10 $ do
+    stored <- (Redis.get (otpKey person.id) :: Environment.Flow (Maybe StudentPassOtp)) >>= fromMaybeM StudentPassOtpNotVerified
+    unless (stored.mobileNumberHash == mobileHash) $ throwError StudentPassOtpNotVerified
+    when (stored.otp /= req.otp) $ do
+      checkSlidingWindowLimitWithOptions ("StudentPass:verifyOtp:" <> person.id.getId <> ":hitsCount") config.verifyOtpFailureRateLimit
+      let attempts = stored.attempts + 1
+      remaining <- Redis.ttl (otpKey person.id)
+      when (remaining <= 0) $ Redis.del (otpKey person.id) >> throwError StudentPassOtpNotVerified
+      if attempts >= config.otpMaxAttempts
+        then Redis.del (otpKey person.id) >> throwError StudentPassOtpAttemptsExceeded
+        else do
+          Redis.setExp (otpKey person.id) (StudentPassOtp stored.otp stored.mobileNumberHash attempts) (fromIntegral remaining)
+          throwError StudentPassInvalidOtp
+    withLock (rowLockKey person.id) 10 $ verifiedRow config person merchantId mobileHash req.mobileNumber
+
+verifiedRow :: DMSC.UMISConfig -> DP.Person -> Id.Id DM.Merchant -> DbHash -> Text -> Environment.Flow PassAPI.StudentPassVerifyOtpResp
+verifiedRow config person merchantId mobileHash mobileNumber = do
   Redis.del (otpKey person.id)
-  withLock (rowLockKey person.id) 10 $ do
-    mbRow <- QStudentPassDetails.findByPersonId person.id
-    case mbRow of
-      Just row | row.mobileNumber.hash == mobileHash -> pure (PassAPI.StudentPassVerifyOtpResp row.id)
-      _ -> do
-        countMobileChange config person.id
-        now <- getCurrentTime
-        encryptedMobile <- encrypt req.mobileNumber
-        case mbRow of
-          Nothing -> do
-            rowId <- Utils.generateGUID
-            QStudentPassDetails.create
-              DSPD.StudentPassDetails
-                { id = rowId,
-                  personId = person.id,
-                  mobileNumber = encryptedMobile,
-                  lookupStatus = DSPD.OTP_VERIFIED,
-                  umisStudentDetailsId = Nothing,
-                  routePairs = [],
-                  applicableRouteIds = Nothing,
-                  numberOfStages = Nothing,
-                  merchantId = merchantId,
-                  merchantOperatingCityId = person.merchantOperatingCityId,
-                  createdAt = now,
-                  updatedAt = now
-                }
-            pure (PassAPI.StudentPassVerifyOtpResp rowId)
-          Just row -> do
-            releaseUMISRecord row
-            Redis.del (optionsKey row.id)
-            QStudentPassDetails.updateByPrimaryKey
-              row{DSPD.mobileNumber = encryptedMobile,
-                  DSPD.lookupStatus = DSPD.OTP_VERIFIED,
-                  DSPD.umisStudentDetailsId = Nothing,
-                  DSPD.routePairs = [],
-                  DSPD.applicableRouteIds = Nothing,
-                  DSPD.numberOfStages = Nothing,
-                  DSPD.updatedAt = now
-                 }
-            pure (PassAPI.StudentPassVerifyOtpResp row.id)
+  mbRow <- QStudentPassDetails.findByPersonId person.id
+  case mbRow of
+    Just row | row.mobileNumber.hash == mobileHash -> pure (PassAPI.StudentPassVerifyOtpResp row.id)
+    _ -> do
+      countMobileChange config person.id
+      now <- getCurrentTime
+      encryptedMobile <- encrypt mobileNumber
+      case mbRow of
+        Nothing -> do
+          rowId <- Utils.generateGUID
+          QStudentPassDetails.create
+            DSPD.StudentPassDetails
+              { id = rowId,
+                personId = person.id,
+                mobileNumber = encryptedMobile,
+                lookupStatus = DSPD.OTP_VERIFIED,
+                umisStudentDetailsId = Nothing,
+                routePairs = [],
+                applicableRouteIds = Nothing,
+                numberOfStages = Nothing,
+                merchantId = merchantId,
+                merchantOperatingCityId = person.merchantOperatingCityId,
+                createdAt = now,
+                updatedAt = now
+              }
+          pure (PassAPI.StudentPassVerifyOtpResp rowId)
+        Just row -> do
+          releaseUMISRecord row
+          Redis.del (optionsKey row.id)
+          QStudentPassDetails.updateByPrimaryKey
+            row{DSPD.mobileNumber = encryptedMobile,
+                DSPD.lookupStatus = DSPD.OTP_VERIFIED,
+                DSPD.umisStudentDetailsId = Nothing,
+                DSPD.routePairs = [],
+                DSPD.applicableRouteIds = Nothing,
+                DSPD.numberOfStages = Nothing,
+                DSPD.updatedAt = now
+               }
+          pure (PassAPI.StudentPassVerifyOtpResp row.id)
 
 -- Without a passId every option is eligible; routes, select and renewal still check the status.
 getUMISRecords :: (Maybe (Id.Id DP.Person), Id.Id DM.Merchant) -> Id.Id DSPD.StudentPassDetails -> Maybe (Id.Id DPass.Pass) -> Environment.Flow [PassAPI.StudentPassUMISOption]
 getUMISRecords (mbPersonId, merchantId) detailsId mbPassId = do
   (person, config) <- personAndUMISConfig mbPersonId merchantId
   checkSlidingWindowLimitWithOptions ("StudentPass:umisRecords:" <> person.id.getId <> ":hitsCount") config.umisRecordsRateLimit
-  mbPassConfig <- forM mbPassId $ \passId -> loadStudentPass merchantId passId >>= studentPassConfigFromPass
+  mbPassConfig <- forM mbPassId (loadStudentPass merchantId >=> studentPassConfigFromPass)
   httpTimeoutMs <- asks (.httpClientOptions.timeoutMs)
   withLock (rowLockKey person.id) (httpTimeoutMs `div` 1000 + 10) $ do
     row <- ownedRow person.id merchantId detailsId
@@ -519,10 +535,12 @@ getUMISRecords (mbPersonId, merchantId) detailsId mbPassId = do
       else do
         when (row.lookupStatus == DSPD.UMIS_NOT_FOUND) $
           QStudentPassDetails.updateByPrimaryKey row {DSPD.lookupStatus = DSPD.OTP_VERIFIED, DSPD.updatedAt = now}
-        cached <- forM (zip [0 ..] students) $ \(optionId, student) -> do
-          recordHash <- recordHashOf student.studentName row.mobileNumber.hash
-          let eligible = maybe True (\passConfig -> isAllowedStudentStatus passConfig student.currentStatusOfStudent) mbPassConfig
-          pure CachedUMISOption {optionId, recordHash, student, eligible}
+        hashed <- forM students $ \student -> (,student) <$> recordHashOf student.studentName row.mobileNumber.hash
+        let cached =
+              [ CachedUMISOption {optionId, recordHash, student, eligible, fetchedAt = now}
+                | (optionId, (recordHash, student)) <- zip [0 ..] (L.sortOn (hashText . fst) hashed),
+                  let eligible = maybe True (\passConfig -> isAllowedStudentStatus passConfig student.currentStatusOfStudent) mbPassConfig
+              ]
         cacheOptions row.id cached
         forM cached $ \option -> do
           linkStatus <- recordLinkStatus row option.recordHash
@@ -562,7 +580,8 @@ confirmUMISRecord (mbPersonId, merchantId) detailsId optionId = do
       mbRecord <- QUMISStudentDetails.findByRecordHash option.recordHash
       mbLinker <- maybe (pure Nothing) (QStudentPassDetails.findByUmisStudentDetailsId . Just . (.id)) mbRecord
       whenJust mbLinker $ \linker -> unless (linker.id == row.id) $ throwError StudentPassRecordAlreadyLinked
-      record <- upsertUMISRecord row option.recordHash option.student mbRecord
+      whenJust mbRecord $ \saved -> when (saved.lastFetchedAt > option.fetchedAt) $ throwError StudentPassOptionsExpired
+      record <- upsertUMISRecord row option.recordHash option.student option.fetchedAt mbRecord
       now <- getCurrentTime
       let sameRecord = row.umisStudentDetailsId == Just record.id
       unless sameRecord $ releaseUMISRecord row
@@ -576,8 +595,8 @@ confirmUMISRecord (mbPersonId, merchantId) detailsId optionId = do
            }
   pure Success
 
-upsertUMISRecord :: DSPD.StudentPassDetails -> DbHash -> UMISStudentResp -> Maybe DUMIS.UMISStudentDetails -> Environment.Flow DUMIS.UMISStudentDetails
-upsertUMISRecord row recordHash student mbRecord = do
+upsertUMISRecord :: DSPD.StudentPassDetails -> DbHash -> UMISStudentResp -> Time.UTCTime -> Maybe DUMIS.UMISStudentDetails -> Environment.Flow DUMIS.UMISStudentDetails
+upsertUMISRecord row recordHash student fetchedAt mbRecord = do
   now <- getCurrentTime
   emailId <- mapM encrypt student.emailId
   recordId <- maybe Utils.generateGUID (pure . (.id)) mbRecord
@@ -595,7 +614,7 @@ upsertUMISRecord row recordHash student mbRecord = do
             instituteId = student.instituteId,
             instituteName = student.instituteName,
             academicYearOfJoining = student.academicYearOfJoining,
-            lastFetchedAt = now,
+            lastFetchedAt = fetchedAt,
             merchantId = row.merchantId,
             merchantOperatingCityId = row.merchantOperatingCityId,
             createdAt = maybe now (.createdAt) mbRecord,
@@ -641,6 +660,7 @@ termFromRow :: DPassOverrideConfig.StudentPassConfig -> DSPD.StudentPassDetails 
 termFromRow config row = do
   stages <- row.numberOfStages & fromMaybeM StudentPassRoutesNotSet
   when (null row.routePairs) $ throwError StudentPassRoutesNotSet
+  when (length (uniqueRoutePairs row.routePairs) > config.maxRoutePairs) $ throwError (StudentPassTooManyRoutePairs config.maxRoutePairs)
   amount <- studentPassAmount config stages
   pure
     StudentPassTerm
@@ -689,8 +709,10 @@ resolveStudentPassTerm person pass = do
         then pure (Just record)
         else refreshRecord row record
     case mbRecord of
-      Just fresh | isAllowedStudentStatus config fresh.currentStatusOfStudent -> termFromRow config row
-      _ -> do
+      Just fresh
+        | isAllowedStudentStatus config fresh.currentStatusOfStudent -> termFromRow config row
+        | otherwise -> throwError StudentNotEligible
+      Nothing -> do
         QStudentPassDetails.updateByPrimaryKey row {DSPD.lookupStatus = DSPD.INELIGIBLE, DSPD.updatedAt = now}
         throwError StudentNotEligible
 
@@ -703,8 +725,9 @@ refreshRecord row record = do
     Left _ -> pure (Just record)
     Right students -> do
       hashed <- forM students $ \student -> (,student) <$> recordHashOf student.studentName row.mobileNumber.hash
+      now <- getCurrentTime
       forM (snd <$> find ((== record.recordHash) . fst) hashed) $ \student ->
-        upsertUMISRecord row record.recordHash student (Just record)
+        upsertUMISRecord row record.recordHash student now (Just record)
 
 -- One activation per saved route pair per IST day; a transaction is saved only when the bus is on the routes.
 activateStudentPass ::
@@ -717,8 +740,8 @@ activateStudentPass ::
 activateStudentPass purchasedPass istTime mbBusRouteCode routeStopMapping saveTransaction = do
   let today = Time.utctDay istTime
   payment <-
-    QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus (Just 1) (Just 0) purchasedPass.id [DPurchasedPass.Active] today
-      >>= fromMaybeM (PurchasedPassPaymentNotFound purchasedPass.id.getId) . listToMaybe
+    QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus Nothing Nothing purchasedPass.id [DPurchasedPass.Active] today
+      >>= fromMaybeM (PurchasedPassPaymentNotFound purchasedPass.id.getId) . find ((<= today) . (.startDate))
   routePairs <- payment.studentRoutePairs & fromMaybeM StudentPassRoutesNotSet
   when (null routePairs) $ throwError StudentPassRoutesNotSet
   passId <- payment.passId & fromMaybeM (PassNotFound purchasedPass.id.getId)
@@ -739,9 +762,11 @@ activateStudentPass purchasedPass istTime mbBusRouteCode routeStopMapping saveTr
     used <- fromMaybe 0 <$> (Redis.get countKey :: Environment.Flow (Maybe Int))
     when (used >= limit) $ throwError (StudentPassActivationLimitReached limit)
     when (status == DPassVerifyTransaction.NOT_VERIFIED) $ throwError StudentPassRouteNotAdherent
-    saveTransaction status
     void $ Redis.incr countKey
     Redis.expire countKey ttl
+    Utils.withTryCatch "StudentPass:activation" (saveTransaction status) >>= \case
+      Left err -> Redis.decr countKey >> throwM err
+      Right () -> pure ()
 
 -- Seconds until an hour after the next IST midnight; istTime is the IST wall clock as a UTCTime.
 activationTtl :: Time.UTCTime -> Int
