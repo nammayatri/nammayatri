@@ -198,6 +198,13 @@ in
           DASHBOARD_DB_PORT = toString ports.db-primary;
           CLICKHOUSE_PORT = toString ports.clickhouse;
           KAFKA_PORT = toString ports.kafka;
+          # KV drainers (rider-app-drainer-exe, dynamic-offer-driver-drainer-exe; the other services
+          # ignore these): one thread walks the 128 db-sync shards round-robin and blocks 100 ms on
+          # every empty shard, so a KV write took 10-25 s (tail: over a minute) to reach Postgres and
+          # every test step that reads a DB-only path (dashboard lists, invoice lists) polled for it.
+          # Eight threads with a 20 ms block bring a full pass under a second.
+          THREAD_PER_POD_COUNT = "8";
+          STREAM_BLOCK_TIME = "20";
           KAFKA_BROKER_PORT = toString ports.kafka;
           PASSETTO_SERVICE_PORT = toString ports.passetto-service;
           MOCK_SERVER_PORT = toString ports.mock-server;

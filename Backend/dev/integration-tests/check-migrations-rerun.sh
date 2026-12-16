@@ -17,6 +17,11 @@ for app in ${1:-rider-app dynamic-offer-driver-app}; do
   [ -d "$dir" ] || { echo "no such dir: $dir"; rc=1; continue; }
   for f in "$dir"/*.sql; do
     name=$(basename "$f")
+    if grep -qi "CONCURRENTLY" "$f"; then
+      echo "untested $app/$name (CREATE INDEX CONCURRENTLY cannot run inside a transaction; check it has IF NOT EXISTS)"
+      grep -qiE "CONCURRENTLY\s+IF NOT EXISTS" "$f" || { echo "           missing IF NOT EXISTS"; rc=1; }
+      continue
+    fi
     if out=$( { echo "BEGIN;"; cat "$f"; echo; cat "$f"; echo; echo "ROLLBACK;"; } | "${PSQL[@]}" 2>&1 ); then
       echo "ok       $app/$name"
     else

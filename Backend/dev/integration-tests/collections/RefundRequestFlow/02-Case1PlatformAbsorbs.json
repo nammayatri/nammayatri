@@ -2179,7 +2179,7 @@
             "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "var RT = ['RideRefund','RideFareRefund','RideFareRefundVAT','TollRefund','TollRefundVAT','ParkingRefund','ParkingRefundVAT','RideRefundDriverShare','RideRefundCommissionShare','RideFareRefundCommission','RideFareRefundCommissionVAT'];",
+              "var RT = ['RideRefund','RideFareRefund','RideFareRefundVAT','TollRefund','TollRefundVAT','ParkingRefund','ParkingRefundVAT','RideRefundDriverShare','RideRefundCommissionShare','RideFareRefundCommission','RideFareRefundCommissionVAT', 'WALLET_FARE_REFUND', 'WALLET_COMMISSION_REFUND', 'WALLET_TOLL_REFUND', 'WALLET_PARKING_REFUND']; /* the wallet API groups the raw legs into WALLET_* items since the Dec 2026 item-group bridge */",
               "var all = []; (d.groups || []).forEach(function(g){ (g.entries || []).forEach(function(e){ all.push(e); }); });",
               "var original = all.filter(function(e){ return RT.indexOf(e.itemReference) < 0; });",
               "var refunds = all.filter(function(e){ return RT.indexOf(e.itemReference) >= 0; });",
@@ -2252,8 +2252,8 @@
             "type": "text/javascript",
             "exec": [
               "function _u(t){ return pm.variables.replaceIn(t).replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
-              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Refund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0\"), method:'GET', header:{'token': pm.environment.get('dashboard_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
-              "function _neg(d){ return ((d && d.invoices) || []).filter(function(i){ return i.invoiceType === 'Refund'; }); }",
+              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0\"), method:'GET', header:{'token': pm.environment.get('dashboard_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
+              "function _neg(d){ return ((d && d.invoices) || []).filter(function(i){ return i.invoiceType === 'CommissionRefund'; }); }",
               "function _ok(d){ return true; }",
               "function _done(d, code){",
               "  pm.test('BPP finance invoice list 200', function(){ pm.expect(code).to.eql(200); });",
@@ -2274,7 +2274,7 @@
           }
         ],
         "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Refund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
           "host": [
             "{{baseURL_BPP_Dashboard_Internal}}"
           ],
@@ -2289,7 +2289,7 @@
           "query": [
             {
               "key": "invoiceType",
-              "value": "%22Refund%22"
+              "value": "%22CommissionRefund%22"
             },
             {
               "key": "issuedToType",

@@ -12,13 +12,13 @@ each collection onboards its own driver and rider and is API-only (no DB or Redi
 
 The rider's default card is the Stripe mock's `pm_card_captureFail` (authorizes, declines on capture). The
 ride is held at assign and authorized on the card; the settle after ride end (the city's `settleDelay`,
-60 s by default, run by the `RiderChargeDeadline` job) captures, is declined, and settles the holds anyway.
+60 s in prod, 5 s locally via feature migration 0106, run by the `RiderChargeDeadline` job) captures, is declined, and settles the holds anyway.
 The wallet goes negative by the fare and that negative balance is the rider's dues; nothing else records
 a due.
 
 Asserted in order:
 
-1. `rideBooking/list`: ride `paymentStatus = Failed` (polled up to ~2 min: settle delay + job loop).
+1. `rideBooking/list`: ride `paymentStatus = Failed` (polled; lands in ~15 s locally, 45 s guard).
 2. `payment/getDueAmount`: `totalDueAmount > 0`, the ride is itemised, `rideFareDue > 0`.
 3. A fresh search's `select2` is rejected with 400 and the message names the dues (the rider wallet
    class enforces its minimum: `finance_account_config.enforce_min_balance`).
@@ -46,7 +46,8 @@ Asserted in order:
 Pinned to one city with the `_suite_env` collection variable: `run-tests.sh rider-payment` skips it under
 the Helsinki environment and runs it only under `Local_NY_Bangalore.postman_environment.json`.
 
-Run: `./run-tests.sh rider-payment NY_Bangalore 02-BangaloreCashTerms`.
+Run: `./run-tests.sh rider-payment NY_Bangalore 02-BangaloreCashTerms`. Needs the master or prod config bundle
+imported: the prod_international bundle has no Bangalore fare or dispatch config, so the search returns no estimates there.
 
 ## Not covered here (follow-ups)
 

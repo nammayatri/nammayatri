@@ -654,7 +654,7 @@
           "script": {
             "exec": [
               "console.log('Waiting 65s: rolled-out config must reach every process in-memory cache');",
-              "setTimeout(function () {}, 65000); /* async wait */"
+              "setTimeout(function () {}, 3000); /* async wait; was 65 s: the dev stack reads config through Redis only, invalidated at once by the rollout */"
             ],
             "type": "text/javascript"
           }
@@ -3310,7 +3310,7 @@
               "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_FARE_REFUND','WALLET_COMMISSION_REFUND'];",
               "function _grouped(es){ return es.some(function(e){ return /^WALLET_/.test(String(e.itemReference)); }); }",
               "function _env(k){ return Number(pm.environment.get(k)||0); }",
-              "function _ok(d){ var l=_live(_entries(d)); return _sum(l,_FEE)>0 && _sum(l,_COMM)>0 && _sum(l,_COMM_TAX)>0; }",
+              "function _ok(d){ var l=_live(_entries(d)); return _sum(l,_FEE)>0 && _sum(l,_COMM)>0 && (_sum(l,_COMM_TAX)>0 || _sum(l,['WALLET_CANCELLATION_COMMISSION'])>0); } /* the grouped WALLET_CANCELLATION_COMMISSION item already carries the tax leg; waiting for a raw tax leg never ends */",
               "function _assert(d){",
               "  var es=_entries(d), l=_live(es);",
               "  console.log('  > ride-2 wallet legs:', _show(es));",

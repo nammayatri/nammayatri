@@ -2319,7 +2319,7 @@
             "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "var RT = ['RideRefund','RideFareRefund','RideFareRefundVAT','TollRefund','TollRefundVAT','ParkingRefund','ParkingRefundVAT','RideRefundDriverShare','RideRefundCommissionShare','RideFareRefundCommission','RideFareRefundCommissionVAT'];",
+              "var RT = ['RideRefund','RideFareRefund','RideFareRefundVAT','TollRefund','TollRefundVAT','ParkingRefund','ParkingRefundVAT','RideRefundDriverShare','RideRefundCommissionShare','RideFareRefundCommission','RideFareRefundCommissionVAT', 'WALLET_FARE_REFUND', 'WALLET_COMMISSION_REFUND', 'WALLET_TOLL_REFUND', 'WALLET_PARKING_REFUND']; /* the wallet API groups the raw legs into WALLET_* items since the Dec 2026 item-group bridge */",
               "var all = []; (d.groups || []).forEach(function(g){ (g.entries || []).forEach(function(e){ all.push(e); }); });",
               "var original = all.filter(function(e){ return RT.indexOf(e.itemReference) < 0; });",
               "var refunds = all.filter(function(e){ return RT.indexOf(e.itemReference) >= 0; });",
@@ -2470,7 +2470,7 @@
       "response": []
     },
     {
-      "name": "Assert BPP DRIVER refund invoice Paid/negative (Case-2, dashboard finance)",
+      "name": "Assert BPP DRIVER CommissionRefund invoice Draft/negative (Case-2, dashboard finance)",
       "event": [
         {
           "listen": "prerequest",
@@ -2488,15 +2488,15 @@
             "type": "text/javascript",
             "exec": [
               "function _u(t){ return pm.variables.replaceIn(t).replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
-              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Refund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0\"), method:'GET', header:{'token': pm.environment.get('dashboard_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
-              "function _neg(d){ return ((d && d.invoices) || []).filter(function(i){ return i.invoiceType === 'Refund' && Number(i.totalInvoiceValue) < 0; }); }",
+              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0\"), method:'GET', header:{'token': pm.environment.get('dashboard_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
+              "function _neg(d){ return ((d && d.invoices) || []).filter(function(i){ return i.invoiceType === 'CommissionRefund' && Number(i.totalInvoiceValue) < 0; }); }",
               "function _ok(d){ return _neg(d).length >= 1; }",
               "function _done(d, code){",
               "  var l = _neg(d);",
               "  console.log('BPP DRIVER refund invoices:', JSON.stringify(l.map(function(i){ return {n:i.invoiceNumber, st:i.invoiceStatus, total:i.totalInvoiceValue, to:i.counterpartyId}; })));",
               "  pm.test('BPP finance invoice list 200', function(){ pm.expect(code).to.eql(200); });",
-              "  pm.test('Case-2: exactly 1 driver-facing refund invoice(s)', function(){ pm.expect(l.length).to.eql(1); });",
-              "  pm.test('driver refund invoice Paid, negative, issued to the driver', function(){ l.forEach(function(i){ pm.expect(i.invoiceStatus).to.eql('Paid'); pm.expect(Number(i.totalInvoiceValue)).to.be.below(0); pm.expect(i.counterpartyType).to.eql('DRIVER'); pm.expect(i.counterpartyId).to.eql(pm.environment.get('driver_id')); }); });",
+              "  pm.test('Case-2: exactly 1 driver-facing CommissionRefund invoice (the commission rebate; no Refund invoice is issued to a driver)', function(){ pm.expect(l.length).to.eql(1); });",
+              "  pm.test('driver CommissionRefund invoice Draft (settled by the aggregated commission run), negative, issued to the driver', function(){ l.forEach(function(i){ pm.expect(i.invoiceStatus).to.eql('Draft'); pm.expect(Number(i.totalInvoiceValue)).to.be.below(0); pm.expect(i.counterpartyType).to.eql('DRIVER'); pm.expect(i.counterpartyId).to.eql(pm.environment.get('driver_id')); }); });",
               "}",
               "var _d0={}; try{ _d0=pm.response.json(); }catch(e){}",
               "if(_ok(_d0)){ _done(_d0, pm.response.code); } else { _get(10); }"
@@ -2513,7 +2513,7 @@
           }
         ],
         "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Refund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
           "host": [
             "{{baseURL_BPP_Dashboard_Internal}}"
           ],
@@ -2528,7 +2528,7 @@
           "query": [
             {
               "key": "invoiceType",
-              "value": "%22Refund%22"
+              "value": "%22CommissionRefund%22"
             },
             {
               "key": "issuedToType",

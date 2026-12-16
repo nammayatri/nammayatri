@@ -145,3 +145,26 @@ Newman reports those steps as `skipped`, not `failed`, so the collection still e
   against the local database: a migration that cannot run twice fails a config-sync replay and a retried deploy.
 - A collection pinned to one city declares `_suite_env` (a collection variable, e.g. `NY_Bangalore`); the
   generic flow runner skips it under every other environment file.
+
+## Rebuilding the local database from scratch
+
+`rm -rf data && , run-mobility-stack-dev` gives a schema-only database; the apps register every migration at
+start. Then `DEV=true python3 dev/config-sync/config_transfer.py import --from prod_international --to local`
+loads the config bundle and runs the feature migrations. One ordering gap remains: the after-release
+migrations that derive rows from config (rider 0006/0013/0014/0015: charge policies and wallet classes;
+driver 0015: driver wallet classes; the service-config seeds) already ran against an empty database, so
+after the import apply the after-release migrations once more with `psql -f` (they are re-runnable; see
+`check-migrations-rerun.sh`) and then re-run feature migrations 0106 and 0107. Apply `dev/local-testing-data/*.sql` (dashboard tokens,
+merchant access; test-context-api does this when it is running). Then restart rider-app, driver-app, the
+allocator and the rider scheduler: the per-merchant HTTP signature managers are built at startup from the
+merchant table, so a merchant imported after start fails every BECKN call with `HttpManagerNotFound`. Flush
+Redis as well so nothing the apps cached before the import survives, but flush BEFORE the schedulers come up (or
+restart `rider-app-scheduler-exe` and `driver-offer-allocator-exe` after the flush): the job streams'
+consumer groups (`Available_Jobs_Rider`/`myGroup_Rider`, `Available_Jobs`/`myGroup`, Redis cluster) are
+created only at scheduler startup, and without them every scheduled job (settle deadlines, no-show
+timers) sits in the stream unread while the apps log `NOGROUP`. Recreate by hand with
+`redis-cli -c -p 30001 XGROUP CREATE Available_Jobs_Rider myGroup_Rider 0 MKSTREAM` (same for `Available_Jobs myGroup`).
+
+The prod_international bundle carries the European cities only. Bangalore exists in that database as the dev
+seed's merchant city with no fare or dispatch config, so a suite pinned to `NY_Bangalore` needs the master or
+prod bundle imported instead.

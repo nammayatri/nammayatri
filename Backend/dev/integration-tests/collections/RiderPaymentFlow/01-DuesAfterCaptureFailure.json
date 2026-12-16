@@ -1366,7 +1366,7 @@
       "response": []
     },
     {
-      "name": "Fare settle fails at capture: ride paymentStatus Failed (poll up to ~2 min)",
+      "name": "Fare settle fails at capture: ride paymentStatus Failed (poll, ~15 s locally: 5 s settle delay + scheduler loop)",
       "event": [
         {
           "listen": "test",
@@ -1388,7 +1388,7 @@
               "  if (b) { pm.environment.set('customer_bookingId', b.id); }",
               "  if (r) { pm.environment.set('rideId', r.id); pm.environment.set('_dues_fare', String(r.totalFare && r.totalFare.amount !== undefined ? r.totalFare.amount : (r.totalFare || r.estimatedTotalFare || 0))); }",
               "}",
-              "_start(40, 3000);"
+              "_start(15, 3000); // 45 s guard: the local settle delay is 5 s (feature migration 0106) and the scheduler loop 5 s"
             ]
           }
         }
