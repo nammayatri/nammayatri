@@ -32,13 +32,14 @@ createMany = traverse_ create
 deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 deleteById id = do deleteWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findAllByMerchantId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> ([Domain.Types.Person.Role] -> m [Domain.Types.Person.Person])
+findAllByMerchantId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> [Domain.Types.Person.Role] -> m [Domain.Types.Person.Person]
 findAllByMerchantId merchantId role = do findAllWithDb [Se.And [Se.Is Beam.merchantId $ Se.Eq (Kernel.Types.Id.getId merchantId), Se.Is Beam.role $ Se.In role]]
 
 findAllByPersonIdsAndMerchantOpsCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.Types.Id.Id Domain.Types.Person.Person] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.Person.Person])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.Person.Person]
 findAllByPersonIdsAndMerchantOpsCityId id merchantOperatingCityId = do
   findAllWithKV
     [ Se.And
@@ -50,7 +51,8 @@ findAllByPersonIdsAndMerchantOpsCityId id merchantOperatingCityId = do
 findByEmailAndMerchant ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> m (Maybe Domain.Types.Person.Person))
+  Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  m (Maybe Domain.Types.Person.Person)
 findByEmailAndMerchant email merchantId = do findOneWithKV [Se.And [Se.Is Beam.email $ Se.Eq email, Se.Is Beam.merchantId $ Se.Eq (Kernel.Types.Id.getId merchantId)]]
 
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.Person.Person)
@@ -59,7 +61,9 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 findByIdAndRoleAndMerchantId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
-  (Domain.Types.Person.Role -> (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> m (Maybe Domain.Types.Person.Person)))
+  Domain.Types.Person.Role ->
+  Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  m (Maybe Domain.Types.Person.Person)
 findByIdAndRoleAndMerchantId id role merchantId = do
   findOneWithKV
     [ Se.And
@@ -72,40 +76,47 @@ findByIdAndRoleAndMerchantId id role merchantId = do
 findByIdentifierAndMerchant ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> m (Maybe Domain.Types.Person.Person))
+  Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  m (Maybe Domain.Types.Person.Person)
 findByIdentifierAndMerchant identifier merchantId = do findOneWithKV [Se.And [Se.Is Beam.identifier $ Se.Eq identifier, Se.Is Beam.merchantId $ Se.Eq (Kernel.Types.Id.getId merchantId)]]
 
-setIsNewFalse :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+setIsNewFalse :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 setIsNewFalse isNew id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.isNew isNew, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateClientFeatures :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe [Kernel.Prelude.Text] -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateCallPushToken :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
+updateCallPushToken callPushToken id = do
+  _now <- getCurrentTime
+  updateOneWithKV [Se.Set Beam.callPushToken callPushToken, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
+updateClientFeatures :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe [Kernel.Prelude.Text] -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateClientFeatures clientFeatures id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.clientFeatures clientFeatures, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateClientId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateClientId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateClientId clientId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.clientId clientId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateName :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateName :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateName firstName id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.firstName firstName, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateNyClubConsent :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateNyClubConsent :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateNyClubConsent nyClubConsent id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.nyClubConsent nyClubConsent, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateTotalEarnedCoins :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateTotalEarnedCoins :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateTotalEarnedCoins totalEarnedCoins id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.totalEarnedCoins totalEarnedCoins, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateUsedCoins :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateUsedCoins :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateUsedCoins usedCoins id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.usedCoins usedCoins, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateWhatsappNotificationEnrollStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.External.Whatsapp.Interface.Types.OptApiMethods ->
-  (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
 updateWhatsappNotificationEnrollStatus whatsappNotificationEnrollStatus id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.whatsappNotificationEnrollStatus whatsappNotificationEnrollStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -122,6 +133,7 @@ updateByPrimaryKey (Domain.Types.Person.Person {..}) = do
       Se.Set Beam.alternateMobileNumberHash (alternateMobileNumber <&> Kernel.External.Encryption.hash),
       Se.Set Beam.backendAppVersion backendAppVersion,
       Se.Set Beam.backendConfigVersion (fmap Kernel.Utils.Version.versionToText backendConfigVersion),
+      Se.Set Beam.callPushToken callPushToken,
       Se.Set Beam.clientBundleVersion (fmap Kernel.Utils.Version.versionToText clientBundleVersion),
       Se.Set Beam.clientConfigVersion (fmap Kernel.Utils.Version.versionToText clientConfigVersion),
       Se.Set Beam.clientManufacturer (clientDevice >>= Kernel.Types.Version.deviceManufacturer),

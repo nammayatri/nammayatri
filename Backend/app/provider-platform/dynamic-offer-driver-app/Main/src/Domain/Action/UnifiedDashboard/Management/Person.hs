@@ -87,7 +87,8 @@ postPersonCreate merchantShortId opCity req = do
             clientFeatures = Nothing,
             cloudType = Nothing, -- FIXME just to make it compiled
             operatorBadgeToken = Nothing,
-            acceptedPolicies = Nothing
+            acceptedPolicies = Nothing,
+            callPushToken = Nothing
           }
   QP.create person
   pure $ API.Types.UnifiedDashboard.Management.Person.CreatePersonResp {personId = Kernel.Types.Id.cast personId}

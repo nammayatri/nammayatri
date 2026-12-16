@@ -137,10 +137,11 @@ type SDKBasedCallAPI =
     :> "twillio"
     :> ( "accessToken"
            :> Header "token" RegToken
+           :> QueryParam "callPushToken" Text
            :> QueryParam "bapRideId" (Id SRide.Ride)
            :> MandatoryQueryParam "user" DCall.EntityType
            :> MandatoryQueryParam "deviceType" DeviceType
-           :> Get '[JSON] Kernel.Prelude.Text
+           :> Get '[JSON] DCall.CallTwillioAccessTokenRes
            :<|> "connectedEntityTwiml"
            :> MandatoryQueryParam "bapRideId" (Id SRide.Ride)
            :> MandatoryQueryParam "user" DCall.EntityType
@@ -200,12 +201,12 @@ sdkBasedCallHandler = getCallTwillioAccessToken :<|> getCallTwillioConnectedEnti
 
 -- | The login token is checked only when no ride id is given (registering outside a ride); with a
 -- ride id the endpoint behaves as before.
-getCallTwillioAccessToken :: Maybe RegToken -> Maybe (Id SRide.Ride) -> DCall.EntityType -> DeviceType -> FlowHandler Text
-getCallTwillioAccessToken mbToken mbRideId entity deviceType = withFlowHandlerAPI $ do
+getCallTwillioAccessToken :: Maybe RegToken -> Maybe Text -> Maybe (Id SRide.Ride) -> DCall.EntityType -> DeviceType -> FlowHandler DCall.CallTwillioAccessTokenRes
+getCallTwillioAccessToken mbToken mbCallPushToken mbRideId entity deviceType = withFlowHandlerAPI $ do
   mbCaller <- case mbRideId of
     Just _ -> pure Nothing
     Nothing -> Just <$> (mbToken & fromMaybeM (InvalidRequest "token is required when bapRideId is not given") >>= verifyPerson)
-  DCall.getCallTwillioAccessToken mbRideId mbCaller entity deviceType
+  DCall.getCallTwillioAccessToken mbRideId mbCaller mbCallPushToken entity deviceType
 
 getCallTwillioConnectedEntityTwiml :: Id SRide.Ride -> DCall.EntityType -> FlowHandler Text
 getCallTwillioConnectedEntityTwiml rideId entity = withFlowHandlerAPI $ DCall.getCallTwillioConnectedEntityTwiml rideId entity

@@ -255,6 +255,7 @@ postMultimodalParkingMarshalCreate mbApiKey req = do
                   frequentLocGeohashes = Just [],
                   liveActivityToken = Nothing,
                   busEtaPushToStartToken = Nothing,
+                  callPushToken = Nothing,
                   dateOfBirth = Nothing,
                   profilePicture = Nothing,
                   verificationChannel = Nothing,

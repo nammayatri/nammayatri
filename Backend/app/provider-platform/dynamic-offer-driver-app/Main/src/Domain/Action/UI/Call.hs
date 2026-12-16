@@ -31,6 +31,7 @@ module Domain.Action.UI.Call
     getCustomerMobileNumber,
     getDriverMobileNumber,
     getCallTwillioAccessToken,
+    CallTwillioAccessTokenRes (..),
     getCallTwillioConnectedEntityTwiml,
     addCampaignData,
     handleCallStatus,
@@ -519,16 +520,25 @@ type CallBAPConstraints m r c =
     Hedis.HedisLTSFlowEnv r
   )
 
+data CallTwillioAccessTokenRes = CallTwillioAccessTokenRes
+  { token :: Text,
+    previousCallPushToken :: Maybe Text
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
 -- | Twilio access token. With a ride id: that ride's party, as before. Without one: the verified
--- caller's own per-person identity, for registering outside a ride (app open, logout).
+-- caller's own per-person identity, for registering outside a ride (app open, logout). Without a
+-- ride id it also saves the push token of the phone asking and returns the one saved before it, if
+-- that was another phone, so the app removes that phone from Twilio before registering.
 getCallTwillioAccessToken ::
   ( Maybe (Id SRide.Ride) ->
     Maybe (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
+    Maybe Text ->
     EntityType ->
     DeviceType ->
-    Flow Text
+    Flow CallTwillioAccessTokenRes
   )
-getCallTwillioAccessToken mbRideId mbCaller entity deviceType = case mbRideId of
+getCallTwillioAccessToken mbRideId mbCaller mbCallPushToken entity deviceType = case mbRideId of
   Just rideId -> do
     ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
     booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
@@ -537,11 +547,15 @@ getCallTwillioAccessToken mbRideId mbCaller entity deviceType = case mbRideId of
         return booking.transactionId
       Domain.Action.UI.Call.DRIVER ->
         return $ if isJust booking.riderCallIdentity then generateTwillioCallerIdentity ride.driverId else ride.id.getId
-    getAccessToken entityId ride.merchantOperatingCityId
+    accessToken <- getAccessToken entityId ride.merchantOperatingCityId
+    pure CallTwillioAccessTokenRes {token = accessToken, previousCallPushToken = Nothing}
   Nothing -> do
     (personId, _, cityId) <- mbCaller & fromMaybeM (InvalidRequest "token is required when bppRideId is not given")
     unless (entity == Domain.Action.UI.Call.DRIVER) $ throwError (InvalidRequest "Only the DRIVER token can be issued without bppRideId")
-    getAccessToken (generateTwillioCallerIdentity personId) cityId
+    person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+    accessToken <- getAccessToken (generateTwillioCallerIdentity personId) cityId
+    previousPushToken <- syncCallPushToken person mbCallPushToken
+    pure CallTwillioAccessTokenRes {token = accessToken, previousCallPushToken = previousPushToken}
   where
     getAccessToken id cityId = do
       twillioCallConfig :: TwillioCallCfg <- getCfg cityId
@@ -554,6 +568,17 @@ getCallTwillioAccessToken mbRideId mbCaller entity deviceType = case mbRideId of
             TwillioCallConfig cfg -> return cfg
             _ -> throwError $ InternalError "Twillio configs not foung"
         _ -> throwError $ InternalError "Twillio configs not foung"
+
+-- | Saves the Twilio push token of the driver's phone and returns the one saved before it when it
+-- differs. Nothing is saved or returned when the app sends no token (older apps, or an iOS VoIP
+-- token that is not ready yet).
+syncCallPushToken :: Person.Person -> Maybe Text -> Flow (Maybe Text)
+syncCallPushToken person mbPushToken = case mbPushToken of
+  Just pushToken
+    | not (T.null pushToken) && person.callPushToken /= Just pushToken -> do
+      QPerson.updateCallPushToken (Just pushToken) person.id
+      pure person.callPushToken
+  _ -> pure Nothing
 
 getCallTwillioConnectedEntityTwiml ::
   ( Id SRide.Ride ->
