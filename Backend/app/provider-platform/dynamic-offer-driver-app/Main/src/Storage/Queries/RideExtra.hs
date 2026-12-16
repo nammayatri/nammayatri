@@ -661,7 +661,8 @@ data RideItem = RideItem
     rideDriverId :: Maybe (Id Person),
     rideSosId :: Maybe (Id SafetySos.Sos),
     rideDriverDeviatedFromRoute :: Maybe Bool,
-    rideSafetyAlertTriggered :: Maybe Bool
+    rideSafetyAlertTriggered :: Maybe Bool,
+    isDashboardRequest :: Maybe Bool
   }
 
 data RideItemV2 = RideItemV2
@@ -1050,6 +1051,7 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
               rideSosId = ride.sosId,
               rideDriverDeviatedFromRoute = ride.driverDeviatedFromRoute,
               rideSafetyAlertTriggered = Just ride.safetyAlertTriggered,
+              isDashboardRequest = Just booking.isDashboardRequest,
               ..
             }
 

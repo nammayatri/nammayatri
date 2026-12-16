@@ -379,6 +379,7 @@ types:
     - safetyAlertTriggered: Maybe Bool
     - gstAmount: Maybe HighPrecMoney
     - tdsAmount: Maybe HighPrecMoney
+    - isDashboardRequest: Maybe Bool
   RideListItemV2:
     - rideId: Id Ride
     - rideShortId: ShortId Ride

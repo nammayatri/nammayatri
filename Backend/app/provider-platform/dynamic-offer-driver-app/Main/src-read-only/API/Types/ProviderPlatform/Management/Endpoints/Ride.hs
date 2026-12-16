@@ -795,7 +795,8 @@ data RideListItem = RideListItem
     sosStatus :: Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosStatus,
     safetyAlertTriggered :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     gstAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
-    tdsAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
+    tdsAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    isDashboardRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
