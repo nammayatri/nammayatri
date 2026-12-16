@@ -16,12 +16,14 @@
 module App where
 
 import qualified Control.Concurrent.MVar as MVar
-import Data.Singletons (SingI)
+import qualified Control.Exception as E
+import Data.Singletons (SingI, fromSing)
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as Fields
 import Environment (Flow, HandlerCfg, HandlerEnv, buildHandlerEnv)
 import qualified Environment as Fields
 import "dynamic-offer-driver-app" Environment (AppCfg (..))
+import qualified EulerHS.Extra.IOProfile as EIOP
 import EulerHS.Interpreters (runFlow)
 import qualified EulerHS.Language as L
 import qualified EulerHS.Runtime as R
@@ -36,6 +38,7 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Beam.MerchantOperatingCity as Beam
 import Kernel.Storage.Esqueleto.Migration
 import Kernel.Storage.Queries.SystemConfigs as QSC
+import qualified Kernel.Tools.IOProfiler as IOP
 import Kernel.Types.Beckn.City (initCityMaps)
 import Kernel.Types.Error
 import Kernel.Types.Flow (runFlowR)
@@ -44,6 +47,7 @@ import Kernel.Utils.App (getPodName, handleLeft)
 import Kernel.Utils.Common
 import Kernel.Utils.Dhall
 import qualified Kernel.Utils.FlowLogging as L
+import Kernel.Utils.IOLogging (LoggerEnv (..))
 import Kernel.Utils.Servant.SignatureAuth
 import Lib.Scheduler
 import Lib.Scheduler.InMemManagement (withInMemManagement)
@@ -125,10 +129,29 @@ putJobHandlerInListWrapper ::
   JobHandlersList t ->
   JobHandlersList t
 putJobHandlerInListWrapper flowRt env jobHandler =
-  putJobHandlerInList $ \job -> liftIO $ do
+  putJobHandlerInList $ \job@Job {id = jobId, jobInfo = JobInfo {jobType}} -> liftIO $ do
     optionsLocal <- MVar.newMVar mempty
-    runFlowR flowRt {R._optionsLocal = optionsLocal} env $
-      ActorInfo.withJobIdActorInfoWrapper jobHandler job
+    let flowRt' = flowRt {R._optionsLocal = optionsLocal}
+    -- Per-job IO profile, only when IO_PROFILE_DIR is set (see Kernel.Tools.IOProfiler): one file per job,
+    -- named by job id, closed once the job and every fork it started have finished. The variable is read
+    -- once; sampling (IO_PROFILE_SAMPLE_EVERY) and the file cap (IO_PROFILE_MAX_FILES) apply to jobs too.
+    -- The profile covers the job handler only, not the scheduler around it (job lock, getTasksById,
+    -- registerExecutionResult and its reschedule/complete writes), hence "job-handler/" in the url.
+    -- Every job being run holds up to ~5 MB of events until it ends, and a scheduler batch runs many jobs at
+    -- once: for a perf run set IO_PROFILE_SAMPLE_EVERY so only one job in N is profiled.
+    mbProfiler <-
+      IOP.newIOProfilerFromEnv jobId.getId ("job-handler/" <> show (fromSing jobType)) $ \summary ->
+        runFlowR flowRt' env $ logTagInfo "IO_PROFILE" summary
+    case mbProfiler of
+      -- Not profiled (the default): exactly the path without profiling, no env copy and no 'finally'.
+      Nothing -> runFlowR flowRt' env $ ActorInfo.withJobIdActorInfoWrapper jobHandler job
+      Just profiler -> do
+        let env' = env {Fields.loggerEnv = env.loggerEnv {ioProfiler = Just profiler}}
+        ( runFlowR flowRt' env' $ do
+            L.setOptionLocal EIOP.IOProfileSinkKey (IOP.profilerSink profiler)
+            ActorInfo.withJobIdActorInfoWrapper jobHandler job
+          )
+          `E.finally` IOP.markResponded profiler
 
 allocatorHandle :: R.FlowRuntime -> HandlerEnv -> SchedulerHandle AllocatorJobType
 allocatorHandle flowRt env =
