@@ -2647,7 +2647,10 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
   -- the claim (else retries read RideRequestAlreadyAccepted for its 120s TTL) and, when no ride was created,
   -- voids the booking's holds and puts a scheduled booking back on the board.
   assignResult <- withTryCatch "acceptStaticOfferDriverRequest:assign" $ do
-    unless (booking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
+    -- the caller's booking may be older than the claim: a seat of a shared run that read the run before another seat's
+    -- accept finished would otherwise assign it again, to a second driver
+    currentBooking <- QBooking.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
+    unless (currentBooking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
     -- This accept's only cash-ride wallet check, before the booking leaves the board:
     -- initializeRide finds the hold it places and does not check again.
     reserveCashRideWalletForBooking transporterConfig driver booking mFleetOwnerId

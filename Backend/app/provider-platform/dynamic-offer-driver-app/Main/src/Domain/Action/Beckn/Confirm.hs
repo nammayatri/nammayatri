@@ -173,7 +173,7 @@ handler merchant req validatedQuote = do
   case validatedQuote of
     DriverQuote driver driverQuote -> handleDynamicOfferFlow isNewRider driver driverQuote booking riderDetails
     StaticQuote quote -> handleStaticOfferFlow isNewRider quote booking riderDetails
-    SharedRunQuote quote -> handleSharedRunFlow isNewRider quote booking riderDetails
+    SharedRunQuote quote -> handleSharedRunFlowOnce isNewRider quote booking riderDetails
     RideOtpQuote quote -> handleRideOtpFlow isNewRider quote booking riderDetails
     MeterRideQuote driver quote -> handleMeterRideFlow isNewRider driver quote booking riderDetails
   where
@@ -245,6 +245,14 @@ handler merchant req validatedQuote = do
           Redis.setExp otpKey True otpTtl
           return True
         Just _ -> return False
+
+    -- The seats of one run confirm at the same moment, each holding its own copy of the run. One seat at a time decides what
+    -- the run needs, on the run as it stands: else a later seat, still holding the copy from before the first seat gave the
+    -- run its driver, would give it to a second driver too.
+    handleSharedRunFlowOnce isNewRider quote seatBooking riderDetails =
+      Redis.withWaitAndLockRedis ("SharedRun:Handover:" <> seatBooking.id.getId) 60 50000 $ do
+        booking <- QRB.findById seatBooking.id >>= fromMaybeM (BookingNotFound seatBooking.id.getId)
+        handleSharedRunFlow isNewRider quote booking riderDetails
 
     -- A seat on a shared-route run confirms the run's booking (Domain.Action.Beckn.Init bound it to the run). The first
     -- seat gives the run its driver: the driver ops named in manual mode, else the vehicle bound to its route, else the
