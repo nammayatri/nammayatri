@@ -649,7 +649,8 @@ applyDraftChanges draftChange = do
                 isClosed = fromMaybe (fromMaybe False (existingSC <&> (.isClosed))) scDef.isClosed,
                 remainingActions = fromMaybe Nothing (existingSC <&> (.remainingActions)),
                 inclusionPoints = scDef.inclusionPoints,
-                maxSelection = scDef.maxSelection
+                maxSelection = scDef.maxSelection,
+                vehicleType = existingSC >>= (.vehicleType)
               }
       case existingSC of
         Just _ -> QServiceCategory.updateByPrimaryKey serviceCategory

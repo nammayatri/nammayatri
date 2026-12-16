@@ -11,6 +11,7 @@ module SharedLogic.TimeWindowBooking
     parkingHoldSeconds,
     overlaps,
     peakOverlap,
+    firstWithRoom,
     StayFilter (..),
     stayMatches,
     localDay,
@@ -149,6 +150,11 @@ parkingHoldSeconds = fromIntegral . max 0 . fromMaybe 300
 -- | An empty window (a stopped booking that never started) overlaps nothing.
 overlaps :: UTCTime -> UTCTime -> (UTCTime, UTCTime) -> Bool
 overlaps start end (s, e) = s < e && s < end && e > start
+
+-- | The first bay, in the given order, with a space left in [start, end) given its capacity and the windows holding it.
+-- A bay without a capacity is never full.
+firstWithRoom :: UTCTime -> UTCTime -> [(bay, Maybe Int, [(UTCTime, UTCTime)])] -> Maybe bay
+firstWithRoom start end bays = listToMaybe [bay | (bay, capacity, held) <- bays, maybe True (> peakOverlap start end held) capacity]
 
 -- | What a parking bookings request narrows the stays to besides dates, zone and entry status. Each part is independent and
 -- every part that is set must hold (AND), so a request can ask for any mix of them.
