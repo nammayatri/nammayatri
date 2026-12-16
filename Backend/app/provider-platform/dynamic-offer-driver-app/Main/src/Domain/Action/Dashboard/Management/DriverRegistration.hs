@@ -109,7 +109,7 @@ import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as DPlan
 import qualified Domain.Types.SubscriptionConfig as Fields
-import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKey (storedText, textAsReceived)
 import Domain.Types.TranslationKeys (DriverPushKey (..), TranslationKey (..))
 import qualified Domain.Types.VehicleCategory as DVCat
 import qualified Domain.Types.VehicleFitnessCertificate as DFC
@@ -2998,8 +2998,8 @@ fetchDocumentSmsTemplates merchantOpCityId language messageKey = do
   case mbMerchantMessage of
     Just mm -> pure ("", mm.message)
     Nothing -> do
-      mbTitle <- CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentDecision_Title messageKey)
-      mbBody <- CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentDecision_Body messageKey)
+      mbTitle <- storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentDecision_Title messageKey)
+      mbBody <- storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentDecision_Body messageKey)
       pure $ fromMaybe ("", "") ((,) <$> mbTitle <*> mbBody)
 
 fetchDocumentPushTemplates :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Lang.Language -> Maybe Lang.Language -> DMM.MessageKey -> m (Text, Text)
@@ -3570,7 +3570,7 @@ postDriverRegistrationOnboardingLink merchantShortId opCity driverId requestorId
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   (expiryHours, codeRes) <- SOnbCommon.generateOnboardingCode transporterConfig personId
   merchantMessage <-
-    QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCityId DMM.DRIVER_ONBOARDING_DEEPLINK_MESSAGE Nothing Nothing
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCityId DMM.DRIVER_ONBOARDING_DEEPLINK_MESSAGE Nothing Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId (show DMM.DRIVER_ONBOARDING_DEEPLINK_MESSAGE))
   linkTemplate <- merchantMessage.jsonData.var1 & fromMaybeM (InvalidRequest "Missing json_data.var1 link template for DRIVER_ONBOARDING_DEEPLINK_MESSAGE")
   link <- MessageBuilder.shortenOnboardingLink UrlShortner.DRIVER_ONBOARDING_LINK (expiryHours + 24) (T.replace (MessageBuilder.templateText "code") codeRes.code linkTemplate)

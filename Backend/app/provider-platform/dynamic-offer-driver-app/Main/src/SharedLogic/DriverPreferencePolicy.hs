@@ -44,6 +44,7 @@ import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
 import qualified Domain.Types.Person as Fields
+import Domain.Types.TranslationKey (storedText)
 import qualified Domain.Types.TranslationKeys as TK
 import qualified Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleRegistrationCertificate as Fields
@@ -249,7 +250,7 @@ valueToSave locks p sent = if isJust (lockedToggle locks p) then Nothing else se
 -- | Who manages a locked preference, in the driver's language (English when no translation row exists).
 managedByText :: PolicyFlow m r => Id MerchantOperatingCity -> Person -> TK.PreferenceLockMessage -> m Text
 managedByText cityId driver manager =
-  fromMaybe (TK.preferenceLockMessageText manager)
+  fromMaybe (TK.preferenceLockMessageText manager) . storedText
     <$> CQTranslations.findTextByKey (Just cityId) (fromMaybe ENGLISH driver.language) (TK.PreferenceLock_Message manager)
 
 -- | Upsert the lock row of a fleet or campaign. Dispatch and the driver APIs read it from there, so no driver is written.

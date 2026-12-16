@@ -61,6 +61,7 @@ import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
 import qualified Domain.Types.Person as Person
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (DocumentRejectReason (..), TranslationKey (..), documentRejectReasonText)
 import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.Vehicle as DV
@@ -865,7 +866,7 @@ textKeyName = T.concat . map capitalise . T.words . T.map (\c -> if Char.isAlpha
 -- | The document's display name in the reader's language, else English, else the raw type.
 translateDocumentType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> DVC.DocumentType -> m Text
 translateDocumentType merchantOpCityId language documentType =
-  fromMaybe (show documentType) <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (Document_Name documentType)
+  fromMaybe (show documentType) . storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (Document_Name documentType)
 
 -- | The keys of a stage's text read off its config: its hint, and each Do's/Don'ts and media
 -- item's title and text, named by its English title like a field's sample images.

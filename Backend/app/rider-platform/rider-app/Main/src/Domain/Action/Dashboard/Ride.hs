@@ -67,7 +67,7 @@ import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.SearchRequest as Fields
-import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKey (optionalTranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import Kernel.Beam.Functions as B
@@ -107,6 +107,7 @@ import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
+import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.Ride
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -425,7 +426,7 @@ rideInfo merchantId mbLanguage reqRideId = do
   person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
   mbOfferInfo <- getRideOfferInfo mbLanguage booking ride person
   translatedTierName <- forM booking.serviceTierName $ \tierName -> case mbLanguage of
-    Just language -> CQTranslations.findTranslatedTextOrOpsText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
+    Just language -> translatedTextWithFallback tierName <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
     Nothing -> pure (textAsReceived tierName)
   mbBCReason <-
     if ride.status == DRide.CANCELLED
@@ -537,7 +538,7 @@ getRideOfferInfo mbLanguage booking ride person =
         | otherwise -> (,Nothing) <$> getDiscountOfferStatus ride.id rideOffer.offerId
     let mbOffer = listToMaybe $ catMaybes [mbRideOffer, mbBookingOffer]
     translatedOfferTitle <- fmap join . forM mbOffer $ \offer -> case mbLanguage of
-      Just _ -> CQTranslations.findOptionalTranslatedText booking.merchantOperatingCityId mbLanguage (Offer_Title offer.offerId) offer.offerTitle
+      Just _ -> optionalTranslatedText offer.offerTitle <$> CQTranslations.findTextByKey booking.merchantOperatingCityId mbLanguage (Offer_Title offer.offerId)
       Nothing -> pure (textAsReceived <$> offer.offerTitle)
     pure
       Common.RideOfferInfo

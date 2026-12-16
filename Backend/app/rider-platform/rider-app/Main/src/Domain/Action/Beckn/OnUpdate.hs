@@ -815,12 +815,12 @@ onUpdate' = \case
         JM.updateJourneyChangeLogCounter journeyId
     Notify.notifyOnTripUpdate booking ride Nothing
   OUValidatedTollCrossedEventReq ValidatedTollCrossedEventReq {..} -> do
-    mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlowByKey booking.merchantOperatingCityId RiderPush_Ride_TollCrossed Nothing Nothing person.language booking.configInExperimentVersions
+    mbMerchantPN <- CPN.findMatchingMerchantPNByKey booking.merchantOperatingCityId RiderPush_Ride_TollCrossed Nothing Nothing person.language (Just booking.configInExperimentVersions)
     whenJust mbMerchantPN $ \merchantPN -> do
       let entityData = TN.NotifReq {title = merchantPN.title, message = merchantPN.body}
       TN.notifyPersonOnEvents person entityData merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)
   OUValidatedPhoneCallRequestEventReq ValidatedPhoneCallRequestEventReq {..} -> do
-    mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlowByKey booking.merchantOperatingCityId RiderPush_Ride_MissedCall Nothing Nothing person.language booking.configInExperimentVersions
+    mbMerchantPN <- CPN.findMatchingMerchantPNByKey booking.merchantOperatingCityId RiderPush_Ride_MissedCall Nothing Nothing person.language (Just booking.configInExperimentVersions)
     whenJust mbMerchantPN $ \merchantPN -> do
       let entityData = TN.NotifReq {title = merchantPN.title, message = merchantPN.body}
       TN.notifyPersonOnEvents person entityData merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)

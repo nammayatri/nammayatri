@@ -16,10 +16,11 @@ import qualified Domain.Types.FareBreakupInfo as Fields
 import Domain.Types.Invoice (InvoiceType, IssuedToType (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import EulerHS.Prelude hiding (id)
-import Kernel.External.Types (Language (ENGLISH))
+import Kernel.External.Types (Language)
 import Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
@@ -225,5 +226,5 @@ govtChargesTitle merchant booking = do
 rideEditChargeTitle :: Maybe Language -> CHB.Booking -> Flow Text
 rideEditChargeTitle mbLanguage booking =
   fromMaybe "Ride Edit Charge" <$> case booking.merchantOperatingCityId of
-    Just cityId -> CQTranslations.findTextByKey cityId (fromMaybe ENGLISH mbLanguage) FareBreakup_Title_RideEditCharge
+    Just cityId -> storedText <$> CQTranslations.findTextByKey cityId mbLanguage FareBreakup_Title_RideEditCharge
     Nothing -> pure Nothing

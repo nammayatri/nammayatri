@@ -68,7 +68,7 @@ import Domain.Types.Plan (ServiceNames (YATRI_SUBSCRIPTION))
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as DRD
 import qualified Domain.Types.ScheduledPayoutConfig as Fields
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import qualified Domain.Types.Vehicle as Fields
@@ -312,7 +312,7 @@ walletOwnerFor person transporterConfig = do
 -- | Gives a reference its item name in the reader's language, else the English name passed with it;
 -- the references are read here, each distinct one once.
 walletItemNamer :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Language -> [Text] -> Environment.Flow (Text -> Text -> TranslatedText)
-walletItemNamer mocId language refs = (\textOf ref -> textOf (Wallet_Item ref)) <$> CQTranslations.findTranslatedTexts (Just mocId) language (map Wallet_Item refs)
+walletItemNamer mocId language refs = (\texts ref english -> translatedTextWithFallback english (texts (Wallet_Item ref))) <$> CQTranslations.findTextsByKeys (Just mocId) language (map Wallet_Item refs)
 
 -- | 'walletRowItemName' in the reader's language: a gate fee showing its gate name keeps it, no key can stand in for it.
 translatedRowItemName :: (Text -> Text -> TranslatedText) -> Bool -> Text -> Maybe Text -> TranslatedText
@@ -324,7 +324,7 @@ walletItemGrouper :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.Merch
 walletItemGrouper mocId language mbGroups = do
   let groups = [(key, refs) | SubItems.FareBreakupNode key (SubItems.FareTags refs) <- fromMaybe [] mbGroups]
       groupKeyOfRef = Map.fromListWith (\_ firstKey -> firstKey) [(ref, key) | (key, refs) <- groups, ref <- refs]
-  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) <$> CQTranslations.findTranslatedTextByOpsKey (Just mocId) language key key)
+  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) . translatedTextWithFallback key <$> CQTranslations.findTextByKey (Just mocId) language (Untyped_Key key))
   pure $ \ref -> do
     key <- Map.lookup ref groupKeyOfRef <|> Map.lookup (Map.findWithDefault ref ref legacyReferenceTypes) groupKeyOfRef
     (key,) <$> Map.lookup key names
@@ -738,6 +738,7 @@ allWalletReferences =
     walletReferenceDiscounts,
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
+    walletReferenceNudgePayout,
     walletReferenceCustomerCancellationCharges,
     walletReferenceCommission,
     walletReferenceCancellationCommission,
@@ -819,6 +820,7 @@ referenceTypeToItemName isVat storedRef
   | ref == walletReferenceMinimumGuaranteeBonus = "Minimum Guarantee Bonus"
   | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
   | ref == walletReferenceOfferAmount = "Offer Amount"
+  | ref == walletReferenceNudgePayout = "Nudge Ride Payout"
   | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
   | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
   | ref == walletReferenceCommission = "Commission"

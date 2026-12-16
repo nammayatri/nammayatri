@@ -30,7 +30,8 @@ import Domain.Types.Person as DPerson
 import Domain.Types.Ride as DRide
 import Domain.Types.RideRelatedNotificationConfig
 import Domain.Types.RiderConfig
-import Domain.Types.TranslationKeys (RiderTranslationKey (..))
+import Domain.Types.TranslationKey (storedText)
+import Domain.Types.TranslationKeys (RiderPushKey (..), RiderTranslationKey (..))
 import qualified Kernel.External.Call.Interface.Types as Call
 import Kernel.External.Encryption (decrypt)
 import Kernel.External.Types (SchedulerFlow)
@@ -97,8 +98,8 @@ sendScheduledRideNotificationsToRider Job {id, jobInfo} = withLogTag ("JobId-" <
     -- The trip kind is named in the rider's language where its key has a row.
     formatMessageTransformer timeDiffFromUtc booking ride person (title, body) = do
       isRentalOrIntercity <- case booking.bookingDetails of
-        DB.RentalDetails _ -> CQTranslations.findTextByKeyWithFallback booking.merchantOperatingCityId person.language TripCategory_Name_Rental "Rental"
-        DB.InterCityDetails _ -> CQTranslations.findTextByKeyWithFallback booking.merchantOperatingCityId person.language TripCategory_Name_InterCity "InterCity"
+        DB.RentalDetails _ -> fromMaybe "Rental" . storedText <$> CQTranslations.findTextByKey booking.merchantOperatingCityId person.language TripCategory_Name_Rental
+        DB.InterCityDetails _ -> fromMaybe "InterCity" . storedText <$> CQTranslations.findTextByKey booking.merchantOperatingCityId person.language TripCategory_Name_InterCity
         _ -> pure ""
       let formattedTitle = T.replace "{#isRentalOrIntercity#}" isRentalOrIntercity title
           rideStartOtp = if fromMaybe False ride.enableOtpLessRide then "" else ride.otp
@@ -158,7 +159,7 @@ sendCommunicationToCustomer SendCommunicationToCustomerReq {..} = do
       callStatus <- buildCallStatus callStatusId exotelResponse
       QCallStatus.create callStatus
     PN -> do
-      merchantPN <- CPN.findMatchingMerchantPNInRideFlow merchantOperatingCityId notificationKey Nothing Nothing person.language configInExperimentVersions >>= fromMaybeM (MerchantPNNotFound merchantOperatingCityId.getId notificationKey)
+      merchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId (RiderPush_Untyped notificationKey) Nothing Nothing person.language (Just configInExperimentVersions) >>= fromMaybeM (MerchantPNNotFound merchantOperatingCityId.getId notificationKey)
       (title, message) <- messageTransformer person (merchantPN.title, merchantPN.body)
       notifyPersonOnEvents person NotifReq {title, message} merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)
     SMS -> do

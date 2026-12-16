@@ -145,7 +145,8 @@ import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
 import qualified Domain.Types.RegistrationToken as Fields
 import qualified Domain.Types.Ride as SRide
-import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKey (textAsReceived, translatedTextWithFallback)
+import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.Vehicle as DVehicle (Vehicle (..))
@@ -729,10 +730,10 @@ getDriverBlockReasonList _ _ = do
   DBR.findAll >>= mapM convertToCommon
 
 -- | Block reasons are ops-configured rows: their text is looked up by the row's reasonCode
---   as the ops key, with the stored text as the fallback.
+--   as an untyped key ('Untyped_Key'), with the stored text as the fallback.
 convertToCommon :: DBR.DriverBlockReason -> Flow Common.BlockReason
 convertToCommon res = do
-  blockReason <- traverse (CQTranslations.findTranslatedTextByOpsKey Nothing ENGLISH res.reasonCode.getId) res.blockReason
+  blockReason <- traverse (\fallback -> translatedTextWithFallback fallback <$> CQTranslations.findTextByKey Nothing ENGLISH (Untyped_Key res.reasonCode.getId)) res.blockReason
   pure
     Common.BlockReason
       { reasonCode = cast res.reasonCode,

@@ -21,7 +21,7 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.RefundRequest as DRefundRequest
 import qualified Domain.Types.Ride
 import qualified Domain.Types.RideStatus
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Types.VehicleCategory as DV
 import qualified Environment
@@ -709,7 +709,7 @@ defaultRefundDescriptionOf description = find ((== description) . snd) (map defa
 -- reader's language, a typed one as typed.
 refundDescriptionText :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Maybe Language -> Text -> Environment.Flow TranslatedText
 refundDescriptionText merchantOperatingCityId mbLanguage description = case defaultRefundDescriptionOf description of
-  Just (key, english) -> CQTranslations.findTranslatedText merchantOperatingCityId mbLanguage key english
+  Just (key, english) -> translatedTextWithFallback english <$> CQTranslations.findTextByKey merchantOperatingCityId mbLanguage key
   Nothing -> pure (textAsReceived description)
 
 -- | Per-component fare+tax breakdown for a ride — the refundable options feeding

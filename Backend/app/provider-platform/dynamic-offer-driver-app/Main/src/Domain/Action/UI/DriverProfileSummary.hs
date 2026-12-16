@@ -22,6 +22,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DR
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.Vehicle (VehicleAPIEntity)
@@ -192,6 +193,6 @@ getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
     makeBadge :: (CacheFlow m r, EsqDBFlow m r) => Maybe Language -> FeedbackBadge -> m DriverInfo.Badges
     makeBadge language fBadge = do
       name <- case fBadge.badgeKey of
-        Just badgeKey -> fromMaybe fBadge.badge <$> CQTranslations.findTextByKey (Just mocId) (fromMaybe ENGLISH language) (FeedbackBadge_Name badgeKey)
+        Just badgeKey -> fromMaybe fBadge.badge . storedText <$> CQTranslations.findTextByKey (Just mocId) (fromMaybe ENGLISH language) (FeedbackBadge_Name badgeKey)
         Nothing -> pure fBadge.badge
       pure DriverInfo.Badges {badgeName = name, badgeCount = fBadge.badgeCount}

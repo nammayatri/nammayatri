@@ -76,7 +76,7 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as Fields
 import qualified Domain.Types.StopInformation as DSI
-import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKey (storedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (EarningsLabel (Adjustments), TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import qualified Domain.Types.Vehicle as Fields
@@ -901,7 +901,7 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
   -- stored; a badge without a key is the text the rider platform sent.
   translatedTierName <- DRideCommon.translatedTierName mbLanguage booking
   translatedBadges <- forM feedbacks $ \feedback -> case (,) <$> mbLanguage <*> feedback.badgeKey of
-    Just (language, badgeKey) -> CQTranslations.findTranslatedText (Just merchantOpCityId) language (FeedbackBadge_Name badgeKey) feedback.badge
+    Just (language, badgeKey) -> translatedTextWithFallback feedback.badge <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (FeedbackBadge_Name badgeKey)
     Nothing -> pure (textAsReceived feedback.badge)
   mbBapName <- if hasGroup Common.BUYER_APP then getBapName booking.bapId else pure Nothing
   mbPaymentCollectedBy <- if hasGroup Common.PAYMENT then getPaymentCollectedBy booking else pure Nothing
@@ -1314,7 +1314,7 @@ chargeGroups :: Language -> SRB.Booking -> DRide.Ride -> Maybe DFP.FareParameter
 chargeGroups language booking ride finalFareParams mbCancellationDues mbTransporterConfig groupsConfig = do
   labels <- DRideCommon.fetchEarningsLabels ride.merchantOperatingCityId language
   mbFullFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
-  adjustmentsTitle <- CQTranslations.findTextByKey (Just ride.merchantOperatingCityId) language (Earnings_Label Adjustments)
+  adjustmentsTitle <- storedText <$> CQTranslations.findTextByKey (Just ride.merchantOperatingCityId) language (Earnings_Label Adjustments)
   let mbTaxRates = DRideCommon.rideDriverTaxRates booking mbFullFarePolicy mbTransporterConfig
       (customerBearsCharge, driverBearsCharge) = DRideCommon.paymentChargeBearers ride.paymentChargeBearer
   estimatedEarnings <- DRideCommon.buildBookingEarnings language labels booking (Just groupsConfig) mbTaxRates

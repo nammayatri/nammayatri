@@ -53,6 +53,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.Ride as DTR
 import qualified Domain.Types.RideStatus as SRide
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTC
 import Environment
@@ -773,7 +774,7 @@ requestOneWayStopChange personId merchantId booking details maxStops minDistance
     throwStopChangeError :: (Text -> StopChangeError) -> RiderTranslationKey -> Text -> Flow a
     throwStopChangeError mkError key english = do
       person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-      CQTranslations.findTextByKeyWithFallback booking.merchantOperatingCityId person.language key english >>= throwError . mkError
+      CQTranslations.findTextByKey booking.merchantOperatingCityId person.language key >>= throwError . mkError . fromMaybe english . storedText
 
     buildCheckedStop merchant stopReq = do
       validateStopCity booking stopReq merchant
