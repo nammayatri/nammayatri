@@ -1139,8 +1139,6 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
   let measuredDuration = ride.tripStartTime <&> \startTime -> roundToIntegral $ diffUTCTime tripEndTime startTime
       actualDuration = if useEstimatedDuration then booking.estimatedDuration <|> measuredDuration else measuredDuration
   pickupDropOutsideOfThreshold <- isDropOutsideOfThreshold booking tripEndPoint thresholdConfig
-  -- Preview only reads the flag; the ride is stamped once, at end ride.
-  whenEndRideMode mode $ QRide.updatePassedThroughDestination ride.id passedThroughDrop
   let rcfg = RD.mkRecomputeConfig thresholdConfig
   let notAllowedComponents =
         if useEstimatedDuration || DTC.isOdometerReadingsRequired booking.tripCategory
@@ -1167,7 +1165,8 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
       then getFarePolicyOnEndRide pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration (getCoordinates tripEndPoint) booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
       else getFarePolicyByEstOrQuoteId pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
   -- The fare policy the ride was finally billed with is recorded only when it is actually billed (end ride).
-  whenEndRideMode mode $ QRide.updateFinalFarePolicyId (Just farePolicy.id) ride.id
+  -- Preview only reads the drop flag; both are stamped once, at end ride, in a single write.
+  whenEndRideMode mode $ QRide.updatePassedThroughDestinationAndFinalFarePolicyId ride.id passedThroughDrop farePolicy.id
   if farePolicy.disableRecompute == Just True && not endedAtPickup
     then return (fromMaybe 0 booking.estimatedDistance, booking.estimatedFare, Nothing, Just farePolicy)
     else do
