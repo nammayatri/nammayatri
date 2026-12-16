@@ -615,6 +615,7 @@ postShuttleSubscribe (mbPersonId, merchantId) req = do
         benefitType = Nothing,
         benefitValue = Nothing,
         currentPaymentOrderId = Nothing,
+        savedJourneys = Nothing,
         deviceId = "mock-device",
         deviceSwitchCount = 0,
         endDate = lastDay,

@@ -9,6 +9,7 @@ where
 
 import qualified API.Types.UI.Pass
 import qualified Control.Lens
+import qualified Data.Maybe
 import qualified Data.Text
 import qualified Data.Time
 import qualified Domain.Action.UI.Pass
@@ -236,9 +237,29 @@ type API =
     :> Post
          '[JSON]
          Kernel.Types.APISuccess.APISuccess
+    :<|> TokenAuth
+    :> "onePass"
+    :> Capture
+         "purchasedPassId"
+         (Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass)
+    :> Get
+         '[JSON]
+         (Data.Maybe.Maybe API.Types.UI.Pass.OnePassAPIEntity)
+    :<|> TokenAuth
+    :> "onePass"
+    :> Capture
+         "purchasedPassId"
+         (Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass)
+    :> "savedJourneys"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.Pass.SetSavedJourneysReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
-handler = getMultimodalPassAvailablePasses :<|> postMultimodalPassSelect :<|> postMultimodalPassCalculateFare :<|> postMultimodalPassV2Select :<|> getMultimodalPassList :<|> postMultimodalPassVerify :<|> postMultimodalPassSwitchDeviceId :<|> getMultimodalPassTransactions :<|> getMultimodalPassFrfsStatistics :<|> postMultimodalPassActivateToday :<|> postMultimodalPassUploadProfilePicture :<|> postMultimodalPassUploadProfilePictureV1 :<|> getMultimodalPassPhoto :<|> postMultimodalPassSetPrefSrcAndDest
+handler = getMultimodalPassAvailablePasses :<|> postMultimodalPassSelect :<|> postMultimodalPassCalculateFare :<|> postMultimodalPassV2Select :<|> getMultimodalPassList :<|> postMultimodalPassVerify :<|> postMultimodalPassSwitchDeviceId :<|> getMultimodalPassTransactions :<|> getMultimodalPassFrfsStatistics :<|> postMultimodalPassActivateToday :<|> postMultimodalPassUploadProfilePicture :<|> postMultimodalPassUploadProfilePictureV1 :<|> getMultimodalPassPhoto :<|> postMultimodalPassSetPrefSrcAndDest :<|> getOnePass :<|> postOnePassSavedJourneys
 
 getMultimodalPassAvailablePasses ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -373,3 +394,20 @@ postMultimodalPassSetPrefSrcAndDest ::
   API.Types.UI.Pass.SetPassPrefSrcAndDestReq ->
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postMultimodalPassSetPrefSrcAndDest auth purchasedPassId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postMultimodalPassSetPrefSrcAndDest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassId req
+
+getOnePass ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass ->
+  Environment.FlowHandler (Data.Maybe.Maybe API.Types.UI.Pass.OnePassAPIEntity)
+getOnePass auth purchasedPassId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.getOnePass (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassId
+
+postOnePassSavedJourneys ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass ->
+  API.Types.UI.Pass.SetSavedJourneysReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postOnePassSavedJourneys auth purchasedPassId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Pass.postOnePassSavedJourneys (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) purchasedPassId req

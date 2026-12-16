@@ -1,0 +1,454 @@
+{-
+ Copyright 2022-23, Juspay India Pvt Ltd
+
+ This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License
+
+ as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. This program
+
+ is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+
+ or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. You should have received a copy of
+
+ the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+-}
+
+-- | The One Pass points purse: prepaid ticket value held in the finance kernel's ledger, 1 point = 1 INR.
+--
+-- One purse per @purchased_pass@ (its @subLedger@), so a renewal credits the same account and unused
+-- points roll over. Redemption is keyed by search id: 'holdForSearches' reserves (PENDING), 'settleHold'
+-- spends once the ticket exists, 'voidHold' releases when no ticket was issued, 'reverseSettled' credits
+-- back a ticket that went away. Postings are idempotent on the kernel's leg rule.
+module SharedLogic.Finance.PassPoints
+  ( findPointsAccount,
+    purseAvailable,
+    grantPoints,
+    spendableStatuses,
+    isTermSpendable,
+    isTermGranted,
+    HoldError (..),
+    holdForSearches,
+    hasReservationForSearch,
+    liveRedemption,
+    settleHold,
+    voidHold,
+    reverseSettled,
+  )
+where
+
+import qualified Domain.Types.FRFSSearch as DFRFSSearch
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Person as DP
+import qualified Domain.Types.PurchasedPass as DPurchasedPass
+import qualified Domain.Types.PurchasedPassPayment as DPPP
+import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Types.Id
+import Kernel.Utils.Common
+import Lib.Finance.Account.Interface (AccountInput (..))
+import Lib.Finance.Account.Service (getOrCreateAccount)
+import qualified Lib.Finance.AccountConfig as FinanceConfig
+import qualified Lib.Finance.Balance as FinanceBalance
+import qualified Lib.Finance.Core.Types as Finance
+import Lib.Finance.Domain.Types.Account (Account (..), AccountType (..), CounterpartyType (..))
+-- EntryType named constructor-by-constructor: a wildcard would bring in Revenue and Expense, which
+-- collide with AccountType's.
+import Lib.Finance.Domain.Types.LedgerEntry (EntryStatus (PENDING, SETTLED, VOIDED), EntryType (LiabilityCreated, LiabilitySettled), LedgerEntry (..))
+import Lib.Finance.Error.Types (AccountErrorCode (..), FinanceError (..))
+import Lib.Finance.Ledger.Interface (LedgerEntryInput (..))
+import qualified Lib.Finance.Ledger.Service as LedgerService
+import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
+import qualified Lib.Finance.Storage.Queries.Account as QFAccount
+
+-- | Reference id is the @purchased_pass_payment@ id, so each purchase grants once however often its
+-- webhook replays.
+onePassGrantRefType :: Text
+onePassGrantRefType = "OnePassGrant"
+
+-- | Reference id is the search id: a search exists before its booking, so a whole selection can be
+-- reserved before any ticket is issued, and @on_confirm@ settles by @booking.searchId@.
+onePassRedemptionRefType :: Text
+onePassRedemptionRefType = "OnePassRedemption"
+
+pointsAccountInput :: Text -> Id DP.Person -> Id DPurchasedPass.PurchasedPass -> Currency -> AccountInput
+pointsAccountInput merchantId personId purchasedPassId currency =
+  AccountInput
+    { accountType = RideCredit,
+      counterpartyType = Just RIDER,
+      counterpartyId = Just personId.getId,
+      subLedger = Just purchasedPassId.getId,
+      currency = currency,
+      merchantId = merchantId
+    }
+
+-- | Read-only: the search path must not create an account (a write and a lock on a hot read).
+findPointsAccount ::
+  (BeamFlow.BeamFlow m r) =>
+  Text ->
+  Id DP.Person ->
+  Id DPurchasedPass.PurchasedPass ->
+  m (Maybe Account)
+findPointsAccount merchantId personId purchasedPassId =
+  QFAccount.findByMerchantCounterpartyAndTypeAndSubLedger
+    merchantId
+    (Just RIDER)
+    (Just personId.getId)
+    RideCredit
+    (Just purchasedPassId.getId)
+
+-- | Only the grant path may create the purse.
+getOrCreatePointsAccount ::
+  (BeamFlow.BeamFlow m r) =>
+  Text ->
+  Id DP.Person ->
+  Id DPurchasedPass.PurchasedPass ->
+  Currency ->
+  m (Either FinanceError Account)
+getOrCreatePointsAccount merchantId personId purchasedPassId currency =
+  getOrCreateAccount (pointsAccountInput merchantId personId purchasedPassId currency)
+
+-- | Redeemed points recognise revenue: a prepaid liability being consumed.
+pointsCreditAccount ::
+  (BeamFlow.BeamFlow m r) =>
+  Text ->
+  Currency ->
+  m (Either FinanceError Account)
+pointsCreditAccount merchantId currency =
+  getOrCreateAccount
+    AccountInput
+      { accountType = Revenue,
+        counterpartyType = Just SELLER,
+        counterpartyId = Just merchantId,
+        subLedger = Nothing,
+        currency = currency,
+        merchantId = merchantId
+      }
+
+availablePointsCacheKey :: Id DPurchasedPass.PurchasedPass -> Text
+availablePointsCacheKey purchasedPassId = "OnePass:Available:" <> purchasedPassId.getId
+
+availablePointsCacheTtl :: Redis.ExpirationTime
+availablePointsCacheTtl = 60
+
+-- | Called after every posting. A failure only costs a stale read until the TTL; postings never read
+-- the cache.
+invalidateAvailablePointsCache ::
+  (MonadFlow m, Redis.HedisFlow m r) =>
+  Id DPurchasedPass.PurchasedPass ->
+  m ()
+invalidateAvailablePointsCache purchasedPassId =
+  void . withTryCatch "PassPoints:invalidateAvailablePointsCache" $
+    Redis.del (availablePointsCacheKey purchasedPassId)
+
+-- | Balance less every hold in flight, read through the cache. Never decide a posting on this: the hold
+-- path reads 'uncachedAvailablePoints' under the pass's lock.
+availablePoints ::
+  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
+  Id DPurchasedPass.PurchasedPass ->
+  Account ->
+  m HighPrecMoney
+availablePoints merchantOperatingCityId purchasedPassId account = do
+  cached <- withTryCatch "PassPoints:availablePoints:cacheRead" (Redis.safeGet key)
+  case cached of
+    Right (Just balance) -> pure balance
+    _ -> do
+      balance <- uncachedAvailablePoints merchantOperatingCityId account
+      void . withTryCatch "PassPoints:availablePoints:cacheWrite" $
+        Redis.setExp key balance availablePointsCacheTtl
+      pure balance
+  where
+    key = availablePointsCacheKey purchasedPassId
+
+uncachedAvailablePoints ::
+  (BeamFlow.BeamFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
+  Account ->
+  m HighPrecMoney
+uncachedAvailablePoints merchantOperatingCityId account =
+  (.available) <$> FinanceBalance.getBalanceAmountsWith [] merchantOperatingCityId.getId account []
+
+-- | Spendable points of a pass's purse; 'Nothing' until its first grant lands.
+purseAvailable ::
+  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r) =>
+  Text ->
+  Id DP.Person ->
+  Id DMOC.MerchantOperatingCity ->
+  Id DPurchasedPass.PurchasedPass ->
+  m (Maybe HighPrecMoney)
+purseAvailable merchantId personId merchantOperatingCityId purchasedPassId =
+  findPointsAccount merchantId personId purchasedPassId
+    >>= traverse (availablePoints merchantOperatingCityId purchasedPassId)
+
+-- | Credit the purse with what the term was bought for. The amount is the term's own @amount@, never a
+-- configured figure, so granted always equals paid. Idempotent on the term id; a renewal is a new term
+-- and grants again into the same purse.
+grantPoints ::
+  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  -- | The row's @granted_points@; 'Nothing' grants what the term was bought for.
+  Maybe HighPrecMoney ->
+  m (Either FinanceError LedgerEntry)
+grantPoints term mbGrantedPoints
+  | granted <= 0 = pure . Left . AccountError InsufficientBalance $ "One Pass term " <> term.id.getId <> " resolves to " <> show granted <> " points, nothing to grant"
+  | otherwise =
+    getOrCreatePointsAccount term.merchantId.getId term.personId term.purchasedPassId passPointsCurrency >>= \case
+      Left err -> pure (Left err)
+      Right pointsAcc ->
+        pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
+          Left err -> pure (Left err)
+          Right creditAcc -> do
+            warnIfPurseConfigPermissive term pointsAcc
+            result <-
+              LedgerService.createEntryWithBalanceUpdate
+                LedgerEntryInput
+                  { fromAccountId = creditAcc.id,
+                    toAccountId = pointsAcc.id,
+                    concernedIndividualId = Just term.personId.getId,
+                    amount = granted,
+                    currency = passPointsCurrency,
+                    entryType = LiabilityCreated,
+                    status = SETTLED,
+                    referenceType = onePassGrantRefType,
+                    referenceId = term.id.getId,
+                    entityReferenceId = Nothing,
+                    entityReferenceType = Nothing,
+                    metadata = Nothing,
+                    merchantId = term.merchantId.getId,
+                    merchantOperatingCityId = term.merchantOperatingCityId.getId,
+                    settlementStatus = Nothing,
+                    isOnline = Just True
+                  }
+            invalidateAvailablePointsCache term.purchasedPassId
+            case result of
+              Left err -> logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " err=" <> show err
+              Right entry -> logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " entryId=" <> entry.id.getId
+            pure result
+  where
+    granted = fromMaybe term.amount mbGrantedPoints
+
+spendableStatuses :: [DPurchasedPass.StatusType]
+spendableStatuses = [DPurchasedPass.Active, DPurchasedPass.PreBooked]
+
+isTermSpendable :: DPurchasedPass.StatusType -> Bool
+isTermSpendable = (`elem` spendableStatuses)
+
+-- | Narrower than 'isTermSpendable': a PreBooked term is credited only when DailyPassStatusUpdate
+-- activates it. Refund statuses are excluded, which is right only while a refund reverses the grant.
+grantedStatuses :: [DPurchasedPass.StatusType]
+grantedStatuses = [DPurchasedPass.Active, DPurchasedPass.Expired]
+
+isTermGranted :: DPurchasedPass.StatusType -> Bool
+isTermGranted = (`elem` grantedStatuses)
+
+-- | 'HoldShortOfPoints' (available, then required) is the rider's own situation; the rest are ours and
+-- must not be shown as "not enough points".
+data HoldError
+  = HoldShortOfPoints HighPrecMoney HighPrecMoney
+  | PointsPurseMissing
+  | TermNotSpendable DPurchasedPass.StatusType
+  | HoldRejected FinanceError
+  deriving (Show, Generic)
+
+-- | Keyed by the pass, because the purse is the pass: two terms of one pass share a balance.
+passOwnerLockKey :: Id DPurchasedPass.PurchasedPass -> Text
+passOwnerLockKey purchasedPassId = "OnePass:" <> purchasedPassId.getId
+
+-- | Reserve points for a whole selection of legs as PENDING entries, all or none, under the pass's
+-- lock and against the uncached available figure. A leg that already holds points keeps its hold, so a
+-- retried call reserves once; a failure partway voids only what this call placed.
+holdForSearches ::
+  (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  [(Id DFRFSSearch.FRFSSearch, HighPrecMoney)] ->
+  m (Either HoldError [LedgerEntry])
+holdForSearches term legs
+  | not (isTermSpendable term.status) = pure . Left $ TermNotSpendable term.status
+  | null legs = pure (Right [])
+  | any ((<= 0) . snd) legs =
+    pure . Left $ HoldRejected (AccountError InsufficientBalance "a One Pass reservation must be for a positive amount")
+  | otherwise =
+    findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+      Nothing -> do
+        logError $ "PassPoints:holdForSearches no purse for passId=" <> term.purchasedPassId.getId <> " termId=" <> term.id.getId
+        pure (Left PointsPurseMissing)
+      Just pointsAcc ->
+        pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
+          Left err -> pure (Left (HoldRejected err))
+          Right creditAcc -> FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $ do
+            existing <- forM legs $ \(searchId, amount) -> (searchId,amount,) <$> findHold pointsAcc.id searchId
+            let needed = [(searchId, amount) | (searchId, amount, Nothing) <- existing]
+                alreadyHeld = [entry | (_, _, Just entry) <- existing]
+                required = sum (map snd needed)
+            if null needed
+              then do
+                logInfo $ "PassPoints:holdForSearches every leg already reserved passId=" <> term.purchasedPassId.getId
+                pure (Right alreadyHeld)
+              else do
+                spendable <- uncachedAvailablePoints term.merchantOperatingCityId pointsAcc
+                if spendable < required
+                  then do
+                    logInfo $ "PassPoints:holdForSearches insufficient passId=" <> term.purchasedPassId.getId <> " available=" <> show spendable <> " required=" <> show required
+                    pure . Left $ HoldShortOfPoints spendable required
+                  else do
+                    placed <- placeHolds pointsAcc creditAcc needed
+                    invalidateAvailablePointsCache term.purchasedPassId
+                    case placed of
+                      Left err -> pure (Left err)
+                      Right entries -> do
+                        logInfo $ "PassPoints:holdForSearches passId=" <> term.purchasedPassId.getId <> " legs=" <> show (length entries) <> " amount=" <> show required
+                        pure . Right $ alreadyHeld <> entries
+  where
+    placeHolds pointsAcc creditAcc needed = go [] needed
+      where
+        go placed [] = pure (Right (reverse placed))
+        go placed ((searchId, amount) : rest) =
+          LedgerService.createEntry (redemptionInput pointsAcc creditAcc searchId amount) >>= \case
+            Right entry -> go (entry : placed) rest
+            Left err -> do
+              logError $ "PassPoints:holdForSearches refused, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show err
+              forM_ placed $ \entry ->
+                void . withTryCatch "PassPoints:holdForSearches:rollback" $
+                  LedgerService.voidEntry entry.id "One Pass selection could not be reserved in full"
+              pure (Left (HoldRejected err))
+
+    redemptionInput pointsAcc creditAcc searchId amount =
+      LedgerEntryInput
+        { fromAccountId = pointsAcc.id,
+          toAccountId = creditAcc.id,
+          concernedIndividualId = Just term.personId.getId,
+          amount = amount,
+          currency = passPointsCurrency,
+          entryType = LiabilitySettled,
+          status = PENDING,
+          referenceType = onePassRedemptionRefType,
+          referenceId = searchId.getId,
+          entityReferenceId = Nothing,
+          entityReferenceType = Nothing,
+          metadata = Nothing,
+          merchantId = term.merchantId.getId,
+          merchantOperatingCityId = term.merchantOperatingCityId.getId,
+          settlementStatus = Nothing,
+          isOnline = Just True
+        }
+
+-- | The purse's redemption among one search's entries that is neither voided nor reversed: the kernel's
+-- own posted-leg rule ('LedgerService.findPostedLeg'). @getEntriesByReference@ still returns voided
+-- entries and reversed originals (which stay SETTLED), so counting those would let a cancelled search
+-- confirm again and settle nothing.
+liveRedemption :: Id Account -> [LedgerEntry] -> Maybe LedgerEntry
+liveRedemption pointsAccountId entries =
+  find (\entry -> entry.fromAccountId == pointsAccountId && entry.status /= VOIDED && isNothing entry.reversalOf && entry.id `notElem` reversed) entries
+  where
+    reversed = [originalId | entry <- entries, entry.status /= VOIDED, Just originalId <- [entry.reversalOf]]
+
+findHold ::
+  (BeamFlow.BeamFlow m r) =>
+  Id Account ->
+  Id DFRFSSearch.FRFSSearch ->
+  m (Maybe LedgerEntry)
+findHold pointsAccountId searchId =
+  liveRedemption pointsAccountId <$> LedgerService.getEntriesByReference onePassRedemptionRefType searchId.getId
+
+liveHold ::
+  (BeamFlow.BeamFlow m r) =>
+  DPPP.PurchasedPassPayment ->
+  Id DFRFSSearch.FRFSSearch ->
+  m (Maybe (Account, LedgerEntry))
+liveHold term searchId =
+  findPointsAccount term.merchantId.getId term.personId term.purchasedPassId
+    >>= maybe (pure Nothing) (\pointsAcc -> fmap (pointsAcc,) <$> findHold pointsAcc.id searchId)
+
+-- | Whether this search holds a live redemption on the term's purse. The reservation, not the
+-- balance, authorises a purse to pay: without it 'settleHold' has nothing to settle and the ticket
+-- would be free. A settled one still counts, so re-confirming an already-paid booking passes.
+hasReservationForSearch ::
+  (BeamFlow.BeamFlow m r) =>
+  DPPP.PurchasedPassPayment ->
+  Id DFRFSSearch.FRFSSearch ->
+  m Bool
+hasReservationForSearch term searchId = isJust <$> liveHold term searchId
+
+-- | Spend a leg's reservation now that its ticket exists. A no-op once settled, so a replayed
+-- @on_confirm@ costs nothing.
+settleHold ::
+  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Id DFRFSSearch.FRFSSearch ->
+  m ()
+settleHold term searchId =
+  liveHold term searchId >>= \case
+    Nothing -> logError $ "PassPoints:settleHold nothing live to settle, ticket issued without points passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId
+    Just (_, entry)
+      | entry.status == SETTLED -> logInfo $ "PassPoints:settleHold already settled searchId=" <> searchId.getId <> " entryId=" <> entry.id.getId
+    Just (pointsAcc, entry) -> do
+      -- settleEntry does not re-run the negative-balance gate; the hold was checked against the
+      -- available figure, so this should never fire.
+      when (pointsAcc.balance < entry.amount) $
+        logError $ "PassPoints:settleHold settling past the purse balance passId=" <> term.purchasedPassId.getId <> " balance=" <> show pointsAcc.balance <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
+      LedgerService.settleEntry entry.id
+      invalidateAvailablePointsCache term.purchasedPassId
+      logInfo $ "PassPoints:settleHold passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
+
+-- | Release a leg's reservation because no ticket was issued. A settled redemption needs
+-- 'reverseSettled' instead.
+voidHold ::
+  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Id DFRFSSearch.FRFSSearch ->
+  Text ->
+  m ()
+voidHold term searchId reason =
+  liveHold term searchId >>= \case
+    Nothing -> logInfo $ "PassPoints:voidHold nothing reserved searchId=" <> searchId.getId
+    Just (_, entry)
+      | entry.status == SETTLED -> logError $ "PassPoints:voidHold redemption is settled, needs a reversal instead searchId=" <> searchId.getId <> " entryId=" <> entry.id.getId
+    Just (_, entry) -> do
+      LedgerService.voidEntry entry.id reason
+      invalidateAvailablePointsCache term.purchasedPassId
+      logInfo $ "PassPoints:voidHold passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " reason=" <> reason
+
+-- | Credit back a settled redemption whose ticket went away, as a reversing entry so the history shows
+-- both. Only reserved, it is voided instead. Idempotent on the kernel's leg rule.
+reverseSettled ::
+  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Id DFRFSSearch.FRFSSearch ->
+  Text ->
+  m ()
+reverseSettled term searchId reason =
+  liveHold term searchId >>= \case
+    Nothing -> logInfo $ "PassPoints:reverseSettled nothing to reverse searchId=" <> searchId.getId
+    Just (_, entry)
+      | entry.status /= SETTLED -> voidHold term searchId reason
+    Just (_, entry) -> do
+      result <- LedgerService.createReversal entry.id reason
+      invalidateAvailablePointsCache term.purchasedPassId
+      case result of
+        Left err -> logError $ "PassPoints:reverseSettled refused passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show err
+        Right reversal -> logInfo $ "PassPoints:reverseSettled passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
+
+-- | Logs when the (RideCredit, RIDER) finance_account_config seed row is missing for this city, which
+-- would let a direct adjustment take the purse negative. Holds never consult this config.
+warnIfPurseConfigPermissive ::
+  (BeamFlow.BeamFlow m r) =>
+  DPPP.PurchasedPassPayment ->
+  Account ->
+  m ()
+warnIfPurseConfigPermissive term pointsAcc = do
+  cfg <- FinanceConfig.getAccountConfigForAccount term.merchantOperatingCityId.getId pointsAcc
+  when cfg.allowNegativeBalance $
+    logError $
+      "PassPoints: One Pass purse resolves to allowNegativeBalance=True, the (RideCredit, RIDER) finance_account_config row is missing"
+        <> " merchantId="
+        <> term.merchantId.getId
+        <> " merchantOperatingCityId="
+        <> term.merchantOperatingCityId.getId
+        <> " passId="
+        <> term.purchasedPassId.getId
+        <> " resolvedFrom="
+        <> show (cfg.resolvedFrom <&> (.getId))
+
+-- | The pass domain is currency-free and every FRFS payment order is opened in INR
+-- (@FRFSUtils.createPaymentOrder@), so the purse matches the orders that funded it.
+passPointsCurrency :: Currency
+passPointsCurrency = INR
