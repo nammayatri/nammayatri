@@ -46,6 +46,25 @@ type FareBreakup = FareBreakupT Identity
 
 $(TH.mkClickhouseInstances ''FareBreakupT 'SELECT_FINAL_MODIFIER)
 
+findFareBreakupByBookingIdAndDescription ::
+  CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
+  Id DB.Booking ->
+  Text ->
+  UTCTime ->
+  m (Maybe FareBreakup)
+findFareBreakupByBookingIdAndDescription bookingId description createdAt = do
+  fareBreakup <-
+    CH.findAll $
+      CH.select $
+        CH.filter_
+          ( \fareBreakup ->
+              fareBreakup.bookingId CH.==. bookingId
+                CH.&&. fareBreakup.description CH.==. description
+                CH.&&. fareBreakup.date >=. addUTCTime (-120) createdAt
+          )
+          (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fareBreakupTTable)
+  return $ listToMaybe fareBreakup
+
 -- | Gets all fare rows of a booking in one query. The caller selects the items.
 --   The app now writes fares to fare_breakup_info (SharedLogic.FareBreakupInfo).
 --   Read fare_breakup_info first. Use this table only if fare_breakup_info has no row.
