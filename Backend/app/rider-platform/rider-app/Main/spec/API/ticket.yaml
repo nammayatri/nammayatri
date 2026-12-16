@@ -75,7 +75,7 @@ types:
     isClosed: Bool
     inclusionPoints: "Maybe [!Text]"
     peopleCategories: [PeopleCategoriesResp]
-    vehicleType: "Maybe !Text" # parking only
+    vehicleType: Maybe Text # parking only; a bay's own name is in name
 
   PeopleCategoriesResp:
     id: Id ServicePeopleCategory
@@ -184,9 +184,9 @@ types:
     categories : [TicketBookingCategoryDetails]
     noteInfo: "Maybe !Text"
     # parking only (Nothing for every other kind of place): the stay behind this row
-    vehicleNumber: "Maybe !Text"
-    vehicleType: "Maybe !Text"
-    categoryName: "Maybe !Text" # the booked category, e.g. the bay
+    vehicleNumber: Maybe Text
+    vehicleType: Maybe Text
+    slotName: Maybe Text # the bay, in a slot-level zone
     startTime: Maybe UTCTime
     paymentMethod: Maybe PaymentMethod
 

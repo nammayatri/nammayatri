@@ -62,6 +62,12 @@ tests =
         peakOverlap (t "2026-01-01T06:00:00Z") (t "2026-01-01T09:00:00Z") [w "05:00" "06:30", w "06:30" "07:00", w "07:00" "08:00", w "08:30" "10:00", w "09:00" "10:00"] @?= 1,
       testCase "peak with nested windows" $
         peakOverlap (t "2026-01-01T06:00:00Z") (t "2026-01-01T09:00:00Z") [w "05:00" "08:00", w "06:30" "07:30", w "07:00" "07:10"] @?= 3,
+      testCase "first bay with room: a taken bay is skipped" $
+        firstWithRoom (t "2026-01-01T06:00:00Z") (t "2026-01-01T07:00:00Z") [("A-1" :: String, Just 1, [w "05:30" "06:30"]), ("A-2", Just 1, [w "07:00" "08:00"])] @?= Just "A-2",
+      testCase "first bay with room: none when all are taken" $
+        firstWithRoom (t "2026-01-01T06:00:00Z") (t "2026-01-01T07:00:00Z") [("A-1" :: String, Just 1, [w "06:00" "07:00"])] @?= Nothing,
+      testCase "first bay with room: no capacity is never full" $
+        firstWithRoom (t "2026-01-01T06:00:00Z") (t "2026-01-01T07:00:00Z") [("A-1" :: String, Nothing, [w "06:00" "07:00"])] @?= Just "A-1",
       testCase "empty window overlaps nothing" $ overlaps (t "2026-01-01T06:00:00Z") (t "2026-01-01T09:00:00Z") (w "07:00" "07:00") @?= False,
       testGroup
         "stayMatches"

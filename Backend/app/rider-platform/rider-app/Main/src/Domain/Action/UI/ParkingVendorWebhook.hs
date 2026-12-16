@@ -24,6 +24,7 @@ module Domain.Action.UI.ParkingVendorWebhook
 where
 
 import qualified API.Types.UI.ParkingBooking as PB
+import Control.Applicative ((<|>))
 import Control.Monad.Trans.Except (runExceptT, throwE)
 import qualified Data.Aeson as A
 import qualified Data.List as DL
@@ -52,6 +53,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import qualified SharedLogic.TimeWindowBooking as TWB
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.BusinessHour as QBH
 import qualified Storage.Queries.MerchantOperatingCity as QMOC
@@ -211,14 +213,23 @@ resolve vendorId event = runExceptT $ do
   riderConfig <- lift $ getConfig (RiderConfigDimensions {merchantOperatingCityId = city.id.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist city.id.getId)
   person <- lift (QP.findById (Id event.userId)) >>= maybe (throwE $ "unknown user " <> event.userId) pure
   unless (person.merchantId == city.merchantId) $ throwE ("user " <> event.userId <> " is not of this city's merchant")
-  (businessHour, category) <- lift (findCategory zone vehicleType) >>= maybe (throwE $ "zone " <> b.zoneId <> " has no vehicle type " <> vehicleType) pure
-  parentService <- forM b.parentBookingId $ \parentId -> do
+  parentRow <- forM b.parentBookingId $ \parentId -> do
     parents <- filter (\pb -> pb.personId == person.id && pb.status == DTTBE.Booked) <$> lift (vendorBookings vendorId parentId)
     services <- lift $ concat <$> mapM (QTBS.findAllByBookingId . (.id)) parents
     parentRow <- maybe (throwE $ "unknown parent booking " <> parentId) pure (listToMaybe services)
     unless (parentRow.ticketServiceId == zone.id) $ throwE ("zone " <> b.zoneId <> " is not the zone of parent booking " <> parentId)
-    -- extensions all hang off the original stay's row, so an extension of an extension points at that root too
-    pure $ fromMaybe parentRow.id parentRow.parentBookingServiceId
+    pure parentRow
+  -- extensions all hang off the original stay's row, so an extension of an extension points at that root too
+  let parentService = (\r -> fromMaybe r.id r.parentBookingServiceId) <$> parentRow
+      hold = TWB.parkingHoldSeconds (riderConfig.parkingConfig >>= (.holdSeconds))
+      noVehicleType = "zone " <> b.zoneId <> " has no vehicle type " <> vehicleType
+  (businessHour, category) <- case (.serviceCategoryId) =<< parentRow of
+    -- an extension stays in its stay's bay
+    Just parentCategoryId -> do
+      found <- lift (zoneCategories zone) >>= maybe (throwE noVehicleType) pure . DL.find ((== parentCategoryId) . (.id) . snd)
+      unless (DTicketService.categoryVehicleType (snd found) == vehicleType) $ throwE ("vehicle type " <> vehicleType <> " is not the parent booking's")
+      pure found
+    Nothing -> lift (findCategory zone vehicleType hold b.startTime b.endTime) >>= maybe (throwE noVehicleType) pure
   pure Target {price = mkPrice (Just currency) amount, ..}
 
 -- | The parking zone (a time-window service of a parking place) with this id.
@@ -230,12 +241,23 @@ findZone zoneId = runMaybeT $ do
   guard (place.placeType == DTP.Parking)
   pure (place, zone)
 
-findCategory :: DTS.TicketService -> Text -> Flow (Maybe (DBH.BusinessHour, DSC.ServiceCategory))
-findCategory zone vehicleType = do
+zoneCategories :: DTS.TicketService -> Flow [(DBH.BusinessHour, DSC.ServiceCategory)]
+zoneCategories zone = do
   hours <- catMaybes <$> mapM QBH.findById zone.businessHours
-  pairs <- fmap concat . forM hours $ \hour ->
+  fmap concat . forM hours $ \hour ->
     fmap (hour,) . catMaybes <$> mapM QSC.findById hour.categoryId
-  pure $ DL.find ((== vehicleType) . (.name) . snd) pairs
+
+-- | The zone's category for this vehicle type. In a slot-level zone, the first bay by name free for the stay, else the first bay:
+-- the rider has already paid the vendor, so the stay is recorded either way.
+findCategory :: DTS.TicketService -> Text -> NominalDiffTime -> UTCTime -> UTCTime -> Flow (Maybe (DBH.BusinessHour, DSC.ServiceCategory))
+findCategory zone vehicleType hold start end = do
+  matching <- DL.sortOn ((.name) . snd) . filter ((== vehicleType) . DTicketService.categoryVehicleType . snd) <$> zoneCategories zone
+  case matching of
+    _ : _ : _ -> do
+      now <- getCurrentTime
+      rows <- QTBS.findTimeWindowOverlapping zone.id start end
+      pure $ TWB.firstWithRoom start end [(pair, c.availableSeats, DTicketService.holdingWindows c.id hold now rows) | pair@(_, c) <- matching] <|> listToMaybe matching
+    _ -> pure (listToMaybe matching)
 
 -- | The booking, its zone booking (the ticket), the vehicle type and one unit: Booked/Confirmed when paid, else Failed.
 createBooking :: Text -> VendorEvent -> Target -> Flow Text
