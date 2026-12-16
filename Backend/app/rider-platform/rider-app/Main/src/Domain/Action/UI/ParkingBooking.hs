@@ -337,7 +337,8 @@ postTicketBookingExtend auth bookingServiceId req = do
                 startTime = Nothing,
                 durationMinutes = Just req.durationMinutes,
                 vehicleNumber = Nothing,
-                extendsBookingServiceId = Just root.id
+                extendsBookingServiceId = Just root.id,
+                anySlot = Nothing
               }
           ]
       }

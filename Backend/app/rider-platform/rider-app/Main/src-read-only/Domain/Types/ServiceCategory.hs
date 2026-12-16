@@ -25,6 +25,7 @@ data ServiceCategory = ServiceCategory
     placeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     remainingActions :: Kernel.Prelude.Maybe [SharedLogic.TicketRule.Core.ActionType],
     rules :: Kernel.Prelude.Maybe [SharedLogic.TicketRule.Core.Rule],
+    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
     createdAt :: Kernel.Prelude.UTCTime,
