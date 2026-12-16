@@ -14,6 +14,7 @@
 
 module Storage.Clickhouse.Ride where
 
+import Data.Time (addUTCTime)
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.Ride as DRide
 import Kernel.Prelude
