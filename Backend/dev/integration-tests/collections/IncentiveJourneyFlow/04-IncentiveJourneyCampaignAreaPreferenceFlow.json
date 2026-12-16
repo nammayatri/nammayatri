@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "5b0d7a52-4f1e-4c55-9a0e-6c2f1e7a3d04",
     "name": "Incentive Journey Campaign Area Preference Flow",
-    "description": "Campaign controlFeatures AreaPreference: bad cells (too few / unconfigured) are rejected (400) on cohortJourney create/update; a single assign writes the campaign's geohash cells onto the driver, read back via driver/areaPreference/getInfo. See IncentiveJourneyFlow/Rules.md. With hideFromDriver=true (enableIn AllDay) on the AreaPreference entry, the assigned driver sees lockedByFleet=true and updateInfo is refused (400); without it, lockedByFleet=false. OptIn campaign: assign is only an invite (no areas written); driver opt-in writes them.",
+    "description": "Campaign controlFeatures AreaPreference: bad cells (too few / unconfigured) are rejected (400) on cohortJourney create/update; a single assign writes the campaign's geohash cells onto the driver, read back via driver/areaPreference/getInfo. See IncentiveJourneyFlow/Rules.md. With hideFromDriver=true (enableIn AllDay) on the AreaPreference entry, the assigned driver sees lockedByFleet=true and updateInfo is refused (400); without it, lockedByFleet=false. OptIn campaign: the invite writes the areas and hides them (hideFromDriver) without opt-in; opt-in changes nothing. Re-assigning an active member keeps the driver's changed areas. An enabled=false re-invite writes nothing; a later (dashboard) opt-in on a campaign that hides areas writes them.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -465,6 +465,133 @@
       }
     },
     {
+      "name": "Driver Changes Campaign Area (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('updateInfo 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/updateInfo",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"selection\": {\"tag\": \"SelectGeohashCells\", \"contents\": {{ij_area_optin_cells}}},\n  \"enabled\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "Re-Assign Active Member (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Re-assign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_area_cjm_id}}\",\n  \"enabled\": true,\n  \"validTill\": \"{{_test_valid_till}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Area Preference Kept After Re-Assign (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var geo = d.selectedGeohashAreas.map(function (a) { return a.geohash; }).sort();",
+              "pm.test('re-assign keeps the driver areas', function () { pm.expect(geo).to.eql(JSON.parse(pm.environment.get('ij_area_optin_cells')).sort()); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/getInfo"
+      }
+    },
+    {
+      "name": "Driver Restores Campaign Area (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('updateInfo 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/updateInfo",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"selection\": {\"tag\": \"SelectGeohashCells\", \"contents\": {{ij_area_cells}}},\n  \"enabled\": true\n}"
+        }
+      }
+    },
+    {
       "name": "Update CJM To Hide Area Preference (Dashboard)",
       "event": [
         {
@@ -726,7 +853,7 @@
       }
     },
     {
-      "name": "Driver Area Preference Unchanged By OptIn Invite (UI)",
+      "name": "Driver Area Preference Shows OptIn Campaign Area After Invite (UI)",
       "event": [
         {
           "listen": "test",
@@ -736,8 +863,8 @@
               "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
               "var d = pm.response.json();",
               "var geo = d.selectedGeohashAreas.map(function (a) { return a.geohash; }).sort();",
-              "pm.test('invite writes no campaign area', function () { pm.expect(geo).to.not.eql(JSON.parse(pm.environment.get('ij_area_optin_cells')).sort()); });",
-              "pm.test('not hidden before opt-in', function () { pm.expect(d.lockedByFleet).to.eql(false); });"
+              "pm.test('invite writes campaign area', function () { pm.expect(geo).to.eql(JSON.parse(pm.environment.get('ij_area_optin_cells')).sort()); pm.expect(d.enabled).to.eql(true); });",
+              "pm.test('hidden from invite, before opt-in', function () { pm.expect(d.lockedByFleet).to.eql(true); });"
             ]
           }
         }
@@ -790,7 +917,7 @@
       }
     },
     {
-      "name": "Driver Area Preference Shows OptIn Campaign Area (UI)",
+      "name": "Driver Area Preference Unchanged By OptIn (UI)",
       "event": [
         {
           "listen": "test",
@@ -800,7 +927,198 @@
               "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
               "var d = pm.response.json();",
               "var geo = d.selectedGeohashAreas.map(function (a) { return a.geohash; }).sort();",
-              "pm.test('opt-in writes campaign area', function () { pm.expect(geo).to.eql(JSON.parse(pm.environment.get('ij_area_optin_cells')).sort()); pm.expect(d.enabled).to.eql(true); });",
+              "pm.test('opt-in keeps campaign area', function () { pm.expect(geo).to.eql(JSON.parse(pm.environment.get('ij_area_optin_cells')).sort()); pm.expect(d.enabled).to.eql(true); });",
+              "pm.test('still hidden after opt-in', function () { pm.expect(d.lockedByFleet).to.eql(true); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/getInfo"
+      }
+    },
+    {
+      "name": "Unassign Driver From OptIn Campaign Cleanup (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unassign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_area_optin_cjm_id}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Picks Own Area After Leaving OptIn Campaign (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('updateInfo 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/updateInfo",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"selection\": {\"tag\": \"SelectGeohashCells\", \"contents\": {{ij_area_cells}}},\n  \"enabled\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "Re-Invite Disabled To Hidden OptIn Campaign (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Disabled invite 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_area_optin_cjm_id}}\",\n  \"enabled\": false,\n  \"validTill\": \"{{_test_valid_till}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Area Preference Unchanged By Disabled Invite (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var geo = d.selectedGeohashAreas.map(function (a) { return a.geohash; }).sort();",
+              "pm.test('disabled invite writes no area', function () { pm.expect(geo).to.eql(JSON.parse(pm.environment.get('ij_area_cells')).sort()); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/getInfo"
+      }
+    },
+    {
+      "name": "Dashboard OptIn To Hidden Area Campaign",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Opt-in 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/optIn",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_area_optin_cjm_id}}\",\n  \"validTill\": \"{{_test_valid_till}}\",\n  \"optInPeriod\": \"OptInDaily\",\n  \"optedInBy\": \"integration-test\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Area Preference Written By OptIn On Hidden Campaign (UI)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('getInfo 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var geo = d.selectedGeohashAreas.map(function (a) { return a.geohash; }).sort();",
+              "pm.test('opt-in writes the hidden campaign area', function () { pm.expect(geo).to.eql(JSON.parse(pm.environment.get('ij_area_optin_cells')).sort()); });",
               "pm.test('hidden after opt-in', function () { pm.expect(d.lockedByFleet).to.eql(true); });"
             ]
           }
