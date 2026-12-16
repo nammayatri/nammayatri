@@ -1014,6 +1014,21 @@ getMultimodalUserPreferences ::
   )
 getMultimodalUserPreferences (mbPersonId, _merchantId) = do
   personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  withTryCatch "getMultimodalUserPreferences:cacheRead" (Redis.get (multimodalUserPreferencesCacheKey personId)) >>= \case
+    Right (Just cachedPreferences) -> pure cachedPreferences
+    _ -> do
+      preferences <- fetchMultimodalUserPreferences personId
+      void $ withTryCatch "getMultimodalUserPreferences:cacheWrite" (Redis.setExp (multimodalUserPreferencesCacheKey personId) preferences multimodalUserPreferencesCacheExpiry)
+      pure preferences
+
+multimodalUserPreferencesCacheKey :: Kernel.Types.Id.Id Domain.Types.Person.Person -> Text
+multimodalUserPreferencesCacheKey personId = "multimodal:userPreferences:" <> personId.getId
+
+multimodalUserPreferencesCacheExpiry :: Redis.ExpirationTime
+multimodalUserPreferencesCacheExpiry = 300
+
+fetchMultimodalUserPreferences :: Kernel.Types.Id.Id Domain.Types.Person.Person -> Environment.Flow API.Types.UI.MultimodalConfirm.MultimodalUserPreferences
+fetchMultimodalUserPreferences personId = do
   multimodalUserPreferences <- QMP.findByPersonId personId
   --TODO: handle case when post updates this to almost blank case
   case multimodalUserPreferences of
@@ -1081,6 +1096,7 @@ postMultimodalUserPreferences (mbPersonId, merchantId) multimodalUserPreferences
                 updatedAt = now
               }
       QMP.create newPreferences
+  Redis.del (multimodalUserPreferencesCacheKey personId)
   pure Kernel.Types.APISuccess.Success
 
 -- TODO :: To be deprecated from UI @Khuzema
