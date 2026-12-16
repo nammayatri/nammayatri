@@ -1160,8 +1160,31 @@ getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, moc
         if fetchEarnings && null entityIds
           then filter (keepWalletRef True . (.referenceType)) <$> fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate
           else filter keepEntry <$> QLedgerEntry.findByAccountsWithConcernedIndividual accountIds [] (Just fromDate) (Just toDate) Nothing Nothing mbConcernedIndividualId
-      buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId limit offset entries
+      let showBalances =
+            not fetchEarnings
+              && isNothing mbConcernedIndividualId
+              && null entityIds
+              && Data.Time.diffUTCTime now toDate <= fromIntegral (ledgerHistoryMaxDays * 24 * 3600)
+      mbEndingBalance <- if showBalances then Just <$> walletBalanceAt walletAcc toDate else pure Nothing
+      buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId mbEndingBalance limit offset entries
     _ -> pure emptyLedgerEntriesResponse
+
+walletBalanceAt :: (BeamFlow m r) => Account -> UTCTime -> m HighPrecMoney
+walletBalanceAt walletAcc balanceTime = go (2 :: Int)
+  where
+    currentBalance = maybe walletAcc.balance (.balance) <$> FAccountService.getAccount walletAcc.id
+    go retries = do
+      before <- currentBalance
+      now <- getCurrentTime
+      if balanceTime >= now
+        then pure before
+        else do
+          laterEntries <- QLedgerEntry.findSettledByAccountAfter walletAcc.id balanceTime
+          after <- currentBalance
+          if after == before || retries <= 0
+            then pure $ after - sum (map walletEntryDelta laterEntries)
+            else go (retries - 1)
+    walletEntryDelta e = if e.toAccountId == walletAcc.id then e.amount else negate e.amount
 
 buildWalletLedgerResponse ::
   (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
@@ -1169,11 +1192,12 @@ buildWalletLedgerResponse ::
   DTConf.TransporterConfig ->
   Account ->
   Maybe (Id Account) ->
+  Maybe HighPrecMoney ->
   Int ->
   Int ->
   [FLedgerEntry.LedgerEntry] ->
   Environment.Flow DriverWallet.WalletLedgerEntriesResponse
-buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId limit offset entries = do
+buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId mbEndingBalance limit offset entries = do
   now <- getCurrentTime
   accountConfig <- FinanceAccountConfig.getAccountConfigForAccount transporterConfig.merchantOperatingCityId.getId walletAcc
   let accountIds = walletAcc.id : maybeToList mbControlAccId
@@ -1191,6 +1215,8 @@ buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbCont
       { additions = toLedgerTotal additions,
         deductions = toLedgerTotal deductions,
         netAmount,
+        startingBalance = subtract netAmount <$> mbEndingBalance,
+        endingBalance = mbEndingBalance,
         totalGroups = length groups,
         groups = pageGroups
       }
@@ -1204,6 +1230,8 @@ emptyLedgerEntriesResponse =
     { additions = emptyTotal,
       deductions = emptyTotal,
       netAmount = 0,
+      startingBalance = Nothing,
+      endingBalance = Nothing,
       totalGroups = 0,
       groups = []
     }
