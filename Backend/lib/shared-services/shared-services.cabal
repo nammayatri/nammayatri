@@ -164,6 +164,7 @@ library
       TempAppCode.Flow
       TempAppCode.Types
       Toll.Domain.Types.TollGate
+      Toll.SharedLogic.RouteCrossings
       Toll.SharedLogic.TollsDetector
       Toll.Storage.BeamFlow
       Toll.Storage.CachedQueries.Toll
