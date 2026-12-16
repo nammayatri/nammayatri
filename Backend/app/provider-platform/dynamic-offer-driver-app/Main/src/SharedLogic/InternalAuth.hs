@@ -4,7 +4,6 @@ module SharedLogic.InternalAuth
     checkListKey,
     isValidKey,
     isValidLtsKey,
-    isValidInternalAuthKey,
     requireMerchantKey,
     requireInternalKey,
   )
@@ -47,18 +46,6 @@ isValidLtsKey route mbKey = do
   currentKey <- asks (.locationTrackingServiceKey)
   oldKeys <- asks (.locationTrackingServiceOldKeys)
   isValidKey route currentKey oldKeys mbKey
-
--- | Keys /internal/auth accepts: location-tracking-service's, and the voice assistant service's
--- when one is configured (it checks the app's login token the same way).
-isValidInternalAuthKey ::
-  (MonadFlow m, HasFlowEnv m r '["locationTrackingServiceKey" ::: Text, "locationTrackingServiceOldKeys" ::: [Text], "voiceAssistantServiceKey" ::: Maybe Text]) =>
-  Maybe Text ->
-  m Bool
-isValidInternalAuthKey mbKey = do
-  voiceAssistantKey <- asks (.voiceAssistantServiceKey)
-  if isJust mbKey && mbKey == voiceAssistantKey
-    then pure True
-    else isValidLtsKey "internalAuth" mbKey
 
 isValidKey :: (MonadFlow m) => Text -> Text -> [Text] -> Maybe Text -> m Bool
 isValidKey route currentKey oldKeys mbKey =
