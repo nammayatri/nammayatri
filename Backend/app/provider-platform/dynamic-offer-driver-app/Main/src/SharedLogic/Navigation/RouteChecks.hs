@@ -46,6 +46,8 @@ module SharedLogic.Navigation.RouteChecks
     JoinPoint (..),
     joinPoints,
     cutRouteAt,
+    endRouteAt,
+    stopWithinMeters,
     quoteFingerprint,
   )
 where
@@ -692,6 +694,79 @@ cutRouteAt joinAt route
             }
     shortenFirst = \case
       x : rest -> x * (1 - joinAt.partAlong) : rest
+      [] -> []
+
+-- | Further than this from a ride's stop, a route does not pass it.
+stopWithinMeters :: Double
+stopWithinMeters = 50
+
+-- | The route up to where it first passes within 'stopWithinMeters' of @stop@, for a leg of a ride with stops: the
+-- steps after that point are dropped and the step it is on ends there, followed by an arrival, with lengths, times, the
+-- line and the per-piece annotation cut to match (the mirror of 'cutRouteAt'). Nothing when the route never passes that
+-- close to the stop.
+endRouteAt :: Maps.LatLong -> OSRM.NavigationRoute -> Maybe OSRM.NavigationRoute
+endRouteAt stop route = endAt <$> headMay (joinPoints stopWithinMeters Nothing stop route)
+  where
+    endAt endPoint = case splitAt endPoint.legIndex route.legs of
+      (earlier, leg : _) -> routeOfLegs (earlier <> [legUpTo endPoint leg])
+      _ -> route
+    legUpTo endPoint leg = case splitAt endPoint.stepIndex leg.steps of
+      (before, step : _) ->
+        let points = fromPolyline6 step.geometry
+            kept = take (endPoint.pieceIndex + 1) points <> [endPoint.point]
+            keptPieces = sum (map piecesIn before) + endPoint.pieceIndex + 1
+         in legOfSteps
+              (before <> [stepUpTo points kept step, arrivalAt endPoint.point (lastHeading kept) step.name])
+              (leg.annotation >>= annotationUpTo (sum (map piecesIn leg.steps)) keptPieces endPoint.partAlong)
+      _ -> leg
+    piecesIn step = max 0 (length (fromPolyline6 step.geometry) - 1)
+    stepUpTo points kept step =
+      let share = if lineMeters points > 0 then lineMeters kept / lineMeters points else 1
+       in OSRM.NavigationStep
+            { geometry = toPolyline6 kept,
+              distance = step.distance * share,
+              duration = step.duration * share,
+              name = step.name,
+              maneuver = step.maneuver,
+              intersections = step.intersections
+            }
+    arrivalAt stopPoint before stepName =
+      OSRM.NavigationStep
+        { geometry = toPolyline6 [stopPoint, stopPoint],
+          distance = 0,
+          duration = 0,
+          name = stepName,
+          maneuver =
+            OSRM.NavigationManeuver
+              { location = OSRM.Location stopPoint,
+                bearingBefore = before,
+                bearingAfter = 0,
+                maneuverType = "arrive",
+                modifier = Nothing,
+                exit = Nothing
+              },
+          intersections = OSRM.NavigationIntersection {location = OSRM.Location stopPoint} NE.:| []
+        }
+    lastHeading kept = case reverse kept of
+      b : a : _ -> case flattenAround a [a, b] of
+        [sa, sb] -> let h = compassHeading sa sb in if h < 0 then h + 360 else h
+        _ -> 0
+      _ -> 0
+    -- the piece the stop is on keeps the part before the stop; an annotation that doesn't fit the steps is left out
+    annotationUpTo :: Int -> Int -> Double -> OSRM.NavigationAnnotation -> Maybe OSRM.NavigationAnnotation
+    annotationUpTo pieceCount keptPieces lastPart annotation
+      | any (maybe False ((/= pieceCount) . length)) [annotation.distance, annotation.duration, annotation.speed] = Nothing
+      | maybe False ((/= pieceCount + 1) . length) annotation.nodes = Nothing
+      | otherwise =
+        Just
+          OSRM.NavigationAnnotation
+            { distance = shortenLast lastPart . take keptPieces <$> annotation.distance,
+              duration = shortenLast lastPart . take keptPieces <$> annotation.duration,
+              speed = take keptPieces <$> annotation.speed,
+              nodes = take (keptPieces + 1) <$> annotation.nodes
+            }
+    shortenLast lastPart values = case reverse values of
+      x : rest -> reverse (x * lastPart : rest)
       [] -> []
 
 routeOfLegs :: [OSRM.NavigationRouteLeg] -> OSRM.NavigationRoute

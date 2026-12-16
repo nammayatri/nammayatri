@@ -75,7 +75,7 @@ import qualified Network.HTTP.Client.TLS as Http
 import qualified Network.HTTP.Types as HttpTypes
 import SharedLogic.ClientFeatures (ClientFeature (IN_APP_NAVIGATION), supportsClientFeature)
 import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp)
-import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, joinPoints, lineMeters, metersFromLine, quoteFingerprint, quoteLength)
+import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersFromLine, quoteFingerprint, quoteLength)
 import SharedLogic.Ride (searchRequestKey)
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
@@ -214,7 +214,7 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
       usePlain why details = logDecision "PLAIN" why details >> pure (withLeadIn Nothing plain)
   case dropLegOrReason of
     Left skipReason -> usePlain skipReason []
-    Right (rideId, searchRoute) -> do
+    Right (rideId, hasStops, searchRoute) -> do
       (cacheState, guidedOrReason) <- guidedRouteFor entityId cityId osrmCfg rideId searchRoute plain
       let quoteDetails = [("quoteMeters", show (roundMeters searchRoute.quotedMeters)), ("cached", cacheState)]
       case guidedOrReason of
@@ -222,32 +222,46 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
         Right (guided, guidedDetails) ->
           joinGuided entityId cityId osrmCfg req guided >>= \case
             Left reason -> usePlain reason (quoteDetails <> guidedDetails)
-            Right joined -> do
-              logDecision "GUIDED" "matches_quote" $
-                quoteDetails <> guidedDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))]
-              pure $ withLeadIn joined.dots joined.routeResp
+            Right joined -> case endAtRequestedStop hasStops req joined.routeResp of
+              Left reason -> usePlain reason (quoteDetails <> guidedDetails)
+              Right (routeResp, stopDetails) -> do
+                logDecision "GUIDED" "matches_quote" $
+                  quoteDetails <> guidedDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))] <> stopDetails
+                pure $ withLeadIn joined.dots routeResp
+
+-- | A ride with stops is navigated one leg at a time, to the stop asked for: its guided route, made from the quote
+-- through every stop, is ended where it first reaches that stop ('endRouteAt'). Left, for OSRM's own route instead,
+-- when it never passes within 'stopWithinMeters' of it. A ride without stops keeps its route as it is.
+endAtRequestedStop :: Bool -> NavigationRouteReq -> OSRM.NavigationRouteResp -> Either Text (OSRM.NavigationRouteResp, [(Text, Text)])
+endAtRequestedStop hasStops req resp
+  | not hasStops = Right (resp, [])
+  | otherwise = case (resp.routes, req.waypoints) of
+    (route : others, [stop])
+      | Just ended <- endRouteAt stop route ->
+        Right (OSRM.NavigationRouteResp {code = resp.code, routes = ended : others, tollsAvoided = resp.tollsAvoided, followsSearchRoute = resp.followsSearchRoute}, [("endsAtStop", "yes")])
+    _ -> Left "stop_not_on_route"
 
 -- | The drop leg's ride and quote, for the route to keep to the route quoted to the customer at search (cached in
 -- Redis for an hour), so the driver takes the same roads as the quote and the distance driven, and with it the
 -- fare, stays close to it.
 --
 -- Left, with the reason logged for monitoring, when the route is to be made without guidance: no ride in
--- progress (the pickup leg), a ride with stops, more than one destination asked for, the quote no longer cached, or
--- the driver further than 'leadInMaxMeters' in a straight line from the quote.
+-- progress (the pickup leg), more than one destination asked for, the quote no longer cached, or the driver further
+-- than 'leadInMaxMeters' in a straight line from the quote. A ride with stops is guided too, on the quote through its
+-- stops; whether it has stops comes back with it, for its route to end at the stop asked for ('endAtRequestedStop').
 --
 -- Tolls to be avoided (the app asks it for autos and bikes) do not stop the guidance: search offers an auto or a bike
 -- only on a quote with no toll it may not use, so the quote is a road the vehicle may take.
-dropLegToFollow :: ServiceFlow m r => Id DP.Person -> NavigationRouteReq -> m (Either Text (Id DRide.Ride, SearchRoute))
+dropLegToFollow :: ServiceFlow m r => Id DP.Person -> NavigationRouteReq -> m (Either Text (Id DRide.Ride, Bool, SearchRoute))
 dropLegToFollow personId req =
   QRide.getInProgressByDriverId personId >>= \case
     Nothing -> pure $ Left "no_ride_in_progress"
     Just ride
-      | fromMaybe False ride.hasStops -> pure $ Left "ride_has_stops"
       | [_] <- req.waypoints ->
         cachedQuote ride <&> \case
           Left reason -> Left reason
           Right searchRoute
-            | maybe False (<= leadInMaxMeters) (metersFromLine req.origin searchRoute.quotedPoints) -> Right (ride.id, searchRoute)
+            | maybe False (<= leadInMaxMeters) (metersFromLine req.origin searchRoute.quotedPoints) -> Right (ride.id, fromMaybe False ride.hasStops, searchRoute)
             | otherwise -> Left "driver_away_from_quote"
       | otherwise -> pure $ Left "multiple_waypoints"
 
@@ -365,7 +379,7 @@ data PreparedGuidedRoute = PreparedGuidedRoute
 prepareGuidedRoute :: ServiceFlow m r => DRide.Ride -> m ()
 prepareGuidedRoute ride = do
   navigatesInApp <- maybe False (supportsClientFeature IN_APP_NAVIGATION) <$> QPerson.findById ride.driverId
-  when (navigatesInApp && not (fromMaybe False ride.hasStops)) $ do
+  when navigatesInApp $ do
     startedAt <- getCurrentTime
     cachedQuote ride >>= \case
       Left reason -> logInfo $ "NavigationGuidedRoutePrepared rideId=" <> ride.id.getId <> " decision=NONE reason=" <> reason

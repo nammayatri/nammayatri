@@ -134,6 +134,27 @@ tests =
         case joinPoints 150 Nothing start turningRoute of
           joinPoint : _ -> cutRouteAt joinPoint turningRoute @?= turningRoute
           [] -> assertBool "no join" False,
+      testCase "a route to a stop part-way along it ends at the stop, with an arrival there" $ do
+        let stopAt = move (move start east 1500) north 500
+        case endRouteAt stopAt turningRoute of
+          Just ended -> do
+            isAbout 2000 ended.distance
+            case (concatMap (.steps) ended.legs, concatMap (.steps) turningRoute.legs, reverse (routeLine ended)) of
+              ([first, second, arrival], original : _, lastPoint : _) -> do
+                first @?= original
+                isAbout 500 second.distance
+                arrival.maneuver.maneuverType @?= "arrive"
+                isAbout 0 (metersBetween stopAt lastPoint)
+              (steps, _, _) -> assertBool ("got " <> show (length steps) <> " steps") False
+            map (maybe 0 sum . (.distance)) (mapMaybe (.annotation) ended.legs) `isAboutAll` [2000]
+            isAbout 2000 (lineMeters (routeLine ended))
+          Nothing -> assertBool "the stop is on the route" False,
+      testCase "a route that never passes within 50 m of the stop is not ended there" $
+        endRouteAt (move (move start east 700) north 60) turningRoute @?= Nothing,
+      testCase "a route that passes a stop twice ends at the first pass" $
+        case endRouteAt (move (move start east 500) north 20) backAlongRoute of
+          Just ended -> isAbout 500 ended.distance
+          Nothing -> assertBool "the stop is on the route" False,
       testCase "a quote is told from another by its points and length" $ do
         quoteFingerprint quote @?= quoteFingerprint (quoteOf 3000)
         assertBool "another length" $ quoteFingerprint quote /= quoteFingerprint (quoteOf 3100)
@@ -190,6 +211,10 @@ turningRoute = routeOf [walk start [(east, 1500)], walk (move start east 1500) [
 -- | 1 km east from 'start', 200 m north, and 1 km back west.
 uTurnRoute :: OSRM.NavigationRoute
 uTurnRoute = routeOf [walk start [(east, 1000)], walk (move start east 1000) [(north, 200)], walk (move (move start east 1000) north 200) [(west, 1000)]]
+
+-- | 1 km east from 'start', 40 m north, and 1 km back west, close beside the way out.
+backAlongRoute :: OSRM.NavigationRoute
+backAlongRoute = routeOf [walk start [(east, 1000)], walk (move start east 1000) [(north, 40)], walk (move (move start east 1000) north 40) [(west, 1000)]]
 
 -- | A one-leg route with a step along each line, driven at 10 m/s, and an arrival.
 routeOf :: [[LatLong]] -> OSRM.NavigationRoute
