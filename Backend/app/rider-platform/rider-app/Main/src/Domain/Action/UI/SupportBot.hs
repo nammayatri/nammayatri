@@ -141,14 +141,19 @@ responseConversationId _ = Nothing
 
 -- | The app sends whatever the workflow declares under "Started with"; the
 -- server pins the rider's identity, name, city and merchant from its own records,
--- so the app cannot spoof them and need not know them.
+-- so the app cannot spoof them and need not know them. The workflow declares
+-- @sos_clicked@ as a string and matches it against "true", while the app sends
+-- a JSON boolean, so it is converted here.
 startContext :: DM.Merchant -> DP.Person -> Types.SupportBotConversationReq -> A.Value
 startContext merchant person req =
   A.Object (foldr (\(k, v) -> KM.insert k v) base pinned)
   where
     base = case req.context of
-      Just (A.Object o) -> o
+      Just (A.Object o) -> maybe o (\v -> KM.insert "sos_clicked" (boolAsText v) o) (KM.lookup "sos_clicked" o)
       _ -> mempty
+    boolAsText = \case
+      A.Bool b -> A.String (if b then "true" else "false")
+      other -> other
     pinned =
       [ ("customer_id", A.toJSON person.id.getId),
         ("customer_name", A.toJSON (T.unwords (catMaybes [person.firstName, person.middleName, person.lastName]))),
