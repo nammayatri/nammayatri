@@ -28,6 +28,7 @@ module Domain.Action.Dashboard.Ride
     getRideTripRouteForMerchant,
     getRidePickupRouteForMerchant,
     postRideSyncMultiple,
+    getRidePendingCompletion,
     postRidePayoutOfferSync,
     validateMultipleRideSyncReq,
     cancellationChargesWaiveOff,
@@ -110,6 +111,7 @@ import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.Ride
+import qualified SharedLogic.RideCompletionTracker as RideCompletionTracker
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -733,7 +735,14 @@ rideSync merchant reqRideId = withDynamicLogLevel "ride-sync-single" $ do
       logDebug $ "Sending status request to BPP with transactionId: " <> show booking.transactionId <> " and providerUrl: " <> show booking.providerUrl
       withLogTag ("messageId-" <> messageId) $ do
         let setSyncKey msgId = Hedis.setExp (Common.makeContextMessageIdStatusSyncKey msgId) True 3600
-        SharedLogic.Ride.callOnStatus (Just setSyncKey) booking merchant city
+        RideCompletionTracker.markSyncRequested RideCompletionTracker.SYNC_API booking.id
+        mbCompletionRecord <- RideCompletionTracker.getCompletionRecord booking.id
+        RideCompletionTracker.logSyncStarted RideCompletionTracker.SYNC_API booking mbCompletionRecord
+        withTryCatch "rideSync:callOnStatus" (SharedLogic.Ride.callOnStatus (Just setSyncKey) booking merchant city) >>= \case
+          Right () -> pure ()
+          Left err -> do
+            RideCompletionTracker.logSyncRequestFailed RideCompletionTracker.SYNC_API booking err
+            throwM err
         logDebug $ "Completed ride sync for rideId: " <> rideId.getId
         pure Success
 
@@ -796,6 +805,30 @@ postRideSyncMultiple merchantShortId _ req = withDynamicLogLevel "ride-sync-mult
           pure $ Common.MultipleRideSyncRespItem {rideId = reqItem.rideId, info}
       logDebug $ "Completed multiple ride sync for " <> show (length req.rides) <> " rides"
       pure $ Common.MultipleRideSyncResp {list = respItems}
+
+-- | The city's rides that the driver has ended but whose completion did not finish on the rider side, for a caller such
+-- as the stuck rides cron to send to 'postRideSyncMultiple'. A ride whose completion is still running is left out.
+getRidePendingCompletion ::
+  ShortId DM.Merchant ->
+  Context.City ->
+  Flow Common.PendingRideCompletionRes
+getRidePendingCompletion merchantShortId opCity = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
+  stuckCompletions <- RideCompletionTracker.findStuckCompletions merchantOpCity.id
+  pure $ Common.PendingRideCompletionRes {rides = mkItem <$> stuckCompletions}
+  where
+    mkItem (bookingId, record) =
+      Common.PendingRideCompletionItem
+        { rideId = cast @DRide.Ride @Common.Ride record.rideId,
+          bookingId = cast @DTB.Booking @Common.Booking bookingId,
+          state = case record.state of
+            RideCompletionTracker.PROCESSING -> Common.PROCESSING
+            RideCompletionTracker.FAILED -> Common.FAILED,
+          failedStep = record.failedStep,
+          receivedAt = record.receivedAt,
+          startedAt = record.startedAt
+        }
 
 validateMultipleRideSyncReq :: Validate Common.MultipleRideSyncReq
 validateMultipleRideSyncReq Common.MultipleRideSyncReq {..} = do

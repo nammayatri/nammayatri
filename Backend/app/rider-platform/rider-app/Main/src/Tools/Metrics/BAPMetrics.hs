@@ -85,6 +85,13 @@ incrementRideCreatedRequestCount' bmContainer merchantId merchantOperatingCityId
   let rideCreatedCounter = bmContainer.rideCreatedCounter
   liftIO $ P.withLabel rideCreatedCounter (merchantId, version.getDeploymentVersion, category, merchantOperatingCityId) P.incCounter
 
+-- | event: received, completed, failed, failed_after_completion, sync_started, sync_request_failed.
+incrementRideCompletionCounter :: HasBAPMetrics m r => Text -> Text -> Text -> Text -> Text -> m ()
+incrementRideCompletionCounter merchantId merchantOperatingCityId event source step = do
+  bmContainer <- asks (.bapMetrics)
+  version <- asks (.version)
+  liftIO $ P.withLabel bmContainer.rideCompletionCounter (merchantId, version.getDeploymentVersion, merchantOperatingCityId, event, source, step) P.incCounter
+
 incrementSearchRequestCount :: HasBAPMetrics m r => Text -> Text -> m ()
 incrementSearchRequestCount merchantName merchantOperatingCityId = do
   bmContainer <- asks (.bapMetrics)
