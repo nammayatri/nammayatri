@@ -28,13 +28,18 @@ createMany = traverse_ create
 findAllByMerchantOperatingCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.ShuttleInterest.ShuttleInterest]))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.ShuttleInterest.ShuttleInterest]
 findAllByMerchantOperatingCityId limit offset merchantOperatingCityId = do findAllWithOptionsKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)] (Se.Desc Beam.updatedAt) limit offset
 
 findAllByMerchantOperatingCityIdAndPassOrganizationId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization -> m [Domain.Types.ShuttleInterest.ShuttleInterest])))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization ->
+  m [Domain.Types.ShuttleInterest.ShuttleInterest]
 findAllByMerchantOperatingCityIdAndPassOrganizationId limit offset merchantOperatingCityId passOrganizationId = do
   findAllWithOptionsKV
     [ Se.And
@@ -49,7 +54,13 @@ findAllByMerchantOperatingCityIdAndPassOrganizationId limit offset merchantOpera
 updateBaseByPersonId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))))))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
 updateBaseByPersonId morningRouteId morningTripId morningStopCode eveningRouteId eveningTripId eveningStopCode personId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -105,7 +116,8 @@ updateByPrimaryKey (Domain.Types.ShuttleInterest.ShuttleInterest {..}) = do
       Se.Set Beam.stopReviewedAt stopReviewedAt,
       Se.Set Beam.stopStatus stopStatus,
       Se.Set Beam.tripType tripType,
-      Se.Set Beam.updatedAt _now
+      Se.Set Beam.updatedAt _now,
+      Se.Set Beam.vehiclePreference vehiclePreference
     ]
     [Se.And [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]]
 
@@ -151,7 +163,8 @@ instance FromTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInt
             stopReviewedAt = stopReviewedAt,
             stopStatus = stopStatus,
             tripType = tripType,
-            updatedAt = updatedAt
+            updatedAt = updatedAt,
+            vehiclePreference = vehiclePreference
           }
 
 instance ToTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInterest where
@@ -194,5 +207,6 @@ instance ToTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInter
         Beam.stopReviewedAt = stopReviewedAt,
         Beam.stopStatus = stopStatus,
         Beam.tripType = tripType,
-        Beam.updatedAt = updatedAt
+        Beam.updatedAt = updatedAt,
+        Beam.vehiclePreference = vehiclePreference
       }

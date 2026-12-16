@@ -34,6 +34,8 @@
 --     the trip gets a fresh quote and booking: a trip is read through its latest live booking
 --   * the plan it was confirmed on: MANUAL by its trip id, else the session's chosen plan ('chosenPlanKey')
 --   * the driver platform's ride carrying them: the seat's ride
+--   * a no-show (ops marked they did not turn up at their stop): kept beside the session ('noShowKey'), the seat left as it
+--     is; the trip reads NO_SHOW
 --
 -- The runs on the driver platform are made through the Beckn flow of any static-offer ride: a seat's init carries the
 -- run (tag group SHARED_RUN_INFO, 'Domain.Types.SharedRoute.SharedRunSpec'), the first seat's init makes the run and
@@ -46,7 +48,13 @@ module SharedLogic.CorporateShuttle.Trips
     SentRuns (..),
     sendConfirmedTrips,
     sendManualTrips,
+    sendTripsByIds,
     dropSessionRuns,
+    markNoShows,
+    noShowKey,
+    crewKey,
+    sessionCrew,
+    saveCrew,
     chosenPlanKey,
     manualPlan,
     dayAndSession,
@@ -207,10 +215,13 @@ loadRows timeDiff searches = do
   -- the session's chosen plan, once per date and session among the confirmed trips
   let whens = nubOrd [(sr.merchantOperatingCityId, day, session) | (sr, Just seat, _) <- seats, not (Seats.seatEnded seat.booking.status), seat.booking.status /= DRB.NEW, let (day, session) = dayAndSession timeDiff sr.startTime]
   plans <- fmap (Map.fromList . catMaybes) . forM whens $ \(cityId, day, session) -> fmap ((day, session),) <$> Redis.safeGet (chosenPlanKey cityId day session)
-  pure [TripRow {trip = toTrip timeDiff plans sr mbSeat mbRide, search = sr, seat = mbSeat} | (sr, mbSeat, mbRide) <- seats]
+  -- the no-shows ops marked, once per date and session among the trips
+  let sessions = nubOrd [(sr.merchantOperatingCityId, day, session) | (sr, _, _) <- seats, let (day, session) = dayAndSession timeDiff sr.startTime]
+  noShows <- fmap Map.fromList . forM sessions $ \(cityId, day, session) -> ((day, session),) . fromMaybe [] <$> Redis.safeGet (noShowKey cityId day session)
+  pure [TripRow {trip = toTrip timeDiff plans noShows sr mbSeat mbRide, search = sr, seat = mbSeat} | (sr, mbSeat, mbRide) <- seats]
 
-toTrip :: Seconds -> Map.Map (Day, DShuttleTrip.ShuttleSession) Text -> DSR.SearchRequest -> Maybe Seat -> Maybe DRide.Ride -> DShuttleTrip.ShuttleTrip
-toTrip timeDiff plans sr mbSeat mbRide =
+toTrip :: Seconds -> Map.Map (Day, DShuttleTrip.ShuttleSession) Text -> Map.Map (Day, DShuttleTrip.ShuttleSession) [Text] -> DSR.SearchRequest -> Maybe Seat -> Maybe DRide.Ride -> DShuttleTrip.ShuttleTrip
+toTrip timeDiff plans noShows sr mbSeat mbRide =
   DShuttleTrip.ShuttleTrip
     { id = cast sr.id,
       personId = sr.riderId,
@@ -239,7 +250,10 @@ toTrip timeDiff plans sr mbSeat mbRide =
     }
   where
     (day, session) = dayAndSession timeDiff sr.startTime
-    status = maybe DShuttleTrip.SCHEDULED (statusOf . (.booking.status)) mbSeat
+    booked = maybe DShuttleTrip.SCHEDULED (statusOf . (.booking.status)) mbSeat
+    status
+      | booked == DShuttleTrip.CONFIRMED && sr.riderId.getId `elem` Map.findWithDefault [] (day, session) noShows = DShuttleTrip.NO_SHOW
+      | otherwise = booked
     hasLeg = isJust sr.routeCode
     tripId = mfilter (not . T.null) ((.quote.itemId) <$> mbSeat)
     (stopLoc, officeLoc, stopCode, officeStopCode) = case session of
@@ -406,6 +420,8 @@ updateByPrimaryKey trip =
 -- place, for the next send. A cancelled seat is replaced too when the trip comes back. Any other seat is updated.
 reseat :: Ctx -> DShuttleTrip.ShuttleTrip -> DSR.SearchRequest -> Maybe Seat -> Flow ()
 reseat ctx trip sr = \case
+  -- a no-show is a mark beside the session ('markNoShows'): the seat stays as it was
+  _ | trip.status == DShuttleTrip.NO_SHOW -> logInfo $ "corporate shuttle: trip " <> trip.id.getId <> " is a no-show; its seat is left as it is"
   Nothing -> newSeat ctx trip sr Nothing
   Just Seat {quote, booking}
     | booking.status == DRB.COMPLETED -> logInfo $ "corporate shuttle: trip " <> trip.id.getId <> " rode already; not changed"
@@ -436,6 +452,7 @@ bookingStatusOf = \case
   DShuttleTrip.SCHEDULED -> DRB.NEW
   DShuttleTrip.CONFIRMED -> DRB.CONFIRMED
   DShuttleTrip.CANCELLED -> DRB.CANCELLED
+  DShuttleTrip.NO_SHOW -> DRB.CONFIRMED
 
 -- | The run of the trip, when it has one: 'sharedRunKey' of its route, trip and date; empty without a route or trip.
 runKeyOf :: DShuttleTrip.ShuttleTrip -> Text
@@ -625,6 +642,31 @@ data SentRuns = SentRuns
     failures :: [Text]
   }
 
+-- | The riders of a date and session ops marked as not turning up at their stop, by person id.
+noShowKey :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
+noShowKey cityId date session = "CorporateShuttle:NoShow:" <> cityId.getId <> ":" <> show date <> ":" <> show session
+
+-- | Ops mark riders of a date and session as no-shows: their confirmed trip reads NO_SHOW from then on. Kept as long as
+-- the trips' history is shown.
+markNoShows :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> Flow ()
+markNoShows _ _ _ [] = pure ()
+markNoShows cityId date session personIds = do
+  marked :: [Text] <- fromMaybe [] <$> Redis.safeGet (noShowKey cityId date session)
+  Redis.setExp (noShowKey cityId date session) (nubOrd (marked <> map getId personIds)) (90 * 24 * 3600)
+
+-- | The drivers ops named for trips of a date and session (trip id -> driver mobile number): each such trip's run is
+-- handed to that driver when it is sent, instead of being searched for.
+crewKey :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
+crewKey cityId date session = "CorporateShuttle:Crew:" <> cityId.getId <> ":" <> show date <> ":" <> show session
+
+sessionCrew :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow (Map.Map Text Text)
+sessionCrew cityId date session = fromMaybe Map.empty <$> Redis.safeGet (crewKey cityId date session)
+
+saveCrew :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text Text -> Flow ()
+saveCrew cityId date session crew = unless (Map.null crew) $ do
+  old <- sessionCrew cityId date session
+  Redis.setExp (crewKey cityId date session) (Map.union crew old) (3 * 24 * 3600)
+
 -- | A confirmed session's trips, sent to the driver platform to become runs (each with its riders' stops in stop_time
 -- order and the office at office_time: office last in the morning, first in the evening): every confirmed seat the
 -- driver platform has not acknowledged yet gets its init. Idempotent there, so sending a session again binds only
@@ -637,7 +679,8 @@ sendConfirmedTrips cityId date session = do
       logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": no confirmed trip to send"
       pure True
     else do
-      res <- sendRuns cityId date session Map.empty rows
+      crew <- sessionCrew cityId date session
+      res <- sendRuns cityId date session crew rows
       logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": " <> show (length rows) <> " trips sent, " <> show res.created <> " runs created, " <> show res.existing <> " already there"
       unless (null res.failures) $ logError $ "corporate shuttle " <> show date <> " " <> show session <> ": runs not made: " <> show res.failures
       pure (null res.failures)
@@ -653,6 +696,18 @@ sendManualTrips moc date session tripIds drivers = do
   rows <- filter (\row -> row.trip.status == DShuttleTrip.CONFIRMED && maybe False (`Map.member` driverOf) row.trip.tripId) <$> loadRows timeDiff searches
   res <- sendRuns moc.id date session driverOf rows
   logInfo $ "corporate shuttle " <> show date <> " " <> show session <> " (manual): " <> show (length rows) <> " trips sent, " <> show res.created <> " runs created, " <> show res.existing <> " already there, failures " <> show res.failures
+  pure res
+
+-- | These trips of a date and session (the rows just written, read by their ids, as 'sendManualTrips' reads them), the
+-- confirmed ones sent as runs; a trip ops named a driver for ('crewKey') is handed to that driver.
+sendTripsByIds :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DShuttleTrip.ShuttleTrip] -> Flow SentRuns
+sendTripsByIds moc date session tripIds = do
+  timeDiff <- SShuttleConfig.cityTimeDiff moc.id
+  crew <- sessionCrew moc.id date session
+  searches <- catMaybes <$> searchesByIds (map cast (nubOrd tripIds))
+  rows <- filter ((== DShuttleTrip.CONFIRMED) . (.trip.status)) <$> loadRows timeDiff searches
+  res <- sendRuns moc.id date session crew rows
+  logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": " <> show (length rows) <> " trips sent again, " <> show res.created <> " runs created, " <> show res.existing <> " already there, failures " <> show res.failures
   pure res
 
 sendRuns :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text Text -> [TripRow] -> Flow SentRuns

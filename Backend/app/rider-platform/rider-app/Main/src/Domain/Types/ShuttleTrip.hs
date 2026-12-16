@@ -9,6 +9,7 @@
 --   CANCELLED  they cancelled before the window closed: no route, trip or stop
 --   CONFIRMED  the window closed: their final route, trip and times on the session's plan (FR or DR, or MANUAL). Final: the
 --              driver platform's run of that trip carries the trip's CONFIRMED employees
+--   NO_SHOW    confirmed, but ops marked that they did not turn up at their stop (the trip and its seat are kept as they were)
 -- A trip's riders are the trips with its tripId and serviceDate, and its stops are theirs in stopTime order with the office.
 module Domain.Types.ShuttleTrip where
 
@@ -60,6 +61,7 @@ data ShuttleTripStatus
   = SCHEDULED
   | CANCELLED
   | CONFIRMED
+  | NO_SHOW
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleSession))

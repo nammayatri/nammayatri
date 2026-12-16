@@ -45,6 +45,9 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     sendRunsIfUnsent,
     postShuttleInterestManualRuns,
     isManualSession,
+    postShuttleInterestRequestsDecisions,
+    postShuttleInterestPublishedRoutesWithEdits,
+    postShuttleInterestSessionReplan,
   )
 where
 
@@ -56,7 +59,7 @@ import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
 import qualified Data.ByteString.Base64 as B64
 import qualified Data.ByteString.Lazy as BL
-import Data.Char (isAlphaNum)
+import Data.Char (isAlphaNum, isDigit)
 import Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import Data.Hashable (hash)
 import qualified Data.IntMap.Strict as IntMap
@@ -67,7 +70,8 @@ import Data.Ord (Down (..))
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import Data.Time (Day, addDays, addUTCTime, dayOfWeek, defaultTimeLocale, diffDays, diffUTCTime, formatTime, todHour, todMin, utctDay)
+import Data.Time (Day, DayOfWeek, TimeOfDay (..), addDays, addUTCTime, dayOfWeek, defaultTimeLocale, diffDays, diffUTCTime, formatTime, todHour, todMin, utctDay)
+import qualified Domain.Action.UI.Registration as Registration
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.FRFSFarePolicy as DFRFSFarePolicy
 import Domain.Types.FRFSQuoteCategoryType (FRFSQuoteCategoryType (ADULT))
@@ -96,6 +100,7 @@ import Kernel.Types.APISuccess (APISuccess (Success))
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Id as Id
 import Kernel.Types.TimeBound (TimeBound (Unbounded))
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common (Currency (INR), HighPrecMoney, Price, Seconds (..), fork, fromMaybeM, generateGUID, getCurrentTime, logError, logInfo, throwError, withTryCatch)
 import Lib.ShuttleRoutePlanner.RoutePlanner (ReplanPlan (..), SessionReplanConfig, bufferMaxOf, bufferWarnOf, dynamicLimits, dynamicSeatsOf, maxPickupShiftOf, minRidersToRunOf, parsePlan, planText, selectedPlanOf, testModeOf)
 import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
@@ -111,6 +116,7 @@ import qualified SharedLogic.External.Nandi.Flow as NandiFlow
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified Storage.CachedQueries.Merchant as QMerchant
+import qualified Storage.CachedQueries.Person as CQPerson
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.FRFSFarePolicy as QFRFSFarePolicy
 import qualified Storage.Queries.FRFSRouteFareProduct as QFRFSRouteFareProduct
@@ -256,6 +262,9 @@ mkItem employeeNames companyNames stopNames (row, places) =
       ShuttleInterestAPI.eveningStopCode = interest.eveningStopCode,
       ShuttleInterestAPI.morningStopName = interest.morningStopCode >>= (`Map.lookup` stopNames),
       ShuttleInterestAPI.eveningStopName = interest.eveningStopCode >>= (`Map.lookup` stopNames),
+      ShuttleInterestAPI.vehiclePreference = interest.vehiclePreference,
+      ShuttleInterestAPI.pausedFrom = interest.pausedFrom,
+      ShuttleInterestAPI.pausedUntil = interest.pausedUntil,
       ShuttleInterestAPI.createdAt = interest.createdAt,
       ShuttleInterestAPI.updatedAt = interest.updatedAt
     }
@@ -327,18 +336,21 @@ getShuttleInterestPublishedRoutes merchantShortId opCity mbDay mbSubscribedOnly 
           homesFor r = if r.routeKind == RP.routeKindText RP.ToOffice then morningHomes else eveningHomes
       walkOf <- walksTo merchantOperatingCity [(h, st) | (r, _) <- shown, st <- r.stops, not st.isOffice, rider <- st.stopRiders, Just h <- [Map.lookup rider (homesFor r)]]
       directOf <- directDrives merchantOperatingCity homesFor (map fst planned)
+      edits <- routeEditsOf merchantOperatingCity.id
+      let editedVehicle code = (Map.lookup code edits <|> Map.lookup (baseRouteCode code) edits) >>= (.editVehicle)
       pure
         ShuttleInterestAPI.ShuttlePublishedRoutesResp
           { ShuttleInterestAPI.feedKey = Just config.feedKey,
             ShuttleInterestAPI.maxWalkMeters = Just (round planner.walkMeters),
-            ShuttleInterestAPI.routes = [mkPublishedRoute (\rider st -> (`walkOf` st) =<< Map.lookup rider (homesFor r)) (directOf r) r ts | (r, ts) <- shown],
+            ShuttleInterestAPI.routes = [mkPublishedRoute (editedVehicle r.routeCode) (\rider st -> (`walkOf` st) =<< Map.lookup rider (homesFor r)) (directOf r) r ts | (r, ts) <- shown],
             ShuttleInterestAPI.unserved = unserved
           }
 
 -- | The latest base plan's unserved riders, with their names, companies and homes.
 unservedRiders :: DMOC.MerchantOperatingCity -> Environment.Flow [ShuttleInterestAPI.ShuttleUnservedRider]
 unservedRiders merchantOperatingCity = do
-  unserved <- fromMaybe ([] :: [Unserved]) <$> Redis.safeGet (unservedKey merchantOperatingCity)
+  placedByHand <- Set.fromList . map (\(rider, _, _) -> rider) <$> handPlacedOf merchantOperatingCity.id
+  unserved <- filter (\u -> Set.notMember u.unservedRider placedByHand) . fromMaybe ([] :: [Unserved]) <$> Redis.safeGet (unservedKey merchantOperatingCity)
   if null unserved
     then pure []
     else do
@@ -398,9 +410,10 @@ directDrives merchantOperatingCity homesFor routes = do
   let minutesOf = Map.fromList (concat known)
   pure (\route rider st -> listToMaybe (mapMaybe (\pair -> Map.lookup (toOffice route, key pair) minutesOf) (drivesOf route rider st)))
 
--- | walkOf: a rider's walk to a stop, when it is known; directOf: their drive straight there, when it is.
-mkPublishedRoute :: (Text -> PlannedStop -> Maybe Int) -> (Text -> PlannedStop -> Maybe Int) -> PlannedRoute -> [DPlanTrip.PlanTrip] -> ShuttleInterestAPI.ShuttlePublishedRoute
-mkPublishedRoute walkOf directOf route timetable =
+-- | A planned route as the dashboard shows it, with the vehicle ops chose for it (Nothing: none chosen). walkOf: a rider's
+-- walk to a stop, when it is known; directOf: their drive straight there, when it is.
+mkPublishedRoute :: Maybe Text -> (Text -> PlannedStop -> Maybe Int) -> (Text -> PlannedStop -> Maybe Int) -> PlannedRoute -> [DPlanTrip.PlanTrip] -> ShuttleInterestAPI.ShuttlePublishedRoute
+mkPublishedRoute vehicle walkOf directOf route timetable =
   ShuttleInterestAPI.ShuttlePublishedRoute
     { ShuttleInterestAPI.routeCode = route.routeCode,
       ShuttleInterestAPI.routeType = route.routeKind,
@@ -414,7 +427,8 @@ mkPublishedRoute walkOf directOf route timetable =
       ShuttleInterestAPI.trips = trips,
       ShuttleInterestAPI.passOrganizationId = route.passOrganizationId,
       ShuttleInterestAPI.fareAmount = route.fareAmount,
-      ShuttleInterestAPI.shape = route.shape
+      ShuttleInterestAPI.shape = route.shape,
+      ShuttleInterestAPI.vehicle = vehicle
     }
   where
     trips = mkTrips route.tripSlots timetable
@@ -523,6 +537,16 @@ planCity config merchantOperatingCity True = do
       Redis.setExp cacheKey planned (24 * 3600)
       pure planned
 planCity config merchantOperatingCity False = do
+  planned <- plannedCity config merchantOperatingCity
+  edits <- routeEditsOf merchantOperatingCity.id
+  placed <- handPlacedOf merchantOperatingCity.id
+  edited <- withRouteEdits config merchantOperatingCity edits planned
+  if null placed then pure edited else withHandPlacedFor config merchantOperatingCity placed edited
+
+-- | The city's routes as the planner made them from the interest forms, before ops' edits and hand placements
+-- ('planCity' lays those over them).
+plannedCity :: DIBC.IntegratedBPPConfig -> DMOC.MerchantOperatingCity -> Environment.Flow [(PlannedRoute, [DPlanTrip.PlanTrip])]
+plannedCity config merchantOperatingCity = do
   planner <- getPlannerConfig merchantOperatingCity
   companies <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
   let corporate = filter (\c -> not (null c.emailDomains)) companies
@@ -610,7 +634,7 @@ planTrial config merchantOperatingCity trial = do
     when (any (\o -> o.id /= c.id && orgCode o.name == orgCode c.name) corporate) $
       throwError $
         InvalidRequest ("Two companies in this city get the same route code " <> orgCode c.name <> "; rename one of them")
-  -- the trial riders' requests are approved before inEffect, which would otherwise put them back on their old form
+  -- the trial riders' forms approved before the approved forms are taken (SShuttleConfig.inEffect), so their requests are planned
   interestsByCompany <- forM corporate $ \c -> (c,) . map SShuttleConfig.inEffect <$> (Places.loadAll . map approved =<< allInterestForms merchantOperatingCity c)
   -- kept until a form, an office or the trial riders change
   let fingerprint = hash (show [(c.id.getId, c.name, c.officeLat, c.officeLon, map formOf is) | (c, is) <- interestsByCompany] :: Text)
@@ -1286,9 +1310,11 @@ sessionSubscribers merchantOperatingCity date session = do
   shuttleCfg <- SShuttleConfig.getShuttleConfig merchantOperatingCity.id
   interests <- filter (ridesOn date session) . map (Places.sessionView session) <$> corporateForms merchantOperatingCity
   riders <- enrolledOn shuttleCfg date interests
+  -- the stop ops moved a rider to for this date and session wins over their own
+  opsStops <- dayStopsOf merchantOperatingCity.id date session
   pure
     ( Set.fromList [i.personId.getId | (i, _) <- riders],
-      Map.fromList [(i.personId.getId, stop) | (i, term) <- riders, Just stop <- [i.stopCode <|> (term >>= (.sourceStopCode))]]
+      Map.union opsStops (Map.fromList [(i.personId.getId, stop) | (i, term) <- riders, Just stop <- [i.stopCode <|> (term >>= (.sourceStopCode))]])
     )
 
 -- | Riders ride from the stop they subscribed with: in the direction's routes, a rider with a chosen stop who is not at it yet
@@ -2319,8 +2345,8 @@ getShuttleInterestAnalysis merchantShortId opCity mbRecompute serviceDate sessio
         ShuttleInterestAPI.session = session,
         ShuttleInterestAPI.finalised = finalised,
         ShuttleInterestAPI.recomputed = isJust plans,
-        ShuttleInterestAPI.baselineRoutes = [mkPublishedRoute (\_ _ -> Nothing) (\_ _ -> Nothing) r ts | (r, ts) <- base],
-        ShuttleInterestAPI.recomputedRoutes = [mkPublishedRoute (\_ _ -> Nothing) (\_ _ -> Nothing) r ts | (r, ts) <- maybe [] (planOf current) plans],
+        ShuttleInterestAPI.baselineRoutes = [mkPublishedRoute Nothing (\_ _ -> Nothing) (\_ _ -> Nothing) r ts | (r, ts) <- base],
+        ShuttleInterestAPI.recomputedRoutes = [mkPublishedRoute Nothing (\_ _ -> Nothing) (\_ _ -> Nothing) r ts | (r, ts) <- maybe [] (planOf current) plans],
         ShuttleInterestAPI.plans = views,
         ShuttleInterestAPI.selectedPlan = planText selected,
         ShuttleInterestAPI.chosenPlan = chosenPlan,
@@ -2377,7 +2403,7 @@ planView :: RP.PlannerConfig -> SessionReplanConfig -> Text -> Plan -> Plan -> M
 planView planner cfg planName base plan sources legs =
   ShuttleInterestAPI.ShuttlePlanView
     { ShuttleInterestAPI.plan = planName,
-      ShuttleInterestAPI.routes = [mkPublishedRoute (\_ _ -> Nothing) (\_ _ -> Nothing) r ts | (r, ts) <- plan],
+      ShuttleInterestAPI.routes = [mkPublishedRoute Nothing (\_ _ -> Nothing) (\_ _ -> Nothing) r ts | (r, ts) <- plan],
       ShuttleInterestAPI.routeInfo = rows <> notRun,
       ShuttleInterestAPI.metrics = metrics
     }
@@ -2730,7 +2756,7 @@ postShuttleInterestSessionReset merchantShortId opCity serviceDate session = do
     Trips.dropSessionRuns merchantOperatingCity serviceDate sentTrips
     -- everyone back to their base route (below), the cancelled ones too
     allInParallel (\t -> changeTrip merchantOperatingCity serviceDate session t.personId (\x -> Just (withLeg Nothing x) {DShuttleTrip.status = DShuttleTrip.SCHEDULED, DShuttleTrip.chosenPlan = Nothing, DShuttleTrip.bppRideId = Nothing})) trips
-    forM_ [sessionKey, sessionPlansKey, chosenPlanKey, droppedStopsKey, cutoffKey, confirmByKey, runsSentKey] $ \k -> void (Redis.del (k cityId serviceDate session))
+    forM_ [sessionKey, sessionPlansKey, chosenPlanKey, droppedStopsKey, cutoffKey, confirmByKey, runsSentKey, dayStopsKey, Trips.noShowKey, Trips.crewKey] $ \k -> void (Redis.del (k cityId serviceDate session))
     void (Redis.del (testWindowKey cityId))
     scheduleRows config merchantOperatingCity serviceDate session
     logEvent merchantOperatingCity serviceDate session "RESET" Nothing ("Test reset: " <> show (length trips) <> " riders back on their base route, the session's plans forgotten") Nothing
@@ -3047,7 +3073,8 @@ readBaseFromGims merchantOperatingCity serviceDate session = do
   kept <- Redis.safeGet (baseDraftKey cityId)
   -- which plan the base is made from: the draft's, else the one made now
   planKey <- if isJust kept then Redis.safeGet (baseDraftPlanKey cityId) else Just <$> planKeyNow merchantOperatingCity
-  draft <- maybe (planCity config merchantOperatingCity False) pure kept
+  handPlaced <- handPlacedOf cityId
+  draft <- maybe (planCity config merchantOperatingCity False) (withHandPlacedFor config merchantOperatingCity handPlaced) kept
   let kinds = tripKinds draft
       ridersWay way = map (way == "TO_OFFICE",) (planPlaces (filter (\(r, _) -> way `elem` map snd (Map.elems r.tripSlots)) draft))
       draftLines = Map.fromList [(r.routeCode, RoadLine {lineStops = lineSpots r.stops, lineShape = r.shape, lineMeters = r.distanceMeters}) | (r, _) <- draft]
@@ -3429,3 +3456,559 @@ postShuttleInterestManualRuns merchantShortId opCity req = do
         newRiders = [],
         failures = res.failures
       }
+
+-- Ops' route edits (control centre, Routes view) -----------------------------------------------------------------------
+-- Ops reorder, move or take out a planned route's pickup stops and choose its vehicle. The edits are kept for the city and
+-- laid over every plan of it (planCity): the routes shown, the GTFS feed published from them and the base saved from that
+-- feed. An edit naming a stop its route no longer has (the planner changed the route since) leaves the route as planned.
+
+-- | Ops' edit of one planned route: its pickup stops in the order driven, each with where it was moved to (none: where the
+-- planner put it), and the vehicle chosen for it. No stops: the planner's stops, only the vehicle chosen.
+data RouteEdit = RouteEdit {editStops :: [(Text, Maybe (Double, Double))], editVehicle :: Maybe Text}
+  deriving (Generic, Show, Eq, ToJSON, FromJSON)
+
+routeEditsKey :: Id.Id DMOC.MerchantOperatingCity -> Text
+routeEditsKey cityId = "CorporateShuttle:RouteEdits:" <> cityId.getId
+
+routeEditsOf :: Id.Id DMOC.MerchantOperatingCity -> Environment.Flow (Map.Map Text RouteEdit)
+routeEditsOf cityId = fromMaybe Map.empty <$> Redis.safeGet (routeEditsKey cityId)
+
+-- | A session plan's route code without the session's tag (CORP-NY-1-AM -> CORP-NY-1).
+baseRouteCode :: Text -> Text
+baseRouteCode code = fromMaybe code (T.stripSuffix "-AM" code <|> T.stripSuffix "-PM" code)
+
+-- | A session plan's trip id without the session's tag (CORP-NY-1-AM-0830 -> CORP-NY-1-0830).
+baseTripId :: Text -> Text
+baseTripId = T.replace "-PM-" "-" . T.replace "-AM-" "-"
+
+vehicles :: [Text]
+vehicles = ["AUTO", "SEDAN", "SUV"]
+
+vehicleOf :: Text -> Environment.Flow Text
+vehicleOf v = let v' = T.toUpper (T.strip v) in if v' `elem` vehicles then pure v' else throwError (InvalidRequest ("Unknown vehicle " <> v <> ": AUTO, SEDAN or SUV"))
+
+-- | The plan with ops' stop edits laid over it: each edited route through its stops as edited, driven again (retime, kept
+-- for a day per set of stops) and its trips leaving so as to keep their slots.
+withRouteEdits :: DIBC.IntegratedBPPConfig -> DMOC.MerchantOperatingCity -> Map.Map Text RouteEdit -> Plan -> Environment.Flow Plan
+withRouteEdits config merchantOperatingCity edits plan
+  | all (null . (.editStops)) (Map.elems edits) = pure plan
+  | otherwise = do
+    planner <- getPlannerConfig merchantOperatingCity
+    now <- getCurrentTime
+    forM plan $ \(route, rows) -> case Map.lookup route.routeCode edits >>= editedStops route of
+      Nothing -> pure (route, rows)
+      Just sts -> do
+        let cacheKey = "CorporateShuttle:EditedRoute:" <> planVersion <> ":" <> merchantOperatingCity.id.getId <> ":" <> show (hash (show [(st.stopCode, st.lat, st.lon) | st <- sts] :: Text))
+        (offsets, shape, meters) <-
+          Redis.safeGet cacheKey >>= \case
+            Just cached -> pure cached
+            Nothing -> do
+              (timed, shape, meters) <- retime planner merchantOperatingCity sts
+              let driven = (map (.minutesFromStart) timed, shape, meters)
+              Redis.setExp cacheKey driven (24 * 3600)
+              pure driven
+        let route' = routeThrough route (zipWith (\st o -> st {minutesFromStart = o}) sts offsets) shape meters route.tripRiders
+        pure (route', [mkTripRow config merchantOperatingCity now route.routeCode row.tripId row.day (tripDeparture route' row.tripId) row.riders | row <- rows])
+
+-- | The route with these stops, road line and riders on its trips; the rest as it was.
+routeThrough :: PlannedRoute -> [PlannedStop] -> [[Double]] -> Int -> Map.Map (Text, Text) [Text] -> PlannedRoute
+routeThrough route sts shape meters trips =
+  PlannedRoute
+    { routeCode = route.routeCode,
+      routeKind = route.routeKind,
+      passOrganizationId = route.passOrganizationId,
+      name = routeName sts,
+      fareAmount = route.fareAmount,
+      stops = sts,
+      shape,
+      distanceMeters = meters,
+      tripSlots = route.tripSlots,
+      tripRiders = trips
+    }
+
+-- | The route's stops as the edit has them: its pickup stops in ops' order, at their new places, the office where the
+-- planner had it (first or last), and the riders of a stop left out at the nearest stop kept. Nothing when the edit has
+-- no stops, or names a stop the route no longer has.
+editedStops :: PlannedRoute -> RouteEdit -> Maybe [PlannedStop]
+editedStops route edit = do
+  guard (not (null edit.editStops))
+  let pickups = filter (not . (.isOffice)) route.stops
+      offices = filter (.isOffice) route.stops
+      officeFirst = maybe False (.isOffice) (listToMaybe route.stops)
+  kept <- forM edit.editStops $ \(code, moved) -> do
+    st <- find ((== code) . (.stopCode)) pickups
+    pure (maybe st (movedTo st) moved)
+  let keptCodes = map (.stopCode) kept
+      apart a b = distanceBetweenInMeters (Maps.LatLong a.lat a.lon) (Maps.LatLong b.lat b.lon)
+      nearest st = (.stopCode) <$> listToMaybe (sortOn (apart st) kept)
+      moving = Map.fromListWith (<>) [(code, st.stopRiders) | st <- pickups, st.stopCode `notElem` keptCodes, Just code <- [nearest st]]
+      withMoved = [st {stopRiders = nubOrd (st.stopRiders <> Map.findWithDefault [] st.stopCode moving)} | st <- kept]
+  pure (if officeFirst then offices <> withMoved else withMoved <> offices)
+  where
+    movedTo st (lat, lon) = PlannedStop {stopCode = st.stopCode, name = st.name, lat, lon, minutesFromStart = st.minutesFromStart, isOffice = st.isOffice, stopRiders = st.stopRiders}
+
+-- | Ops' edits to the city's planned routes, kept and laid over every plan of it. A route sent with no stops and no vehicle
+-- goes back to the planner's; the routes not sent keep their edits.
+postShuttleInterestPublishedRoutesWithEdits :: Id.ShortId DMerchant.Merchant -> Context.City -> ShuttleInterestAPI.ShuttleRouteEditsReq -> Environment.Flow APISuccess
+postShuttleInterestPublishedRoutesWithEdits merchantShortId opCity req = do
+  merchantOperatingCity <- findCity merchantShortId opCity
+  config <- requireCorpConfig merchantOperatingCity
+  planned <- plannedCity config merchantOperatingCity
+  let routes = Map.fromList [(r.routeCode, r) | (r, _) <- planned]
+  edits <- forM req.edits $ \e -> do
+    let code = T.strip e.routeCode
+        bad :: Text -> Environment.Flow b
+        bad why = throwError (InvalidRequest ("Route " <> code <> ": " <> why))
+        codes = map (T.strip . (.stopCode)) e.stops
+    route <- Map.lookup code routes & fromMaybeM (InvalidRequest ("No planned route " <> code))
+    vehicle <- forM e.vehicle vehicleOf
+    unless (length (nubOrd codes) == length codes) $ bad "a stop is named twice"
+    forM_ codes $ \c -> unless (any (\st -> not st.isOffice && st.stopCode == c) route.stops) $ bad ("it has no pickup stop " <> c)
+    stops <- forM e.stops $ \st -> case (st.lat, st.lon) of
+      (Just lat, Just lon)
+        | abs lat <= 90 && abs lon <= 180 -> pure (T.strip st.stopCode, Just (lat, lon))
+      (Nothing, Nothing) -> pure (T.strip st.stopCode, Nothing)
+      _ -> bad ("stop " <> st.stopCode <> " is moved to no valid place: give both lat and lon")
+    pure (code, RouteEdit {editStops = stops, editVehicle = vehicle})
+  old <- routeEditsOf merchantOperatingCity.id
+  let keep m (code, e) = if null e.editStops && isNothing e.editVehicle then Map.delete code m else Map.insert code e m
+      new = foldl keep old edits
+  Redis.setExp (routeEditsKey merchantOperatingCity.id) new savedBaseTtl
+  logInfo ("Corporate shuttle: route edits of " <> show (map fst edits) <> " saved; " <> show (Map.size new) <> " routes edited")
+  pure Success
+
+-- Ops' decisions on requests (control centre, Requests view) ------------------------------------------------------------
+
+-- | A rider ops put on a route's stop one way, by hand.
+data HandLeg = HandLeg {handRoute :: Text, handStop :: Text}
+  deriving (Generic, Show, Eq, ToJSON, FromJSON)
+
+-- | Every rider ops put on a route by hand, each way (rider, to the office, where): laid over every plan of the city
+-- (planCity), so the feed and the base made from it keep them, and written on the saved base at once when there is one.
+handPlacedKey :: Id.Id DMOC.MerchantOperatingCity -> Text
+handPlacedKey cityId = "CorporateShuttle:HandPlaced:" <> cityId.getId
+
+handPlacedOf :: Id.Id DMOC.MerchantOperatingCity -> Environment.Flow [(Text, Bool, HandLeg)]
+handPlacedOf cityId = fromMaybe [] <$> Redis.safeGet (handPlacedKey cityId)
+
+saveHandPlaced :: Id.Id DMOC.MerchantOperatingCity -> [(Text, Bool, HandLeg)] -> Environment.Flow ()
+saveHandPlaced cityId placed = Redis.setExp (handPlacedKey cityId) placed savedBaseTtl
+
+-- | The plan with the riders ops placed by hand on their route and stop, each way they ride (their form's riders: only
+-- those the planner would plan).
+withHandPlacedFor :: DIBC.IntegratedBPPConfig -> DMOC.MerchantOperatingCity -> [(Text, Bool, HandLeg)] -> Plan -> Environment.Flow Plan
+withHandPlacedFor _ _ [] plan = pure plan
+withHandPlacedFor config merchantOperatingCity placed plan = do
+  riders <- ridersOf <$> corporateForms merchantOperatingCity
+  now <- getCurrentTime
+  let byId = Map.fromList [(r.riderId, r) | r <- riders]
+  pure (foldl (placeByHand (mkTripRow config merchantOperatingCity now) byId) plan placed)
+
+-- | One rider on the route's trip that way nearest the time they asked for, at the stop, on every day they ride; off the
+-- other trips that way. Left as it is when the rider does not ride that way, or the route has no such stop or trip.
+placeByHand :: (Text -> Text -> Text -> Int -> Int -> DPlanTrip.PlanTrip) -> Map.Map Text Rider -> Plan -> (Text, Bool, HandLeg) -> Plan
+placeByHand mkRow riders plan (rider, toOffice, leg) = fromMaybe plan $ do
+  r <- Map.lookup rider riders
+  wanted <- if toOffice then r.toOffice else r.fromOffice
+  (route, _) <- find ((== leg.handRoute) . (.routeCode) . fst) plan
+  guard (any (\st -> not st.isOffice && st.stopCode == leg.handStop) route.stops)
+  tid <- nearestTrip dir wanted route
+  pure (map (move tid r.riderDays) plan)
+  where
+    dir = if toOffice then "TO_OFFICE" else "FROM_OFFICE"
+    move tid days (x, rows) =
+      let inDir t = (snd <$> Map.lookup t x.tripSlots) == Just dir
+          isTarget = x.routeCode == leg.handRoute
+          rode = or [rider `elem` ids | ((t, _), ids) <- Map.toList x.tripRiders, inDir t]
+          off = Map.mapWithKey (\(t, _) ids -> if inDir t then filter (/= rider) ids else ids) x.tripRiders
+          trips = Map.filter (not . null) (if isTarget then foldr (\d -> Map.insertWith (\new old -> nubOrd (old <> new)) (tid, d) [rider]) off days else off)
+          atStop st
+            | st.isOffice = st
+            | isTarget && st.stopCode == leg.handStop = st {stopRiders = nubOrd (rider : st.stopRiders)}
+            | otherwise = st {stopRiders = filter (/= rider) st.stopRiders}
+          x' = routeThrough x (map atStop x.stops) x.shape x.distanceMeters trips
+       in if rode || isTarget then (x', recount mkRow x' rows) else (x, rows)
+
+-- | The route's trip that way whose slot is nearest the minutes.
+nearestTrip :: Text -> Int -> PlannedRoute -> Maybe Text
+nearestTrip dir minutes route = fst <$> listToMaybe (sortOn snd [(t, abs (s - minutes)) | (t, (slot, d)) <- Map.toList route.tripSlots, d == dir, Just s <- [parseHHMM slot]])
+
+-- | The route's timetable rows for its trips' riders as they are now: one per trip and day with riders.
+recount :: (Text -> Text -> Text -> Int -> Int -> DPlanTrip.PlanTrip) -> PlannedRoute -> [DPlanTrip.PlanTrip] -> [DPlanTrip.PlanTrip]
+recount mkRow route rows =
+  [ maybe (mkRow route.routeCode tid day (tripDeparture route tid) (length ids)) (\row -> row {DPlanTrip.riders = length ids}) (find (\row -> row.tripId == tid && row.day == day) rows)
+    | ((tid, day), ids) <- Map.toList route.tripRiders
+  ]
+
+-- | Ops' decisions on shuttle requests, all checked before any is written: routes picked by hand, rejections (the rider is
+-- told), rejections taken back, changes to riders' forms and leaves.
+postShuttleInterestRequestsDecisions :: Id.ShortId DMerchant.Merchant -> Context.City -> ShuttleInterestAPI.ShuttleRequestDecisionsReq -> Environment.Flow APISuccess
+postShuttleInterestRequestsDecisions merchantShortId opCity req = do
+  merchantOperatingCity <- findCity merchantShortId opCity
+  let cityId = merchantOperatingCity.id
+      people = nubOrd (map (.personId) req.assignments <> map (.personId) req.rejections <> req.reconsiders <> map (.personId) req.preferences <> map (.personId) req.leaves)
+      rejected = Set.fromList (map (.personId) req.rejections)
+  forms <- fmap Map.fromList . forM people $ \pid -> do
+    row <- QShuttleInterest.findByPrimaryKey pid >>= fromMaybeM (InvalidRequest ("No shuttle interest form for " <> pid.getId))
+    unless (row.merchantOperatingCityId == cityId) $ throwError (InvalidRequest (pid.getId <> " rides in another city"))
+    pure (pid, row)
+  let contradictory = nubOrd [p | p <- req.reconsiders <> map (.personId) req.assignments, Set.member p rejected]
+  unless (null contradictory) $ throwError (InvalidRequest ("Rejected and also put on a route or reconsidered: " <> T.intercalate ", " (map (.getId) contradictory)))
+  forM_ req.rejections $ \r -> when (T.null (T.strip r.note)) $ throwError (InvalidRequest "Say why each request is rejected: the rider sees it")
+  changes <- forM req.preferences $ \p -> (p.personId,) <$> preferenceChange p
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
+  now <- getCurrentTime
+  let today = TripRules.localDay timeDiff now
+  forM_ req.leaves $ \l -> do
+    when (l.toDate < l.fromDate) $ throwError (InvalidRequest "A leave cannot end before it starts")
+    when (l.toDate < today) $ throwError (InvalidRequest "A leave cannot end in the past")
+  legs <- handLegsOf merchantOperatingCity forms req.assignments
+  let current pid = QShuttleInterest.findByPrimaryKey pid >>= fromMaybeM (InvalidRequest ("No shuttle interest form for " <> pid.getId))
+  forM_ changes $ \(pid, change) -> current pid >>= \i -> QShuttleInterest.updateByPrimaryKey (change i) {DShuttleInterest.updatedAt = now}
+  forM_ req.rejections $ \r -> do
+    i <- current r.personId
+    QShuttleInterest.updateByPrimaryKey i {DShuttleInterest.stopStatus = Just DShuttleInterest.REJECTED, DShuttleInterest.stopReviewNote = Just (T.strip r.note), DShuttleInterest.stopReviewedAt = Just now, DShuttleInterest.updatedAt = now}
+    withTryCatch "shuttleRequest:notify" (QPerson.findById r.personId >>= mapM_ (\person -> Notify.notifyShuttleStopReviewed person False i.stopCode i.stopName)) >>= \case
+      Right () -> pure ()
+      Left err -> logError ("Corporate shuttle: could not tell " <> r.personId.getId <> " their request was rejected: " <> show err)
+  forM_ req.reconsiders $ \pid -> do
+    i <- current pid
+    when (i.stopStatus == Just DShuttleInterest.REJECTED) $
+      QShuttleInterest.updateByPrimaryKey i {DShuttleInterest.stopStatus = Just DShuttleInterest.PENDING_APPROVAL, DShuttleInterest.stopReviewNote = Nothing, DShuttleInterest.stopReviewedAt = Nothing, DShuttleInterest.updatedAt = now}
+  forM_ req.leaves $ \l -> do
+    i <- current l.personId
+    QShuttleInterest.updateByPrimaryKey i {DShuttleInterest.pausedFrom = Just l.fromDate, DShuttleInterest.pausedUntil = Just l.toDate, DShuttleInterest.updatedAt = now}
+    person <- QPerson.findById l.personId >>= fromMaybeM (PersonNotFound l.personId.getId)
+    (cancelled, kept) <- cancelTripsInPause person (max today l.fromDate) (Just l.toDate)
+    logInfo ("Corporate shuttle: " <> l.personId.getId <> " on leave " <> show l.fromDate <> " to " <> show l.toDate <> " (" <> l.reason <> "): " <> show cancelled <> " trips cancelled, " <> show kept <> " kept")
+  -- a rejected rider is no longer planned: their routes picked by hand go
+  placed <- handPlacedOf cityId
+  let dropped = filter (\(rider, _, _) -> Set.notMember (Id.Id rider) rejected) placed
+  when (length dropped /= length placed && null legs) $ saveHandPlaced cityId dropped
+  unless (null legs) $ placeOnRoutes merchantOperatingCity dropped legs
+  logInfo $
+    "Corporate shuttle: decisions saved: " <> show (length legs) <> " routes picked, " <> show (length req.rejections) <> " rejected, " <> show (length req.reconsiders) <> " reconsidered, "
+      <> show (length changes)
+      <> " forms changed, "
+      <> show (length req.leaves)
+      <> " leaves"
+  pure Success
+
+-- | What ops change of a rider's form: only the fields given.
+preferenceChange :: ShuttleInterestAPI.ShuttlePreferenceEdit -> Environment.Flow (DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest)
+preferenceChange p = do
+  vehicle <- forM p.vehicle vehicleOf
+  pickup <- forM p.pickupTime (timeOf "pickup")
+  dropOff <- forM p.dropTime (timeOf "drop")
+  days <- forM p.daysOfWeek $ \ds -> do
+    parsed <- forM ds $ \d -> find ((== T.toLower (T.strip d)) . T.toLower . show) allDays & fromMaybeM (InvalidRequest ("Unknown day " <> d))
+    when (null parsed) $ throwError (InvalidRequest "A rider rides on at least one day")
+    pure (nubOrdOn fromEnum parsed)
+  pure $ \i ->
+    i
+      { DShuttleInterest.vehiclePreference = if p.clearVehicle == Just True then Nothing else vehicle <|> i.vehiclePreference,
+        DShuttleInterest.pickupTime = pickup <|> i.pickupTime,
+        DShuttleInterest.dropTime = dropOff <|> i.dropTime,
+        DShuttleInterest.daysOfWeek = fromMaybe i.daysOfWeek days
+      }
+  where
+    allDays = map toEnum [1 .. 7] :: [DayOfWeek]
+    timeOf what t = case parseHHMM (T.strip t) of
+      Just m | m < 1440 -> pure (TimeOfDay (m `div` 60) (m `mod` 60) 0)
+      _ -> throwError (InvalidRequest ("The " <> what <> " time " <> t <> " is not HH:MM"))
+
+-- | Each route picked by hand as the rider's place one way: checked against the base saved from GIMS when there is one (the
+-- route's trip that way stopping there, nearest the rider's time), else against the planned routes.
+handLegsOf :: DMOC.MerchantOperatingCity -> Map.Map (Id.Id DPerson.Person) DShuttleInterest.ShuttleInterest -> [ShuttleInterestAPI.ShuttleRouteAssignment] -> Environment.Flow [(Text, Bool, HandLeg, Maybe Text)]
+handLegsOf _ _ [] = pure []
+handLegsOf merchantOperatingCity forms assignments = do
+  config <- requireCorpConfig merchantOperatingCity
+  copy :: Maybe BaseCopy <- Redis.safeGet (baseCopyKey merchantOperatingCity.id)
+  plan <- if isJust copy then pure [] else planCity config merchantOperatingCity False
+  forM assignments $ \a -> do
+    i <- Map.lookup a.personId forms & fromMaybeM (InvalidRequest ("No shuttle interest form for " <> a.personId.getId))
+    let toOffice = a.session == DShuttleTrip.MORNING
+        dir = sessionDirection a.session
+        code = T.strip a.routeCode
+        stop = T.strip a.stopCode
+        wanted = (\t -> todHour t * 60 + todMin t) <$> (if toOffice then i.pickupTime else i.dropTime)
+        ridesThatWay = i.tripType == DShuttleInterest.ROUND_TRIP || i.tripType == (if toOffice then DShuttleInterest.TO_OFFICE else DShuttleInterest.TO_HOME)
+        bad :: Text -> Environment.Flow b
+        bad why = throwError (InvalidRequest ("Cannot put " <> a.personId.getId <> " on " <> code <> " at " <> stop <> ": " <> why))
+        nearest = fmap fst . listToMaybe . sortOn snd . map (\(t, s) -> (t, maybe 0 (abs . subtract s) wanted))
+    unless (ridesThatWay && isJust wanted) $ bad "their form has no time that way"
+    unless (SShuttleConfig.isPlannable i) $ bad "their request waits for ops or was rejected"
+    case copy of
+      Just c -> case nearest [(t.tripId, t.slot) | t <- c.copyTrips, t.routeCode == code, t.toOffice == toOffice, isJust (TS.legAt stop t)] of
+        Just tid -> pure (a.personId.getId, toOffice, HandLeg code stop, Just tid)
+        Nothing -> bad "the base has no trip of that route that way stopping there"
+      Nothing -> case find ((== code) . (.routeCode) . fst) plan of
+        Nothing -> bad "no such route"
+        Just (r, _) -> do
+          unless (any (\st -> not st.isOffice && st.stopCode == stop) r.stops) $ bad "the route does not stop there"
+          unless (dir `elem` map snd (Map.elems r.tripSlots)) $ bad "the route does not run that way"
+          pure (a.personId.getId, toOffice, HandLeg code stop, Nothing)
+
+-- | The riders on the routes ops picked (kept beside the plans), and on the saved base at once when there is one: their
+-- place in the base copy and their form's base route, trip and stop that way, as saving the base writes them.
+placeOnRoutes :: DMOC.MerchantOperatingCity -> [(Text, Bool, HandLeg)] -> [(Text, Bool, HandLeg, Maybe Text)] -> Environment.Flow ()
+placeOnRoutes merchantOperatingCity placed legs = do
+  let cityId = merchantOperatingCity.id
+      ways = Set.fromList [(rider, way) | (rider, way, _, _) <- legs]
+  saveHandPlaced cityId ([x | x@(rider, way, _) <- placed, Set.notMember (rider, way) ways] <> [(rider, way, leg) | (rider, way, leg, _) <- legs])
+  let onBase = [(way, TS.RiderPlace {rider, plannedTrip = tid, stop = leg.handStop}) | (rider, way, leg, Just tid) <- legs]
+  unless (null onBase) $
+    withBaseLock merchantOperatingCity $ do
+      copy :: BaseCopy <- Redis.safeGet (baseCopyKey cityId) >>= fromMaybeM (InvalidRequest "The base changed meanwhile: save the decisions again")
+      let replaced = Set.fromList [(way, p.rider) | (way, p) <- onBase]
+          copy' = copy {copyRiders = [x | x@(way, p) <- copy.copyRiders, Set.notMember (way, p.rider) replaced] <> onBase}
+          riders = Set.fromList [p.rider | (_, p) <- onBase]
+      interests <- filter (\i -> Set.member i.personId.getId riders) <$> corporateInterests merchantOperatingCity
+      saveBasePlaces interests copy'
+      Redis.setExp (baseCopyKey cityId) copy' savedBaseTtl
+
+-- Ops' changes to a session's rides (control centre, Rides view) --------------------------------------------------------
+-- Before the session's plan is confirmed its riders are on their base routes (SCHEDULED): ops can take riders off (absent,
+-- a company's day off), cancel a trip for them, and move a rider to another base trip or stop for the day (kept beside the
+-- session, as a rider's reschedule is, so FR and DR keep it). Once confirmed, the plan is changed in place: riders off and
+-- on its trips (guests too), a trip's time or driver changed, a trip not run, no-shows marked; a trip whose time or driver
+-- changes after its run was sent gets a new run (the old one is dropped on the driver platform), handed to the driver ops
+-- named. A rider's seat taken off a run already sent is cancelled here only (cancelling it there would cancel the run).
+
+-- | A trip as ops name it: its route and trip id, or the route's trip at a slot (HH:MM).
+data TripRef = TripRef {refRoute :: Text, refTrip :: Maybe Text, refSlot :: Maybe Text}
+
+tripRefOf :: Text -> Maybe Text -> Maybe Text -> TripRef
+tripRefOf code tid slot = TripRef {refRoute = T.strip code, refTrip = mfilter (not . T.null) (T.strip <$> tid), refSlot = mfilter (not . T.null) (T.strip <$> slot)}
+
+describeRef :: TripRef -> Text
+describeRef ref = ref.refRoute <> maybe "" (" " <>) (ref.refTrip <|> ref.refSlot)
+
+-- | The stops ops moved riders to for a date and session (rider -> stop code), before its plan is fixed: the planner keeps
+-- them there (sessionSubscribers), as it keeps a rider's own stop.
+dayStopsKey :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
+dayStopsKey cityId date session = "CorporateShuttle:DayStops:" <> cityId.getId <> ":" <> show date <> ":" <> show session
+
+dayStopsOf :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow (Map.Map Text Text)
+dayStopsOf cityId date session = fromMaybe Map.empty <$> Redis.safeGet (dayStopsKey cityId date session)
+
+postShuttleInterestSessionReplan :: Id.ShortId DMerchant.Merchant -> Context.City -> ShuttleInterestAPI.ShuttleRideChangesReq -> Environment.Flow ShuttleInterestAPI.ShuttleRideChangesResp
+postShuttleInterestSessionReplan merchantShortId opCity req = do
+  merchantOperatingCity <- findCity merchantShortId opCity
+  config <- requireCorpConfig merchantOperatingCity
+  let cityId = merchantOperatingCity.id
+      date = req.serviceDate
+      session = req.session
+      onlyNoShows = null req.absent && null req.reschedules && null req.placements && null req.crew && null req.cancellations && null req.offDays
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
+  now <- getCurrentTime
+  when (date < TripRules.localDay timeDiff now && not onlyNoShows) $ throwError (InvalidRequest "A past session's rides cannot be changed, only its no-shows marked")
+  reschedules <- forM req.reschedules $ \r -> (tripRefOf r.routeCode r.tripId r.slot,) <$> (parseHHMM (T.strip r.firstPickup) & fromMaybeM (InvalidRequest ("A trip's new start " <> r.firstPickup <> " is not HH:MM")))
+  forM_ req.crew $ \c -> unless (validMobile c.driverMobileNumber && not (T.null (T.strip c.driverName))) $ throwError (InvalidRequest ("A trip's driver needs their name and a 10-digit mobile number: " <> describeRef (tripRefOf c.routeCode c.tripId c.slot)))
+  forM_ req.placements $ \p -> when (isNothing p.personId && not (maybe False (not . T.null . T.strip) p.guestName && maybe False validMobile p.guestMobileNumber)) $ throwError (InvalidRequest "A guest needs a name and a 10-digit mobile number")
+  off <- offDayRidersOf merchantOperatingCity req.offDays
+  Redis.withWaitAndLockRedis (sessionLockKey cityId date session) 300 100000 $
+    finalisedPlan cityId date session >>= \case
+      Just plan -> replanFixed config merchantOperatingCity timeDiff now req reschedules off plan
+      Nothing -> do
+        closed <- windowClosed cityId date session now
+        when closed $ throwError (InvalidRequest "The session's window has closed: confirm its plan (FR or DR), then change its rides")
+        replanOpen merchantOperatingCity req off
+  where
+    validMobile n = let n' = T.strip n in T.length n' == 10 && T.all isDigit n'
+
+-- | The riders a set of days off takes off the session, by person id: those of the companies named (by name or email
+-- domain); Nothing for everyone (a company '' is everyone off).
+offDayRidersOf :: DMOC.MerchantOperatingCity -> [ShuttleInterestAPI.ShuttleOffDay] -> Environment.Flow (Maybe [Text])
+offDayRidersOf _ [] = pure (Just [])
+offDayRidersOf merchantOperatingCity offDays
+  | any (T.null . T.strip . (.company)) offDays = pure Nothing
+  | otherwise = do
+    companies <- filter (\c -> not (null c.emailDomains)) <$> QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
+    let named o = let n = T.toLower (T.strip o.company) in [c.id | c <- companies, T.toLower c.name == n || n `elem` map T.toLower c.emailDomains]
+    forM_ offDays $ \o -> when (null (named o)) $ throwError (InvalidRequest ("No corporate shuttle company " <> o.company <> " in this city"))
+    let ids = Set.fromList (concatMap named offDays)
+    interests <- corporateInterests merchantOperatingCity
+    pure (Just [i.personId.getId | i <- interests, Set.member i.passOrganizationId ids])
+
+-- | The rider's row with no trip that session (cancelled); a cancelled one is left as it is.
+cancelRow :: DShuttleTrip.ShuttleTrip -> Maybe DShuttleTrip.ShuttleTrip
+cancelRow t = if t.status == DShuttleTrip.CANCELLED then Nothing else Just (withLeg Nothing t) {DShuttleTrip.status = DShuttleTrip.CANCELLED}
+
+-- | Before the plan is confirmed: riders off, trips cancelled for their riders, riders moved to a base trip and stop for the day.
+replanOpen :: DMOC.MerchantOperatingCity -> ShuttleInterestAPI.ShuttleRideChangesReq -> Maybe [Text] -> Environment.Flow ShuttleInterestAPI.ShuttleRideChangesResp
+replanOpen merchantOperatingCity req off = do
+  let cityId = merchantOperatingCity.id
+      date = req.serviceDate
+      session = req.session
+      refused = [what | (what, True) <- [("no-shows", not (null req.noShow)), ("trip times", not (null req.reschedules)), ("drivers", not (null req.crew)), ("guests", any (isNothing . (.personId)) req.placements)]]
+  unless (null refused) $ throwError (InvalidRequest ("Confirm the session's plan first: its " <> T.intercalate ", " refused <> " are set on its runs"))
+  copy :: BaseCopy <- Redis.safeGet (baseCopyKey cityId) >>= fromMaybeM (InvalidRequest "The base is not saved from GIMS yet: a session's rides start from it")
+  rows <- Trips.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId date session
+  let rowOf = Map.fromList [(t.personId.getId, t) | t <- rows]
+      baseTrip ref = find (\t -> t.routeCode == baseRouteCode ref.refRoute && maybe (Just (minutesToHHMM t.slot) == ref.refSlot) (\x -> x == t.tripId || baseTripId x == t.tripId) ref.refTrip) copy.copyTrips
+      need ref = baseTrip ref & fromMaybeM (InvalidRequest ("The base has no trip " <> describeRef ref))
+  cancelled <- forM req.cancellations $ \c -> (.tripId) <$> need (tripRefOf c.routeCode c.tripId c.slot)
+  placements <- forM [(pid, p) | p <- req.placements, Just pid <- [p.personId]] $ \(pid, p) -> do
+    let ref = tripRefOf p.routeCode p.tripId p.slot
+        stop = T.strip p.stopCode
+    t <- need ref
+    leg <- TS.legAt stop t & fromMaybeM (InvalidRequest ("Trip " <> describeRef ref <> " does not stop at " <> stop))
+    unless (Map.member pid.getId rowOf) $ throwError (InvalidRequest (pid.getId <> " does not ride this session"))
+    pure (pid.getId, t.tripId, stop, leg)
+  let placedRiders = Set.fromList [rider | (rider, _, _, _) <- placements]
+      offRiders = Set.fromList (map (.getId) req.absent <> fromMaybe (Map.keys rowOf) off)
+      onCancelled = [t.personId.getId | t <- rows, maybe False (`elem` cancelled) t.tripId]
+      leaving = filter (`Set.notMember` placedRiders) (Set.toList offRiders <> onCancelled)
+  allInParallel (\rider -> changeTrip merchantOperatingCity date session (Id.Id rider) cancelRow) (nubOrd leaving)
+  unless (null placements) $ do
+    moved <- rescheduledTrips cityId date session
+    stops <- dayStopsOf cityId date session
+    Redis.setExp (rescheduledKey cityId date session) (Map.union (Map.fromList [(rider, tid) | (rider, tid, _, _) <- placements]) moved) sessionTtl
+    Redis.setExp (dayStopsKey cityId date session) (Map.union (Map.fromList [(rider, stop) | (rider, _, stop, _) <- placements]) stops) sessionTtl
+    allInParallel (\(rider, _, _, leg) -> changeTrip merchantOperatingCity date session (Id.Id rider) (\t -> Just (withLeg (Just leg) t) {DShuttleTrip.status = DShuttleTrip.SCHEDULED})) placements
+  when req.notify $ tellRiders merchantOperatingCity date session (Map.fromList [(rider, leg) | (rider, _, _, leg) <- placements])
+  logEvent merchantOperatingCity date session "RIDES_CHANGED" Nothing (show (length (nubOrd leaving)) <> " riders off, " <> show (length placements) <> " moved, " <> show (length cancelled) <> " trips cancelled") Nothing
+  pure ShuttleInterestAPI.ShuttleRideChangesResp {ShuttleInterestAPI.failures = [], ShuttleInterestAPI.newRiders = []}
+
+-- | Once the plan is confirmed: the plan changed in place and every rider's row on it, the runs re-sent as needed.
+replanFixed :: DIBC.IntegratedBPPConfig -> DMOC.MerchantOperatingCity -> Seconds -> UTCTime -> ShuttleInterestAPI.ShuttleRideChangesReq -> [(TripRef, Int)] -> Maybe [Text] -> Plan -> Environment.Flow ShuttleInterestAPI.ShuttleRideChangesResp
+replanFixed _config merchantOperatingCity timeDiff now req reschedules off plan = do
+  let cityId = merchantOperatingCity.id
+      date = req.serviceDate
+      session = req.session
+      day = dayName date
+      planTrip ref =
+        listToMaybe
+          [ (r.routeCode, tid)
+            | (r, _) <- plan,
+              r.routeCode == ref.refRoute || baseRouteCode r.routeCode == baseRouteCode ref.refRoute,
+              (tid, (slot, _)) <- Map.toList r.tripSlots,
+              maybe (Just slot == ref.refSlot) (\x -> x == tid || baseTripId x == baseTripId tid) ref.refTrip
+          ]
+      need ref = planTrip ref & fromMaybeM (InvalidRequest ("The session's plan has no trip " <> describeRef ref))
+      leavesAt (code, tid) = do
+        (r, _) <- find ((== code) . (.routeCode) . fst) plan
+        pure (TripRules.departureAt timeDiff date (tripDeparture r tid * 60))
+      notLeft what trip = when (maybe False (<= now) (leavesAt trip)) $ throwError (InvalidRequest ("Trip " <> snd trip <> " has left: its " <> what <> " can no longer change"))
+  rows <- Trips.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId date session
+  cancelledTrips <- forM req.cancellations $ \c -> need (tripRefOf c.routeCode c.tripId c.slot)
+  retimed <- forM reschedules $ \(ref, m) -> (,m) <$> need ref
+  crew <- forM req.crew $ \c -> (,T.strip c.driverMobileNumber) <$> need (tripRefOf c.routeCode c.tripId c.slot)
+  mapM_ (notLeft "riders") cancelledTrips
+  mapM_ (notLeft "time" . fst) retimed
+  mapM_ (notLeft "driver" . fst) crew
+  targets <- forM req.placements $ \p -> do
+    let ref = tripRefOf p.routeCode p.tripId p.slot
+        stop = T.strip p.stopCode
+    trip@(code, _) <- need ref
+    unless (any (\(r, _) -> r.routeCode == code && any (\st -> not st.isOffice && st.stopCode == stop) r.stops) plan) $ throwError (InvalidRequest ("Trip " <> describeRef ref <> " does not stop at " <> stop))
+    notLeft "riders" trip
+    pure (p, trip, stop)
+  guests <- forM [(p, name, number) | (p, _, _) <- targets, isNothing p.personId, Just name <- [T.strip <$> p.guestName], Just number <- [T.strip <$> p.guestMobileNumber]] $ \(_, name, number) -> (number,) <$> guestRider merchantOperatingCity name number
+  let guestOf number = fst <$> lookup number guests
+      placed = [(rider.getId, trip, stop) | (p, trip, stop) <- targets, Just rider <- [p.personId <|> (p.guestMobileNumber >>= guestOf . T.strip)]]
+      placedRiders = Set.fromList [rider | (rider, _, _) <- placed]
+      rowOf = Map.fromList [(t.personId.getId, t) | t <- rows]
+      riding = Map.mapMaybe (\t -> if t.status == DShuttleTrip.CANCELLED then Nothing else tripPlace t) rowOf
+      offRiders = filter (`Set.notMember` placedRiders) (nubOrd (map (.getId) req.absent <> fromMaybe (Map.keys rowOf) off))
+      onCancelled = [rider | (rider, (rid, tid, _)) <- Map.toList riding, (rid, tid) `elem` cancelledTrips, Set.notMember rider placedRiders]
+      leaving = nubOrd (offRiders <> onCancelled)
+      takeOff p rider = maybe p (\(rid, tid, stop) -> reseat rider day stop (Just (rid, tid)) Nothing p) (Map.lookup rider riding)
+      plan1 = foldl takeOff plan leaving
+      plan2 = [(r, [row | row <- rows', not ((r.routeCode, row.tripId) `elem` cancelledTrips && row.day == day)]) | (r, rows') <- plan1]
+      plan3 = foldl (\p (rider, (code, tid), stop) -> reseat rider day stop Nothing (Just (code, tid)) (takeOff p rider)) plan2 placed
+      plan4 = foldl (\p ((code, tid), m) -> retimeTrip day code tid m p) plan3 retimed
+  runsSent <- fromMaybe False <$> Redis.safeGet (runsSentKey cityId date session)
+  let changedTrips = nubOrd (map fst retimed <> map fst crew)
+      -- a trip whose run was sent gets a new run for a new time or driver: the driver platform fixes both when it makes a run
+      renamed = if runsSent then [(trip, nextRunId tid) | trip@(_, tid) <- changedTrips] else []
+      newIdOf trip@(_, tid) = fromMaybe tid (lookup trip renamed)
+      plan5 = foldl renameTrip plan4 renamed
+      legs = planLegs plan5
+      onTrips ts = [rider | (rider, (rid, tid, _)) <- Map.toList riding, (rid, tid) `elem` ts, rider `notElem` leaving, Set.notMember rider placedRiders]
+      moved = nubOrd ([rider | (rider, _, _) <- placed] <> onTrips (map fst retimed) <> onTrips (map fst renamed))
+      lost = filter (`Map.notMember` legs) moved
+  unless (null lost) $ throwError (InternalError ("Corporate shuttle: no stop and office on the new trip for " <> T.intercalate ", " lost))
+  -- the runs that go first, so nothing is written when the driver platform cannot drop them
+  when runsSent $ Trips.dropSessionRuns merchantOperatingCity date (nubOrd (map snd cancelledTrips <> map (snd . fst) renamed))
+  allInParallel (\rider -> changeTrip merchantOperatingCity date session (Id.Id rider) cancelRow) leaving
+  Trips.markNoShows cityId date session req.noShow
+  written <- writeAllInParallel (\rider -> writeTrip merchantOperatingCity date session (Id.Id rider) (\t -> Just (withLeg (Map.lookup rider legs) t) {DShuttleTrip.status = DShuttleTrip.CONFIRMED})) moved
+  savePlan cityId date session plan5
+  Trips.saveCrew cityId date session (Map.fromList [(newIdOf trip, number) | (trip, number) <- crew])
+  sent <-
+    if runsSent
+      then Just <$> Trips.sendTripsByIds merchantOperatingCity date session (catMaybes written <> [t.id | t <- rows, Map.member t.personId.getId legs, t.personId.getId `notElem` leaving])
+      else pure Nothing
+  when req.notify $ tellRiders merchantOperatingCity date session (Map.restrictKeys legs (Set.fromList moved))
+  logEvent
+    merchantOperatingCity
+    date
+    session
+    "RIDES_CHANGED"
+    Nothing
+    ( show (length leaving) <> " riders off, " <> show (length req.noShow) <> " no-shows, " <> show (length placed) <> " placed (" <> show (length [() | (_, (_, True)) <- guests]) <> " new guests), "
+        <> show (length cancelledTrips)
+        <> " trips cancelled, "
+        <> show (length retimed)
+        <> " retimed, "
+        <> show (length crew)
+        <> " given a driver ("
+        <> T.intercalate "; " [c.routeCode <> ": " <> c.driverName <> ", " <> c.vehicleNo <> ", " <> c.reason | c <- req.crew]
+        <> "), new runs "
+        <> show (map snd renamed)
+    )
+    Nothing
+  pure
+    ShuttleInterestAPI.ShuttleRideChangesResp
+      { ShuttleInterestAPI.failures = maybe [] (.failures) sent,
+        ShuttleInterestAPI.newRiders = [number | (number, (_, True)) <- guests]
+      }
+
+-- | The trip leaving at another time (minutes after midnight): to the office its slot (at the office) moves with it; from
+-- the office it leaves at its slot, which moves.
+retimeTrip :: Text -> Text -> Text -> Int -> Plan -> Plan
+retimeTrip day code tid firstPickup = map retimed
+  where
+    retimed (r, rows)
+      | r.routeCode /= code = (r, rows)
+      | otherwise = case Map.lookup tid r.tripSlots of
+        Nothing -> (r, rows)
+        Just (_, dir) ->
+          let atOffice = maybe 0 (.minutesFromStart) (find (.isOffice) (reverse r.stops))
+              slot = if dir == "TO_OFFICE" then firstPickup + atOffice else firstPickup
+              r' = (routeThrough r r.stops r.shape r.distanceMeters r.tripRiders) {tripSlots = Map.insert tid (minutesToHHMM slot, dir) r.tripSlots}
+           in (r', [if row.tripId == tid && row.day == day then row {DPlanTrip.departure = minutesToHHMM firstPickup} else row | row <- rows])
+
+-- | The plan with a trip under a new id (its run's new identity).
+renameTrip :: Plan -> ((Text, Text), Text) -> Plan
+renameTrip plan ((code, old), new) = map renamed plan
+  where
+    rename t = if t == old then new else t
+    renamed (r, rows)
+      | r.routeCode /= code = (r, rows)
+      | otherwise =
+        ( (routeThrough r r.stops r.shape r.distanceMeters (Map.mapKeys (\(t, d) -> (rename t, d)) r.tripRiders)) {tripSlots = Map.mapKeys rename r.tripSlots},
+          [row {DPlanTrip.tripId = rename row.tripId} | row <- rows]
+        )
+
+-- | The trip's next run id: CORP-NY-1-AM-0830 -> CORP-NY-1-AM-0830-R2 -> CORP-NY-1-AM-0830-R3.
+nextRunId :: Text -> Text
+nextRunId tid = case T.breakOnEnd "-R" tid of
+  (before, n) | not (T.null before), not (T.null n), T.all isDigit n, Just k <- readMaybe (T.unpack n) -> T.dropEnd 2 before <> "-R" <> show (k + 1 :: Int)
+  _ -> tid <> "-R2"
+
+-- | A guest's rider account by mobile number, made under their name when they have none; and whether it was made.
+guestRider :: DMOC.MerchantOperatingCity -> Text -> Text -> Environment.Flow (Id.Id DPerson.Person, Bool)
+guestRider merchantOperatingCity name number = do
+  numberHash <- getDbHash number
+  QPerson.findByMobileNumberAndMerchantId "+91" numberHash merchantOperatingCity.merchantId >>= \case
+    Just person -> pure (person.id, False)
+    Nothing -> do
+      personId <- Registration.createPersonWithPhoneNumber merchantOperatingCity.merchantId number Nothing
+      person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+      QPerson.updateByPrimaryKey person {DPerson.firstName = Just name}
+      when (person.merchantOperatingCityId /= merchantOperatingCity.id) $ CQPerson.updateCityInfoById personId merchantOperatingCity.merchantId merchantOperatingCity.city merchantOperatingCity.id
+      logInfo ("Corporate shuttle: guest " <> name <> " given a rider account " <> personId.getId)
+      pure (personId, True)

@@ -57,7 +57,8 @@ data ShuttleInterest = ShuttleInterest
     stopReviewedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
-    updatedAt :: Data.Time.UTCTime
+    updatedAt :: Data.Time.UTCTime,
+    vehiclePreference :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
