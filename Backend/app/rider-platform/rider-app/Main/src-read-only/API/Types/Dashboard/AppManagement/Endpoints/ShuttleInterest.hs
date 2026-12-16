@@ -340,6 +340,31 @@ data ShuttleSessionStatusResp = ShuttleSessionStatusResp
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleStopGimsCheckItem = ShuttleStopGimsCheckItem
+  { detail :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
+    reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    routes :: [ShuttleStopGimsRoute],
+    served :: Kernel.Prelude.Bool
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopGimsCheckReq = ShuttleStopGimsCheckReq {personIds :: [Kernel.Types.Id.Id Domain.Types.Person.Person]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ShuttleStopGimsCheckReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data ShuttleStopGimsCheckResp = ShuttleStopGimsCheckResp {results :: [ShuttleStopGimsCheckItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopGimsRoute = ShuttleStopGimsRoute {routeCode :: Kernel.Prelude.Text, routeName :: Kernel.Prelude.Text, slots :: [Kernel.Prelude.Text], stopCode :: Kernel.Prelude.Text, stopName :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleStopRequestItem = ShuttleStopRequestItem
   { companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     employeeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -521,6 +546,8 @@ type GetShuttleInterestStopRequests =
 
 type PostShuttleInterestStopRequestsReview = "stopRequests" :> "review" :> ReqBody '[JSON] ShuttleStopRequestReviewReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
+type PostShuttleInterestStopRequestsGimsCheck = "stopRequests" :> "gimsCheck" :> ReqBody '[JSON] ShuttleStopGimsCheckReq :> Post '[JSON] ShuttleStopGimsCheckResp
+
 type GetShuttleInterestCompaniesStopMode = "companies" :> "stopMode" :> Get '[JSON] ShuttleCompanyStopModeListResp
 
 type PostShuttleInterestCompaniesStopMode = "companies" :> "stopMode" :> ReqBody '[JSON] ShuttleCompanyStopModeReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
@@ -543,6 +570,7 @@ data ShuttleInterestUserActionType
   | POST_SHUTTLE_INTEREST_SESSION_WINDOW
   | GET_SHUTTLE_INTEREST_STOP_REQUESTS
   | POST_SHUTTLE_INTEREST_STOP_REQUESTS_REVIEW
+  | POST_SHUTTLE_INTEREST_STOP_REQUESTS_GIMS_CHECK
   | GET_SHUTTLE_INTEREST_COMPANIES_STOP_MODE
   | POST_SHUTTLE_INTEREST_COMPANIES_STOP_MODE
   | POST_SHUTTLE_INTEREST_MANUAL_RUNS
