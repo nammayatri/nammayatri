@@ -100,7 +100,8 @@ data TicketCategoryOccupancy = TicketCategoryOccupancy
     heldUnpaid :: Kernel.Prelude.Int,
     name :: Kernel.Prelude.Text,
     occupiedNow :: Kernel.Prelude.Int,
-    peopleCategoryId :: Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory
+    peopleCategoryId :: Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory,
+    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

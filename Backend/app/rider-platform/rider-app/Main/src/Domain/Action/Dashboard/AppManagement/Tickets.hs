@@ -488,7 +488,8 @@ getTicketServiceOccupancy merchantShortId opCity placeId serviceId = do
               occupiedNow = length (filter inType paid),
               heldUnpaid = length (filter inType held),
               businessHourId,
-              peopleCategoryId
+              peopleCategoryId,
+              vehicleType = Just (Domain.Action.UI.TicketService.categoryVehicleType category)
             }
           | (businessHourId, category, peopleCategoryId) <- vehicleTypes,
             let inType r = r.serviceCategoryId == Just category.id
