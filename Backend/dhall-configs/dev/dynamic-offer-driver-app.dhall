@@ -747,7 +747,6 @@ in  { esqDBCfg
     , kvConfigUpdateFrequency
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
     , locationTrackingServiceOldKeys = [] : List Text
-    , voiceAssistantServiceKey = Some sec.voiceAssistantServiceKey
     , enforcingInternalAuth = False
     , exotelCallbackKeys = [] : List Text
     , enforceSecurityChecks = True

@@ -40,7 +40,7 @@ data InternalResp = InternalResp
 
 internalAuth :: Maybe RegToken -> Maybe Text -> Flow InternalResp
 internalAuth token apiKey = do
-  validKey <- SIA.isValidInternalAuthKey apiKey
+  validKey <- SIA.isValidLtsKey "internalAuth" apiKey
   unless validKey $ do
     throwError $ InvalidRequest "Invalid API key"
   (driverId, currentMerchantId, merchantOpCityId) <- verifyPerson (fromMaybe "" token)
