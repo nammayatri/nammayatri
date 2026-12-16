@@ -56,6 +56,7 @@ data MerchantServiceUsageConfigD (s :: UsageSafety) = MerchantServiceUsageConfig
     getPlaceDetails :: Kernel.External.Maps.Types.MapsService,
     getPlaceName :: Kernel.External.Maps.Types.MapsService,
     getRefunds :: Kernel.External.Payment.Types.PaymentService,
+    getRouteAtDeparture :: Kernel.External.Maps.Types.MapsService,
     getRoutes :: Kernel.External.Maps.Types.MapsService,
     getTripRoutes :: Kernel.External.Maps.Types.MapsService,
     initiateCall :: Kernel.External.Call.Types.CallService,

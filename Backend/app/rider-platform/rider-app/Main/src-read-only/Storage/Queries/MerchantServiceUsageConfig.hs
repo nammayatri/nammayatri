@@ -86,6 +86,7 @@ updateByPrimaryKey (Domain.Types.MerchantServiceUsageConfig.MerchantServiceUsage
       Se.Set Beam.getPlaceDetails getPlaceDetails,
       Se.Set Beam.getPlaceName getPlaceName,
       Se.Set Beam.getRefunds (Kernel.Prelude.Just getRefunds),
+      Se.Set Beam.getRouteAtDeparture (Kernel.Prelude.Just getRouteAtDeparture),
       Se.Set Beam.getRoutes getRoutes,
       Se.Set Beam.getTripRoutes getTripRoutes,
       Se.Set Beam.initiateCall initiateCall,
