@@ -22,10 +22,12 @@
 module Domain.Action.DashboardAuth.Management.FarePolicyV2
   ( postFarePolicyV2ProductRemove,
     postFarePolicyV2ChangeRequestDecide,
+    postFarePolicyV2ChangeLogs,
   )
 where
 
 import qualified API.Types.ProviderPlatform.Management.FarePolicyV2
+import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as FPV2ChangeLogReq (FPV2ChangeLogReq (..))
 import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as FPV2DecideChangeRequestReq (FPV2DecideChangeRequestReq (..))
 import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as FPV2RemoveProductReq (FPV2RemoveProductReq (..))
 import qualified Dashboard.Common
@@ -53,3 +55,13 @@ postFarePolicyV2ChangeRequestDecide :: (Kernel.Types.Id.ShortId Domain.Types.Mer
 postFarePolicyV2ChangeRequestDecide a5 a4 a3 a2 a1 =
   Domain.Action.Dashboard.Management.FarePolicyV2.postFarePolicyV2ChangeRequestDecide a5 a4 a2 $
     a1 {FPV2DecideChangeRequestReq.checkedBy = Kernel.Prelude.Just (dashboardRequestorId a3)}
+
+-- | Who made the change. The log is the audit trail, so a client-supplied
+-- value would let one operator record a change as another's. The log panels
+-- show this as the author, so it is the operator's email, as control-center
+-- wrote it before; the person id only when the account has no email.
+postFarePolicyV2ChangeLogs :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.FarePolicyV2.FPV2ChangeLogReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
+postFarePolicyV2ChangeLogs a4 a3 a2 a1 = do
+  mbEmail <- dashboardRequestorEmail a2
+  Domain.Action.Dashboard.Management.FarePolicyV2.postFarePolicyV2ChangeLogs a4 a3 $
+    a1 {FPV2ChangeLogReq.userId = Kernel.Prelude.Just (fromMaybe (dashboardRequestorId a2) mbEmail)}

@@ -33,6 +33,7 @@ module Domain.Action.Dashboard.Management.FarePolicyV2
     getFarePolicyV2AlertsSubscriptions,
     postFarePolicyV2AlertsSubscribe,
     postFarePolicyV2AlertsUnsubscribe,
+    postFarePolicyV2ChangeLogs,
   )
 where
 
@@ -83,6 +84,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Types.SpecialLocation as SL
+import Servant (toUrlPiece)
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.FareCalculator as SFC
 import SharedLogic.Merchant (findMerchantByShortId)
@@ -93,6 +95,7 @@ import qualified Storage.CachedQueries.FarePolicy as CQFP
 import qualified Storage.CachedQueries.FareProduct as CQFProduct
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
+import qualified Storage.Clickhouse.FarePolicyLog as CHFPL
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.CancellationFarePolicy as QCFP
 import qualified Storage.Queries.ConditionalCharges as QCC
@@ -833,6 +836,54 @@ postFarePolicyV2AlertsUnsubscribe merchantShortId opCity req = do
   existing <- QFAS.findAllByMerchantOperatingCityId merchantOpCity.id
   forM_ (filter (\s -> s.email == email && s.alertType == DFAS.AREA_VEHICLES) existing) $ \s ->
     QFAS.deleteById s.id
+  pure Success
+
+-- | Most rows a single save writes; a save logs one row per changed combo.
+maxChangeLogEntries :: Int
+maxChangeLogEntries = 200
+
+-- | Same limit as the comment box in the editor.
+maxChangeLogCommentLength :: Int
+maxChangeLogCommentLength = 500
+
+-- | Appends change-log rows for this merchant and city. The merchant, city,
+-- time and acting user come from the request path, the server clock and the
+-- session; the client sends only what changed.
+postFarePolicyV2ChangeLogs :: ShortId DM.Merchant -> Context.City -> Common.FPV2ChangeLogReq -> Flow APISuccess
+postFarePolicyV2ChangeLogs merchantShortId opCity req = do
+  -- Fails for an unknown merchant or city before anything is written.
+  _ <- resolveCity merchantShortId opCity
+  requestorId <- fromMaybeM (InvalidRequest "userId is missing") req.userId
+  when (null req.entries) $ throwError (InvalidRequest "entries must not be empty")
+  when (length req.entries > maxChangeLogEntries) $
+    throwError (InvalidRequest $ "at most " <> show maxChangeLogEntries <> " entries per request")
+  forM_ req.entries $ \entry ->
+    when (maybe 0 T.length entry.comments > maxChangeLogCommentLength) $
+      throwError (InvalidRequest $ "comments exceed " <> show maxChangeLogCommentLength <> " characters")
+  now <- getCurrentTime
+  CHFPL.insertFarePolicyLogs $
+    map
+      ( \entry ->
+          CHFPL.FarePolicyLogRow
+            { merchantId = merchantShortId.getShortId,
+              -- The city exactly as the path carried it, which is the id the
+              -- log readers filter on.
+              merchantOperatingCityId = toUrlPiece opCity,
+              dateAndTime = now,
+              vehicleVariant = entry.vehicleVariant,
+              searchSource = entry.searchSource,
+              area = entry.area,
+              tripCategory = entry.tripCategory,
+              peakTimings = fromMaybe "" entry.peakTimings,
+              peakDays = fromMaybe "" entry.peakDays,
+              farePolicyType = entry.farePolicyType,
+              farePolicy = entry.farePolicy,
+              oldNewValuePairs = entry.oldNewValuePairs,
+              userId = requestorId,
+              comments = fromMaybe "" entry.comments
+            }
+      )
+      req.entries
   pure Success
 
 toApiChangeStatus :: DFPCR.FarePolicyChangeStatus -> Common.FPV2ChangeRequestStatus

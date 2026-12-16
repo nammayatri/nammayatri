@@ -1048,6 +1048,7 @@ library
       Storage.Clickhouse.DriverPlan
       Storage.Clickhouse.Estimate
       Storage.Clickhouse.ExternalApiCallLogs
+      Storage.Clickhouse.FarePolicyLog
       Storage.Clickhouse.FleetDriverAssociation
       Storage.Clickhouse.FleetOperatorAssociation
       Storage.Clickhouse.FleetOperatorDailyStats

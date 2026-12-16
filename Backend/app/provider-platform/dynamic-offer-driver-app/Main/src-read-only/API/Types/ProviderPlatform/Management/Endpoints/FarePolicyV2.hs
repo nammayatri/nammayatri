@@ -80,6 +80,28 @@ data FPV2CardCharge = FPV2CardCharge {perDistanceUnitMultiplier :: Kernel.Prelud
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data FPV2ChangeLogEntry = FPV2ChangeLogEntry
+  { vehicleVariant :: Kernel.Prelude.Text,
+    searchSource :: Kernel.Prelude.Text,
+    area :: Kernel.Prelude.Text,
+    tripCategory :: Kernel.Prelude.Text,
+    peakTimings :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    peakDays :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    farePolicyType :: Kernel.Prelude.Text,
+    farePolicy :: Kernel.Prelude.Text,
+    oldNewValuePairs :: Kernel.Prelude.Text,
+    comments :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data FPV2ChangeLogReq = FPV2ChangeLogReq {entries :: [FPV2ChangeLogEntry], userId :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2ChangeLogReq where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2ChangeRequest = FPV2ChangeRequest
   { requestId :: Kernel.Types.Id.Id Dashboard.Common.FarePolicyChangeRequest,
     action :: Dashboard.Common.FPV2ChangeAction,
@@ -692,6 +714,8 @@ type PostFarePolicyV2AlertsSubscribe = "alerts" :> "subscribe" :> ReqBody '[JSON
 
 type PostFarePolicyV2AlertsUnsubscribe = "alerts" :> "unsubscribe" :> ReqBody '[JSON] FPV2SubscriptionReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
+type PostFarePolicyV2ChangeLogs = "changeLogs" :> ReqBody '[JSON] FPV2ChangeLogReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
 data FarePolicyV2UserActionType
   = GET_FARE_POLICY_V2_LIST
   | GET_FARE_POLICY_V2_POLICY
@@ -706,6 +730,7 @@ data FarePolicyV2UserActionType
   | GET_FARE_POLICY_V2_ALERTS_SUBSCRIPTIONS
   | POST_FARE_POLICY_V2_ALERTS_SUBSCRIBE
   | POST_FARE_POLICY_V2_ALERTS_UNSUBSCRIBE
+  | POST_FARE_POLICY_V2_CHANGE_LOGS
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

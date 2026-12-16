@@ -27,7 +27,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "farePolicyV2" :> (GetFarePolicyV2List :<|> GetFarePolicyV2Policy :<|> PostFarePolicyV2PolicyReplace :<|> PostFarePolicyV2BulkReplace :<|> PostFarePolicyV2Preview :<|> PostFarePolicyV2ProductCreate :<|> PostFarePolicyV2ProductUpdate :<|> PostFarePolicyV2ProductRemove :<|> GetFarePolicyV2ChangeRequestList :<|> PostFarePolicyV2ChangeRequestDecide :<|> GetFarePolicyV2AlertsSubscriptions :<|> PostFarePolicyV2AlertsSubscribe :<|> PostFarePolicyV2AlertsUnsubscribe)
+type API = "farePolicyV2" :> (GetFarePolicyV2List :<|> GetFarePolicyV2Policy :<|> PostFarePolicyV2PolicyReplace :<|> PostFarePolicyV2BulkReplace :<|> PostFarePolicyV2Preview :<|> PostFarePolicyV2ProductCreate :<|> PostFarePolicyV2ProductUpdate :<|> PostFarePolicyV2ProductRemove :<|> GetFarePolicyV2ChangeRequestList :<|> PostFarePolicyV2ChangeRequestDecide :<|> GetFarePolicyV2AlertsSubscriptions :<|> PostFarePolicyV2AlertsSubscribe :<|> PostFarePolicyV2AlertsUnsubscribe :<|> PostFarePolicyV2ChangeLogs)
 
 type GetFarePolicyV2List =
   DashboardUserAuth
@@ -107,8 +107,14 @@ type PostFarePolicyV2AlertsUnsubscribe =
     "PROVIDER_MANAGEMENT/FARE_POLICY_V2/POST_FARE_POLICY_V2_ALERTS_UNSUBSCRIBE"
     :> API.Types.ProviderPlatform.Management.FarePolicyV2.PostFarePolicyV2AlertsUnsubscribe
 
+type PostFarePolicyV2ChangeLogs =
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/FARE_POLICY_V2/POST_FARE_POLICY_V2_CHANGE_LOGS"
+    :> API.Types.ProviderPlatform.Management.FarePolicyV2.PostFarePolicyV2ChangeLogs
+
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
-handler merchantId city = getFarePolicyV2List merchantId city :<|> getFarePolicyV2Policy merchantId city :<|> postFarePolicyV2PolicyReplace merchantId city :<|> postFarePolicyV2BulkReplace merchantId city :<|> postFarePolicyV2Preview merchantId city :<|> postFarePolicyV2ProductCreate merchantId city :<|> postFarePolicyV2ProductUpdate merchantId city :<|> postFarePolicyV2ProductRemove merchantId city :<|> getFarePolicyV2ChangeRequestList merchantId city :<|> postFarePolicyV2ChangeRequestDecide merchantId city :<|> getFarePolicyV2AlertsSubscriptions merchantId city :<|> postFarePolicyV2AlertsSubscribe merchantId city :<|> postFarePolicyV2AlertsUnsubscribe merchantId city
+handler merchantId city = getFarePolicyV2List merchantId city :<|> getFarePolicyV2Policy merchantId city :<|> postFarePolicyV2PolicyReplace merchantId city :<|> postFarePolicyV2BulkReplace merchantId city :<|> postFarePolicyV2Preview merchantId city :<|> postFarePolicyV2ProductCreate merchantId city :<|> postFarePolicyV2ProductUpdate merchantId city :<|> postFarePolicyV2ProductRemove merchantId city :<|> getFarePolicyV2ChangeRequestList merchantId city :<|> postFarePolicyV2ChangeRequestDecide merchantId city :<|> getFarePolicyV2AlertsSubscriptions merchantId city :<|> postFarePolicyV2AlertsSubscribe merchantId city :<|> postFarePolicyV2AlertsUnsubscribe merchantId city :<|> postFarePolicyV2ChangeLogs merchantId city
 
 getFarePolicyV2List :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Dashboard.Common.TripCategory -> Kernel.Prelude.Maybe Lib.Types.SpecialLocation.Area -> Kernel.Prelude.Maybe Dashboard.Common.ServiceTierType -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler API.Types.ProviderPlatform.Management.FarePolicyV2.FPV2ProductListRes
 getFarePolicyV2List merchantShortId opCity dashboardUser tripCategory area serviceTier enabled =
@@ -221,4 +227,13 @@ postFarePolicyV2AlertsUnsubscribe merchantShortId opCity dashboardUser req =
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/FARE_POLICY_V2/POST_FARE_POLICY_V2_ALERTS_UNSUBSCRIBE" dashboardUser (Kernel.Prelude.Just req)
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.FarePolicyV2.postFarePolicyV2AlertsUnsubscribe merchantShortId opCity req
+    )
+
+postFarePolicyV2ChangeLogs :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.FarePolicyV2.FPV2ChangeLogReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postFarePolicyV2ChangeLogs merchantShortId opCity dashboardUser req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/FARE_POLICY_V2/POST_FARE_POLICY_V2_CHANGE_LOGS" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.FarePolicyV2.postFarePolicyV2ChangeLogs merchantShortId opCity dashboardUser req
     )
