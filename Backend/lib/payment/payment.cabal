@@ -213,6 +213,7 @@ test-suite payment-tests
       BulkPayoutTests
       OfferCountersTests
       OfferFrequencyTests
+      OfferMinAppVersionTests
       PayoutItemsTests
       Paths_payment
   hs-source-dirs:

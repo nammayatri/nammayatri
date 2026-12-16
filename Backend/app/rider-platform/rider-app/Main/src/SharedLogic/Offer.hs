@@ -1126,7 +1126,19 @@ offerListWithBasket merchantId personId merchantOperatingCityId paymentServiceTy
                           quote = mkQuoteData <$> mbQuote
                         }
             currency = maybe INR (\(_, p, _) -> p.currency) (listToMaybe products)
-        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider mbFixedIncludedCharges
+            -- Only offers still being chosen are held to their minimum app version; a booked offer is never taken away.
+            -- The search's own headers come first: the person row is updated in a fork and can still hold the previous app.
+            mbRiderAppVersion =
+              if isNothing mbBooking && isNothing mbRide
+                then
+                  Just
+                    DPayment.RiderAppVersion
+                      { osType = (.deviceType) <$> ((mbSearchReq >>= (.clientDevice)) <|> person.clientDevice),
+                        sdkVersion = (mbSearchReq >>= (.clientSdkVersion)) <|> person.clientSdkVersion,
+                        bundleVersion = (mbSearchReq >>= (.clientBundleVersion)) <|> person.clientBundleVersion
+                      }
+                else Nothing
+        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider mbRiderAppVersion mbFixedIncludedCharges
         let mbRideData = mkRideData <$> mbRide
             mbBookingData = mkBookingData <$> mbBooking
             language = fromMaybe ENGLISH person.language

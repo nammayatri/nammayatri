@@ -4,6 +4,7 @@
 
 module Lib.Payment.Storage.Queries.Offer where
 
+import qualified Data.Aeson
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -11,6 +12,7 @@ import qualified Kernel.Prelude
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import qualified Kernel.Utils.JSON
 import qualified Lib.Payment.Domain.Types.Offer
 import qualified Lib.Payment.Storage.Beam.BeamFlow
 import qualified Lib.Payment.Storage.Beam.Offer as Beam
@@ -60,6 +62,7 @@ updateByPrimaryKey (Lib.Payment.Domain.Types.Offer.Offer {..}) = do
       Se.Set Beam.maxDiscount maxDiscount,
       Se.Set Beam.merchantId merchantId,
       Se.Set Beam.merchantOperatingCityId merchantOperatingCityId,
+      Se.Set Beam.minAppVersions (Data.Aeson.toJSON <$> minAppVersions),
       Se.Set Beam.minimumAmount minimumAmount,
       Se.Set Beam.offerCode offerCode,
       Se.Set Beam.offerEligibilityJsonLogic offerEligibilityJsonLogic,
@@ -96,6 +99,7 @@ instance FromTType' Beam.Offer Lib.Payment.Domain.Types.Offer.Offer where
             maxDiscount = maxDiscount,
             merchantId = merchantId,
             merchantOperatingCityId = merchantOperatingCityId,
+            minAppVersions = minAppVersions >>= Kernel.Utils.JSON.valueToMaybe,
             minimumAmount = minimumAmount,
             offerCode = offerCode,
             offerEligibilityJsonLogic = offerEligibilityJsonLogic,
@@ -129,6 +133,7 @@ instance ToTType' Beam.Offer Lib.Payment.Domain.Types.Offer.Offer where
         Beam.maxDiscount = maxDiscount,
         Beam.merchantId = merchantId,
         Beam.merchantOperatingCityId = merchantOperatingCityId,
+        Beam.minAppVersions = Data.Aeson.toJSON <$> minAppVersions,
         Beam.minimumAmount = minimumAmount,
         Beam.offerCode = offerCode,
         Beam.offerEligibilityJsonLogic = offerEligibilityJsonLogic,
