@@ -17,7 +17,7 @@ import qualified Domain.Action.DashboardAuth.Management.Ride
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortOn)
+import EulerHS.Prelude
 import qualified Kernel.External.Maps
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -29,7 +29,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "ride" :> (GetRideList :<|> GetRideInfo :<|> CancellationChargesWaiveOff :<|> GetShareRideInfo :<|> GetShareRideInfoByShortId :<|> GetRideTripRoute :<|> GetRidePickupRoute :<|> PostRideSyncMultiple :<|> PostRidePayoutOfferSync :<|> PostRideCancelMultiple :<|> GetRideKaptureList :<|> GetRideFlowDebugBap)
+type API = "ride" :> (GetRideList :<|> GetRideInfo :<|> CancellationChargesWaiveOff :<|> GetShareRideInfo :<|> GetShareRideInfoByShortId :<|> GetRideTripRoute :<|> GetRidePickupRoute :<|> PostRideSyncMultiple :<|> GetRidePendingCompletion :<|> PostRidePayoutOfferSync :<|> PostRideCancelMultiple :<|> GetRideKaptureList :<|> GetRideFlowDebugBap)
 
 type GetRideList = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_LIST" :> API.Types.RiderPlatform.Management.Ride.GetRideList
 
@@ -51,6 +51,8 @@ type GetRidePickupRoute = API.Types.RiderPlatform.Management.Ride.GetRidePickupR
 
 type PostRideSyncMultiple = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/POST_RIDE_SYNC_MULTIPLE" :> API.Types.RiderPlatform.Management.Ride.PostRideSyncMultiple
 
+type GetRidePendingCompletion = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_PENDING_COMPLETION" :> API.Types.RiderPlatform.Management.Ride.GetRidePendingCompletion
+
 type PostRidePayoutOfferSync = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/POST_RIDE_PAYOUT_OFFER_SYNC" :> API.Types.RiderPlatform.Management.Ride.PostRidePayoutOfferSync
 
 type PostRideCancelMultiple = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/POST_RIDE_CANCEL_MULTIPLE" :> API.Types.RiderPlatform.Management.Ride.PostRideCancelMultiple
@@ -60,7 +62,7 @@ type GetRideKaptureList = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAG
 type GetRideFlowDebugBap = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_FLOW_DEBUG_BAP" :> API.Types.RiderPlatform.Management.Ride.GetRideFlowDebugBap
 
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
-handler merchantId city = getRideList merchantId city :<|> getRideInfo merchantId city :<|> cancellationChargesWaiveOff merchantId city :<|> getShareRideInfo merchantId city :<|> getShareRideInfoByShortId merchantId city :<|> getRideTripRoute merchantId city :<|> getRidePickupRoute merchantId city :<|> postRideSyncMultiple merchantId city :<|> postRidePayoutOfferSync merchantId city :<|> postRideCancelMultiple merchantId city :<|> getRideKaptureList merchantId city :<|> getRideFlowDebugBap merchantId city
+handler merchantId city = getRideList merchantId city :<|> getRideInfo merchantId city :<|> cancellationChargesWaiveOff merchantId city :<|> getShareRideInfo merchantId city :<|> getShareRideInfoByShortId merchantId city :<|> getRideTripRoute merchantId city :<|> getRidePickupRoute merchantId city :<|> postRideSyncMultiple merchantId city :<|> getRidePendingCompletion merchantId city :<|> postRidePayoutOfferSync merchantId city :<|> postRideCancelMultiple merchantId city :<|> getRideKaptureList merchantId city :<|> getRideFlowDebugBap merchantId city
 
 getRideList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe API.Types.RiderPlatform.Management.Ride.BookingStatus -> Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Environment.FlowHandler API.Types.RiderPlatform.Management.Ride.RideListRes
 getRideList merchantShortId opCity dashboardUser limit offset bookingStatus rideShortId customerPhoneNo driverPhoneNo from to =
@@ -105,6 +107,14 @@ postRideSyncMultiple merchantShortId opCity dashboardUser req =
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/POST_RIDE_SYNC_MULTIPLE" dashboardUser (Kernel.Prelude.Just req)
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Ride.postRideSyncMultiple merchantShortId opCity req
+    )
+
+getRidePendingCompletion :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.RiderPlatform.Management.Ride.PendingRideCompletionRes
+getRidePendingCompletion merchantShortId opCity dashboardUser =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Ride.getRidePendingCompletion merchantShortId opCity
     )
 
 postRidePayoutOfferSync :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.RiderPlatform.Management.Ride.MultipleRideSyncReq -> Environment.FlowHandler Dashboard.Common.Ride.MultipleRideSyncResp

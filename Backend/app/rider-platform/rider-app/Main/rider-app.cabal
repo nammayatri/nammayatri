@@ -703,6 +703,7 @@ library
       SharedLogic.RenderInvoiceFromTemplate
       SharedLogic.Reschedule
       SharedLogic.Ride
+      SharedLogic.RideCompletionTracker
       SharedLogic.RideFeedback.Actions
       SharedLogic.RideFeedback.Types
       SharedLogic.RiderConsentPush
@@ -2274,6 +2275,7 @@ test-suite rider-app-test
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       PartnerOfferEnrollmentConfigTests
+      RideCompletionTrackerTests
       StopDistanceTests
       TimeWindowBookingTests
       Paths_rider_app

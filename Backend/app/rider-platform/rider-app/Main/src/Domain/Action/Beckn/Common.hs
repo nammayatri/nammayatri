@@ -146,6 +146,7 @@ import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Payment as SPayment
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
 import qualified SharedLogic.Referral as Referral
+import qualified SharedLogic.RideCompletionTracker as RideCompletionTracker
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
 import qualified SharedLogic.SharedRoute.Passengers as Passengers
@@ -1025,15 +1026,17 @@ rideCompletedReqHandler ::
   ) =>
   ValidatedRideCompletedReq ->
   m ()
-rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
+rideCompletedReqHandler ValidatedRideCompletedReq {..} = RideCompletionTracker.trackRideCompletion bookingDetails.isInitiatedByCronJob booking ride $ \RideCompletionTracker.CompletionTracker {..} -> do
   let BookingDetails {..} = bookingDetails
   fork "ride end geohash frequencyUpdater" $ do
     case tripEndLocation of
       Just location -> frequencyUpdator booking.merchantId location Nothing TripEnd Nothing
       Nothing -> return ()
   fork "updating total rides count" $ SMC.updateTotalRidesCounters person isValidRide
+  atStep "ride_counters"
   merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   SMC.updateTotalRidesInWindowCounters booking.riderId merchantConfigs
+  atStep "previous_ride_drop"
   mbDriverPhoneNumber <- mapM decrypt ride.driverPhoneNumber
   let driverPhoneNumber = fromMaybe driverMobileNumber mbDriverPhoneNumber
   mbAdvRide <- QRide.findLatestByDriverPhoneNumber driverPhoneNumber
@@ -1073,6 +1076,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   -- apply the offer for cash rides, and schedule the cashback-payout job when
   -- the offer carries a payout.
   let onlinePayment = SPayment.isOnlinePayment mbMerchant booking
+  atStep "offer"
   mbOfferStatsInput <- if onlinePayment then pure Nothing else Just <$> SPayment.buildOfferStatsInput person
   mbRideOfferEntity <- SOffer.processRideOffer mbOfferStatsInput booking person updRide offerBasePrice fareCtx tripEndLocation
   let rideDiscountAmount = maybe 0 (.discountAmount) mbRideOfferEntity
@@ -1083,6 +1087,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
       -- below, so the two must not be conflated.
       rideCaptureDiscount = maybe rideDiscountAmount (\e -> max 0 (e.amountSaved - e.payoutAmount)) mbRideOfferEntity
       ridePayoutAmount = maybe 0 (.payoutAmount) mbRideOfferEntity
+  atStep "rider_config"
   minTripDistanceForReferralCfg <- asks (.minTripDistanceForReferralCfg)
   let shouldUpdateRideComplete =
         case minTripDistanceForReferralCfg of
@@ -1133,6 +1138,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
                 { issuedToName = riderName
                 }
       let cashLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount (SOffer.offerEntityIncludedCharges mbRideOfferEntity) ridePayoutAmount applicationFeeAmount' cashLedgerCtx
+      atStep "cash_ledger"
       upsertRes <-
         RidePaymentFinance.upsertCoreRidePaymentLedger
           cashLedgerCtx
@@ -1176,6 +1182,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
       logDebug $ "makePaymentIntent (ride-completed): breakups=" <> show breakups <> " discount=" <> show rideDiscountAmount <> " payout=" <> show ridePayoutAmount <> " platformFee=" <> show applicationFeeAmount' <> " -> ledgerInfo=" <> show ledgerInfo
       let scheduleAfter = riderConfig.executePaymentDelay
           executePaymentIntentJobData = ExecutePaymentIntentJobData {personId = person.id, rideId = ride.id, fare = totalFare, applicationFeeAmount = applicationFeeAmount'}
+      atStep "payment_intent"
       logDebug $ "Update payment intent for order: " <> ride.id.getId
       (customerPaymentId, paymentMethodId) <- SPayment.getCustomerAndPaymentMethod booking person
       driverAccountId <- ride.driverAccountId & fromMaybeM (RideFieldNotPresent "driverAccountId")
@@ -1205,26 +1212,37 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
           createJobIn @_ @'ExecutePaymentIntent (Just booking.merchantId) (Just booking.merchantOperatingCityId) scheduleAfter (executePaymentIntentJobData :: ExecutePaymentIntentJobData)
 
   -- Schedule the cashback-payout job after the ledger leg has been created above.
+  atStep "cashback_payout_job"
   SOffer.scheduleCashbackPayoutJob booking updRide person.id ridePayoutAmount
 
+  atStep "ride_end_events"
   triggerRideEndEvent RideEventData {ride = updRide, personId = booking.riderId, merchantId = booking.merchantId}
   triggerBookingCompletedEvent BookingEventData {booking = booking{DRB.status = DRB.COMPLETED}}
   whenJust person.totalRidesCount $ \rideCount ->
     fork "event_tracking: ride_completed" $
       ET.trackEvent booking.merchantId booking.merchantOperatingCityId (ET.RideCompleted (getId booking.riderId) (rideCount + 1) totalFare.amount)
+  atStep "valid_ride_flag"
   when shouldUpdateRideComplete $ void $ QP.updateHasTakenValidRide booking.riderId
+  atStep "booking_parties"
   otherParties <- Notify.getAllOtherRelatedPartyPersons booking
   unless (booking.status == DRB.COMPLETED) $
     void $ do
+      atStep "ride_end_sms"
       sendRideEndMessage booking
+      atStep "booking_status_update"
       QRB.updateStatus booking.riderId booking.id DRB.COMPLETED
+      atStep "booking_parties_inactive"
       QBPL.makeAllInactiveByBookingId booking.id
   now <- getCurrentTime
+  atStep "ride_end_reminders"
   rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.END_TIME}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updRide (fromMaybe now rideEndTime))
+  atStep "booking_payment_update"
   when (isJust paymentStatus && booking.paymentStatus /= Just DRB.PAID) $ QRB.updatePaymentStatus booking.id (fromJust paymentStatus)
   whenJust paymentUrl $ QRB.updatePaymentUrl booking.id
+  atStep "ride_status_update"
   QRide.updateMultiple updRide.id updRide
+  markCompleted
   -- A completed ride returns the deposit; only a fee-bearing cancellation captures it.
   void $ withTryCatch "rideCompleted:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
   fork "Increment completed count + evaluate rewards" $ do
@@ -1280,9 +1298,13 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   -- the one the driver sent: single source on the wire, no local reconstruction. (Tips added after the
   -- ride has already completed don't arrive on a fresh quote; those are written directly in
   -- Domain.Action.UI.RidePayment under the same title.)
+  atStep "fare_breakup"
   SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) breakups
+  atStep "flow_status_cache"
   QPFS.clearCache booking.riderId
+  atStep "recent_location"
   createRecentLocationForTaxi booking
+  atStep "journey_status"
   checkAndUpdateJourneyTerminalStatusForNormalRide booking DJourney.COMPLETED
 
   -- uncomment for update api test; booking.paymentMethodId should be present
@@ -1305,10 +1327,12 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   fork "mark pending sos as not resolved on ride end" $ do
     SafetyCQSos.updateStatusToNotResolvedIfPendingByRideId (cast ride.id)
   unless isInitiatedByCronJob $ do
+    atStep "ride_end_push"
     Notify.notifyOnRideCompleted booking updRide otherParties rideDiscountAmount
     -- Forked so the distance lookup never delays the rest of ride completion
     fork "early ride end safety check" $
       EarlyRideEndSafetyCheck.notifyIfRideEndedEarly riderConfig person booking updRide tripEndLocation
+  atStep "edit_location_attempts"
   EditLocationThrottle.clearBookingEditAttempts booking.id
   where
     buildFareBreakup :: MonadFlow m => Id DRide.Ride -> DFareBreakup -> m DFareBreakup.FareBreakup
