@@ -27,6 +27,7 @@ import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Text.Encoding as TE
 import qualified Domain.Action.UI.Registration as DReg
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.MerchantClientConfig as DMCC
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import qualified Domain.Types.Person as SP
 import Environment
@@ -35,23 +36,24 @@ import EulerHS.Types (AwaitingError (..), Microseconds (..))
 import Kernel.External.Encryption (Encrypted, decrypt, encrypt)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
-import qualified Kernel.Storage.InMem as IM
-import qualified Kernel.Storage.Queries.SystemConfigs as QSC
 import Kernel.Types.Id
+import Kernel.Types.Version (DeviceType (..))
 import Kernel.Utils.Common hiding (Microseconds)
 import Kernel.Utils.SlidingWindowLimiter (slidingWindowLimiter)
 import qualified SharedLogic.MerchantConfig as SMC
-import Storage.Beam.SystemConfigs ()
+import qualified Storage.Queries.MerchantClientConfig as QMCC
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 import qualified Truecaller.Client as Truecaller
 import Truecaller.Error
 import Truecaller.Types
 
--- | The one-time code Truecaller gave the app, and the secret that proves the app asked for it.
+-- | The one-time code Truecaller gave the app, the secret that proves the app asked for it, and
+-- the app's package name, which tells whose client id the code was given to.
 data LoginCode = LoginCode
   { authorizationCode :: Text,
-    codeVerifier :: Text
+    codeVerifier :: Text,
+    mbPackage :: Maybe Text
   }
 
 -- | What came of a login's code, kept between finding the rider's city and logging them in,
@@ -61,32 +63,30 @@ data LoginRecord
   | RefusedLogin
   deriving (Generic, FromJSON, ToJSON)
 
--- | A login for a merchant that has Truecaller login on.
+-- | A login from an app that has Truecaller login on.
 data EnabledLogin = EnabledLogin
   { tokenReq :: TokenReq,
     maxPerIpPerMinute :: Int,
     recordKey :: Text
   }
 
-enabledLogin :: ShortId DM.Merchant -> LoginCode -> Flow EnabledLogin
-enabledLogin merchantShortId LoginCode {authorizationCode, codeVerifier} = do
-  mbConfig <- findLoginConfig
-  (config, clientId) <-
-    (mbConfig >>= \config -> (config,) <$> clientIdFor merchantShortId.getShortId config)
-      & fromMaybeM TruecallerLoginDisabled
+enabledLogin :: DM.Merchant -> LoginCode -> Flow EnabledLogin
+enabledLogin merchant LoginCode {authorizationCode, codeVerifier, mbPackage} = do
   unless (plausibleCredentials authorizationCode codeVerifier) $ throwError (InvalidRequest "Invalid Truecaller login")
+  config <- maybe (pure Nothing) (findClientConfig merchant.id) mbPackage >>= fromMaybeM TruecallerLoginDisabled
+  let tokenReq = TokenReq {clientId = config.clientId, authorizationCode, codeVerifier}
   pure
     EnabledLogin
-      { tokenReq = TokenReq {clientId, authorizationCode, codeVerifier},
+      { tokenReq,
         maxPerIpPerMinute = config.loginsPerIpPerMinute,
-        recordKey = loginRecordKey merchantShortId.getShortId authorizationCode codeVerifier
+        recordKey = loginRecordKey merchant.shortId.getShortId tokenReq
       }
 
 -- | The rider who owns the number Truecaller verified, created if new.
 findOrCreateRider :: Maybe Text -> ShortId DM.Merchant -> LoginCode -> Flow SP.Person
 findOrCreateRider mbXForwardedFor merchantShortId loginCode = do
   merchant <- DReg.findAuthMerchant merchantShortId
-  login <- enabledLogin merchant.shortId loginCode
+  login <- enabledLogin merchant loginCode
   mbProfile <-
     takeLoginRecord login >>= \case
       Just (VerifiedLogin encProfile) -> A.decodeStrict . TE.encodeUtf8 <$> decrypt encProfile
@@ -118,7 +118,7 @@ findOrCreateRider mbXForwardedFor merchantShortId loginCode = do
 resolveMerchantAndCity :: Maybe Text -> ShortId DM.Merchant -> LoginCode -> Flow (Maybe (Id DM.Merchant, Id MerchantOperatingCity))
 resolveMerchantAndCity mbXForwardedFor merchantShortId loginCode = do
   merchant <- DReg.findAuthMerchant merchantShortId
-  login <- enabledLogin merchant.shortId loginCode
+  login <- enabledLogin merchant loginCode
   mbProfile <- verifyWithTruecaller mbXForwardedFor login
   case mbProfile of
     Just profile -> do
@@ -172,16 +172,22 @@ takeLoginRecord login =
         Redis.del login.recordKey
         pure $ if firstUse then Just loginRecord else Just RefusedLogin
 
--- | Cached 30s, so a change needs no restart. Missing or invalid = off.
-findLoginConfig :: Flow (Maybe TruecallerLoginConfig)
-findLoginConfig = do
-  mbRawConfig <- IM.withInMemCache ["SystemConfig", truecallerLoginConfigId] 30 $ QSC.findById truecallerLoginConfigId
-  case parseTruecallerLoginConfig <$> mbRawConfig of
-    Nothing -> pure Nothing
-    Just (Right config) -> pure $ Just config
-    Just (Left err) -> do
-      logError $ "Truecaller login is off: system config " <> truecallerLoginConfigId <> " is invalid: " <> show err
+-- | An app's Truecaller settings, if it is set up to log in to this merchant. Only the Android
+-- SDK gives a code to exchange. Settings that cannot be read count as off.
+findClientConfig :: Id DM.Merchant -> Text -> Flow (Maybe TruecallerClientConfig)
+findClientConfig merchantId packageId =
+  withTryCatch "truecallerClientConfig" (QMCC.findByPackageOSAndService DMCC.ClientTruecallerService (Just ANDROID) packageId) >>= \case
+    Left err -> do
+      logError $ "Truecaller login is off for " <> packageId <> ": could not read its settings: " <> show err
       pure Nothing
+    Right Nothing -> pure Nothing
+    Right (Just clientConfig)
+      | clientConfig.merchantId == Just merchantId -> do
+        let DMCC.ClientTruecallerServiceConfig truecallerConfig = clientConfig.clientServiceConfig
+        pure $ Just truecallerConfig
+      | otherwise -> do
+        logWarning $ "Truecaller login refused: " <> packageId <> " is not set up for merchant " <> merchantId.getId
+        pure Nothing
 
 verifiedNumberReq :: ShortId DM.Merchant -> VerifiedProfile -> DReg.AuthReq
 verifiedNumberReq merchantShortId profile =

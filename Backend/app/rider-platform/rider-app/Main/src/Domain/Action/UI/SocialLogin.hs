@@ -140,8 +140,8 @@ resolveSocialLoginMerchantAndCity req = do
 -- | For the cross-cloud proxy: a v2 social login's city. Linked rider, else trusted-email
 -- account, else the default city. Token read unverified; the serving cloud verifies it.
 -- A Truecaller login's city is its phone number's, which only Truecaller can tell.
-resolveSocialLoginV2MerchantAndCity :: Maybe Text -> SL.SocialLoginV2Req -> Environment.Flow (Maybe (Id Domain.Types.Merchant.Merchant, Id DMOC.MerchantOperatingCity))
-resolveSocialLoginV2MerchantAndCity mbXForwardedFor req = case loginProofOf req of
+resolveSocialLoginV2MerchantAndCity :: Maybe Text -> Maybe Text -> SL.SocialLoginV2Req -> Environment.Flow (Maybe (Id Domain.Types.Merchant.Merchant, Id DMOC.MerchantOperatingCity))
+resolveSocialLoginV2MerchantAndCity mbXForwardedFor mbPackage req = case loginProofOf mbPackage req of
   Left _ -> pure Nothing
   Right (TruecallerProof loginCode) -> Truecaller.resolveMerchantAndCity mbXForwardedFor req.merchantShortId loginCode
   Right (IdTokenProof provider idToken) -> resolveIdTokenMerchantAndCity req.merchantShortId provider idToken
@@ -227,22 +227,22 @@ data LoginProof
   = IdTokenProof DPSI.SocialLoginProvider Text
   | TruecallerProof Truecaller.LoginCode
 
-loginProofOf :: SL.SocialLoginV2Req -> Either GenericError LoginProof
-loginProofOf req = case req.oauthProvider of
+loginProofOf :: Maybe Text -> SL.SocialLoginV2Req -> Either GenericError LoginProof
+loginProofOf mbPackage req = case req.oauthProvider of
   SL.Google -> Right $ IdTokenProof DPSI.GOOGLE req.tokenId
   SL.IOS -> Right $ IdTokenProof DPSI.APPLE req.tokenId
   SL.Truecaller -> case req.nonce of
-    Just codeVerifier -> Right . TruecallerProof $ Truecaller.LoginCode {authorizationCode = req.tokenId, codeVerifier}
+    Just codeVerifier -> Right . TruecallerProof $ Truecaller.LoginCode {authorizationCode = req.tokenId, codeVerifier, mbPackage}
     Nothing -> Left $ InvalidRequest "nonce (the code verifier) is required for Truecaller login"
 
-postSocialLoginV2 :: Maybe Text -> SL.SocialLoginV2Req -> Environment.Flow SL.SocialLoginV2Res
-postSocialLoginV2 mbXForwardedFor req =
-  either throwError pure (loginProofOf req) >>= \case
-    IdTokenProof provider idToken -> loginWithIdToken req provider idToken
-    TruecallerProof loginCode -> Truecaller.findOrCreateRider mbXForwardedFor req.merchantShortId loginCode >>= loggedInWith req "TRUECALLER"
+postSocialLoginV2 :: Maybe Text -> Maybe Text -> SL.SocialLoginV2Req -> Environment.Flow SL.SocialLoginV2Res
+postSocialLoginV2 mbXForwardedFor mbPackage req =
+  either throwError pure (loginProofOf mbPackage req) >>= \case
+    IdTokenProof provider idToken -> loginWithIdToken mbPackage req provider idToken
+    TruecallerProof loginCode -> Truecaller.findOrCreateRider mbXForwardedFor req.merchantShortId loginCode >>= loggedInWith mbPackage req "TRUECALLER"
 
-loginWithIdToken :: SL.SocialLoginV2Req -> DPSI.SocialLoginProvider -> Text -> Environment.Flow SL.SocialLoginV2Res
-loginWithIdToken req provider idToken = do
+loginWithIdToken :: Maybe Text -> SL.SocialLoginV2Req -> DPSI.SocialLoginProvider -> Text -> Environment.Flow SL.SocialLoginV2Res
+loginWithIdToken mbPackage req provider idToken = do
   merchant <- CQMOC.findByShortId req.merchantShortId >>= fromMaybeM (MerchantDoesNotExist req.merchantShortId.getShortId)
   verifiedLogin <- SSL.verifySocialToken provider req.nonce req.authorizationCode idToken
   now <- getCurrentTime
@@ -251,13 +251,13 @@ loginWithIdToken req provider idToken = do
     Just socialIdentity | socialIdentity.validTill > now -> do
       person <- PQ.findById socialIdentity.personId >>= fromMaybeM (PersonDoesNotExist socialIdentity.personId.getId)
       SSL.recordLogin socialIdentity verifiedLogin
-      loggedInWith req (providerLabel provider) person
+      loggedInWith mbPackage req (providerLabel provider) person
     _ -> do
       mbPerson <- if isJust mbIdentity then pure Nothing else SSL.findAccountByTrustedEmail merchant.id (SSL.trustedEmail verifiedLogin)
       case mbPerson of
         Just person -> do
           void $ SSL.linkIdentity person verifiedLogin
-          loggedInWith req (providerLabel provider) person
+          loggedInWith mbPackage req (providerLabel provider) person
         Nothing -> linkRequired <$> SSL.storePendingLink merchant.id verifiedLogin
 
 -- | Kept in the login's @registration_token.info@, so logins can be counted per provider.
@@ -266,8 +266,9 @@ providerLabel = show
 
 -- | Ends the rider's other sessions and starts a new one. A blocked rider gets a session too, so
 -- the app can tell them they are blocked.
-loggedInWith :: SL.SocialLoginV2Req -> Text -> SP.Person -> Environment.Flow SL.SocialLoginV2Res
-loggedInWith req provider person = do
+loggedInWith :: Maybe Text -> SL.SocialLoginV2Req -> Text -> SP.Person -> Environment.Flow SL.SocialLoginV2Res
+loggedInWith mbPackage req provider person = do
+  when (isJust mbPackage && person.clientId /= mbPackage) $ PQ.updateClientId mbPackage person.id
   PR.cleanCachedTokens person.id
   QR.deleteByPersonId person.id
   DOpenMeter.autoEndRunningRides person.id
@@ -370,8 +371,8 @@ emailAuthReq req authEmail =
       vehicleType = Nothing
     }
 
-postAuthEmailVerifyV2 :: Text -> SL.EmailAuthVerifyV2Req -> Environment.Flow SL.SocialLoginV2Res
-postAuthEmailVerifyV2 authId req =
+postAuthEmailVerifyV2 :: Text -> Maybe Text -> SL.EmailAuthVerifyV2Req -> Environment.Flow SL.SocialLoginV2Res
+postAuthEmailVerifyV2 authId mbPackage req =
   Redis.safeGet (pendingEmailAuthKey authId) >>= \case
     Just (pending :: PendingEmailAuth) -> do
       sessionCfg <- asks (.smsCfg.sessionConfig)
@@ -394,7 +395,7 @@ postAuthEmailVerifyV2 authId req =
               commsConsent = Nothing,
               socialLinkToken = Nothing
             }
-          Nothing
+          mbPackage
           Nothing
       pure SL.SocialLoginV2Res {status = SL.LOGGED_IN, token = Just verifyRes.token, linkToken = Nothing}
 
