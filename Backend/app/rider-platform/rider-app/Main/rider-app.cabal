@@ -429,6 +429,7 @@ library
       Domain.Action.UI.SharedCabInternal
       Domain.Action.UI.ShuttleInterest
       Domain.Action.UI.SocialLogin
+      Domain.Action.UI.SocialLogin.Truecaller
       Domain.Action.UI.Sos
       Domain.Action.UI.SpecialZoneQuote
       Domain.Action.UI.Support

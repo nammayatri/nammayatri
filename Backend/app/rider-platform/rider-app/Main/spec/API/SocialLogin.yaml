@@ -6,7 +6,7 @@ module: SocialLogin
 
 types:
   OAuthProvider:
-    enum: "Google, IOS"
+    enum: "Google, IOS, Truecaller" # Truecaller: /social/login/v2 only, it is never linked to an account
   SocialLoginStatus:
     enum: "LOGGED_IN, LINK_REQUIRED"
   SocialLoginReq:
@@ -21,28 +21,36 @@ types:
     enableOtpLessRide : Maybe Bool
   SocialLoginRes:
     isNew: Bool
-    token: Text
+    token: "!Text"
   SocialUpdateProfileReq:
     email: Text
     firstName: Maybe Text
     lastName: Maybe Text
     mobileNumber: Maybe Text
     mobileCountryCode: Maybe Text
+  # tokenId: what the provider gave the app to prove the login.
+  #   Google, IOS: the id token. Truecaller: the one-time authorization code.
+  # nonce: the random value the app made for this login.
+  #   Google, IOS: optional, matched against the id token's nonce.
+  #   Truecaller: required, the PKCE code verifier whose challenge the app gave Truecaller.
+  # authorizationCode: IOS only, optional.
+  # deviceToken: optional. A rider whose device belongs to a blocked rider is blocked too.
   SocialLoginV2Req:
     tokenId: Text
     oauthProvider: OAuthProvider
     merchantShortId: ShortId Merchant
     nonce: Maybe Text
     authorizationCode: Maybe Text
+    deviceToken: Maybe Text
   SocialLoginV2Res:
     status: SocialLoginStatus
-    token: Maybe Text
-    linkToken: Maybe Text
+    token: "Maybe !Text"
+    linkToken: "Maybe !Text"
   EmailAuthV2Req:
     email: Text
     merchantShortId: ShortId Merchant
   EmailAuthV2Res:
-    authId: Text
+    authId: "!Text"
     attempts: Int
   EmailAuthVerifyV2Req:
     otp: Text
@@ -56,7 +64,7 @@ types:
     oauthProvider: OAuthProvider
   LinkedSocialAccount:
     oauthProvider: OAuthProvider
-    email: Maybe Text
+    email: "Maybe !Text"
     isPrivateEmail: Bool
     validTill: UTCTime
   LinkedSocialAccountsRes:
@@ -79,6 +87,8 @@ apis:
   - POST:
       endpoint: /social/login/v2
       auth: NoAuth
+      headers:
+        x-forwarded-for: Text
       request:
         type: API.Types.UI.SocialLogin.SocialLoginV2Req
       response:
