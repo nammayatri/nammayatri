@@ -93,6 +93,7 @@ import qualified Domain.Types.Location as DL
 import Domain.Types.LocationAddress (LocationAddress)
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.MerchantPushNotification as Fields
+import qualified Domain.Types.OfferEntity as DOfferEntity
 import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.PersonFlowStatus as DPFS
 import qualified Domain.Types.Quote as DQuote
@@ -145,6 +146,7 @@ import qualified Storage.Queries.FareBreakup as QFareBreakup
 import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
+import qualified Storage.Queries.OfferEntity as QOfferEntity
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Quote as SQQ
@@ -732,6 +734,12 @@ onUpdate' = \case
         )
         oldBookingParties
     QBPL.makeAllInactiveByBookingId booking.id
+    -- The new booking keeps the booked offer: the BPP's copy of the booking still carries its discount.
+    whenJust booking.selectedOfferId $ \_ -> do
+      mbBookingOffer <- QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
+      whenJust mbBookingOffer $ \bookingOffer -> do
+        bookingOfferId <- generateGUID
+        QOfferEntity.create bookingOffer{DOfferEntity.id = bookingOfferId, DOfferEntity.entityId = bookingId.getId, DOfferEntity.createdAt = now, DOfferEntity.updatedAt = now}
     void $ QRB.createBooking newBooking
     QRB.addActiveBookingAvailableInCache newBooking.riderId newBooking.id
     void $ QBPL.createMany newBookingParties
