@@ -104,7 +104,8 @@ data ServiceCategoryDetails = ServiceCategoryDetails
     inclusionPoints :: Maybe [Text],
     peopleCategory :: [Id DServicePeopleCategory.ServicePeopleCategory],
     rules :: Maybe [Rule],
-    maxSelection :: Maybe Int
+    maxSelection :: Maybe Int,
+    vehicleType :: Maybe Text -- parking bay (slot-level zone): its vehicle type, with the bay's name in name
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

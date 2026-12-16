@@ -421,6 +421,7 @@ ServiceCategory:
     remainingActions: "Maybe [ActionType]"
     isClosed: Bool
     maxSelection: Maybe Int
+    vehicleType: Maybe Text # parking bay (slot-level zone, capacity 1): its vehicle type; Nothing = the name is the vehicle type
   beamFields:
     remainingActions: {}
   sqlType:

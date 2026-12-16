@@ -68,6 +68,7 @@ data ParkingStayResp = ParkingStayResp
     placeId :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace,
     placeName :: Data.Text.Text,
     serviceId :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService,
+    slotName :: Kernel.Prelude.Maybe Data.Text.Text,
     startTime :: Kernel.Prelude.UTCTime,
     status :: ParkingStayStatus,
     ticketBookingShortId :: Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking,
