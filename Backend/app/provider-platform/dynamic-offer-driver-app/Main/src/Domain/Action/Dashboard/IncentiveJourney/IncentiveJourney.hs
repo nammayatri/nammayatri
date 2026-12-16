@@ -55,8 +55,8 @@ import qualified Lib.IncentiveJourney.Common as IJC
 import qualified Lib.IncentiveJourney.Domain.Action.Dashboard.Provider as LibProvider
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3 as DBulkAssign
-import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
+import qualified Lib.IncentiveJourney.Domain.Types.UserCohortMapping as Fields
 import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
@@ -64,6 +64,7 @@ import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as 
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourneyMilestone as CQMilestone
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourneyStats as CQStats
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyStatsExtra as QStats
+import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMapping as QUCM
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobByTime)
 import SharedLogic.Allocator
   ( AllocatorJobType (..),
@@ -411,9 +412,20 @@ postIncentiveJourneyAssign ::
   Common.AssignUserToIncentiveJourneyReq ->
   Environment.Flow APISuccess
 postIncentiveJourneyAssign merchantShortId opCity req = do
+  merchant <- SMerchant.findMerchantByShortId merchantShortId
+  cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  now <- getLocalCurrentTime =<< mkHandle.getTimeDiffFromUtc (cast cityId)
+  -- Only a new or re-enabled member gets the cells: an active member may have changed them since enrolment.
+  -- Read before the upsert, so two concurrent assigns can both write; harmless, the write is idempotent.
+  existing <- QUCM.findByUserIdAndCohortMappingId (cast req.driverId) cjmId
+  let wasActive = maybe False (\ucm -> ucm.enabled && ucm.validTill >= now) existing
   res <- LibProvider.postIncentiveJourneyAssign mkHandle (ShortId merchantShortId.getShortId) opCity req
-  when req.enabled $ DAreaPref.applyCampaignAreaPreference DCJM.Assigned (cast req.cohortJourneyMappingId) [cast req.driverId]
+  -- An active member is only re-checked like an opt-in, so missing cells of an all-day-hidden campaign still land.
+  when req.enabled $
+    DAreaPref.applyCampaignAreaPreference (if wasActive then DAreaPref.OnOptIn else DAreaPref.OnEnrolment) cjmId [cast req.driverId]
   pure res
+  where
+    cjmId = cast req.cohortJourneyMappingId
 
 postIncentiveJourneyOptIn ::
   ShortId DM.Merchant ->
@@ -422,7 +434,7 @@ postIncentiveJourneyOptIn ::
   Environment.Flow APISuccess
 postIncentiveJourneyOptIn merchantShortId opCity req = do
   res <- LibProvider.postIncentiveJourneyOptIn mkHandle (ShortId merchantShortId.getShortId) opCity req
-  DAreaPref.applyCampaignAreaPreference DCJM.OptIn (cast req.cohortJourneyMappingId) [cast req.driverId]
+  DAreaPref.applyCampaignAreaPreference DAreaPref.OnOptIn (cast req.cohortJourneyMappingId) [cast req.driverId]
   pure res
 
 postIncentiveJourneyUnassign ::
