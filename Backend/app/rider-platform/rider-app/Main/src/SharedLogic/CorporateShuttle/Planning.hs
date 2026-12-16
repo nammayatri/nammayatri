@@ -238,7 +238,9 @@ pickupPoints planner trafficFor merchantOperatingCity officeAt riders = do
       | pk.pickupAtDoor = pure pk.pickupAt
       | otherwise = do
         q <- facingOffice planner.rules morning merchantOperatingCity officeAt pk.pickupAt
-        walkable <- if placeKey q == placeKey pk.pickupAt then pure True else canWalkTo pk q
+        -- the evening shuttle drops them at the morning's stop, over the road: fine even when the walk round to cross it is
+        -- past the limit
+        walkable <- if not morning || placeKey q == placeKey pk.pickupAt then pure True else canWalkTo pk q
         pure (if walkable then q else pk.pickupAt)
 
 -- | Where a stop is each way: one place, or the two sides of a divided road.
@@ -250,8 +252,9 @@ sideOf :: Bool -> Sides -> Maps.LatLong
 sideOf morning sides = if morning then sides.toOfficeSide else sides.fromOfficeSide
 
 -- | Every stop where its shuttles lose the least time for it, on each of its routes (way, True to the office, and nodes in
--- driving order), never past the walk limit. By OSRM first (settle, placeStop: a place to turn round at or come back past
--- loses to any other), then by Google: backInReach, alongTheDrive, nearTheHome. Gives every node where it is now.
+-- driving order), never past the walk limit (but for the evening side of a stop that is within it). By OSRM
+-- first (settle, placeStop: a place to turn round at or come back past loses to any other), then by Google: backInReach,
+-- alongTheDrive, nearTheHome. Gives every node where it is now.
 onTheWay :: RP.PlannerConfig -> (Bool -> Maybe Traffic) -> DMOC.MerchantOperatingCity -> IntMap.IntMap Sides -> IntMap.IntMap [Maps.LatLong] -> [(Bool, [Int])] -> Environment.Flow (IntMap.IntMap Sides)
 onTheWay planner trafficFor merchantOperatingCity nodes homesAt ways = do
   asTheyWere <- forM stopNodes $ \n -> (n,) . maximum . (walkMeters :) <$> walkDistances unitsKey merchantOperatingCity [(h, q) | Just q <- [placeOf nodes True n], h <- homesOf n]
@@ -294,8 +297,11 @@ onTheWay planner trafficFor merchantOperatingCity nodes homesAt ways = do
     furthestOf homes q = maximum (0 : [RP.metersBetween h q | h <- homes])
     roadLine parts = [(a, b) | part <- parts, (a, b) <- zip part (drop 1 part)]
     googleWalk homes q = maximum . (0 :) <$> furthestWalks unitsKey homes [q]
+    -- the evening side of the morning's stop (the mornings are looked at first)
+    acrossFromMorning placed n stopNow = maybe False ((<= rules.acrossMeters) . RP.metersBetween stopNow) (placeOf placed True n)
     backInReach allowedWalk placed (morning, n) = case (placeOf placed morning n, placeOf nodes morning n) of
-      (Just stopNow, Just before) | placeKey stopNow /= placeKey before -> do
+      (Just stopNow, Just before) | placeKey stopNow /= placeKey before,
+                                    morning || not (acrossFromMorning placed n stopNow) -> do
         walk <- googleWalk (homesOf n) stopNow
         pure (if walk > IntMap.findWithDefault walkMeters n allowedWalk then moveSide morning n before placed else placed)
       _ -> pure placed
@@ -340,9 +346,13 @@ onTheWay planner trafficFor merchantOperatingCity nodes homesAt ways = do
             firstBetter (take spotsTried [site.siteAt | site <- sites, site.siteClass > 0])
           _ -> pure placed
       _ -> pure placed
-    -- the first stop to the office (the last from it) of a single home goes to the home, main road or not, unless the street
-    -- has only one way in and out (goesThrough): then to the nearest place that does not
-    nearTheHome placed (morning, n) = case (placeOf placed morning n, nubOrdOn placeKey (homesOf n), oneWay placed morning n) of
+    -- the first stop to the office (the last from it) of a single home goes to the home, unless the street has only one way in
+    -- and out (goesThrough): then to the nearest place that does not. A stop on a main road stays there: no shuttle goes into
+    -- a street for someone who can walk to a main road
+    nearTheHome placed side@(morning, n) = do
+      stopSite <- maybe (pure []) (sitesAt rules merchantOperatingCity . pure) (placeOf placed morning n)
+      if any ((>= RP.mainRoadClass) . (.siteClass)) stopSite then pure placed else goToTheHome placed side
+    goToTheHome placed (morning, n) = case (placeOf placed morning n, nubOrdOn placeKey (homesOf n), oneWay placed morning n) of
       (Just stopNow, [homeAt], between@((_, before, after) : _))
         | all (\(_, b, a) -> isNothing (if morning then b else a)) between,
           Just next <- if morning then after else before,
@@ -394,7 +404,7 @@ onTheWay planner trafficFor merchantOperatingCity nodes homesAt ways = do
             -- a place with the best side of its road each way, what it costs and the furthest walk to it
             judge (site, walk, across) = do
               chosen <- forM waysHere $ \morning -> do
-                options <- forM ((site.siteAt, walk) : across) $ \(q, sideWalk) -> (\drives -> (turnsAndTime drives, (q, sideWalk))) <$> drive morning q
+                options <- forM ((site.siteAt, walk) : [side' | side'@(_, sideWalk) <- across, not morning || sideWalk <= allowed]) $ \(q, sideWalk) -> (\drives -> (turnsAndTime drives, (q, sideWalk))) <$> drive morning q
                 pure (morning, foldl1 (\best option -> if betterThan (fst best) (fst option) then option else best) options)
               let side morning = maybe site.siteAt (fst . snd) (lookup morning chosen)
                   walkThere = maximum (walk : [sideWalk | (_, (_, (_, sideWalk))) <- chosen])
@@ -413,7 +423,7 @@ onTheWay planner trafficFor merchantOperatingCity nodes homesAt ways = do
             -- OSRM's walk is a car's, which can have far to go to turn: nobody walks much more than over the road
             overTheRoad site walk q = min (Map.findWithDefault walk (placeKey q) walkTo) (walk + 2 * RP.metersBetween site.siteAt q)
         drivesNow <- driveSides stopNow
-        others <- inParallel (\((site, walk), sides) -> judge (site, walk, filter ((<= allowed) . snd) [(q, overTheRoad site walk q) | q <- sides])) (zip possible across)
+        others <- inParallel (\((site, walk), sides) -> judge (site, walk, [(q, overTheRoad site walk q) | q <- sides])) (zip possible across)
         pure $ case zip sites walks of
           (siteNow, walkNow) : _
             | (turns, secs) <- turnsAndTime drivesNow,
