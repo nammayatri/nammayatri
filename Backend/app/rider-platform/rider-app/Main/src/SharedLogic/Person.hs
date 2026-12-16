@@ -24,6 +24,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PersonStats as DPS
 import qualified Domain.Types.RiderConfig as Fields
+import Domain.Types.Trip (isRideOtpTrip)
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import Kernel.Storage.Esqueleto (EsqDBFlow)
@@ -65,9 +66,10 @@ riderPersonToSafetySettingsPersonDefaults person =
       shareTripWithEmergencyContactOption = DPDEN.toSafetyRideShare <$> person.shareTripWithEmergencyContactOption
     }
 
--- | Whether the ride starts without the ride OTP: always for meter rides, else the rider's own
--- choice, else the default of the booking's city.
+-- | Whether the ride starts without the OTP. Ride OTP booking: never (the OTP assigns the driver).
+-- Meter ride: always. Otherwise the rider's choice, else the city's 'defaultOtpLessRide', else no.
 isOtpLessRide :: (CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> Maybe Bool -> m Bool
+isOtpLessRide booking _ | maybe False isRideOtpTrip booking.tripCategory = pure False
 isOtpLessRide booking riderChoice = case booking.bookingDetails of
   DRB.MeterRideDetails _ -> pure True
   _ -> do
