@@ -42,6 +42,7 @@ import Domain.Types.CancellationReason
 import qualified Domain.Types.Exophone as DExophone
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import Domain.Types.Extra.Ride (CollectedFareAPIEntity (..), RideAPIEntity (..))
+import qualified Domain.Types.Extra.RiderCharge as RC
 import Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Journey as DJourney
 import Domain.Types.Location (Location, LocationAPIEntity)
@@ -95,6 +96,7 @@ import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareUpdateReason as FareUpdate
 import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Quote (findServiceTierText)
+import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
 import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.Type as SLT
@@ -863,10 +865,12 @@ buildBookingAPIEntity booking personId dontNeedFareBreakup = do
     if booking.status == CANCELLED
       then QBCR.findByRideBookingId booking.id
       else return Nothing
-  -- Surface refunds only when the city has payment refunds enabled; otherwise the feature is off, so
-  -- return none. Same flag RidePayment guards refund initiation with (enablePaymentRefunds).
-  mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-  let refundsEnabled = fromMaybe False (mbRiderConfig >>= (.enablePaymentRefunds))
+  -- Surface refunds only when the city's policy for what this ride owes (its fare, or the fee of a
+  -- cancelled ride) allows refund requests; the same rule gates refund initiation in RidePayment.
+  refundsEnabled <- case (.status) <$> mbRide of
+    Just DRide.COMPLETED -> ChargePolicy.refundsEnabledFor booking.merchantOperatingCityId RC.RideFare
+    Just DRide.CANCELLED -> ChargePolicy.refundsEnabledFor booking.merchantOperatingCityId RC.CancellationFee
+    _ -> pure False
   mbMerchant <- CQM.findById booking.merchantId
   let isOnlinePaymentBooking = maybe False (.onlinePayment) mbMerchant && booking.paymentInstrument /= Just DMPM.Cash
   (refunds, cardInfo) <-

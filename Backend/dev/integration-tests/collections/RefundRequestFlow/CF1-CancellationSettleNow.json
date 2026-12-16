@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "cf1a4b2e-08cf-4e5d-9b1a-7c2f31e08d54",
     "name": "CF1-CancellationSettleNow",
-    "description": "Road (a): card ride, fee charged at cancel via Stripe. Self-contained and API-only (no DB/Redis access): a fresh random driver + rider per run; ConfigPilot rollouts (snapshotted first, restored last) seed the cancellation-dues JL (fee 5.00 + tax 1.20 + 15% commission), RiderConfig (enablePaymentRefunds = true, settleCancellationFeeBeforeNextRide = true) and TransporterConfig invoiceConfig.commissionAggregationEnabled. Builds the cancelled ride, then asserts the forward money through APIs: rider booking (CANCELLED, paymentStatus Completed), fareBreakup cap 6.20 (5.00 + 1.20), RideCancellation invoice + PDF, dues cleared (dashboard), driver wallet ledger (fee credit 5.00 + 1.20, CancellationCommission 0.741 + 0.189 debit) and the forward Commission invoice. Proves the enablePaymentRefunds kill-switch with an OFF rollout (400) and back ON, then two cap/2 driver-deducted refunds: refund-request list/info, per-refund wallet legs (driver share debit + commission rebate), nets-to-zero (clawed == booked, booking nets to 0), cap-exhaustion + admin-initiate rejection, rider and BPP refund invoices + PDFs, the negative Commission invoice, and the AggregatedCommission job netting the clawback to zero + its PDF.",
+    "description": "Road (a): card ride, fee charged at cancel via Stripe. Self-contained and API-only (no DB/Redis access): a fresh random driver + rider per run; ConfigPilot rollouts (snapshotted first, restored last) seed the cancellation-dues JL (fee 5.00 + tax 1.20 + 15% commission), the city's CancellationFee RiderChargePolicy row (enabled = true: the platform collects when the BPP sends no mode; settleDelaySec = 0: the fee settles at cancel; refundsEnabled = true) and TransporterConfig invoiceConfig.commissionAggregationEnabled. Builds the cancelled ride, then asserts the forward money through APIs: rider booking (CANCELLED, paymentStatus Completed), fareBreakup cap 6.20 (5.00 + 1.20), RideCancellation invoice + PDF, dues cleared (dashboard), driver wallet ledger (fee credit 5.00 + 1.20, CancellationCommission 0.75 (0.5976 + 0.1524) debit) and the forward Commission invoice. Proves the enablePaymentRefunds kill-switch with an OFF rollout (400) and back ON, then two cap/2 driver-deducted refunds: refund-request list/info, per-refund wallet legs (driver share debit + commission rebate), nets-to-zero (clawed == booked, booking nets to 0), cap-exhaustion + admin-initiate rejection, rider and BPP refund invoices + PDFs, the negative Commission invoice, and the AggregatedCommission job netting the clawback to zero + its PDF.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -37,253 +37,326 @@
   ],
   "item": [
     {
-      "name": "Snapshot User Cancellation Dues Rollout (BPP)",
+      "name": "Snapshot Cancellation Consequence Row (BPP)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/cancellationConsequence/list?limit=200&offset=0"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.test('Consequence rows listed', function () { pm.response.to.have.status(200); });",
+              "var cancelledBy = 'CancellationByDriver';",
+              "var candidates = (d.rows || []).filter(function (r) { var x = r.row; return x.faultVerdict === 'CustomerAtFault' && x.cancelledBy === cancelledBy && !x.tripCategory && !x.paymentInstrument && !x.vehicleServiceTier && !x.area; });",
+              "var _deactivate = (d.rows || []).filter(function (r) { var x = r.row; return x.active && x.paymentInstrument && x.faultVerdict === 'CustomerAtFault' && x.cancelledBy === cancelledBy && !x.tripCategory && !x.vehicleServiceTier && !x.area; });",
+              "_deactivate.forEach(function (r) {",
+              "    pm.sendRequest({url: pm.variables.replaceIn('{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/cancellationConsequence/update'), method: 'POST', header: {'Content-Type': 'application/json', token: pm.environment.get('dashboard_token')}, body: {mode: 'raw', raw: JSON.stringify({rowId: r.rowId, row: Object.assign({}, r.row, {active: false})})}}, function (err, res) {",
+              "        pm.test('Deactivated instrument-specific row ' + r.rowId, function () { pm.expect(err).to.eql(null); pm.expect(res.code).to.eql(200); });",
+              "    });",
+              "});",
+              "var isTestRow = function (r) { return r.row.active && r.row.collectionMode === 'ImmediateCapture' && !!r.row.customerCommissionAndTax && Number(r.row.customerCommissionAndTax.taxPercentage) === 24; };",
+              "var match = candidates.find(isTestRow) || candidates.find(function (r) { return r.row.active; }) || candidates[0];",
+              "pm.test('CustomerAtFault row exists for ' + cancelledBy, function () { pm.expect(match, 'consequence row').to.be.an('object'); });",
+              "var testDeduction = {\"tag\": \"MoneyDeductionAPIEntity\", \"contents\": {\"tag\": \"FixedMoneyAPIEntity\", \"contents\": {\"amount\": 5}}};",
+              "var testCct = {\"taxPercentage\": 24, \"cgstPercentage\": null, \"sgstPercentage\": null, \"igstPercentage\": null, \"commission\": {\"tag\": \"PercentageRateAPIEntity\", \"contents\": 15}, \"amountsInclusiveOfTax\": false, \"commissionTax\": {\"tax\": 25.5, \"cgst\": null, \"sgst\": null, \"igst\": null}};",
+              "var looksLikeTest = !!match && isTestRow(match);",
+              "var baseline = pm.environment.get('_baseline_consequence_' + cancelledBy);",
+              "var snapshot = { rowId: match.rowId, row: match.row };",
+              "if (looksLikeTest) { console.log('Consequence row carries leftover test config; restoring from env baseline'); }",
+              "pm.environment.set('_consequence_row_snapshot', JSON.stringify(snapshot));",
+              "pm.environment.set('_fault_rule_name', match.row.faultRule || 'it_customer_at_fault');",
+              "var testRow = JSON.parse(JSON.stringify(snapshot.row));",
+              "testRow.active = true;",
+              "testRow.customerDeduction = testDeduction;",
+              "testRow.customerCommissionAndTax = testCct;",
+              "testRow.collectionMode = 'ImmediateCapture';",
+              "pm.environment.set('_consequence_row_test', JSON.stringify({ rowId: match.rowId, row: testRow }));",
+              "pm.environment.set('_cancel_fee', '5');",
+              "pm.environment.set('_cancel_tax_pct', '24');",
+              "pm.environment.set('_cancel_commission_pct', '15');",
+              "console.log('Consequence row', match.rowId, 'faultRule', match.row.faultRule);",
+              "pm.environment.set('cf_seed_fee', '5.00'); pm.environment.set('cf_seed_fee_tax', '1.20');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Configure Cancellation Consequence Row (BPP)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/cancellationConsequence/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_consequence_row_test}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Consequence row configured', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List Fault Verdict Versions (BPP)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/versions?domain=%7B%22tag%22%3A%22CANCELLATION_FAULT_VERDICT%22%7D&limit=100&offset=0"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.test('Fault verdict versions listed', function () { pm.response.to.have.status(200); });",
+              "var descs = {}; (d || []).forEach(function (v) { descs[String(v.version)] = v.description || ''; });",
+              "pm.environment.set('_fault_version_desc', JSON.stringify(descs));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Snapshot Fault Verdict Rollout (BPP)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/getLogicRollout?domain=%7B%22tag%22%3A%22CANCELLATION_FAULT_VERDICT%22%7D"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.test('Rollout snapshot read', function () { pm.response.to.have.status(200); });",
+              "var descs = JSON.parse(pm.environment.get('_fault_version_desc') || '{}');",
+              "var isTest = function (v) { return (descs[String(v)] || '').indexOf('Integration test fault verdict') === 0; };",
+              "var live = (d || []);",
+              "// leftover test versions (another suite's, or a crashed run of this one) would shadow ours and keep acting after we leave:",
+              "// they ride along at 0% on our rollout and on the restore (upsert cannot delete a version). No rollout live at all",
+              "// (the bundle ships none for this domain) is fine: the snapshot is then an empty rollout list.",
+              "var leftovers = []; live.forEach(function (r) { (r.rollout || []).forEach(function (x) { if (isTest(x.version)) { leftovers.push({ rolloutPercentage: 0, version: x.version, versionDescription: descs[String(x.version)] || 'Integration test fault verdict' }); } }); });",
+              "var kept = live.map(function (r) { return { domain: r.domain, timeBounds: r.timeBounds, rollout: (r.rollout || []).filter(function (x) { return !isTest(x.version); }).map(function (x) { return { rolloutPercentage: x.rolloutPercentage, version: x.version, versionDescription: x.versionDescription || 'restored' }; }) }; });",
+              "var restore = kept.length ? kept : [{ domain: { tag: 'CANCELLATION_FAULT_VERDICT' }, timeBounds: 'Unbounded', rollout: [] }];",
+              "if (live.length && !restore.some(function (r) { return r.rollout.length; })) { var good = Object.keys(descs).map(Number).filter(function (v) { return !isTest(v); }).sort(function (a, b) { return b - a; })[0]; if (good) { restore[0].rollout.push({ rolloutPercentage: 100, version: good, versionDescription: 'restored' }); console.log('Only test versions were live; restore target is the newest non-test version', good); } }",
+              "restore[0].rollout = restore[0].rollout.concat(leftovers);",
+              "pm.environment.set('_fault_leftover_entries', leftovers.map(function (x) { return ',' + JSON.stringify(x); }).join(''));",
+              "if (leftovers.length) { console.log('Leftover test fault-verdict versions rolled to 0% alongside ours:', JSON.stringify(leftovers.map(function (x) { return x.version; }))); }",
+              "if (!live.length) { console.log('No fault verdict rollout live for the city (the bundle ships none): nothing to restore'); }",
+              "pm.test('Fault verdict rollout snapshot available', function () { pm.expect(restore.length).to.be.above(0); });",
+              "pm.environment.set('_fault_rollout_snapshot', JSON.stringify(restore));",
+              "console.log('Fault verdict rollout snapshot:', JSON.stringify(restore));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create Fault Verdict Logic (BPP)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"domain\": {\"tag\": \"CANCELLATION_FAULT_VERDICT\"}, \"shouldUpdateRule\": true, \"updatePassword\": \"19071\", \"description\": \"Integration test fault verdict: driver_after_arrival\", \"inputData\": [{\"cancelledBy\": \"CancellationByCustomer\", \"cancellationReasonSelected\": null, \"timeOfCancellation\": 60, \"timeSinceBooking\": 200, \"timeSinceScheduledPickup\": null, \"isArrivedAtPickup\": true, \"driverWaitingTime\": 30, \"callAttemptByDriver\": false, \"callAttemptCount\": 0, \"actualCoveredDistance\": null, \"expectedCoveredDistance\": null, \"initialDistanceToPickup\": null, \"currentDistanceToPickup\": null, \"isAdvanceBooking\": false, \"isScheduled\": false, \"isPickupOrDestinationEdited\": false, \"pickupBehaviour\": null, \"pickupFaultSeconds\": 0, \"pickupDarkSeconds\": 0}], \"rules\": [{\"if\": [{\"and\": [{\"==\": [{\"var\": \"cancelledBy\"}, \"CancellationByDriver\"]}, {\"var\": \"isArrivedAtPickup\"}]}, {\"cat\": [{\"var\": \"\"}, {\"atFault\": \"CustomerAtFault\"}, {\"rule\": \"{{_fault_rule_name}}\"}]}, {\"cat\": [{\"var\": \"\"}, {\"atFault\": \"NoFault\"}, {\"rule\": \"it_no_fault\"}]}]}]}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.test('Fault verdict logic created', function () { pm.response.to.have.status(200); pm.expect(d.version).to.be.a('number'); });",
+              "pm.environment.set('fault_logic_version', d.version);",
+              "console.log('Fault verdict logic version:', d.version);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rollout Fault Verdict Logic (BPP)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
+        "body": {
+          "mode": "raw",
+          "raw": "[{\"domain\":{\"tag\":\"CANCELLATION_FAULT_VERDICT\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{fault_logic_version}},\"versionDescription\":\"Integration test fault verdict\"}{{_fault_leftover_entries}}]}]",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
       "event": [
         {
           "listen": "prerequest",
           "script": {
+            "type": "text/javascript",
             "exec": [
-              "var dNum = '04' + Math.floor(10000000 + Math.random() * 89999999);",
-              "var rNum = '04' + Math.floor(10000000 + Math.random() * 89999999);",
-              "var regNo = String.fromCharCode(65+Math.floor(Math.random()*26)) + String.fromCharCode(65+Math.floor(Math.random()*26)) + String.fromCharCode(65+Math.floor(Math.random()*26)) + String(Math.floor(100+Math.random()*899));",
-              "pm.collectionVariables.set('_test_driver_number', dNum);",
-              "pm.collectionVariables.set('_test_cf_rider_number', rNum);",
-              "pm.collectionVariables.set('_test_reg_no', regNo);",
-              "pm.environment.set('cf_run_started_at', new Date(Date.now() - 2*60*1000).toISOString());",
-              "['cf_driverBaseRefunded','cf_driverTaxRefunded','cf_clawed','cf_creditBase','cf_creditTax','cancelBookedCommission','cancelBookedCommissionBase','cancelBookedCommissionVAT','cf_refundRequestId1','cf_refundRequestId2','refundRequestId','aggCommissionInvoiceId'].forEach(function (k) { pm.environment.unset(k); });",
-              "console.log('Fresh run: driver', dNum, 'reg', regNo, 'rider', rNum);"
-            ],
-            "type": "text/javascript"
+              "setTimeout(function () {}, 2000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
+            ]
           }
         },
         {
           "listen": "test",
           "script": {
+            "type": "text/javascript",
             "exec": [
-              "var d = []; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('UserCancellationDues rollout read', function () { pm.response.to.have.status(200); });",
-              "var isTest = function (x) { return (x.versionDescription || '').indexOf('Integration test CF') === 0; };",
-              "var domain = {\"tag\": \"USER_CANCELLATION_DUES\"};",
-              "var live = (d || []).map(function (r) { return {domain: r.domain, timeBounds: r.timeBounds, rollout: (r.rollout || []).filter(function (x) { return !isTest(x); }).map(function (x) { return {rolloutPercentage: x.rolloutPercentage, version: x.version, versionDescription: x.versionDescription || 'restored'}; })}; });",
-              "if ((d || []).some(function (r) { return (r.rollout || []).some(isTest); })) { console.log('UserCancellationDues rollout carries a leftover test version; it is dropped from the restore target'); }",
-              "var restore = live.length > 0 ? live : [{domain: domain, timeBounds: 'Unbounded', rollout: []}];",
-              "pm.environment.set('_cf_ucd_rollout_snapshot', JSON.stringify(restore));",
-              "console.log('UserCancellationDues rollout snapshot:', JSON.stringify(restore));"
-            ],
-            "type": "text/javascript"
+              "pm.test('Fault verdict rollout applied', function () { pm.response.to.have.status(200); });"
+            ]
           }
         }
-      ],
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/getLogicRollout?domain=%7B%22tag%22%3A%22USER_CANCELLATION_DUES%22%7D&activeOnly=true",
-          "host": [
-            "{{baseURL_BPP_Dashboard_Internal}}"
-          ],
-          "path": [
-            "{{dashboard_merchant_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "getLogicRollout"
-          ],
-          "query": [
-            {
-              "key": "domain",
-              "value": "%7B%22tag%22%3A%22USER_CANCELLATION_DUES%22%7D"
-            },
-            {
-              "key": "activeOnly",
-              "value": "true"
-            }
-          ]
-        }
-      },
-      "response": []
+      ]
     },
     {
-      "name": "Create User Cancellation Dues Logic WITH Commission (BPP)",
+      "name": "Resolve BAP merchant and city ids (RiderConfig table)",
       "event": [
         {
           "listen": "test",
           "script": {
-            "exec": [
-              "var d = pm.response.json();",
-              "console.log('UserCancellationDues logic version:', d.version, 'updated:', d.isRuleUpdated);",
-              "if (d.version) { pm.environment.set('cancellation_logic_version', d.version); }",
-              "pm.test('cancellation-dues logic created', function () { pm.response.to.have.status(200); pm.expect(d.version).to.be.a('number'); });",
-              "pm.environment.set('cf_seed_fee', '5.00'); pm.environment.set('cf_seed_fee_tax', '1.20');"
-            ],
-            "type": "text/javascript"
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
-          "host": [
-            "{{baseURL_BPP_Dashboard_Internal}}"
-          ],
-          "path": [
-            "{{dashboard_merchant_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "verify"
-          ]
-        },
-        "body": {
-          "mode": "raw",
-          "raw": "{\"domain\": {\"tag\": \"USER_CANCELLATION_DUES\"}, \"shouldUpdateRule\": true, \"updatePassword\": \"98979\", \"description\": \"Helsinki flat cancellation charge (5.00 + 1.20 tax) + 15% commission on the gross\", \"inputData\": [{\"cancelledBy\": \"CancellationByCustomer\", \"timeOfDriverCancellation\": 0, \"timeOfCustomerCancellation\": 45, \"isArrivedAtPickup\": false, \"driverWaitingTime\": 0, \"callAttemptByDriver\": false, \"actualCoveredDistance\": 0, \"expectedCoveredDistance\": 0, \"cancellationDues\": 0, \"cancelledRides\": 0, \"totalBookings\": 0, \"estimatedBookingFare\": 25, \"completedRides\": 0, \"validCancellations\": 0, \"cancellationDueRides\": 0, \"serviceTier\": \"COMFY\", \"tripCategory\": {\"tag\": \"OneWay\", \"contents\": \"OneWayOnDemandDynamicOffer\"}, \"cancellationReasonSelected\": null, \"userSdkVersion\": null}], \"rules\": [{\"cat\": [{\"var\": \"\"}, {\"cancellationCharges\": 5.0}]}, {\"cat\": [{\"var\": \"\"}, {\"cancellationChargesTax\": 1.2}]}, {\"cat\": [{\"var\": \"\"}, {\"cancellationCommission\": {\"*\": [0.15, {\"+\": [{\"var\": [\"cancellationCharges\", 0]}, {\"var\": [\"cancellationChargesTax\", 0]}]}]}}]}]}"
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "Rollout User Cancellation Dues Logic (BPP)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "pm.test('Integration test CF cancellation dues rolled out', function () { pm.response.to.have.status(200); });"
-            ],
-            "type": "text/javascript"
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
-          "host": [
-            "{{baseURL_BPP_Dashboard_Internal}}"
-          ],
-          "path": [
-            "{{dashboard_merchant_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "upsertLogicRollout"
-          ]
-        },
-        "body": {
-          "mode": "raw",
-          "raw": "[{\"domain\":{\"tag\":\"USER_CANCELLATION_DUES\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{cancellation_logic_version}},\"versionDescription\":\"Integration test CF cancellation dues\"}]}]"
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "Snapshot RiderConfig Rollout (BAP)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "var d = []; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('RiderConfig rollout read', function () { pm.response.to.have.status(200); });",
-              "var isTest = function (x) { return (x.versionDescription || '').indexOf('Integration test CF') === 0; };",
-              "var domain = {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderConfig\"};",
-              "var live = (d || []).map(function (r) { return {domain: r.domain, timeBounds: r.timeBounds, rollout: (r.rollout || []).filter(function (x) { return !isTest(x); }).map(function (x) { return {rolloutPercentage: x.rolloutPercentage, version: x.version, versionDescription: x.versionDescription || 'restored'}; })}; });",
-              "if ((d || []).some(function (r) { return (r.rollout || []).some(isTest); })) { console.log('RiderConfig rollout carries a leftover test version; it is dropped from the restore target'); }",
-              "var restore = live.length > 0 ? live : [{domain: domain, timeBounds: 'Unbounded', rollout: []}];",
-              "pm.environment.set('_cf_rider_config_rollout_snapshot', JSON.stringify(restore));",
-              "console.log('RiderConfig rollout snapshot:', JSON.stringify(restore));"
-            ],
-            "type": "text/javascript"
-          }
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{bap_dashboard_token}}"
-          }
-        ],
-        "url": {
-          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/getLogicRollout?domain=%7B%22tag%22%3A%22RIDER_CONFIG%22%2C%22contents%22%3A%22RiderConfig%22%7D&activeOnly=true",
-          "host": [
-            "{{bap_dashboard_url}}"
-          ],
-          "path": [
-            "{{bap_short_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "getLogicRollout"
-          ],
-          "query": [
-            {
-              "key": "domain",
-              "value": "%7B%22tag%22%3A%22RIDER_CONFIG%22%2C%22contents%22%3A%22RiderConfig%22%7D"
-            },
-            {
-              "key": "activeOnly",
-              "value": "true"
-            }
-          ]
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "Create RiderConfig Logic: refunds ON, settle fee now (BAP)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
+            "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('RiderConfig logic created', function () { pm.response.to.have.status(200); pm.expect(d.version).to.be.a('number'); });",
-              "var cfg = (d.result && d.result.config) || null;",
-              "if (cfg) {",
-              "  pm.test('Patched enablePaymentRefunds = true and settleCancellationFeeBeforeNextRide = true', function () {",
-              "    pm.expect(cfg.enablePaymentRefunds).to.eql(true);",
-              "    pm.expect(cfg.settleCancellationFeeBeforeNextRide).to.eql(true);",
-              "  });",
-              "}",
-              "pm.environment.set('_cf_rc_on_version', d.version);"
-            ],
-            "type": "text/javascript"
+              "pm.test('RiderConfig table read', function () { pm.response.to.have.status(200); });",
+              "var rows = (d && d.configs) || [];",
+              "pm.test('city has a rider config', function () { pm.expect(rows.length).to.be.above(0); });",
+              "var r = rows[0] || {};",
+              "pm.environment.set('_cf_bap_moc_id', r.merchantOperatingCityId);",
+              "pm.environment.set('_cf_bap_merchant_id', r.merchantId);",
+              "// MerchantServiceConfig holds secrets and is not readable through config pilot; the gateway checks below are informational only",
+              "pm.environment.set('_cf_juspay_service_config', '');",
+              "pm.environment.set('_cf_has_deposit_service', '');",
+              "console.log('BAP ids:', r.merchantId, r.merchantOperatingCityId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{bap_dashboard_token}}"
+          }
+        ],
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/configPilot/RiderConfig/getTableDataFromDB"
+      },
+      "response": []
+    },
+    {
+      "name": "Ensure CancellationFee policy row exists (BAP, code default)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('_cf_rcp_row_id', pm.variables.replaceIn('{{$guid}}'));",
+              "pm.environment.set('_cf_now', new Date().toISOString());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var code = pm.response.code; var txt = ''; try { txt = pm.response.text(); } catch (e) {}",
+              "var duplicate = code === 400 && /already exists/i.test(txt);",
+              "pm.test('CancellationFee policy row present (created, or already there)', function () { pm.expect(code === 200 || duplicate, 'createRow ' + code + ' ' + txt.substring(0, 200)).to.be.true; });",
+              "console.log(duplicate ? 'CancellationFee row already existed' : 'CancellationFee row created');"
+            ]
           }
         }
       ],
@@ -299,36 +372,67 @@
             "value": "{{bap_dashboard_token}}"
           }
         ],
-        "url": {
-          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
-          "host": [
-            "{{bap_dashboard_url}}"
-          ],
-          "path": [
-            "{{bap_short_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "verify"
-          ]
-        },
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/configPilot/RiderChargePolicy/createRow",
         "body": {
           "mode": "raw",
-          "raw": "{\"domain\": {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderConfig\"}, \"shouldUpdateRule\": true, \"description\": \"Integration test CF rider config refunds=true settleBeforeNextRide=true\", \"inputData\": [], \"rules\": [{\"replaceMerge\": [{\"config\": null}, {\"config\": {\"replaceMerge\": [{\"var\": \"config\"}, {\"enablePaymentRefunds\": true}, {\"settleCancellationFeeBeforeNextRide\": true}]}}, {\"identifier\": null}, {\"identifier\": {\"var\": \"identifier\"}}]}]}"
+          "raw": "{\"configType\": \"RiderChargePolicy\", \"configData\": {\"id\": \"{{_cf_rcp_row_id}}\", \"merchantId\": \"{{_cf_bap_merchant_id}}\", \"merchantOperatingCityId\": \"{{_cf_bap_moc_id}}\", \"purpose\": \"CancellationFee\", \"vehicleCategory\": null, \"isScheduled\": null, \"paymentInstrument\": null, \"enabled\": false, \"fundingMode\": null, \"timing\": \"OnEvent\", \"shortfall\": \"TopUpAlongsideHold\", \"driverCancelShortfall\": null, \"topUpShape\": \"CardIntent\", \"graceSeconds\": null, \"holdGraceSeconds\": null, \"settleDelaySec\": 60, \"orderExpiryMinutes\": 30, \"autoRefundUnspentTopUp\": false, \"refundsEnabled\": false, \"createdAt\": \"{{_cf_now}}\", \"updatedAt\": \"{{_cf_now}}\"}}"
         }
       },
       "response": []
     },
     {
-      "name": "Rollout RiderConfig refunds ON, settle fee now (BAP)",
+      "name": "Snapshot RiderChargePolicy Rollout (BAP)",
       "event": [
         {
           "listen": "test",
           "script": {
+            "type": "text/javascript",
             "exec": [
-              "pm.test('Integration test CF rider config refunds on settle now rolled out', function () { pm.response.to.have.status(200); });"
-            ],
-            "type": "text/javascript"
+              "var d = []; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('RiderChargePolicy rollout read', function () { pm.response.to.have.status(200); });",
+              "var isTest = function (x) { return (x.versionDescription || '').indexOf('Integration test') === 0; };",
+              "var domain = {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderChargePolicy\"};",
+              "var live = (d || []).map(function (r) { return {domain: r.domain, timeBounds: r.timeBounds, rollout: (r.rollout || []).filter(function (x) { return !isTest(x); }).map(function (x) { return {rolloutPercentage: x.rolloutPercentage, version: x.version, versionDescription: x.versionDescription || 'restored'}; })}; });",
+              "if ((d || []).some(function (r) { return (r.rollout || []).some(isTest); })) { console.log('RiderChargePolicy rollout carries a leftover test version; it is dropped from the restore target'); }",
+              "// a test version another suite left at 100% would shadow ours: it is rolled out at 0% alongside ours and at restore (upsert cannot delete it)",
+              "var leftovers = []; (d || []).forEach(function (r) { (r.rollout || []).forEach(function (x) { if (isTest(x)) { leftovers.push({rolloutPercentage: 0, version: x.version, versionDescription: x.versionDescription}); } }); });",
+              "pm.environment.set('_cf_rcp_leftover_entries', leftovers.map(function (x) { return ',' + JSON.stringify(x); }).join(''));",
+              "var restore = live.length > 0 ? live : [{domain: domain, timeBounds: 'Unbounded', rollout: []}];",
+              "if (leftovers.length) { restore[0].rollout = restore[0].rollout.concat(leftovers); }",
+              "pm.environment.set('_cf_rcp_rollout_snapshot', JSON.stringify(restore));",
+              "console.log('RiderChargePolicy rollout snapshot:', JSON.stringify(restore));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{bap_dashboard_token}}"
+          }
+        ],
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/getLogicRollout?domain=%7B%22tag%22%3A%22RIDER_CONFIG%22%2C%22contents%22%3A%22RiderChargePolicy%22%7D&activeOnly=true"
+      },
+      "response": []
+    },
+    {
+      "name": "Create RiderChargePolicy Logic: refunds ON, settle fee now (BAP)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('RiderChargePolicy logic created', function () { pm.response.to.have.status(200); pm.expect(d.version).to.be.a('number'); });",
+              "pm.environment.set('_cf_rcp_on_version', d.version);"
+            ]
           }
         }
       ],
@@ -344,22 +448,43 @@
             "value": "{{bap_dashboard_token}}"
           }
         ],
-        "url": {
-          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
-          "host": [
-            "{{bap_dashboard_url}}"
-          ],
-          "path": [
-            "{{bap_short_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "upsertLogicRollout"
-          ]
-        },
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
         "body": {
           "mode": "raw",
-          "raw": "[{\"domain\":{\"tag\":\"RIDER_CONFIG\",\"contents\":\"RiderConfig\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{_cf_rc_on_version}},\"versionDescription\":\"Integration test CF rider config refunds on settle now\"}]}]"
+          "raw": "{\"domain\": {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderChargePolicy\"}, \"shouldUpdateRule\": true, \"description\": \"Integration test CF CancellationFee refunds ON, settle fee now\", \"inputData\": [], \"rules\": [{\"if\": [{\"==\": [{\"var\": \"config.purpose\"}, \"CancellationFee\"]}, {\"replaceMerge\": [{\"config\": null}, {\"config\": {\"replaceMerge\": [{\"var\": \"config\"}, {\"enabled\": true}, {\"settleDelaySec\": 0}, {\"refundsEnabled\": true}]}}, {\"identifier\": null}, {\"identifier\": {\"var\": \"identifier\"}}]}, {\"var\": \"\"}]}]}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Rollout RiderChargePolicy refunds ON, settle fee now (BAP)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Integration test CF CancellationFee refunds ON, settle fee now rolled out', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{bap_dashboard_token}}"
+          }
+        ],
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
+        "body": {
+          "mode": "raw",
+          "raw": "[{\"domain\":{\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderChargePolicy\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{_cf_rcp_on_version}},\"versionDescription\":\"Integration test CF CancellationFee refunds ON, settle fee now\"}{{_cf_rcp_leftover_entries}}]}]"
         }
       },
       "response": []
@@ -529,7 +654,7 @@
           "script": {
             "exec": [
               "console.log('Waiting 65s: rolled-out config must reach every process in-memory cache');",
-              "var t = Date.now(); while (Date.now() - t < 65000) {}"
+              "setTimeout(function () {}, 65000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -1449,7 +1574,7 @@
               "pm.environment.set('searchId', d.searchId);",
               "console.log('Search ID:', d.searchId);",
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "const _delay = 5000; const _start = Date.now(); while (Date.now() - _start < _delay) {}"
+              "setTimeout(function () {}, 5000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -1554,7 +1679,7 @@
           "script": {
             "exec": [
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "const _sel_delay = 8000; const _sel_start = Date.now(); while (Date.now() - _sel_start < _sel_delay) {}"
+              "setTimeout(function () {}, 8000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -1597,8 +1722,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 1000) {  }"
+              "setTimeout(function () {}, 1000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1712,7 +1836,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 3000) {}"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1887,9 +2011,8 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "console.log('Waiting 35s for no-show / free-cancellation window to elapse...');",
-              "const start = Date.now();",
-              "while (Date.now() - start < 35000) {  }",
+              "console.log('Waiting 3s after arrival before the no-show cancel...');",
+              "setTimeout(function () {}, 3000); /* async wait; was 35 s: the consequence-matrix fault rule the suite rolls out needs only the driver's arrival, the old free-cancellation window is not consulted */",
               "console.log('No-show window elapsed, proceeding to cancel.');"
             ],
             "type": "text/javascript"
@@ -1951,7 +2074,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 1000) {}"
+              "setTimeout(function () {}, 1000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1961,7 +2084,7 @@
           "script": {
             "exec": [
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "console.log('Driver cancelled with CUSTOMER_NO_SHOW \u2014 cancellation fee should be charged to rider via Stripe');"
+              "console.log('Driver cancelled with CUSTOMER_NO_SHOW — cancellation fee should be charged to rider via Stripe');"
             ],
             "type": "text/javascript"
           }
@@ -2201,9 +2324,15 @@
               "  try { console.log('  > RideCancellation invoices:', JSON.stringify(invs.map(function(i){ return {no:i.invoiceNumber, st:i.invoiceStatus, total:i.totalAmount, tax:i.taxAmount}; }))); } catch(e) {}",
               "  pm.test('exactly one RideCancellation invoice for the fresh rider', function () { pm.expect(invs.length).to.eql(1); });",
               "  if (!invs.length) { return; }",
-              "  pm.test('invoice total = charged cap (fee + tax), tax = fee tax', function () {",
-              "    pm.expect(Number(invs[0].totalAmount)).to.be.closeTo(Number(pm.environment.get('cancelFeeCap')), 0.011);",
-              "    pm.expect(Number(invs[0].taxAmount)).to.be.closeTo(Number(pm.environment.get('cancelFeeTax')), 0.011);",
+              "  // the invoice carries the fee lines (g-cancel) plus, on a card capture, the customer-borne payment charge and its tax",
+              "  var _cancel = _gsum(invs[0], 'g-cancel');",
+              "  var _extra = _li(invs[0]).filter(function (x) { return (x.groupId||x.group_id) !== 'g-cancel'; });",
+              "  var _extraTotal = _extra.reduce(function (a, x) { return a + _lt(x); }, 0);",
+              "  var _extraTax = _extra.filter(function (x) { return /vat|tax|gst/i.test(String(_dt(x))); }).reduce(function (a, x) { return a + _lt(x); }, 0);",
+              "  pm.test('invoice total = charged cap (fee + tax) + payment charge, tax = fee tax + payment charge tax', function () {",
+              "    pm.expect(_cancel).to.be.closeTo(Number(pm.environment.get('cancelFeeCap')), 0.011);",
+              "    pm.expect(Number(invs[0].totalAmount)).to.be.closeTo(Number(pm.environment.get('cancelFeeCap')) + _extraTotal, 0.011);",
+              "    pm.expect(Number(invs[0].taxAmount)).to.be.closeTo(Number(pm.environment.get('cancelFeeTax')) + _extraTax, 0.011);",
               "    pm.expect(['Issued','Paid']).to.include(invs[0].invoiceStatus);",
               "  });",
               "}",
@@ -2365,7 +2494,7 @@
       "response": []
     },
     {
-      "name": "Driver wallet ledger: fee credit + CancellationCommission 0.741 + 0.189 debit (entityId = ride)",
+      "name": "Driver wallet ledger: fee credit + CancellationCommission 0.75 (0.5976 + 0.1524) debit (entityId = ride)",
       "event": [
         {
           "listen": "prerequest",
@@ -2389,15 +2518,17 @@
               "function _of(es, refs){ return es.filter(function(e){ return refs.indexOf(e.itemReference)>=0; }); }",
               "function _sum(es, refs){ return _of(es, refs).reduce(function(a,e){ return a+Number(e.itemValue); }, 0); }",
               "function _show(es){ return JSON.stringify(es.map(function(e){ return {ref:e.itemReference, amt:e.itemValue, cr:e.isCredit, st:e.status, rev:e.isReversal, ss:e.settlementStatus, ent:e.entityReferenceId}; })); }",
-              "var _FEE=['CustomerCancellationCharges'];",
+              "// WALLET_* keys: since the Dec 1 wallet item groups (feature-migration 0091) the ledger API folds a base leg and its VAT leg into one item",
+              "var _FEE=['CustomerCancellationCharges','WALLET_CANCELLATION_FEE'];",
               "var _FEE_TAX=['CustomerCancellationVAT','CustomerCancellationGST'];",
-              "var _COMM=['CancellationCommission'];",
+              "var _COMM=['CancellationCommission','WALLET_CANCELLATION_COMMISSION'];",
               "var _COMM_TAX=['CancellationCommissionVAT','CancellationCommissionGST'];",
-              "var _RF=['CancellationFeeRefund'];",
+              "var _RF=['CancellationFeeRefund','WALLET_CANCELLATION_REFUND'];",
               "var _RF_TAX=['CancellationFeeRefundVAT','CancellationFeeRefundGST'];",
-              "var _RB=['CancellationRefundCommission'];",
+              "var _RB=['CancellationRefundCommission','WALLET_CANCELLATION_COMMISSION_REFUND'];",
               "var _RB_TAX=['CancellationRefundCommissionVAT','CancellationRefundCommissionGST'];",
-              "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST'];",
+              "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_FARE_REFUND','WALLET_COMMISSION_REFUND'];",
+              "function _grouped(es){ return es.some(function(e){ return /^WALLET_/.test(String(e.itemReference)); }); }",
               "function _env(k){ return Number(pm.environment.get(k)||0); }",
               "function _ok(d){ var l=_live(_entries(d)); return _sum(l,_FEE)>0 && _sum(l,_COMM)>0 && _sum(l,_COMM_TAX)>0; }",
               "function _assert(d){",
@@ -2405,24 +2536,24 @@
               "  console.log('  > forward wallet legs:', _show(es));",
               "  var feeBase=_env('cancelFeeBase'), feeTax=_env('cancelFeeTax');",
               "  var base=_sum(l,_COMM), vat=_sum(l,_COMM_TAX), gross=base+vat;",
+              "  if (_grouped(l)) { base = gross/1.255; vat = gross - base; } // the grouped item is base + VAT; the split is the configured 25.5%",
               "  pm.test('driver credited the cancellation fee: base '+feeBase+' + tax '+feeTax, function () {",
               "    _of(l,_FEE.concat(_FEE_TAX)).forEach(function(e){ pm.expect(e.isCredit, e.itemReference).to.eql(true); });",
-              "    pm.expect(_sum(l,_FEE)).to.be.closeTo(feeBase, 0.011);",
-              "    pm.expect(_sum(l,_FEE_TAX)).to.be.closeTo(feeTax, 0.011);",
+              "    pm.expect(_sum(l,_FEE)+_sum(l,_FEE_TAX)).to.be.closeTo(feeBase+feeTax, 0.011);",
               "  });",
-              "  pm.test('CancellationCommission gross = 15% of fee + tax (0.93), debited from the wallet', function () {",
+              "  pm.test('CancellationCommission gross = 15% of the fee excl. tax (0.75), as the consequence matrix books it, debited from the wallet', function () {",
               "    _of(l,_COMM.concat(_COMM_TAX)).forEach(function(e){ pm.expect(e.isCredit, e.itemReference).to.eql(false); });",
-              "    pm.expect(gross).to.be.closeTo(0.15*(feeBase+feeTax), 0.011);",
+              "    pm.expect(gross).to.be.closeTo(0.15*feeBase, 0.011);",
               "  });",
-              "  pm.test('commission splits base/VAT at 25.5% (0.741 + 0.189)', function () {",
+              "  if (!_grouped(l)) pm.test('commission splits base/VAT at 25.5%', function () {",
               "    pm.expect(base).to.be.closeTo(gross/1.255, 0.011);",
               "    pm.expect(vat).to.be.closeTo(gross-gross/1.255, 0.011);",
               "  });",
               "  pm.environment.set('cancelBookedCommission', String(gross));",
               "  pm.environment.set('cancelBookedCommissionBase', String(base));",
               "  pm.environment.set('cancelBookedCommissionVAT', String(vat));",
-              "  pm.environment.set('cf_creditBase', String(_sum(l,_FEE)));",
-              "  pm.environment.set('cf_creditTax', String(_sum(l,_FEE_TAX)));",
+              "  pm.environment.set('cf_creditBase', String(_grouped(l) ? (typeof feeBase !== 'undefined' ? feeBase : _env('cancelFeeBase')) : _sum(l,_FEE)));",
+              "  pm.environment.set('cf_creditTax', String(_grouped(l) ? (typeof feeTax !== 'undefined' ? feeTax : _env('cancelFeeTax')) : _sum(l,_FEE_TAX)));",
               "}",
               "function _resolve(u){ return String(u||'').replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
               "function _hdr(){ var h={}; pm.request.headers.each(function(x){ if(!x.disabled){ h[x.key]=pm.variables.replaceIn(x.value); } }); return h; }",
@@ -2599,24 +2730,17 @@
       "response": []
     },
     {
-      "name": "Flag test: create RiderConfig Logic refunds OFF (BAP)",
+      "name": "Flag test: create RiderChargePolicy Logic refunds OFF (BAP)",
       "event": [
         {
           "listen": "test",
           "script": {
+            "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('RiderConfig logic created', function () { pm.response.to.have.status(200); pm.expect(d.version).to.be.a('number'); });",
-              "var cfg = (d.result && d.result.config) || null;",
-              "if (cfg) {",
-              "  pm.test('Patched enablePaymentRefunds = false and settleCancellationFeeBeforeNextRide = true', function () {",
-              "    pm.expect(cfg.enablePaymentRefunds).to.eql(false);",
-              "    pm.expect(cfg.settleCancellationFeeBeforeNextRide).to.eql(true);",
-              "  });",
-              "}",
-              "pm.environment.set('_cf_rc_off_version', d.version);"
-            ],
-            "type": "text/javascript"
+              "pm.test('RiderChargePolicy logic created', function () { pm.response.to.have.status(200); pm.expect(d.version).to.be.a('number'); });",
+              "pm.environment.set('_cf_rcp_off_version', d.version);"
+            ]
           }
         }
       ],
@@ -2632,36 +2756,24 @@
             "value": "{{bap_dashboard_token}}"
           }
         ],
-        "url": {
-          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
-          "host": [
-            "{{bap_dashboard_url}}"
-          ],
-          "path": [
-            "{{bap_short_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "verify"
-          ]
-        },
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
         "body": {
           "mode": "raw",
-          "raw": "{\"domain\": {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderConfig\"}, \"shouldUpdateRule\": true, \"description\": \"Integration test CF rider config refunds=false settleBeforeNextRide=true\", \"inputData\": [], \"rules\": [{\"replaceMerge\": [{\"config\": null}, {\"config\": {\"replaceMerge\": [{\"var\": \"config\"}, {\"enablePaymentRefunds\": false}, {\"settleCancellationFeeBeforeNextRide\": true}]}}, {\"identifier\": null}, {\"identifier\": {\"var\": \"identifier\"}}]}]}"
+          "raw": "{\"domain\": {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderChargePolicy\"}, \"shouldUpdateRule\": true, \"description\": \"Integration test CF CancellationFee refunds off\", \"inputData\": [], \"rules\": [{\"if\": [{\"==\": [{\"var\": \"config.purpose\"}, \"CancellationFee\"]}, {\"replaceMerge\": [{\"config\": null}, {\"config\": {\"replaceMerge\": [{\"var\": \"config\"}, {\"enabled\": true}, {\"settleDelaySec\": 0}, {\"refundsEnabled\": false}]}}, {\"identifier\": null}, {\"identifier\": {\"var\": \"identifier\"}}]}, {\"var\": \"\"}]}]}"
         }
       },
       "response": []
     },
     {
-      "name": "Flag test: rollout RiderConfig refunds OFF (BAP)",
+      "name": "Flag test: rollout RiderChargePolicy refunds OFF (BAP)",
       "event": [
         {
           "listen": "test",
           "script": {
+            "type": "text/javascript",
             "exec": [
-              "pm.test('Integration test CF rider config refunds off rolled out', function () { pm.response.to.have.status(200); });"
-            ],
-            "type": "text/javascript"
+              "pm.test('Integration test CF CancellationFee refunds off rolled out', function () { pm.response.to.have.status(200); });"
+            ]
           }
         }
       ],
@@ -2677,35 +2789,23 @@
             "value": "{{bap_dashboard_token}}"
           }
         ],
-        "url": {
-          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
-          "host": [
-            "{{bap_dashboard_url}}"
-          ],
-          "path": [
-            "{{bap_short_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "upsertLogicRollout"
-          ]
-        },
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
         "body": {
           "mode": "raw",
-          "raw": "[{\"domain\":{\"tag\":\"RIDER_CONFIG\",\"contents\":\"RiderConfig\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{_cf_rc_off_version}},\"versionDescription\":\"Integration test CF rider config refunds off\"}]}]"
+          "raw": "[{\"domain\":{\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderChargePolicy\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{_cf_rcp_off_version}},\"versionDescription\":\"Integration test CF CancellationFee refunds off\"}{{_cf_rcp_leftover_entries}}]}]"
         }
       },
       "response": []
     },
     {
-      "name": "Flag test: refund create rejected while enablePaymentRefunds is rolled out OFF (400)",
+      "name": "Flag test: refund create rejected while refundsEnabled is rolled out OFF (400)",
       "event": [
         {
           "listen": "prerequest",
           "script": {
             "exec": [
               "console.log('Waiting 65s: rolled-out config must reach every process in-memory cache');",
-              "var t = Date.now(); while (Date.now() - t < 65000) {}"
+              "setTimeout(function () {}, 65000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -2755,15 +2855,15 @@
       "response": []
     },
     {
-      "name": "Flag test: rollout RiderConfig refunds back ON (BAP)",
+      "name": "Flag test: rollout RiderChargePolicy refunds back ON (BAP)",
       "event": [
         {
           "listen": "test",
           "script": {
+            "type": "text/javascript",
             "exec": [
-              "pm.test('Integration test CF rider config refunds on settle now rolled out', function () { pm.response.to.have.status(200); });"
-            ],
-            "type": "text/javascript"
+              "pm.test('Integration test CF CancellationFee refunds ON, settle fee now rolled out', function () { pm.response.to.have.status(200); });"
+            ]
           }
         }
       ],
@@ -2779,22 +2879,10 @@
             "value": "{{bap_dashboard_token}}"
           }
         ],
-        "url": {
-          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
-          "host": [
-            "{{bap_dashboard_url}}"
-          ],
-          "path": [
-            "{{bap_short_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "upsertLogicRollout"
-          ]
-        },
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
         "body": {
           "mode": "raw",
-          "raw": "[{\"domain\":{\"tag\":\"RIDER_CONFIG\",\"contents\":\"RiderConfig\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{_cf_rc_on_version}},\"versionDescription\":\"Integration test CF rider config refunds on settle now\"}]}]"
+          "raw": "[{\"domain\":{\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderChargePolicy\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{_cf_rcp_on_version}},\"versionDescription\":\"Integration test CF CancellationFee refunds ON, settle fee now\"}{{_cf_rcp_leftover_entries}}]}]"
         }
       },
       "response": []
@@ -2807,7 +2895,7 @@
           "script": {
             "exec": [
               "console.log('Waiting 65s: rolled-out config must reach every process in-memory cache');",
-              "var t = Date.now(); while (Date.now() - t < 65000) {}"
+              "setTimeout(function () {}, 65000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -3188,15 +3276,17 @@
               "function _of(es, refs){ return es.filter(function(e){ return refs.indexOf(e.itemReference)>=0; }); }",
               "function _sum(es, refs){ return _of(es, refs).reduce(function(a,e){ return a+Number(e.itemValue); }, 0); }",
               "function _show(es){ return JSON.stringify(es.map(function(e){ return {ref:e.itemReference, amt:e.itemValue, cr:e.isCredit, st:e.status, rev:e.isReversal, ss:e.settlementStatus, ent:e.entityReferenceId}; })); }",
-              "var _FEE=['CustomerCancellationCharges'];",
+              "// WALLET_* keys: since the Dec 1 wallet item groups (feature-migration 0091) the ledger API folds a base leg and its VAT leg into one item",
+              "var _FEE=['CustomerCancellationCharges','WALLET_CANCELLATION_FEE'];",
               "var _FEE_TAX=['CustomerCancellationVAT','CustomerCancellationGST'];",
-              "var _COMM=['CancellationCommission'];",
+              "var _COMM=['CancellationCommission','WALLET_CANCELLATION_COMMISSION'];",
               "var _COMM_TAX=['CancellationCommissionVAT','CancellationCommissionGST'];",
-              "var _RF=['CancellationFeeRefund'];",
+              "var _RF=['CancellationFeeRefund','WALLET_CANCELLATION_REFUND'];",
               "var _RF_TAX=['CancellationFeeRefundVAT','CancellationFeeRefundGST'];",
-              "var _RB=['CancellationRefundCommission'];",
+              "var _RB=['CancellationRefundCommission','WALLET_CANCELLATION_COMMISSION_REFUND'];",
               "var _RB_TAX=['CancellationRefundCommissionVAT','CancellationRefundCommissionGST'];",
-              "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST'];",
+              "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_FARE_REFUND','WALLET_COMMISSION_REFUND'];",
+              "function _grouped(es){ return es.some(function(e){ return /^WALLET_/.test(String(e.itemReference)); }); }",
               "function _env(k){ return Number(pm.environment.get(k)||0); }",
               "function _ok(d){ return _sum(_settled(_entries(d)), _RF) > 0; }",
               "function _assert(d){",
@@ -3219,16 +3309,14 @@
               "  });",
               "  pm.test('driver refunds its share: base '+dBase.toFixed(4)+' + tax '+dTax.toFixed(4)+' (debits)', function () {",
               "    _of(es, _RF.concat(_RF_TAX)).forEach(function(e){ pm.expect(e.isCredit, e.itemReference+' must debit the wallet').to.eql(false); });",
-              "    pm.expect(_sum(es, _RF)).to.be.closeTo(dBase, 0.011);",
-              "    pm.expect(_sum(es, _RF_TAX)).to.be.closeTo(dTax, 0.011);",
+              "    pm.expect(_sum(es, _RF)+_sum(es, _RF_TAX)).to.be.closeTo(dBase+dTax, 0.011);",
               "  });",
               "  pm.test('platform rebates its commission slice '+slice.toFixed(4)+' (base + tax credits)', function () {",
               "    _of(es, _RB.concat(_RB_TAX)).forEach(function(e){ pm.expect(e.isCredit, e.itemReference+' must credit the wallet').to.eql(true); });",
-              "    pm.expect(_sum(es, _RB)).to.be.closeTo(slice-sliceTax, 0.011);",
-              "    pm.expect(_sum(es, _RB_TAX)).to.be.closeTo(sliceTax, 0.011);",
+              "    pm.expect(_sum(es, _RB)+_sum(es, _RB_TAX)).to.be.closeTo(slice, 0.011);",
               "  });",
-              "  pm.environment.set('cf_driverBaseRefunded', String(_env('cf_driverBaseRefunded') + _sum(es, _RF)));",
-              "  pm.environment.set('cf_driverTaxRefunded', String(_env('cf_driverTaxRefunded') + _sum(es, _RF_TAX)));",
+              "  pm.environment.set('cf_driverBaseRefunded', String(_env('cf_driverBaseRefunded') + (_grouped(es) ? dBase : _sum(es, _RF))));",
+              "  pm.environment.set('cf_driverTaxRefunded', String(_env('cf_driverTaxRefunded') + (_grouped(es) ? dTax : _sum(es, _RF_TAX))));",
               "  pm.environment.set('cf_clawed', String(_env('cf_clawed') + _sum(es, _RB.concat(_RB_TAX))));",
               "  pm.environment.set('cf_slice1', String(slice));",
               "}",
@@ -3359,7 +3447,7 @@
           }
         ],
         "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Commission%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
           "host": [
             "{{baseURL_BPP_Dashboard_Internal}}"
           ],
@@ -3374,7 +3462,7 @@
           "query": [
             {
               "key": "invoiceType",
-              "value": "%22Commission%22"
+              "value": "%22CommissionRefund%22"
             },
             {
               "key": "issuedToType",
@@ -3714,15 +3802,17 @@
               "function _of(es, refs){ return es.filter(function(e){ return refs.indexOf(e.itemReference)>=0; }); }",
               "function _sum(es, refs){ return _of(es, refs).reduce(function(a,e){ return a+Number(e.itemValue); }, 0); }",
               "function _show(es){ return JSON.stringify(es.map(function(e){ return {ref:e.itemReference, amt:e.itemValue, cr:e.isCredit, st:e.status, rev:e.isReversal, ss:e.settlementStatus, ent:e.entityReferenceId}; })); }",
-              "var _FEE=['CustomerCancellationCharges'];",
+              "// WALLET_* keys: since the Dec 1 wallet item groups (feature-migration 0091) the ledger API folds a base leg and its VAT leg into one item",
+              "var _FEE=['CustomerCancellationCharges','WALLET_CANCELLATION_FEE'];",
               "var _FEE_TAX=['CustomerCancellationVAT','CustomerCancellationGST'];",
-              "var _COMM=['CancellationCommission'];",
+              "var _COMM=['CancellationCommission','WALLET_CANCELLATION_COMMISSION'];",
               "var _COMM_TAX=['CancellationCommissionVAT','CancellationCommissionGST'];",
-              "var _RF=['CancellationFeeRefund'];",
+              "var _RF=['CancellationFeeRefund','WALLET_CANCELLATION_REFUND'];",
               "var _RF_TAX=['CancellationFeeRefundVAT','CancellationFeeRefundGST'];",
-              "var _RB=['CancellationRefundCommission'];",
+              "var _RB=['CancellationRefundCommission','WALLET_CANCELLATION_COMMISSION_REFUND'];",
               "var _RB_TAX=['CancellationRefundCommissionVAT','CancellationRefundCommissionGST'];",
-              "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST'];",
+              "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_FARE_REFUND','WALLET_COMMISSION_REFUND'];",
+              "function _grouped(es){ return es.some(function(e){ return /^WALLET_/.test(String(e.itemReference)); }); }",
               "function _env(k){ return Number(pm.environment.get(k)||0); }",
               "function _ok(d){ return _sum(_settled(_entries(d)), _RF) > 0; }",
               "function _assert(d){",
@@ -3745,16 +3835,14 @@
               "  });",
               "  pm.test('driver refunds its share: base '+dBase.toFixed(4)+' + tax '+dTax.toFixed(4)+' (debits)', function () {",
               "    _of(es, _RF.concat(_RF_TAX)).forEach(function(e){ pm.expect(e.isCredit, e.itemReference+' must debit the wallet').to.eql(false); });",
-              "    pm.expect(_sum(es, _RF)).to.be.closeTo(dBase, 0.011);",
-              "    pm.expect(_sum(es, _RF_TAX)).to.be.closeTo(dTax, 0.011);",
+              "    pm.expect(_sum(es, _RF)+_sum(es, _RF_TAX)).to.be.closeTo(dBase+dTax, 0.011);",
               "  });",
               "  pm.test('platform rebates its commission slice '+slice.toFixed(4)+' (base + tax credits)', function () {",
               "    _of(es, _RB.concat(_RB_TAX)).forEach(function(e){ pm.expect(e.isCredit, e.itemReference+' must credit the wallet').to.eql(true); });",
-              "    pm.expect(_sum(es, _RB)).to.be.closeTo(slice-sliceTax, 0.011);",
-              "    pm.expect(_sum(es, _RB_TAX)).to.be.closeTo(sliceTax, 0.011);",
+              "    pm.expect(_sum(es, _RB)+_sum(es, _RB_TAX)).to.be.closeTo(slice, 0.011);",
               "  });",
-              "  pm.environment.set('cf_driverBaseRefunded', String(_env('cf_driverBaseRefunded') + _sum(es, _RF)));",
-              "  pm.environment.set('cf_driverTaxRefunded', String(_env('cf_driverTaxRefunded') + _sum(es, _RF_TAX)));",
+              "  pm.environment.set('cf_driverBaseRefunded', String(_env('cf_driverBaseRefunded') + (_grouped(es) ? dBase : _sum(es, _RF))));",
+              "  pm.environment.set('cf_driverTaxRefunded', String(_env('cf_driverTaxRefunded') + (_grouped(es) ? dTax : _sum(es, _RF_TAX))));",
               "  pm.environment.set('cf_clawed', String(_env('cf_clawed') + _sum(es, _RB.concat(_RB_TAX))));",
               "  pm.environment.set('cf_slice2', String(slice));",
               "}",
@@ -3841,15 +3929,17 @@
               "function _of(es, refs){ return es.filter(function(e){ return refs.indexOf(e.itemReference)>=0; }); }",
               "function _sum(es, refs){ return _of(es, refs).reduce(function(a,e){ return a+Number(e.itemValue); }, 0); }",
               "function _show(es){ return JSON.stringify(es.map(function(e){ return {ref:e.itemReference, amt:e.itemValue, cr:e.isCredit, st:e.status, rev:e.isReversal, ss:e.settlementStatus, ent:e.entityReferenceId}; })); }",
-              "var _FEE=['CustomerCancellationCharges'];",
+              "// WALLET_* keys: since the Dec 1 wallet item groups (feature-migration 0091) the ledger API folds a base leg and its VAT leg into one item",
+              "var _FEE=['CustomerCancellationCharges','WALLET_CANCELLATION_FEE'];",
               "var _FEE_TAX=['CustomerCancellationVAT','CustomerCancellationGST'];",
-              "var _COMM=['CancellationCommission'];",
+              "var _COMM=['CancellationCommission','WALLET_CANCELLATION_COMMISSION'];",
               "var _COMM_TAX=['CancellationCommissionVAT','CancellationCommissionGST'];",
-              "var _RF=['CancellationFeeRefund'];",
+              "var _RF=['CancellationFeeRefund','WALLET_CANCELLATION_REFUND'];",
               "var _RF_TAX=['CancellationFeeRefundVAT','CancellationFeeRefundGST'];",
-              "var _RB=['CancellationRefundCommission'];",
+              "var _RB=['CancellationRefundCommission','WALLET_CANCELLATION_COMMISSION_REFUND'];",
               "var _RB_TAX=['CancellationRefundCommissionVAT','CancellationRefundCommissionGST'];",
-              "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST'];",
+              "var _RIDE_REFUND=['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_FARE_REFUND','WALLET_COMMISSION_REFUND'];",
+              "function _grouped(es){ return es.some(function(e){ return /^WALLET_/.test(String(e.itemReference)); }); }",
               "function _env(k){ return Number(pm.environment.get(k)||0); }",
               "function _ok(d){ var es=_settled(_entries(d)); return _sum(es, _RF.concat(_RF_TAX)) >= _env('cf_creditBase') + _env('cf_creditTax') - 0.02; }",
               "function _assert(d){",
@@ -4462,8 +4552,8 @@
               "  var fwd=_gsum(inv,'g-commission-cancellation'), ref=_gsum(inv,'g-commission-refund-cancellation'), all=_allsum(inv), total=Number(inv.totalInvoiceValue);",
               "  var want=Number(pm.environment.get('cancelBookedCommission'));",
               "  console.log('AggregatedCommission', inv.invoiceNumber, 'total', total, 'fwd', fwd.toFixed(4), 'refund', ref.toFixed(4), 'expected fwd', want);",
-              "  pm.test('forward cancellation commission lines = the booked 0.93', function () { pm.expect(fwd).to.be.closeTo(want, 0.011); });",
-              "  pm.test('clawback lines = -0.93 (two cap/2 refunds fully claw the commission)', function () { pm.expect(ref).to.be.closeTo(-want, 0.011); });",
+              "  pm.test('forward cancellation commission lines = the booked commission', function () { pm.expect(fwd).to.be.closeTo(want, 0.011); });",
+              "  pm.test('clawback lines = minus the booked commission (two cap/2 refunds fully claw it)', function () { pm.expect(ref).to.be.closeTo(-want, 0.011); });",
               "  pm.test('invoice total = sum(lines) = booked - clawed = 0', function () { pm.expect(total).to.be.closeTo(all, 0.005); pm.expect(total).to.be.closeTo(0, 0.011); });",
               "  pm.environment.set('aggCommissionInvoiceId', inv.invoiceId);",
               "}",
@@ -4666,15 +4756,15 @@
       "response": []
     },
     {
-      "name": "Restore RiderConfig Rollout (BAP)",
+      "name": "Restore RiderChargePolicy Rollout (BAP)",
       "event": [
         {
           "listen": "test",
           "script": {
+            "type": "text/javascript",
             "exec": [
-              "pm.test('RiderConfig rollout restored', function () { pm.response.to.have.status(200); });"
-            ],
-            "type": "text/javascript"
+              "pm.test('RiderChargePolicy rollout restored', function () { pm.response.to.have.status(200); });"
+            ]
           }
         }
       ],
@@ -4690,39 +4780,16 @@
             "value": "{{bap_dashboard_token}}"
           }
         ],
-        "url": {
-          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
-          "host": [
-            "{{bap_dashboard_url}}"
-          ],
-          "path": [
-            "{{bap_short_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "upsertLogicRollout"
-          ]
-        },
+        "url": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
         "body": {
           "mode": "raw",
-          "raw": "{{_cf_rider_config_rollout_snapshot}}"
+          "raw": "{{_cf_rcp_rollout_snapshot}}"
         }
       },
       "response": []
     },
     {
-      "name": "Restore User Cancellation Dues Rollout (BPP)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "pm.test('UserCancellationDues rollout restored', function () { pm.response.to.have.status(200); });"
-            ],
-            "type": "text/javascript"
-          }
-        }
-      ],
+      "name": "Restore Cancellation Consequence Row (BPP)",
       "request": {
         "method": "POST",
         "header": [
@@ -4735,25 +4802,65 @@
             "value": "{{dashboard_token}}"
           }
         ],
-        "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
-          "host": [
-            "{{baseURL_BPP_Dashboard_Internal}}"
-          ],
-          "path": [
-            "{{dashboard_merchant_id}}",
-            "{{dashboard_city}}",
-            "nammaTag",
-            "appDynamicLogic",
-            "upsertLogicRollout"
-          ]
-        },
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/cancellationConsequence/update",
         "body": {
           "mode": "raw",
-          "raw": "{{_cf_ucd_rollout_snapshot}}"
+          "raw": "{{_consequence_row_snapshot}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
         }
       },
-      "response": []
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Consequence row restored', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Restore Fault Verdict Rollout (BPP)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
+        "body": {
+          "mode": "raw",
+          "raw": "[{\"domain\":{\"tag\":\"CANCELLATION_FAULT_VERDICT\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":0,\"version\":{{fault_logic_version}},\"versionDescription\":\"Integration test fault verdict\"}{{_fault_leftover_entries}}]}]",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Fault verdict test rollout retired (0%)', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

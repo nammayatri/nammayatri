@@ -17,6 +17,7 @@
 module Domain.Action.UI.DriverWallet
   ( getWalletBalance,
     getWalletTransactions,
+    groupLedgerItems,
     getWalletTransactions',
     getWalletTransactionHistory,
     getWalletTransactionHistory',
@@ -344,7 +345,10 @@ mergeConfiguredLines lineKeyOf merge items = mapMaybe emit indexed
 groupLedgerItems :: (Text -> Maybe (Text, TranslatedText)) -> [DriverWallet.WalletLedgerEntryItem] -> [DriverWallet.WalletLedgerEntryItem]
 groupLedgerItems groupOf = mergeConfiguredLines lineKeyOf merge
   where
-    lineKeyOf item = (\(key, _) -> (key, item.isCredit, item.isReversal)) <$> groupOf item.itemReference
+    -- Lines fold only with the same status: a VOIDED first attempt and the SETTLED retry of one
+    -- refund must stay two items, or the group reads as one voided line worth both (same key
+    -- shape as historyLineKeyOf).
+    lineKeyOf item = (\(key, _) -> (key, item.isCredit, item.isReversal, item.status)) <$> groupOf item.itemReference
     merge parts =
       let firstPart = NE.head parts
        in case groupOf firstPart.itemReference of

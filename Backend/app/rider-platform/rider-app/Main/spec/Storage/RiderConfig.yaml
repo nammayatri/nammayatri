@@ -203,20 +203,13 @@ RiderConfig:
     emailMagicLinkConfig: Maybe Email.Types.EmailMagicLinkConfig
     emailBusinessVerificationConfig: Maybe Email.Types.EmailBusinessVerificationConfig
     ivrTriggerDelay: NominalDiffTime
-    executePaymentDelay: NominalDiffTime
-    cancellationPaymentDelay: NominalDiffTime
     policeTriggerDelay: NominalDiffTime
     exotelAppIdMapping: Maybe ExotelMapping
     hardLimitForSafetyJobs: Int
     exotelStatusCheckSchedulerDelay: Int
     incidentReportSupport: Bool
-    settleCancellationFeeBeforeNextRide: Maybe Bool
-    immediateCaptureDriverCancellationFee: Maybe Bool
-    immediateCaptureRiderCancellationFee: Maybe Bool
-    enablePaymentRefunds: Maybe Bool
     syncSearchDispatchConfig: Maybe SyncSearchDispatchConfig
     appAttestationConfig: Maybe AppAttestationConfig
-    validCancellationReasonCodesForImmediateCharge: "Maybe [Text]"
     silentReallocationWindowSeconds: Maybe Seconds
     cxAgentDetails: "Maybe [CxAgentDetails]"
     csAlertTriggerDelay: NominalDiffTime
@@ -339,7 +332,6 @@ RiderConfig:
     dashboardMediaFileUrlPattern : Maybe Text
     maxNearbyBuses: Maybe Int
     nearbyBusSearchRadius: Maybe Double
-    enableOnlinePaymentRide: Maybe Bool
     enableEditLocationWithoutRide: Maybe Bool
     enableRentalStopUpdates: Maybe Bool
     enableOneWayStopEdits: Maybe Bool # Riders can add, edit, reorder and remove stops on dynamic one-way rides once a driver is assigned; Nothing = off
@@ -358,7 +350,6 @@ RiderConfig:
     singleModeWalkSpeed: Maybe Double
     kafkaTopicName: Text
     staticCustomerIdThresholdDay: Maybe Day
-    duesExcludedPaymentPurposes: "Maybe [Text]"
     invoiceLogoUrl: Maybe Text
     externalSOSConfig: Maybe ExternalSOSConfig
     maxNumberOfLuggages: Maybe Int
@@ -444,8 +435,6 @@ RiderConfig:
     csAlertTriggerDelay: Maybe Seconds
     avgSpeedInKmPerHr: Maybe Kilometers
     payoutBatchDelay: Maybe Seconds
-    executePaymentDelay: Maybe Seconds
-    cancellationPaymentDelay: Maybe Seconds
     makeMultiModalSearch: Maybe Bool
     maximumWalkDistance: Maybe Meters
     minimumWalkDistance: Maybe Meters
@@ -496,7 +485,6 @@ RiderConfig:
     openMeterMaxIdleHours: Maybe Int
     kafkaTopicName: Maybe Text
     staticCustomerIdThresholdDay: Maybe Day
-    duesExcludedPaymentPurposes: "Maybe [Text]"
     externalSOSConfig: Maybe Value
     syncSearchDispatchConfig: Maybe Value
     appAttestationConfig: Maybe Value
@@ -511,8 +499,6 @@ RiderConfig:
       - payoutReferralStartDate_: fromMaybe now payoutReferralStartDate|E
   fromTType:
     ivrTriggerDelay: fromMaybe 3000 (Kernel.Utils.Common.secondsToNominalDiffTime <$> ivrTriggerDelay)|E
-    executePaymentDelay: fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> executePaymentDelay)|E
-    cancellationPaymentDelay: fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> cancellationPaymentDelay)|E
     policeTriggerDelay: fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> policeTriggerDelay)|E
     hardLimitForSafetyJobs: fromMaybe 21600 (Kernel.Types.Time.getSeconds <$> hardLimitForSafetyJobs)|E
     exotelStatusCheckSchedulerDelay: maybe 120 Kernel.Types.Time.getSeconds exotelStatusCheckSchedulerDelay|E
@@ -578,8 +564,6 @@ RiderConfig:
 
   toTType:
     ivrTriggerDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
-    executePaymentDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
-    cancellationPaymentDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
     policeTriggerDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
     hardLimitForSafetyJobs: Just $ Kernel.Types.Common.Seconds hardLimitForSafetyJobs|E
     exotelStatusCheckSchedulerDelay: Just $ Kernel.Types.Common.Seconds exotelStatusCheckSchedulerDelay|E
@@ -694,7 +678,6 @@ RiderConfig:
     trackVehicleKeyExpiry: "900"
     distanceToNearestStopThreshold: "200"
     validateSetOnboardingVehicleRequest: "false"
-    enableOnlinePaymentRide: "false"
     enableEditLocationWithoutRide: "true"
     enableShareNumberWithDriver: "false"
     pushConsentToBpp: "false"
@@ -734,7 +717,6 @@ RiderConfig:
     cxAgentDetails: text []
     sensitiveWords: text []
     sensitiveWordsForExactMatch: text []
-    validCancellationReasonCodesForImmediateCharge: text []
     permissibleModes: text []
     busTransitTypes: text []
     subwayTransitTypes: text []
@@ -769,7 +751,6 @@ RiderConfig:
     smsOtpAllowedCountryCodes: text []
     ptCircuitBreakerConfig: "json"
     staticCustomerIdThresholdDay: date
-    duesExcludedPaymentPurposes: text []
     externalSOSConfig: "json"
     syncSearchDispatchConfig: "jsonb"
     appAttestationConfig: "jsonb"

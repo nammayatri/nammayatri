@@ -36,8 +36,8 @@ import qualified Domain.Types.SavedReqLocation as DSRL
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import Kernel.Prelude
 import Kernel.Types.Id
-import Kernel.Types.Price
 import Kernel.Utils.Dhall (FromDhall)
+import qualified Lib.Finance.Domain.Types.Transfer as DT
 import qualified Lib.Payment.Payout.StatusCheck as PSC
 import Lib.Scheduler
 import qualified Lib.Yudhishthira.Types as LYT
@@ -50,7 +50,6 @@ data RiderJobType
   | CallPoliceApi
   | CheckExotelCallStatusAndNotifyBPP
   | SafetyCSAlert
-  | ExecutePaymentIntent
   | ExecuteCashRideCashbackPayout
   | OtherJobTypes
   | MetroIncentivePayout
@@ -81,7 +80,7 @@ data RiderJobType
   | PassExpiryReminderMaster
   | SettlementReportIngestion
   | ReconcileRewardInflight
-  | BookingDepositExpiry
+  | RiderChargeDeadline
   | SilentReallocationExpiry
   | SendLegalPolicyNotification
   | SendRideInvoiceEmail
@@ -108,8 +107,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SOtherJobTypes jobData = AnyJobInfo <$> restoreJobInfo SOtherJobTypes jobData
   restoreAnyJobInfo SMetroIncentivePayout jobData = AnyJobInfo <$> restoreJobInfo SMetroIncentivePayout jobData
   restoreAnyJobInfo SScheduledRidePopupToRider jobData = AnyJobInfo <$> restoreJobInfo SScheduledRidePopupToRider jobData
-  restoreAnyJobInfo SBookingDepositExpiry jobData = AnyJobInfo <$> restoreJobInfo SBookingDepositExpiry jobData
-  restoreAnyJobInfo SExecutePaymentIntent jobData = AnyJobInfo <$> restoreJobInfo SExecutePaymentIntent jobData
+  restoreAnyJobInfo SRiderChargeDeadline jobData = AnyJobInfo <$> restoreJobInfo SRiderChargeDeadline jobData
   restoreAnyJobInfo SExecuteCashRideCashbackPayout jobData = AnyJobInfo <$> restoreJobInfo SExecuteCashRideCashbackPayout jobData
   restoreAnyJobInfo SDaily jobData = AnyJobInfo <$> restoreJobInfo SDaily jobData
   restoreAnyJobInfo SWeekly jobData = AnyJobInfo <$> restoreJobInfo SWeekly jobData
@@ -344,26 +342,21 @@ instance JobInfoProcessor 'ScheduledRidePopupToRider
 
 type instance JobContent 'ScheduledRidePopupToRider = ScheduledRidePopupToRiderJobData
 
-newtype BookingDepositExpiryJobData = BookingDepositExpiryJobData
-  { bookingId :: Id Booking
+-- | The two deadlines a rider Charge (a finance-kernel INTERNAL transfer, Lib.Finance.Charge) can carry: its expiry, when a Charge that
+--   must be funded before confirm still is not (or holds a booking nobody staffed), and its
+--   settlement, when a held Charge settles after its policy's delay. One job for every purpose.
+data ChargeDeadline = ChargeExpiry | ChargeSettlement
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+data RiderChargeDeadlineJobData = RiderChargeDeadlineJobData
+  { chargeId :: Id DT.Transfer,
+    deadline :: ChargeDeadline
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
-instance JobInfoProcessor 'BookingDepositExpiry
+instance JobInfoProcessor 'RiderChargeDeadline
 
-type instance JobContent 'BookingDepositExpiry = BookingDepositExpiryJobData
-
-data ExecutePaymentIntentJobData = ExecutePaymentIntentJobData
-  { rideId :: Id DRide.Ride,
-    personId :: Id Person,
-    fare :: Price,
-    applicationFeeAmount :: HighPrecMoney
-  }
-  deriving (Generic, Show, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'ExecutePaymentIntent
-
-type instance JobContent 'ExecutePaymentIntent = ExecutePaymentIntentJobData
+type instance JobContent 'RiderChargeDeadline = RiderChargeDeadlineJobData
 
 data ExecuteCashRideCashbackPayoutJobData = ExecuteCashRideCashbackPayoutJobData
   { personId :: Id Person

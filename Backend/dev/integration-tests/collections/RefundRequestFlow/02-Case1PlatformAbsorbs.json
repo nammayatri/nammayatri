@@ -1055,8 +1055,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 1000) { }"
+              "setTimeout(function () {}, 1000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1170,7 +1169,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 3000) {}"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1382,8 +1381,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 2000) { }"
+              "setTimeout(function () {}, 2000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1449,8 +1447,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 3000) { }"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1539,6 +1536,7 @@
               "  pm.test('BAP rideId captured and distinct from the booking id', function(){ pm.expect(ride && ride.id).to.be.a('string').and.not.empty; pm.expect(ride.id).to.not.eql(b.id); });",
               "  if (b) { pm.environment.set('customer_bookingId', b.id); }",
               "  if (ride) { pm.environment.set('rideId', ride.id); }",
+              "  var _ct = ride && ((ride.computedPriceWithCurrency && ride.computedPriceWithCurrency.amount) || (ride.totalFareWithCurrency && ride.totalFareWithCurrency.amount) || ride.computedPrice || ride.totalFare); if (_ct == null && b && b.fareBreakup && b.fareBreakup[0] && b.fareBreakup[0].price) { _ct = b.fareBreakup[0].price.amount; } if (_ct != null) { pm.environment.set('chargedTotal', String(_ct)); } console.log('charged total (ride computed price):', _ct); // the ride's final price is what the card was charged: fare plus the customer-borne payment charge",
               "  pm.test('no refunds on a fresh ride', function(){ pm.expect((b && b.refunds) || []).to.have.length(0); });",
               "  console.log('Booking', b && b.id, 'status', b && b.status, 'rideId', ride && ride.id, 'card', JSON.stringify(b && b.cardInfo));",
               "}",
@@ -1763,7 +1761,7 @@
               "  pm.test('exactly one OPEN refund request for the fresh rider', function(){ pm.expect(o.length, JSON.stringify(d)).to.eql(1); });",
               "  if (r.id) { pm.environment.set('refundRequestId', r.id); pm.environment.set('orderId', r.orderId); pm.environment.set('txn_amount', String(r.transactionAmount && r.transactionAmount.amount)); }",
               "  pm.test('requestedAmount = rf1', function(){ pm.expect(Number(r.requestedAmount && r.requestedAmount.amount)).to.be.closeTo(R, 0.011); });",
-              "  pm.test('transactionAmount = the charged fare total', function(){ pm.expect(Number(r.transactionAmount && r.transactionAmount.amount)).to.be.closeTo(Number(pm.environment.get('fareTotal')), 0.011); });",
+              "  pm.test('transactionAmount = the charged fare total', function(){ pm.expect(Number(r.transactionAmount && r.transactionAmount.amount)).to.be.closeTo(Number(pm.environment.get('chargedTotal') || pm.environment.get('fareTotal')), 0.011); });",
               "  pm.test('not yet sent to the gateway (refundsId null, tries 0)', function(){ pm.expect(r.refundsId == null).to.eql(true); pm.expect(r.refundsTries).to.eql(0); });",
               "  pm.test('payment order id is a real id distinct from the rideId', function(){ pm.expect(r.orderId).to.be.a('string').and.not.empty; pm.expect(r.orderId).to.not.eql(pm.environment.get('rideId')); });",
               "  pm.test('code CUSTOMER_REQUEST', function(){ pm.expect(r.code).to.eql('CUSTOMER_REQUEST'); });",
@@ -2341,8 +2339,8 @@
             "type": "text/javascript",
             "exec": [
               "function _u(t){ return pm.variables.replaceIn(t).replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
-              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Commission%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0\"), method:'GET', header:{'token': pm.environment.get('dashboard_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
-              "function _neg(d){ return ((d && d.invoices) || []).filter(function(i){ return i.invoiceType === 'Commission' && Number(i.totalInvoiceValue) < 0; }); }",
+              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0\"), method:'GET', header:{'token': pm.environment.get('dashboard_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
+              "function _neg(d){ return ((d && d.invoices) || []).filter(function(i){ return i.invoiceType === 'CommissionRefund' && Number(i.totalInvoiceValue) < 0; }); }",
               "function _ok(d){ return true; }",
               "function _done(d, code){",
               "  pm.test('BPP finance invoice list 200', function(){ pm.expect(code).to.eql(200); });",
@@ -2364,7 +2362,7 @@
           }
         ],
         "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Commission%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
           "host": [
             "{{baseURL_BPP_Dashboard_Internal}}"
           ],
@@ -2379,7 +2377,7 @@
           "query": [
             {
               "key": "invoiceType",
-              "value": "%22Commission%22"
+              "value": "%22CommissionRefund%22"
             },
             {
               "key": "issuedToType",

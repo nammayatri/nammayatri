@@ -222,6 +222,16 @@ in
           #   hGetContents: invalid argument (invalid byte sequence)
           # Redis processes override this back to LC_ALL=C via localeEnv.
           LC_ALL = "C.UTF-8";
+        } // lib.optionalAttrs pkgs.stdenv.isDarwin {
+          # The services run POSIX regexes on String values (shared-kernel's log redaction, Text.Regex
+          # in a few call sites). regex-posix marshals a String byte-per-char, so any non-ASCII text
+          # (a city name, "€", "×") is an invalid sequence to macOS libc in a UTF-8 locale and regexec
+          # fails with REG_ILLSEQ. That exception is raised inside every log line that carries a
+          # marker word, which turned each Config Pilot fetch that logs its payload into a fallback
+          # to the stored rows (test rollouts were silently ignored). macOS Terminal exports
+          # LC_CTYPE=UTF-8 to every child; the C locale accepts the bytes as-is. Logs are written as
+          # UTF-8 bytes by fast-logger, so this does not change what ends up in the log files.
+          LC_ALL = "C";
         };
       };
 

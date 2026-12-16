@@ -1055,8 +1055,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 1000) { }"
+              "setTimeout(function () {}, 1000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1170,7 +1169,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 3000) {}"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1382,8 +1381,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 2000) { }"
+              "setTimeout(function () {}, 2000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1449,8 +1447,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 3000) { }"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1539,6 +1536,7 @@
               "  pm.test('BAP rideId captured and distinct from the booking id', function(){ pm.expect(ride && ride.id).to.be.a('string').and.not.empty; pm.expect(ride.id).to.not.eql(b.id); });",
               "  if (b) { pm.environment.set('customer_bookingId', b.id); }",
               "  if (ride) { pm.environment.set('rideId', ride.id); }",
+              "  var _ct = ride && ((ride.computedPriceWithCurrency && ride.computedPriceWithCurrency.amount) || (ride.totalFareWithCurrency && ride.totalFareWithCurrency.amount) || ride.computedPrice || ride.totalFare); if (_ct == null && b && b.fareBreakup && b.fareBreakup[0] && b.fareBreakup[0].price) { _ct = b.fareBreakup[0].price.amount; } if (_ct != null) { pm.environment.set('chargedTotal', String(_ct)); } console.log('charged total (ride computed price):', _ct); // the ride's final price is what the card was charged: fare plus the customer-borne payment charge",
               "  pm.test('no refunds on a fresh ride', function(){ pm.expect((b && b.refunds) || []).to.have.length(0); });",
               "  console.log('Booking', b && b.id, 'status', b && b.status, 'rideId', ride && ride.id, 'card', JSON.stringify(b && b.cardInfo));",
               "}",
@@ -1801,7 +1799,7 @@
               "  pm.test('exactly one OPEN refund request for the fresh rider', function(){ pm.expect(o.length, JSON.stringify(d)).to.eql(1); });",
               "  if (r.id) { pm.environment.set('refundRequestId', r.id); pm.environment.set('orderId', r.orderId); pm.environment.set('txn_amount', String(r.transactionAmount && r.transactionAmount.amount)); }",
               "  pm.test('requestedAmount = rf1', function(){ pm.expect(Number(r.requestedAmount && r.requestedAmount.amount)).to.be.closeTo(R, 0.011); });",
-              "  pm.test('transactionAmount = the charged fare total', function(){ pm.expect(Number(r.transactionAmount && r.transactionAmount.amount)).to.be.closeTo(Number(pm.environment.get('fareTotal')), 0.011); });",
+              "  pm.test('transactionAmount = the charged fare total', function(){ pm.expect(Number(r.transactionAmount && r.transactionAmount.amount)).to.be.closeTo(Number(pm.environment.get('chargedTotal') || pm.environment.get('fareTotal')), 0.011); });",
               "  pm.test('not yet sent to the gateway (refundsId null, tries 0)', function(){ pm.expect(r.refundsId == null).to.eql(true); pm.expect(r.refundsTries).to.eql(0); });",
               "  pm.test('payment order id is a real id distinct from the rideId', function(){ pm.expect(r.orderId).to.be.a('string').and.not.empty; pm.expect(r.orderId).to.not.eql(pm.environment.get('rideId')); });",
               "  pm.test('code CUSTOMER_REQUEST', function(){ pm.expect(r.code).to.eql('CUSTOMER_REQUEST'); });",
@@ -2139,11 +2137,14 @@
               "  console.log('driver wallet legs for refundRequestId:', JSON.stringify(l.map(function(e){ return {ref:e.itemReference, amt:e.itemValue, st:e.status, cr:e.isCredit, rev:e.isReversal}; })), '| rf1', R, 'commission slice', comm);",
               "  pm.test('ledgerHistory 200', function(){ pm.expect(code).to.eql(200); });",
               "  pm.test('Case-2 driver clawback legs present and all PENDING', function(){ pm.expect(l.length, 'no driver-wallet refund legs (BAP->BPP refundLedger did not fire?)').to.be.above(0); l.forEach(function(e){ pm.expect(e.status, e.itemReference).to.eql('PENDING'); }); });",
-              "  pm.test('driver legs use the per-component RIDE_FARE refTypes', function(){ var refs = l.map(function(e){ return e.itemReference; }); pm.expect(refs).to.include('RideFareRefund'); refs.forEach(function(x){ pm.expect(['RideFareRefund','RideFareRefundVAT']).to.include(x); }); });",
-              "  pm.test('driver legs debit the driver wallet (isCredit=false, not reversals)', function(){ l.forEach(function(e){ pm.expect(e.isCredit, e.itemReference).to.eql(false); pm.expect(e.isReversal, e.itemReference).to.eql(false); pm.expect(e.reversalOf == null).to.eql(true); }); });",
+              "  // the BPP debits the driver the full refunded component and credits the platform's commission slice back as a separate rebate leg (RefundLedger.refundLegs); since the Dec 1 wallet item groups the API folds base + VAT legs into WALLET_FARE_REFUND / WALLET_COMMISSION_REFUND",
+              "  var _debits = l.filter(function(e){ return !e.isCredit; }), _credits = l.filter(function(e){ return e.isCredit; });",
+              "  var _fareRefs = ['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','WALLET_FARE_REFUND'], _commRefs = ['RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_COMMISSION_REFUND'];",
+              "  pm.test('driver legs use the per-component RIDE_FARE refTypes (grouped or raw)', function(){ var refs = l.map(function(e){ return e.itemReference; }); pm.expect(refs.some(function(x){ return _fareRefs.indexOf(x) >= 0; }), 'a fare refund leg').to.be.true; refs.forEach(function(x){ pm.expect(_fareRefs.concat(_commRefs)).to.include(x); }); });",
+              "  pm.test('fare refund legs debit the driver wallet, commission rebate legs credit it (no reversals)', function(){ l.forEach(function(e){ pm.expect(e.isReversal, e.itemReference).to.eql(false); pm.expect(e.isCredit, e.itemReference).to.eql(_commRefs.indexOf(e.itemReference) >= 0); }); });",
               "  pm.test('legs carry the RefundRequest entity reference', function(){ l.forEach(function(e){ pm.expect(e.entityReferenceType).to.eql('RefundRequest'); pm.expect(e.entityReferenceId).to.eql(_rid); }); });",
-              "  pm.test('driver bears rf1 minus the platform commission slice', function(){ pm.expect(_sum(l)).to.be.closeTo(expected, 0.02); });",
-              "  pm.test('group net = -(driver clawback)', function(){ var net = ((d && d.groups) || []).reduce(function(a, g){ return a + Number(g.netAmount); }, 0); pm.expect(net).to.be.closeTo(-_sum(l), 0.011); });",
+              "  pm.test('driver bears rf1 minus the platform commission slice (gross debit minus the commission rebate)', function(){ pm.expect(_sum(_debits) - _sum(_credits)).to.be.closeTo(expected, 0.02); pm.expect(_sum(_debits)).to.be.closeTo(R, 0.02); });",
+              "  pm.test('group net = -(driver clawback)', function(){ var net = ((d && d.groups) || []).reduce(function(a, g){ return a + Number(g.netAmount); }, 0); pm.expect(net).to.be.closeTo(-(_sum(_debits) - _sum(_credits)), 0.011); });",
               "  pm.environment.set('pendingLegIds1', JSON.stringify(l.map(function(e){ return e.entryId; }).sort()));",
               "}",
               "var _d0={}; try{ _d0=pm.response.json(); }catch(e){}",
@@ -2365,11 +2366,14 @@
               "  console.log('driver wallet legs for refundRequestId:', JSON.stringify(l.map(function(e){ return {ref:e.itemReference, amt:e.itemValue, st:e.status, cr:e.isCredit, rev:e.isReversal}; })), '| rf1', R, 'commission slice', comm);",
               "  pm.test('ledgerHistory 200', function(){ pm.expect(code).to.eql(200); });",
               "  pm.test('Case-2 driver clawback legs present and all SETTLED', function(){ pm.expect(l.length, 'no driver-wallet refund legs (BAP->BPP refundLedger did not fire?)').to.be.above(0); l.forEach(function(e){ pm.expect(e.status, e.itemReference).to.eql('SETTLED'); }); });",
-              "  pm.test('driver legs use the per-component RIDE_FARE refTypes', function(){ var refs = l.map(function(e){ return e.itemReference; }); pm.expect(refs).to.include('RideFareRefund'); refs.forEach(function(x){ pm.expect(['RideFareRefund','RideFareRefundVAT']).to.include(x); }); });",
-              "  pm.test('driver legs debit the driver wallet (isCredit=false, not reversals)', function(){ l.forEach(function(e){ pm.expect(e.isCredit, e.itemReference).to.eql(false); pm.expect(e.isReversal, e.itemReference).to.eql(false); pm.expect(e.reversalOf == null).to.eql(true); }); });",
+              "  // the BPP debits the driver the full refunded component and credits the platform's commission slice back as a separate rebate leg (RefundLedger.refundLegs); since the Dec 1 wallet item groups the API folds base + VAT legs into WALLET_FARE_REFUND / WALLET_COMMISSION_REFUND",
+              "  var _debits = l.filter(function(e){ return !e.isCredit; }), _credits = l.filter(function(e){ return e.isCredit; });",
+              "  var _fareRefs = ['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','WALLET_FARE_REFUND'], _commRefs = ['RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_COMMISSION_REFUND'];",
+              "  pm.test('driver legs use the per-component RIDE_FARE refTypes (grouped or raw)', function(){ var refs = l.map(function(e){ return e.itemReference; }); pm.expect(refs.some(function(x){ return _fareRefs.indexOf(x) >= 0; }), 'a fare refund leg').to.be.true; refs.forEach(function(x){ pm.expect(_fareRefs.concat(_commRefs)).to.include(x); }); });",
+              "  pm.test('fare refund legs debit the driver wallet, commission rebate legs credit it (no reversals)', function(){ l.forEach(function(e){ pm.expect(e.isReversal, e.itemReference).to.eql(false); pm.expect(e.isCredit, e.itemReference).to.eql(_commRefs.indexOf(e.itemReference) >= 0); }); });",
               "  pm.test('legs carry the RefundRequest entity reference', function(){ l.forEach(function(e){ pm.expect(e.entityReferenceType).to.eql('RefundRequest'); pm.expect(e.entityReferenceId).to.eql(_rid); }); });",
-              "  pm.test('driver bears rf1 minus the platform commission slice', function(){ pm.expect(_sum(l)).to.be.closeTo(expected, 0.02); });",
-              "  pm.test('group net = -(driver clawback)', function(){ var net = ((d && d.groups) || []).reduce(function(a, g){ return a + Number(g.netAmount); }, 0); pm.expect(net).to.be.closeTo(-_sum(l), 0.011); });",
+              "  pm.test('driver bears rf1 minus the platform commission slice (gross debit minus the commission rebate)', function(){ pm.expect(_sum(_debits) - _sum(_credits)).to.be.closeTo(expected, 0.02); pm.expect(_sum(_debits)).to.be.closeTo(R, 0.02); });",
+              "  pm.test('group net = -(driver clawback)', function(){ var net = ((d && d.groups) || []).reduce(function(a, g){ return a + Number(g.netAmount); }, 0); pm.expect(net).to.be.closeTo(-(_sum(_debits) - _sum(_credits)), 0.011); });",
               "   pm.test('settled in place: same entries as the provisional legs', function(){ pm.expect(JSON.stringify(l.map(function(e){ return e.entryId; }).sort())).to.eql(pm.environment.get('pendingLegIds1')); });",
               "}",
               "var _d0={}; try{ _d0=pm.response.json(); }catch(e){}",
@@ -2625,9 +2629,9 @@
             "type": "text/javascript",
             "exec": [
               "function _u(t){ return pm.variables.replaceIn(t).replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
-              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Commission%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0\"), method:'GET', header:{'token': pm.environment.get('dashboard_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
+              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0\"), method:'GET', header:{'token': pm.environment.get('dashboard_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
               "function _r2(x){ return Math.round(x * 100) / 100; }",
-              "function _neg(d){ return ((d && d.invoices) || []).filter(function(i){ return i.invoiceType === 'Commission' && Number(i.totalInvoiceValue) < 0; }); }",
+              "function _neg(d){ return ((d && d.invoices) || []).filter(function(i){ return i.invoiceType === 'CommissionRefund' && Number(i.totalInvoiceValue) < 0; }); }",
               "function _ok(d){ return _neg(d).length >= 1; }",
               "function _dt(x){ var v = x && (x.descriptionType || x.description_type); return (v && typeof v === 'object') ? v.tag : v; }",
               "function _li(v){ if (v == null) return []; if (Array.isArray(v)) return v; if (typeof v === 'string') { try { return JSON.parse(v); } catch (e) { return []; } } return []; }",
@@ -2669,7 +2673,7 @@
           }
         ],
         "url": {
-          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22Commission%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/financeManagement/finance/invoice/list?invoiceType=%22CommissionRefund%22&issuedToType=%22DRIVER%22&fleetOwnerOrDriverId={{driver_id}}&from={{invoice_from}}&to={{invoice_to}}&limit=50&offset=0",
           "host": [
             "{{baseURL_BPP_Dashboard_Internal}}"
           ],
@@ -2684,7 +2688,7 @@
           "query": [
             {
               "key": "invoiceType",
-              "value": "%22Commission%22"
+              "value": "%22CommissionRefund%22"
             },
             {
               "key": "issuedToType",
@@ -3008,7 +3012,7 @@
               "  pm.test('exactly one OPEN refund request for the fresh rider', function(){ pm.expect(o.length, JSON.stringify(d)).to.eql(1); });",
               "  if (r.id) { pm.environment.set('refundRequestId', r.id); pm.environment.set('orderId', r.orderId); pm.environment.set('txn_amount', String(r.transactionAmount && r.transactionAmount.amount)); }",
               "  pm.test('requestedAmount = rf2', function(){ pm.expect(Number(r.requestedAmount && r.requestedAmount.amount)).to.be.closeTo(R, 0.011); });",
-              "  pm.test('transactionAmount = the charged fare total', function(){ pm.expect(Number(r.transactionAmount && r.transactionAmount.amount)).to.be.closeTo(Number(pm.environment.get('fareTotal')), 0.011); });",
+              "  pm.test('transactionAmount = the charged fare total', function(){ pm.expect(Number(r.transactionAmount && r.transactionAmount.amount)).to.be.closeTo(Number(pm.environment.get('chargedTotal') || pm.environment.get('fareTotal')), 0.011); });",
               "  pm.test('not yet sent to the gateway (refundsId null, tries 0)', function(){ pm.expect(r.refundsId == null).to.eql(true); pm.expect(r.refundsTries).to.eql(0); });",
               "  pm.test('payment order id is a real id distinct from the rideId', function(){ pm.expect(r.orderId).to.be.a('string').and.not.empty; pm.expect(r.orderId).to.not.eql(pm.environment.get('rideId')); });",
               "  pm.test('code CUSTOMER_REQUEST', function(){ pm.expect(r.code).to.eql('CUSTOMER_REQUEST'); });",
@@ -3220,11 +3224,14 @@
               "  console.log('driver wallet legs for refundRequestId:', JSON.stringify(l.map(function(e){ return {ref:e.itemReference, amt:e.itemValue, st:e.status, cr:e.isCredit, rev:e.isReversal}; })), '| rf2', R, 'commission slice', comm);",
               "  pm.test('ledgerHistory 200', function(){ pm.expect(code).to.eql(200); });",
               "  pm.test('Case-2 driver clawback legs present and all PENDING', function(){ pm.expect(l.length, 'no driver-wallet refund legs (BAP->BPP refundLedger did not fire?)').to.be.above(0); l.forEach(function(e){ pm.expect(e.status, e.itemReference).to.eql('PENDING'); }); });",
-              "  pm.test('driver legs use the per-component RIDE_FARE refTypes', function(){ var refs = l.map(function(e){ return e.itemReference; }); pm.expect(refs).to.include('RideFareRefund'); refs.forEach(function(x){ pm.expect(['RideFareRefund','RideFareRefundVAT']).to.include(x); }); });",
-              "  pm.test('driver legs debit the driver wallet (isCredit=false, not reversals)', function(){ l.forEach(function(e){ pm.expect(e.isCredit, e.itemReference).to.eql(false); pm.expect(e.isReversal, e.itemReference).to.eql(false); pm.expect(e.reversalOf == null).to.eql(true); }); });",
+              "  // the BPP debits the driver the full refunded component and credits the platform's commission slice back as a separate rebate leg (RefundLedger.refundLegs); since the Dec 1 wallet item groups the API folds base + VAT legs into WALLET_FARE_REFUND / WALLET_COMMISSION_REFUND",
+              "  var _debits = l.filter(function(e){ return !e.isCredit; }), _credits = l.filter(function(e){ return e.isCredit; });",
+              "  var _fareRefs = ['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','WALLET_FARE_REFUND'], _commRefs = ['RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_COMMISSION_REFUND'];",
+              "  pm.test('driver legs use the per-component RIDE_FARE refTypes (grouped or raw)', function(){ var refs = l.map(function(e){ return e.itemReference; }); pm.expect(refs.some(function(x){ return _fareRefs.indexOf(x) >= 0; }), 'a fare refund leg').to.be.true; refs.forEach(function(x){ pm.expect(_fareRefs.concat(_commRefs)).to.include(x); }); });",
+              "  pm.test('fare refund legs debit the driver wallet, commission rebate legs credit it (no reversals)', function(){ l.forEach(function(e){ pm.expect(e.isReversal, e.itemReference).to.eql(false); pm.expect(e.isCredit, e.itemReference).to.eql(_commRefs.indexOf(e.itemReference) >= 0); }); });",
               "  pm.test('legs carry the RefundRequest entity reference', function(){ l.forEach(function(e){ pm.expect(e.entityReferenceType).to.eql('RefundRequest'); pm.expect(e.entityReferenceId).to.eql(_rid); }); });",
-              "  pm.test('driver bears rf2 minus the platform commission slice', function(){ pm.expect(_sum(l)).to.be.closeTo(expected, 0.02); });",
-              "  pm.test('group net = -(driver clawback)', function(){ var net = ((d && d.groups) || []).reduce(function(a, g){ return a + Number(g.netAmount); }, 0); pm.expect(net).to.be.closeTo(-_sum(l), 0.011); });",
+              "  pm.test('driver bears rf2 minus the platform commission slice (gross debit minus the commission rebate)', function(){ pm.expect(_sum(_debits) - _sum(_credits)).to.be.closeTo(expected, 0.02); pm.expect(_sum(_debits)).to.be.closeTo(R, 0.02); });",
+              "  pm.test('group net = -(driver clawback)', function(){ var net = ((d && d.groups) || []).reduce(function(a, g){ return a + Number(g.netAmount); }, 0); pm.expect(net).to.be.closeTo(-(_sum(_debits) - _sum(_credits)), 0.011); });",
               "  pm.environment.set('pendingLegIds2', JSON.stringify(l.map(function(e){ return e.entryId; }).sort()));",
               "}",
               "var _d0={}; try{ _d0=pm.response.json(); }catch(e){}",
@@ -3628,11 +3635,14 @@
               "  console.log('driver wallet legs for firstRefundRequestId:', JSON.stringify(l.map(function(e){ return {ref:e.itemReference, amt:e.itemValue, st:e.status, cr:e.isCredit, rev:e.isReversal}; })), '| rf1', R, 'commission slice', comm);",
               "  pm.test('ledgerHistory 200', function(){ pm.expect(code).to.eql(200); });",
               "  pm.test('Case-2 driver clawback legs present and all SETTLED', function(){ pm.expect(l.length, 'no driver-wallet refund legs (BAP->BPP refundLedger did not fire?)').to.be.above(0); l.forEach(function(e){ pm.expect(e.status, e.itemReference).to.eql('SETTLED'); }); });",
-              "  pm.test('driver legs use the per-component RIDE_FARE refTypes', function(){ var refs = l.map(function(e){ return e.itemReference; }); pm.expect(refs).to.include('RideFareRefund'); refs.forEach(function(x){ pm.expect(['RideFareRefund','RideFareRefundVAT']).to.include(x); }); });",
-              "  pm.test('driver legs debit the driver wallet (isCredit=false, not reversals)', function(){ l.forEach(function(e){ pm.expect(e.isCredit, e.itemReference).to.eql(false); pm.expect(e.isReversal, e.itemReference).to.eql(false); pm.expect(e.reversalOf == null).to.eql(true); }); });",
+              "  // the BPP debits the driver the full refunded component and credits the platform's commission slice back as a separate rebate leg (RefundLedger.refundLegs); since the Dec 1 wallet item groups the API folds base + VAT legs into WALLET_FARE_REFUND / WALLET_COMMISSION_REFUND",
+              "  var _debits = l.filter(function(e){ return !e.isCredit; }), _credits = l.filter(function(e){ return e.isCredit; });",
+              "  var _fareRefs = ['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','WALLET_FARE_REFUND'], _commRefs = ['RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_COMMISSION_REFUND'];",
+              "  pm.test('driver legs use the per-component RIDE_FARE refTypes (grouped or raw)', function(){ var refs = l.map(function(e){ return e.itemReference; }); pm.expect(refs.some(function(x){ return _fareRefs.indexOf(x) >= 0; }), 'a fare refund leg').to.be.true; refs.forEach(function(x){ pm.expect(_fareRefs.concat(_commRefs)).to.include(x); }); });",
+              "  pm.test('fare refund legs debit the driver wallet, commission rebate legs credit it (no reversals)', function(){ l.forEach(function(e){ pm.expect(e.isReversal, e.itemReference).to.eql(false); pm.expect(e.isCredit, e.itemReference).to.eql(_commRefs.indexOf(e.itemReference) >= 0); }); });",
               "  pm.test('legs carry the RefundRequest entity reference', function(){ l.forEach(function(e){ pm.expect(e.entityReferenceType).to.eql('RefundRequest'); pm.expect(e.entityReferenceId).to.eql(_rid); }); });",
-              "  pm.test('driver bears rf1 minus the platform commission slice', function(){ pm.expect(_sum(l)).to.be.closeTo(expected, 0.02); });",
-              "  pm.test('group net = -(driver clawback)', function(){ var net = ((d && d.groups) || []).reduce(function(a, g){ return a + Number(g.netAmount); }, 0); pm.expect(net).to.be.closeTo(-_sum(l), 0.011); });",
+              "  pm.test('driver bears rf1 minus the platform commission slice (gross debit minus the commission rebate)', function(){ pm.expect(_sum(_debits) - _sum(_credits)).to.be.closeTo(expected, 0.02); pm.expect(_sum(_debits)).to.be.closeTo(R, 0.02); });",
+              "  pm.test('group net = -(driver clawback)', function(){ var net = ((d && d.groups) || []).reduce(function(a, g){ return a + Number(g.netAmount); }, 0); pm.expect(net).to.be.closeTo(-(_sum(_debits) - _sum(_credits)), 0.011); });",
               "   pm.test('settled in place: same entries as the provisional legs', function(){ pm.expect(JSON.stringify(l.map(function(e){ return e.entryId; }).sort())).to.eql(pm.environment.get('pendingLegIds1')); });",
               "}",
               "var _d0={}; try{ _d0=pm.response.json(); }catch(e){}",

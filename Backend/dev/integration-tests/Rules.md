@@ -130,3 +130,18 @@ Newman reports those steps as `skipped`, not `failed`, so the collection still e
 2. Reuse the same collection prerequest for random number generation
 3. Follow the step naming convention: `Verb + Object (Context)` e.g., `Get Booking Status (Trigger Confirm)`
 4. Add mock override steps where external service behavior needs to be controlled
+
+## Keeping a local run fast
+
+- The dev stack reads Config Pilot and dashboard config through Redis only (`enableInMem = False` in the dev
+  dhall of both apps): a rollout or config change made by a suite is visible at once, so a suite waits a
+  few seconds for it, never a minute. Prod keeps the in-memory layer; the test waits are not a measure of it.
+- Local-only windows are short: the ride fare settle delay is 5 s (feature migration 0106), the free
+  cancellation window is 30 s (0006), and a suite that rolls out its own fault-verdict rule uses a 20 s
+  `timeSinceBooking` threshold.
+- `trim-stack.sh` stops the processes no API suite touches (analytics, metrics, Kafka consumers, dashboards,
+  config sync) so a laptop does not swap; `trim-stack.sh --restore` starts them again.
+- `check-migrations-rerun.sh [app]` applies every after-release migration twice in a rolled-back transaction
+  against the local database: a migration that cannot run twice fails a config-sync replay and a retried deploy.
+- A collection pinned to one city declares `_suite_env` (a collection variable, e.g. `NY_Bangalore`); the
+  generic flow runner skips it under every other environment file.

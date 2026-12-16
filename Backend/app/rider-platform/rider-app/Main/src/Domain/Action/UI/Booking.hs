@@ -77,11 +77,11 @@ import Lib.JourneyModule.Base (generateJourneyInfoResponse, getAllLegsInfo)
 import Lib.JourneyModule.Types (GetStateFlow)
 import qualified Lib.JourneyModule.Utils as JMU
 import qualified SharedLogic.Booking as SB
-import qualified SharedLogic.BookingDepositStatus as BookingDepositStatus
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Ride
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import qualified SharedLogic.Serviceability as Serviceability
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import SharedLogic.Type as SLT
@@ -198,8 +198,8 @@ handleConfirmTtlExpiry booking = do
   let ttlInInt = initTtl + confirmTtl + confirmBufferTtl
       ttlToNominalDiffTime = intToNominalDiffTime ttlInInt
       ttlUtcTime = addDurationToUTCTime booking.createdAt ttlToNominalDiffTime
-      isFeePending = booking.requiresPaymentBeforeConfirm && isJust booking.bookingDepositAmount
-  when (booking.status == SRB.NEW && (ttlUtcTime < now) && not isFeePending) do
+  -- a booking waiting for its before-confirm payment is ended by its own expiry job, not the TTL
+  when (booking.status == SRB.NEW && (ttlUtcTime < now) && not booking.requiresPaymentBeforeConfirm) do
     dCancelRes <- DCancel.cancel booking Nothing cancelReq SBCR.ByApplication
     void . withShortRetry $ CallBPP.cancelV2 booking.merchantId dCancelRes.bppUrl =<< CancelACL.buildCancelReqV2 dCancelRes Nothing
     throwError $ RideInvalidStatus "Booking Invalid"
@@ -603,7 +603,7 @@ buildApiEntityForRideOrJourneyOrPassWithCounts personId finalLimit bookings jour
       where
         go _ [] acc = pure (toList acc)
         go riderId' (MBooking booking : ls) acc = do
-          bookingEntity <- SRB.buildBookingAPIEntity booking riderId' dontNeedFareBreakup >>= BookingDepositStatus.withBookingDeposit booking
+          bookingEntity <- SRB.buildBookingAPIEntity booking riderId' dontNeedFareBreakup >>= Deposit.withBookingDeposit booking
           go riderId' ls (acc Seq.|> Ride bookingEntity)
         go riderId' (MJourney journey : ls) acc = do
           mbJourneyEntity <- JMU.measureLatency (buildJourneyApiEntity journey) (show journey.id <> " buildJourneyApiEntity measureLatency: ")

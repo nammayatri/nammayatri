@@ -147,6 +147,16 @@ updateStatus personId rbId rbStatus = do
         -- TODO :: Handle other status race conditions if observed
         _ -> Nothing
 
+-- | The deposit the city's policy planned for the booking (SharedLogic.RiderPayment.BeforeConfirm).
+updateBookingDepositAmount :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Maybe HighPrecMoney -> m ()
+updateBookingDepositAmount rbId amount = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.bookingDepositAmount amount,
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId rbId)]
+
 updateRequiresPaymentBeforeConfirm :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Bool -> m ()
 updateRequiresPaymentBeforeConfirm rbId flag = do
   now <- getCurrentTime

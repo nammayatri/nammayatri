@@ -467,6 +467,7 @@ isRiderOnlyConfigType = \case
   PassCategory -> True
   TranslationRider -> True
   IssueConfigRider -> True
+  RiderChargePolicy -> True
   _ -> False
 
 isDriverOnlyConfigType :: ConfigType -> Bool

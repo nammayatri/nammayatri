@@ -27,7 +27,6 @@ import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.Settlement as Settlement
 import qualified Data.Text as T
 import qualified Domain.Action.Beckn.Common as Common
-import qualified Domain.Action.UI.Payment as DPaymentAction
 import qualified Domain.SharedLogic.Cancel as SharedCancel
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
@@ -36,7 +35,6 @@ import qualified Domain.Types.ConsequenceCollectionMode as CollectionMode
 import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Ride as SRide
 import qualified Domain.Types.RideStatus as SRide
-import qualified Domain.Types.RiderConfig as DRC
 import Domain.Types.TranslationKeys (RiderPushKey (..))
 import Environment
 import Environment ()
@@ -46,12 +44,13 @@ import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Lib.ConfigPilot.Interface.Types (getConfig)
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
+import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
+import SharedLogic.RiderPayment.Policy (ChargePolicy)
+import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
+import qualified SharedLogic.RiderPayment.Purpose.Cancellation as Cancellation
 import qualified SharedLogic.SharedRoute.Seats as Seats
-import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
@@ -99,16 +98,16 @@ onCancel ValidatedBookingCancelledReq {..} = do
           else castCancellatonSource cancellationSource_
       -- A superseded booking is cast to ByAllocator above, so its old ride's verdict never blames the rider.
       mbFaultParty :: Maybe SBCR.FaultParty = guard (castedCancellationSource == SBCR.ByDriver) *> cancellationFaultParty >>= readMaybe . T.unpack
-  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
-  let immediateCharge = isJust cancellationFee && resolveImmediateCapture riderConfig collectionMode castedCancellationSource
-  whenJust booking.bookingDepositAmount $ \_ ->
-    void . withTryCatch "onCancel:reconcileDeposit" $ DPaymentAction.reconcileDepositPayment True booking
-  abandonedPayScreen <- BookingDeposit.isUnpaidDepositAbandon booking castedCancellationSource
+  feePolicy <- Cancellation.policyFor booking
+  let immediateCharge = isJust cancellationFee && resolveImmediateCapture feePolicy collectionMode castedCancellationSource
+  when booking.requiresPaymentBeforeConfirm $
+    void . withTryCatch "onCancel:reconcileBeforeConfirm" $ BeforeConfirm.reconcile True booking
+  abandonedPayScreen <- BeforeConfirm.isUnpaidAbandon booking castedCancellationSource
   -- a shared-route run: the run's cancel is every seat's (the one validated here, then the others)
   when (Seats.isSeat booking) $
     Seats.cancelFellowSeats booking $ \seat mbSeatRide ->
       Common.cancellationTransaction seat mbSeatRide castedCancellationSource mbFaultParty cancellationReasonCode Nothing Nothing Nothing False False (Settlement.settlementFromTags Nothing)
-  Common.cancellationTransaction booking mbRide castedCancellationSource mbFaultParty cancellationReasonCode cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge (resolveBapCollectsFee riderConfig collectionMode) cancellationSettlement
+  Common.cancellationTransaction booking mbRide castedCancellationSource mbFaultParty cancellationReasonCode cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge (resolveBapCollectsFee feePolicy collectionMode) cancellationSettlement
   -- rider push for the cancellation consequence, keyed by the matrix row's notification key
   unless abandonedPayScreen $
     whenJust customerCancellationNotificationKey $ \pnKey ->
@@ -140,9 +139,9 @@ getSoftCancelQuote = Redis.safeGet . softCancelQuoteKey
 onSoftCancel :: Text -> ValidatedOnCancelReq -> Flow ()
 onSoftCancel messageId ValidatedBookingCancelledReq {..} = do
   mbImmediateCapture <- forM cancellationFee $ \_ -> do
-    riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
+    feePolicy <- Cancellation.policyFor booking
     -- Soft cancel is always rider-initiated; tells the UI whether the fee would be captured now or carried to the next ride
-    pure $ resolveImmediateCapture riderConfig collectionMode SBCR.ByUser
+    pure $ resolveImmediateCapture feePolicy collectionMode SBCR.ByUser
   let feeTotal = cancellationFee *> cancellationFeeTotal
   -- always overwrite, so a no-fee quote clears an earlier one
   whenJust mbRide $ \ride ->
@@ -152,17 +151,15 @@ onSoftCancel messageId ValidatedBookingCancelledReq {..} = do
 -- | Immediate-capture is configured separately for rider- vs driver-initiated cancellations.
 -- When true we capture the fee now; when false the fee becomes a pending due.
 -- Defaults to true to preserve prior behaviour (rider-cancel always immediate, driver no-show immediate).
-resolveImmediateCapture :: DRC.RiderConfig -> Maybe CollectionMode.ConsequenceCollectionMode -> SBCR.CancellationSource -> Bool
-resolveImmediateCapture riderConfig collectionMode cancellationSource = case collectionMode of
+resolveImmediateCapture :: ChargePolicy -> Maybe CollectionMode.ConsequenceCollectionMode -> SBCR.CancellationSource -> Bool
+resolveImmediateCapture feePolicy collectionMode cancellationSource = case collectionMode of
   Just mode -> mode == CollectionMode.ImmediateCapture
-  Nothing -> case cancellationSource of
-    SBCR.ByUser -> fromMaybe True riderConfig.immediateCaptureRiderCancellationFee
-    _ -> fromMaybe True riderConfig.immediateCaptureDriverCancellationFee
+  Nothing -> ChargePolicy.capturesNow feePolicy cancellationSource
 
-resolveBapCollectsFee :: DRC.RiderConfig -> Maybe CollectionMode.ConsequenceCollectionMode -> Bool
-resolveBapCollectsFee riderConfig = \case
+resolveBapCollectsFee :: ChargePolicy -> Maybe CollectionMode.ConsequenceCollectionMode -> Bool
+resolveBapCollectsFee feePolicy = \case
   Just mode -> mode /= CollectionMode.NextRideDues
-  Nothing -> riderConfig.settleCancellationFeeBeforeNextRide == Just True
+  Nothing -> feePolicy.enabled
 
 validateRequest ::
   ( CacheFlow m r,

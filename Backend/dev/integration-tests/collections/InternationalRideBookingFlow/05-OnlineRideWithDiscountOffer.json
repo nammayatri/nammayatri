@@ -95,7 +95,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 20000) {}"
+              "setTimeout(function () {}, 3000); /* async wait; was 20 s: the dev stack reads config through Redis only, which the rollout invalidates at once */"
             ],
             "type": "text/javascript"
           }
@@ -1235,7 +1235,8 @@
               "pm.environment.set('searchId', d.searchId);",
               "console.log('Search ID:', d.searchId);",
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "// Wait for async beckn search processing across services\nconst _delay = 5000; const _start = Date.now(); while (Date.now() - _start < _delay) {}"
+              "// Wait for async beckn search processing across services",
+              "setTimeout(function () {}, 5000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -1345,7 +1346,8 @@
           "script": {
             "exec": [
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "// Wait for async select processing before next step\nconst _sel_delay = 8000; const _sel_start = Date.now(); while (Date.now() - _sel_start < _sel_delay) {}"
+              "// Wait for async select processing before next step",
+              "setTimeout(function () {}, 8000); /* async wait */"
             ],
             "type": "text/javascript"
           }
@@ -1389,8 +1391,7 @@
           "script": {
             "exec": [
               "// Wait briefly before checking nearby requests",
-              "const start = Date.now();",
-              "while (Date.now() - start < 1000) { /* busy wait */ }"
+              "setTimeout(function () {}, 1000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1415,7 +1416,7 @@
               "    var attempt = parseInt(pm.collectionVariables.get('_nearby_attempt') || '0');",
               "    if (attempt < 8) {",
               "        console.log('Pool empty (attempt', attempt + 1, ') — retrying after busy-wait...');",
-              "        var t0 = Date.now(); while (Date.now() - t0 < 5000) {}",
+              "        setTimeout(function () {}, 5000); /* async wait */",
               "        pm.collectionVariables.set('_nearby_attempt', String(attempt + 1));",
               "        pm.execution.setNextRequest(pm.info.requestName);",
               "    } else {",
@@ -1506,7 +1507,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 3000) {}"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1789,8 +1790,7 @@
           "script": {
             "exec": [
               "// Wait for invoice generation after ride end",
-              "const start = Date.now();",
-              "while (Date.now() - start < 2000) { /* busy wait */ }"
+              "setTimeout(function () {}, 2000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1858,7 +1858,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 3000) {}"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -2205,7 +2205,7 @@
           "script": {
             "exec": [
               "// Give the ledger time to post wallet entries after ride end (incl. discount)",
-              "const start = Date.now(); while (Date.now() - start < 1500) { /* wait */ }"
+              "setTimeout(function () {}, 1500); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }

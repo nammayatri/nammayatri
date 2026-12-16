@@ -273,3 +273,83 @@ findAllByMerchantAndStatus merchantId mbCityId statuses mbLastError limit offset
     (Se.Desc Beam.updatedAt)
     limit
     offset
+
+-- | An INBOUND intent whose amount changed before it was captured (a card authorization re-sized
+--   at ride end). The row is what the outcome credits, so it has to carry the captured amount.
+--   Terminal rows are never re-sized.
+updateInboundAmountById ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  HighPrecMoney ->
+  Kernel.Types.Id.Id Domain.Transfer ->
+  m ()
+updateInboundAmountById amount transferId = do
+  now <- getCurrentTime
+  updateWithKV
+    [Se.Set Beam.amount amount, Se.Set Beam.requestedAmount (Just amount), Se.Set Beam.updatedAt now]
+    [ Se.And
+        [ Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId transferId),
+          Se.Is Beam.direction $ Se.Eq Domain.INBOUND,
+          Se.Is Beam.status $ Se.In [Domain.CREATED, Domain.SUBMITTED, Domain.IN_FLIGHT]
+        ]
+    ]
+
+-- | Every INTERNAL transfer (a Charge, Lib.Finance.Charge) anchored on one of these references, any
+--   type, any status (referenceId is a KV secondary key).
+findInternalByReferenceIds ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  [Text] ->
+  m [Domain.Transfer]
+findInternalByReferenceIds [] = pure []
+findInternalByReferenceIds referenceIds =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.direction $ Se.Eq Domain.INTERNAL,
+          Se.Is Beam.referenceId $ Se.In referenceIds
+        ]
+    ]
+
+-- | Open Charges whose deadline has passed: the domain's deadline job settles or releases them.
+--   Status is not a KV key, so this reads through to the DB on the (direction, status, scheduledFor)
+--   index; job cadence only.
+findDueInternal ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Prelude.UTCTime ->
+  m [Domain.Transfer]
+findDueInternal now =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.direction $ Se.Eq Domain.INTERNAL,
+          Se.Is Beam.status $ Se.In [Domain.CREATED, Domain.SUBMITTED, Domain.IN_FLIGHT],
+          Se.Is Beam.scheduledFor $ Se.LessThanOrEq (Just now)
+        ]
+    ]
+
+-- | A Charge re-planned at a new figure (an estimate becoming a final fare). Terminal rows are never
+--   re-sized.
+updateChargeAmountById ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  HighPrecMoney ->
+  Kernel.Types.Id.Id Domain.Transfer ->
+  m ()
+updateChargeAmountById amount transferId = do
+  now <- getCurrentTime
+  updateWithKV
+    [Se.Set Beam.amount amount, Se.Set Beam.requestedAmount (Just amount), Se.Set Beam.updatedAt now]
+    [ Se.And
+        [ Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId transferId),
+          Se.Is Beam.direction $ Se.Eq Domain.INTERNAL,
+          Se.Is Beam.status $ Se.In [Domain.CREATED, Domain.SUBMITTED, Domain.IN_FLIGHT, Domain.NEEDS_REVIEW]
+        ]
+    ]
+
+-- | The transfer's next deadline (a Charge's expiry or settlement instant).
+updateScheduledForById ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Types.Id.Id Domain.Transfer ->
+  m ()
+updateScheduledForById scheduledFor transferId = do
+  now <- getCurrentTime
+  updateWithKV
+    [Se.Set Beam.scheduledFor scheduledFor, Se.Set Beam.updatedAt now]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId transferId)]

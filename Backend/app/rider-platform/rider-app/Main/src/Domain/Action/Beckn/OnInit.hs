@@ -35,9 +35,10 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Safety.Domain.Types.Common as SafetyCommon
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.Person as SLP
+import qualified SharedLogic.RiderPayment.Charge as Charge
+import qualified SharedLogic.RiderPayment.Wallet as Wallet
 import SharedLogic.Utils (generateTwillioCallerIdentity)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -107,7 +108,7 @@ securedDepositAmount booking =
   case booking.bookingDepositAmount of
     Nothing -> pure Nothing
     Just amount -> do
-      holds <- BookingDeposit.findHolds booking.id
+      holds <- Wallet.findHolds Charge.depositHoldRefType booking.id.getId
       pure $ if null holds then Nothing else Just amount
 
 createFareBreakup ::

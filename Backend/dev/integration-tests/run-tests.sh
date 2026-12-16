@@ -60,6 +60,10 @@ RENTAL_DIR="$SCRIPT_DIR/collections/RentalRideFlow"
 SCHEDULED_DIR="$SCRIPT_DIR/collections/ScheduledBookingFlow"
 FLEET_DIR="$SCRIPT_DIR/collections/FleetManagementFlow"
 INTL_ONBOARDING_DIR="$SCRIPT_DIR/collections/InternationalOnboardingFlow"
+# Rider wallet: dues after a declined capture (Helsinki) and the booking deposit on a scheduled rental (Bangalore).
+RIDER_PAYMENT_DIR="$SCRIPT_DIR/collections/RiderPaymentFlow"
+REFUND_REQUEST_DIR="$SCRIPT_DIR/collections/RefundRequestFlow"
+BOOKING_DEPOSIT_DIR="$SCRIPT_DIR/collections/BookingDepositFlow"
 PREF_LOCK_DIR="$SCRIPT_DIR/collections/DriverPreferenceLockFlow"
 SMS_DIR="$SCRIPT_DIR/collections/KaleyraSmsFlow"
 OPHUB_DIR="$SCRIPT_DIR/collections/OperationHubFlow"
@@ -634,6 +638,13 @@ restore_auth_rollouts() {
 
 # ── FRFS Ticket Booking (generic for bus/metro/subway) ──
 
+# The `_suite_env` collection variable of a collection, if it has one (see run_frfs).
+suite_env_of() {
+    python3 -c 'import json,sys
+c=json.load(open(sys.argv[1]))
+print(next((v.get("value","") for v in c.get("variable",[]) if v.get("key")=="_suite_env"),""))' "$1" 2>/dev/null
+}
+
 run_frfs() {
     local flow_dir="$1"
     local flow_label="$2"
@@ -671,6 +682,15 @@ run_frfs() {
             suite_name=$(basename "$f" .json)
 
             if [ -n "$filter_suite" ] && [ "$filter_suite" != "$suite_name" ]; then
+                continue
+            fi
+
+            # A collection pinned to one city (a `_suite_env` collection variable, e.g. NY_Bangalore)
+            # runs only against that city's environment file.
+            local suite_env
+            suite_env=$(suite_env_of "$f")
+            if [ -n "$suite_env" ] && [ "$suite_env" != "$env_name" ]; then
+                echo "  (skip $suite_name: pinned to $suite_env)"
                 continue
             fi
 
@@ -767,6 +787,9 @@ run_rental() { run_frfs "$RENTAL_DIR" "RENTAL" "${1:-}" "${2:-}"; }
 run_scheduled() { run_frfs "$SCHEDULED_DIR" "SCHEDULED BOOKING" "${1:-}" "${2:-}"; }
 run_fleet() { run_frfs "$FLEET_DIR" "FLEET MANAGEMENT" "${1:-}" "${2:-}"; }
 run_intl_onboarding() { run_frfs "$INTL_ONBOARDING_DIR" "INTERNATIONAL ONBOARDING" "${1:-}" "${2:-}"; }
+run_rider_payment() { run_frfs "$RIDER_PAYMENT_DIR" "RIDER PAYMENT" "${1:-}" "${2:-}"; }
+run_refund_request() { run_frfs "$REFUND_REQUEST_DIR" "REFUND REQUEST" "${1:-}" "${2:-}"; }
+run_booking_deposit() { run_frfs "$BOOKING_DEPOSIT_DIR" "BOOKING DEPOSIT" "${1:-}" "${2:-}"; }
 run_pref_locks() { run_frfs "$PREF_LOCK_DIR" "DRIVER PREFERENCE LOCKS" "${1:-}" "${2:-}"; }
 run_sms() {
     echo ""
@@ -920,6 +943,9 @@ show_help() {
     echo "  online              Run online (Stripe) ride booking suites"
     echo "  online-offers       Run online ride discount offer suites"
     echo "  international       Run international (Helsinki) ride booking suites"
+    echo "  rider-payment       Run rider wallet suites (dues after a declined capture; Helsinki)"
+    echo "  refund-request      Run refund request suites (settled fare refunds, cancellation fee; Helsinki)"
+    echo "  booking-deposit     Run the booking deposit suite (scheduled rental deposit; Bangalore)"
     echo "  offline-offers      Run offline ride cashback offer suites"
     echo "  scheduler           Run scheduler job integration tests"
     echo "  easy                Run easy booking ride suites"
@@ -1107,6 +1133,15 @@ case "${1:-}" in
         ;;
     international)
         run_international "${2:-}" "${3:-}"
+        ;;
+    rider-payment)
+        run_rider_payment "${2:-}" "${3:-}"
+        ;;
+    refund-request|refund)
+        run_refund_request "${2:-}" "${3:-}"
+        ;;
+    booking-deposit)
+        run_booking_deposit "${2:-}" "${3:-}"
         ;;
     online-offers)
         run_online_offers "${2:-}" "${3:-}"
