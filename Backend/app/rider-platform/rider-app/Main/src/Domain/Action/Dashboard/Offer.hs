@@ -15,6 +15,8 @@ import qualified Data.Aeson as A
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.PayoutConfig as Fields
 import Environment
 import Kernel.External.Types (Language (..))
 import Kernel.Prelude
@@ -24,6 +26,7 @@ import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getConfigList)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Storage.Queries.Offer as QOffer
 import qualified Lib.Yudhishthira.Tools.Utils as LYUtils
@@ -33,7 +36,7 @@ import SharedLogic.Offer (OfferEligibilityInput)
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import qualified Tools.Fields as Fields
+import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 
 postOfferCreate ::
   ShortId DM.Merchant ->
@@ -46,6 +49,7 @@ postOfferCreate merchantShortId opCity req = do
   validateMinimumAmount req.minimumAmount
   validateMaxApplyCount req.maxApplyCount
   validateValidityWindow req.validFrom req.validTill
+  validateCashbackRedeemWindow merchantOpCity.id req.offerType req.cashbackRedeemWindowInHours
   -- offer codes are unique per city (unique_offer_code_per_city); fail here instead of in the KV drainer
   existingOffer <- QOffer.findByOfferCodeAndCity req.offerCode merchantOpCity.id.getId
   when (isJust existingOffer) $
@@ -74,6 +78,7 @@ postOfferCreate merchantShortId opCity req = do
             isHidden = req.isHidden,
             frequencyType = req.frequencyType,
             maxApplyCount = req.maxApplyCount,
+            cashbackRedeemWindowInHours = req.cashbackRedeemWindowInHours,
             showMilestoneCard = req.showMilestoneCard,
             fixedPriceIncludedCharges = req.fixedPriceIncludedCharges,
             driverRedemptionMethod = req.driverRedemptionMethod,
@@ -95,10 +100,11 @@ postOfferUpdate ::
   Flow APISuccess
 postOfferUpdate merchantShortId opCity offerId req = do
   _merchant <- QM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
-  _merchantOpCity <- CQMOC.findByMerchantIdAndCity _merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> _merchant.id.getId <> "-city-" <> show opCity)
+  merchantOpCity <- CQMOC.findByMerchantIdAndCity _merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> _merchant.id.getId <> "-city-" <> show opCity)
   offer <- QOffer.findById offerId >>= fromMaybeM (InvalidRequest $ "Offer not found: " <> offerId.getId)
   validateMinimumAmount req.minimumAmount
   validateMaxApplyCount req.maxApplyCount
+  validateCashbackRedeemWindow merchantOpCity.id offer.offerType req.cashbackRedeemWindowInHours
   now <- getCurrentTime
   let updatedOffer =
         offer
@@ -117,6 +123,7 @@ postOfferUpdate merchantShortId opCity offerId req = do
             DOffer.isHidden = req.isHidden <|> offer.isHidden,
             DOffer.frequencyType = req.frequencyType <|> offer.frequencyType,
             DOffer.maxApplyCount = req.maxApplyCount <|> offer.maxApplyCount,
+            DOffer.cashbackRedeemWindowInHours = req.cashbackRedeemWindowInHours <|> offer.cashbackRedeemWindowInHours,
             DOffer.showMilestoneCard = req.showMilestoneCard <|> offer.showMilestoneCard,
             DOffer.fixedPriceIncludedCharges = req.fixedPriceIncludedCharges <|> offer.fixedPriceIncludedCharges,
             DOffer.driverRedemptionMethod = req.driverRedemptionMethod <|> offer.driverRedemptionMethod,
@@ -164,6 +171,19 @@ validateDriverMessages driverMessages = do
   when (any (T.null . T.strip) (Map.elems messages)) $ throwError (InvalidRequest "driverMessages cannot have an empty text")
   unless (Map.member (show ENGLISH) messages) $ throwError (InvalidRequest "driverMessages needs an ENGLISH text")
 
+-- | A redeem window is for cashback offers only, and must outlast the delay before the city's
+--   cashback payout job runs, else a rider who already has a VPA loses the cashback unpaid.
+--   The delay is per vehicle category, so the longest one in the city is used.
+validateCashbackRedeemWindow :: Id DMOC.MerchantOperatingCity -> DOffer.OfferType -> Maybe Int -> Flow ()
+validateCashbackRedeemWindow merchantOpCityId offerType mbWindowInHours =
+  whenJust mbWindowInHours $ \windowInHours -> do
+    when (offerType /= DOffer.CASHBACK) $ throwError (InvalidRequest "cashbackRedeemWindowInHours is only for CASHBACK offers")
+    when (windowInHours < 1) $ throwError (InvalidRequest "cashbackRedeemWindowInHours must be at least 1")
+    payoutConfigs <- getConfigList (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing, payoutEntity = Nothing})
+    whenJust (foldr (max . Just . (.scheduleCashbackPayoutAfter)) Nothing payoutConfigs) $ \longestDelay ->
+      when (windowInHours * 3600 <= longestDelay) $
+        throwError (InvalidRequest $ "cashbackRedeemWindowInHours must be longer than the longest cashback payout delay in the city, " <> show longestDelay <> " seconds")
+
 validateValidityWindow :: Maybe UTCTime -> Maybe UTCTime -> Flow ()
 validateValidityWindow mbValidFrom mbValidTill =
   when (fromMaybe False ((>=) <$> mbValidFrom <*> mbValidTill)) $
@@ -203,6 +223,7 @@ mkOfferResp offer =
       isHidden = offer.isHidden,
       frequencyType = offer.frequencyType,
       maxApplyCount = offer.maxApplyCount,
+      cashbackRedeemWindowInHours = offer.cashbackRedeemWindowInHours,
       showMilestoneCard = offer.showMilestoneCard,
       fixedPriceIncludedCharges = offer.fixedPriceIncludedCharges,
       driverRedemptionMethod = offer.driverRedemptionMethod,

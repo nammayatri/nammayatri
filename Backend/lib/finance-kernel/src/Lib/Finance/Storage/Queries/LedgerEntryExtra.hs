@@ -199,3 +199,23 @@ findByAccountsWithConcernedIndividual accountIds referenceTypes mbFrom mbTo limi
     (Se.Desc Beam.timestamp)
     limit
     offset
+
+-- | Forfeited entries of one reference type credited to an account (e.g. expired offer
+--   cashback on a rider wallet), most recently forfeited first.
+findForfeitedByToAccountAndReferenceType ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  Text ->
+  Maybe Int ->
+  m [Domain.LedgerEntry]
+findForfeitedByToAccountAndReferenceType accountId referenceType limit =
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Is Beam.toAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+          Se.Is Beam.referenceType $ Se.Eq referenceType,
+          Se.Is Beam.settlementStatus $ Se.Eq (Just Domain.FORFEITED)
+        ]
+    ]
+    (Se.Desc Beam.settlementTimestamp)
+    limit
+    Nothing

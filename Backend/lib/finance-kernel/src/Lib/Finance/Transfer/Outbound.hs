@@ -35,7 +35,7 @@ import qualified Lib.Finance.Domain.Types.Transfer as DT
 import Lib.Finance.Error.Types
 import Lib.Finance.FinanceM (AccountRole (..), FinanceCtx (..), transferInProcessing)
 import Lib.Finance.Ledger.PayoutSettlement (PayoutLedgerRefs (..), PayoutOutcome (..), RunFinance, findActivePayoutHold, settlePayoutLedger)
-import Lib.Finance.Ledger.Service (createReversal, markEntriesAsClaimed, markEntriesAsProcessing, markEntriesAsUnsettled)
+import Lib.Finance.Ledger.Service (createReversal, markEntriesAsClaimed, markEntriesAsProcessing, releaseFailedPayoutEntries)
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.Account as QAccount
 import qualified Lib.Finance.Storage.Queries.Transfer as QT
@@ -277,7 +277,7 @@ initiateTransferOutWithAccrual runFinance rail mbAccrual spec
       giveBack <- settlePayoutLedger runFinance spec.ledgerRefs spec.ctx transfer.amount spec.holdLedgerMetadata (PayoutFailed code)
       case giveBack of
         Right _ -> do
-          markEntriesAsUnsettled covered
+          releaseFailedPayoutEntries covered
           QTE.updateStatusById DT.FAILED Nothing (Just code) transfer.id
         Left err ->
           -- hold exists but could not be reversed: ops must resolve, never silently drop
@@ -301,7 +301,7 @@ initiateTransferOutWithAccrual runFinance rail mbAccrual spec
       case result of
         RailRejected reason -> do
           -- nothing was sent and no hold exists yet: plain failure
-          markEntriesAsUnsettled covered
+          releaseFailedPayoutEntries covered
           QTE.updateStatusById DT.FAILED Nothing (Just reason) transfer.id
         other -> do
           -- the partner may have the money in motion: always park it
@@ -310,7 +310,7 @@ initiateTransferOutWithAccrual runFinance rail mbAccrual spec
             Left err -> case other of
               -- recorded locally only (bulk): nothing was sent, so fail it and free the entries
               RailQueued oid rawStatus -> do
-                markEntriesAsUnsettled covered
+                releaseFailedPayoutEntries covered
                 -- no rail order id on the row: nothing was sent, so it must not count toward the daily cap
                 QTE.updateStatusById DT.FAILED (Just rawStatus) (Just ("HOLD_FAILED: " <> show err <> " (queued order " <> oid <> ")")) transfer.id
               _ -> do

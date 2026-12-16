@@ -172,5 +172,6 @@ consumeCancellationRideCredit booking ride consumeAmount transporterConfig
                   payoutOrderId = Nothing,
                   d2cReferralEarnings = Nothing,
                   d2dReferralEarnings = Nothing,
+                  cashbackRedeemBy = Nothing,
                   dailyStatsId = Nothing
                 }

@@ -47,3 +47,8 @@ ALTER TABLE atlas_app.payout_config ADD COLUMN payout_status_check_interval inte
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.payout_config ADD COLUMN d2r_referred_by_reward_amount double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.payout_config ADD COLUMN cashback_redeem_window_in_hours integer ;
