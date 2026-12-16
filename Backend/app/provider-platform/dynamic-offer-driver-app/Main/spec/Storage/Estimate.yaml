@@ -100,6 +100,17 @@ Estimate:
     sqlType:
       farePolicyId: character varying(36)
       tipOptions: integer[]
+      businessDiscount: double precision # numeric
+      commissionCharges: double precision # numeric
+      driverExtraFeeDefaultStepFee: double precision # numeric
+      driverExtraFeeMaxFee: double precision # numeric
+      driverExtraFeeMinFee: double precision # numeric
+      driverExtraFeeStepFee: double precision # numeric
+      maxFareAmount: double precision # numeric
+      minFareAmount: double precision # numeric
+      negativeFareSuggestion: double precision # numeric
+      personalDiscount: double precision # numeric
+      smartTipSuggestion: double precision # numeric
 
     beamType:
       updatedAt: Maybe UTCTime

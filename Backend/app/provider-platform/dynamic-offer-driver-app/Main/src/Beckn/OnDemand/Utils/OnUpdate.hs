@@ -23,7 +23,6 @@ import BecknV2.OnDemand.Tags ((~=), (~=?))
 import qualified BecknV2.OnDemand.Tags as Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import BecknV2.OnDemand.Utils.Payment
-import BecknV2.RSF.Utils (roundToPaise)
 import qualified Data.Text as T
 import Domain.Types
 import qualified Domain.Types.BecknConfig as DBC
@@ -79,9 +78,7 @@ mkRideCompletedQuote isValueAddNP ride fareParams = do
         quotationTtl = Nothing
       }
   where
-    -- Prices go on the wire rounded to paise: the fare can carry binary noise from a Double on its way here
-    -- (a KV read returns numbers through JSON as Double), and highPrecMoneyToText prints every digit it gets.
-    moneyToText = highPrecMoneyToText . roundToPaise
+    moneyToText = highPrecMoneyToText . roundAmountByCurrency ride.currency
 
     mkPrice' currency val =
       Spec.Price

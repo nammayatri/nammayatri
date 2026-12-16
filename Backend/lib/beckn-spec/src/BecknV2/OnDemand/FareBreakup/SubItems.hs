@@ -17,7 +17,7 @@ import Data.Ord (Down (..))
 import qualified Data.Text as T
 import Kernel.Prelude
 import Kernel.Types.Common (Currency, HighPrecMoney, PriceAPIEntity)
-import Kernel.Types.Price (getAccuracy, roundAmountByCurrency')
+import Kernel.Types.Price (getAccuracy, roundAmountByCurrency)
 
 data FareBreakupNode tag = FareBreakupNode
   { key :: Text,
@@ -87,7 +87,7 @@ maxDepth = 4
 
 computeFareBreakupLines :: Ord tag => Currency -> [FareBreakupNode tag] -> Map.Map tag HighPrecMoney -> [FareBreakupLine]
 computeFareBreakupLines currency configuredSubItems amounts =
-  pruneLines (apportionLines unit (roundAmountByCurrency' currency exactTotal) exactLines)
+  pruneLines (apportionLines unit (roundAmountByCurrency currency exactTotal) exactLines)
   where
     unit = 1 / 10 ^ getAccuracy currency
     exactLines = map (exactLine amounts) (snd (resolveFirstOccurrences 1 [] configuredSubItems))

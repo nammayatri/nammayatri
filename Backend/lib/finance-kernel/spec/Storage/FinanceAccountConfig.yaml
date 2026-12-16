@@ -55,8 +55,8 @@ FinanceAccountConfig:
     updatedAt: UTCTime
 
   sqlType:
-    minRetainedBalance: numeric(30,2)
-    minTransferOutAmount: numeric(30,2)
+    minRetainedBalance: numeric(30,2) # numeric
+    minTransferOutAmount: numeric(30,2) # numeric
     redeemableCutoff: "json"
     transferOutFee: "json"
 
