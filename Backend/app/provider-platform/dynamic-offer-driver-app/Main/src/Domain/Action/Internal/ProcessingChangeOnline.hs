@@ -218,6 +218,7 @@ updateOnlineDuration driverId transporterConfig driverInfo now onlineDurationCal
           { id,
             driverId,
             totalEarnings = 0.0,
+            totalGrossEarnings = 0.0,
             numRides = 0,
             totalDistance = 0,
             tollCharges = 0.0,

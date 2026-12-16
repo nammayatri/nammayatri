@@ -259,6 +259,7 @@ instance HideSecrets MMICfgUpdateReq where
 
 data OSRMCfgUpdateReq = OSRMCfgUpdateReq
   { osrmUrl :: BaseUrl,
+    osrmPermissiveUrl :: Maybe BaseUrl,
     radiusDeviation :: Maybe Meters,
     radiusDeviationWithUnit :: Maybe Distance,
     trafficConfig :: Maybe OSRMTrafficCfgUpdateReq

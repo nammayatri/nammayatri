@@ -42,6 +42,7 @@ data DailyStats = DailyStats
     tollCharges :: Kernel.Types.Common.HighPrecMoney,
     totalDistance :: Kernel.Types.Common.Meters,
     totalEarnings :: Kernel.Types.Common.HighPrecMoney,
+    totalGrossEarnings :: Kernel.Types.Common.HighPrecMoney,
     totalRideTime :: Kernel.Types.Common.Seconds,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime

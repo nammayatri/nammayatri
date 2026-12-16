@@ -14,6 +14,7 @@
 
 module Lib.DriverScore
   ( driverScoreEventHandler,
+    rideNetEarnings,
   )
 where
 
@@ -228,7 +229,7 @@ eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
           TM.notifyMarketingEvents driverId driver'.deviceToken (TM.FIRST_RIDE_COMPLETED) (Just vehicleCategory) (MerchantOperatingCityId merchantOpCityId) [TM.FIREBASE]
           fork "track driver first ride event" $
             ET.trackEvent merchantOpCityId $ ET.DriverFirstRideCompleted driverId.getId (Just (show vehicleCategory))
-    (incrementTotalEarningsBy, incrementBonusEarningsBy, incrementLateNightTripsCountBy, overallPickupCharges) <- do
+    (incrementTotalEarningsBy, incrementGrossEarningsBy, incrementBonusEarningsBy, incrementLateNightTripsCountBy, overallPickupCharges) <- do
       if isNotBackFilled driverStats
         then do
           allRides <- B.runInReplica $ RQ.findAllRidesByDriverId driverId
@@ -236,6 +237,7 @@ eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
           let completedRides = filter ((== DR.COMPLETED) . (.status)) allRides
               farePramIds = mapMaybe (.fareParametersId) completedRides
           totalEarnings <- sum <$> forM completedRides (\r -> (`rideNetEarnings` r) . join <$> forM r.fareParametersId (B.runInReplica . FPQ.findById))
+          let totalGrossEarnings = sum (map (fromMaybe 0 . (.fare)) completedRides)
           driverSelectedFareEarnings <- B.runInReplica $ FPQ.findDriverSelectedFareEarnings farePramIds
           -- driverSelectedFareEarnings <- FPQ.findDriverSelectedFareEarnings farePramIds
           customerExtraFeeEarnings <- B.runInReplica $ FPQ.findCustomerExtraFees farePramIds
@@ -244,15 +246,15 @@ eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
           incrementLateNightTripsCountBy <- B.runInReplica $ FPQ.findAllLateNightRides farePramIds
           -- incrementLateNightTripsCountBy <- FPQ.findAllLateNightRides farePramIds
           deadKmFare <- B.runInReplica $ FPPDQ.findDeadKmFareEarnings farePramIds
-          pure (totalEarnings, incrementBonusEarningsBy, incrementLateNightTripsCountBy, deadKmFare)
+          pure (totalEarnings, totalGrossEarnings, incrementBonusEarningsBy, incrementLateNightTripsCountBy, deadKmFare)
         else do
           mbBooking <- B.runInReplica $ BQ.findById ride.bookingId
           -- mbBooking <- BQ.findById ride.bookingId
           let incrementBonusEarningsBy = fromMaybe 0.0 $ (\booking' -> Just $ fromMaybe 0.0 booking'.fareParams.driverSelectedFare + fromMaybe 0.0 booking'.fareParams.customerExtraFee) =<< mbBooking
           incrementLateNightTripsCountBy <- isLateNightRide fareParameter
-          pure (rideNetEarnings fareParameter ride, incrementBonusEarningsBy, incrementLateNightTripsCountBy, 10)
+          pure (rideNetEarnings fareParameter ride, fromMaybe 0 ride.fare, incrementBonusEarningsBy, incrementLateNightTripsCountBy, 10)
     -- Esq.runNoTransaction $ do
-    DSQ.incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast driverId) incrementTotalEarningsBy (incrementBonusEarningsBy + overallPickupCharges) incrementLateNightTripsCountBy
+    DSQ.incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast driverId) incrementTotalEarningsBy incrementGrossEarningsBy (incrementBonusEarningsBy + overallPickupCharges) incrementLateNightTripsCountBy
 
     -- for extra fare mitigation --
     -- DEPRECATED: the old extra-fare system. Its counter still runs, but issueBreachMitigation is switched off
@@ -299,6 +301,7 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
               { id = id,
                 driverId = driverId,
                 totalEarnings = rideNetEarnings fareParameter ride,
+                totalGrossEarnings = fromMaybe 0 ride.fare,
                 numRides = 1,
                 totalDistance = fromMaybe 0 ride.chargeableDistance,
                 merchantLocalDate = utctDay localTime,
@@ -329,13 +332,14 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
       SQDS.create dailyStatsOfDriver'
     Just dailyStats -> do
       let totalEarnings = dailyStats.totalEarnings + rideNetEarnings fareParameter ride
+          totalGrossEarnings = dailyStats.totalGrossEarnings + fromMaybe 0 ride.fare
           numRides = dailyStats.numRides + 1
           totalDistance = dailyStats.totalDistance + fromMaybe 0 ride.chargeableDistance
           merchantLocalDate = utctDay localTime
           tollCharges = dailyStats.tollCharges + fromMaybe 0.0 ride.tollCharges
           bonusEarnings = dailyStats.bonusEarnings + fromMaybe 0.0 (fareParameter >>= (.driverSelectedFare)) + fromMaybe 0.0 (fareParameter >>= (.customerExtraFee)) + fromMaybe 0.0 deadKmFares
           totalRideDuration = dailyStats.totalRideTime + rideDuration
-      SQDS.updateByDriverId totalEarnings numRides totalDistance tollCharges bonusEarnings totalRideDuration driverId merchantLocalDate
+      SQDS.updateByDriverId totalEarnings totalGrossEarnings numRides totalDistance tollCharges bonusEarnings totalRideDuration driverId merchantLocalDate
 
 rideNetEarnings :: Maybe FareParameters -> DR.Ride -> HighPrecMoney
 rideNetEarnings mbFareParams ride =
@@ -366,6 +370,7 @@ createDriverStat currency distanceUnit driverId = do
             idleSince = now,
             totalRides = length completedRides,
             totalEarnings = totalEarnings,
+            totalGrossEarnings = sum (map (fromMaybe 0 . (.fare)) completedRides),
             bonusEarned = driverSelectedFare + customerExtraFee + deadKmFare,
             lateNightTrips = lateNightTripsCount,
             earningsMissed = missedEarnings,
@@ -383,6 +388,7 @@ createDriverStat currency distanceUnit driverId = do
             isValidRating = Just False,
             totalPayoutEarnings = 0.0,
             totalIncentiveJourneyEarnings = 0.0,
+            totalTipAmount = sum (map (fromMaybe 0 . (.tipAmount)) completedRides),
             totalPayoutAmountPaid = Nothing,
             totalValidActivatedRides = 0,
             totalReferralCounts = 0,

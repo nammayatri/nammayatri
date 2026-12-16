@@ -563,6 +563,8 @@ data RideFinanceInfoFare = RideFinanceInfoFare
     fareBeforeDiscountActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     discountActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     grossActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    driverGrossEstimated :: Kernel.Types.Common.PriceAPIEntity,
+    driverGrossActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     netEstimated :: Kernel.Types.Common.PriceAPIEntity,
     netActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     amountToCollectInCash :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,

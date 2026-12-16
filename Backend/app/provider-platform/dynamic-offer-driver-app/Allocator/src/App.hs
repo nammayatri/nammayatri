@@ -79,6 +79,7 @@ import SharedLogic.Allocator.Jobs.Payout.DriverReferralPayout (sendDriverReferra
 import SharedLogic.Allocator.Jobs.Payout.PayoutStatusCheck (payoutStatusCheckJob)
 import SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout (sendScheduledBatchPayout)
 import SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout (sendSpecialZonePayout)
+import SharedLogic.Allocator.Jobs.Payout.WalletPayoutRetry (runWalletPayoutRetry)
 import SharedLogic.Allocator.Jobs.PickupProgress.CheckDriverPickupProgress (checkDriverPickupProgress)
 import SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy (applyPreferencePolicyJob)
 import SharedLogic.Allocator.Jobs.Reconciliation.Reconciliation (runReconciliationJob)
@@ -192,6 +193,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env sendScheduledBatchPayout
           & putJobHandlerInListWrapper flowRt env payoutStatusCheckJob
           & putJobHandlerInListWrapper flowRt env runBulkPayoutStatusCheck
+          & putJobHandlerInListWrapper flowRt env runWalletPayoutRetry
           & putJobHandlerInListWrapper flowRt env runReconciliationJob
           & putJobHandlerInListWrapper flowRt env runReconciliationSchedulerJob
           & putJobHandlerInListWrapper flowRt env runReconciliationSweepJob

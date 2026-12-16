@@ -50,7 +50,13 @@ getRideGetCancellationReasons (mbDriverId, _merchantId, _merchantOpCityId) rideI
 
   -- Keep rows whose JsonLogic eligibilityLogic passes for this ride's stage; no eligibilityLogic = always shown.
   -- Fail-open: a malformed rule must not hide a reason (runLogics collects errors instead of throwing).
-  let logicContext = A.object ["driverArrived" A..= isJust ride.driverArrivalTime]
+  now <- getCurrentTime
+  let driverWaitingTime = ride.driverArrivalTime <&> \arrivalTime -> (round (diffUTCTime now arrivalTime) :: Int)
+      logicContext =
+        A.object
+          [ "driverArrived" A..= isJust ride.driverArrivalTime,
+            "driverWaitingTime" A..= driverWaitingTime
+          ]
   visibleEntries <- flip filterM messageEntries $ \entry ->
     case entry.eligibilityLogic of
       Nothing -> pure True

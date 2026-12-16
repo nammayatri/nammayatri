@@ -134,3 +134,13 @@ ALTER TABLE atlas_driver_offer_bpp.driver_stats ADD COLUMN d2c_referral_count in
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.driver_stats ADD COLUMN total_incentive_journey_earnings double precision  default 0;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_stats ADD COLUMN total_gross_earnings double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_stats ADD COLUMN total_tip_amount double precision ;

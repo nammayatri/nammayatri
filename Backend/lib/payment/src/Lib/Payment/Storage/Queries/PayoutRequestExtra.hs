@@ -5,6 +5,7 @@ module Lib.Payment.Storage.Queries.PayoutRequestExtra where
 import Kernel.Beam.Functions
 import Kernel.Prelude
 import Kernel.Types.Id (getId)
+import Lib.Payment.Domain.Types.Common (EntityName)
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import Lib.Payment.Domain.Types.PayoutRequest
 import Lib.Payment.Storage.Beam.BeamFlow
@@ -72,3 +73,25 @@ findExcludedByMocAndTime mocId mbFrom mbTo limit offset =
     (Se.Desc Beam.createdAt)
     limit
     offset
+
+findRetryingByCityAndEntity ::
+  BeamFlow m r =>
+  Text ->
+  EntityName ->
+  Maybe Text ->
+  Int ->
+  Maybe Int ->
+  m [PayoutRequest]
+findRetryingByCityAndEntity merchantOperatingCityId entityName mbAfterId limit mbOffset =
+  findAllWithOptionsKV
+    [ Se.And
+        ( [ Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOperatingCityId,
+            Se.Is Beam.status $ Se.Eq RETRYING,
+            Se.Is Beam.entityName $ Se.Eq (Just entityName)
+          ]
+            <> [Se.Is Beam.id $ Se.GreaterThan afterId | Just afterId <- [mbAfterId]]
+        )
+    ]
+    (Se.Asc Beam.id)
+    (Just limit)
+    mbOffset
