@@ -862,7 +862,7 @@ createNewBookingAndTriggerInit partnerOrg (personId, token) req = do
   redisLockSearchId <- Redis.tryLockRedis lockKey 10
   if not redisLockSearchId
     then throwError $ RedisLockStillProcessing lockKey
-    else do
+    else flip finally (Redis.unlockRedis lockKey) $ do
       QSearch.updateRiderIdById personId req.searchId
       let isEventOngoing = fromMaybe False frfsConfig.isEventOngoing
       stats <- B.runInMasterDbAndRedis $ QPStats.findByPersonId personId >>= fromMaybeM (PersonStatsNotFound personId.getId)
@@ -880,7 +880,6 @@ createNewBookingAndTriggerInit partnerOrg (personId, token) req = do
               updatedQuoteCategories
       bookingRes <- postFrfsQuoteV2ConfirmUtil (Just personId, fromStation.merchantId) (quote {DFRFSQuote.riderId = personId}) selectedQuoteCategories Nothing Nothing Nothing (Just False) integratedBPPConfig Nothing Nothing Nothing Nothing Nothing False
       let body = UpsertPersonAndQuoteConfirmResBody {bookingInfo = bookingRes, token}
-      Redis.unlockRedis lockKey
       return
         UpsertPersonAndQuoteConfirmRes
           { body = Just body,

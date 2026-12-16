@@ -17,12 +17,13 @@ import qualified Domain.Types.Route as Fields
 import Domain.Utils (mapConcurrently)
 import qualified ExternalBPP.ExternalAPI.CallAPI as CallAPI
 import qualified ExternalBPP.Flow.Fare as Fare
+import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.External.MasterCloudForward (HasMasterCloudForwarder)
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Esqueleto.Config as DB
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
-import Kernel.Types.Error (GenericError (InvalidRequest))
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import qualified Lib.JourneyModule.Utils as JMU
 import SharedLogic.FRFSUtils
@@ -101,7 +102,7 @@ buildCrisViaRouteQuotes merchant merchantOperatingCity integratedBPPConfig searc
       (concat <$> mapConcurrently buildRouteQuoteSafely (sortRoutes bestFarePerJourney))
       ("crisViaRoutes:buildQuotes search: " <> searchReq.id.getId <> " journeys: " <> show (length bestFarePerJourney))
   when (null quotes) $
-    throwError $ InvalidRequest ("No CRIS routes found between " <> searchReq.fromStationCode <> " and " <> searchReq.toStationCode)
+    throwError $ RouteMappingNotFound ("No CRIS routes found between " <> searchReq.fromStationCode <> " and " <> searchReq.toStationCode)
   return quotes
   where
     mkStopPath fareDetails = dropAdjacentDuplicates $ [searchReq.fromStationCode] <> splitVia fareDetails.via <> [searchReq.toStationCode]
@@ -154,9 +155,42 @@ buildCrisViaRouteQuotes merchant merchantOperatingCity integratedBPPConfig searc
         routeCodes <- JMU.getRouteCodesFromTo fromCode toCode integratedBPPConfig
         when (null routeCodes) $
           logInfo $ "CRIS path " <> show stopPath <> " for search " <> searchReq.id.getId <> ": no route between " <> fromCode <> " and " <> toCode <> ", treating as walk"
-        return (CrisSegment fromCode toCode <$> listToMaybe routeCodes)
-      let segments = collapseSameRoute (catMaybes perSegment)
-      return $ if null segments then Nothing else Just segments
+        return ((fromCode, toCode), CrisSegment fromCode toCode <$> listToMaybe routeCodes)
+      let segments = collapseSameRoute (mapMaybe snd perSegment)
+          walkGaps = [stopPair | (stopPair, Nothing) <- perSegment]
+      if null segments
+        then do
+          logInfo $ "Dropping CRIS via path " <> show stopPath <> " for search " <> searchReq.id.getId <> ", no stop pair on it has a route"
+          return Nothing
+        else do
+          mbLongWalkGap <- findLongWalkGap walkGaps
+          case mbLongWalkGap of
+            Just ((fromCode, toCode), mbDistance) -> do
+              logInfo $ "Dropping CRIS via path " <> show stopPath <> " for search " <> searchReq.id.getId <> ", walk between " <> fromCode <> " and " <> toCode <> " is " <> maybe "of unknown length" (\walkMeters -> show walkMeters <> " m") mbDistance <> ", threshold " <> show walkThreshold <> " m"
+              return Nothing
+            Nothing -> return (Just segments)
+
+    findLongWalkGap [] = return Nothing
+    findLongWalkGap (stopPair@(fromCode, toCode) : rest) = do
+      mbDistance <- walkDistance fromCode toCode
+      if isJust mbDistance && mbDistance < Just (HighPrecMeters walkThreshold)
+        then findLongWalkGap rest
+        else return (Just (stopPair, mbDistance))
+
+    walkDistance fromCode toCode = do
+      mbFromStop <- OTPRest.getStationByGtfsIdAndStopCode fromCode integratedBPPConfig
+      mbToStop <- OTPRest.getStationByGtfsIdAndStopCode toCode integratedBPPConfig
+      return $ case (mbFromStop >>= (.lat), mbFromStop >>= (.lon), mbToStop >>= (.lat), mbToStop >>= (.lon)) of
+        (Just fromLat, Just fromLon, Just toLat, Just toLon) -> Just $ distanceBetweenInMeters (LatLong fromLat fromLon) (LatLong toLat toLon)
+        _ -> Nothing
+
+    walkThreshold =
+      fromMaybe
+        1000
+        ( case integratedBPPConfig.providerConfig of
+            CRIS crisConfig -> fromIntegral <$> crisConfig.singleModeWalkThreshold
+            _ -> Nothing
+        )
 
     collapseSameRoute (leg : nextLeg : rest)
       | leg.routeCode == nextLeg.routeCode && leg.toStopCode == nextLeg.fromStopCode = collapseSameRoute (CrisSegment leg.fromStopCode nextLeg.toStopCode leg.routeCode : rest)
