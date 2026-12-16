@@ -120,9 +120,7 @@ cancel merchant merchantOperatingCity bapConfig cancellationType initiator enfor
         unless (booking.status == DFRFSTicketBooking.CONFIRMED) $ throwError (InvalidRequest $ "Operator cancellation during incorrect status: " <> show booking.status)
       -- Technical cancels legitimately target a booking already marked FAILED (OnConfirm's expiry path
       -- and onConfirmFailure both fire one), so only UserInitiated is guarded here.
-      UserInitiated ->
-        unless (booking.status == DFRFSTicketBooking.CONFIRMED) $ throwError (InvalidRequest $ "Cancellation during incorrect status: " <> show booking.status)
-      Technical -> pure ()
+      _ -> pure ()
     when (cancellationType == Spec.SOFT_CANCEL) $
       unless (booking.status == DFRFSTicketBooking.CONFIRMED) $ throwError (InvalidRequest $ "Cancellation during incorrect status: " <> show booking.status)
     -- Must stay last of the gates, and enforceCap must stay False on the journey path or route edits
