@@ -698,7 +698,7 @@ planningMessage = "The shuttle routes are still being planned; they will show in
 
 -- | Bumped whenever the planner changes, so a plan cached by an older planner is not used.
 planVersion :: Text
-planVersion = "v39"
+planVersion = "v40"
 
 -- | The version of what is kept beside the plans (the sessions and the saved base): a new planner leaves them as they are.
 plannerVersion :: Text
@@ -767,9 +767,15 @@ planEachWay config merchantOperatingCity planner slots trafficFor company riders
               (own, tooFar) <- if null alone then pure ([], []) else inTime lim {RP.limitSeats = lim.limitAutoSeats, RP.limitMinSeats = 1} (\l -> RP.fillShuttlesWith l (matrixOf morning) kind (thoseOf alone))
               let straight = [([p], ids) | (p, rids) <- Map.toList (Map.fromListWith (flip (<>)) [(p, [rid]) | (p, rid) <- thoseOf tooFar]), ids <- chunksOf (max 1 planner.seats) rids]
               unless (null alone) $ logInfo ("Corporate shuttle: " <> company.name <> ": " <> show (length alone) <> " riders " <> show kind <> " with nobody to share with, in autos of their own")
-              pure ((morning, wave), kind, shared <> own <> straight)
-            let shuttlesOf = [((kind, ns), (slot, ids)) | (slot, kind, shs) <- filled, (ns, ids) <- shs]
+              -- a vehicle for one only for whom no other run can take, however much longer the rest ride for it (within
+              -- loneRideExtraSecs)
+              let apartYet = shared <> own <> straight
+                  together = RP.shareLoneRides lim {RP.limitExtraSecs = planner.rules.loneRideExtraSecs} (matrixOf morning) kind slotRiders apartYet
+              pure ((morning, wave), kind, together, [ps | (ps, _) <- together, ps `notElem` map fst apartYet])
+            let shuttlesOf = [((kind, ns), (slot, ids)) | (slot, kind, shs, _) <- filled, (ns, ids) <- shs]
                 routes = Map.toList (Map.fromListWith (flip (<>)) [(k, [v]) | (k, v) <- shuttlesOf])
+                -- the routes someone who would be alone shares: their riders may ride loneRideExtraSecs longer
+                forLone = Set.fromList [(kind, ps) | (_, kind, _, stretched) <- filled, ps <- stretched]
             -- every stop onto the way its shuttle drives anyway (the routes to the office first): no turning into a road for a
             -- stop and back; then named where it is
             placedAt <- onTheWay planner trafficFor merchantOperatingCity nodes homesAt [(kind == RP.ToOffice, RP.nodesOf kind ps) | ((kind, ps), _) <- sortOn (\((kind, _), _) -> kind /= RP.ToOffice) routes]
@@ -785,7 +791,9 @@ planEachWay config merchantOperatingCity planner slots trafficFor company riders
                     let rideOf k = if kind == RP.ToOffice then fromMaybe 0 (lastMay offsets) - fromMaybe 0 (listToMaybe (drop k offsets)) else fromMaybe 0 (listToMaybe (drop (k + 1) offsets))
                     fmap catMaybes . forM (zip [0 ..] ps) $ \(k, p) -> do
                       straight <- fromMaybe 0 . lastMay <$> minutesThrough kind (RP.nodesOf kind [p])
-                      pure (if fromIntegral (rideOf k) - wait > (fromIntegral straight - wait) * (1 + planner.rules.extraRideShare) + 1 then Just p else Nothing)
+                      let direct = fromIntegral straight - wait
+                          longest = max (direct * (1 + planner.rules.extraRideShare)) (if Set.member (kind, ps) forLone then direct + planner.rules.loneRideExtraSecs / 60 else 0)
+                      pure (if fromIntegral (rideOf k) - wait > longest + 1 then Just p else Nothing)
             late <- filter (not . null . snd) <$> forM (map fst routes) (\route -> (route,) <$> ridingTooLong route)
             if null late
               then pure (routes, placedAt)
@@ -2408,8 +2416,12 @@ planView planner cfg planName base plan sources legs =
       ShuttleInterestAPI.metrics = metrics
     }
   where
-    -- a trip of two or three riders goes by auto, a fuller one by shuttle
-    seatsFor n = if n <= planner.autoSeats then planner.autoSeats else dynamicSeatsOf cfg
+    -- the smallest vehicle that seats the trip's riders: an auto, a sedan (the fewest riders a shuttle runs with), else
+    -- an SUV
+    seatsFor n
+      | n <= planner.autoSeats = planner.autoSeats
+      | n <= planner.minSeats = planner.minSeats
+      | otherwise = dynamicSeatsOf cfg
     baseByCode = Map.fromList [(r.routeCode, r) | (r, _) <- base]
     stopCodes r = [st.stopCode | st <- r.stops, not st.isOffice]
     -- the base routes each plan route came from
@@ -2675,7 +2687,8 @@ dynamicRoutePlan cfg config merchantOperatingCity day dir full isComing fixedRou
         (shs, leftOver) <- inTime lim (\l -> RP.fillWithAutos l matrix kind ridersIn)
         -- whoever no shuttle or auto took still rides, in an auto of their own: still their own stop and slot
         (shs2, left2) <- inTime lim {RP.limitSeats = lim.limitAutoSeats, RP.limitMinSeats = 1} (\l -> RP.fillShuttlesWith l matrix kind [(p, rider) | (p, rider) <- ridersIn, rider `elem` leftOver])
-        pure grp {grpShuttles = shs <> shs2, grpLeft = left2}
+        -- but only when no other run can take them
+        pure grp {grpShuttles = RP.shareLoneRides lim {RP.limitExtraSecs = planner.rules.loneRideExtraSecs} matrix kind ridersIn (shs <> shs2), grpLeft = left2}
   -- a rider DR could not seat at all keeps their fixed route
   let fallback = nubOrd (concatMap (.grpLeft) solved)
       fallbackSet = Set.fromList fallback

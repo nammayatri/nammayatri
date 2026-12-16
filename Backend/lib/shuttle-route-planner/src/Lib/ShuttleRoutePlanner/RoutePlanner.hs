@@ -5,7 +5,8 @@
 --   road class     a road point's class from the speed the road network holds for it (roadClassOf), never its name
 --   shuttles       each slot's riders fill shuttles each way within the seats and the ride time (fillShuttlesWith: a greedy
 --                  fill and Clarke-Wright savings, the better kept; moves and swaps between shuttles; VND orders the
---                  stops), then autos take who is left (fillWithAutos)
+--                  stops), then autos take who is left (fillWithAutos); someone alone shares whenever any run can take
+--                  them (shareLoneRides)
 --   slots          the two half-hour slots each way that best fit everyone's times (twoSlots)
 --   FR / DR        a session's fixed routes keep the base routes; its dynamic routes fill the shuttles again
 --                  (fillWithAutos) within the same limits (SessionReplanConfig); a stop added to a route goes where it
@@ -27,6 +28,7 @@ module Lib.ShuttleRoutePlanner.RoutePlanner
     pathSecs,
     fillShuttlesWith,
     fillWithAutos,
+    shareLoneRides,
     PlannerLimits (..),
     withinBuffer,
     straightOn,
@@ -363,8 +365,47 @@ fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
           cost rest <= lim.limitMaxRideSecs
       ]
 
--- | Every rider on these pickup points rides at most limitExtraRide (a share of the drive) longer than driving there straight, the waits at
--- the other stops on the way included (their own stop's wait is not riding). A loop is not checked.
+-- | The runs with as few riders alone as can be: someone with a run to themselves joins another run with a free seat, or
+-- someone from another run comes along with them (whoever that leaves alone joins a run in turn), whichever drives least,
+-- until nobody alone can share. Within the limits given: the caller allows more extra ride here (limitExtraSecs) than
+-- when the shuttles are filled. A vehicle for one is left only for whom no run can take.
+shareLoneRides :: PlannerLimits -> Matrix -> RouteKind -> [(Int, Text)] -> [([Int], [Text])] -> [([Int], [Text])]
+shareLoneRides lim m kind riders runs = case sortOn driving (concatMap (uncurry shared) (picks runs)) of
+  best : _ -> shareLoneRides lim m kind riders best
+  [] -> runs
+  where
+    pointOf = Map.fromList [(r, p) | (p, r) <- riders]
+    cost = rideSecs lim m kind
+    driving = sum . map ((+ routeFixedSecs) . cost . fst)
+    fits ps = cost ps <= lim.limitMaxRideSecs && withinBuffer lim m kind ps && straightOn m kind ps
+    -- each of them with the others
+    picks xs = [(x, take i xs <> drop (i + 1) xs) | (i, x) <- zip [0 ..] xs]
+    -- every way the run's only rider shares: each leaves fewer riders alone
+    shared run others = case snd run of
+      [_] -> joined run others <> broughtAlong run others
+      _ -> []
+    joined run others = [run' : rest | r <- snd run, (other, rest) <- picks others, Just run' <- [with r other]]
+    broughtAlong run others =
+      [ pair : rest'
+        | (other@(_, ids), rest) <- picks others,
+          length ids > 1,
+          x <- ids,
+          Just pair <- [with x run],
+          let others' = without x other,
+          rest' <- if length ids == 2 then joined others' rest else [others' : rest | fits (fst others')]
+      ]
+    -- the run with the rider on it too, their stop where it adds the least
+    with r (ps, ids) = do
+      p <- Map.lookup r pointOf
+      guard (length ids < lim.limitSeats)
+      ps' <- listToMaybe (sortOn cost (filter fits (if p `elem` ps then [ps] else [take k ps <> [p] <> drop k ps | k <- [0 .. length ps]])))
+      pure (ps', ids <> [r])
+    without x (ps, ids) =
+      let ids' = filter (/= x) ids
+       in (filter (`elem` mapMaybe (`Map.lookup` pointOf) ids') ps, ids')
+
+-- | Every rider on these pickup points rides at most limitExtraRide (a share of the drive), or limitExtraSecs when that is more, longer
+-- than driving there straight, the waits at the other stops on the way included (their own stop's wait is not riding). A loop is not checked.
 withinBuffer :: PlannerLimits -> Matrix -> RouteKind -> [Int] -> Bool
 withinBuffer lim m kind ps = case kind of
   ToOffice -> and [endT - t - stopSecs <= allowed (secsOf m p 0) | (p, t) <- zip ps times]
@@ -376,7 +417,7 @@ withinBuffer lim m kind ps = case kind of
     -- seconds from the first node to each, with the wait at every pickup passed on the way
     times = scanl (\t (a, b) -> t + secsOf m a b + (if a /= 0 then stopSecs else 0)) 0 (zip ns (drop 1 ns))
     endT = fromMaybe 0 (lastMay times)
-    allowed direct = direct * (1 + lim.limitExtraRide) + 1
+    allowed direct = max (direct * (1 + lim.limitExtraRide)) (direct + lim.limitExtraSecs) + 1
 
 -- | A shuttle never goes past the office and back for a rider: to the office, each next pickup is no further from the one
 -- before than the office is from it (else the shuttle would rather be at the office); from the office, each next drop is no
@@ -395,10 +436,10 @@ rideSecs lim m kind ps = fromMaybe (pathSecs lim.limitStopSecs m (nodesOf kind p
 
 -- | The limits shuttles are filled within: the seats, the fewest riders one runs with, and the longest from its first stop to
 -- the office (or from the office to its last stop), stops included; an auto's seats and fewest riders; how much longer than
--- driving straight there anyone rides, as a share of that drive;
+-- driving straight there anyone rides, as a share of that drive, and the seconds it may always be;
 -- and the seconds known for pickup points in an order that takes longer than the drives between them say. The base routes
 -- use baseLimits; a session's dynamic re-plan dynamicLimits.
-data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double, limitStopSecs :: Double, limitAutoSeats :: Int, limitAutoMinSeats :: Int, limitExtraRide :: Double, limitDriven :: Map.Map [Int] Double}
+data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double, limitStopSecs :: Double, limitAutoSeats :: Int, limitAutoMinSeats :: Int, limitExtraRide :: Double, limitExtraSecs :: Double, limitDriven :: Map.Map [Int] Double}
   deriving (Show, Eq)
 
 -- Road class -----------------------------------------------------------------------------------------------------------
@@ -469,6 +510,8 @@ data PlannerConfig = PlannerConfig
 data PlannerRules = PlannerRules
   { -- | how much longer than driving straight there anyone rides, as a share of that drive
     extraRideShare :: Double,
+    -- | how much longer anyone may ride so that someone alone can share (shareLoneRides)
+    loneRideExtraSecs :: Double,
     -- | the traffic to the office is the one this long before the first slot
     morningLeadMinutes :: Int,
     -- | how far apart the two slots each way are at least
@@ -503,6 +546,7 @@ defaultPlannerRules :: PlannerRules
 defaultPlannerRules =
   PlannerRules
     { extraRideShare = 0.3,
+      loneRideExtraSecs = 15 * 60,
       morningLeadMinutes = 30,
       slotGapMinutes = 60,
       officeClearMeters = 250,
@@ -544,6 +588,7 @@ baseLimits p =
       limitAutoSeats = p.autoSeats,
       limitAutoMinSeats = p.autoMinSeats,
       limitExtraRide = p.rules.extraRideShare,
+      limitExtraSecs = 0,
       limitDriven = mempty
     }
 
@@ -613,6 +658,7 @@ dynamicLimits planner cfg =
       limitAutoSeats = planner.autoSeats,
       limitAutoMinSeats = planner.autoMinSeats,
       limitExtraRide = planner.rules.extraRideShare,
+      limitExtraSecs = 0,
       limitDriven = mempty
     }
 
