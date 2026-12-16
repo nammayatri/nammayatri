@@ -135,9 +135,9 @@ getInvoice (mbPersonId, merchantId) from to = do
 
 -- | A booking's fare items as (description, price) pairs, read once per booking.
 --
--- Bookings since late July 2026 are in fare_breakup_info (one row per booking);
--- older ones only in fare_breakup (one row per item), which this reads in a single
--- query rather than one query per item. Shared by the app and dashboard invoices.
+-- Reads fare_breakup_info (one row per booking, written by SharedLogic.FareBreakupInfo);
+-- when that has no row, reads fare_breakup (one row per item) in a single query
+-- rather than one query per item. Shared by the app and dashboard invoices.
 --
 -- A gate fee item's title carries an operator-configured name, so callers pick
 -- gate fees out of this list by their GATE_FEE: prefix rather than by a fixed tag.

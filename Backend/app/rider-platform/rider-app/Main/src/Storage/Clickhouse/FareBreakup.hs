@@ -47,8 +47,10 @@ type FareBreakup = FareBreakupT Identity
 $(TH.mkClickhouseInstances ''FareBreakupT 'SELECT_FINAL_MODIFIER)
 
 -- | Every breakup row for a booking, in one query; callers pick items by description.
---   This table holds bookings up to late July 2026 only: later bookings are in
---   fare_breakup_info, so read that first.
+--   The rider app now writes fares to fare_breakup_info (SharedLogic.FareBreakupInfo),
+--   so read that first and use this table for bookings it does not have.
+--   No upper bound on date: a destination edit writes the booking's fare items again
+--   when it is confirmed (Domain.Action.Beckn.OnUpdate, OUValidatedEditDestConfirmUpdateReq).
 findFareBreakupsByBookingId ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Id DB.Booking ->
@@ -61,8 +63,5 @@ findFareBreakupsByBookingId bookingId createdAt =
         ( \fareBreakup ->
             fareBreakup.bookingId CH.==. bookingId
               CH.&&. fareBreakup.date >=. addUTCTime (-120) createdAt
-              -- Rows are written within 1.5 h of the booking (all rows on 20 Jul 2026).
-              -- The upper bound keeps the scan to one or two weekly partitions.
-              CH.&&. fareBreakup.date <=. addUTCTime (6 * 3600) createdAt
         )
         (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fareBreakupTTable)

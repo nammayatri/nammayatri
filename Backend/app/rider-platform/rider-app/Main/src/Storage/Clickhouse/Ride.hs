@@ -67,17 +67,18 @@ findRideByBookingId ::
   UTCTime ->
   m (Maybe Ride)
 findRideByBookingId bookingId createdAt = do
-  -- The table is partitioned by week and sorted by created_at first, so the upper
-  -- bound is what keeps this to one or two partitions. A ride row is created at or
-  -- after its booking: within 15 hours for every ride on 10 Dec 2026. The wider
-  -- second window covers scheduled rides assigned long after booking.
-  mbRide <- findInWindow (addUTCTime oneDay createdAt)
+  -- The table is partitioned by week and sorted by created_at first. The first
+  -- query bounds created_at above, so it reads only the partitions in that window.
+  -- Nothing bounds a ride's created_at above in code: a ride row is created at
+  -- driver assignment (Domain.Action.Beckn.Common.buildRide, createdAt = now) or
+  -- later from on_status (Domain.Action.Beckn.OnStatus.buildRideEntity). So when
+  -- the window finds nothing, the second query is the original unbounded one.
+  mbRide <- findRides (Just (addUTCTime 86400 createdAt))
   case mbRide of
     Just ride -> pure (Just ride)
-    Nothing -> findInWindow (addUTCTime (30 * oneDay) createdAt)
+    Nothing -> findRides Nothing
   where
-    oneDay = 86400
-    findInWindow upTo =
+    findRides mbUpTo =
       listToMaybe
         <$> CH.findAll
           ( CH.select $
@@ -85,7 +86,7 @@ findRideByBookingId bookingId createdAt = do
                 ( \ride ->
                     ride.bookingId CH.==. bookingId
                       CH.&&. ride.createdAt >=. createdAt
-                      CH.&&. ride.createdAt <=. upTo
+                      CH.&&. CH.whenJust_ mbUpTo (\upTo -> ride.createdAt <=. upTo)
                 )
                 (CH.all_ @CH.APP_SERVICE_CLICKHOUSE rideTTable)
           )
