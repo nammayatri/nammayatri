@@ -853,13 +853,12 @@ planEachWay config merchantOperatingCity planner slots trafficFor company riders
 numbered :: Eq a => [(a, b)] -> [((a, b), Int)]
 numbered runs = [(run, 1 + length (filter ((== fst run) . fst) (take i runs))) | (i, run) <- zip [0 ..] runs]
 
--- | The interests of the riders coming: with requireSubscription, those whose latest pass term is Active; else every
+-- | The interests of the riders coming: with requireSubscription, the subscribed ones (they set a start date); else every
 -- form (the form is the rider's confirmation).
 comingInterests :: DRC.CorporateShuttleConfig -> [DShuttleInterest.ShuttleInterest] -> Environment.Flow [DShuttleInterest.ShuttleInterest]
-comingInterests shuttleCfg interests | not shuttleCfg.requireSubscription = pure interests
-comingInterests _ interests = do
-  terms <- inParallel (\i -> (i,) <$> latestTerm i.personId) interests
-  pure [i | (i, Just term) <- terms, term.status == DPurchasedPass.Active]
+comingInterests shuttleCfg interests
+  | not shuttleCfg.requireSubscription = pure interests
+  | otherwise = pure (filter (isJust . (.startDate)) interests)
 
 -- | The interest forms' plan for the riders coming only (isComing: whether a rider of a route's trip, by trip id and day, rides it): every route keeps its route id, its stops (where they are, with
 -- their stop codes) and its trip ids. What nobody coming needs goes: a stop none of them boards or leaves at, a trip
@@ -994,11 +993,12 @@ latestTerm personId = listToMaybe <$> QPurchasedPassPayment.findAllByPersonIdAnd
   where
     allStatuses = [DPurchasedPass.Pending, DPurchasedPass.Active, DPurchasedPass.PreBooked, DPurchasedPass.Failed, DPurchasedPass.Expired, DPurchasedPass.RefundPending, DPurchasedPass.RefundInitiated, DPurchasedPass.Refunded, DPurchasedPass.RefundFailed, DPurchasedPass.PhotoPending]
 
--- | Every interest-form rider of the city with their shuttle subscription (latest pass term). For a service date and
--- session, per trip: COMING (subscribed for that date and riding that session that day), CANCELLED (cancelled that
--- trip), PAUSED (paused the shuttle that date), NOT_SCHEDULED (subscribed but not riding it), NOT_SUBSCRIBED; with the
--- trip's route once the session is planned. A city that does not require a subscription counts every form as subscribed.
--- Else, on the term: COMING when it is Active, CANCELLED when it is being or has been refunded, else NOT_SUBSCRIBED.
+-- | Every interest-form rider of the city with their shuttle subscription: subscribed from their start date (a rider
+-- without one has not subscribed). For a service date and session, per trip: COMING (subscribed by that date and riding
+-- that session that day), CANCELLED (cancelled that trip), PAUSED (paused the shuttle that date), NOT_SCHEDULED
+-- (subscribed but not riding it), NOT_SUBSCRIBED; with the trip's route once the session is planned. Without a date:
+-- COMING once subscribed, else NOT_SUBSCRIBED. A city that does not require a subscription counts every form as
+-- subscribed. The pass fields are the rider's latest pass term, if any.
 getShuttleInterestSubscriptions :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Day -> Maybe DShuttleTrip.ShuttleSession -> Environment.Flow ShuttleInterestAPI.ShuttleSubscriptionListResp
 getShuttleInterestSubscriptions merchantShortId opCity mbServiceDate mbSession = do
   merchantOperatingCity <- findCity merchantShortId opCity
@@ -1008,24 +1008,23 @@ getShuttleInterestSubscriptions merchantShortId opCity mbServiceDate mbSession =
   terms <- inParallel (\i -> (i,) <$> latestTerm i.personId) interests
   shuttleCfg <- SShuttleConfig.getShuttleConfig merchantOperatingCity.id
   let tripOf = (,) <$> mbServiceDate <*> mbSession
-      -- confirmed for the date: a term covering it, or just the form when the city does not require a subscription
-      confirmedOn date term = maybe False (covers date) term || not shuttleCfg.requireSubscription
+      -- confirmed for the date: subscribed by then (their start date), or just the form when the city does not require a
+      -- subscription
+      confirmedOn date i = TripRules.startedOn date i || not shuttleCfg.requireSubscription
   trips <- maybe (pure []) (\(date, session) -> Trips.findAllByMerchantOperatingCityIdAndServiceDateAndSession merchantOperatingCity.id date session) tripOf
   finalised <- maybe (pure False) (\(date, session) -> isFinalised merchantOperatingCity.id date session) tripOf
   let companyNames = Map.fromList [(company.id, company.name) | company <- companies]
       tripByPerson = Map.fromList [(t.personId, t) | t <- trips]
-      attendanceOf i term = case tripOf of
+      attendanceOf i = case tripOf of
         Just (date, session)
           | Just t <- Map.lookup i.personId tripByPerson, t.status == DShuttleTrip.CANCELLED -> "CANCELLED"
           | TripRules.pausedOn date i -> "PAUSED"
-          | confirmedOn date term, ridesOn date session i -> "COMING"
-          | confirmedOn date term -> "NOT_SCHEDULED"
+          | confirmedOn date i, ridesOn date session i -> "COMING"
+          | confirmedOn date i -> "NOT_SCHEDULED"
           | otherwise -> "NOT_SUBSCRIBED"
-        Nothing -> case term of
-          Just t | t.status == DPurchasedPass.Active -> "COMING"
-          Just t | t.status `elem` [DPurchasedPass.RefundPending, DPurchasedPass.RefundInitiated, DPurchasedPass.Refunded, DPurchasedPass.RefundFailed] -> "CANCELLED"
-          _ | not shuttleCfg.requireSubscription -> "COMING"
-          _ -> "NOT_SUBSCRIBED"
+        Nothing
+          | isJust i.startDate || not shuttleCfg.requireSubscription -> "COMING"
+          | otherwise -> "NOT_SUBSCRIBED"
   pure
     ShuttleInterestAPI.ShuttleSubscriptionListResp
       { ShuttleInterestAPI.finalised = finalised,
@@ -1036,8 +1035,9 @@ getShuttleInterestSubscriptions merchantShortId opCity mbServiceDate mbSession =
                 ShuttleInterestAPI.companyName = Map.lookup i.passOrganizationId companyNames,
                 ShuttleInterestAPI.passCode = (.passCode) <$> term,
                 ShuttleInterestAPI.passStatus = show . (.status) <$> term,
-                ShuttleInterestAPI.attendance = attendanceOf i term,
-                ShuttleInterestAPI.startDate = show . (.startDate) <$> term,
+                ShuttleInterestAPI.attendance = attendanceOf i,
+                -- the start date the rider subscribed from (a pass term's, for one bought before start dates)
+                ShuttleInterestAPI.startDate = show <$> (i.startDate <|> ((.startDate) <$> term)),
                 ShuttleInterestAPI.endDate = show . (.endDate) <$> term,
                 ShuttleInterestAPI.amount = realToFrac . (.amount) <$> term,
                 ShuttleInterestAPI.tripStatus = show . (.status) <$> row,
@@ -1163,12 +1163,12 @@ sessionDirection DShuttleTrip.MORNING = "TO_OFFICE"
 sessionDirection DShuttleTrip.EVENING = "FROM_OFFICE"
 
 -- | The riders of these forms confirmed for the date, each with their pass term covering it when they have one. With
--- the city's requireSubscription only those with such a term; else every form, the form being the confirmation (a
--- term then only gives the pickup stop the rider chose).
+-- the city's requireSubscription only those subscribed by then (their start date); else every form, the form being the
+-- confirmation. A term only gives the pickup stop the rider chose.
 enrolledOn :: DRC.CorporateShuttleConfig -> Day -> [DShuttleInterest.ShuttleInterest] -> Environment.Flow [(DShuttleInterest.ShuttleInterest, Maybe DPurchasedPassPayment.PurchasedPassPayment)]
 enrolledOn shuttleCfg date interests = do
   terms <- inParallel (\i -> (i,) . find (covers date) <$> QPurchasedPassPayment.findAllByPersonIdAndStatuses (Just 5) Nothing i.personId [DPurchasedPass.Active, DPurchasedPass.PreBooked]) interests
-  pure [x | x@(_, term) <- terms, isJust term || not shuttleCfg.requireSubscription]
+  pure [x | x@(i, _) <- terms, TripRules.startedOn date i || not shuttleCfg.requireSubscription]
 
 -- | A term that is live on the date.
 covers :: Day -> DPurchasedPassPayment.PurchasedPassPayment -> Bool
