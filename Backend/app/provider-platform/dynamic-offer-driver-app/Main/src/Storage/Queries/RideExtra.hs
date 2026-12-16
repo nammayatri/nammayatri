@@ -27,6 +27,7 @@ import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.DriverGoHomeRequest as DDGR
 import Domain.Types.DriverInformation
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
+import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.FleetOwnerInformation as DFOI
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.LocationMapping as DLM
@@ -1378,11 +1379,12 @@ getActiveNudgeRidesByDriverId (Id personId) =
 findRidesFromDB :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Ride] -> m [Ride]
 findRidesFromDB rideIds = findAllWithDb [Se.Is BeamR.id $ Se.In (getId <$> rideIds)]
 
-updatePassedThroughDestination :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Bool -> m ()
-updatePassedThroughDestination rideId passedThroughDrop = do
+updatePassedThroughDestinationAndFinalFarePolicyId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Bool -> Id DFP.FarePolicy -> m ()
+updatePassedThroughDestinationAndFinalFarePolicyId rideId passedThroughDrop farePolicyId = do
   now <- getCurrentTime
   updateOneWithKV
     [ Se.Set BeamR.passedThroughDestination $ Just passedThroughDrop,
+      Se.Set BeamR.finalFarePolicyId $ Just (getId farePolicyId),
       Se.Set BeamR.updatedAt now
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
