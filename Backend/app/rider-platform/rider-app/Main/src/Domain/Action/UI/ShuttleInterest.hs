@@ -111,6 +111,8 @@ postShuttleInterest (mbPersonId, _) req = do
               -- editing the form keeps a pause; it ends only by resuming
               DShuttleInterest.pausedFrom = mbExisting >>= (.pausedFrom),
               DShuttleInterest.pausedUntil = mbExisting >>= (.pausedUntil),
+              -- the vehicle ops chose for them is ops', not the form's: kept when the form is sent again
+              DShuttleInterest.vehiclePreference = mbExisting >>= (.vehiclePreference),
               DShuttleInterest.stopCode = Nothing,
               DShuttleInterest.stopName = Nothing,
               DShuttleInterest.stopLat = Nothing,

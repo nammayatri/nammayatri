@@ -54,6 +54,8 @@ ShuttleInterest:
     # what the rider asked for: one of the company's GIMS stops, or their own location (the company's stop mode decides
     # which the form takes); ops approve or reject either
     stopRequestType: Maybe ShuttleStopRequestType
+    # the vehicle the rider prefers (AUTO, SEDAN or SUV), as ops set it from the control centre; none: no preference
+    vehiclePreference: Maybe Text
     # ops' note on the review (the reason for a rejection), shown to the rider as typed, and when ops reviewed it
     stopReviewNote: Maybe Text
     stopReviewedAt: Maybe UTCTime
@@ -116,6 +118,7 @@ ShuttleInterest:
     stopStatus: text
     stopRequestType: text
     stopReviewNote: text
+    vehiclePreference: text
     pickupTime: time
     dropTime: time
     daysOfWeek: "text[]"

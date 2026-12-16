@@ -52,7 +52,8 @@ data ShuttleInterestT f = ShuttleInterestT
     stopReviewedAt :: (B.C f (Kernel.Prelude.Maybe Data.Time.UTCTime)),
     stopStatus :: (B.C f (Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus)),
     tripType :: (B.C f Domain.Types.ShuttleInterest.ShuttleTripType),
-    updatedAt :: (B.C f Data.Time.UTCTime)
+    updatedAt :: (B.C f Data.Time.UTCTime),
+    vehiclePreference :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text))
   }
   deriving (Generic, B.Beamable)
 

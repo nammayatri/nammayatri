@@ -65,3 +65,8 @@ ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_request_type text ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN previous_form json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN vehicle_preference text ;
