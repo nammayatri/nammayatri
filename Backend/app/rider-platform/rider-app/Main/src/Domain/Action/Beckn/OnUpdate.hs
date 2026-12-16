@@ -15,6 +15,7 @@
 
 module Domain.Action.Beckn.OnUpdate
   ( onUpdate,
+    isAlreadyApplied,
     validateRequest,
     OnUpdateReq (..),
     OnUpdateFareBreakup (..),
@@ -1031,6 +1032,20 @@ retarget seat mbSeatRide = \case
   OUValidatedNewMessageReq ValidatedNewMessageReq {..} -> pure . Just $ OUValidatedNewMessageReq ValidatedNewMessageReq {booking = seat, ride = fromMaybe ride mbSeatRide, ..}
   OUValidatedSafetyAlertReq ValidatedSafetyAlertReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedSafetyAlertReq ValidatedSafetyAlertReq {booking = seat, ride = seatRide, ..}
   other -> pure (Just other)
+
+-- | The update is already applied (booking already cancelled, or ride already completed with no payment change), so it is acked without an error.
+isAlreadyApplied :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => OnUpdateReq -> m Bool
+isAlreadyApplied = \case
+  OUBookingCancelledReq req -> Common.isBookingAlreadyCancelled req.bppBookingId
+  OURideCompletedReq req ->
+    QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= \case
+      Just booking | booking.status == DRB.COMPLETED -> do
+        mbRide <- QRide.findOneByBookingId booking.id
+        pure $
+          (mbRide <&> (.status)) == Just DRide.COMPLETED
+            && (booking.paymentStatus == Just DRB.PAID || req.paymentStatus /= Just DRB.PAID)
+      _ -> pure False
+  _ -> pure False
 
 validateRequest ::
   ( CacheFlow m r,
