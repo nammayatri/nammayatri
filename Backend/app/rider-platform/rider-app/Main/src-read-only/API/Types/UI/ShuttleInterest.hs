@@ -58,9 +58,11 @@ data ShuttleInterestDetails = ShuttleInterestDetails
     pausedFrom :: Kernel.Prelude.Maybe Data.Time.Day,
     pausedUntil :: Kernel.Prelude.Maybe Data.Time.Day,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    startDate :: Kernel.Prelude.Maybe Data.Time.Day,
     submittedAt :: Kernel.Prelude.UTCTime,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
-    updatedAt :: Kernel.Prelude.UTCTime
+    updatedAt :: Kernel.Prelude.UTCTime,
+    vehiclePreference :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -72,7 +74,9 @@ data ShuttleInterestReq = ShuttleInterestReq
     homePickup :: ShuttlePlaceReq,
     office :: ShuttlePlaceReq,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
-    tripType :: Domain.Types.ShuttleInterest.ShuttleTripType
+    startDate :: Kernel.Prelude.Maybe Data.Time.Day,
+    tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
+    vehiclePreference :: Kernel.Prelude.Maybe ShuttleVehicleChoice
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -220,4 +224,12 @@ data ShuttleTripResp = ShuttleTripResp
 
 data ShuttleUpcomingTripsResp = ShuttleUpcomingTripsResp {trips :: [ShuttleTripResp]}
   deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleVehicleChoice
+  = ANY
+  | AUTO
+  | SEDAN
+  | SUV
+  deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

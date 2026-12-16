@@ -76,6 +76,8 @@ form from until' =
       passOrganizationId = Id "o",
       pausedFrom = from,
       pausedUntil = until',
+      startDate = Nothing,
+      vehiclePreference = Nothing,
       stopCode = Nothing,
       stopName = Nothing,
       stopLat = Nothing,
@@ -162,5 +164,10 @@ tests =
       testCase "a pause with no end stops the shuttle from its start" $ do
         let stopped = form (Just (day 5)) Nothing
         R.pausedOn (day 4) stopped @?= False
-        R.pausedOn (DT.fromGregorian 2027 6 1) stopped @?= True
+        R.pausedOn (DT.fromGregorian 2027 6 1) stopped @?= True,
+      testCase "a rider who never subscribed has not started" $
+        R.startedOn (day 7) (form Nothing Nothing) @?= False,
+      testCase "a subscription counts from its start date on" $ do
+        let subscribed = (form Nothing Nothing) {DSI.startDate = Just (day 7)}
+        map (\d -> R.startedOn (day d) subscribed) [6, 7, 8] @?= [False, True, True]
     ]

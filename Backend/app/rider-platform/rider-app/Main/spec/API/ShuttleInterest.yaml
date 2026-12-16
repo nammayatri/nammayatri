@@ -99,6 +99,14 @@ types:
     pickupTime: Maybe TimeOfDay # required for TO_OFFICE and ROUND_TRIP
     dropTime: Maybe TimeOfDay # required for TO_HOME and ROUND_TRIP
     daysOfWeek: "[DayOfWeek]"
+    # the vehicle they prefer; ANY: no preference. None (an older app): the one saved is kept. A change waits for ops
+    vehiclePreference: Maybe ShuttleVehicleChoice
+    # subscribe: the first date they ride, sent with the form ops approved (unchanged), once their stop is on a route. A
+    # weekday they ride, from tomorrow on. Fixed once set: none keeps it. It never sends the form to ops
+    startDate: Maybe Day
+
+  ShuttleVehicleChoice:
+    enum: "ANY, AUTO, SEDAN, SUV"
 
   # A place the rider chose on the form.
   ShuttlePlaceReq:
@@ -123,6 +131,8 @@ types:
     daysOfWeek: "[DayOfWeek]"
     pausedFrom: Maybe Day # the rider paused the shuttle from this date
     pausedUntil: Maybe Day # through this date; none with pausedFrom: stopped until they resume
+    vehiclePreference: "Maybe !Text" # AUTO, SEDAN or SUV; none: no preference
+    startDate: Maybe Day # the first date they ride; set: subscribed
     morningRouteId: "Maybe !Text" # their base route each way (shuttle_interest), once ops saved the base
     eveningRouteId: "Maybe !Text"
     submittedAt: UTCTime
@@ -197,7 +207,8 @@ types:
     hasSubmittedInterest: Bool
 
   # Pause the shuttle (or stop it: no untilDate) from a date. The rider is not planned on those dates; trips already
-  # planned in them are cancelled while their change window is open, the rest are kept.
+  # planned in them are cancelled while their change window is open, the rest are kept. Stopping it also ends the
+  # subscription (clears the start date): subscribing again sets a new one.
   ShuttlePauseReq:
     fromDate: Day
     untilDate: Maybe Day

@@ -18,6 +18,7 @@ module SharedLogic.CorporateShuttle.TripRules
     driverDetailsDue,
     freeSeats,
     pausedOn,
+    startedOn,
     localDay,
     localMidnightUtc,
     departureAt,
@@ -84,6 +85,10 @@ freeSeats cfg riders = max 0 (cfg.seatsPerShuttle - riders)
 -- when no end was given.
 pausedOn :: Day -> DShuttleInterest.ShuttleInterest -> Bool
 pausedOn date i = maybe False (\from -> from <= date && maybe True (date <=) i.pausedUntil) i.pausedFrom
+
+-- | Whether the rider's subscription has started by this (local) date: they set a start date on or before it.
+startedOn :: Day -> DShuttleInterest.ShuttleInterest -> Bool
+startedOn date i = maybe False (<= date) i.startDate
 
 -- Local time: every rule above runs on the city's clock (rider_config.timeDiffFromUtc), as the planner does.
 
