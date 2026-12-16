@@ -43,3 +43,8 @@ ALTER TABLE atlas_app.offer_entity ADD COLUMN applied_count integer ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.offer_entity ADD COLUMN show_milestone_card boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.offer_entity ADD COLUMN fixed_price_included_charges text[] ;

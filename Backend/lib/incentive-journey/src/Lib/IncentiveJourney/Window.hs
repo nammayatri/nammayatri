@@ -10,11 +10,14 @@ module Lib.IncentiveJourney.Window
     mkPeakWindowKey,
     isJourneyWindowActive,
     isWithinTimeBound,
-    onlineMinuteCreditSegments,
+    nextPeakStart,
+    currentPeak,
+    onlineMinutesInsideOutsideIntervals,
+    mergeTouchingIntervals,
   )
 where
 
-import Data.List (sortOn)
+import Data.List (nub, sort, sortOn)
 import qualified Data.Text as T
 import Data.Time (Day, DiffTime, TimeOfDay (..), UTCTime (UTCTime), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay, utctDayTime)
 import Data.Time.Calendar.WeekDate (toWeekDate)
@@ -50,7 +53,24 @@ isWithinTimeBound localTime (Just tb) =
     TimeBoundWindow _ -> True
     DayWindow -> False
 
--- | Split a closed online session [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
+-- | The next peak start after @localTime@; one merely continuing a window (after midnight) counts too, a harmless rerun.
+nextPeakStart :: UTCTime -> TB.TimeBound -> Maybe UTCTime
+nextPeakStart localTime tb =
+  listToMaybe [t | day <- days, t <- sort [UTCTime day (timeOfDayToTime start) | (start, _) <- peaksOnLocalDay tb day], t > localTime]
+  where
+    today = utctDay localTime
+    days = case tb of
+      TB.BoundedByDay listed -> sort (nub (filter (>= today) (map fst listed)))
+      _ -> [today .. addDays 7 today]
+
+-- | Start and end of the peak @localTime@ is in. A peak that crosses midnight counts as two, one on each side.
+currentPeak :: UTCTime -> TB.TimeBound -> Maybe (UTCTime, UTCTime)
+currentPeak localTime tb = do
+  (startTod, endTod) <- findActivePeak tb localTime
+  let onLocalDay = UTCTime (utctDay localTime) . timeOfDayToTime
+  pure (onLocalDay startTod, onLocalDay endTod)
+
+-- | Split a credited online window [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
 -- Unbounded / missing bounds: one segment per local calendar day (fixes midnight attribution).
 -- Bounded peaks: peak overlaps (InsideTimebound sample) + gaps outside peaks (OutsideTimebound sample).
 -- sampleLocalTime is the segment midpoint so isWithinTimeBound / periodKey match the credited slice.
@@ -62,6 +82,42 @@ onlineMinuteCreditSegments mbTb startLocal endLocal
      in concatMap
           (filter (\(_, mins) -> mins > 0) . segmentsForLocalDay mbTb startLocal endLocal)
           days
+
+-- | Classify one credited local window into (insideMinutes, outsideMinutes) via timeBounds.
+-- Unbounded / Nothing → all minutes inside (matches Redis daily-key banking).
+onlineMinutesInsideOutside :: Maybe TB.TimeBound -> UTCTime -> UTCTime -> (Int, Int)
+onlineMinutesInsideOutside mbTb startLocal endLocal =
+  foldl'
+    ( \(ins, out) (sample, mins) ->
+        if isWithinTimeBound sample mbTb
+          then (ins + mins, out)
+          else (ins, out + mins)
+    )
+    (0, 0)
+    (onlineMinuteCreditSegments mbTb startLocal endLocal)
+
+-- | Sum inside/outside over many credited local intervals (ping gap stream).
+-- Ping gaps are seconds long: touching gaps are merged first so minutes are floored per
+-- continuous stretch, not per gap.
+onlineMinutesInsideOutsideIntervals :: Maybe TB.TimeBound -> [(UTCTime, UTCTime)] -> (Int, Int)
+onlineMinutesInsideOutsideIntervals mbTb =
+  foldl'
+    ( \(ins, out) (s, e) ->
+        let (i, o) = onlineMinutesInsideOutside mbTb s e
+         in (ins + i, out + o)
+    )
+    (0, 0)
+    . mergeTouchingIntervals
+
+-- | Sort and merge overlapping / touching [start, end) intervals.
+mergeTouchingIntervals :: [(UTCTime, UTCTime)] -> [(UTCTime, UTCTime)]
+mergeTouchingIntervals ivals =
+  let go acc [] = reverse acc
+      go [] (x : xs) = go [x] xs
+      go ((cs, ce) : acc) ((s, e) : xs)
+        | s <= ce = go ((cs, max ce e) : acc) xs
+        | otherwise = go ((s, e) : (cs, ce) : acc) xs
+   in go [] (sortOn fst (filter (uncurry (<)) ivals))
 
 segmentsForLocalDay :: Maybe TB.TimeBound -> UTCTime -> UTCTime -> Day -> [(UTCTime, Int)]
 segmentsForLocalDay mbTb startLocal endLocal day =

@@ -119,6 +119,9 @@ instance IsAPIError MerchantError
 -- surfacing a generic 400.
 data PasswordPolicyError
   = PasswordChangeRequired
+  | -- | Force-reset by a super admin: the new password can only be set through the emailed
+    -- reset link (POST /user/forgotPassword), never with the current password.
+    PasswordResetEmailRequired
   | PasswordExpired
   deriving (Eq, Show, IsBecknAPIError)
 
@@ -126,15 +129,18 @@ instanceExceptionWithParent 'HTTPException ''PasswordPolicyError
 
 instance IsBaseError PasswordPolicyError where
   toMessage = \case
-    PasswordChangeRequired -> Just "Your password was reset by an administrator. Please set a new password before logging in."
+    PasswordChangeRequired -> Just "An administrator requires you to set a new password. Please set a new password before logging in."
+    PasswordResetEmailRequired -> Just "An administrator requires you to set a new password. Use Reset password to get a link by email."
     PasswordExpired -> Just "Your password has expired. Please set a new password."
 
 instance IsHTTPError PasswordPolicyError where
   toErrorCode = \case
     PasswordChangeRequired -> "PASSWORD_CHANGE_REQUIRED"
+    PasswordResetEmailRequired -> "PASSWORD_RESET_EMAIL_REQUIRED"
     PasswordExpired -> "PASSWORD_EXPIRED"
   toHttpCode = \case
     PasswordChangeRequired -> E403
+    PasswordResetEmailRequired -> E403
     PasswordExpired -> E403
 
 instance IsAPIError PasswordPolicyError

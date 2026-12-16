@@ -36,10 +36,10 @@ import Kernel.Prelude
 import qualified Kernel.Types.Documents as Documents
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (Error)
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Servant hiding (throwError)
 import qualified SharedLogic.DriverOnboarding.Digilocker as SDDigilocker
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.AadhaarCard as QAC
 import qualified Storage.Queries.DigilockerVerification as QDV
@@ -165,7 +165,7 @@ digiLockerCallbackHandler mbError mbErrorDescription mbCode stateParam = do
   logInfo $ "DigiLocker callback - After encryption, accessToken encrypted (first 20 chars): " <> T.take 20 (unEncrypted accessTokenEncrypted) <> "..."
   QDVExtra.updateAccessToken (Just accessTokenEncrypted) expiresAt (Just code) scope stateParam
 
-  requiredDocs <- getRequiredDocuments person.merchantOperatingCityId session.vehicleCategory
+  requiredDocs <- getRequiredDocuments person.merchantOperatingCityId person.id session.vehicleCategory
   alreadyVerifiedDocs <- getAlreadyVerifiedDocuments driverId
   let unavailableDocs = filter (`notElem` alreadyVerifiedDocs) (map (.documentType) requiredDocs)
 
@@ -206,10 +206,19 @@ digiLockerCallbackHandler mbError mbErrorDescription mbCode stateParam = do
 
 getRequiredDocuments ::
   Id DMOC.MerchantOperatingCity ->
+  Id DP.Person ->
   VehicleCategory.VehicleCategory ->
   Flow [DVC.DocumentVerificationConfig]
-getRequiredDocuments merchantOpCityId vehicleCategory = do
-  docsForCategory <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just vehicleCategory}) Nothing
+getRequiredDocuments merchantOpCityId driverId vehicleCategory = do
+  docsForCategory <-
+    DocConfigs.findDocConfigs
+      DocConfigs.DocConfigContext
+        { merchantOperatingCityId = merchantOpCityId,
+          requestorId = driverId,
+          docsRequired = DocConfigs.Driver,
+          documentType = Nothing,
+          vehicleCategory = Just vehicleCategory
+        }
   let digiLockerSupportedDocs =
         [ DVC.PanCard,
           DVC.AadhaarCard,
@@ -721,7 +730,15 @@ verifyAndStoreDL session person pdfBytes extractedDL = do
   logInfo $ "DigiLocker - DriverId: " <> person.id.getId <> ", StateId: " <> stateId <> ", Using vehicle category from session: " <> show vehicleCategory
 
   documentVerificationConfig <-
-    getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just DVC.DriverLicense, vehicleCategory = Just vehicleCategory}) Nothing
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = person.merchantOperatingCityId,
+            requestorId = person.id,
+            docsRequired = DocConfigs.Driver,
+            documentType = Just DVC.DriverLicense,
+            vehicleCategory = Just vehicleCategory
+          }
       >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DVC.DriverLicense <> " for category " <> show vehicleCategory))
 
   logInfo $ "DigiLocker - DriverId: " <> person.id.getId <> ", StateId: " <> stateId <> ", Retrieved DocumentVerificationConfig for category: " <> show vehicleCategory

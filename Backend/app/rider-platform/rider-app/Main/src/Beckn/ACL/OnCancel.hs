@@ -78,7 +78,7 @@ bookingCancelledEvent order = do
       effectiveTax = mbCancellationTax <&> \taxAmount -> PriceAPIEntity taxAmount currency
       fareBreakups = maybe [] (mapMaybe ACLCommon.mkDFareBreakup) (order.orderQuote >>= (.quotationBreakup))
       -- Cancellation-consequence handoff from the BPP consequence matrix (absent on old BPPs)
-      mbCollectionMode = BecknV2Utils.getTag Tag.CANCELLATION_COLLECTION_MODE order.orderTags
+      mbCollectionMode = BecknV2Utils.getTag Tag.CANCELLATION_COLLECTION_MODE order.orderTags >>= readMaybe . toString
       mbCustomerNotificationKey = BecknV2Utils.getTag Tag.CUSTOMER_CANCELLATION_NOTIFICATION_KEY order.orderTags
       mbCancellationFaultParty = BecknV2Utils.getTag Tag.CANCELLATION_FAULT_PARTY order.orderTags
       orderSettlement = Settlement.settlementFromTags order.orderTags

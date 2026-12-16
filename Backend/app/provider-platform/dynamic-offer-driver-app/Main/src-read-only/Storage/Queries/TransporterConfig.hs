@@ -117,7 +117,8 @@ update (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
 updateAppAttestationConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -129,7 +130,10 @@ updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
 updateCallingMode ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CallingOption -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())))
+  Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CallingOption ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateCallingMode callingMode driverCallingOption forceDirectCalling merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -143,7 +147,8 @@ updateCallingMode callingMode driverCallingOption forceDirectCalling merchantOpe
 updateCustomerPayableFareBreakupSubItemsConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.FareBreakupNode] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateCustomerPayableFareBreakupSubItemsConfig customerPayableFareBreakupSubItemsConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -155,7 +160,9 @@ updateCustomerPayableFareBreakupSubItemsConfig customerPayableFareBreakupSubItem
 updateWalletItemGroupsConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode] ->
-  (Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode] -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ()))
+  Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode] ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateWalletItemGroupsConfig walletItemGroupsConfig walletItemGroupsDashboardConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -189,7 +196,6 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.allowDuplicatePan allowDuplicatePan,
       Se.Set Beam.allowDuplicateUdyam allowDuplicateUdyam,
       Se.Set Beam.allowFarePolicyUpdateBelowMinBaseFare allowFarePolicyUpdateBelowMinBaseFare,
-      Se.Set Beam.allowFleetToLinkIndividualDriver allowFleetToLinkIndividualDriver,
       Se.Set Beam.allowGstReupload allowGstReupload,
       Se.Set Beam.allowInvalidRcDeletionOnReplacement allowInvalidRcDeletionOnReplacement,
       Se.Set Beam.allowMultiFleetOperatorLink allowMultiFleetOperatorLink,
@@ -198,7 +204,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.allowPanReupload allowPanReupload,
       Se.Set Beam.allowRcUnlinkWhenDriverOffline allowRcUnlinkWhenDriverOffline,
       Se.Set Beam.allowedPaymentInstrumentForPayout allowedPaymentInstrumentForPayout,
-      Se.Set Beam.allowedReferralEntities ((Just (Data.Text.pack . Kernel.Prelude.show <$> allowedReferralEntities))),
+      Se.Set Beam.allowedReferralEntities (Just (Data.Text.pack . Kernel.Prelude.show <$> allowedReferralEntities)),
       Se.Set Beam.analyticsConfig ((Just . Data.Aeson.toJSON) analyticsConfig),
       Se.Set Beam.appAttestationConfig (Data.Aeson.toJSON <$> appAttestationConfig),
       Se.Set Beam.areaPreferenceMinCells areaPreferenceMinCells,
@@ -233,7 +239,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.bookAnyVehicleDowngradeLevel bookAnyVehicleDowngradeLevel,
       Se.Set Beam.bulkWaiveOffLimit (Just bulkWaiveOffLimit),
       Se.Set Beam.cacheOfferListByDriverId cacheOfferListByDriverId,
-      Se.Set Beam.cachedDevicesOSForSearchRequest ((Just (Data.Text.pack . Kernel.Prelude.show <$> cachedDevicesOSForSearchRequest))),
+      Se.Set Beam.cachedDevicesOSForSearchRequest (Just (Data.Text.pack . Kernel.Prelude.show <$> cachedDevicesOSForSearchRequest)),
       Se.Set Beam.callingMode callingMode,
       Se.Set Beam.canAddCancellationFee canAddCancellationFee,
       Se.Set Beam.canDowngradeToHatchback canDowngradeToHatchback,
@@ -330,6 +336,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.emailEventSnsTopicArn emailEventSnsTopicArn,
       Se.Set Beam.emailEventWebhookToken emailEventWebhookToken,
       Se.Set Beam.emailOtpConfig emailOtpConfig,
+      Se.Set Beam.enableBlacklistDriverOnRating enableBlacklistDriverOnRating,
       Se.Set Beam.enableBotFlow enableBotFlow,
       Se.Set Beam.enableBppReallocation enableBppReallocation,
       Se.Set Beam.enableCoinsToDirectPayout enableCoinsToDirectPayout,
@@ -378,7 +385,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.freeTrialDays freeTrialDays,
       Se.Set Beam.generateReferralCodeForFleet generateReferralCodeForFleet,
       Se.Set Beam.generateReferralCodeForOperator generateReferralCodeForOperator,
-      Se.Set Beam.gpsTollBehaviorWindowDays (gpsTollBehaviorWindowDays),
+      Se.Set Beam.gpsTollBehaviorWindowDays gpsTollBehaviorWindowDays,
       Se.Set Beam.graceTimeForScheduledRidePickup (Kernel.Prelude.Just $ Kernel.Utils.Common.nominalDiffTimeToSeconds graceTimeForScheduledRidePickup),
       Se.Set Beam.includeDriverCurrentlyOnRide includeDriverCurrentlyOnRide,
       Se.Set Beam.individualPANCheck individualPANCheck,
@@ -395,6 +402,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.isPlanMandatory isPlanMandatory,
       Se.Set Beam.isStrongNameCheckRequired (Just isStrongNameCheckRequired),
       Se.Set Beam.issueBreachConfig (Kernel.Prelude.toJSON <$> issueBreachConfig),
+      Se.Set Beam.kaptureCallbackConfig (Data.Aeson.toJSON <$> kaptureCallbackConfig),
       Se.Set Beam.kaptureDisposition kaptureDisposition,
       Se.Set Beam.kaptureQueue kaptureQueue,
       Se.Set Beam.knowledgeCenterSopTypes ((Just . Data.Aeson.toJSON) knowledgeCenterSopTypes),
@@ -406,6 +414,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.localAmbulanceNumbers localAmbulanceNumbers,
       Se.Set Beam.localPoliceNumbers localPoliceNumbers,
       Se.Set Beam.lookingForFleetSupported lookingForFleetSupported,
+      Se.Set Beam.lowRatingThreshold lowRatingThreshold,
       Se.Set Beam.mandateEmailVerification mandateEmailVerification,
       Se.Set Beam.mandateExecutionRescheduleInterval (Kernel.Utils.Common.nominalDiffTimeToSeconds mandateExecutionRescheduleInterval),
       Se.Set Beam.mandateNotificationRescheduleInterval (Kernel.Utils.Common.nominalDiffTimeToSeconds mandateNotificationRescheduleInterval),
@@ -415,6 +424,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.maxAllowedVideoDocSizeInMB maxAllowedVideoDocSizeInMB,
       Se.Set Beam.maxNumberOfLuggages maxNumberOfLuggages,
       Se.Set Beam.maxPayoutReferralForADay maxPayoutReferralForADay,
+      Se.Set Beam.maxStopsOnOneWayRide maxStopsOnOneWayRide,
       Se.Set Beam.mediaFileSizeUpperLimit mediaFileSizeUpperLimit,
       Se.Set Beam.mediaFileUrlPattern mediaFileUrlPattern,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
@@ -494,7 +504,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.sendMembershipIdInProfile sendMembershipIdInProfile,
       Se.Set Beam.sendSmsOnEnablement sendSmsOnEnablement,
       Se.Set Beam.separateDriverVehicleEnablement separateDriverVehicleEnablement,
-      Se.Set Beam.sharedRunConfig (Kernel.Prelude.toJSON <$> sharedRunConfig),
+      Se.Set Beam.showGrossFares showGrossFares,
       Se.Set Beam.showRoutePerRequest showRoutePerRequest,
       Se.Set Beam.smsOtpAllowedCountryCodes smsOtpAllowedCountryCodes,
       Se.Set Beam.snapToRoadConfidenceThreshold snapToRoadConfidenceThreshold,
@@ -536,7 +546,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.useWithSnapToRoadFallback useWithSnapToRoadFallback,
       Se.Set Beam.validNameComparePercentage validNameComparePercentage,
       Se.Set Beam.variantsToEnableForSubscription variantsToEnableForSubscription,
-      Se.Set Beam.vehicleCategoryExcludedFromVerification (((Data.Text.pack . Kernel.Prelude.show <$>) <$> vehicleCategoryExcludedFromVerification)),
+      Se.Set Beam.vehicleCategoryExcludedFromVerification ((Data.Text.pack . Kernel.Prelude.show <$>) <$> vehicleCategoryExcludedFromVerification),
       Se.Set Beam.videoFileSizeUpperLimit videoFileSizeUpperLimit,
       Se.Set Beam.volunteerSmsSendingLimit (Kernel.Prelude.toJSON <$> volunteerSmsSendingLimit),
       Se.Set Beam.walletItemGroupsConfig (Kernel.Prelude.toJSON <$> walletItemGroupsConfig),

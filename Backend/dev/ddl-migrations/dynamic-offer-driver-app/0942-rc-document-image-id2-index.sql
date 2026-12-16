@@ -1,0 +1,1 @@
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_vehicle_registration_certificate_image_id2 ON atlas_driver_offer_bpp.vehicle_registration_certificate USING btree (document_image_id2) WHERE document_image_id2 IS NOT NULL;

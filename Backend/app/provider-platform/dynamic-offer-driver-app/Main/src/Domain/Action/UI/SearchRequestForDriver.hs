@@ -149,15 +149,15 @@ data SearchRequestForDriverAPIEntity = SearchRequestForDriverAPIEntity
 
 $(deriveJSON defaultOptions {omitNothingFields = True} ''SearchRequestForDriverAPIEntity)
 
-makeSearchRequestForDriverAPIEntity :: SearchRequestForDriver -> DSR.SearchRequest -> DST.SearchTry -> Maybe DSM.BapMetadata -> Seconds -> Maybe HighPrecMoney -> Seconds -> DVST.ServiceTierType -> Bool -> Bool -> Bool -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DFP.FullFarePolicy -> Maybe Tax.Regime -> Maybe DRD.RiderDetails -> Maybe Bool -> Maybe HighPrecMoney -> SearchRequestForDriverAPIEntity
-makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata delayDuration mbDriverDefaultExtraForSpecialLocation keepHiddenForSeconds requestedVehicleServiceTier isTranslated isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharge safetyCharges congestionCharges petCharges priorityCharges tollCharges govtCharges mbFarePolicy mbTaxRegime mbRiderDetails showRoutePerRequest luggageCharges = do
+makeSearchRequestForDriverAPIEntity :: SearchRequestForDriver -> DSR.SearchRequest -> DST.SearchTry -> Maybe DSM.BapMetadata -> Seconds -> Maybe HighPrecMoney -> Seconds -> DVST.ServiceTierType -> Bool -> Bool -> Bool -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DFP.FullFarePolicy -> Maybe Tax.Regime -> Bool -> Maybe DRD.RiderDetails -> Maybe Bool -> Maybe HighPrecMoney -> SearchRequestForDriverAPIEntity
+makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata delayDuration mbDriverDefaultExtraForSpecialLocation keepHiddenForSeconds requestedVehicleServiceTier isTranslated isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharge safetyCharges congestionCharges petCharges priorityCharges tollCharges govtCharges mbFarePolicy mbTaxRegime showGrossFares mbRiderDetails showRoutePerRequest luggageCharges = do
   let isTollApplicable = DTC.isTollApplicableForTrip requestedVehicleServiceTier searchTry.tripCategory
       specialZoneExtraTip = (\a -> if a == 0 then Nothing else Just a) =<< min nearbyReq.driverMaxExtraFee mbDriverDefaultExtraForSpecialLocation
       driverDefaultStepFee = specialZoneExtraTip <|> nearbyReq.driverDefaultStepFee
       driverStepFee = minNonZero specialZoneExtraTip nearbyReq.driverStepFee
       isAutoPlus = requestedVehicleServiceTier == DVST.AUTO_PLUS
       taxRegime = fromMaybe Tax.GST mbTaxRegime
-      netFare mbTaxConfig mbComponent = Settlement.netTaxExclusive (mbFarePolicy >>= (.commissionChargeConfig)) searchTry.paymentChargeDetails taxRegime mbComponent mbTaxConfig
+      netFare mbTaxConfig mbComponent amount = if showGrossFares then amount else Settlement.netTaxExclusive (mbFarePolicy >>= (.commissionChargeConfig)) searchTry.paymentChargeDetails taxRegime mbComponent mbTaxConfig amount
       rideNet component = netFare (mbFarePolicy >>= (.rideTaxConfig)) (Just component)
       tollTaxConfig = mbFarePolicy >>= (.tollTaxConfig)
       parkingTaxConfig = mbFarePolicy >>= (.parkingTaxConfig)
@@ -167,7 +167,7 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
       duesTax = (.total) <$> searchRequest.customerCancellationDuesTaxBreakup
       componentTax = fromMaybe 0 govtCharges + maybe 0 (* Tax.taxRateOf tollTaxConfig) tollCharges + maybe 0 (* Tax.taxRateOf parkingTaxConfig) parkingCharge + fromMaybe 0 duesTax
       driverPaymentCharge = searchTry.paymentChargeDetails <&> \details -> Tax.taxedTotal (chargeOn details (rawBaseFare - fromMaybe 0 (offerDiscountForEstimate (fromMaybe searchTry.estimateId nearbyReq.estimateId) searchTry.estimateOfferDiscounts)))
-      netBaseFare = Settlement.netTotalTaxInclusive taxRegime nearbyReq.commissionCharges driverPaymentCharge ((.bearer) <$> searchTry.paymentChargeDetails) componentTax rawBaseFare
+      netBaseFare = if showGrossFares then rawBaseFare else Settlement.netTotalTaxInclusive taxRegime nearbyReq.commissionCharges driverPaymentCharge ((.bearer) <$> searchTry.paymentChargeDetails) componentTax rawBaseFare
       customerExtraFee = rideNet DFP.CustomerExtraFeeComponent <$> searchTry.customerExtraFee
       driverPickUpCharges' = rideNet DFP.DeadKmFareComponent <$> driverPickUpCharges
       tollCharges' = netFare tollTaxConfig (Just DFP.TollChargesComponent) <$> tollCharges
@@ -242,7 +242,7 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           isFavourite = nearbyReq.isFavourite,
           roundTrip = searchRequest.roundTrip,
           returnTime = searchRequest.returnTime,
-          cancellationCharges = roundToIntegral . Settlement.netTaxInclusive searchTry.paymentChargeDetails taxRegime duesTax searchRequest.customerCancellationDuesCommission <$> searchRequest.customerCancellationDues,
+          cancellationCharges = (\dues -> roundToIntegral (if showGrossFares then dues else Settlement.netTaxInclusive searchTry.paymentChargeDetails taxRegime duesTax searchRequest.customerCancellationDuesCommission dues)) <$> searchRequest.customerCancellationDues,
           middleStopCount = fromMaybe 0 nearbyReq.middleStopCount,
           parcelType = nearbyReq.parcelType,
           parcelQuantity = nearbyReq.parcelQuantity,

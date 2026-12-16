@@ -34,6 +34,7 @@ data ScheduledTransferRuleT f = ScheduledTransferRuleT
     minimumAmount :: B.C f Kernel.Types.Common.HighPrecMoney,
     name :: B.C f Kernel.Prelude.Text,
     orderType :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    payoutRetryIntervalMinutes :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     remark :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     rescheduleBufferMinutes :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     subLedger :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

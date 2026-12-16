@@ -123,7 +123,6 @@ import qualified SharedLogic.MerchantPaymentMethod as DMPM
 import qualified SharedLogic.ParkingFeeExemption as SPFE
 import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Ride (validateRideLocation)
-import qualified SharedLogic.SharedRun.Fare as SharedRunFare
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.Toll ()
@@ -221,7 +220,9 @@ buildEndRideHandle ::
     HasField "activeDriversListKeyShards" r Int,
     HasField "enableDriverFeeShardedFanOut" r Bool,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
-    IJBeamFlow.BeamFlow m r
+    IJBeamFlow.BeamFlow m r,
+    HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool
   ) =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
@@ -297,7 +298,7 @@ type EndRideFlow m r =
   )
 
 driverEndRide ::
-  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r) =>
+  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   DriverEndRideReq ->
@@ -308,7 +309,7 @@ driverEndRide handle rideId req = do
     $ DriverReq req
 
 callBasedEndRide ::
-  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r) =>
+  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   CallBasedEndRideReq ->
@@ -316,7 +317,7 @@ callBasedEndRide ::
 callBasedEndRide handle rideId = endRide handle rideId . CallBasedReq
 
 dashboardEndRide ::
-  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r) =>
+  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   DashboardEndRideReq ->
@@ -329,7 +330,7 @@ dashboardEndRide handle rideId req = do
   return APISuccess.Success
 
 cronJobEndRide ::
-  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r) =>
+  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   CronJobEndRideReq ->
@@ -342,7 +343,7 @@ cronJobEndRide handle rideId req = do
   return APISuccess.Success
 
 endRide ::
-  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r) =>
+  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   EndRideReq ->
@@ -365,7 +366,7 @@ endRide handle rideId req = withLogTag ("rideId-" <> rideId.getId) do
     mkLockKey = "EndTransaction:RID:-" <> rideId.getId
 
 endRideHandler ::
-  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, Redis.HedisLTSFlowEnv r) =>
+  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, Redis.HedisLTSFlowEnv r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   EndRideReq ->
@@ -468,18 +469,13 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
     advanceRide <- runInMasterDbAndRedis $ QRide.getActiveAdvancedRideByDriverId driverId
     (allTripEndPoints, accTripEndPoints) <- do
       let mbAdvanceRideId = (.id) <$> advanceRide
-      res <- LF.rideEnd rideId tripEndPoint.lat tripEndPoint.lon booking.providerId driverId mbAdvanceRideId Nothing (Just $ floor $ utcTimeToPOSIXSeconds now)
+      res <- withTimeAPI "endRide" "locationServiceRideEnd" $ LF.rideEnd rideId tripEndPoint.lat tripEndPoint.lon booking.providerId driverId mbAdvanceRideId Nothing (Just $ floor $ utcTimeToPOSIXSeconds now)
       let nowTs = floor $ utcTimeToPOSIXSeconds now
           mkPoint locUpd = (LatLong locUpd.lat locUpd.lon, fromMaybe nowTs locUpd.ts)
           accLoc = NE.filter (\locUpd -> maybe True (< 50) locUpd.acc) res.loc
       pure (toList $ fmap mkPoint res.loc, map mkPoint accLoc)
     (chargeableDistance, finalFare, mbUpdatedFareParams, mbRecalcFarePolicy, ride, pickupDropOutsideOfThreshold, distanceCalculationFailed, mbShadowApprox) <-
       case req of
-        -- a shared-route run is priced by its passengers, not its distance: the fare is the sum of the tickets of the
-        -- riders who boarded, read from the rider platform's manifest; the distance ladder below would price it as a cab ride
-        _ | DTC.isSharedRouteTrip booking.tripCategory -> do
-          (runFare, runFareParams) <- SharedRunFare.runFareAtEnd booking rideOld
-          pure (roundToIntegral rideOld.traveledDistance, runFare, Just runFareParams, Nothing, rideOld, Nothing, Nothing, Nothing)
         CronJobReq _ -> do
           logTagInfo "cron job -> endRide : " "Do not call snapToRoad, return estimates as final values."
           res <- withTryCatch "recalculateFareForDistance:endRideHandler" $ recalculateFareForDistance EndRideMode True handle booking rideOld estimatedDistance thresholdConfig False tripEndPoint
@@ -520,10 +516,10 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                 let resolveManualToll signal = case req of
                       DriverReq driverReq -> (,False) . join <$> forM driverReq.manualTollCharge (ManualTollCharge.resolveManualTollChargeForEndRide thresholdConfig rideOld booking.tripCategory booking.vehicleServiceTier signal)
                       _ -> pure (Nothing, False)
-                fst <$> computeTrackedDistanceFare EndRideMode handle booking updRide tripEndPoint thresholdConfig pickupDropOutsideOfThreshold resolveManualToll
+                fst <$> withTimeAPI "endRide" "computeFare" (computeTrackedDistanceFare EndRideMode handle booking updRide tripEndPoint thresholdConfig pickupDropOutsideOfThreshold resolveManualToll)
     -- Discount, commission and payment charge on top of the computed fare (shared with the collect-payment preview).
-    FinalisedRideFare {baseFareParams, discountAmount, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
-      finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy
+    FinalisedRideFare {baseFareParams, discountAmount, offerDiscountResp, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
+      withTimeAPI "endRide" "finaliseRideFare" $ finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
     let finalCancellationDuesCommission = Fare.calculateCancellationDuesCommission booking.cancellationDuesCommission baseFareParams
     -- SHADOW MODE: the legacy ladder above did the billing; this evaluates the
     -- unified decision core on the same inputs, persists its reason on the
@@ -533,6 +529,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
         mbPaymentCharge = chargeRes.paymentCharge
         mbPaymentChargeBearer = chargeRes.paymentChargeBearer
         rideFareParams = chargeRes.adjustedFareParams
+        mbOfferDriverMessages = offerDiscountResp.driverMessages <* mfilter (> 0) discountAmount
     clearEditDestinationWayAndSnappedPointsFork <- awaitableFork "endRide->clearEditDestinationWayAndSnappedPoints" $ withTimeAPI "endRide" "clearEditDestinationWayAndSnappedPoints" $ clearEditDestinationWayAndSnappedPoints driverId
     clearReachedStopLocationsFork <- awaitableFork "endRide->clearReachedStopLocations" $ withTimeAPI "endRide" "clearReachedStopLocations" $ clearReachedStopLocations rideOld.id
     let updRide' =
@@ -555,6 +552,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                DRide.paymentCharge = mbPaymentCharge,
                DRide.paymentChargeBearer = mbPaymentChargeBearer,
                DRide.discountAmount = discountAmount,
+               DRide.offerDriverMessages = mbOfferDriverMessages,
                DRide.recomputeReason = (\d -> RD.mkShadowRecordText d chargeableDistance) <$> mbRecomputeDecision
               }
     let mbDriverFromReq = case req of
@@ -581,7 +579,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
           let exceededLookback = riderBlockedForCoins || priorRidesSameCustomer > thresholdConfig.sameRiderDriverRideCountThreshold
           pure (exceededLookback, exceededLookback)
     when shouldFlagRiderForRepeatCustomerFraud $ QRiderDetails.flagRiderForCoinZero booking.riderId
-    newRideTags <- withTryCatch "computeNammaTags:RideEnd" (LYDL.computeNammaTagsWithDebugLog LYDL.Driver (cast booking.merchantOperatingCityId) LYT.RideEnd (Just booking.transactionId) (Y.EndRideTagData updRide' booking isDriverSameAsCustomer shouldBlockCoinsForSameRiderFlow rideDurationSeconds))
+    newRideTags <- withTimeAPI "endRide" "computeRideEndTags" $ withTryCatch "computeNammaTags:RideEnd" (LYDL.computeNammaTagsWithDebugLog LYDL.Driver (cast booking.merchantOperatingCityId) LYT.RideEnd (Just booking.transactionId) (Y.EndRideTagData updRide' booking isDriverSameAsCustomer shouldBlockCoinsForSameRiderFlow rideDurationSeconds))
     let updRide = updRide' {DRide.rideTags = ride.rideTags <> eitherToMaybe newRideTags}
     QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
     fork "updating time and latlong in advance ride if any" $ do
@@ -611,7 +609,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
     fork "Push End Ride Metric" $ incrementRideEndCounter "endRide"
 
     return updRide
-  driverRideRes <- do
+  driverRideRes <- withTimeAPI "endRide" "buildDriverRideRes" $ do
     mbRideDetail <- QRD.findById finalUpdatedRide.id
     case mbRideDetail of
       Nothing -> return Nothing
@@ -637,7 +635,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                         numberType = DUIRideCommon.ANONYMOUS
                       }
                 }
-        Just <$> DUIRideCommon.mkDriverRideRes endRideLanguage (Just endRideLabels) rideDetail driverNumber rideRating mbExophone (finalUpdatedRide, booking) bapMetadata goHomeReqId Nothing isValueAddNP stopsInfo endRideCalling (mbEndRideTransporterConfig >>= (.showRoutePerRequest)) (mbEndRideTransporterConfig >>= (.enableManualArrival))
+        Just <$> DUIRideCommon.mkDriverRideRes endRideLanguage (Just endRideLabels) rideDetail driverNumber rideRating mbExophone (finalUpdatedRide, booking) bapMetadata goHomeReqId Nothing isValueAddNP stopsInfo endRideCalling (mbEndRideTransporterConfig >>= (.showRoutePerRequest)) (mbEndRideTransporterConfig >>= (.enableManualArrival)) Nothing
 
   return $
     EndRideResp
@@ -755,7 +753,7 @@ buildTollInput thresholdConfig ride distanceCalculationFailed pickupDropOutsideO
 -- throw and instead reports it. The resolver returns the resolution plus whether a manual
 -- toll confirmation is still pending; the latter is returned as the second component.
 computeTrackedDistanceFare ::
-  (MonadFlow m, EndRideFlow m r, CacheFlow m r, EsqDBFlow m r) =>
+  (MonadFlow m, EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
   FareComputeMode ->
   ServiceHandle m ->
   SRB.Booking ->
@@ -871,6 +869,7 @@ data FinalisedRideFare = FinalisedRideFare
   { -- | Recomputed fare params, or the booking's when the fare was not recomputed.
     baseFareParams :: FareParameters,
     discountAmount :: Maybe HighPrecMoney,
+    offerDiscountResp :: CallBAPInternal.OfferDiscountResp,
     mbFarePolicy :: Maybe DFP.FullFarePolicy,
     commission :: Maybe HighPrecMoney,
     -- | adjustedFare is the fare the rider pays (ride.fare); adjustedFareParams is its breakup.
@@ -882,23 +881,21 @@ data FinalisedRideFare = FinalisedRideFare
 -- | Moved verbatim out of 'endRideHandler'. Read-only (the offer discount refresh is a read on the BAP).
 finaliseRideFare ::
   (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r) =>
-  DTConf.TransporterConfig ->
   SRB.Booking ->
   HighPrecMoney ->
   Maybe FareParameters ->
   -- | Fare policy the fare was recomputed with, if it was; otherwise the booking's is looked up.
   Maybe DFP.FullFarePolicy ->
+  -- | Where the ride ended.
+  LatLong ->
   m FinalisedRideFare
-finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy = do
+finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint = do
   let baseFareParams = fromMaybe booking.fareParams mbUpdatedFareParams
-  rawDiscountAmount <- CallBAPInternal.refreshOfferDiscount booking booking.discountAmount Nothing booking.fareParams baseFareParams
-  let discountAmount = Fare.clampDiscountToDiscountable baseFareParams rawDiscountAmount
+  offerDiscountResp <- CallBAPInternal.refreshOfferDiscountWithTerms (Just tripEndPoint) booking booking.discountAmount Nothing booking.fareParams baseFareParams
+  let discountAmount = Fare.clampDiscountToDiscountable booking.fixedPriceIncludedCharges baseFareParams offerDiscountResp.discountAmount
   -- Airport/parking charge is already in fareParams and finalFare from estimate/quote.
   mbFarePolicy <- maybe (FarePolicy.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId) (pure . Just) mbRecalcFarePolicy
-  commission <-
-    if DTC.isSharedRouteTrip booking.tripCategory
-      then SharedRunFare.commissionAtEnd thresholdConfig baseFareParams mbFarePolicy
-      else Fare.calculateCommission baseFareParams mbFarePolicy
+  commission <- Fare.calculateCommission baseFareParams mbFarePolicy
   let appliedCharge = case mbUpdatedFareParams of
         Just recalculatedParams -> fromMaybe 0 recalculatedParams.paymentProcessingFee + fromMaybe 0 recalculatedParams.paymentProcessingFeeTax
         Nothing -> fromMaybe 0 baseFareParams.paymentProcessingFee + fromMaybe 0 baseFareParams.paymentProcessingFeeTax
@@ -937,7 +934,10 @@ data RideFarePreview = RideFarePreview
     -- so the toll in 'fare' is the automatic one and may change at end ride.
     tollPendingConfirmation :: Bool,
     -- | Why end ride may bill a different fare (empty: it bills this one).
-    fareChangeReasons :: [FareChangeReason.FareChangeReason]
+    fareChangeReasons :: [FareChangeReason.FareChangeReason],
+    -- | Offer discount on 'fare', worked out by the BAP on this fare (the same refresh end ride does).
+    -- Not taken off 'fare': the rider pays 'fare' minus this. Nothing: no discount.
+    discountAmount :: Maybe HighPrecMoney
   }
 
 -- | Collect-payment preview: distance driven so far, up to the driver's current location (see
@@ -957,7 +957,7 @@ estimateDistanceDrivenSoFar droppedPointsThreshold booking ride currentPoint = d
 -- the caller's job). The branches mirror 'endRideHandler' (driver request) one to one:
 --   odometer trips -> odometer distance; everything else -> 'computeTrackedDistanceFare'.
 previewRideFare ::
-  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r) =>
+  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
   ServiceHandle m ->
   SRB.Booking ->
   DRide.Ride ->
@@ -991,7 +991,7 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
             thresholdConfig
             pickupDropOutsideOfThreshold
             (ManualTollCharge.resolveManualTollChargeForPreview thresholdConfig ride booking.tripCategory booking.vehicleServiceTier)
-  FinalisedRideFare {chargeRes} <- finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy
+  FinalisedRideFare {chargeRes, discountAmount} <- finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
   let rcfg = RD.mkRecomputeConfig thresholdConfig
       fareChangeReasons =
         FareChangeReason.fareChangeReasons
@@ -1010,7 +1010,8 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
         -- Same as end ride's ride.tollCharges: the toll that actually went into the fare.
         tollCharges = mbUpdatedFareParams >>= (.tollCharges),
         tollPendingConfirmation,
-        fareChangeReasons
+        fareChangeReasons,
+        discountAmount
       }
 
 -- | Shadow-mode evaluation of the pure recompute decision core. Read-only:
@@ -1129,7 +1130,7 @@ mkEarlyEndFacts booking ride tripEndPoint tripEndTime distanceCalculationFailed 
       eeDropOutsideOfThreshold = dropOutsideOfThreshold
     }
 
-recalculateFareForDistance :: (MonadThrow m, Log m, MonadTime m, MonadGuid m, EsqDBFlow m r, CacheFlow m r) => FareComputeMode -> Bool -> ServiceHandle m -> SRB.Booking -> DRide.Ride -> Meters -> DTConf.TransporterConfig -> Bool -> LatLong -> m (Meters, HighPrecMoney, Maybe FareParameters, Maybe DFP.FullFarePolicy)
+recalculateFareForDistance :: (MonadThrow m, Log m, MonadTime m, MonadGuid m, EsqDBFlow m r, CacheFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => FareComputeMode -> Bool -> ServiceHandle m -> SRB.Booking -> DRide.Ride -> Meters -> DTConf.TransporterConfig -> Bool -> LatLong -> m (Meters, HighPrecMoney, Maybe FareParameters, Maybe DFP.FullFarePolicy)
 recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking ride recalcDistance' thresholdConfig recomputeWithLatestPricing tripEndPoint = do
   tripEndTime <- getCurrentTime
   let merchantId = booking.providerId
@@ -1267,6 +1268,8 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
         calculateFareParameters
           Fare.CalculateFareParametersParams
             { farePolicy = farePolicy',
+              -- a shared-route run is settled at the seats it sold (its confirms, less the no-shows); every other policy ignores it
+              sharing = Just Fare.SharingParams {pricedFor = Fare.RunFare, seatsSold = fromMaybe 0 booking.numberOfPassengers, seatCapacity = booking.vehicleServiceTierSeatingCapacity, seatLegDistance = Nothing, seatStopsPassed = Nothing},
               computationPhase = Fare.FCRecompute notAllowedComponents,
               mbCapConfig = farePolicy.fareRecomputeCapConfig,
               mbEstimateFareParams = Just booking.fareParams,
@@ -1289,6 +1292,8 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
               petCharges = booking.fareParams.petCharges,
               addOnCharges = booking.fareParams.addOnCharges,
               negotiatedFareDelta = booking.fareParams.negotiatedFareDelta,
+              -- An accepted edit's charge, fixed when the driver accepted it.
+              rideEditCharge = booking.fareParams.rideEditCharge,
               estimatedCongestionCharge = endRideCongestionCharge,
               isScheduled = booking.isScheduled,
               customerCancellationDues = booking.fareParams.customerCancellationDues,
@@ -1414,7 +1419,7 @@ getChargeableDistanceAndDuration disableDownwardRecompute rcfg sectionsBillCharg
       | otherwise = baseDuration
 
 calculateFinalValuesForCorrectDistanceCalculations ::
-  (MonadFlow m, MonadThrow m, Log m, MonadTime m, MonadGuid m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => FareComputeMode -> ServiceHandle m -> SRB.Booking -> DRide.Ride -> Maybe HighPrecMeters -> Bool -> DTConf.TransporterConfig -> LatLong -> m (Meters, HighPrecMoney, Maybe FareParameters, Maybe DFP.FullFarePolicy)
+  (MonadFlow m, MonadThrow m, Log m, MonadTime m, MonadGuid m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => FareComputeMode -> ServiceHandle m -> SRB.Booking -> DRide.Ride -> Maybe HighPrecMeters -> Bool -> DTConf.TransporterConfig -> LatLong -> m (Meters, HighPrecMoney, Maybe FareParameters, Maybe DFP.FullFarePolicy)
 calculateFinalValuesForCorrectDistanceCalculations mode handle booking ride mbMaxDistance pickupDropOutsideOfThreshold thresholdConfig tripEndPoint = do
   distanceDiff <- getDistanceDiff booking (highPrecMetersToMeters ride.traveledDistance)
   let estimatedDistance = fromMaybe 0 booking.estimatedDistance -- TODO: Fix with rentals
@@ -1481,7 +1486,7 @@ calculateFinalValuesForCorrectDistanceCalculations mode handle booking ride mbMa
       TN.sendOverlay booking.merchantOperatingCityId driver $ TN.mkOverlayReq overlay
 
 calculateFinalValuesForFailedDistanceCalculations ::
-  (MonadThrow m, Log m, MonadTime m, MonadGuid m, EsqDBFlow m r, CacheFlow m r) => FareComputeMode -> ServiceHandle m -> SRB.Booking -> DRide.Ride -> LatLong -> Bool -> DTConf.TransporterConfig -> m (Meters, HighPrecMoney, Maybe FareParameters, Maybe DFP.FullFarePolicy, Maybe Meters)
+  (MonadThrow m, Log m, MonadTime m, MonadGuid m, EsqDBFlow m r, CacheFlow m r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) => FareComputeMode -> ServiceHandle m -> SRB.Booking -> DRide.Ride -> LatLong -> Bool -> DTConf.TransporterConfig -> m (Meters, HighPrecMoney, Maybe FareParameters, Maybe DFP.FullFarePolicy, Maybe Meters)
 calculateFinalValuesForFailedDistanceCalculations mode handle@ServiceHandle {..} booking ride tripEndPoint pickupDropOutsideOfThreshold thresholdConfig = do
   let tripStartPoint = case ride.tripStartPos of
         Nothing -> getCoordinates booking.fromLocation

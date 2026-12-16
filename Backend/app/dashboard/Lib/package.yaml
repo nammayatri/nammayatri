@@ -72,6 +72,10 @@ default-extensions:
 
 dependencies:
   - aeson
+  - webauthn
+  - crypton
+  - validation
+  - hourglass
   - hashable
   - base >= 4.7 && < 5
   - mobility-core

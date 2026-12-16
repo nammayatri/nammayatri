@@ -7,6 +7,7 @@ module Storage.Queries.FleetOwnerDocumentVerificationConfig where
 import qualified Data.Text
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import Kernel.Beam.Functions
@@ -20,30 +21,33 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.FleetOwnerDocumentVerificationConfig as Beam
 import qualified Storage.Queries.Transformers.DocumentVerificationConfig
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig] -> m ()
 createMany = traverse_ create
 
 findAllByMerchantOpCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig]))
 findAllByMerchantOpCityId limit offset merchantOperatingCityId = do findAllWithOptionsKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)] (Se.Asc Beam.order) limit offset
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.DocumentVerificationConfig.DocumentType -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> [Domain.Types.Person.Role] -> m (Maybe Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig))
-findByPrimaryKey documentType merchantOperatingCityId role = do
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  (Domain.Types.FleetOwnership.FleetOnboardingType -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> ([Domain.Types.Person.Role] -> m (Maybe Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig))))
+findByPrimaryKey documentType fleetType merchantOperatingCityId role = do
   findOneWithKV
     [ Se.And
         [ Se.Is Beam.documentType $ Se.Eq documentType,
+          Se.Is Beam.fleetType $ Se.Eq fleetType,
           Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
           Se.Is Beam.role $ Se.Eq (fromMaybe Domain.Types.Person.FLEET_OWNER (listToMaybe role))
         ]
     ]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig -> m ()
 updateByPrimaryKey (Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -75,6 +79,7 @@ updateByPrimaryKey (Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwner
     ]
     [ Se.And
         [ Se.Is Beam.documentType $ Se.Eq documentType,
+          Se.Is Beam.fleetType $ Se.Eq fleetType,
           Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
           Se.Is Beam.role $ Se.Eq (fromMaybe Domain.Types.Person.FLEET_OWNER (listToMaybe role))
         ]
@@ -96,6 +101,7 @@ instance FromTType' Beam.FleetOwnerDocumentVerificationConfig Domain.Types.Fleet
             documentFields = documentFields',
             documentOnboardingStage = documentOnboardingStage,
             documentType = documentType,
+            fleetType = fleetType,
             isApprovalSupported = isApprovalSupported,
             isDefaultEnabledOnManualVerification = isDefaultEnabledOnManualVerification,
             isDefaultVerifiedOnManualVerification = isDefaultVerifiedOnManualVerification,
@@ -130,6 +136,7 @@ instance ToTType' Beam.FleetOwnerDocumentVerificationConfig Domain.Types.FleetOw
         Beam.documentFieldsJSON = Storage.Queries.Transformers.DocumentVerificationConfig.mkDocumentFieldsJSON documentFields,
         Beam.documentOnboardingStage = documentOnboardingStage,
         Beam.documentType = documentType,
+        Beam.fleetType = fleetType,
         Beam.isApprovalSupported = isApprovalSupported,
         Beam.isDefaultEnabledOnManualVerification = isDefaultEnabledOnManualVerification,
         Beam.isDefaultVerifiedOnManualVerification = isDefaultVerifiedOnManualVerification,

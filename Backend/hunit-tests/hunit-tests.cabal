@@ -27,8 +27,8 @@ flag Local
 library
   exposed-modules:
       Dashboard
+      FareUpdateReasonTests
       FileManagementUnitTests
-      SharedCabBlacklistTests
   other-modules:
       CsvSanitizationTests
       WelcomeEmailTemplateTests

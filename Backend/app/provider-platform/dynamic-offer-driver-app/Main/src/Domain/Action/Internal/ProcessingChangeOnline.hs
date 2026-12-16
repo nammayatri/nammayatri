@@ -1,6 +1,5 @@
 module Domain.Action.Internal.ProcessingChangeOnline (processingChangeOnline, processingChangeOffline, updateOnlineDurationDuringFetchingDailyStats) where
 
-import qualified Data.Text as T
 import Data.Time (Day, DiffTime, UTCTime (..), addUTCTime, diffUTCTime)
 import qualified Domain.Types.Common as DriverInfo
 import qualified Domain.Types.DailyStats as DDS
@@ -10,25 +9,17 @@ import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.FleetOperatorDailyStats as Fields
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TransporterConfig as DTC
-import qualified Environment
 import EulerHS.Prelude hiding (id, state)
-import GHC.Records (HasField)
 import Kernel.Storage.Esqueleto.Config (EsqDBFlow)
 import qualified Kernel.Storage.Hedis as Redis
-import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Id
 import Kernel.Utils.Common (Seconds (..), generateGUIDText, getCurrentTime, secondsToNominalDiffTime)
 import Kernel.Utils.Error.Throwing (fromMaybeM)
 import Kernel.Utils.Logging (logDebug, logError, logInfo)
-import qualified Lib.BehaviorTracker.CampaignOnline as BTOnline
-import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified SharedLogic.DriverIdleTime as DriverIdleTime
 import qualified SharedLogic.DriverOnlineHoursCache as DriverOnlineHoursCache
 import qualified SharedLogic.FleetOperatorStats as FOS
-import qualified SharedLogic.IncentiveJourney.BehaviorTickPublisher as BehaviorTickPublisher
-import qualified SharedLogic.IncentiveJourney.CampaignBehaviorBump as CampaignBehaviorBump
-import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.DailyStats as QDS
 import qualified Storage.Queries.DriverInformation as QDI
@@ -43,10 +34,7 @@ import qualified Tools.Fields as Fields
 processingChangeOnline ::
   ( CacheFlow m r,
     EsqDBFlow m r,
-    Redis.HedisFlow m r,
-    Metrics.CoreMetrics m,
-    BeamFlow m r,
-    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
+    Redis.HedisFlow m r
   ) =>
   Id DP.Person ->
   DTC.TransporterConfig ->
@@ -74,43 +62,12 @@ processingChangeOnline driverId transporterConfig mbNewMode mbOldMode = do
       QDI.updateOnlineDurationRefreshedAt driverId now
       -- Resume idle tracking when the driver comes back online.
       DriverIdleTime.resumeIdleOnOnline driverId
-  -- Campaign onlineMinutes after bookkeeping. Split closed session by local day + peak
-  -- window, then bump/publish each slice with its own sample time. Errors are logged and
-  -- swallowed so IJ never blocks the offline transition.
-  whenJust mbClosedSession $ \(sessionStart, sessionEnd) -> do
-    result <- try $ do
-      credits <-
-        CampaignBehaviorBump.bumpOnlineMinutesForClosedSession
-          driverId
-          sessionStart
-          sessionEnd
-          transporterConfig.timeDiffFromUtc
-      let toUtc = addUTCTime (negate (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc))
-      forM_ credits $ \credit ->
-        when (credit.minutes > 0) $ do
-          let onlineBump = BTOnline.onlineMinutesBump
-          BehaviorTickPublisher.publishBehaviorMetricTickDetailedAt
-            driverId
-            transporterConfig.merchantId
-            transporterConfig.merchantOperatingCityId
-            onlineBump.actionType
-            (Just [credit.cjmId])
-            (Just onlineBump.metric)
-            (Just credit.minutes)
-            (Just (toUtc credit.sampleLocalTime))
-    case result of
-      Right () -> pure ()
-      Left (err :: SomeException) ->
-        logError $
-          "IncentiveJourney onlineMinutes closed-session failed for driver "
-            <> driverId.getId
-            <> ": "
-            <> T.pack (displayException err)
 
--- | Forced OFFLINE bookkeeping without campaign OnlineMinutes. Must run BEFORE the driver's
--- mode is written OFFLINE (duration update reads mode from DB under the lock). Prefer
--- 'processingChangeOnline' when the caller knows the previous mode and campaign OnlineMinutes
--- must be counted (RC force-offline, DriverMode).
+-- Campaign onlineMinutes are not touched here: the ClickHouse ping stream is the only source
+-- (Saarthi /onlineTime/refresh for the live period, closed-period settle for payout).
+
+-- | Forced OFFLINE bookkeeping. Must run BEFORE the driver's mode is written OFFLINE
+-- (duration update reads mode from DB under the lock).
 processingChangeOffline ::
   (CacheFlow m r, EsqDBFlow m r) =>
   Id DP.Person ->
@@ -212,6 +169,7 @@ updateOnlineDuration driverId transporterConfig driverInfo now onlineDurationCal
           { id,
             driverId,
             totalEarnings = 0.0,
+            totalGrossEarnings = 0.0,
             numRides = 0,
             totalDistance = 0,
             tollCharges = 0.0,

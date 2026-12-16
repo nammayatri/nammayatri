@@ -37,6 +37,16 @@ import Storage.Queries.TranslationsExtra (isTranslationExist)
 incentiveCohortWindowConflictMsg :: Text
 incentiveCohortWindowConflictMsg = "Only 1 incentive cohort window is allowed per day currently."
 
+displayNameRequiredMsg :: Text
+displayNameRequiredMsg = "displayName is required and must be a non-empty string"
+
+validateDisplayNamePresent :: Maybe Text -> Environment.Flow ()
+validateDisplayNamePresent mbName = do
+  let trimmed = Text.strip <$> mbName
+  case trimmed of
+    Just name | not (Text.null name) -> pure ()
+    _ -> UC.throwError (InvalidRequest displayNameRequiredMsg)
+
 getCoinsConfigList ::
   ID.ShortId Domain.Types.Merchant.Merchant ->
   Kernel.Types.Beckn.Context.City ->
@@ -64,6 +74,7 @@ buildCoinsConfigListItem coinsConfig =
     { entriesId = ID.cast coinsConfig.id,
       eventFunction = coinsConfig.eventFunction,
       eventName = coinsConfig.eventName,
+      displayName = coinsConfig.displayName,
       coins = coinsConfig.coins,
       expirationAt = coinsConfig.expirationAt,
       active = coinsConfig.active,
@@ -80,15 +91,32 @@ putCoinsConfigUpdate ::
 putCoinsConfigUpdate _merchantShortId _opCity req = do
   let findCoinsConfig = QConfig.findById $ ID.cast req.entriesId
   coinsConfig <- findCoinsConfig >>= UC.fromMaybeM (InvalidRequest "Coins config does not exist")
+  -- Omit/null keeps the stored name so older update clients (active/coins/expiry only) keep working.
+  -- An explicit displayName must be non-empty.
+  effectiveDisplayName <- case req.displayName of
+    Nothing -> pure coinsConfig.displayName
+    Just _ -> do
+      validateDisplayNamePresent req.displayName
+      pure req.displayName
   let updatedConfig =
         coinsConfig
           { DTCC.active = req.active,
             DTCC.expirationAt = req.expirationAt,
             DTCC.coins = req.coins,
-            DTCC.timeBounds = req.timeBounds
+            DTCC.timeBounds = req.timeBounds,
+            DTCC.displayName = effectiveDisplayName
+          }
+      updateReq =
+        Common.UpdateReq
+          { Common.entriesId = req.entriesId,
+            Common.active = req.active,
+            Common.expirationAt = req.expirationAt,
+            Common.coins = req.coins,
+            Common.timeBounds = req.timeBounds,
+            Common.displayName = effectiveDisplayName
           }
   validateIncentiveCohortTimeBoundWindow updatedConfig (Just coinsConfig.id)
-  QConfig.updateCoinEntries req
+  QConfig.updateCoinEntries updateReq
   clearCache coinsConfig
   pure Success
 
@@ -118,6 +146,7 @@ postCoinsConfigCreate merchantShortId opCity req = do
       coinsConfig <- findCoinsConfig >>= UC.fromMaybeM (InvalidRequest "Coins config does not exist")
       let duplicatedConfig = coinsConfig {DTCC.id = ID.Id uuid, DTCC.eventFunction = eventFunction}
       pure (duplicatedConfig, eventMessages)
+  validateDisplayNamePresent newCoinsConfig.displayName
   validateIncentiveCohortTimeBoundWindow newCoinsConfig Nothing
   QConfig.createCoinEntries newCoinsConfig
   clearCache newCoinsConfig

@@ -22,29 +22,30 @@ import qualified Storage.Beam.AadhaarCard as Beam
 import Storage.Queries.AadhaarCardExtra as ReExport
 import qualified Storage.Queries.Transformers.FleetOwnerInformation
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.AadhaarCard.AadhaarCard -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.AadhaarCard.AadhaarCard -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.AadhaarCard.AadhaarCard] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.AadhaarCard.AadhaarCard] -> m ()
 createMany = traverse_ create
 
-deleteByPersonId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+deleteByPersonId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 deleteByPersonId driverId = do deleteWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-findByBackImageId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) -> m (Maybe Domain.Types.AadhaarCard.AadhaarCard))
+findByBackImageId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) -> m (Maybe Domain.Types.AadhaarCard.AadhaarCard)
 findByBackImageId aadhaarBackImageId = do findOneWithKV [Se.Is Beam.aadhaarBackImageId $ Se.Eq (Kernel.Types.Id.getId <$> aadhaarBackImageId)]
 
-findByFrontImageId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) -> m (Maybe Domain.Types.AadhaarCard.AadhaarCard))
+findByFrontImageId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) -> m (Maybe Domain.Types.AadhaarCard.AadhaarCard)
 findByFrontImageId aadhaarFrontImageId = do findOneWithKV [Se.Is Beam.aadhaarFrontImageId $ Se.Eq (Kernel.Types.Id.getId <$> aadhaarFrontImageId)]
 
-updateDriverImagePath :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateDriverImagePath :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateDriverImagePath driverImagePath driverId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.driverImagePath driverImagePath, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 updateMerchantIdAndCityIdByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+  Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
 updateMerchantIdAndCityIdByDriverId merchantId merchantOperatingCityId driverId = do
   _now <- getCurrentTime
   updateWithKV
@@ -54,21 +55,23 @@ updateMerchantIdAndCityIdByDriverId merchantId merchantOperatingCityId driverId 
     ]
     [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-updateVerificationStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Documents.VerificationStatus -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateVerificationStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Documents.VerificationStatus -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateVerificationStatus verificationStatus driverId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 updateVerificationStatusAndRejectReason ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Documents.VerificationStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+  Kernel.Types.Documents.VerificationStatus ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
 updateVerificationStatusAndRejectReason verificationStatus rejectReason driverId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.rejectReason rejectReason, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 updateVerificationStatusAndRejectReasonByFrontImageId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Documents.VerificationStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) -> m ())
+  Kernel.Types.Documents.VerificationStatus ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) -> m ()))
 updateVerificationStatusAndRejectReasonByFrontImageId verificationStatus rejectReason aadhaarFrontImageId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -80,15 +83,16 @@ updateVerificationStatusAndRejectReasonByFrontImageId verificationStatus rejectR
 
 updateVerificationStatusByFrontImageId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Documents.VerificationStatus -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) -> m ())
+  Kernel.Types.Documents.VerificationStatus ->
+  (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) -> m ())
 updateVerificationStatusByFrontImageId verificationStatus aadhaarFrontImageId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.aadhaarFrontImageId $ Se.Eq (Kernel.Types.Id.getId <$> aadhaarFrontImageId)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.AadhaarCard.AadhaarCard))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.AadhaarCard.AadhaarCard)
 findByPrimaryKey driverId = do findOneWithKV [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.AadhaarCard.AadhaarCard -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.AadhaarCard.AadhaarCard -> m ()
 updateByPrimaryKey (Domain.Types.AadhaarCard.AadhaarCard {..}) = do
   _now <- getCurrentTime
   updateWithKV

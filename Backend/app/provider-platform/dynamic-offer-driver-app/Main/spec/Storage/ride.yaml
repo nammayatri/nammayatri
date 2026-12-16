@@ -167,6 +167,8 @@ Ride:
     paymentCharge: Maybe HighPrecMoney
     paymentChargeBearer: Maybe Text
     discountAmount: Maybe HighPrecMoney
+    offerDriverMessages: Maybe Value
+    nudgeRideMetadata: Maybe Value
     driverGpsTurnedOff: Maybe Bool
     finalFarePolicyId: Maybe (Id FarePolicy)
     subscriptionPurchaseIds: Maybe [Id SubscriptionPurchase]
@@ -200,6 +202,8 @@ Ride:
     merchantOperatingCityId: character(36)
     startOdometerReadingValue: double precision
     endOdometerReadingValue: double precision
+    offerDriverMessages: json
+    nudgeRideMetadata: json
     startOdometerReadingFileId: character varying(36)
     endOdometerReadingFileId: character varying(36)
     deliveryFileIds: "text[]"
@@ -406,6 +410,10 @@ Ride:
     updateRideTags:
       kvFunction: updateOneWithKV
       params: [rideTags]
+      where: id
+    updateNudgeRideMetadata:
+      kvFunction: updateOneWithKV
+      params: [nudgeRideMetadata]
       where: id
     updateIsPickupOrDestinationEdited:
       kvFunction: updateOneWithKV

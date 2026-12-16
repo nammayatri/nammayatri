@@ -36,7 +36,6 @@ import qualified "this" API.Types.ProviderPlatform.Management.Ride as MGMT
 import qualified "this" API.Types.ProviderPlatform.Management.Ride as RideListItem (RideListItem (..))
 import qualified Beckn.ACL.Common as BecknACL
 import BecknV2.OnDemand.FareBreakup.SubItems (FareUIComponentType (Deduction), FareUISubItem (..))
-import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
 import Data.Coerce (coerce)
 import Data.Either.Extra (mapLeft)
@@ -59,6 +58,7 @@ import qualified Domain.Types.BookingCancellationReason as DBCReason
 import qualified Domain.Types.BookingUpdateRequest as DBUR
 import qualified Domain.Types.CancellationDuesDetails as DCDD
 import qualified Domain.Types.CancellationReason as DCReason
+import qualified Domain.Types.ConditionalCharges as Fields
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.DriverQuote as Fields
 import qualified Domain.Types.DriverRCAssociation as Fields
@@ -141,6 +141,7 @@ import qualified Storage.Queries.DriverQuote as DQ
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.FareParameters as SQFP
 import qualified Storage.Queries.Feedback as QFeedback
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QP
@@ -796,7 +797,8 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
         -- Filter to wallet credit reference types only
         let walletCreditEntries = filter (\e -> e.referenceType `elem` FinanceWallet.walletCreditRefs) allLedgerEntries
         -- Determine the owner's wallet account for amount signing
-        let (ownerCounterpartyType, ownerId) = case ride.fleetOwnerId of
+        mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+        let (ownerCounterpartyType, ownerId) = case mbFinanceFleetOwnerId of
               Just fleetOwnerId -> (Lib.Finance.Domain.Types.Account.FLEET_OWNER, fleetOwnerId.getId)
               Nothing -> (Lib.Finance.Domain.Types.Account.DRIVER, ride.driverId.getId)
         mbOwnerAccount <- FinanceWallet.getWalletAccountByOwner ownerCounterpartyType ownerId
@@ -1281,7 +1283,7 @@ rideFinanceInfo mbLanguage ride = do
   -- A city without a groups config gets no charges at all, so the dashboard can keep its own fare table.
   charges <- maybe (pure []) (chargeGroups (fromMaybe ENGLISH mbLanguage) booking ride finalFareParams mbCancellationDues mbTransporterConfig) (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsDashboardConfig))
   -- Net, cash and online are worked out by the driver app's own function, so they always match what the driver sees.
-  let amounts = DRideCommon.computeRideAmounts (fromMaybe Tax.GST (mbTransporterConfig >>= (.taxConfig.taxRegime))) finalFareParams mbCancellationDues booking ride
+  let amounts = DRideCommon.computeRideAmounts finalFareParams mbCancellationDues booking ride
       price cur amt = PriceAPIEntity amt cur
       -- Gross is what the customer is charged: the fare before discount minus the discount.
       gross cur fareAmount mbDiscount = price cur (fareAmount - fromMaybe 0 mbDiscount)
@@ -1295,7 +1297,9 @@ rideFinanceInfo mbLanguage ride = do
               fareBeforeDiscountActual = price ride.currency <$> ride.fare,
               discountActual = price ride.currency <$> ride.discountAmount,
               grossActual = (\actualFare -> gross ride.currency actualFare ride.discountAmount) <$> ride.fare,
-              netEstimated = price booking.currency amounts.estimatedBaseFareV2,
+              driverGrossEstimated = price booking.currency amounts.estimatedBaseFareGross,
+              driverGrossActual = price ride.currency <$> (amounts.computedFareGross <|> amounts.cancellationCompensationGross),
+              netEstimated = price booking.currency amounts.estimatedBaseFareNet,
               netActual = price ride.currency <$> (amounts.computedFareNet <|> amounts.cancellationCompensationNet),
               amountToCollectInCash = price ride.currency <$> amounts.mbAmountToCollectInCash,
               amountToBeSettledOnline = price ride.currency <$> amounts.mbAmountToBeSettledOnline
@@ -1360,10 +1364,31 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       customerCancellationDuesWithCurrency = flip PriceAPIEntity currency <$> customerCancellationDues,
       tollChargesWithCurrency = flip PriceAPIEntity currency <$> tollCharges,
       congestionChargeWithCurrency = flip PriceAPIEntity currency <$> congestionCharge,
-      parkingChargeWithCurrency = flip PriceAPIEntity currency <$> (if isNothing parkingCharge && isNothing airportEntryFee then Nothing else Just (fromMaybe 0 parkingCharge + fromMaybe 0 airportEntryFee + fromMaybe 0 airportEntryFeeTax)),
+      parkingChargeWithCurrency = flip PriceAPIEntity currency <$> (if edcCollectsParking || (isNothing parkingCharge && isNothing airportEntryFee) then Nothing else Just (fromMaybe 0 parkingCharge + fromMaybe 0 airportEntryFee + fromMaybe 0 airportEntryFeeTax)),
       tollFareTaxWithCurrency = flip PriceAPIEntity currency <$> tollFareTax,
       discountWithCurrency = flip PriceAPIEntity currency <$> mbDiscount,
       negotiatedFareDeltaWithCurrency = flip PriceAPIEntity currency <$> negotiatedFareDelta,
+      schedulingChargeWithCurrency = flip PriceAPIEntity currency <$> schedulingCharge,
+      petChargesWithCurrency = flip PriceAPIEntity currency <$> petCharges,
+      luggageChargeWithCurrency = flip PriceAPIEntity currency <$> luggageCharge,
+      stopChargesWithCurrency = flip PriceAPIEntity currency <$> stopCharges,
+      priorityChargesWithCurrency = flip PriceAPIEntity currency <$> priorityCharges,
+      addOnChargesWithCurrency = flip PriceAPIEntity currency <$> addOnCharges,
+      driverAllowanceWithCurrency = flip PriceAPIEntity currency <$> driverAllowance,
+      airportConvenienceFeeWithCurrency = flip PriceAPIEntity currency <$> airportConvenienceFee,
+      insuranceChargeWithCurrency = flip PriceAPIEntity currency <$> insuranceCharge,
+      returnFeeChargeWithCurrency = flip PriceAPIEntity currency <$> returnFeeCharge,
+      boothChargeWithCurrency = flip PriceAPIEntity currency <$> boothCharge,
+      rideEditChargeWithCurrency = flip PriceAPIEntity currency <$> rideEditCharge,
+      cardChargeWithCurrency = flip PriceAPIEntity currency <$> (cardCharge >>= \card -> if isNothing card.onFare && isNothing card.fixed then Nothing else Just (fromMaybe 0 card.onFare + fromMaybe 0 card.fixed)),
+      paymentProcessingFeeWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFee,
+      paymentProcessingFeeTaxWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFeeTax,
+      parkingChargeTaxWithCurrency = if edcCollectsParking then Nothing else flip PriceAPIEntity currency <$> parkingChargeTax,
+      conditionalChargesWithCurrency = if null conditionalCharges then Nothing else Just (PriceAPIEntity (sum (map (.charge) conditionalCharges)) currency),
+      customerGateFeesWithCurrency = (\items -> PriceAPIEntity (sum (map (.amount) items)) currency) <$> mfilter (not . null) customerGateFeeItems,
+      negativeFareAdjustmentWithCurrency = flip PriceAPIEntity currency <$> negativeFareAdjustment,
+      businessDiscountWithCurrency = if shouldApplyBusinessDiscount then flip PriceAPIEntity currency . negate <$> businessDiscount else Nothing,
+      personalDiscountWithCurrency = if shouldApplyPersonalDiscount then flip PriceAPIEntity currency . negate <$> personalDiscount else Nothing,
       -- How the waiting charge is priced. The rate is absent for a flat (constant) waiting
       -- charge, which has no per-minute rate.
       waitingChargePerMin =
@@ -1373,6 +1398,9 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       freeWaitingTimeInMinutes = mbWaitingChargeInfo <&> (.freeWaitingTime.getMinutes),
       ..
     }
+  where
+    -- Parking the EDC collects is not part of the fare, as in 'fareSum'.
+    edcCollectsParking = SL.edcCollectsParking fareSettlementType
 
 buildFareParametersDetails :: DFP.FareParametersDetails -> Common.FareParametersDetails
 buildFareParametersDetails = makeFareParam
@@ -1412,6 +1440,15 @@ makeFareParam (DFP.RentalDetails DFP.FParamsRentalDetails {..}) =
         extraDistanceWithUnit = convertMetersToDistance distanceUnit extraDistance,
         ..
       }
+makeFareParam (DFP.SharedRouteDetails DFP.FParamsSharedRouteDetails {..}) =
+  Common.SharedRouteDetails
+    Common.FParamsSharedRouteDetails
+      { distanceFare = PriceAPIEntity distanceFare currency,
+        timeFare = PriceAPIEntity timeFare currency,
+        seatsFare = PriceAPIEntity seatsFare currency,
+        occupancyDiscount = PriceAPIEntity occupancyDiscount currency,
+        ..
+      }
 makeFareParam (DFP.InterCityDetails DFP.FParamsInterCityDetails {..}) =
   Common.InterCityDetails
     Common.FParamsInterCityDetails
@@ -1419,7 +1456,8 @@ makeFareParam (DFP.InterCityDetails DFP.FParamsInterCityDetails {..}) =
         distanceFare = PriceAPIEntity distanceFare currency,
         pickupCharge = PriceAPIEntity pickupCharge currency,
         extraDistanceFare = PriceAPIEntity extraDistanceFare currency,
-        extraTimeFare = PriceAPIEntity extraTimeFare currency
+        extraTimeFare = PriceAPIEntity extraTimeFare currency,
+        stateEntryPermitCharges = flip PriceAPIEntity currency <$> stateEntryPermitCharges
       }
 
 ---------------------------------------------------------------------

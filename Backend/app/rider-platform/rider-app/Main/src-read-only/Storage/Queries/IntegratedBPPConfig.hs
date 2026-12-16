@@ -30,7 +30,8 @@ findByAgencyId agencyKey = do findOneWithKV [Se.And [Se.Is Beam.agencyKey $ Se.E
 findByAgencyKeyAndPlatformType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Domain.Types.IntegratedBPPConfig.PlatformType -> m (Maybe Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig))
+  Domain.Types.IntegratedBPPConfig.PlatformType ->
+  m (Maybe Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
 findByAgencyKeyAndPlatformType agencyKey platformType = do findOneWithKV [Se.And [Se.Is Beam.agencyKey $ Se.Eq agencyKey, Se.Is Beam.platformType $ Se.Eq platformType]]
 
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig -> m (Maybe Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
@@ -62,6 +63,7 @@ updateByPrimaryKey (Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig {..}) =
       Se.Set Beam.platformType platformType,
       Se.Set Beam.configJSON (Storage.Queries.Transformers.IntegratedBPPConfig.getProviderConfigJson providerConfig),
       Se.Set Beam.providerName providerName,
+      Se.Set Beam.signingPrivateKey (signingPrivateKey <&> unEncrypted),
       Se.Set Beam.sortQuotesByRouteServiceTiers sortQuotesByRouteServiceTiers,
       Se.Set Beam.vehicleCategory vehicleCategory,
       Se.Set Beam.updatedAt _now

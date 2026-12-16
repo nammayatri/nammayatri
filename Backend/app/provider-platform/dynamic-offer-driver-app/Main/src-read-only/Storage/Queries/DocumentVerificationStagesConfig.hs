@@ -19,20 +19,22 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.DocumentVerificationStagesConfig as Beam
 import qualified Storage.Queries.Transformers.DocumentVerificationStagesConfig
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig] -> m ()
 createMany = traverse_ create
 
 findAllByMerchantOpCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig]))
 findAllByMerchantOpCityId limit offset merchantOperatingCityId = do findAllWithOptionsKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)] (Se.Asc Beam.order) limit offset
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.DocumentVerificationConfig.DocumentApplicableType -> Domain.Types.DocumentVerificationConfig.DocumentCategory -> Domain.Types.DocumentOnboardingStage.DocumentOnboardingStage -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig))
+  Domain.Types.DocumentVerificationConfig.DocumentApplicableType ->
+  (Domain.Types.DocumentVerificationConfig.DocumentCategory -> (Domain.Types.DocumentOnboardingStage.DocumentOnboardingStage -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig)))))
 findByPrimaryKey applicableTo documentCategory documentOnboardingStage merchantOperatingCityId vehicleCategory = do
   findOneWithKV
     [ Se.And
@@ -44,7 +46,7 @@ findByPrimaryKey applicableTo documentCategory documentOnboardingStage merchantO
         ]
     ]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig -> m ()
 updateByPrimaryKey (Domain.Types.DocumentVerificationStagesConfig.DocumentVerificationStagesConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV

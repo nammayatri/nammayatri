@@ -24,6 +24,10 @@ module Domain.Action.UI.DriverOnboarding.Image
     createBulkRcPlaceholderImage,
     imageS3Lock,
     throwValidationError,
+    SelfieTransactionCheck (..),
+    checkSelfieTransaction,
+    checkUploadedContent,
+    overwriteSelfie,
     convertHVStatusToValidationStatus,
     convertValidationStatusToVerificationStatus,
     -- For uploads stored without document verification (ledger adjustment proofs).
@@ -59,6 +63,7 @@ import qualified Domain.Types.Image as Domain hiding (SelfieFetchStatus (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as Person
+import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.VehicleCategory
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
 import Environment
@@ -79,13 +84,13 @@ import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverFleetOperatorAssociation as DFOA
 import SharedLogic.DriverOnboarding
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument, readDocumentIfAvailable, storeDocument)
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument, readDocumentIfAvailable, storeDocument)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
 import qualified SharedLogic.DriverOnboarding.VehicleImageGridVerification as VehicleImageGrid
 import qualified Storage.CachedQueries.Merchant as CQM
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverRCAssociation as QDRCA
@@ -94,7 +99,6 @@ import qualified Storage.Queries.Image as Query
 import qualified Storage.Queries.Person as Person
 import qualified Storage.Queries.VehicleRegistrationCertificate as QRC
 import Tools.Error
-import qualified Tools.Fields as Fields
 import qualified Tools.Verification as Verification
 
 data ImageValidateRequest = ImageValidateRequest
@@ -390,7 +394,16 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
   docConfigs <- case mbDocConfigs of
     Just cfgs -> pure cfgs
     Nothing -> do
-      let fetchDocConfigs docType = getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+      resolvedConfigs <-
+        DocConfigs.findDocConfigs
+          DocConfigs.DocConfigContext
+            { merchantOperatingCityId = merchantOpCityId,
+              requestorId = personId,
+              docsRequired = DocConfigs.All,
+              documentType = Nothing,
+              vehicleCategory = Nothing
+            }
+      let fetchDocConfigs docType = pure (filter ((== docType) . (.documentType)) resolvedConfigs)
       direct <- fetchDocConfigs imageType
       if null direct && imageType `elem` VDocs.vehicleDocsByRcIdList
         then fetchDocConfigs DVC.VehicleInspectionForm
@@ -405,14 +418,7 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
   when (isJust validationStatus && imageType == DVC.ProfilePhoto) $ checkIfGenuineReq merchantId req
   org <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  imageSizeInBytes <- fromMaybeM (InvalidRequest "Failed to decode base64 image") $ base64Decode image
-  let maxSizeInBytes = fromMaybe 100 transporterConfig.maxAllowedDocSizeInMB * 1024 * 1024 -- Should be set for all merchants, taking 100 if not set
-  when (BS.length imageSizeInBytes > maxSizeInBytes) $
-    throwError $ InvalidRequest $ "Image size " <> show (BS.length imageSizeInBytes) <> " bytes exceeds maximum limit of " <> show maxSizeInBytes <> " bytes (" <> show (fromMaybe 100 transporterConfig.maxAllowedDocSizeInMB) <> "MB)"
-  -- Defaults to shadow mode: log what would be rejected without failing onboarding, until the
-  -- rejection rate has been measured per merchant. Flip enforceUploadFileTypeCheck to enforce.
-  let enforceFileTypeCheck = fromMaybe False transporterConfig.enforceUploadFileTypeCheck
-  mbUploadedFileType <- validateUploadedFileType enforceFileTypeCheck imageType imageSizeInBytes fileExtension
+  storedExtension <- checkUploadedContent transporterConfig imageType image fileExtension
   let rcDependentDocuments = [DVC.VehiclePUC, DVC.VehiclePermit, DVC.VehicleInsurance, DVC.VehicleFitnessCertificate, DVC.VehicleNOC, DVC.VehicleBack, DVC.VehicleBackInterior, DVC.VehicleFront, DVC.VehicleFrontInterior, DVC.VehicleRight, DVC.VehicleLeft, DVC.Odometer, DVC.InspectionHub]
   mbRcId <-
     if imageType `elem` rcDependentDocuments
@@ -466,7 +472,7 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
       when (imageType == DVC.ProfilePhoto && not isDashboard) $
         enforceSelfieReuploadPolicy person allImages
 
-      imagePath <- createPath personId.getId merchantId.getId imageType (resolveStoredExtension enforceFileTypeCheck mbUploadedFileType fileExtension)
+      imagePath <- createPath personId.getId merchantId.getId imageType storedExtension
       unsavedImage <- mkImage personId merchantId (Just merchantOpCityId) imagePath imageType mbRcId (convertValidationStatusToVerificationStatus <$> validationStatus) workflowTransactionId sdkFailureReason
       s3Result <-
         withTryCatch "S3:put:uploadImage" $
@@ -479,6 +485,8 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
         Right dataKey -> pure dataKey
       let imageEntity = (unsavedImage :: Domain.Image) {Domain.encryptedDataKey = encryptedDataKey}
       Query.create imageEntity
+      when (isJust imageEntity.encryptedDataKey && imageEntity.verificationStatus == Just Documents.INVALID) $
+        void $ withTryCatch "validateImage:dropImagesProcessingAccess" $ dropImagesProcessingAccess [imageEntity.id]
 
       -- skipping validation for rc as validation not available in idfy
       let mbDocCfg = find (\c -> c.vehicleCategory == fromMaybe CAR vehicleCategory) docConfigs
@@ -529,33 +537,30 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
             if gridVerificationEnabled
               then case mbRcId of
                 Nothing -> pure BatchUnavailable
-                Just rcId -> tryVehicleImageGridBatch merchantId merchantOpCityId rcId (fromMaybe CAR vehicleCategory) imageType
+                Just rcId -> tryVehicleImageGridBatch merchantId merchantOpCityId person.id rcId (fromMaybe CAR vehicleCategory) imageType
               else pure BatchUnavailable
           case batchOutcome of
-            BatchComplete verdict batchImageIds ->
-              if verdict.plateMatchesRc
-                then do
-                  forM_ batchImageIds $ \imgId -> setVerificationStatusForIfPending imgId Documents.VALID
-                  when verdict.isClean $ case mbRcId of
-                    Nothing -> pure ()
-                    Just rcId -> do
-                      cleanTagTarget <-
-                        if isFleetRole person.role
-                          then do
-                            now <- getCurrentTime
-                            mbAssoc <- QDRCA.findLatestLinkedByRCId rcId now
-                            case mbAssoc of
-                              Just assoc -> Person.findById (DRCA.driverId assoc)
-                              Nothing -> pure Nothing
-                          else pure (Just person)
-                      whenJust cleanTagTarget $ \tagPerson -> do
-                        tagResult <- withTryCatch "applyCleanVehicleTag" $ applyCleanVehicleTag tagPerson
-                        case tagResult of
-                          Left err
-                            | Just (asyncErr :: SomeAsyncException) <- fromException err -> Catch.throwM asyncErr
-                            | otherwise -> logWarning "Failed to apply clean-vehicle tag after Grid approval; image status is unaffected"
-                          Right () -> pure ()
-                else forM_ batchImageIds $ \imgId -> setVerificationStatusForIfPending imgId Documents.INVALID
+            BatchComplete verdict batchImageIds -> do
+              forM_ batchImageIds $ \imgId -> setVerificationStatusForIfPending imgId Documents.VALID
+              when verdict.isClean $ case mbRcId of
+                Nothing -> pure ()
+                Just rcId -> do
+                  cleanTagTarget <-
+                    if isFleetRole person.role
+                      then do
+                        now <- getCurrentTime
+                        mbAssoc <- QDRCA.findLatestLinkedByRCId rcId now
+                        case mbAssoc of
+                          Just assoc -> Person.findById (DRCA.driverId assoc)
+                          Nothing -> pure Nothing
+                      else pure (Just person)
+                  whenJust cleanTagTarget $ \tagPerson -> do
+                    tagResult <- withTryCatch "applyCleanVehicleTag" $ applyCleanVehicleTag tagPerson
+                    case tagResult of
+                      Left err
+                        | Just (asyncErr :: SomeAsyncException) <- fromException err -> Catch.throwM asyncErr
+                        | otherwise -> logWarning "Failed to apply clean-vehicle tag after Grid approval; image status is unaffected"
+                      Right () -> pure ()
             BatchWaiting -> pure ()
             BatchFailed batchImageIds ->
               forM_ batchImageIds $ \imgId -> setVerificationStatusForIfPending imgId Documents.MANUAL_VERIFICATION_REQUIRED
@@ -596,13 +601,10 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
     checkIfGenuineReq :: Id DM.Merchant -> ImageValidateRequest -> Flow ()
     checkIfGenuineReq merchantId request = do
       (txnId, valStatus) <- fromMaybeM (InvalidRequest "Cannot find necessary data for SDK response!!!!") ((,) <$> request.workflowTransactionId <*> request.validationStatus)
-      hvResp <- Verification.verifySdkResp merchantId merchantOpCityId (VI.VerifySdkDataReq txnId)
-      (respTxnId, respStatus, respUserDetails) <- fromMaybeM (InvalidRequest "Invalid data recieved while validating data.") ((,,) <$> hvResp.transactionId <*> hvResp.status <*> hvResp.userDetails)
-      when (respTxnId /= txnId) $ void $ throwValidationError Nothing Nothing Nothing
-      when (convertHVStatusToValidationStatus respStatus /= valStatus) $ void $ throwValidationError Nothing Nothing Nothing
-      case respUserDetails of
-        VI.HVSelfieFlow (VI.SelfieFlow _) -> return ()
-        _ -> void $ throwValidationError Nothing Nothing Nothing
+      checkSelfieTransaction merchantId merchantOpCityId txnId (== valStatus) >>= \case
+        SelfieTransactionOk -> pure ()
+        SelfieTransactionIncomplete -> throwError $ InvalidRequest "Invalid data recieved while validating data."
+        SelfieTransactionMismatch -> void $ throwValidationError Nothing Nothing Nothing
 
 validateImage ::
   Bool ->
@@ -648,38 +650,105 @@ data BatchOutcome
 tryVehicleImageGridBatch ::
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
+  Id Person.Person ->
   Id DVRC.VehicleRegistrationCertificate ->
   VehicleCategory ->
   DVC.DocumentType ->
   Flow BatchOutcome
-tryVehicleImageGridBatch merchantId merchantOpCityId rcId vehicleCategory imageType
-  | imageType `notElem` VDocs.vehicleDocsByRcIdList = pure BatchUnavailable
+tryVehicleImageGridBatch merchantId merchantOpCityId uploaderId rcId vehicleCategory imageType
+  | imageType `notElem` cleanCheckDocTypes = pure BatchUnavailable
   | otherwise = do
-    categoryConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just vehicleCategory}) Nothing
-    let aiEligibleTypes = [c.documentType | c <- categoryConfigs, c.documentType `elem` VDocs.vehicleDocsByRcIdList, c.aiImageVerificationEnabled == Just True]
-    case NE.nonEmpty aiEligibleTypes of
-      Nothing -> pure BatchUnavailable
-      Just types -> do
-        mbLatestImages <- forM (toList types) $ \docType ->
-          listToMaybe <$> Query.findImagesByRCAndType merchantId (Just rcId.getId) docType (Just 1)
-        case sequence mbLatestImages of
+    categoryConfigs <-
+      DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = uploaderId,
+            docsRequired = DocConfigs.Vehicle,
+            documentType = Nothing,
+            vehicleCategory = Just vehicleCategory
+          }
+    let aiEnabled docType = any (\c -> c.documentType == docType && c.aiImageVerificationEnabled == Just True) categoryConfigs
+        latestImage docType = listToMaybe <$> Query.findImagesByRCAndType merchantId (Just rcId.getId) docType (Just 1)
+    if not (all aiEnabled cleanCheckDocTypes)
+      then pure BatchUnavailable
+      else do
+        mbImages <- forM cleanCheckDocTypes $ \docType -> fmap (docType,) <$> latestImage docType
+        case sequence mbImages >>= NE.nonEmpty of
           Nothing -> pure BatchWaiting
-          Just latestImages -> do
-            let batchImageIds = (.id) <$> latestImages
+          Just images -> do
+            let batchImageIds = (.id) . snd <$> toList images
             result <-
               withTryCatch "tryVehicleImageGridBatch" $ do
-                mbContents <- forM latestImages $ \img -> fmap (img.id,) <$> readDocumentIfAvailable img
+                mbContents <- forM images $ \(docType, img) -> fmap (docType,) <$> readDocumentIfAvailable img
                 case sequence mbContents of
+                  Just contents -> VehicleImageGrid.verifyVehicleImagesWithGrid merchantId merchantOpCityId contents
                   Nothing -> pure Nothing
-                  Just contentsList -> case NE.nonEmpty contentsList of
-                    Nothing -> pure Nothing
-                    Just contentsNE -> VehicleImageGrid.verifyVehicleImageBatchWithGrid merchantId merchantOpCityId rcId types (snd <$> contentsNE)
             case result of
               Left err
                 | Just (asyncErr :: SomeAsyncException) <- fromException err -> Catch.throwM asyncErr
                 | otherwise -> pure (BatchFailed batchImageIds)
               Right Nothing -> pure (BatchFailed batchImageIds)
               Right (Just verdict) -> pure (BatchComplete verdict batchImageIds)
+  where
+    -- Both interior photos must be judged clean for the vehicle to get the clean tag.
+    cleanCheckDocTypes = [DVC.VehicleFrontInterior, DVC.VehicleBackInterior]
+
+-- | Decode an uploaded base64 file, check its size and type as the city's transporter config says, and give
+--   the extension to store it with.
+checkUploadedContent :: DTC.TransporterConfig -> DVC.DocumentType -> Text -> Maybe Text -> Flow Text
+checkUploadedContent transporterConfig imageType image fileExtension = do
+  imageSizeInBytes <- fromMaybeM (InvalidRequest "Failed to decode base64 image") $ base64Decode image
+  let maxSizeInBytes = fromMaybe 100 transporterConfig.maxAllowedDocSizeInMB * 1024 * 1024 -- Should be set for all merchants, taking 100 if not set
+  when (BS.length imageSizeInBytes > maxSizeInBytes) $
+    throwError $ InvalidRequest $ "Image size " <> show (BS.length imageSizeInBytes) <> " bytes exceeds maximum limit of " <> show maxSizeInBytes <> " bytes (" <> show (fromMaybe 100 transporterConfig.maxAllowedDocSizeInMB) <> "MB)"
+  -- Defaults to shadow mode: log what would be rejected without failing onboarding, until the
+  -- rejection rate has been measured per merchant. Flip enforceUploadFileTypeCheck to enforce.
+  let enforceFileTypeCheck = fromMaybe False transporterConfig.enforceUploadFileTypeCheck
+  mbUploadedFileType <- validateUploadedFileType enforceFileTypeCheck imageType imageSizeInBytes fileExtension
+  pure $ resolveStoredExtension enforceFileTypeCheck mbUploadedFileType fileExtension
+
+-- | What HyperVerge says about a selfie transaction from its SDK, given the statuses the caller accepts.
+data SelfieTransactionCheck = SelfieTransactionIncomplete | SelfieTransactionMismatch | SelfieTransactionOk
+  deriving (Eq, Show)
+
+checkSelfieTransaction :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> (Domain.ValidationStatus -> Bool) -> Flow SelfieTransactionCheck
+checkSelfieTransaction merchantId merchantOpCityId txnId acceptsStatus = do
+  hvResp <- Verification.verifySdkResp merchantId merchantOpCityId (VI.VerifySdkDataReq txnId)
+  pure $ case (,,) <$> hvResp.transactionId <*> hvResp.status <*> hvResp.userDetails of
+    Nothing -> SelfieTransactionIncomplete
+    Just (respTxnId, respStatus, userDetails)
+      | respTxnId /= txnId -> SelfieTransactionMismatch
+      | not (acceptsStatus (convertHVStatusToValidationStatus respStatus)) -> SelfieTransactionMismatch
+      | VI.HVSelfieFlow (VI.SelfieFlow _) <- userDetails -> SelfieTransactionOk
+      | otherwise -> SelfieTransactionMismatch
+
+-- | Write a new selfie over the driver's approved ProfilePhoto row (same id), or create the row when there is
+--   none, given the extension checkUploadedContent gave for it. Same S3 path, sealing and row shape as
+--   validateImage, without the re-upload policy: the caller has its own reason for a new selfie. createdAt moves
+--   to now because the selfie is new, and the face match that runs when a document is saved only looks at
+--   recent selfies.
+overwriteSelfie :: Person.Person -> Maybe Domain.Image -> Id Domain.Image -> Text -> Text -> Text -> Flow ()
+overwriteSelfie person mbExisting imageId image txnId storedExtension = do
+  imagePath <- createPath person.id.getId person.merchantId.getId DVC.ProfilePhoto storedExtension
+  dataKey <-
+    Redis.withWaitAndLockRedis (imageS3Lock imagePath) 5 50000 $
+      storeDocument imageId DVC.ProfilePhoto (Just txnId) imagePath image
+  now <- getCurrentTime
+  case mbExisting of
+    Just existing ->
+      Query.replaceSelfieContent
+        existing
+          { Domain.s3Path = imagePath,
+            Domain.workflowTransactionId = Just txnId,
+            Domain.encryptedDataKey = dataKey,
+            Domain.verificationStatus = Just Documents.VALID,
+            Domain.failureReason = Nothing,
+            Domain.createdAt = now,
+            Domain.updatedAt = now
+          }
+    Nothing -> do
+      fresh <- mkImage person.id person.merchantId (Just person.merchantOperatingCityId) imagePath DVC.ProfilePhoto Nothing (Just Documents.VALID) (Just txnId) Nothing
+      Query.create (fresh :: Domain.Image) {Domain.id = imageId, Domain.encryptedDataKey = dataKey}
 
 convertHVStatusToValidationStatus :: Text -> Domain.ValidationStatus
 convertHVStatusToValidationStatus status =

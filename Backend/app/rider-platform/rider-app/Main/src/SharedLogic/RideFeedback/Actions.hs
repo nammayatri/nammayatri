@@ -118,7 +118,7 @@ executeAction env action = case action.actionType of
           queue = fromMaybe env.riderConfig.kaptureConfig.queue (param "queue")
       Right . Just <$> createTicket category subCategory queue
   L0_SENSITIVE_WORD_CHECK ->
-    if IC.checkForLOFeedback env.riderConfig.sensitiveWords env.riderConfig.sensitiveWordsForExactMatch env.answer.text
+    if IC.containsSensitiveWords env.riderConfig.sensitiveWords env.riderConfig.sensitiveWordsForExactMatch env.answer.text
       then do
         let queue = fromMaybe env.riderConfig.kaptureConfig.queue env.riderConfig.kaptureConfig.l0FeedbackQueue
         ticketId <- createTicket "Customer Feedback" (Just "L0 Feedback") queue

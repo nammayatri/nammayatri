@@ -20,6 +20,7 @@ where
 import Data.Time (Day)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.PermitApplication as DPermit
 import Environment (Flow)
 import qualified Environment as Fields
 import Kernel.Prelude
@@ -28,15 +29,13 @@ import Kernel.Types.APISuccess (APISuccess (..))
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import Kernel.Utils.Text (decodeFromText')
-import Lib.Permit.Api.Types
-import qualified Lib.Permit.Application as Permit
-import qualified Lib.Permit.Auth as PermitAuth
-import qualified Lib.Permit.Config as PermitConfig
-import qualified Lib.Permit.Domain.Types.PermitApplication as DPermit
-import Lib.Permit.Otp (PermitHost)
-import Lib.Permit.Types (PermitType (..))
 import qualified SharedLogic.Permit as SLPermit
-import Storage.Beam.Permit ()
+import SharedLogic.Permit.Api.Types
+import qualified SharedLogic.Permit.Application as Permit
+import qualified SharedLogic.Permit.Auth as PermitAuth
+import qualified SharedLogic.Permit.Config as PermitConfig
+import SharedLogic.Permit.Otp (PermitHost)
+import SharedLogic.Permit.Types (PermitType (..))
 import Storage.Beam.SystemConfigs ()
 import qualified "utils" Utils.Common.RateLimit as RL
 
@@ -44,18 +43,18 @@ import qualified "utils" Utils.Common.RateLimit as RL
 resolvePermitCity :: Text -> Context.City -> Flow (Id DM.Merchant, Id DMOC.MerchantOperatingCity)
 resolvePermitCity merchantShortId city = do
   (merchantId, cityId) <- SLPermit.resolveCity (ShortId merchantShortId) city
-  _ <- PermitConfig.openSettings (cast cityId) PICNIC
+  _ <- PermitConfig.openSettings cityId PICNIC
   pure (merchantId, cityId)
 
 hostFor :: PermitAuth.PermitSession -> Flow (PermitHost Flow)
-hostFor session = SLPermit.mkPermitHost (cast session.merchantId) (cast session.merchantOperatingCityId)
+hostFor session = SLPermit.mkPermitHost session.merchantId session.merchantOperatingCityId
 
 postPermitAuthOtp :: Maybe Text -> PermitAuthOtpReq -> Flow APISuccess
 postPermitAuthOtp mbForwardedFor req = do
   (merchantId, cityId) <- resolvePermitCity req.merchantShortId req.city
   host <- SLPermit.mkPermitHost merchantId cityId
   clientAddress <- clientAddressFrom mbForwardedFor
-  PermitAuth.sendLoginOtp host (cast merchantId) clientAddress req.mobileCountryCode req.mobileNumber
+  PermitAuth.sendLoginOtp host merchantId clientAddress req.mobileCountryCode req.mobileNumber
   pure Success
 
 clientAddressFrom :: Maybe Text -> Flow (Maybe Text)
@@ -67,7 +66,8 @@ clientAddressFrom mbForwardedFor = do
 postPermitAuthVerify :: PermitAuthVerifyReq -> Flow PermitAuthVerifyRes
 postPermitAuthVerify req = do
   (merchantId, cityId) <- resolvePermitCity req.merchantShortId req.city
-  token <- PermitAuth.verifyLoginOtp (cast merchantId) (cast cityId) req.mobileCountryCode req.mobileNumber req.otp
+  host <- SLPermit.mkPermitHost merchantId cityId
+  token <- PermitAuth.verifyLoginOtp host merchantId cityId req.mobileCountryCode req.mobileNumber req.otp
   pure PermitAuthVerifyRes {token}
 
 postPermitAuthLogout :: Maybe Text -> Flow APISuccess
@@ -93,17 +93,20 @@ postPermitApplication mbToken req = do
 putPermitApplication :: Id DPermit.PermitApplication -> Maybe Text -> PermitUpdateApplicationReq -> Flow APISuccess
 putPermitApplication applicationId mbToken req = do
   session <- PermitAuth.authenticate mbToken
-  Permit.updateDraft session applicationId req
+  host <- hostFor session
+  Permit.updateDraft host session applicationId req
 
 getPermitApplication :: Id DPermit.PermitApplication -> Maybe Text -> Flow PermitMyApplicationRes
 getPermitApplication applicationId mbToken = do
   session <- PermitAuth.authenticate mbToken
-  Permit.getMine session applicationId
+  host <- hostFor session
+  Permit.getMine host session applicationId
 
 postPermitApplicationDocument :: Id DPermit.PermitApplication -> Maybe Text -> PermitDocumentUploadReq -> Flow APISuccess
 postPermitApplicationDocument applicationId mbToken req = do
   session <- PermitAuth.authenticate mbToken
-  Permit.uploadDocument session applicationId req
+  host <- hostFor session
+  Permit.uploadDocument host session applicationId req
 
 postPermitApplicationUndertakingOtp :: Id DPermit.PermitApplication -> Maybe Text -> Flow PermitUndertakingOtpRes
 postPermitApplicationUndertakingOtp applicationId mbToken = do

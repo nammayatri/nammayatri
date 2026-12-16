@@ -50,8 +50,10 @@ import qualified Data.Text as Text
 import Data.Time (Day)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Domain.Action.Internal.ViolationDetection as VID
+import Domain.Action.UI.Ride.Common (buildDriverRideResItem, effectiveCallingOption, mayDialDirectly, resolveCallingNumber)
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.RideDetails as RD
+import qualified Domain.Action.UI.Route as DRoute
 import qualified Domain.Types as DTrip
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.DriverInformation as DDI
@@ -77,7 +79,6 @@ import GHC.IO.IOMode (IOMode (..))
 import qualified IssueManagement.Domain.Types.MediaFile as MediaFile
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.External.Maps (HasCoordinates (getCoordinates))
 import Kernel.External.Maps.Types
 import qualified Kernel.External.Types as L
@@ -101,12 +102,11 @@ import qualified SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideAssigned
 import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.CallBAP as BP
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.Ride
-import qualified SharedLogic.SharedRun.Session as RunSession
 import SharedLogic.Subscription.BillingModel (isExemptFromPostpaidDuesFlag)
-import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.BapMetadata as CQSM
 import qualified Storage.CachedQueries.Exophone as CQExophone
 import Storage.CachedQueries.Merchant as QM
@@ -122,10 +122,7 @@ import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
-import qualified Storage.Queries.Rating as QR
 import qualified Storage.Queries.Ride as QRide
-import qualified Storage.Queries.RideDetails as QRD
-import Storage.Queries.RiderDetails as QRID
 import qualified Storage.Queries.StopInformation as QSI
 import Storage.Queries.Vehicle as QVeh
 import qualified Text.Read as TR (read)
@@ -215,7 +212,8 @@ data ArrivedAtPickupReq = ArrivedAtPickupReq
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
 data DriverRideListRes = DriverRideListRes
-  { list :: [RideCommon.DriverRideRes]
+  { list :: [RideCommon.DriverRideRes],
+    arrivedPickupThreshold :: Maybe HighPrecMeters
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -252,9 +250,9 @@ listDriverRides driverId mocId mbLimit mbOffset mbOnlyActive rideStatuses mbDay 
     Just fleetOwnerId -> do
       isFleetDriver <- FDV.findByDriverIdAndFleetOwnerId driverId fleetOwnerId True
       unless (isJust isFleetDriver) $ throwError (InvalidRequest "Driver is not the  part of this fleet")
-      return $ filter (\ride -> ride.fleetOwnerId == (Just fleetOwnerId)) driverRideLis
+      return $ filter (\ride -> ride.fleetOwnerId == Just fleetOwnerId) driverRideLis
     Nothing -> return driverRideLis
-  pure DriverRideListRes {list = sortOn (Down . (.bookingType)) filteredRides}
+  pure DriverRideListRes {list = sortOn (Down . (.bookingType)) filteredRides, arrivedPickupThreshold = cityTransporterConfig <&> (.arrivedPickupThreshold)}
 
 getDriverRideById ::
   Id DP.Person ->
@@ -276,34 +274,6 @@ getDriverRideById driverId mocId rideId mbFinanceData = do
   booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   buildDriverRideResItem True driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking)
 
-buildDriverRideResItem ::
-  Bool ->
-  Id DP.Person ->
-  DDI.DriverInformation ->
-  L.Language ->
-  Maybe RideCommon.EarningsLabels ->
-  Maybe DTC.TransporterConfig ->
-  (DRide.Ride, DRB.Booking) ->
-  Flow RideCommon.DriverRideRes
-buildDriverRideResItem fetchSharedRunPassengers driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking) = do
-  rideDetail <- runInReplica $ QRD.findById ride.id >>= fromMaybeM (VehicleNotFound driverId.getId)
-  rideRating <- runInReplica $ QR.findRatingForRide ride.id
-  driverNumber <- RD.getDriverNumber rideDetail
-  mbExophone <- listToMaybe <$> getConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing, exophoneType = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
-  bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id booking.bapId) Domain.MOBILITY
-  callingOption <- maybe (pure DTC.AnonymousCall) effectiveCallingOption transporterConfig
-  resolvedCalling <- resolveCallingNumber booking ride callingOption (RideCommon.mkExoPhone mbExophone booking)
-  isValueAddNP <- CQVAN.isValueAddNP booking.bapId
-  stopsInfo <- if (fromMaybe False ride.hasStops) then QSI.findAllByRideId ride.id else return []
-  let goHomeReqId = ride.driverGoHomeRequestId
-  -- arrivedAtPickup decides with the booking city's config, so the flag shown for this ride must come from there too, not the city the request came from.
-  bookingCityConfig <-
-    if ((.merchantOperatingCityId) <$> transporterConfig) == Just booking.merchantOperatingCityId
-      then pure transporterConfig
-      else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-  RideCommon.mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTC.showRoutePerRequest) (bookingCityConfig >>= DTC.enableManualArrival)
-    >>= RideCommon.withSharedRunPassengers fetchSharedRunPassengers ride booking
-
 arrivedAtPickup :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, HasShortDurationRetryCfg r c, HasFlowEnv m r '["nwAddress" ::: BaseUrl], HasHttpClientOptions r c, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], HasFlowEnv m r '["ondcTokenHashMap" ::: HM.HashMap KeyConfig TokenConfig], HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl], Hedis.HedisLTSFlowEnv r, Alloc.SchedulerJobFlow r) => Id DRide.Ride -> ArrivedAtPickupReq -> m APISuccess
 arrivedAtPickup rideId req = do
   ride <- runInReplica (QRide.findById rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
@@ -323,7 +293,13 @@ arrivedAtPickup rideId req = do
         -- retry meaningful; the BAP-side arrival handler is idempotent on redelivery.
         BP.sendDriverArrivalUpdateToBAP booking ride (Just now)
         QRide.updateArrival rideId now
+        -- Rides navigated in the app only (the check is the first thing it does): their drop leg's route is made
+        -- while the driver waits, so it is ready at the ride's start.
+        fork "Navigation drop route at pickup" $ DRoute.prepareGuidedRoute ride
         -- Extra Fare Mitigation warning --
+        -- DEPRECATED, do not set: the flag is set only by the old extra-fare system, which runs only if
+        -- transporter_config.issue_breach_config is set (it must stay unset). Extra fare now sends its
+        -- overlays from its events rulebook. To be removed after the events window is live.
         driverInfo <- runInReplica $ QDI.findById ride.driverId >>= fromMaybeM (DriverNotFound ride.driverId.getId)
         when (fromMaybe False driverInfo.extraFareMitigationFlag) $ fork "Extra Fare Mitigation Warning" $ notifyDriverOnExtraFareWarning ride.driverId ride.merchantOperatingCityId
   unless (isJust ride.driverArrivalTime) $
@@ -414,11 +390,12 @@ otpRideCreate driver otpCode booking clientId = do
     else do
       let isVehicleVariantNotAllowed = vehicle.variant `notElem` vehicleServiceTierItem.allowedVehicleVariant
       when isVehicleVariantNotAllowed $ throwError $ InvalidRequest "Wrong Vehicle Variant"
-      let isVehicleServiceNotAllowed = booking.vehicleServiceTier `notElem` vehicle.selectedServiceTiers
-      when isVehicleServiceNotAllowed $ throwError $ InvalidRequest "Wrong Vehicle Service Tier"
+      isVehicleServiceAllowed <- DPLocks.hasTierSelected vehicle booking.vehicleServiceTier
+      unless isVehicleServiceAllowed $ throwError $ InvalidRequest "Wrong Vehicle Service Tier"
   when (booking.status `elem` [DRB.COMPLETED, DRB.CANCELLED]) $ throwError (BookingInvalidStatus $ show booking.status)
   driverInfo <- QDI.findById (cast driver.id) >>= fromMaybeM DriverInfoNotFound
   mFleetOwnerId <- QFDA.findByDriverId driver.id True
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driver.id ((.fleetOwnerId) <$> mFleetOwnerId)
   -- Postpaid-only dues gate: `subscribed` is never set for a prepaid driver, so applying it
   -- to them would block every OTP ride. Prepaid solvency is enforced by the wallet hold in
   -- initializeRide below, which is the authority for this ride's funding.
@@ -427,7 +404,7 @@ otpRideCreate driver otpCode booking clientId = do
   -- and then refused here. The live association is the right one to read: the ride does not
   -- exist yet, and initializeRide below is handed this very value.
   let isPrepaidEnabled = fromMaybe False transporter.prepaidSubscriptionAndWalletEnabled
-  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled (mFleetOwnerId <&> (.fleetOwnerId)) driverInfo.rideBillingModel) $
+  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled mbFinanceFleetOwnerId driverInfo.rideBillingModel) $
     unless (driverInfo.subscribed || isKaaliPeeliBooking booking) $ throwError DriverUnsubscribed
   unless (driverInfo.enabled || fromMaybe False transporterConfig.allowDisableDriverToTakeSpecialZoneRide) $ throwError DriverAccountDisabled
   when driverInfo.blocked $ throwError (DriverAccountBlocked (mkBlockErrorPayload driverInfo.blockExpiryTime driverInfo.blockReasonFlag driverInfo.blockedReason))
@@ -443,13 +420,13 @@ otpRideCreate driver otpCode booking clientId = do
   handle (errHandler uBooking transporter) $ BP.sendRideAssignedUpdateToBAP uBooking ride driver vehicle
 
   driverNumber <- RD.getDriverNumber rideDetails
-  stopsInfo <- if (fromMaybe False ride.hasStops) then QSI.findAllByRideId ride.id else return []
+  stopsInfo <- if fromMaybe False ride.hasStops then QSI.findAllByRideId ride.id else return []
   mbExophone <- listToMaybe <$> getConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing, exophoneType = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
   bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id booking.bapId) Domain.MOBILITY
   callingOption <- effectiveCallingOption transporterConfig
   resolvedCalling <- resolveCallingNumber booking ride callingOption (RideCommon.mkExoPhone mbExophone booking)
   isValueAddNP <- CQVAN.isValueAddNP booking.bapId
-  RideCommon.mkDriverRideRes (fromMaybe L.ENGLISH driver.language) Nothing rideDetails driverNumber Nothing mbExophone (ride, booking) bapMetadata ride.driverGoHomeRequestId Nothing isValueAddNP stopsInfo resolvedCalling transporterConfig.showRoutePerRequest transporterConfig.enableManualArrival
+  RideCommon.mkDriverRideRes (fromMaybe L.ENGLISH driver.language) Nothing rideDetails driverNumber Nothing mbExophone (ride, booking) bapMetadata ride.driverGoHomeRequestId Nothing isValueAddNP stopsInfo resolvedCalling transporterConfig.showRoutePerRequest transporterConfig.enableManualArrival Nothing
   where
     errHandler uBooking transporter exc
       | Just BecknAPICallError {} <- fromException @BecknAPICallError exc = SBooking.cancelBooking uBooking (Just driver) transporter >> throwM exc
@@ -484,8 +461,8 @@ arrivedAtBookedStop rideId pt = do
     Just (stopLM, mbStopInfo) -> do
       when (isNothing mbStopInfo) $ do
         ensureDriverAt stopLM.locationId
-        void $ bookedStopAction rideId pt stopLM.locationId ARRIVE
-      bookedStopAction rideId pt stopLM.locationId DEPART
+        void $ bookedStopAction rideId pt stopLM.locationId ARRIVE Nothing
+      bookedStopAction rideId pt stopLM.locationId DEPART Nothing
     Nothing -> do
       unless (isJust booking.stopLocationId) $ throwError (InvalidRequest $ "Can't find stop to be reached for ride " <> ride.id.getId)
       case booking.stopLocationId of
@@ -508,15 +485,16 @@ arrivedAtBookedStop rideId pt = do
           isDeparted lm = maybe False (isJust . (.waitingTimeEnd)) (stopInfoOf lm)
       pure $ (\lm -> (lm, stopInfoOf lm)) <$> find (not . isDeparted) stopsLM
 
-stopAction :: Id DRide.Ride -> LatLong -> Id DLoc.Location -> StopAction -> Flow APISuccess
-stopAction rideId pt stopLocId action = do
+-- | The no-show list is a shared-route run's: the seats whose rider was not at the stop the driver leaves.
+stopAction :: Id DRide.Ride -> LatLong -> Id DLoc.Location -> StopAction -> Maybe [Text] -> Flow APISuccess
+stopAction rideId pt stopLocId action noShowBookingIds = do
   mbStopListRide <- findStopListRide rideId
   case (mbStopListRide, action) of
     (Just (ride, booking), ARRIVE) -> Success <$ arriveAtRentalStop ride booking (Just stopLocId) pt
     (Just (ride, _), DEPART) -> do
       isDeparted <- isRentalStopDeparted ride stopLocId
-      if isDeparted then pure Success else bookedStopAction rideId pt stopLocId DEPART
-    (Nothing, _) -> bookedStopAction rideId pt stopLocId action
+      if isDeparted then pure Success else bookedStopAction rideId pt stopLocId DEPART noShowBookingIds
+    (Nothing, _) -> bookedStopAction rideId pt stopLocId action noShowBookingIds
 
 findStopListRide :: Id DRide.Ride -> Flow (Maybe (DRide.Ride, DRB.Booking))
 findStopListRide rideId = do
@@ -579,8 +557,8 @@ isRentalStopDeparted ride stopLocationId = do
   stopInfo <- find (\info -> info.stopLocId == stopLocationId) stopsInfo & fromMaybeM (InvalidRequest $ "Stop " <> stopLocationId.getId <> " has not been reached for ride " <> ride.id.getId)
   pure (isJust stopInfo.waitingTimeEnd)
 
-bookedStopAction :: Id DRide.Ride -> LatLong -> Id DLoc.Location -> StopAction -> Flow APISuccess
-bookedStopAction rideId pt stopLocId action = do
+bookedStopAction :: Id DRide.Ride -> LatLong -> Id DLoc.Location -> StopAction -> Maybe [Text] -> Flow APISuccess
+bookedStopAction rideId pt stopLocId action noShowBookingIds = do
   ride <- runInReplica (QRide.findById rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
   stopsLM <- QLM.getLatestStopsByEntityId rideId.getId
   unless (isValidRideStatus ride.status) $ throwError $ RideInvalidStatus ("This ride " <> ride.id.getId <> " is not in progress" <> Text.pack (show ride.status))
@@ -594,9 +572,13 @@ bookedStopAction rideId pt stopLocId action = do
     DEPART -> do
       stopInfo <- find (\stop -> stop.stopLocId == stopLocId) stopsInfo & fromMaybeM (InvalidRequest ("Invalid Stop depart request with stopLocId" <> stopLocId.getId <> "for ride " <> ride.id.getId))
       QSI.updateByStopLocIdAndRideId (Just now) (Just pt) stopLocId rideId
-      let request = CallBAPInternal.StopEventsReq CallBAPInternal.Depart rideId stopLM.order stopInfo.waitingTimeStart (Just now)
-      -- a shared-route run has no rider-platform ride; its passengers follow the run through the manifest
-      unless (DTrip.isSharedRouteTrip ride.tripCategory) $ void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
+      -- the no-shows leave the run's occupancy: its fare at the end is settled on the seats that rode
+      whenJust (mfilter (not . null) noShowBookingIds) $ \noShows -> do
+        runBooking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+        QBooking.updateNumberOfPassengers (Just (max 0 (fromMaybe 0 runBooking.numberOfPassengers - length noShows))) runBooking.id
+      -- a shared-route run's seats board and alight on the rider platform as the run leaves the stop (the no-shows do not)
+      let request = CallBAPInternal.StopEventsReq CallBAPInternal.Depart rideId stopLM.order stopInfo.waitingTimeStart (Just now) noShowBookingIds
+      void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
       let mbNextStopFEIndex = if currentStopFEIndex + 1 < length stopsLM then Just (currentStopFEIndex + 1) else Nothing
       fork "FleetEngine:notifyStopDeparted" $
         FleetEngine.notifyStopDeparted ride.merchantOperatingCityId ride.id mbNextStopFEIndex
@@ -622,18 +604,15 @@ bookedStopAction rideId pt stopLocId action = do
       QSI.create stopInfo
       let nowTs = floor $ utcTimeToPOSIXSeconds now
       VID.addReachedStop rideId stopLM.order pt nowTs
-      let request = CallBAPInternal.StopEventsReq CallBAPInternal.Arrive rideId stopLM.order now Nothing
-      unless (DTrip.isSharedRouteTrip ride.tripCategory) $ void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
+      let request = CallBAPInternal.StopEventsReq CallBAPInternal.Arrive rideId stopLM.order now Nothing Nothing
+      stopEventsResp <- CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
       fork "FleetEngine:notifyStopArrived" $
         FleetEngine.notifyStopArrived ride.merchantOperatingCityId ride.id currentStopFEIndex
-      -- a shared-route run departs at once from a stop where nobody boards or alights: its passengers are read as the
-      -- run's session; the first and last stops are the run's pickup and drop and never come through here
-      when (DTrip.isSharedRouteTrip ride.tripCategory) $ do
-        mbStopCode <- (>>= RunSession.stopCodeOf) <$> QLoc.findById stopLocId
-        session <- RunSession.runSession ride
-        whenJust mbStopCode $ \stopCode ->
-          unless (RunSession.boardingAt stopCode session || RunSession.alightingAt stopCode session) $
-            void $ stopAction rideId pt stopLocId DEPART
+      -- a shared-route run departs at once from a stop where, the rider platform says, none of its seats boards or
+      -- alights; the first and last stops are the run's pickup and drop and never come through here. When the rider
+      -- platform does not say, the driver handles the stop.
+      when (DTrip.isSharedRouteTrip ride.tripCategory && stopEventsResp.boardsHere == Just 0 && stopEventsResp.alightsHere == Just 0) $
+        void $ stopAction rideId pt stopLocId DEPART Nothing
       pure Success
   where
     isValidStopArrivedAction stopLM =
@@ -802,82 +781,6 @@ startReturnTrip rideId enteredOtp = do
     BP.sendReturnTripStartedUpdateToBAP booking ride (Just now)
     QRide.updateReturnStartedAt (Just now) ride.id
   pure Success
-
--- callingMode wins when it names a known option; when it is unset the older columns decide. It is plain text
--- so that a value this code does not know is read as AnonymousCall instead of failing the row, and never
--- shares a rider's number.
-effectiveCallingOption :: (Monad m, Log m) => DTC.TransporterConfig -> m DTC.CallingOption
-effectiveCallingOption transporterConfig = case transporterConfig.callingMode of
-  Nothing -> pure legacyOption
-  Just mode -> case readMaybe (T.unpack mode) of
-    Just option -> pure option
-    Nothing -> do
-      logWarning $ "Unknown calling_mode " <> mode <> ", using AnonymousCall, merchantOperatingCityId: " <> transporterConfig.merchantOperatingCityId.getId
-      pure DTC.AnonymousCall
-  where
-    legacyOption
-      | transporterConfig.forceDirectCalling == Just True = DTC.ForceDirectCall
-      | otherwise = fromMaybe DTC.AnonymousCall transporterConfig.driverCallingOption
-
-mayDialDirectly :: DTC.CallingOption -> Maybe Bool -> Maybe Bool -> Bool
-mayDialDirectly option snapshot live = case option of
-  DTC.ForceDirectCall -> True
-  DTC.DirectCall -> snapshot == Just True && live == Just True
-  DTC.DualCall -> snapshot == Just True && live == Just True
-  DTC.AnonymousCall -> False
-
-allowsDirectCalling :: DTC.CallingOption -> Bool
-allowsDirectCalling option = case option of
-  DTC.AnonymousCall -> False
-  DTC.DirectCall -> True
-  DTC.DualCall -> True
-  DTC.ForceDirectCall -> True
-
-getRiderNumbers ::
-  (EsqDBReplicaFlow m r, EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
-  DRB.Booking ->
-  DTC.CallingOption ->
-  m (Maybe (Text, Text, Bool))
-getRiderNumbers booking option
-  | not (allowsDirectCalling option) = pure Nothing
-  | otherwise =
-    case booking.riderId of
-      Nothing -> pure Nothing
-      Just riderId -> do
-        mbRider <- QRID.findById riderId
-        case mbRider of
-          Nothing -> pure Nothing
-          Just rider -> do
-            bareNumber <- decrypt rider.mobileNumber
-            when (option == DTC.ForceDirectCall && rider.consentToShareMobileNumber == Just False) $
-              logWarning $ "ForceDirectCall overriding rider opt-out, merchantOperatingCityId: " <> booking.merchantOperatingCityId.getId
-            pure $ Just (bareNumber, rider.mobileCountryCode, mayDialDirectly option booking.numberShareConsent rider.consentToShareMobileNumber)
-
-resolveCallingNumber ::
-  (EsqDBReplicaFlow m r, EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
-  DRB.Booking ->
-  DRide.Ride ->
-  DTC.CallingOption ->
-  Text ->
-  m RideCommon.ResolvedCalling
-resolveCallingNumber booking ride option exoPhone = do
-  let activeRide = ride.status `notElem` [DRide.COMPLETED, DRide.CANCELLED]
-  mbNumbers <-
-    if activeRide
-      then getRiderNumbers booking option
-      else pure Nothing
-  let anonymous = RideCommon.CallingNumberAPIEntity {number = exoPhone, countryCode = Nothing, numberType = RideCommon.ANONYMOUS}
-  pure $ case mbNumbers of
-    Nothing ->
-      RideCommon.ResolvedCalling {riderMobileNumber = Nothing, callingNumber = anonymous}
-    Just (bareNumber, riderCountryCode, dialDirectly) ->
-      RideCommon.ResolvedCalling
-        { riderMobileNumber = Just bareNumber,
-          callingNumber =
-            if dialDirectly
-              then RideCommon.CallingNumberAPIEntity {number = bareNumber, countryCode = Just riderCountryCode, numberType = RideCommon.DIRECT}
-              else anonymous
-        }
 
 setDriverGpsTurnedOff :: Id DRide.Ride -> Flow APISuccess
 setDriverGpsTurnedOff rideId = do

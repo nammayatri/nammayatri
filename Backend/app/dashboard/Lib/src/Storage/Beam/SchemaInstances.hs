@@ -40,6 +40,7 @@ import qualified Storage.Beam.EntityAccess as BeamEA
 import qualified Storage.Beam.Merchant as BeamM
 import qualified Storage.Beam.MerchantAccess as BeamMA
 import qualified Storage.Beam.MerchantPair as BeamMPair
+import qualified Storage.Beam.PasskeyCredential as BeamPK
 import qualified Storage.Beam.Person as BeamP
 import qualified Storage.Beam.PersonCapability as BeamPC
 import qualified Storage.Beam.PersonResourceAccess as BeamPRA
@@ -72,6 +73,8 @@ instance HasSchemaName BeamM.MerchantT where schemaName _ = dashboardSchema
 instance HasSchemaName BeamMA.MerchantAccessT where schemaName _ = dashboardSchema
 
 instance HasSchemaName BeamMPair.MerchantPairT where schemaName _ = dashboardSchema
+
+instance HasSchemaName BeamPK.PasskeyCredentialT where schemaName _ = dashboardSchema
 
 instance HasSchemaName BeamP.PersonT where schemaName _ = dashboardSchema
 

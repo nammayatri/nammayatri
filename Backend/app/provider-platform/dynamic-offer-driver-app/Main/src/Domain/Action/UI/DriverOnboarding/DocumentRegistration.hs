@@ -41,9 +41,9 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding (convertUTCTimetoDate, isFleetRole, parseDateTime, preProcessDocumentIdentifier, removeSpaceAndDash)
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Image as QImage
 import qualified Storage.Queries.Person as QPerson
@@ -110,7 +110,16 @@ validateDocumentImage isDashboard (personId, merchantId, merchantOpCityId) Valid
         mbDocConfig <- SStatus.findFleetDocVerificationConfig merchantOpCityId imageType person.role
         return $ maybe True (.isImageValidationRequired) mbDocConfig
       else do
-        docConfigs <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just imageType, vehicleCategory = Just (fromMaybe CAR vehicleCategory)}) Nothing
+        docConfigs <-
+          listToMaybe
+            <$> DocConfigs.findDocConfigs
+              DocConfigs.DocConfigContext
+                { merchantOperatingCityId = person.merchantOperatingCityId,
+                  requestorId = person.id,
+                  docsRequired = DocConfigs.All,
+                  documentType = Just imageType,
+                  vehicleCategory = Just (fromMaybe CAR vehicleCategory)
+                }
         return $ maybe True (.isImageValidationRequired) docConfigs
   logDebug $ "DocumentRegistration.validateDocument: isImageValidationRequired=" <> show isImageValidationRequired
   if not isImageValidationRequired

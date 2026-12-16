@@ -363,20 +363,14 @@ wireTicketStatus = \case
 
 castTicketStatus :: MonadFlow m => Text -> Booking.FRFSTicketBooking -> Bool -> Spec.VehicleCategory -> m Ticket.FRFSTicketStatus
 castTicketStatus "UNCLAIMED" _ False _ = return Ticket.ACTIVE -- False means solicited on_status or on_confirm call
--- True means unsolicited on_status received, or an on_confirm spot booking:
-castTicketStatus "UNCLAIMED" _ True vehicleCategory = return $ checkedInStatus vehicleCategory
+castTicketStatus "UNCLAIMED" _ True Spec.BUS = return Ticket.USED -- In case of bus, ticket is scanned only once to validate the booking
+castTicketStatus "UNCLAIMED" _ True _ = return Ticket.INPROGRESS -- True means unsolicited on_status received
 castTicketStatus "CLAIMED" _ _ Spec.METRO = return Ticket.USED
 castTicketStatus "CANCELLED" booking _ _
   | booking.customerCancelled = return Ticket.CANCELLED
   | otherwise = return Ticket.COUNTER_CANCELLED
 castTicketStatus "EXPIRED" _ _ _ = return Ticket.EXPIRED
 castTicketStatus _ _ _ _ = throwError $ InternalError "Invalid ticket status"
-
-checkedInStatus :: Spec.VehicleCategory -> Ticket.FRFSTicketStatus
-checkedInStatus Spec.BUS =
-  -- In case of bus, ticket is scanned only once to validate the booking
-  Ticket.USED
-checkedInStatus _ = Ticket.INPROGRESS
 
 data BppData = BppData
   { bppId :: Text,

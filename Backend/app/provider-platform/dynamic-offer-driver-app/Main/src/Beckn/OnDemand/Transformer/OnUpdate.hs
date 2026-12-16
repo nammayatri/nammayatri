@@ -279,12 +279,19 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
         statusCode = case updateType of
           OU.SOFT_UPDATE -> show EventEnum.SOFT_UPDATE
           OU.CONFIRM_UPDATE -> show EventEnum.CONFIRM_UPDATE
+    now <- getCurrentTime
+    -- The fare preview tells the BAP how long the request stays valid (confirm + driver answer), so it can
+    -- stop waiting without the push. BAPs that don't read quote.ttl ignore it.
+    let secondsLeft = max 0 (floor (diffUTCTime bookingUpdateReqDetails.validTill now)) :: Int
+        withValidityTtl = case updateType of
+          OU.SOFT_UPDATE -> fmap (\quotation -> quotation {Spec.quotationTtl = Just (Utils.computeTtlISO8601 secondsLeft)})
+          OU.CONFIRM_UPDATE -> identity
     case bookingDetails of
       Just BookingDetails {ride, driver, driverStats, vehicle, paymentMethodInfo, paymentUrl, bppConfig, merchant, isValueAddNP} -> do
         let (items, quote, payment) = case updateType of
               OU.SOFT_UPDATE -> do
                 let items' = Utils.tfItemsSoftUpdate booking merchant.shortId.getShortId bookingUpdateReqDetails.estimatedDistance farePolicy Nothing bookingUpdateReqDetails ride.id.getId
-                    quote' = Utils.tfQuotationSU isValueAddNP fareParameters bookingUpdateReqDetails.estimatedFare
+                    quote' = withValidityTtl $ Utils.tfQuotationSU isValueAddNP fareParameters bookingUpdateReqDetails.estimatedFare
                     payment' = Utils.withBapPaymentStatus booking.paymentStatus $ UtilsOU.mkPaymentParamsSoftUpdate paymentMethodInfo paymentUrl merchant bppConfig bookingUpdateReqDetails.estimatedFare fareParameters.currency
                 (items', quote', payment')
               OU.CONFIRM_UPDATE -> do
@@ -295,10 +302,10 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
         fulfillment <- case updateType of
           OU.SOFT_UPDATE -> do
             newDestination' <- newDestination & fromMaybeM (InternalError "New Destination not found for SOFT UPDATE")
-            let updateDetailsTagGroup = if isValueAddNP then UtilsOU.mkUpdatedDistanceTags bookingUpdateReqDetails.estimatedDistance else Nothing
+            let updateDetailsTagGroup = if isValueAddNP then UtilsOU.mkSoftUpdateTags bookingUpdateReqDetails.estimatedDistance bookingUpdateReqDetails.discountAmount else Nothing
                 personTag = if isValueAddNP then Utils.mkLocationTagGroupV2 currentLocation else Nothing
             Utils.mkFulfillmentV2SoftUpdate (Just driver) (Just driverStats) ride booking (Just vehicle) Nothing updateDetailsTagGroup personTag False False Nothing Nothing isValueAddNP newDestination' False 0
-          OU.CONFIRM_UPDATE -> Utils.mkFulfillmentV2 (Just driver) (Just driverStats) ride booking (Just vehicle) Nothing Nothing Nothing False False Nothing Nothing isValueAddNP Nothing False 0
+          OU.CONFIRM_UPDATE -> Utils.mkFulfillmentV2 (Just driver) (Just driverStats) ride booking (Just vehicle) Nothing (if isValueAddNP then UtilsOU.mkConfirmUpdateTags ride.discountAmount else Nothing) Nothing False False Nothing Nothing isValueAddNP Nothing False 0
         pure $
           Spec.Order
             { orderDocuments = Nothing,
@@ -319,9 +326,9 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
       Nothing -> do
         isValueAddNP <- CQVAN.isValueAddNP booking.bapId
         let distanceTagGroups = case updateType of
-              OU.SOFT_UPDATE -> UtilsOU.mkUpdatedDistanceTags bookingUpdateReqDetails.estimatedDistance
-              OU.CONFIRM_UPDATE -> Nothing
-            quote = Utils.tfQuotationSU isValueAddNP fareParameters bookingUpdateReqDetails.estimatedFare
+              OU.SOFT_UPDATE -> UtilsOU.mkSoftUpdateTags bookingUpdateReqDetails.estimatedDistance bookingUpdateReqDetails.discountAmount
+              OU.CONFIRM_UPDATE -> UtilsOU.mkConfirmUpdateTags booking.discountAmount
+            quote = withValidityTtl $ Utils.tfQuotationSU isValueAddNP fareParameters bookingUpdateReqDetails.estimatedFare
             fulfillment =
               Spec.Fulfillment
                 { fulfillmentId = Nothing,

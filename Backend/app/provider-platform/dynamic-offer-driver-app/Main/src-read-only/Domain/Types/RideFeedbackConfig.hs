@@ -100,7 +100,13 @@ data RideFeedbackQuestionType
   | AUDIO
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Bounded, Enum)
 
-data RideFeedbackStage = BOOKING_CONFIRMED | AWAITING_REASSIGNMENT | RIDE_ASSIGNED | RIDE_IN_PROGRESS deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Bounded, Enum)
+data RideFeedbackStage
+  = BOOKING_CONFIRMED
+  | AWAITING_REASSIGNMENT
+  | RIDE_ASSIGNED
+  | RIDE_IN_PROGRESS
+  | RIDE_COMPLETED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Bounded, Enum)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''RideFeedbackActionType)
 

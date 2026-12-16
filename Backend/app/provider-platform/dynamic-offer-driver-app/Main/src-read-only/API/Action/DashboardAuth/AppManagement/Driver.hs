@@ -16,7 +16,7 @@ import qualified Domain.Types.Merchant
 import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.Ride
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortBy, sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
@@ -26,22 +26,21 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("driver" :> GetDriverFleetListRides)
+type API = "driver" :> GetDriverFleetListRides
 
 type GetDriverFleetListRides =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_APP_MANAGEMENT/DRIVER/GET_DRIVER_FLEET_LIST_RIDES"
-      :> API.Types.Dashboard.AppManagement.Driver.GetDriverFleetListRides
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_APP_MANAGEMENT/DRIVER/GET_DRIVER_FLEET_LIST_RIDES"
+    :> API.Types.Dashboard.AppManagement.Driver.GetDriverFleetListRides
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = getDriverFleetListRides merchantId city
 
-getDriverFleetListRides :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.Prelude.Maybe Kernel.Prelude.Integer -> Kernel.Prelude.Maybe Kernel.Prelude.Integer -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Domain.Types.Ride.RideStatus -> Kernel.Prelude.Maybe Data.Time.Calendar.Day -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler Domain.Action.UI.Ride.DriverRideListRes)
-getDriverFleetListRides a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 =
+getDriverFleetListRides :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.Prelude.Maybe Kernel.Prelude.Integer -> Kernel.Prelude.Maybe Kernel.Prelude.Integer -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Domain.Types.Ride.RideStatus -> Kernel.Prelude.Maybe Data.Time.Calendar.Day -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler Domain.Action.UI.Ride.DriverRideListRes
+getDriverFleetListRides merchantShortId opCity dashboardUser driverId limit offset onlyActive status day fleetOwnerId numOfDays financeData =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a10 a12 a11
-        Tools.ActorInfo.withDashboardUserActorInfo a10 $ Domain.Action.Dashboard.AppManagement.Driver.getDriverFleetListRides a12 a11 a9 a8 a7 a6 a5 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Driver.getDriverFleetListRides merchantShortId opCity driverId limit offset onlyActive status day fleetOwnerId numOfDays financeData
     )

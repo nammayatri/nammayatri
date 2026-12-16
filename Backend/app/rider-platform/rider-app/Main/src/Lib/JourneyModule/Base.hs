@@ -1093,7 +1093,7 @@ deleteLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEsti
   cancelLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId
   QJourneyLegMapping.updateIsDeleted True journeyLeg.id
 
-softCancelLeg ::
+softCancelLeg' ::
   ( CacheFlow m r,
     EsqDBFlow m r,
     EsqDBReplicaFlow m r,
@@ -1106,9 +1106,10 @@ softCancelLeg ::
   SCR.CancellationReasonCode ->
   Bool ->
   Maybe (Id DEstimate.Estimate) ->
+  Bool ->
   m ()
-softCancelLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId = do
-  cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.SOFT_CANCEL
+softCancelLeg' journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId isDashboard = do
+  cancelLegUtil' journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.SOFT_CANCEL isDashboard
 
 cancelLeg ::
   ( CacheFlow m r,
@@ -1124,10 +1125,28 @@ cancelLeg ::
   Bool ->
   Maybe (Id DEstimate.Estimate) ->
   m ()
-cancelLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId = do
-  cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.CONFIRM_CANCEL
+cancelLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId =
+  cancelLeg' journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId False
 
-cancelLegUtil ::
+cancelLeg' ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EsqDBReplicaFlow m r,
+    EncFlow m r,
+    Monad m,
+    m ~ Kernel.Types.Flow.FlowR AppEnv,
+    r ~ AppEnv
+  ) =>
+  DJourneyLeg.JourneyLeg ->
+  SCR.CancellationReasonCode ->
+  Bool ->
+  Maybe (Id DEstimate.Estimate) ->
+  Bool ->
+  m ()
+cancelLeg' journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId isDashboard = do
+  cancelLegUtil' journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.CONFIRM_CANCEL isDashboard
+
+cancelLegUtil' ::
   ( CacheFlow m r,
     EsqDBFlow m r,
     EsqDBReplicaFlow m r,
@@ -1141,8 +1160,9 @@ cancelLegUtil ::
   Bool ->
   Maybe (Id DEstimate.Estimate) ->
   Spec.CancellationType ->
+  Bool ->
   m ()
-cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId cancellationType = do
+cancelLegUtil' journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId cancellationType isDashboard = do
   whenJust journeyLeg.legSearchId $ \searchId -> do
     case journeyLeg.mode of
       DTrip.Taxi ->
@@ -1169,17 +1189,19 @@ cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancel
           MetroLegRequestCancel
             MetroLegRequestCancelData
               { searchId = Id searchId,
-                cancellationType
+                cancellationType,
+                isDashboard
               }
       DTrip.Subway ->
         JL.cancel $
           SubwayLegRequestCancel
             SubwayLegRequestCancelData
               { searchId = Id searchId,
-                cancellationType
+                cancellationType,
+                isDashboard
               }
       DTrip.Bus -> cancelBus searchId
-      DTrip.SharedCab -> CFRFS.cancel (Id searchId) cancellationType
+      DTrip.SharedCab -> CFRFS.cancel (Id searchId) cancellationType isDashboard
   when shouldUpdateJourneyStatus $ do
     journey <- getJourney journeyLeg.journeyId
     updatedLegStatus <- getAllLegsStatus journey Nothing
@@ -1192,7 +1214,8 @@ cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancel
         BusLegRequestCancel
           BusLegRequestCancelData
             { searchId = Id searchId,
-              cancellationType
+              cancellationType,
+              isDashboard
             }
 
 multimodalLegSearchIdAccessLockKey :: Text -> Text
@@ -1603,16 +1626,27 @@ generateJourneyInfoResponse journey legs = do
   let merchantOperatingCityName = show . (.city) <$> merchantOperatingCity
   let unifiedQRV2 = getUnifiedQRV2 unifiedQR
   offer <-
-    withTryCatch "generateJourneyInfoResponse:offerListCache" (SOffer.offerListCache journey.merchantId journey.riderId journey.merchantOperatingCityId DOrder.FRFSMultiModalBooking (mkPrice mbCurrency estimatedMinFareAmount) Nothing)
+    withTryCatch
+      "generateJourneyInfoResponse:cumulativeOfferForDisplay"
+      ( do
+          -- A single booking is priced from its quote: the quote's offer segment,
+          -- and its order total unless a pass can apply or was applied (no offered
+          -- price then).
+          mbSingleBookingQuote <- case (fromMaybe False journey.isSingleMode, legs) of
+            (True, [leg]) -> maybe (pure Nothing) (QFRFSQuote.findById . Id) leg.pricingId
+            _ -> pure Nothing
+          let mbOfferSegment = mbSingleBookingQuote >>= (.offerSegment)
+          mbOrderAmount <- case mbSingleBookingQuote of
+            Just quote | all (\leg -> null leg.applicablePasses && isNothing leg.appliedPass) legs -> do
+              quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId quote.id
+              pure $ Just (FRFSUtils.mkFareParameters (FRFSUtils.mkCategoryPriceItemFromQuoteCategories quoteCategories)).totalPrice.amount
+            _ -> pure Nothing
+          logics <- SOffer.getCumulativeOfferLogics journey.merchantOperatingCityId
+          SOffer.cumulativeOfferForDisplay logics journey.merchantId journey.riderId journey.merchantOperatingCityId DOrder.FRFSMultiModalBooking (mkPrice mbCurrency estimatedMinFareAmount) mbOrderAmount mbOfferSegment Nothing legs Nothing
+      )
       >>= \case
         Left _ -> return Nothing
-        Right offersResp -> do
-          mbOfferSegment <- case (fromMaybe False journey.isSingleMode, legs) of
-            (True, [leg]) -> do
-              mbQuote <- maybe (pure Nothing) (QFRFSQuote.findById . Id) leg.pricingId
-              pure $ mbQuote >>= (.offerSegment)
-            _ -> pure Nothing
-          SOffer.mkCumulativeOfferResp journey.merchantOperatingCityId offersResp legs Nothing mbOfferSegment
+        Right mbOffer -> return mbOffer
   pure $
     APITypes.JourneyInfoResp
       { estimatedDuration = journey.estimatedDuration,

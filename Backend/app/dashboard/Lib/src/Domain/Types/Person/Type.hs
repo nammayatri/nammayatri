@@ -47,6 +47,9 @@ data PersonE e = Person
     -- | Set when an admin assigns a password. While True the credential may only be
     -- used to set a new password, never to obtain a session.
     forcePasswordChange :: Maybe Bool,
+    -- | Set by the super-admin force reset: the new password must be set through the emailed
+    -- reset link (not with the current password). Admin Change Password leaves it unset.
+    forcePasswordResetViaEmail :: Maybe Bool,
     -- | Durable record of the merchant this person was provisioned under. Written once at
     -- creation and never updated, so it survives access-row changes. Cross-merchant admin
     -- guards read this rather than counting merchant_access rows, which any admin can delete.
@@ -55,12 +58,20 @@ data PersonE e = Person
     approvedBy :: Maybe (Id Person),
     rejectedBy :: Maybe (Id Person),
     language :: Maybe KET.Language,
+    -- | TOTP secret for the authenticator-app path. Nothing means the person has not yet enrolled;
+    -- its presence is the enrolment signal (there is no separate is2faEnabled flag).
     secretKey :: Maybe Text,
-    is2faEnabled :: Bool,
-    -- | Per-person 2FA exemption, alongside the role-level Role.twoFaExempt. Only a SUPER_ADMIN
-    -- may flip it (Registration.setTwoFaExempt, keyed by email). When True the person skips 2FA
-    -- even when is2faMandatory=True.
-    twoFaExempt :: Bool,
+    -- | Second-factor delivery for this person's dashboard login. AUTHENTICATOR_APP (default) uses
+    -- a TOTP authenticator app (enrolment recorded by secretKey); MOBILE_OTP sends a code to the
+    -- registered mobile number. Changed only by a SUPER_ADMIN (Registration.setTwoFaMode, by email).
+    twoFaMode :: DRole.TwoFaMode,
+    -- | Whether this person may hold several concurrent dashboard sessions. When True, login keeps
+    -- any existing tokens (a new session is added alongside) and logout ends only the current token;
+    -- when False/Nothing the person is single-session (login wipes old tokens, logout wipes all).
+    -- Replaces the old role-based 'allowsMultiSession' policy with a per-person flag. Currently set
+    -- only at person creation (Just True for fleet owners, Nothing otherwise); there is no update
+    -- endpoint yet. Nothing on rows that predate the column (treated as single-session).
+    allowMultiSession :: Maybe Bool,
     tokenNo :: Maybe (EncryptedHashedField e Text),
     vpa :: Maybe (EncryptedHashedField e Text)
   }

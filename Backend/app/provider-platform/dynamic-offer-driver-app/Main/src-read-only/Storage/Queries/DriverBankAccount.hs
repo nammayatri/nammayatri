@@ -20,21 +20,22 @@ import qualified Servant.Client.Core
 import qualified Storage.Beam.DriverBankAccount as Beam
 import Storage.Queries.DriverBankAccountExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverBankAccount.DriverBankAccount -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverBankAccount.DriverBankAccount -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.DriverBankAccount.DriverBankAccount] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.DriverBankAccount.DriverBankAccount] -> m ()
 createMany = traverse_ create
 
-deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 deleteById driverId = do deleteWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-findByAccountId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.External.Payment.Stripe.Types.AccountId -> m (Maybe Domain.Types.DriverBankAccount.DriverBankAccount))
+findByAccountId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.External.Payment.Stripe.Types.AccountId -> m (Maybe Domain.Types.DriverBankAccount.DriverBankAccount)
 findByAccountId accountId = do findOneWithKV [Se.Is Beam.accountId $ Se.Eq accountId]
 
 updateAccountLink ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Servant.Client.Core.BaseUrl -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+  Kernel.Prelude.Maybe Servant.Client.Core.BaseUrl ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
 updateAccountLink currentAccountLink currentAccountLinkExpiry driverId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -44,10 +45,10 @@ updateAccountLink currentAccountLink currentAccountLinkExpiry driverId = do
     ]
     [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.DriverBankAccount.DriverBankAccount))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.DriverBankAccount.DriverBankAccount)
 findByPrimaryKey driverId = do findOneWithKV [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverBankAccount.DriverBankAccount -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverBankAccount.DriverBankAccount -> m ()
 updateByPrimaryKey (Domain.Types.DriverBankAccount.DriverBankAccount {..}) = do
   _now <- getCurrentTime
   updateWithKV

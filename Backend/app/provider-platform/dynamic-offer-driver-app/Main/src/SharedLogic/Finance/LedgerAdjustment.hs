@@ -76,6 +76,7 @@ import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FareParameters as QFareParams
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Image as QImage
 import qualified Storage.Queries.LedgerAdjustmentRequest as QLedgerAdjustmentRequest
@@ -361,7 +362,8 @@ validateBaseRideAdjustment personId direction booking req = do
     throwError (BookingInvalidStatus "Booking should be COMPLETED")
 
   ride <- QRide.findOneByBookingId booking.id >>= fromMaybeM (RideDoesNotExist booking.id.getId)
-  unless (fromMaybe ride.driverId ride.fleetOwnerId == personId) $
+  financeOwnerId <- fromMaybe ride.driverId <$> QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  unless (financeOwnerId == personId) $
     throwError (InvalidRequest "Invalid personId")
 
   when (direction == DLA.Debit) $ do
@@ -387,7 +389,8 @@ validateCancellationAdjustment isDriverCancellation _transporterConfig direction
   unless (booking.status == DBooking.CANCELLED) $
     throwError (BookingInvalidStatus "Booking should be CANCELLED")
   ride <- QRide.findOneByBookingId booking.id >>= fromMaybeM (RideDoesNotExist booking.id.getId)
-  unless (fromMaybe ride.driverId ride.fleetOwnerId == personId) $
+  financeOwnerId <- fromMaybe ride.driverId <$> QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  unless (financeOwnerId == personId) $
     throwError (InvalidRequest "Invalid personId")
   if isDriverCancellation
     then do
@@ -468,7 +471,8 @@ validateIncentiveAdjustment personId direction req = do
   ride <- QRide.findById (Id @DRide.Ride referenceId) >>= fromMaybeM (RideDoesNotExist referenceId)
   unless (req.amount.currency == ride.currency) $
     throwError (InvalidRequest "Invalid currency")
-  unless (fromMaybe ride.driverId ride.fleetOwnerId == personId) $
+  financeOwnerId <- fromMaybe ride.driverId <$> QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  unless (financeOwnerId == personId) $
     throwError (InvalidRequest "Invalid personId")
   unless (ride.status == DRide.COMPLETED) $
     throwError (RideInvalidStatus "Ride should be COMPLETED")

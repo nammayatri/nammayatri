@@ -19,6 +19,7 @@ import Storage.Queries.OrphanInstances.BookingCancellationReason ()
 upsert :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => BookingCancellationReason -> m ()
 upsert cancellationReason = do
   res <- findOneWithKV [Se.Is BeamBCR.bookingId $ Se.Eq (getId cancellationReason.bookingId)]
+  -- riderAcknowledgedAt is deliberately not set on update: a late cancel callback must not un-acknowledge a booking
   if isJust res
     then
       updateOneWithKV

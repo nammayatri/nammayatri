@@ -25,6 +25,7 @@ data CoinsConfig = CoinsConfig
   { id :: Id CoinsConfig,
     eventFunction :: DCT.DriverCoinsFunctionType,
     eventName :: Text,
+    displayName :: Maybe Text,
     merchantId :: Text,
     merchantOptCityId :: Text,
     coins :: Int,

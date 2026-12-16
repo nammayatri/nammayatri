@@ -28,7 +28,6 @@ module Tools.Auth.DashboardRegistration
     fleetLoginDashboardPersonId,
     assertFleetLoginRole,
     resolveDashboardAccessType,
-    personAllowsMultiSession,
     createFleetOwnerDashboardPerson,
     markDashboardPersonVerifiedOnOnboarding,
     adminApprovalRequiredForDriver,
@@ -52,7 +51,9 @@ import qualified API.Types.ProviderPlatform.Management.Person as CommonPerson
 import qualified Dashboard.Common as CommonDashboard
 import Data.List (groupBy, nub, sortOn)
 import qualified Data.Text as T
+import qualified "lib-dashboard" Domain.Action.Dashboard.Person as DDashboardPersonAction
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DRegistration
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified Domain.Types.MerchantPair as Fields
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
@@ -76,7 +77,7 @@ import qualified "lib-dashboard" Storage.Queries.MerchantPair as QDashboardMerch
 import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified "lib-dashboard" Storage.Queries.RegistrationToken as QDashboardRegToken
 import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
-import Tools.Auth.DashboardUser (DashboardAuthFlow, DashboardUser (..))
+import Tools.Auth.DashboardUser (DashboardAuthFlow, DashboardUser (..), fleetOwnerAccessType)
 import qualified "lib-dashboard" Tools.Error as DashboardError
 
 -- | What the dashboard-side half of these flows needs from the environment.
@@ -113,9 +114,9 @@ issueFleetOwnerAuthToken merchantShortId opCity mobileNumber mobileCountryCode =
   merchant <- merchantByShortId merchantShortId
   unless (opCity `elem` merchant.supportedOperatingCities) $
     throwError (InvalidRequest "Invalid request city is not supported by Merchant")
-  -- Fleet owners are allowed concurrent logins from multiple places; every other
-  -- dashboard role stays single-session.
-  token <- DRegistration.generateToken (DDashboardRole.allowsMultiSession accessType) person.id
+  -- Persons flagged allowMultiSession keep concurrent logins from multiple places; everyone
+  -- else stays single-session (the new token wipes any existing ones).
+  token <- DRegistration.generateToken (fromMaybe False person.allowMultiSession) person.id
   when
     ( person.verified /= Just True
         && merchant.verifyFleetWhileLogin == Just True
@@ -157,11 +158,6 @@ assertFleetLoginAccessType accessType =
 assertFleetLoginRole :: BeamFlow m r => DDashboardPerson.Person -> m ()
 assertFleetLoginRole person = resolveDashboardAccessType person >>= assertFleetLoginAccessType
 
--- | Whether a person may hold several concurrent sessions, resolving their
--- access type first. Uses the shared 'DDashboardRole.allowsMultiSession' policy.
-personAllowsMultiSession :: BeamFlow m r => DDashboardPerson.Person -> m Bool
-personAllowsMultiSession person = DDashboardRole.allowsMultiSession <$> resolveDashboardAccessType person
-
 -- | Create the dashboard-side fleet owner, mirroring
 -- @createFleetOwnerDashboardOnly@ as provider-dashboard called it after the
 -- application server allocated the person id.
@@ -174,12 +170,14 @@ createFleetOwnerDashboardPerson ::
   Text ->
   Text ->
   Text ->
+  Maybe DFO.FleetType ->
   m ()
-createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountryCode personId = runInDashboardDb $ do
+createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountryCode personId mbFleetType = runInDashboardDb $ do
   merchant <- merchantByShortId merchantShortId
+  let fleetRole = fleetOwnerAccessType (fromMaybe DFO.NORMAL_FLEET mbFleetType)
   fleetOwnerRole <-
-    QDashboardRole.findByDashboardAccessType DDashboardRole.FLEET_OWNER
-      >>= fromMaybeM (DashboardError.RoleNotFound $ show DDashboardRole.FLEET_OWNER)
+    QDashboardRole.findByDashboardAccessType fleetRole
+      >>= fromMaybeM (DashboardError.RoleNotFound $ show fleetRole)
   -- the shape provider-dashboard built in buildFleetOwnerRegisterReqV2: a
   -- placeholder name that the register step later overwrites
   let req =
@@ -193,7 +191,7 @@ createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountr
             city = Just opCity,
             email = Nothing
           }
-  DRegistration.createFleetOwnerDashboardOnly fleetOwnerRole merchant req (Id personId)
+  void $ DRegistration.createFleetOwnerDashboardOnly fleetOwnerRole merchant req (Id personId)
 
 -- | Whether the merchant still needs an admin to approve this fleet owner.
 --
@@ -478,8 +476,21 @@ listMerchantScopedPersons merchantShortId city mbSearchStringRaw mbLimit mbOffse
 -- with nothing written on either side. Only an infrastructure failure between
 -- the two writes can still orphan a person, which no ordering can prevent
 -- without a distributed transaction.
-assertOperatorRegistrable :: RegistrationFlow m r => Text -> Maybe Text -> Text -> Text -> Maybe Text -> m ()
-assertOperatorRegistrable merchantShortId mbEmail mobileNumber mobileCountryCode mbRoleId = runInDashboardDb $ do
+-- | Every check operator registration makes, with nothing written, so a failure (including a
+-- password that breaks the strong-password policy) never leaves a half-registered operator.
+assertOperatorRegistrable ::
+  (RegistrationFlow m r) =>
+  Text ->
+  Maybe Text ->
+  Text ->
+  Text ->
+  Maybe Text ->
+  Maybe Text ->
+  m ()
+assertOperatorRegistrable merchantShortId mbEmail mobileNumber mobileCountryCode mbRoleId mbPassword = runInDashboardDb $ do
+  -- Same strong-password rules as every other flow that sets a dashboard password; the password is
+  -- optional (an operator may sign up for OTP login only), so it is checked only when given.
+  whenJust mbPassword DDashboardPersonAction.validateStrongPassword
   existing <- QDashboardPerson.findByEmailOrMobile mbEmail mobileNumber mobileCountryCode
   unless (null existing) $
     throwError (InvalidRequest "Phone or Email already registered")

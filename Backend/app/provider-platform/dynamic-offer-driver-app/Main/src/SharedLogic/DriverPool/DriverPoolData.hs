@@ -5,6 +5,7 @@ module SharedLogic.DriverPool.DriverPoolData
     setDriverPoolDataByCloud,
     driverPoolDataKey,
     defaultDriverPoolData,
+    financeFleetOwnerIdOf,
     mkParallelSearchRequestKey,
     driverRequestCountKey,
     getDriverRequestCountLimit,
@@ -21,6 +22,7 @@ import qualified Domain.Types.DriverInformation as DI
 import Domain.Types.DriverPoolConfig (DriverPoolConfig (..))
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import Domain.Types.Extra.Plan (ServiceNames)
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Merchant (Merchant)
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person (Driver, Gender (..))
@@ -48,6 +50,7 @@ data DriverPoolData = DriverPoolData
     mode :: Maybe DriverMode,
     onRide :: Bool,
     onRideTripCategory :: Maybe Text,
+    onNudgeRide :: Maybe Bool,
     hasAdvanceBooking :: Maybe Bool,
     latestScheduledBooking :: Maybe UTCTime,
     latestScheduledPickup :: Maybe Maps.LatLong,
@@ -95,6 +98,7 @@ data DriverPoolData = DriverPoolData
     -- a value still deserialise. New records leave it Nothing.
     safetyPlusEnabled :: Maybe Bool,
     fleetOwnerId :: Maybe Text,
+    companyOwnership :: Maybe DFO.CompanyOwnership,
     -- On-ride / forward batching fields
     driverTripEndLocation :: Maybe Maps.LatLong,
     hasRideStarted :: Maybe Bool,
@@ -120,12 +124,24 @@ data DriverPoolData = DriverPoolData
     -- cold-start builder and bumped on every LTS sync. Used to pick the freshest
     -- copy when the same driver key exists in both primary and secondary LTS.
     -- 'Nothing' means a pre-timestamp record (treated as oldest).
-    lastUpdatedAt :: Maybe Milliseconds
+    lastUpdatedAt :: Maybe Milliseconds,
+    -- | When the preference locks in this entry next change (a window opens or closes). The first read
+    -- after it works the locks out again ('refreshPreferenceLocks'). 'Nothing' = no end.
+    lockedUntil :: Maybe UTCTime,
+    -- | When preference locks were last worked out for this driver. Not 'lastUpdatedAt', which every
+    -- sync bumps: a sync during a window would hide that the window had opened.
+    locksCheckedAt :: Maybe UTCTime,
+    -- | A sync wrote the driver's own value over a field a lock may govern, so the next read must
+    -- work the locks out again.
+    locksOutdated :: Maybe Bool
   }
   deriving (Generic, Show, ToJSON)
 
 instance FromJSON DriverPoolData where
   parseJSON = A.genericParseJSON A.defaultOptions
+
+financeFleetOwnerIdOf :: DriverPoolData -> Maybe Text
+financeFleetOwnerIdOf dpd = if dpd.companyOwnership == Just DFO.DriverOwned then Nothing else dpd.fleetOwnerId
 
 driverPoolDataKey :: Id Driver -> Text
 driverPoolDataKey driverId = "driver-pool-data:" <> driverId.getId
@@ -203,6 +219,7 @@ defaultDriverPoolData dId =
       mode = Nothing,
       onRide = False,
       onRideTripCategory = Nothing,
+      onNudgeRide = Nothing,
       hasAdvanceBooking = Nothing,
       latestScheduledBooking = Nothing,
       latestScheduledPickup = Nothing,
@@ -245,6 +262,7 @@ defaultDriverPoolData dId =
       mYManufacturing = Nothing,
       safetyPlusEnabled = Just False,
       fleetOwnerId = Nothing,
+      companyOwnership = Nothing,
       driverTripEndLocation = Nothing,
       hasRideStarted = Nothing,
       airConditionScore = Nothing,
@@ -256,7 +274,10 @@ defaultDriverPoolData dId =
       walletBalance = Nothing,
       schemaVersion = Nothing,
       lastUpdatedAt = Nothing,
-      lastRideEndedAt = Nothing
+      lastRideEndedAt = Nothing,
+      lockedUntil = Nothing,
+      locksCheckedAt = Nothing,
+      locksOutdated = Nothing
     }
 
 -- | Set/overwrite the full pool data for a driver in LTS Redis.
@@ -269,7 +290,7 @@ setDriverPoolData ::
   ) =>
   DriverPoolData ->
   m ()
-setDriverPoolData dpd = do
+setDriverPoolData dpd =
   Redis.withLTSRedis $ Redis.setExp (driverPoolDataKey dpd.driverId) dpd (2592000 * 12) -- 1 year
 
 -- | Cloud-aware write: routes the SET to primary or secondary LTS Redis

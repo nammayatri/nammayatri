@@ -6,7 +6,7 @@ import qualified Data.Text as T
 import qualified Data.Time as DT
 import qualified Domain.Types.DriverBankAccount as DDBA
 import qualified Domain.Types.DriverSSN as Fields
-import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFOI
 import qualified Domain.Types.InitiatedBy as DIB
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
@@ -84,9 +84,10 @@ resolvePaymentModeFromTags mbTags = do
 getPersonRegisterBankAccountLink ::
   PersonRegisterBankAccountLinkHandle ->
   Maybe DIB.InitiatedBy ->
+  Maybe Text ->
   Domain.Types.Person.Person ->
   Environment.Flow API.Types.UI.DriverOnboardingV2.BankAccountLinkResp
-getPersonRegisterBankAccountLink h mbInitiatedBy person = withDynamicLogLevel "payment-mode" $ do
+getPersonRegisterBankAccountLink h mbInitiatedBy mbReturnUrlHost person = withDynamicLogLevel "payment-mode" $ do
   mPersonBankAccount <- runInReplica $ QDBA.findByPrimaryKey person.id
   taggedMode <- resolvePaymentModeFromTags person.driverTag
   paymentMode <- case mPersonBankAccount of
@@ -112,7 +113,8 @@ getPersonRegisterBankAccountLink h mbInitiatedBy person = withDynamicLogLevel "p
         TPayment.retryAccountLink person.merchantOperatingCityId (Just paymentMode) $
           Payment.RetryAccountLinkReq
             { accountId = bankAccount.accountId,
-              returnUrlKey = show <$> mbInitiatedBy
+              returnUrlKey = show <$> mbInitiatedBy,
+              returnUrlHost = mbReturnUrlHost
             }
       accountUrl <- Kernel.Prelude.parseBaseUrl resp.accountUrl
       QDBA.updateAccountLink (Just accountUrl) (Just resp.accountUrlExpiry) person.id
@@ -180,7 +182,8 @@ getPersonRegisterBankAccountLink h mbInitiatedBy person = withDynamicLogLevel "p
                 mobileNumber = mobileE164,
                 businessType = Just businessType,
                 companyDetails = mbCompanyDetails,
-                returnUrlKey = show <$> mbInitiatedBy
+                returnUrlKey = show <$> mbInitiatedBy,
+                returnUrlHost = mbReturnUrlHost
               }
       resp <- TPayment.createConnectAccount person.merchantOperatingCityId (Just paymentMode) createAccountReq
       accountUrl <- Kernel.Prelude.parseBaseUrl resp.accountUrl
@@ -225,6 +228,7 @@ castBusinessType = \case
   DFOI.NORMAL_FLEET -> Payment.Individual
   DFOI.RENTAL_FLEET -> Payment.Individual
   DFOI.BUSINESS_FLEET -> Payment.Company
+  DFOI.NORMAL_PRIVATE_VEHICLE_FLEET -> Payment.Individual
 
 getPersonRegisterBankAccountStatus ::
   ( ServiceFlow m r,

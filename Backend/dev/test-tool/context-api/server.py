@@ -1144,6 +1144,202 @@ def trigger_config_sync(from_env: str, force_fetch: bool = False, version: str |
     return True
 
 
+STACK_RESET_KEEP_PROCESSES = {"test-context-api"}
+STACK_RESET_KEEP_DATA = {"process-compose.sock", "Caddyfile", "nginx", "db-manager-frontend", "ny-react-native", "control-center"}
+STACK_RESET_TIMEOUT = 1800
+_PC_ACTIVE = {"Running", "Launching", "Launched", "Restarting", "Terminating", "Pending"}
+_PC_STOPPABLE = {"Running", "Launching", "Launched", "Restarting"}
+_stack_reset_state = {"running": False, "started_at": None, "finished_at": None, "phase": None,
+                      "error": None, "wiped": [], "log": []}
+_stack_reset_lock = threading.Lock()
+
+
+def _stack_reset_log(msg):
+    print(f"  \033[96m[stack-reset]\033[0m {msg}")
+    with _stack_reset_lock:
+        _stack_reset_state["log"].append(f"{time.strftime('%H:%M:%S')} {msg}")
+        _stack_reset_state["log"] = _stack_reset_state["log"][-1000:]
+
+
+def _stack_reset_set(**kw):
+    with _stack_reset_lock:
+        _stack_reset_state.update(kw)
+
+
+def _pc_statuses():
+    status, body = _pc_request("GET", "/processes")
+    if status != 200:
+        raise RuntimeError(f"process-compose /processes: {status} {body}")
+    procs = body.get("data", body) if isinstance(body, dict) else body
+    return {p["name"]: p for p in procs or []}
+
+
+def _pc_dependencies(names):
+    deps = {}
+    for name in names:
+        status, info = _pc_request("GET", f"/process/info/{urllib.parse.quote(name)}")
+        if status != 200:
+            raise RuntimeError(f"process-compose info {name}: {status} {info}")
+        if info.get("Disabled"):
+            continue
+        deps[name] = {d: c.get("Condition") for d, c in (info.get("DependsOn") or {}).items()}
+    return deps
+
+
+def _dependency_met(condition, proc):
+    if condition == 1:
+        return proc.get("status") == "Completed" and proc.get("exit_code") == 0
+    if condition == 2:
+        return proc.get("is_ready") == "Ready"
+    return proc.get("status") in ("Running", "Completed")
+
+
+def _pid_alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _wipe_data_dir():
+    data_dir = PROJECT_ROOT / "data"
+    wiped = []
+    for entry in sorted(data_dir.iterdir()):
+        if entry.name in STACK_RESET_KEEP_DATA:
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+        wiped.append(entry.name)
+    return wiped
+
+
+def run_stack_reset(sync_from=None, version=None):
+    deadline = time.time() + STACK_RESET_TIMEOUT
+    try:
+        procs = _pc_statuses()
+        names = [n for n in procs if n not in STACK_RESET_KEEP_PROCESSES]
+        wedged = [n for n in names if procs[n].get("status") == "Terminating" and not _pid_alive(procs[n].get("pid"))]
+        if wedged:
+            raise RuntimeError(f"process-compose holds {', '.join(wedged)} in Terminating with no process and can never start it again; "
+                               "quit process-compose and start the stack once more")
+        deps = _pc_dependencies(names)
+        left_to_pc = {n for n in names if procs[n].get("status") == "Pending"}
+
+        _stack_reset_set(phase="stopping")
+        for name in names:
+            if procs[name].get("status") in _PC_STOPPABLE:
+                pc_service_action(name, "stop")
+        stop_requested = time.time()
+        while True:
+            procs = _pc_statuses()
+            active = [n for n in names if n not in left_to_pc and procs[n].get("status") in _PC_ACTIVE]
+            if not active:
+                break
+            if time.time() - stop_requested > 20:
+                for n in active:
+                    pid = procs[n].get("pid")
+                    if _pid_alive(pid):
+                        _stack_reset_log(f"{n} ignored stop; killing pid {pid}")
+                        os.kill(pid, signal.SIGKILL)
+            if time.time() > deadline:
+                raise RuntimeError(f"still running after stop: {', '.join(active)}")
+            time.sleep(2)
+        _stack_reset_log(f"stopped {len(names)} processes")
+
+        _stack_reset_set(phase="wiping")
+        wiped = _wipe_data_dir()
+        _stack_reset_set(wiped=wiped)
+        _stack_reset_log(f"wiped data/: {', '.join(wiped)}")
+
+        _stack_reset_set(phase="starting")
+        pending, started = set(deps) - left_to_pc, set(deps) & left_to_pc
+        old_pids = {n: p.get("pid") for n, p in _pc_statuses().items()}
+        failing_since = {}
+        while pending:
+            procs = _pc_statuses()
+            fresh = {n for n in started if procs[n].get("pid") not in (None, 0, old_pids.get(n))}
+            now = time.time()
+            for n in started:
+                if n in fresh and procs[n].get("status") == "Completed" and procs[n].get("exit_code") not in (0, None):
+                    failing_since.setdefault(n, now)
+                else:
+                    failing_since.pop(n, None)
+            failed = [n for n, t in failing_since.items() if now - t > 20]
+            if failed:
+                raise RuntimeError(f"failed on start: {', '.join(sorted(failed))}")
+            ready = [n for n in pending
+                     if all(d in fresh and _dependency_met(c, procs.get(d, {})) for d, c in deps[n].items() if d in deps)]
+            for name in sorted(ready):
+                if procs[name].get("status") == "Pending":
+                    started.add(name)
+                    pending.discard(name)
+                    continue
+                status, body = pc_service_action(name, "start")
+                if not (200 <= status < 300):
+                    raise RuntimeError(f"start {name}: {status} {body}")
+                started.add(name)
+                pending.discard(name)
+                _stack_reset_log(f"started {name}")
+            if time.time() > deadline:
+                raise RuntimeError(f"dependencies never met for: {', '.join(sorted(pending))}")
+            if not ready:
+                time.sleep(2)
+
+        _stack_reset_set(phase="waiting-healthy")
+        while True:
+            procs = _pc_statuses()
+            waiting = [n for n in started if procs[n].get("is_ready") not in ("Ready", "-", None) or procs[n].get("status") in ("Launching", "Pending")]
+            if not waiting:
+                break
+            if time.time() > deadline:
+                raise RuntimeError(f"not ready: {', '.join(sorted(waiting))}")
+            time.sleep(3)
+        _stack_reset_log("all services up")
+
+        if sync_from:
+            _stack_reset_set(phase="config-sync")
+            if not trigger_config_sync(sync_from, version=version):
+                raise RuntimeError("config-sync already running")
+            time.sleep(2)
+            while _config_sync_state["running"]:
+                time.sleep(3)
+            if _config_sync_state.get("exit_code") not in (0, None) or _config_sync_state.get("error"):
+                raise RuntimeError(f"config-sync failed: {_config_sync_state.get('error') or _config_sync_state.get('exit_code')}")
+            _stack_reset_log(f"config-sync from {sync_from} done")
+        _stack_reset_set(phase="verifying")
+        while True:
+            not_ready = _process_compose_not_ready()
+            if not not_ready:
+                break
+            if time.time() > deadline:
+                raise RuntimeError("not up: " + ", ".join(f"{n} ({st})" for n, st in not_ready))
+            time.sleep(3)
+        _stack_reset_log("every required process up")
+        _stack_reset_set(phase="done")
+    except Exception as e:
+        _stack_reset_log(f"error: {e}")
+        _stack_reset_set(phase="failed", error=str(e))
+    finally:
+        _stack_reset_set(running=False, finished_at=time.time())
+
+
+def trigger_stack_reset(sync_from=None, version=None):
+    with _stack_reset_lock:
+        if _stack_reset_state["running"]:
+            return False
+        _stack_reset_state.update(running=True, started_at=time.time(), finished_at=None, phase="starting",
+                                  error=None, wiped=[], log=[])
+    threading.Thread(target=run_stack_reset, kwargs={"sync_from": sync_from, "version": version}, daemon=True).start()
+    return True
+
+
 # ── Control-center launcher ──
 # Drives Backend/dev/test-tool/context-api/setup/control_center/frontend/setup.sh —
 # clones the control-center repo on first launch, runs npm install, then
@@ -2147,7 +2343,15 @@ HASKELL_SERVICE_HEALTH = [
 def _probe_haskell_services():
     """One-shot probe of each haskell service's HTTP health endpoint. Returns:
         { "ready": bool, "services": [{name, port, path, up, status, error?}] }
-    Never sleeps. Safe to call from request handlers."""
+    Never sleeps. Safe to call from request handlers.
+
+    Readiness is gated ONLY on rider-app / driver-app / mock-registry HTTP probes.
+    Flapping process-compose infra (clickhouse, redis-cluster shards, kafka,
+    location-tracking, notification-service, config-sync-server, …) is reported
+    for visibility but must NOT block collection runs or local-testing-data seed
+    — those services are unused by most Postman flows and often Restart forever
+    on local Macs without blocking the apps.
+    """
     import urllib.request
     import urllib.error
 
@@ -2169,7 +2373,53 @@ def _probe_haskell_services():
             all_ok = False
         results.append(entry)
 
+    # Non-blocking: surface process-compose noise without failing ready.
+    for name, state in _process_compose_not_ready():
+        results.append(
+            {
+                "name": name,
+                "port": None,
+                "path": None,
+                "up": True,  # treat as non-blocking so UI wait filters don't loop
+                "status": state,
+                "error": f"process-compose: {state} (non-blocking)",
+            }
+        )
+
     return {"ready": all_ok, "services": results}
+
+
+STACK_OPTIONAL_PROCESSES = {
+    "test-dashboard", "control-centre", "db-manager-frontend", "db-manager-backend",
+    "metabase", "metabase-setup", "victoria-metrics", "log-cleaner",
+    # Infra that flaps locally / unused by most collections — never block seed or runs.
+    # Readiness is HTTP-only (rider/driver/mock); these names are skipped from wait noise.
+    "clickhouse-db", "clickhouse-db-init",
+    "cluster1-n1", "cluster1-n2", "cluster1-n3", "cluster1-n4", "cluster1-n5", "cluster1-n6",
+    "kafka", "kafka-ui", "redis", "zookeeper",
+    "location-tracking-service", "notification-service",
+    "config-sync-server", "nammayatri-init", "test-context-api",
+    "osrm-server", "passetto-service", "passetto-db",
+}
+
+
+def _process_compose_not_ready():
+    status, body = _pc_request("GET", "/processes")
+    if status != 200:
+        return [("process-compose", f"API {status}")]
+    procs = body.get("data", body) if isinstance(body, dict) else body
+    not_ready = []
+    for p in sorted(procs or [], key=lambda p: p.get("name") or ""):
+        name, state, ready, code = p.get("name"), p.get("status"), p.get("is_ready"), p.get("exit_code")
+        if name in STACK_OPTIONAL_PROCESSES or state == "Disabled":
+            continue
+        if state == "Running" and ready != "Not Ready":
+            continue
+        if state == "Completed" and code == 0:
+            continue
+        detail = f", exit {code}" if state == "Completed" else (", not ready" if ready == "Not Ready" else "")
+        not_ready.append((name, f"{state}{detail}"))
+    return not_ready
 
 
 def _wait_for_haskell_services(timeout_seconds: int = 600) -> bool:
@@ -3879,6 +4129,30 @@ class ContextHandler(BaseHTTPRequestHandler):
                 return True
             self._send_json({"started": True, "from": from_env,
                              "forceFetch": force_fetch, "version": version})
+            return True
+
+        if method == "POST" and path == "/api/stack/reset":
+            body = self._read_json_body() or {}
+            sync_from = body.get("syncFrom") or None
+            version = body.get("version") or None
+            if sync_from is not None and sync_from not in CONFIG_SYNC_ENVS:
+                self._send_json({"error": f"unknown env '{sync_from}'", "envs": list(CONFIG_SYNC_ENVS)}, 400)
+                return True
+            if version is not None and not re.fullmatch(r"v\d+", str(version)):
+                self._send_json({"error": f"invalid version '{version}' (expected e.g. 'v3')"}, 400)
+                return True
+            if not trigger_stack_reset(sync_from, version):
+                self._send_json({"error": "a stack reset is already running"}, 409)
+                return True
+            self._send_json({"started": True, "syncFrom": sync_from, "version": version,
+                             "keepProcesses": sorted(STACK_RESET_KEEP_PROCESSES), "keepData": sorted(STACK_RESET_KEEP_DATA)}, 202)
+            return True
+
+        if method == "GET" and path == "/api/stack/reset/status":
+            with _stack_reset_lock:
+                st = dict(_stack_reset_state)
+                st["log"] = st["log"][-300:]
+            self._send_json(st)
             return True
 
         if method in ("GET", "POST") and path == "/api/integration-tests/seed-toll-dashboard":

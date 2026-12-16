@@ -23,6 +23,7 @@ import Domain.Types.Person
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DR
 import Domain.Types.TranslationKeys (TranslationKey (..))
+import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.Vehicle (VehicleAPIEntity)
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleServiceTier as Fields
@@ -35,10 +36,13 @@ import qualified Kernel.Storage.Esqueleto as Esq
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.DriverScore (rideNetEarnings)
 import qualified SharedLogic.BehaviourManagement.CancellationRate as CR
 import qualified SharedLogic.DriverOnboarding as SD
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as BQ
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import Storage.Queries.DriverStats
@@ -86,6 +90,7 @@ getDriverProfileSummary :: (CacheFlow m r, Esq.EsqDBReplicaFlow m r, EncFlow m r
 getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
   person <- B.runInReplica $ QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   vehicleMB <- B.runInReplica $ QVehicle.findById person.id
+  mbVehicleDims <- mapM SD.vehicleDims vehicleMB
   (fleetOwnerMobileNumber, fleetOwnerName) <- case fleetInfo of
     Just True -> do
       mbFda <- FDV.findByDriverId driverId True
@@ -112,19 +117,22 @@ getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
         driverSelectedFare <- B.runInReplica $ FPQ.findDriverSelectedFareEarnings farePramIds
         customerExtraFee <- B.runInReplica $ FPQ.findCustomerExtraFees farePramIds
         deadKmFare <- B.runInReplica $ FPPDQ.findDeadKmFareEarnings farePramIds
+        totalEarnings <- sum <$> forM completedRides (\r -> (`rideNetEarnings` r) . join <$> forM r.fareParametersId (B.runInReplica . FPQ.findById))
         let bonusEarnings = driverSelectedFare + customerExtraFee + deadKmFare
-            totalEarnings = sum $ map (fromMaybe 0 . (.fare)) completedRides
-        incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast person.id) totalEarnings bonusEarnings lateNightTripsCount
+            totalGrossEarnings = sum $ map (fromMaybe 0 . (.fare)) completedRides
+        incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast person.id) totalEarnings totalGrossEarnings bonusEarnings lateNightTripsCount
         setMissedEarnings (cast person.id) missedEarnings
         QDriverStats.findById (cast person.id) >>= fromMaybeM (PersonNotFound person.id.getId)
       else QDriverStats.findById (cast person.id) >>= fromMaybeM (PersonNotFound person.id.getId)
   feedbackBadgeList <- B.runInReplica $ QFB.findByDriverId person.id
   totalUsersRated <- B.runInReplica $ QRating.findAllRatingUsersCountByPerson driverId
+  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing
+  let shownTotalEarnings = (if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then driverStats.totalGrossEarnings else driverStats.totalEarnings) + driverStats.totalTipAmount
 
   let driverSummary =
         DriverInfo.DriverSummary
-          { totalEarnings = roundToIntegral driverStats.totalEarnings,
-            totalEarningsWithCurrency = PriceAPIEntity driverStats.totalEarnings driverStats.currency,
+          { totalEarnings = roundToIntegral shownTotalEarnings,
+            totalEarningsWithCurrency = PriceAPIEntity shownTotalEarnings driverStats.currency,
             bonusEarned = roundToIntegral driverStats.bonusEarned,
             bonusEarnedWithCurrency = PriceAPIEntity driverStats.bonusEarned driverStats.currency,
             totalCompletedTrips = driverStats.totalRides,
@@ -156,7 +164,7 @@ getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
         totalRidesAssigned = fromMaybe 0 driverStats.totalRidesAssigned,
         mobileNumber = decMobNum,
         rating = SP.roundToOneDecimal <$> driverStats.rating,
-        linkedVehicle = SD.makeVehicleAPIEntity mbDefaultServiceTier <$> vehicleMB,
+        linkedVehicle = SD.makeVehicleAPIEntity mbDefaultServiceTier <$> mbVehicleDims <*> vehicleMB,
         totalDistanceTravelled = driverStats.totalDistance,
         totalDistanceTravelledWithUnit = convertMetersToDistance driverStats.distanceUnit driverStats.totalDistance,
         language = person.language,

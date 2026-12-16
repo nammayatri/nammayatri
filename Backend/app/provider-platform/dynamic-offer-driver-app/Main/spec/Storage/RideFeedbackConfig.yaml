@@ -69,9 +69,9 @@ RideFeedbackConfig:
 
     # Where a booking's journey is when a question is asked. Booking stages come before any driver
     # (answers are about the booking, once per journey); ride stages have a ride and its driver
-    # (answers are about that ride, once per ride).
+    # (answers are about that ride, once per ride). RIDE_COMPLETED has no time limit.
     RideFeedbackStage:
-      enum: "BOOKING_CONFIRMED,AWAITING_REASSIGNMENT,RIDE_ASSIGNED,RIDE_IN_PROGRESS"
+      enum: "BOOKING_CONFIRMED,AWAITING_REASSIGNMENT,RIDE_ASSIGNED,RIDE_IN_PROGRESS,RIDE_COMPLETED"
       derive: "Bounded, Enum"
 
     DisplayTrigger:

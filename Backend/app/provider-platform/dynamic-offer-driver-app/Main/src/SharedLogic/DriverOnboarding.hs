@@ -25,6 +25,7 @@ import qualified API.Types.ProviderPlatform.Fleet.Onboarding
 import qualified API.Types.ProviderPlatform.Management.Endpoints.Account
 import qualified API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration
 import Control.Applicative ((<|>))
+import qualified Dashboard.Common.VehicleOwnership as DVO
 import qualified Data.Char as Char
 import qualified Data.List as DL
 import qualified Data.Set as Set
@@ -33,6 +34,7 @@ import Data.Time hiding (getCurrentTime, secondsToNominalDiffTime)
 import qualified Data.Time.Calendar.OrdinalDate as TO
 import qualified Domain.Types as DVST
 import qualified Domain.Types.AadhaarCard as Fields
+import qualified Domain.Types.DocumentOnboardingFlowConfig as DOFC
 import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.DocumentVerificationConfig as DVC
@@ -46,11 +48,13 @@ import Domain.Types.DriverRCAssociation
 import Domain.Types.Extra.IdfyVerification (docTypeToText, faceCompareDocTag, inProgressIdfyStatuses, parseDocType)
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.FleetRCAssociation as FRCA
 import qualified Domain.Types.HyperVergeVerification as DHV
 import qualified Domain.Types.IdfyVerification as DIdfy
 import qualified Domain.Types.Image as Domain
 import qualified Domain.Types.Image as Image
+import Domain.Types.Lockable (lockable)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Merchant as DTM
 import qualified Domain.Types.MerchantMessage as DMM
@@ -80,21 +84,20 @@ import qualified Kernel.Types.Documents as Documents
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.Allocator.Jobs.Overlay.SendOverlay as ACOverlay
 import SharedLogic.Analytics as Analytics
 import qualified SharedLogic.Association.Change as AC
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentIdentifier
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.MessageBuilder (addBroadcastMessageToKafka)
 import SharedLogic.VehicleServiceTier
-import qualified Storage.CachedQueries.DocumentVerificationConfig as CQDVC
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantMessage as QMM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Translations as CQTranslations
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
@@ -126,9 +129,6 @@ defaultDriverDocumentTypes = [DVC.DriverLicense, DVC.AadhaarCard, DVC.PanCard, D
 
 defaultFleetDocumentTypes :: [DVC.DocumentType]
 defaultFleetDocumentTypes = [DVC.AadhaarCard, DVC.PanCard, DVC.GSTCertificate, DVC.BusinessLicense, DVC.UDYAMCertificate, DVC.TANCertificate, DVC.LDCCertificate]
-
-defaultVehicleDocumentTypes :: [DVC.DocumentType]
-defaultVehicleDocumentTypes = [DVC.VehicleRegistrationCertificate, DVC.VehiclePermit, DVC.VehicleFitnessCertificate, DVC.VehicleInsurance, DVC.VehiclePUC, DVC.VehicleInspectionForm, DVC.SubscriptionPlan, DVC.VehicleLeft, DVC.VehicleRight, DVC.VehicleFrontInterior, DVC.VehicleBackInterior, DVC.VehicleFront, DVC.VehicleBack, DVC.Odometer, DVC.VehicleNOC, DVC.InspectionHub]
 
 isFleetRole :: Person.Role -> Bool
 isFleetRole Person.FLEET_OWNER = True
@@ -264,12 +264,12 @@ checkAndUpdateAirConditioned isDashboard isAirConditioned personId merchantOpCit
     when (driverInfo.acUsageRestrictionType `elem` [DI.ToggleAllowed, DI.NoRestriction]) $
       DIQuery.updateAcUsageRestrictionAndScore DI.ToggleNotAllowed (Just 0.0) personId
   mbRc <- runInReplica $ QRC.findLastVehicleRCWrapper vehicle.registrationNo
-  QVehicle.updateAirConditioned (Just isAirConditioned) downgradeReason personId
+  QVehicle.updateAirConditioned (lockable (Just isAirConditioned)) downgradeReason personId
   whenJust mbRc $ \rc -> QRC.updateAirConditioned (Just isAirConditioned) rc.id
   when shouldUpdateServiceTiers $ do
     let acRestricted = isAirConditioned && not (checkIfACAllowedForDriver driverInfo (catMaybes serviceTierACThresholds))
         driverInfo' = if acRestricted then driverInfo {DI.airConditionScore = Just 0.0} else driverInfo
-        vehicle' = vehicle {DV.airConditioned = Just isAirConditioned}
+        vehicle' = vehicle {DV.airConditioned = lockable (Just isAirConditioned)}
     recomputeSelectedServiceTiers (Just driverInfo') (Just vehicle') Nothing (Just cityVehicleServiceTiers) personId merchantOpCityId
 
 checkIfACAllowedForDriver :: DI.DriverInformation -> [Double] -> Bool
@@ -401,14 +401,18 @@ data VehicleRegistrationCertificateAPIEntity = VehicleRegistrationCertificateAPI
     reviewedAt :: Maybe UTCTime,
     verificationStatus :: VerificationStatus,
     fleetOwnerId :: Maybe Text,
-    createdAt :: UTCTime
+    createdAt :: UTCTime,
+    vehicleOwnership :: Maybe DVO.VehicleOwnership,
+    vehicleType :: Maybe DFO.VehicleType
   }
   deriving (Generic, ToSchema, ToJSON, FromJSON)
 
-makeRCAPIEntity :: VehicleRegistrationCertificate -> Text -> VehicleRegistrationCertificateAPIEntity
-makeRCAPIEntity VehicleRegistrationCertificate {..} rcDecrypted =
+makeRCAPIEntity :: (Maybe DVO.VehicleOwnership, Maybe DFO.VehicleType) -> VehicleRegistrationCertificate -> Text -> VehicleRegistrationCertificateAPIEntity
+makeRCAPIEntity (ownership, rcVehicleTypeDim) VehicleRegistrationCertificate {..} rcDecrypted =
   VehicleRegistrationCertificateAPIEntity
     { certificateNumber = rcDecrypted,
+      vehicleOwnership = ownership,
+      vehicleType = rcVehicleTypeDim,
       ..
     }
 
@@ -423,7 +427,7 @@ makeFullVehicleFromRC vehicleServiceTiers driverInfo driver merchantId_ certific
   addSelectedServiceTiers (DL.nub (availableServiceTiersForDriver <> ratingGatedTiers)) vehicle
   where
     addSelectedServiceTiers :: [DVST.ServiceTierType] -> Vehicle -> Vehicle
-    addSelectedServiceTiers serviceTiers Vehicle {..} = Vehicle {selectedServiceTiers = serviceTiers, ..}
+    addSelectedServiceTiers serviceTiers Vehicle {..} = Vehicle {selectedServiceTiers = lockable serviceTiers, ..}
 
 makeVehicleFromRC :: Id Person -> Id DTM.Merchant -> Text -> VehicleRegistrationCertificate -> Id DMOC.MerchantOperatingCity -> UTCTime -> Maybe [Text] -> Vehicle
 makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now vehicleTag = do
@@ -444,15 +448,15 @@ makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now 
       vehicleClass = fromMaybe "Unknown" rc.vehicleClass,
       merchantOperatingCityId = Just merchantOpCityId,
       vehicleName = Nothing,
-      airConditioned = rc.airConditioned,
+      airConditioned = lockable rc.airConditioned,
       oxygen = rc.oxygen,
       ventilator = rc.ventilator,
       luggageCapacity = rc.luggageCapacity,
       vehicleRating = rc.vehicleRating,
       vehicleRatingRemark = rc.vehicleRatingRemark,
       mYManufacturing = rc.mYManufacturing,
-      selectedServiceTiers = [],
-      selectedAutoAcceptTiers = Nothing,
+      selectedServiceTiers = lockable [],
+      selectedAutoAcceptTiers = lockable Nothing,
       downgradeReason = Nothing,
       createdAt = now,
       updatedAt = now,
@@ -461,8 +465,19 @@ makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now 
       vehicleImageId = rc.vehicleImageId
     }
 
-makeVehicleAPIEntity :: Maybe DVST.ServiceTierType -> Vehicle -> VehicleAPIEntity
-makeVehicleAPIEntity serviceTierType Vehicle {..} = VehicleAPIEntity {..}
+makeVehicleAPIEntity :: Maybe DVST.ServiceTierType -> (Maybe DVO.VehicleOwnership, Maybe DFO.VehicleType) -> Vehicle -> VehicleAPIEntity
+makeVehicleAPIEntity serviceTierType (vehicleOwnership, vehicleType) Vehicle {..} = VehicleAPIEntity {..}
+
+onboardingVehicleDims :: DFO.OnboardingType -> (Maybe DVO.VehicleOwnership, Maybe DFO.VehicleType)
+onboardingVehicleDims onboardingType = (Just (DFO.onboardingVehicleOwnership onboardingType), Just (DFO.onboardingVehicleType onboardingType))
+
+rcDims :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> VehicleRegistrationCertificate -> m (Maybe DVO.VehicleOwnership, Maybe DFO.VehicleType)
+rcDims driverId rc = onboardingVehicleDims <$> QFDA.findVehicleOnboardingType rc.fleetOwnerId driverId
+
+vehicleDims :: (MonadFlow m, EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Vehicle -> m (Maybe DVO.VehicleOwnership, Maybe DFO.VehicleType)
+vehicleDims vehicle = do
+  mbRc <- VRCExtra.findLastVehicleRCWrapper vehicle.registrationNo
+  onboardingVehicleDims <$> QFDA.findVehicleOnboardingType (mbRc >>= (.fleetOwnerId)) vehicle.driverId
 
 data CreateRCInput = CreateRCInput
   { registrationNumber :: Maybe Text,
@@ -510,11 +525,20 @@ getExpiryFailures transporterConfig input now =
         ]
     else []
 
-buildRC :: VerificationFlow m r => Id DTM.Merchant -> Id DMOC.MerchantOperatingCity -> CreateRCInput -> [Text] -> m (Maybe VehicleRegistrationCertificate)
-buildRC merchantId merchantOperatingCityId input failedRules = do
+isDriverSideDocType :: Maybe DVC.DocumentCategory -> DVC.DocumentType -> Bool
+isDriverSideDocType category docType = case category of
+  Just DVC.Driver -> True
+  Just DVC.Training -> True
+  Just DVC.SelfDeclaration -> True
+  Just DVC.Vehicle -> False
+  Just DVC.Permission -> False
+  Just DVC.Fleet -> False
+  Nothing -> docType `elem` defaultDriverDocumentTypes
+
+buildRC :: VerificationFlow m r => Id DTM.Merchant -> Id DMOC.MerchantOperatingCity -> DVC.DocumentVerificationConfig -> CreateRCInput -> [Text] -> m (Maybe VehicleRegistrationCertificate)
+buildRC merchantId merchantOperatingCityId rCConfigs input failedRules = do
   now <- getCurrentTime
   id <- generateGUID
-  rCConfigs <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Just DVC.VehicleRegistrationCertificate, vehicleCategory = Just (fromMaybe DVC.CAR input.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOperatingCityId.getId (show DVC.VehicleRegistrationCertificate))
   mEncryptedRC <- encrypt `mapM` input.registrationNumber
   let mbFitnessExpiry = input.fitnessUpto <|> input.permitValidityUpto <|> Just (UTCTime (TO.fromOrdinalDate 1900 1) 0)
   mbRC <- case (mEncryptedRC, mbFitnessExpiry) of
@@ -797,12 +821,6 @@ toMaybe :: [a] -> Kernel.Prelude.Maybe [a]
 toMaybe [] = Kernel.Prelude.Nothing
 toMaybe xs = Kernel.Prelude.Just xs
 
-filterVehicleDocuments :: [Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig] -> Maybe Bool -> [Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig]
-filterVehicleDocuments docs onlyVehicle =
-  if onlyVehicle == Just True
-    then filter (\Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig {..} -> documentType `elem` defaultVehicleDocumentTypes) docs
-    else docs
-
 filterInCompatibleFlows ::
   HasField "filterForOldApks" documentVerificationConfigAPIEntity (Maybe Bool) =>
   Maybe Bool ->
@@ -858,6 +876,9 @@ stageTextKeys config =
     <> concat [OnboardingStage_MediaTitle stage name : [OnboardingStage_MediaDescription stage name | isJust item.description] | (Just name, item) <- keyedByTitle config.media]
   where
     stage = config.documentOnboardingStage
+
+onboardingFlowTextKeys :: DOFC.DocumentOnboardingFlowConfig -> [TranslationKey]
+onboardingFlowTextKeys flow = [OnboardingFlow_Title flow.vehicleCategory flow.onboardingType, OnboardingFlow_Content flow.vehicleCategory flow.onboardingType]
 
 castPersonRoleToDashboardAccessType :: Role -> Maybe API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType
 castPersonRoleToDashboardAccessType FLEET_OWNER = Just API.Types.ProviderPlatform.Management.Endpoints.Account.FLEET_OWNER
@@ -1000,6 +1021,12 @@ castDocumentType = \case
   Domain.Types.DocumentVerificationConfig.LegalEntityCompanyDetails -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.LegalEntityCompanyDetails
   Domain.Types.DocumentVerificationConfig.TermsAndConditions -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.TermsAndConditions
   Domain.Types.DocumentVerificationConfig.LedgerAdjustmentProof -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.LedgerAdjustmentProof
+  Domain.Types.DocumentVerificationConfig.BusinessAgreement -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.BusinessAgreement
+  Domain.Types.DocumentVerificationConfig.RoadTax -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.RoadTax
+  Domain.Types.DocumentVerificationConfig.SpeedLimiter -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.SpeedLimiter
+  Domain.Types.DocumentVerificationConfig.ChallanStatus -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ChallanStatus
+  Domain.Types.DocumentVerificationConfig.ApplicantAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ApplicantAadhaar
+  Domain.Types.DocumentVerificationConfig.DriverAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.DriverAadhaar
 
 -- Shared document-onboarding helpers (moved from Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate):
 -- these are used across RC, PAN, Aadhaar, DL, GST and Idfy webhook flows.
@@ -1098,47 +1125,9 @@ recordedFaceCompare person docType docImageId selfieImageId documentImage1 docum
     Just matched -> do
       logInfo $ "Reusing recorded face compare result for image " <> docImageId.getId <> " (" <> docTag <> "): matched=" <> show matched
       pure matched
-    Nothing -> do
-      eresp <-
-        try @_ @SomeException $
-          Verification.faceCompare person.merchantId person.merchantOperatingCityId $
-            VI.FaceCompareReq {documentImage1, documentImage2, driverId = person.id.getId}
-      encDocNumber <- resolveDocNumberEnc
-      now <- getCurrentTime
-      rowId <- generateGUID
-      requestId <- generateGUID
-      let mkAuditRow status mbResp =
-            DIdfy.IdfyVerification
-              { id = rowId,
-                driverId = person.id,
-                documentImageId1 = docImageId,
-                documentImageId2 = Just selfieImageId,
-                requestId,
-                docType = docTag,
-                documentNumber = encDocNumber,
-                driverDateOfBirth = Nothing,
-                imageExtractionValidation = DIdfy.Skipped,
-                issueDateOnDoc = Nothing,
-                status,
-                idfyResponse = mbResp,
-                vehicleCategory = Nothing,
-                airConditioned = Nothing,
-                oxygen = Nothing,
-                ventilator = Nothing,
-                retryCount = Just 0,
-                nameOnCard = Nothing,
-                merchantId = Just person.merchantId,
-                merchantOperatingCityId = Just person.merchantOperatingCityId,
-                createdAt = now,
-                updatedAt = now
-              }
-      case eresp of
-        Left err -> do
-          IVQuery.create $ mkAuditRow "failed" (Just $ show err)
-          throwError $ InternalError $ "Face compare API call failed for driver " <> person.id.getId <> ": " <> show err
-        Right resp -> do
-          IVQuery.create $ mkAuditRow "completed" (Just $ encodeToText resp)
-          pure $ (resp.faceComparedData >>= (.is_a_match)) == Just True
+    Nothing ->
+      callFaceCompare person documentImage1 documentImage2
+        >>= recordFaceCompareResult person docType docImageId selfieImageId mbPlainDocNumber
   where
     reusableResult :: DIdfy.IdfyVerification -> Maybe Bool
     reusableResult row
@@ -1147,6 +1136,67 @@ recordedFaceCompare person docType docImageId selfieImageId documentImage1 docum
         respTxt <- row.idfyResponse
         (resp :: VI.FaceCompareResp) <- decodeFromText respTxt
         Just $ (resp.faceComparedData >>= (.is_a_match)) == Just True
+
+-- | The Idfy face compare call alone, recording nothing.
+callFaceCompare :: OnboardingFlow m r => Person.Person -> Text -> Text -> m (Either SomeException VI.FaceCompareResp)
+callFaceCompare person documentImage1 documentImage2 =
+  try @_ @SomeException $
+    Verification.faceCompare person.merchantId person.merchantOperatingCityId $
+      VI.FaceCompareReq {documentImage1, documentImage2, driverId = person.id.getId}
+
+faceCompareMatched :: VI.FaceCompareResp -> Bool
+faceCompareMatched resp = (resp.faceComparedData >>= (.is_a_match)) == Just True
+
+-- | Record a face compare outcome as the latest faceCompare* row for the document image, so a later
+--   recordedFaceCompare of the image reuses it: whether it matched, or an error when the call failed.
+recordFaceCompareResult ::
+  OnboardingFlow m r =>
+  Person.Person ->
+  ODC.DocumentType ->
+  Id Image.Image ->
+  Id Image.Image ->
+  Maybe Text ->
+  Either SomeException VI.FaceCompareResp ->
+  m Bool
+recordFaceCompareResult person docType docImageId selfieImageId mbPlainDocNumber eresp = do
+  docTag <- faceCompareDocTag docType & fromMaybeM (InternalError $ "Face compare not supported for docType: " <> show docType)
+  encDocNumber <- resolveDocNumberEnc
+  now <- getCurrentTime
+  rowId <- generateGUID
+  requestId <- generateGUID
+  let mkAuditRow status mbResp =
+        DIdfy.IdfyVerification
+          { id = rowId,
+            driverId = person.id,
+            documentImageId1 = docImageId,
+            documentImageId2 = Just selfieImageId,
+            requestId,
+            docType = docTag,
+            documentNumber = encDocNumber,
+            driverDateOfBirth = Nothing,
+            imageExtractionValidation = DIdfy.Skipped,
+            issueDateOnDoc = Nothing,
+            status,
+            idfyResponse = mbResp,
+            vehicleCategory = Nothing,
+            airConditioned = Nothing,
+            oxygen = Nothing,
+            ventilator = Nothing,
+            retryCount = Just 0,
+            nameOnCard = Nothing,
+            merchantId = Just person.merchantId,
+            merchantOperatingCityId = Just person.merchantOperatingCityId,
+            createdAt = now,
+            updatedAt = now
+          }
+  case eresp of
+    Left err -> do
+      IVQuery.create $ mkAuditRow "failed" (Just $ show err)
+      throwError $ InternalError $ "Face compare API call failed for driver " <> person.id.getId <> ": " <> show err
+    Right resp -> do
+      IVQuery.create $ mkAuditRow "completed" (Just $ encodeToText resp)
+      pure $ faceCompareMatched resp
+  where
     resolveDocNumberEnc = case mbPlainDocNumber of
       Just plain -> encrypt plain
       Nothing -> do
@@ -1185,6 +1235,7 @@ runDocFaceMatch person config docImageId mbDocImage mbPlainDocNumber
                     then pure FMPass
                     else do
                       ImageQuery.updateVerificationStatusAndFailureReason Documents.INVALID FaceMatchFailed docImageId
+                      void $ withTryCatch "runDocFaceMatch:dropImagesProcessingAccess" $ dropImagesProcessingAccess [docImageId]
                       logInfo $ "Face match failed for document " <> show config.documentType <> " of driver " <> person.id.getId
                       pure FMFail
             _ -> pure FMDeferred -- PENDING / MANUAL_VERIFICATION_REQUIRED: resolve when image becomes VALID
@@ -1200,8 +1251,17 @@ resolveFaceMatchVerificationStatus person config docImageId mbDocImage mbPlainDo
 
 -- | On selfie upload, face-match earlier non-SDK doc images: skip while the doc's webhook is pending (the handler resolves it), else run now and promote PENDING->VALID or flip INVALID.
 faceMatchBoundConfigs :: OnboardingFlow m r => Person.Person -> m [ODC.DocumentVerificationConfig]
-faceMatchBoundConfigs person =
-  DL.nubBy (\a b -> a.documentType == b.documentType) . filter (\c -> isJust c.faceMatchSourceDoc && isJust (faceCompareDocTag c.documentType)) <$> getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing}) (Just (CQDVC.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing))
+faceMatchBoundConfigs person = do
+  configs <-
+    DocConfigs.findDocConfigs
+      DocConfigs.DocConfigContext
+        { merchantOperatingCityId = person.merchantOperatingCityId,
+          requestorId = person.id,
+          docsRequired = DocConfigs.All,
+          documentType = Nothing,
+          vehicleCategory = Nothing
+        }
+  pure $ DL.nubBy (\a b -> a.documentType == b.documentType) $ filter (\c -> isJust c.faceMatchSourceDoc && isJust (faceCompareDocTag c.documentType)) configs
 
 runDeferredFaceMatchOnSelfie :: OnboardingFlow m r => Person.Person -> UTCTime -> m ()
 runDeferredFaceMatchOnSelfie person selfieCreatedAt = do
@@ -1510,8 +1570,12 @@ makeDocumentOperationLockKey :: Text -> Text -> Text
 makeDocumentOperationLockKey docType personId = "DocumentVerificationLock:" <> docType <> ":" <> personId
 
 withDocumentOperationLock :: OnboardingFlow m r => Text -> Text -> m a -> m a
-withDocumentOperationLock docType personId action =
-  Redis.whenWithLockRedisAndReturnValue (makeDocumentOperationLockKey docType personId) documentOperationLockTTLSeconds action
+withDocumentOperationLock = withDocumentOperationLockFor documentOperationLockTTLSeconds
+
+-- | The same lock, held for the given seconds at most: for a flow that makes more provider calls under it.
+withDocumentOperationLockFor :: OnboardingFlow m r => Int -> Text -> Text -> m a -> m a
+withDocumentOperationLockFor ttlSeconds docType personId action =
+  Redis.whenWithLockRedisAndReturnValue (makeDocumentOperationLockKey docType personId) ttlSeconds action
     >>= either (\() -> throwError $ DocumentVerificationInProgress docType) pure
 
 documentOperationLockTTLSeconds :: Int
@@ -1566,7 +1630,16 @@ checkAndUpdateDocEnabledStatus merchantOpCityId docType person = do
               when blocksVerified $ FOI.updateFleetOwnerEnabledStatus False person.id
               pure blocksVerified
     Person.DRIVER -> do
-      mbCfg <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Just DVC.CAR}) Nothing
+      mbCfg <-
+        listToMaybe
+          <$> DocConfigs.findDocConfigs
+            DocConfigs.DocConfigContext
+              { merchantOperatingCityId = merchantOpCityId,
+                requestorId = person.id,
+                docsRequired = DocConfigs.All,
+                documentType = Just docType,
+                vehicleCategory = Just DVC.CAR
+              }
       let blocksVerified = maybe False (.isMandatory) mbCfg
           blocksEnabled = maybe False (\c -> fromMaybe c.isMandatory c.isMandatoryForEnabling) mbCfg
       if unifiedRecompute

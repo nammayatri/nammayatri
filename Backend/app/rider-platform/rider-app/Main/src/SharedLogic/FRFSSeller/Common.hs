@@ -38,11 +38,17 @@ module SharedLogic.FRFSSeller.Common
     sellerOrderId,
     orderIdPrefixesFor,
     prefixFor,
+    subscriberSigningKey,
+    sellerAuthManagers,
+    sellerKeyConfig,
+    sellerKeyRows,
   )
 where
 
 import qualified Beckn.ACL.FRFSSeller.OnInit as OnInitACL
+import qualified BecknV2.FRFS.Enums as FRFSEnums
 import qualified BecknV2.FRFS.Types as Spec
+import qualified BecknV2.OnDemand.Enums as BecknSpec
 import qualified BecknV2.OnDemand.Utils.Common as BUtils
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, isAscii)
@@ -58,13 +64,21 @@ import qualified Domain.Types.FRFSQuote as DQuote
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
+import Environment (AppEnv (..))
+import qualified EulerHS.Runtime as R
 import qualified ExternalBPP.ExternalAPI.Metro.CMRL.StationList as CMRLStationList
+import Kernel.External.Encryption (EncFlow, decrypt)
 import Kernel.Prelude
+import Kernel.Types.Credentials (PrivateKey)
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, logError)
+import Kernel.Utils.Servant.SignatureAuth (prepareAuthManagers)
 import Kernel.Utils.Text (decodeFromText)
+import qualified Network.HTTP.Client as Http
 import Numeric (showFFloat)
 import qualified Storage.CachedQueries.Merchant as CQM
+import qualified Storage.Queries.IntegratedBPPConfig as QIBC
+import Tools.OndcOnboarding (signingSeed)
 
 -- | Sentinel rider for seller bookings. A seller booking has no LOCAL rider -- the buyer is
 -- an external BAP with no Person row here -- so riderId carries this well-known synthetic id
@@ -365,3 +379,51 @@ operatorErrorCode message =
       ("Book ticket limit exceeded", ItemQuantityExceeded),
       ("Ticket is not refundable!", CancellationNotPossible)
     ]
+
+-- | The key a seller signs with: its config row's own when it carries one, else the app's.
+-- The seller keeps the ONDC identity of the service it replaced, which is registered under
+-- that service's key. A key that cannot be read falls back to the app key and says so: the
+-- pod still boots, and that seller's signatures fail verification until the row is fixed.
+subscriberSigningKey :: (EncFlow m r, MonadCatch m) => PrivateKey -> DIBC.IntegratedBPPConfig -> m PrivateKey
+subscriberSigningKey appKey sellerConfig = case sellerConfig.signingPrivateKey of
+  Nothing -> pure appKey
+  Just enc ->
+    try @_ @SomeException (decrypt enc) >>= \case
+      Right (signingSeed -> Just key) -> pure key
+      _ -> do
+        logError $ "integrated_bpp_config " <> sellerConfig.id.getId <> ": signingPrivateKey is not a readable base64 32-byte Ed25519 seed, its seller signs with the app key"
+        pure appKey
+
+-- | The rows a signing key can sit on, read from the DB and not the config cache: startup
+-- and site verification must see the same rows, including a key set just before a restart.
+sellerKeyRows :: (EsqDBFlow m r, CacheFlow m r, MonadFlow m) => m [DIBC.IntegratedBPPConfig]
+sellerKeyRows = QIBC.findAllByPlatformAndVehicleCategory (show FRFSEnums.FRFS) BecknSpec.METRO DIBC.MULTIMODAL
+
+-- | The config row a seller merchant's signing key is read from: its first row carrying
+-- one. Startup and site verification both choose through this, so they sign with the same
+-- key. A merchant is expected to hold one key; rows with different keys are not supported.
+sellerKeyConfig :: Id DM.Merchant -> [DIBC.IntegratedBPPConfig] -> Maybe DIBC.IntegratedBPPConfig
+sellerKeyConfig merchantId = find (\sellerConfig -> sellerConfig.merchantId == merchantId && isJust sellerConfig.signingPrivateKey)
+
+-- | Signing http managers for the FRFS metro beckn_config rows (the seller's own identity,
+-- as 'sellerBecknConfig' resolves it) of merchants that carry their own key, keyed like
+-- 'prepareAuthManagers' so they can shadow the app-key managers for the same subscriber ids.
+sellerAuthManagers :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r, MonadCatch m) => R.FlowRuntime -> AppEnv -> [DBC.BecknConfig] -> m (HM.HashMap Text Http.ManagerSettings)
+sellerAuthManagers flowRt appEnv becknConfigs = do
+  sellerConfigs <-
+    try @_ @SomeException sellerKeyRows >>= \case
+      Right configs -> pure configs
+      Left err -> do
+        logError $ "Could not load seller configs, every seller signs with the app key: " <> show err
+        pure []
+  let keyConfigs = HM.fromList [(sellerConfig.merchantId.getId, sellerConfig) | merchantId <- (.merchantId) <$> sellerConfigs, Just sellerConfig <- [sellerKeyConfig merchantId sellerConfigs]]
+  sellerKeys <- forM keyConfigs (subscriberSigningKey appEnv.signingKey)
+  pure $
+    mconcat
+      [ prepareAuthManagers flowRt (appEnv {signingKey = key} :: AppEnv) [(cfg.subscriberId, cfg.uniqueKeyId)]
+        | cfg <- becknConfigs,
+          cfg.domain == show FRFSEnums.FRFS,
+          cfg.vehicleCategory == BecknSpec.METRO,
+          Just merchantId <- [cfg.merchantId],
+          Just key <- [HM.lookup merchantId.getId sellerKeys]
+      ]

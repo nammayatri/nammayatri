@@ -24,6 +24,9 @@ module Domain.Action.Beckn.Search
     validateRequest,
     validateScheduledBookingWindowForSearch,
     buildEstimate,
+    buildSearchRequest,
+    buildQuote,
+    checkForIntercityOrCrossCity,
     getIsInterCity,
     getInterStateDestination,
     searchTxnDedupKey,
@@ -80,7 +83,7 @@ import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as DVST
 import qualified Domain.Types.Yudhishthira as Y
-import Domain.Utils (mapConcurrently)
+import Domain.Utils (mapConcurrently, mapConcurrentlyInChunks)
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude ((+||), (||+))
@@ -262,9 +265,9 @@ data DSearchRes = DSearchRes
     searchMetricsMVar :: Metrics.SearchMetricsMVar,
     paymentMethodsInfo :: [DMPM.PaymentMethodInfo],
     provider :: DM.Merchant,
-    fromLocation :: LatLong,
-    toLocation :: Maybe LatLong,
-    stops :: [LatLong],
+    fromLocation :: DLoc.Location,
+    toLocation :: Maybe DLoc.Location,
+    stops :: [DLoc.Location],
     now :: UTCTime,
     startTime :: UTCTime, -- scheduled pickup time (= now for immediate rides)
     reservedTime :: Maybe Seconds, -- trip time the fare covers, see 'interCityReservedTime'
@@ -359,7 +362,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
             join ((.isTwoWheelerAllowed) <$> mbTollChargesAndNames),
             mbTollChargesAndNames
           )
-      (Just dropLoc, Just _, Just _) -> do
+      -- A special location on one side or both: no route lookup, but the drop point still gets its location.
+      (Just dropLoc, _, _) -> do
         toLocation <- withTimeAPI "search" "buildToLocation" $ buildSearchReqLocation merchant.id merchantOpCityId sessiontoken sReq.dropAddrress sReq.customerLanguage dropLoc
         return (Nothing, Just toLocation, sReq.routeDistance, sReq.routeDuration, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
       _ -> return (Nothing, Nothing, sReq.routeDistance, sReq.routeDuration, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -- estimate distance and durations by user
@@ -454,8 +458,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
         est <- transformReserveRideEsttoEst (fromJust reserveRideEstimate)
         return [est]
 
-  withTimeAPI "search" "createEstimates" $ QEst.createMany estimates
-  withTimeAPI "search" "createQuotes" $ for_ quotes QQuote.create
+  withTimeAPI "search" "createEstimates" . void $ mapConcurrentlyInChunks 5 "createEstimate" QEst.create estimates
+  withTimeAPI "search" "createQuotes" . void $ mapConcurrentlyInChunks 5 "createQuote" QQuote.create quotes
 
   unless sReq.isShadowSearch $ do
     forM_ estimates $ \est -> triggerEstimateEvent EstimateEventData {estimate = est, merchantId = merchantId'}
@@ -480,9 +484,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
 
   driverInfoQuotes <- withTimeAPI "search" "addNearestDriverInfoQuotes" $ addNearestDriverInfo merchantOpCityId driverPool quotes configVersionMap (mbAreaForVST >>= SL.pickupSpecialZoneIdFromArea)
   driverInfoEstimates <- withTimeAPI "search" "addNearestDriverInfoEstimates" $ addNearestDriverInfo merchantOpCityId driverPool estimates configVersionMap (mbAreaForVST >>= SL.pickupSpecialZoneIdFromArea)
-  buildDSearchResp sReq.pickupLocation sReq.dropLocation (stopsLatLong sReq.stops) spcllocationTag searchMetricsMVar driverInfoQuotes driverInfoEstimates specialLocName specialLocationSupportNumber allFarePoliciesProduct.fareSettlementType now possibleTripOption.schedule sReq.isMultimodalSearch mbDuration
+  buildDSearchResp fromLocation toLocation stops spcllocationTag searchMetricsMVar driverInfoQuotes driverInfoEstimates specialLocName specialLocationSupportNumber allFarePoliciesProduct.fareSettlementType now possibleTripOption.schedule sReq.isMultimodalSearch mbDuration
   where
-    stopsLatLong = map (.gps)
     --   Check if the pickup gate supports queueing and get default driver extra.
     -- The pickupGateId is now extracted directly from the Area tag.
     getSpecialZoneQueueInfo :: SL.Area -> DLoc.Location -> Flow (Bool, Maybe HighPrecMoney, Maybe Text)
@@ -863,6 +866,7 @@ buildQuote merchantOpCityId searchRequest transporterId pickupTime isScheduled r
     FC.calculateFareParameters
       CalculateFareParametersParams
         { farePolicy = fullFarePolicy,
+          sharing = Nothing,
           computationPhase = FCEstimate,
           mbCapConfig = Nothing,
           mbEstimateFareParams = Nothing,
@@ -882,6 +886,7 @@ buildQuote merchantOpCityId searchRequest transporterId pickupTime isScheduled r
           petCharges = Nothing,
           addOnCharges = Nothing,
           negotiatedFareDelta = Nothing,
+          rideEditCharge = Nothing,
           nightShiftCharge = Nothing,
           estimatedCongestionCharge = Nothing,
           isScheduled = isScheduled,
@@ -983,6 +988,7 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
     let params =
           CalculateFareParametersParams
             { farePolicy = fullFarePolicy,
+              sharing = Nothing,
               computationPhase = FCEstimate,
               mbCapConfig = Nothing,
               mbEstimateFareParams = Nothing,
@@ -1002,6 +1008,7 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
               petCharges = Nothing,
               addOnCharges = Nothing,
               negotiatedFareDelta = Nothing,
+              rideEditCharge = Nothing,
               nightShiftCharge = Nothing,
               customerCancellationDues = mbSearchReq >>= (.customerCancellationDues),
               customerCancellationDuesTaxBreakup = mbSearchReq >>= (.customerCancellationDuesTaxBreakup),

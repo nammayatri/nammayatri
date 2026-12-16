@@ -8,6 +8,7 @@ module Storage.Queries.OnboardingList.FleetList (findFleetOwners) where
 import Data.Text (toLower)
 import qualified Database.Beam as B
 import qualified Domain.Types.FleetOwnerInformation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified EulerHS.Language as L
@@ -25,7 +26,7 @@ import Storage.Queries.OrphanInstances.Person ()
 findFleetOwners ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r, EncFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
-  Maybe Domain.Types.FleetOwnerInformation.FleetType ->
+  Maybe Domain.Types.FleetOwnership.FleetType ->
   Maybe UTCTime ->
   Maybe Text ->
   Maybe Bool ->

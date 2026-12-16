@@ -1,0 +1,1 @@
+ALTER TABLE atlas_dashboard.registration_token DROP CONSTRAINT IF EXISTS registration_token_merchant_id_fkey;

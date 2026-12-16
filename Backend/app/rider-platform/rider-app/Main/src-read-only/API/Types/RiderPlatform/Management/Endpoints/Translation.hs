@@ -6,13 +6,11 @@ module API.Types.RiderPlatform.Management.Endpoints.Translation where
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Servant
-import Servant.Client
 
 data TranslationDimension = TranslationDimension {name :: Kernel.Prelude.Text, values :: [Kernel.Prelude.Text]}
   deriving stock (Generic)
@@ -93,24 +91,11 @@ data TranslationUpsertRes = TranslationUpsertRes {saved :: Kernel.Prelude.Int, f
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> PostTranslationUpsert))
-
 type GetTranslationDomains = "domains" :> Get '[JSON] TranslationDomainsResp
 
-type GetTranslationKeys = Capture "domain" Kernel.Prelude.Text :> ("keys" :> Get '[JSON] TranslationKeysResp)
+type GetTranslationKeys = Capture "domain" Kernel.Prelude.Text :> "keys" :> Get '[JSON] TranslationKeysResp
 
-type PostTranslationUpsert = Capture "domain" Kernel.Prelude.Text :> ("upsert" :> (ReqBody '[JSON] TranslationUpsertReq :> Post '[JSON] TranslationUpsertRes))
-
-data TranslationAPIs = TranslationAPIs
-  { getTranslationDomains :: EulerHS.Types.EulerClient TranslationDomainsResp,
-    getTranslationKeys :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient TranslationKeysResp,
-    postTranslationUpsert :: Kernel.Prelude.Text -> (TranslationUpsertReq -> EulerHS.Types.EulerClient TranslationUpsertRes)
-  }
-
-mkTranslationAPIs :: Client EulerHS.Types.EulerClient API -> TranslationAPIs
-mkTranslationAPIs translationClient = (TranslationAPIs {..})
-  where
-    getTranslationDomains :<|> getTranslationKeys :<|> postTranslationUpsert = translationClient
+type PostTranslationUpsert = Capture "domain" Kernel.Prelude.Text :> "upsert" :> ReqBody '[JSON] TranslationUpsertReq :> Post '[JSON] TranslationUpsertRes
 
 data TranslationUserActionType
   = GET_TRANSLATION_DOMAINS

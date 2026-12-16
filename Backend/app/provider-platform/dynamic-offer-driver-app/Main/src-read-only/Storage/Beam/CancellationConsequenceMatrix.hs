@@ -4,9 +4,9 @@
 module Storage.Beam.CancellationConsequenceMatrix where
 
 import qualified Database.Beam as B
-import qualified Domain.Types.CancellationConsequenceMatrix
 import Domain.Types.Common ()
 import qualified Domain.Types.Common
+import qualified Domain.Types.ConsequenceCollectionMode
 import qualified Domain.Types.Extra.CancellationConsequenceMatrix
 import qualified Domain.Types.MerchantPaymentMethod
 import qualified Domain.Types.Ride
@@ -24,7 +24,8 @@ data CancellationConsequenceMatrixT f = CancellationConsequenceMatrixT
     area :: B.C f (Kernel.Prelude.Maybe Lib.Types.SpecialLocation.Area),
     blacklistDriverForRiderSeconds :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
     cancelledBy :: B.C f (Kernel.Prelude.Maybe Lib.DriverCoins.Types.CancellationType),
-    collectionMode :: B.C f (Kernel.Prelude.Maybe Domain.Types.CancellationConsequenceMatrix.ConsequenceCollectionMode),
+    cohortJourneyMappingId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    collectionMode :: B.C f (Kernel.Prelude.Maybe Domain.Types.ConsequenceCollectionMode.ConsequenceCollectionMode),
     countsTowardCustomerCancellationStats :: B.C f Kernel.Prelude.Bool,
     countsTowardDriverCancellationRate :: B.C f Kernel.Prelude.Bool,
     customerCommissionAndTax :: B.C f (Kernel.Prelude.Maybe Domain.Types.Extra.CancellationConsequenceMatrix.CommissionAndTax),

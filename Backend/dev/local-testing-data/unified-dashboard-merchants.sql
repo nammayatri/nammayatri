@@ -48,8 +48,19 @@ VALUES
   ('7f1c9b40-0000-4000-8000-00000000bf95', 'BRIDGE_FINLAND_PARTNER', 'DRIVER_OFFER_BPP', now(),
    'Helsinki', ARRAY['Helsinki'],
    ARRAY['DRIVER_OFFER_BPP','DRIVER_OFFER_BPP_MANAGEMENT','APP_BACKEND','APP_BACKEND_MANAGEMENT'],
+   'localhost', 'http://localhost', true),
+  ('7f1c9b40-0000-4000-8000-00000000bc96', 'BRIDGE_CABS', 'APP_BACKEND', now(),
+   'Amsterdam', ARRAY['Amsterdam'],
+   ARRAY['APP_BACKEND','APP_BACKEND_MANAGEMENT'],
+   'localhost', 'http://localhost', true),
+  ('7f1c9b40-0000-4000-8000-00000000bc97', 'BRIDGE_CABS_PARTNER', 'DRIVER_OFFER_BPP', now(),
+   'Amsterdam', ARRAY['Amsterdam'],
+   ARRAY['DRIVER_OFFER_BPP','DRIVER_OFFER_BPP_MANAGEMENT','APP_BACKEND','APP_BACKEND_MANAGEMENT'],
    'localhost', 'http://localhost', true)
 ON CONFLICT (short_id) DO NOTHING;
+
+UPDATE atlas_dashboard.merchant SET has_fleet_member_hierarchy = false
+WHERE short_id IN ('BRIDGE_CABS', 'BRIDGE_CABS_PARTNER') AND has_fleet_member_hierarchy IS DISTINCT FROM false;
 
 -- ---------------------------------------------------------------------------
 -- 2. Operating cities. Read by Kernel.Storage.Queries.MerchantOperatingCity;
@@ -61,7 +72,8 @@ FROM (VALUES
     ('7f1c9b40-0000-4000-8000-0000000c1702', 'Kolkata',   'std:033'),
     ('7f1c9b40-0000-4000-8000-0000000c1703', 'Delhi',     'std:011'),
     ('7f1c9b40-0000-4000-8000-0000000c1704', 'Hyderabad', 'std:040'),
-    ('7f1c9b40-0000-4000-8000-0000000c1705', 'Helsinki',  'std:09')
+    ('7f1c9b40-0000-4000-8000-0000000c1705', 'Helsinki',  'std:09'),
+    ('7f1c9b40-0000-4000-8000-0000000c1706', 'Amsterdam', 'std:020')
 ) AS v(id, city, std_code)
 WHERE NOT EXISTS (
   SELECT 1 FROM atlas_dashboard.merchant_operating_city e WHERE e.city = v.city);
@@ -80,6 +92,12 @@ INSERT INTO atlas_dashboard.merchant_pair (logical_short_id, bap_merchant_id, bp
 SELECT 'BRIDGE_FINLAND',
        (SELECT id FROM atlas_dashboard.merchant WHERE short_id = 'BRIDGE_FINLAND'),
        (SELECT id FROM atlas_dashboard.merchant WHERE short_id = 'BRIDGE_FINLAND_PARTNER')
+ON CONFLICT (logical_short_id) DO NOTHING;
+
+INSERT INTO atlas_dashboard.merchant_pair (logical_short_id, bap_merchant_id, bpp_merchant_id)
+SELECT 'BRIDGE_CABS',
+       (SELECT id FROM atlas_dashboard.merchant WHERE short_id = 'BRIDGE_CABS'),
+       (SELECT id FROM atlas_dashboard.merchant WHERE short_id = 'BRIDGE_CABS_PARTNER')
 ON CONFLICT (logical_short_id) DO NOTHING;
 
 -- ---------------------------------------------------------------------------
@@ -101,8 +119,8 @@ WHERE NOT EXISTS (
     AND ma.operating_city::text = c.city);
 
 -- ---------------------------------------------------------------------------
--- 5. Check. Expect 5 merchants, 5 cities, 2 pairs with both sides, and one
--- access row per admin x merchant x city (8 per admin).
+-- 5. Check. Expect 7 merchants, 6 cities, 3 pairs with both sides, and one
+-- access row per admin x merchant x city (10 per admin).
 SELECT 'merchants' AS what, count(*)::text AS n FROM atlas_dashboard.merchant
 UNION ALL SELECT 'operating cities', count(*)::text FROM atlas_dashboard.merchant_operating_city
 UNION ALL SELECT 'pairs (both sides set)', count(*)::text FROM atlas_dashboard.merchant_pair

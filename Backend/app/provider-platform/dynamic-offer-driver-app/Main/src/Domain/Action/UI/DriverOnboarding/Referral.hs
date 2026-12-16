@@ -139,7 +139,7 @@ addReferral (personId, merchantId, merchantOpCityId) req = do
           unless (null existingFleetAssocs) $
             throwError (InvalidRequest "Fleet-linked drivers cannot apply an operator referral code; their operator is derived from the fleet")
           person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-          SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver dr.driverId personId) SGuard.LinkToFleet (SGuard.TargetDriver personId) $ do
+          SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver dr.driverId personId) SGuard.LinkToOperator (SGuard.TargetDriver personId) $ do
             SA.endDriverAssociationsKeepingInviteFrom merchantOpCityId transporterConfig person (Just dr.driverId)
             DriverInformation.updateReferredByOperatorId (Just dr.driverId.getId) personId
             mbExistingInactiveAssoc <- B.runInReplica $ QDOA.findByDriverIdAndOperatorId personId dr.driverId False
@@ -309,6 +309,7 @@ incrementOnboardedCount refType referredEntityId transporterConfig = do
               { id = newId,
                 driverId = referredEntityId,
                 totalEarnings = 0.0,
+                totalGrossEarnings = 0.0,
                 numRides = 0,
                 totalDistance = 0,
                 tollCharges = 0.0,

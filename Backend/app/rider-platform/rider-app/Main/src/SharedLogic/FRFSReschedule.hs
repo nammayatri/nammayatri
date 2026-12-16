@@ -55,6 +55,7 @@ import qualified Storage.Queries.RouteDetails as QRouteDetails
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.Metrics.BAPMetrics (HasBAPMetrics)
+import qualified Tools.Notifications as Notify
 
 validateRescheduleEligibility ::
   (ServiceFlow m r, HasShortDurationRetryCfg r c) =>
@@ -66,8 +67,9 @@ validateRescheduleEligibility ::
   DIBC.IntegratedBPPConfig ->
   -- | Live-trip eligibility, resolved by the handler. Nothing leaves the schedule-only checks in charge.
   Maybe FRFSLiveTrip.LiveTripDecision ->
+  Bool ->
   m ()
-validateRescheduleEligibility oldBooking newTripId newFromCode newToCode newRouteCode integratedBppConfig mbLiveDecision = do
+validateRescheduleEligibility oldBooking newTripId newFromCode newToCode newRouteCode integratedBppConfig mbLiveDecision isDashboard = do
   unless (oldBooking.status == DFRFSTicketBookingStatus.CONFIRMED) $
     throwError $ InvalidRequest "Booking is not confirmed, cannot be rescheduled"
   frfsConfig <-
@@ -83,17 +85,22 @@ validateRescheduleEligibility oldBooking newTripId newFromCode newToCode newRout
       >>= fromMaybeM (InvalidRequest "Reschedule is not enabled for this route/vehicle/service tier")
   unless (fromMaybe False vst.isRescheduleAllowed) $
     throwError $ InvalidRequest "Reschedule is not enabled for this service tier"
+  isOpsGraceOverride <-
+    if isDashboard
+      then checkWithinOpsGraceWindow oldBooking vst.dashboardRescheduleGraceDays
+      else pure False
   when (fromMaybe 0 oldBooking.rescheduleCount >= fromMaybe 1 vst.maxRescheduleCount) $
     throwError $ InvalidRequest "Maximum number of reschedules exceeded for this booking"
-  case mbLiveDecision of
-    Just decision ->
-      unless decision.canReschedule $
-        throwError $ InvalidRequest (fromMaybe "Reschedule is not available for this trip" decision.rescheduleDenyReason)
-    Nothing -> do
-      pastWindow <- isPastRescheduleWindow oldBooking (fromMaybe (Seconds 1800) vst.maxRescheduleTimeAfterStart)
-      when pastWindow $ throwError $ InvalidRequest "Reschedule window has passed for this booking"
-      when (oldBooking.finalBoardedVehicleNumberSource == Just DJourneyLeg.UserActivated) $
-        throwError $ InvalidRequest "Cannot reschedule a trip you have already boarded"
+  unless isOpsGraceOverride $
+    case mbLiveDecision of
+      Just decision ->
+        unless decision.canReschedule $
+          throwError $ InvalidRequest (fromMaybe "Reschedule is not available for this trip" decision.rescheduleDenyReason)
+      Nothing -> do
+        pastWindow <- isPastRescheduleWindow oldBooking (fromMaybe (Seconds 1800) vst.maxRescheduleTimeAfterStart)
+        when pastWindow $ throwError $ InvalidRequest "Reschedule window has passed for this booking"
+        when (oldBooking.finalBoardedVehicleNumberSource == Just DJourneyLeg.UserActivated) $
+          throwError $ InvalidRequest "Cannot reschedule a trip you have already boarded"
   -- When the rider moves to a different boarding/alighting stop, it must stay within the same cluster as the
   -- original (nearby-equivalent stop). Same-stop reschedules (trip-only) skip this. Fare is enforced separately.
   let stopsChanged = newFromCode /= oldBooking.fromStationCode || newToCode /= oldBooking.toStationCode
@@ -114,7 +121,10 @@ validateRescheduleEligibility oldBooking newTripId newFromCode newToCode newRout
   let tzDiff = secondsToNominalDiffTime riderConfig.timeDiffFromUtc
       todayLocal = Time.utctDay (Time.addUTCTime tzDiff now)
       oldTripDayLocal = maybe todayLocal (Time.utctDay . Time.addUTCTime tzDiff) oldBooking.startTime
-      lastAllowedDayLocal = Time.addDays (fromIntegral (fromMaybe 0 vst.maxRescheduleDaysAhead)) oldTripDayLocal
+      daysAhead
+        | isOpsGraceOverride = fromMaybe 0 vst.dashboardRescheduleGraceDays
+        | otherwise = fromMaybe 0 vst.maxRescheduleDaysAhead
+      lastAllowedDayLocal = Time.addDays (fromIntegral daysAhead) oldTripDayLocal
       windowEndUtc = Time.addUTCTime (negate tzDiff) (Time.UTCTime (Time.addDays 1 lastAllowedDayLocal) 0)
   when (newTripStart >= windowEndUtc) $
     throwError $ InvalidRequest "Selected trip is outside the allowed reschedule window"
@@ -241,6 +251,14 @@ refreshJourneyLegDataOnReschedule oldLeg newSearchId stagingBooking tripId newRo
   -- (All GIMS/compute failures happen above, before any write, so they can never produce a partial state.)
   oldRouteDetails <- QRouteDetails.findAllByJourneyLegId Nothing Nothing oldLeg.id.getId
   mbOldJourney <- QJourney.findByPrimaryKey oldLeg.journeyId
+  -- The journey's expiry is the latest ticket validity (frfs_ticket.valid_till, the QR validity; the booking's valid_till
+  -- is only the confirm deadline) across the new booking and the journey's other FRFS legs. Set directly, since
+  -- updateLongestJourneyExpiryTimeWithTickets never moves it earlier (a trip moved earlier would keep the old one).
+  otherLegs <- filter (\leg -> leg.id /= oldLeg.id) <$> QJourneyLeg.getJourneyLegs oldLeg.journeyId
+  otherLegBookings <- catMaybes <$> mapM (QFRFSTicketBooking.findBySearchId . Id) (mapMaybe (.legSearchId) otherLegs)
+  journeyTickets <- QTicket.findAllByTicketBookingIds (stagingBooking.id : map (.id) otherLegBookings)
+  let hasNewTickets = any (\ticket -> ticket.frfsTicketBookingId == stagingBooking.id) journeyTickets
+      mbNewExpiry = if hasNewTickets then Just (maximum (map (.validTill) journeyTickets)) else Nothing
   mbRiderConfig <- if now < boardingT then getConfig (RiderConfigDimensions {merchantOperatingCityId = stagingBooking.merchantOperatingCityId.getId}) Nothing else pure Nothing
   when (isNothing mbOldJourney) $
     logWarning $ "FRFSReschedule:refreshJourneyLegDataOnReschedule journey not found journeyId=" <> oldLeg.journeyId.getId
@@ -306,13 +324,14 @@ refreshJourneyLegDataOnReschedule oldLeg newSearchId stagingBooking tripId newRo
             DRouteDetails.trackingStatusLastUpdatedAt = Just now,
             DRouteDetails.updatedAt = now
           }
-      -- (3) journey row: start/end/duration reflect the new trip; a rescheduled trip is not over, so its status follows the new departure
+      -- (3) journey row: start/end/duration and expiry reflect the new trip; a rescheduled trip is not over, so its status follows the new departure
       rescheduledStatus journey
         | journey.status `elem` [DJourney.CANCELLED, DJourney.FAILED, DJourney.EXPIRED] = journey.status
         | (mbRiderConfig >>= (.frfsKeepJourneyConfirmedUntilDeparture)) == Just True = DJourney.CONFIRMED
         | otherwise = DJourney.INPROGRESS
-      writeNewJourney journey =
+      writeNewJourney journey = do
         QJourney.updateTripTimesAndStatus (rescheduledStatus journey) (Just boardingT) (Just alightingT) (Just . Seconds . round $ diffUTCTime alightingT boardingT) journey.id
+        whenJust mbNewExpiry (QJourney.updateJourneyExpiryTime journey.id)
       restoreJourney journey =
         QJourney.updateTripTimesAndStatus journey.status journey.startTime journey.endTime journey.estimatedDuration journey.id
   eWrite <-
@@ -348,6 +367,23 @@ isPastRescheduleWindow booking maxRescheduleTimeAfterStart =
       now <- getCurrentTime
       pure $ now > addUTCTime (fromIntegral (getSeconds maxRescheduleTimeAfterStart)) startTime
     Nothing -> pure False
+
+checkWithinOpsGraceWindow ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
+  DFRFSTicketBooking.FRFSTicketBooking ->
+  Maybe Int ->
+  m Bool
+checkWithinOpsGraceWindow _ Nothing = pure False
+checkWithinOpsGraceWindow booking (Just graceDays) = do
+  now <- getCurrentTime
+  riderConfig <-
+    getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+      >>= fromMaybeM (RiderConfigNotFound booking.merchantOperatingCityId.getId)
+  let tzDiff = secondsToNominalDiffTime riderConfig.timeDiffFromUtc
+      travelDayLocal = Time.utctDay (Time.addUTCTime tzDiff (fromMaybe booking.validTill booking.startTime))
+      lastAllowedDayLocal = Time.addDays (fromIntegral graceDays) travelDayLocal
+      windowEndUtc = Time.addUTCTime (negate tzDiff) (Time.UTCTime (Time.addDays 1 lastAllowedDayLocal) 0)
+  pure $ now < windowEndUtc
 
 rescheduleLockKey :: Id DFRFSTicketBooking.FRFSTicketBooking -> Text
 rescheduleLockKey bookingId = "FRFS:RESCHEDULE:LOCK:" <> bookingId.getId
@@ -535,11 +571,12 @@ syncPaymentCategories paymentId updatedQuoteCategories = do
       Nothing -> pure ()
 
 completeReschedule ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, HasBAPMetrics m r) =>
+  (MonadFlow m, ServiceFlow m r, Redis.HedisFlow m r, HasBAPMetrics m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
   Id DFRFSTicketBooking.FRFSTicketBooking ->
   Id DFRFSTicketBooking.FRFSTicketBooking ->
+  Bool ->
   m ()
-completeReschedule oldBookingId stagingBookingId = do
+completeReschedule oldBookingId stagingBookingId isDashboard = do
   oldBooking <- QFRFSTicketBooking.findById oldBookingId >>= fromMaybeM (InvalidRequest "Old booking not found while completing reschedule")
   unless (oldBooking.status == DFRFSTicketBookingStatus.RESCHEDULED) $ do
     stagingBooking <- QFRFSTicketBooking.findById stagingBookingId >>= fromMaybeM (InvalidRequest "Staging booking not found while completing reschedule")
@@ -603,6 +640,8 @@ completeReschedule oldBookingId stagingBookingId = do
               newDay
               (FRFSPassTicketStatistics.bookingUsage stagingBooking newQuantity)
     logInfo $ "FRFSReschedule:completeReschedule committed oldBookingId=" <> oldBookingId.getId <> " stagingBookingId=" <> stagingBookingId.getId
+    when isDashboard $
+      void . withTryCatch "completeReschedule:notifyOps" $ Notify.notifyFrfsRescheduledByOps oldBooking
   whenJust oldBooking.overrideAppliedEntityId $ \entityId -> do
     void . withTryCatch "completeReschedule:releaseWindow" $ do
       mbRider <- QPerson.findById oldBooking.riderId

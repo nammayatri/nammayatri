@@ -16,6 +16,7 @@
 module Storage.CachedQueries.VehicleDetails where
 
 import qualified Data.Text
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.VehicleDetails
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
@@ -55,18 +56,18 @@ cacheVehicleDetailsMakeYear make year vehicleDetails = do
 makeVehicleDetailsMakeYearKey :: Text -> Maybe Int -> Text
 makeVehicleDetailsMakeYearKey make year = "CachedQueries:ValueAddNP:VehicleDetails:Make-" <> make <> ":Year-" <> (maybe "All" show year)
 
-findByMakeAndModelAndYear :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Data.Text.Text -> Data.Text.Text -> Maybe Int -> m (Maybe Domain.Types.VehicleDetails.VehicleDetails))
-findByMakeAndModelAndYear make model year = do
-  Hedis.safeGet (makeVehicleDetailsMakeModelYearKey make model year) >>= \case
+findByMakeAndModelAndYear :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Data.Text.Text -> Data.Text.Text -> Maybe Int -> Maybe DFO.VehicleType -> m (Maybe Domain.Types.VehicleDetails.VehicleDetails))
+findByMakeAndModelAndYear make model year vehicleType = do
+  Hedis.safeGet (makeVehicleDetailsMakeModelYearKey make model year vehicleType) >>= \case
     Just a -> return a
     Nothing -> findAndCache
   where
-    findAndCache = cacheVehicleDetailsMakeModelYear make model year /=<< QVehicleDetails.findByMakeAndModelAndYear make model year
+    findAndCache = cacheVehicleDetailsMakeModelYear make model year vehicleType /=<< QVehicleDetails.findByMakeAndModelAndYear make model year vehicleType
 
-cacheVehicleDetailsMakeModelYear :: (CacheFlow m r) => Text -> Text -> Maybe Int -> Maybe Domain.Types.VehicleDetails.VehicleDetails -> m ()
-cacheVehicleDetailsMakeModelYear make model year vehicleDetails = do
+cacheVehicleDetailsMakeModelYear :: (CacheFlow m r) => Text -> Text -> Maybe Int -> Maybe DFO.VehicleType -> Maybe Domain.Types.VehicleDetails.VehicleDetails -> m ()
+cacheVehicleDetailsMakeModelYear make model year vehicleType vehicleDetails = do
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  Hedis.withCrossAppRedis $ Hedis.setExp (makeVehicleDetailsMakeModelYearKey make model year) vehicleDetails expTime
+  Hedis.withCrossAppRedis $ Hedis.setExp (makeVehicleDetailsMakeModelYearKey make model year vehicleType) vehicleDetails expTime
 
-makeVehicleDetailsMakeModelYearKey :: Text -> Text -> Maybe Int -> Text
-makeVehicleDetailsMakeModelYearKey make model year = "CachedQueries:ValueAddNP:VehicleDetails:Make-" <> make <> ":Model-" <> model <> ":Year-" <> (maybe "All" show year)
+makeVehicleDetailsMakeModelYearKey :: Text -> Text -> Maybe Int -> Maybe DFO.VehicleType -> Text
+makeVehicleDetailsMakeModelYearKey make model year vehicleType = "CachedQueries:ValueAddNP:VehicleDetails:Make-" <> make <> ":Model-" <> model <> ":Year-" <> (maybe "All" show year) <> maybe "" (\vType -> ":VehicleType-" <> show vType) vehicleType

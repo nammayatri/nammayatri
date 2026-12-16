@@ -3,9 +3,12 @@
 
 module Domain.Types.Vehicle where
 
+import qualified Dashboard.Common.VehicleOwnership
 import Data.Aeson
 import qualified Data.Time.Calendar
 import qualified Domain.Types.Common
+import qualified Domain.Types.FleetOwnership
+import qualified Domain.Types.Lockable
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -19,7 +22,7 @@ import Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data Vehicle = Vehicle
-  { airConditioned :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+  { airConditioned :: Domain.Types.Lockable.Lockable (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     capacity :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     category :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory,
     color :: Kernel.Prelude.Text,
@@ -36,8 +39,8 @@ data Vehicle = Vehicle
     registrationCategory :: Kernel.Prelude.Maybe Domain.Types.Vehicle.RegistrationCategory,
     registrationNo :: Kernel.Prelude.Text,
     ruleBasedUpgradeTiers :: Kernel.Prelude.Maybe [Domain.Types.UpgradedTier.UpgradedTier],
-    selectedAutoAcceptTiers :: Kernel.Prelude.Maybe [Domain.Types.Common.ServiceTierType],
-    selectedServiceTiers :: [Domain.Types.Common.ServiceTierType],
+    selectedAutoAcceptTiers :: Domain.Types.Lockable.Lockable (Kernel.Prelude.Maybe [Domain.Types.Common.ServiceTierType]),
+    selectedServiceTiers :: Domain.Types.Lockable.Lockable [Domain.Types.Common.ServiceTierType],
     size :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     variant :: Domain.Types.VehicleVariant.VehicleVariant,
     vehicleClass :: Kernel.Prelude.Text,
@@ -53,7 +56,12 @@ data Vehicle = Vehicle
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data RegistrationCategory = COMMERCIAL | PERSONAL | OTHER | PUBLIC deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data RegistrationCategory
+  = COMMERCIAL
+  | PERSONAL
+  | OTHER
+  | PUBLIC
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data VehicleAPIEntity = VehicleAPIEntity
   { capacity :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -66,7 +74,9 @@ data VehicleAPIEntity = VehicleAPIEntity
     serviceTierType :: Kernel.Prelude.Maybe Domain.Types.Common.ServiceTierType,
     variant :: Domain.Types.VehicleVariant.VehicleVariant,
     vehicleImageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile),
-    vehicleName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    vehicleName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleOwnership :: Kernel.Prelude.Maybe Dashboard.Common.VehicleOwnership.VehicleOwnership,
+    vehicleType :: Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

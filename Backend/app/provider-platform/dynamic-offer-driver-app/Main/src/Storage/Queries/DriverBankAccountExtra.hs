@@ -6,6 +6,8 @@ import Data.List.Split (chunksOf)
 import qualified Data.Map as M
 import Domain.Types.DriverBankAccount
 import qualified Domain.Types.FleetDriverAssociation as DFDA
+import qualified Domain.Types.FleetOwnerInformation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.Person
@@ -21,6 +23,7 @@ import Sequelize as Se
 import qualified SharedLogic.DriverPool.LTSDataSync as LTSSync
 import qualified Storage.Beam.DriverBankAccount as Beam
 import qualified Storage.Beam.FleetDriverAssociation as BeamFDA
+import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import Storage.Queries.OrphanInstances.DriverBankAccount ()
 import Storage.Queries.OrphanInstances.FleetDriverAssociation ()
 
@@ -122,9 +125,13 @@ syncBankAccountToPool ownerId chargesEnabled mbPaymentMode = do
     if null fleetDriverLinks
       then pure []
       else findAllWithKV [Se.And (Se.Is BeamFDA.driverId (Se.In (map (\l -> l.driverId.getId) fleetDriverLinks)) : activeLink)]
-  let newestFleetOwnerOf = M.fromList [(l.driverId, l.fleetOwnerId) | l <- sortOn (.createdAt) fleetDriversAllLinks]
-      fleetDriverIds = [l.driverId | l <- fleetDriverLinks, M.lookup l.driverId newestFleetOwnerOf == Just ownerId.getId]
-      driverIds = [ownerId | null ownerFleetLinks] <> fleetDriverIds
+  fleetOwnerInfos <- QFOI.findAllByPrimaryKeys (map (Id . (.fleetOwnerId)) (ownerFleetLinks <> fleetDriversAllLinks))
+  let fleetOwnerInfoById = M.fromList [(foi.fleetOwnerPersonId.getId, foi) | foi <- fleetOwnerInfos]
+      isFleetFinanced l = DFO.fleetCompanyOwnershipOf ((.fleetType) <$> M.lookup l.fleetOwnerId fleetOwnerInfoById) /= DFO.DriverOwned
+      newestFleetOwnerOf = M.fromList [(l.driverId, (l.fleetOwnerId, isFleetFinanced l)) | l <- sortOn (.createdAt) fleetDriversAllLinks]
+      fleetDriverIds = [l.driverId | l <- fleetDriverLinks, M.lookup l.driverId newestFleetOwnerOf == Just (ownerId.getId, True)]
+      ownerFinancedByFleet = maybe False isFleetFinanced (listToMaybe (reverse (sortOn (.createdAt) ownerFleetLinks)))
+      driverIds = [ownerId | not ownerFinancedByFleet] <> fleetDriverIds
       update =
         LTSSync.emptyUpdate
           { LTSSync.chargesEnabled = LTSSync.Set chargesEnabled,

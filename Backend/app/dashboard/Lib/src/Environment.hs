@@ -16,8 +16,6 @@ module Environment where
 
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Map.Strict as M
-import Data.Text (unpack)
-import Data.Time.Format (defaultTimeLocale, parseTimeM)
 import Domain.Types.ServerName
 import Kernel.External.Encryption (EncTools (..))
 import Kernel.Prelude
@@ -87,13 +85,14 @@ data AppCfg = AppCfg
     inMemConfig :: InMemConfig,
     metricsPort :: Int,
     incomingAPIResponseTimeout :: Int,
-    is2faMandatory :: Bool,
-    twoFaEnforcementDeadlineText :: Maybe Text, -- ISO 8601 string, parsed to UTCTime at env build time
+    is2faMandatory :: Bool, -- Master switch: when False, login skips the second factor entirely.
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
-    twoFaIssuerName :: Text -- Shown as the account name in Google Authenticator / Authy etc.
+    twoFaIssuerName :: Text, -- Shown as the account name in Google Authenticator / Authy etc.
+    -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
+    controlCentreUrl :: Maybe Text
   }
   deriving (Generic, FromDhall)
 
@@ -147,12 +146,12 @@ data AppEnv = AppEnv
     inMemEnv :: InMemEnv,
     url :: Maybe Text,
     is2faMandatory :: Bool,
-    twoFaEnforcementDeadline :: Maybe UTCTime,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
-    twoFaIssuerName :: Text
+    twoFaIssuerName :: Text,
+    controlCentreUrl :: Maybe Text
   }
   deriving (Generic)
 
@@ -188,21 +187,7 @@ buildAppEnv authTokenCacheKeyPrefix AppCfg {..} = do
   let internalEndPointHashMap = HM.fromList $ M.toList internalEndPointMap
   inMemEnv <- IM.setupInMemEnv inMemConfig (Just hedisClusterEnv)
   let url = Nothing
-  let twoFaEnforcementDeadline = twoFaEnforcementDeadlineText >>= parseIso8601UTC
   return $ AppEnv {..}
-  where
-    parseIso8601UTC :: Text -> Maybe UTCTime
-    parseIso8601UTC t =
-      let s = unpack t
-          tryFormats [] = Nothing
-          tryFormats (f : fs) = case parseTimeM True defaultTimeLocale f s of
-            Just v -> Just v
-            Nothing -> tryFormats fs
-       in tryFormats
-            [ "%Y-%m-%dT%H:%M:%SZ",
-              "%Y-%m-%dT%H:%M:%S%QZ",
-              "%Y-%m-%d %H:%M:%S%z"
-            ]
 
 releaseAppEnv :: AppEnv -> IO ()
 releaseAppEnv AppEnv {..} = do

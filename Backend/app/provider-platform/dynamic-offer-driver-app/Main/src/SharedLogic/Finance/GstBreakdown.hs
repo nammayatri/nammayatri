@@ -3,9 +3,13 @@ module SharedLogic.Finance.GstBreakdown
     gstPlaceOfSupply,
     computeGstBreakdownForPerson,
     computeGstBreakdownGSTIN,
+    computeGstBreakdownByState,
+    equalSplitGstRates,
+    splitSubscriptionGst,
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
 import qualified Data.Text as T
 import qualified Domain.Types.DriverInformation as DI
@@ -24,11 +28,12 @@ import qualified Lib.Finance.Utils.GstBreakdown as Finance
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Tools.Fields as Fields
 
 -- | Ride-earning GST: compare driver/fleet residence proof vs booking pickup location.
---   If 'ride.fleetOwnerId' is set, use the fleet owner's addressState; otherwise the driver's.
+--   If the ride's finance owner is its fleet owner, use the fleet owner's addressState; otherwise the driver's.
 computeGstBreakdownForRideOwner ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   DTC.GstBreakup ->
@@ -39,7 +44,8 @@ computeGstBreakdownForRideOwner ::
   HighPrecMoney ->
   m (Maybe Finance.GstAmountBreakdown)
 computeGstBreakdownForRideOwner gstBreakup fromLocation ride mbFleetInfoCached mbDriverInfoCached totalGst = do
-  let (mbFleetOwnerId, driverId) = (ride.fleetOwnerId, ride.driverId)
+  mbFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  let driverId = ride.driverId
   mbResidenceState <- case mbFleetOwnerId of
     Just fleetOwnerId -> resolveFleetOwnerAddressState fleetOwnerId mbFleetInfoCached
     Nothing -> resolveDriverAddressState driverId mbDriverInfoCached
@@ -117,6 +123,32 @@ computeGstBreakdownGSTIN gstBreakup sellerGstin buyerGstin =
     jurisdiction =
       fromMaybe Finance.IntraState $
         Finance.compareIndianGstinStateCode sellerGstin buyerGstin
+
+equalSplitGstRates :: DTC.GstBreakup
+equalSplitGstRates = DTC.GstBreakup {cgstPercentage = Just 1, sgstPercentage = Just 1, igstPercentage = Nothing}
+
+splitSubscriptionGst ::
+  MonadFlow m =>
+  Text ->
+  DMOC.MerchantOperatingCity ->
+  DTC.TransporterConfig ->
+  HighPrecMoney ->
+  (DTC.GstBreakup -> m (Maybe Finance.GstAmountBreakdown)) ->
+  m (Maybe Finance.GstAmountBreakdown)
+splitSubscriptionGst reference merchantOperatingCity transporterConfig totalGst splitWith = do
+  mbBreakdown <- splitWith transporterConfig.taxConfig.subscriptionGst
+  if isNothing mbBreakdown && totalGst > 0 && transporterConfig.taxConfig.taxRegime /= Just Tax.VAT
+    then do
+      logError $
+        "GST breakdown: subscriptionGst rates missing for merchantOpCityId="
+          <> merchantOperatingCity.id.getId
+          <> "; splitting GST "
+          <> show totalGst
+          <> " of "
+          <> reference
+          <> " as equal CGST/SGST, or IGST across states"
+      splitWith equalSplitGstRates
+    else pure mbBreakdown
 
 resolveFleetOwnerAddressState ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>

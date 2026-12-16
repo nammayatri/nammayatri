@@ -168,6 +168,9 @@ library
       Toll.Storage.BeamFlow
       Toll.Storage.CachedQueries.Toll
       Toll.Storage.Queries.TollExtra
+      Truecaller.Client
+      Truecaller.Error
+      Truecaller.Types
       UrlShortner.Common
       UrlShortner.Types
       API.Types.ProviderPlatform.IssueManagement

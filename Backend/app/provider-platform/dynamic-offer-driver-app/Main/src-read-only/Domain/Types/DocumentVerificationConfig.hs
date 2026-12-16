@@ -6,6 +6,7 @@ module Domain.Types.DocumentVerificationConfig where
 import Data.Aeson
 import qualified Domain.Types.DocumentFieldConstraints
 import qualified Domain.Types.DocumentOnboardingStage
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -51,8 +52,10 @@ data DocumentVerificationConfig = DocumentVerificationConfig
     maxRetryCount :: Kernel.Prelude.Int,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
+    onboardingType :: Domain.Types.FleetOwnership.OnboardingType,
     onlyImageVerificationStatusLookupRequired :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     order :: Kernel.Prelude.Int,
+    permitType :: Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentPermitType,
     rcNumberPrefixList :: [Kernel.Prelude.Text],
     rolesAllowedToUploadDocument :: Kernel.Prelude.Maybe [Domain.Types.Person.Role],
     supportedVehicleClasses :: Domain.Types.DocumentVerificationConfig.SupportedVehicleClasses,
@@ -64,11 +67,30 @@ data DocumentVerificationConfig = DocumentVerificationConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data DocumentApplicableType = FLEET | INDIVIDUAL | FLEET_AND_INDIVIDUAL deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data DocumentApplicableType
+  = FLEET
+  | INDIVIDUAL
+  | FLEET_AND_INDIVIDUAL
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data DocumentCategory = Driver | Vehicle | Permission | Training | Fleet | SelfDeclaration deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data DocumentCategory
+  = Driver
+  | Vehicle
+  | Permission
+  | Training
+  | Fleet
+  | SelfDeclaration
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data DocumentFlowGrouping = COMMON | STANDARD deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data DocumentFlowGrouping
+  = COMMON
+  | STANDARD
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data DocumentPermitType
+  = NONE
+  | PICNIC
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data DocumentType
   = DriverLicense
@@ -141,6 +163,12 @@ data DocumentType
   | LegalEntityCompanyDetails
   | TermsAndConditions
   | LedgerAdjustmentProof
+  | BusinessAgreement
+  | RoadTax
+  | SpeedLimiter
+  | ChallanStatus
+  | ApplicantAadhaar
+  | DriverAadhaar
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 data FieldInfo = FieldInfo
@@ -153,6 +181,7 @@ data FieldInfo = FieldInfo
     hint :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     images :: Kernel.Prelude.Maybe [Domain.Types.DocumentVerificationConfig.ImageInfo],
     isMandatory :: Kernel.Prelude.Bool,
+    isUnique :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     name :: Kernel.Prelude.Text,
     placeholder :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     regexValidation :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -181,7 +210,12 @@ data SupportedVehicleClasses
   | RCValidClasses [Domain.Types.DocumentVerificationConfig.VehicleClassVariantMap]
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data VehicleClassCheckType = Infix | Prefix | Suffix | Exact deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data VehicleClassCheckType
+  = Infix
+  | Prefix
+  | Suffix
+  | Exact
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data VehicleClassVariantMap = VehicleClassVariantMap
   { bodyType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -198,9 +232,13 @@ data VehicleClassVariantMap = VehicleClassVariantMap
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentApplicableType)
 
+$(mkHttpInstancesForEnum ''DocumentApplicableType)
+
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentCategory)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentFlowGrouping)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentPermitType)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentType)
 

@@ -8,6 +8,7 @@
 module Lib.IncentiveJourney.Period
   ( mkJourneyPeriodKeyWithStart,
     mkDailyPeriodKey,
+    periodInclusiveStartFromKey,
     periodExclusiveEndFromKey,
     periodExclusiveEndFromKeyForCampaign,
   )
@@ -61,6 +62,16 @@ monthPeriodIndex startDay localDay
     go i =
       let next = addGregorianMonthsClip (i + 1) startDay
        in if localDay < next then i else go (i + 1)
+
+-- | Inclusive local-midnight start for a period key (Day/Week/Month:YYYY-MM-DD).
+-- Same naive-local UTCTime convention as other IJ period helpers.
+periodInclusiveStartFromKey :: Text -> Maybe UTCTime
+periodInclusiveStartFromKey key =
+  case T.splitOn ":" key of
+    ["Day", dayText] -> UTCTime <$> parseIsoDay dayText <*> pure 0
+    ["Week", dayText] -> UTCTime <$> parseIsoDay dayText <*> pure 0
+    ["Month", dayText] -> UTCTime <$> parseIsoDay dayText <*> pure 0
+    _ -> Nothing
 
 -- | Exclusive end when campaign startDate is known (matches settlement month buckets).
 -- Month periods are steps of addGregorianMonthsClip from startDate — not anchor+1month.

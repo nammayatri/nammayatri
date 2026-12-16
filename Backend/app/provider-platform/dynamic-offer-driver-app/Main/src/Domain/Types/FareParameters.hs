@@ -116,6 +116,11 @@ data FareParameters = FareParameters
     -- appliesOn (absent => neither applies). Shown to the rider as its own
     -- ADD_ON_CHARGES breakup line.
     addOnCharges :: Maybe HighPrecMoney,
+    -- | Added when a rider's edit during the ride changes the route distance, from ride_edit_charge_config:
+    -- a slab on the distance changed (vs the accepted distance) gives a percentage of the accepted ride fare.
+    -- Part of the fare sum and its own RIDE_EDIT_CHARGE breakup line; no ride tax, commission or discount on it.
+    -- Otherwise it counts as the driver's ride earnings: card payment fee, TDS and the prepaid ride debit apply.
+    rideEditCharge :: Maybe HighPrecMoney,
     rideTaxCgst :: Maybe HighPrecMoney,
     rideTaxSgst :: Maybe HighPrecMoney,
     rideTaxIgst :: Maybe HighPrecMoney,
@@ -153,7 +158,7 @@ data CustomerGateFeeItem = CustomerGateFeeItem
   }
   deriving (Generic, Show, Eq, PrettyShow, FromJSON, ToJSON, ToSchema)
 
-data FareParametersDetails = ProgressiveDetails FParamsProgressiveDetails | SlabDetails FParamsSlabDetails | RentalDetails FParamsRentalDetails | InterCityDetails FParamsInterCityDetails | AmbulanceDetails FParamsAmbulanceDetails
+data FareParametersDetails = ProgressiveDetails FParamsProgressiveDetails | SlabDetails FParamsSlabDetails | RentalDetails FParamsRentalDetails | InterCityDetails FParamsInterCityDetails | AmbulanceDetails FParamsAmbulanceDetails | SharedRouteDetails FParamsSharedRouteDetails
   deriving (Generic, Show, Eq, PrettyShow, FromJSON, ToJSON, ToSchema)
 
 data FParamsProgressiveDetails = FParamsProgressiveDetails
@@ -203,15 +208,30 @@ data FParamsInterCityDetails = FParamsInterCityDetails
   }
   deriving (Generic, Show, Eq, PrettyShow, FromJSON, ToJSON, ToSchema)
 
+-- | A shared-route fare's parts. Priced for the run (the driver's fare: the run's distance and time, and the seats
+-- sold, charged at least 'minSeats') or for one seat (the rider's fare: their leg, less the occupancy discount).
+data FParamsSharedRouteDetails = FParamsSharedRouteDetails
+  { distanceFare :: HighPrecMoney,
+    timeFare :: HighPrecMoney,
+    seatsFare :: HighPrecMoney,
+    seatsCharged :: Int,
+    occupancyDiscount :: HighPrecMoney,
+    pricedForSeat :: Bool,
+    currency :: Currency
+  }
+  deriving (Generic, Show, Eq, PrettyShow, FromJSON, ToJSON, ToSchema)
+
 type FullFareParametersProgressiveDetails = (Id FareParameters, FParamsProgressiveDetails)
 
 type FullFareParametersRentalDetails = (Id FareParameters, FParamsRentalDetails)
+
+type FullFareParametersSharedRouteDetails = (Id FareParameters, FParamsSharedRouteDetails)
 
 type FullFareParametersInterCityDetails = (Id FareParameters, FParamsInterCityDetails)
 
 type FullFareParametersAmbulanceDetails = (Id FareParameters, FParamsAmbulanceDetails)
 
-data FareParametersType = Progressive | Slab | Rental | InterCity | Ambulance
+data FareParametersType = Progressive | Slab | Rental | InterCity | Ambulance | SharedRoute
   deriving stock (Show, Eq, Read, Ord, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -224,3 +244,4 @@ getFareParametersType fareParams = case fareParams.fareParametersDetails of
   RentalDetails _ -> Rental
   InterCityDetails _ -> InterCity
   AmbulanceDetails _ -> Ambulance
+  SharedRouteDetails _ -> SharedRoute

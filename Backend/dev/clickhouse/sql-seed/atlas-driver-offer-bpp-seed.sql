@@ -42,10 +42,12 @@ CREATE TABLE atlas_driver_offer_bpp.daily_stats (
     `driver_id` String,
     `merchant_local_date` Date DEFAULT today(),
     `total_earnings` Float64,
+    `total_gross_earnings` Nullable(Float64),
     `total_distance` Int64,
     `num_rides` Int64,
     `cancellation_charges` Float64,
     `bonus_earnings` Float64,
+    `tip_amount` Nullable(Float64),
     `online_duration` Nullable(Int64),
     `version` DateTime DEFAULT now()
 ) ENGINE = ReplacingMergeTree(version)
@@ -294,10 +296,12 @@ CREATE TABLE IF NOT EXISTS atlas_driver_offer_bpp.daily_stats_queue (
     `driver_id` String,
     `merchant_local_date` Date,
     `total_earnings` Float64,
+    `total_gross_earnings` Nullable(Float64),
     `total_distance` Int64,
     `num_rides` Int64,
     `cancellation_charges` Float64,
     `bonus_earnings` Float64,
+    `tip_amount` Nullable(Float64),
     `online_duration` Nullable(Int64),
     `updated_at` Nullable(DateTime)
 ) ENGINE = Kafka
@@ -305,7 +309,7 @@ SETTINGS kafka_broker_list='localhost:29092', kafka_topic_list='adob-sessionizer
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS atlas_driver_offer_bpp.daily_stats_mv
 TO atlas_driver_offer_bpp.daily_stats AS
-SELECT id, driver_id, merchant_local_date, total_earnings, total_distance, num_rides, cancellation_charges, bonus_earnings, online_duration, updated_at AS version
+SELECT id, driver_id, merchant_local_date, total_earnings, total_gross_earnings, total_distance, num_rides, cancellation_charges, bonus_earnings, tip_amount, online_duration, updated_at AS version
 FROM atlas_driver_offer_bpp.daily_stats_queue;
 
 -- driver_information --------------------------------------------------------

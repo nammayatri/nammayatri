@@ -131,6 +131,7 @@ import qualified Storage.Queries.PersonStats as QPersonStats
 import Text.Regex.Posix ((=~))
 import Tools.Error
 import Tools.Event
+import qualified Tools.Payment as TPayment
 
 -- Email validation function
 isValidEmail :: Maybe Text -> Bool
@@ -192,7 +193,8 @@ data ProfileRes = ProfileRes
     commsConsent :: Maybe Bool,
     mobileNumberRequired :: Bool,
     isEmailVerified :: Bool,
-    allowMultipleOpenMeterRides :: Maybe Bool
+    allowMultipleOpenMeterRides :: Maybe Bool,
+    stripePublishableKeyVersion :: Maybe Int
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -216,6 +218,8 @@ data UpdateProfileReq = UpdateProfileReq
     androidId :: Maybe Text,
     firebaseAppInstanceId :: Maybe Text,
     liveActivityToken :: Maybe Text,
+    -- | iOS push-to-start token of the favourite bus card. Missing leaves it as is, an empty value clears it.
+    busEtaPushToStartToken :: Maybe Text,
     dateOfBirth :: Maybe UTCTime,
     profilePicture :: Maybe Text,
     verificationChannel :: Maybe Text,
@@ -417,10 +421,14 @@ getPersonDetails (personId, _) includeProfileImage mbBundleVersion mbRnVersion m
   pendingLegalPolicies <- PolicyDoc.computePendingLegalPolicies person riderConfig
   let mobileNumberRequired = isNothing person.mobileNumber && person.identifierType `elem` [Person.MOBILENUMBER, Person.EMAIL]
       isEmailVerified = isJust person.email && SSL.hasTrustedEmail person
+  stripePublishableKeyVersion <-
+    withTryCatch "getStripePublishableKey:getPersonDetails" (TPayment.getStripePublishableKey person.merchantId person.merchantOperatingCityId person.paymentMode) >>= \case
+      Left _ -> return Nothing
+      Right (_, version) -> return version
   logInfo "[Profile.getPersonDetails] calling makeProfileRes (includes getGtfsVersion)"
-  makeProfileRes riderConfig decPerson tag isSafetyCenterDisabled_ newCustomerReferralCode hasTakenValidFirstCabRide hasTakenValidFirstAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImage pendingLegalPolicies mobileNumberRequired isEmailVerified
+  makeProfileRes riderConfig decPerson tag isSafetyCenterDisabled_ newCustomerReferralCode hasTakenValidFirstCabRide hasTakenValidFirstAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImage pendingLegalPolicies mobileNumberRequired isEmailVerified stripePublishableKeyVersion
   where
-    makeProfileRes riderConfig Person.Person {..} disability isSafetyCenterDisabled_ newCustomerReferralCode hasTakenCabRide hasTakenAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImageParam pendingLegalPolicies mobileNumberRequired isEmailVerified = do
+    makeProfileRes riderConfig Person.Person {..} disability isSafetyCenterDisabled_ newCustomerReferralCode hasTakenCabRide hasTakenAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImageParam pendingLegalPolicies mobileNumberRequired isEmailVerified stripePublishableKeyVersion = do
       logInfo $ "[Profile.makeProfileRes] calling getGtfsVersion for " <> show (length integratedBPPConfigs) <> " configs"
       gtfsVersion <-
         withTryCatch "getGtfsVersion:getPersonDetails" (mapM OTPRest.getGtfsVersion integratedBPPConfigs) >>= \case
@@ -475,6 +483,13 @@ marketingEvents req = do
 
 updatePerson :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, EventStreamFlow m r, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], SSL.SocialLoginFlowM m r) => Id Person.Person -> Id Merchant.Merchant -> UpdateProfileReq -> Maybe Text -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> m APISuccess.APISuccess
 updatePerson personId merchantId req mbRnVersion mbBundleVersion mbClientVersion mbClientConfigVersion mbDevice mbClientId = do
+  -- An empty value clears the token (the app sends it when Live Activities are turned off).
+  whenJust req.busEtaPushToStartToken $ \token ->
+    if T.null (T.strip token)
+      then QPerson.updateBusEtaPushToStartToken Nothing personId
+      else do
+        when (T.length token > 1000) $ throwError $ InvalidRequest "Invalid token"
+        QPerson.updateBusEtaPushToStartToken (Just token) personId
   let mbNormalizedEmail = SSL.normalizeEmail <$> req.email
   mPerson <- join <$> SSL.findPersonByEmail merchantId `mapM` mbNormalizedEmail
   whenJust mPerson (\person -> when (person.id /= personId) $ throwError PersonEmailExists)

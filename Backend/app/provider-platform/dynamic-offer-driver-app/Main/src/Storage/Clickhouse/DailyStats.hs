@@ -14,10 +14,12 @@ data DailyStatsT f = DailyStatsT
     driverId :: C f (Id DP.Person),
     merchantLocalDate :: C f Data.Time.Calendar.Day,
     totalEarnings :: C f Kernel.Types.Common.HighPrecMoney,
+    totalGrossEarnings :: C f (Maybe Kernel.Types.Common.HighPrecMoney),
     totalDistance :: C f Kernel.Types.Common.Meters,
     numRides :: C f Int,
     cancellationCharges :: C f Kernel.Types.Common.HighPrecMoney,
     bonusEarnings :: C f Kernel.Types.Common.HighPrecMoney,
+    tipAmount :: C f (Maybe Kernel.Types.Common.HighPrecMoney),
     -- CH stores seconds as Int; helpers return Int (avoids ClickhouseValue Seconds orphan).
     onlineDuration :: C f (Maybe Int)
   }
@@ -32,10 +34,12 @@ dailyStatsTTable =
       driverId = "driver_id",
       merchantLocalDate = "merchant_local_date",
       totalEarnings = "total_earnings",
+      totalGrossEarnings = "total_gross_earnings",
       totalDistance = "total_distance",
       numRides = "num_rides",
       cancellationCharges = "cancellation_charges",
       bonusEarnings = "bonus_earnings",
+      tipAmount = "tip_amount",
       onlineDuration = "online_duration"
     }
 
@@ -78,8 +82,9 @@ aggregatePeriodStatsWithBoundaries ::
   Day ->
   Day ->
   StatsPeriod ->
+  Bool ->
   m [EarningsBar]
-aggregatePeriodStatsWithBoundaries driverId' fromDateU toDateU period = do
+aggregatePeriodStatsWithBoundaries driverId' fromDateU toDateU period showGrossFares = do
   res <-
     CH.findAll $
       CH.select_
@@ -87,13 +92,14 @@ aggregatePeriodStatsWithBoundaries driverId' fromDateU toDateU period = do
             let periodStart' = case period of
                   WeeklyStats weekStartMode -> CH.toStartOfWeek ds.merchantLocalDate (CH.valColumn weekStartMode)
                   MonthlyStats -> CH.toStartOfMonth ds.merchantLocalDate
-                earnings = CH.sum_ ds.totalEarnings
+                earnings = CH.sum_ (if showGrossFares then CH.ifNull_ ds.totalGrossEarnings ds.totalEarnings else ds.totalEarnings)
                 distance = CH.sum_ ds.totalDistance
                 rides = CH.sum_ ds.numRides
                 cancellationCharges = CH.sum_ ds.cancellationCharges
                 bonusEarnings = CH.sum_ ds.bonusEarnings
+                tips = CH.sum_ (CH.ifNull_ ds.tipAmount (CH.valColumn 0))
              in CH.groupBy (ds.driverId, periodStart') $ \(driverId, periodStart) ->
-                  (driverId, periodStart, earnings, distance, rides, cancellationCharges, bonusEarnings)
+                  (driverId, periodStart, earnings, distance, rides, cancellationCharges, bonusEarnings, tips)
         )
         $ CH.filter_
           ( \ds ->
@@ -102,7 +108,7 @@ aggregatePeriodStatsWithBoundaries driverId' fromDateU toDateU period = do
                 CH.&&. ds.merchantLocalDate <=. toDateU
           )
           (CH.all_ @CH.APP_SERVICE_CLICKHOUSE dailyStatsTTable)
-  pure $ mkEarningsBar <$> res
+  pure $ (\(driverId, periodStart, earnings, distance, rides, cancellationCharges, bonusEarnings, tips) -> mkEarningsBar (driverId, periodStart, earnings + tips, distance, rides, cancellationCharges, bonusEarnings)) <$> res
 
 -- | Per-driver total rides in [fromDate, toDate] (one scan; bucket in memory).
 sumNumRidesByDriverBetween ::

@@ -12,11 +12,13 @@
 module Lib.Finance.Reconciliation.Recipe
   ( Recipe (..),
     defaultClassify,
+    toPaise,
   )
 where
 
 import qualified Data.HashSet as HS
 import Kernel.Prelude
+import Kernel.Types.Common (HighPrecMoney, roundHighPrecMoney)
 import Lib.Finance.Reconciliation.Types
 
 -- | The set of hooks a recon must provide. Everything the runner does is
@@ -113,9 +115,9 @@ data Recipe m = Recipe
 --     * any in-flight source → 'AWAITING_SETTLEMENT'
 --     * @[source]@ + @[]@   → 'MISSING_IN_TARGET'
 --     * @[]@   + @[target]@ → 'MISSING_IN_SOURCE'
---     * otherwise: sum comparison with the total-based status.
---   Recipes override when they need per-component checks or domain-specific
---   tolerance (paise rounding, sub-paise noise on GST math).
+--     * otherwise: sum comparison, in paise, with the total-based status.
+--   Recipes override when they need per-component checks or other
+--   domain-specific tolerance.
 defaultClassify :: [SourceRecord] -> [TargetRecord] -> ReconResult
 defaultClassify srcs tgts
   | any ((== InFlight) . srcLifecycle) srcs =
@@ -133,8 +135,13 @@ defaultClassify srcs tgts
   | otherwise =
     ReconResult LOWER_IN_TARGET (Just amountMismatch)
   where
-    totalSrc = sum (map (.srcAmount) srcs)
-    totalTgt = sum (map (.tgtAmount) tgts)
+    totalSrc = toPaise $ sum (map (.srcAmount) srcs)
+    totalTgt = toPaise $ sum (map (.tgtAmount) tgts)
+
+-- | Amounts pass through Double on their way in and out of storage, so recons
+--   compare them in paise, not at full precision.
+toPaise :: HighPrecMoney -> HighPrecMoney
+toPaise = roundHighPrecMoney 2
 
 amountMismatch :: Text
 amountMismatch = "Amount mismatch"

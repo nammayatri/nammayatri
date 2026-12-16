@@ -43,6 +43,7 @@ import qualified Storage.CachedQueries.Merchant as QM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
@@ -371,8 +372,9 @@ createCommissionRefundInvoice ctx req totals ride booking rideCommission cancell
       cancellationSlice = refundedFor CANCELLATION_FEE (cancellationCommissionSlice totals (fst cancellationCommissionGross) . driverCancellationShare totals)
       (cancellationSliceBase, cancellationSliceVat) = splitByPostedTax cancellationCommissionGross cancellationSlice
   when (commissionSlice > 0 || cancellationSlice > 0) $ do
-    let issuedToType' = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER
-        issuedToId' = maybe ride.driverId.getId (.getId) ride.fleetOwnerId
+    mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+    let issuedToType' = if isJust mbFinanceFleetOwnerId then FLEET_OWNER else DRIVER
+        issuedToId' = maybe ride.driverId.getId (.getId) mbFinanceFleetOwnerId
         mkNegLine gId desc dtype amt typ =
           if amt > 0
             then Just InvoiceI.InvoiceLineItem {description = desc, descriptionType = Just dtype, quantity = 1, unitPrice = negate amt, lineTotal = negate amt, isExternalCharge = False, groupId = Just gId, itemType = Just typ}
@@ -388,7 +390,7 @@ createCommissionRefundInvoice ctx req totals ride booking rideCommission cancell
     -- by refundRequestId, so they don't collide here); Nothing if none found.
     mbParentCommissionInvoice <-
       listToMaybe <$> QFinanceInvoiceExtra.findByReferenceIdWithOptions ride.bookingId.getId (Just BeckInvoice.Commission) Nothing [FInvoice.Draft, FInvoice.Issued, FInvoice.Paid] (Just 1) (Just 0)
-    (partyName, partyAddress) <- Wallet.driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
+    (partyName, partyAddress) <- Wallet.driverInvoiceParty ride.merchantOperatingCityId ride.driverId mbFinanceFleetOwnerId
     let commissionIsVat = fromMaybe False booking.fareParams.isVatTaxType
     createRes <-
       InvoiceSvc.createInvoice

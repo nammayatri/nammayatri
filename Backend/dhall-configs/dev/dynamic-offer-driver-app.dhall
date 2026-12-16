@@ -337,6 +337,7 @@ let AllocatorJobType =
       | ScheduledBatchPayout
       | PayoutStatusCheck
       | BulkPayoutStatusCheck
+      | WalletPayoutRetry
       | SettlementReportIngestion
       | PgSettlementIngestion
       | CheckPickupZoneArrival
@@ -361,8 +362,10 @@ let AllocatorJobType =
       | ProcessEndRideFinance
       | WalletIntegrityCheck
       | ChargeWalletPenalty
-      | MaterialiseSharedRuns
       | JudgeBehaviour
+      | CancelUnassignedScheduledBooking
+      | CompleteStaleNudgeRide
+      | CoinAutoWithdraw
       >
 
 let jobRetryOnExceptionMapx =
@@ -451,6 +454,7 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.ScheduledBatchPayout, mapValue = True }
       , { mapKey = AllocatorJobType.PayoutStatusCheck, mapValue = True }
       , { mapKey = AllocatorJobType.BulkPayoutStatusCheck, mapValue = True }
+      , { mapKey = AllocatorJobType.WalletPayoutRetry, mapValue = True }
       , { mapKey = AllocatorJobType.ConnectAccountChargeDeduction
         , mapValue = True
         }
@@ -480,7 +484,10 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.CheckBetterDriverSearchProximity
         , mapValue = True
         }
-      , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
+      , { mapKey = AllocatorJobType.CancelUnassignedScheduledBooking
+        , mapValue = True
+        }
+      , { mapKey = AllocatorJobType.CompleteStaleNudgeRide, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -583,13 +590,27 @@ let rideEventsPublisherCfg =
             else  None { kafkaTopic : Text }
         }
 
+let ijBehaviorTickRedisEnabled =
+      env:IJ_BEHAVIOR_TICK_REDIS_PUBLISH_ENABLED ? True
+
+let ijBehaviorTickKafkaEnabled =
+      env:IJ_BEHAVIOR_TICK_KAFKA_PUBLISH_ENABLED ? False
+
 let ijBehaviorTickRedisCfg =
       { streamPrefix = "ij_behavior_tick_stream_", shardCount = +10 }
 
+let ijBehaviorTickKafkaCfg = { kafkaTopic = "ij-behavior-tick" }
+
 let ijBehaviorTickPublisherCfg =
       Some
-        { redisConfig = Some ijBehaviorTickRedisCfg
-        , kafkaConfig = None { kafkaTopic : Text }
+        { redisConfig =
+            if    ijBehaviorTickRedisEnabled
+            then  Some ijBehaviorTickRedisCfg
+            else  None { streamPrefix : Text, shardCount : Integer }
+        , kafkaConfig =
+            if    ijBehaviorTickKafkaEnabled
+            then  Some ijBehaviorTickKafkaCfg
+            else  None { kafkaTopic : Text }
         }
 
 let dashboardLoginRateLimitOptions =
@@ -623,13 +644,13 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
-    , is2faMandatory = False
-    , twoFaEnforcementDeadlineText = Some "2026-08-15T00:00:00Z"
+    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , controlCentreUrl = Some "http://localhost:5173"
     , internalAuthAPIKey = "ae288466-2add-11ee-be56-0242ac120002"
     , internalAuthAPIOldKeys = [] : List Text
     , exotelToken = sec.exotelToken

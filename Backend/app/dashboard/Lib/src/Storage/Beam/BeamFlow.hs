@@ -26,6 +26,7 @@ import qualified Storage.Beam.EntityAccess as BeamEA
 import qualified Storage.Beam.Merchant as BeamM
 import qualified Storage.Beam.MerchantAccess as BeamMA
 import qualified Storage.Beam.MerchantPair as BeamMPair
+import qualified Storage.Beam.PasskeyCredential as BeamPK
 import qualified Storage.Beam.Person as BeamP
 import qualified Storage.Beam.PersonCapability as BeamPC
 import qualified Storage.Beam.PersonResourceAccess as BeamPRA
@@ -52,6 +53,7 @@ type BeamFlow' =
     HasSchemaName BeamM.MerchantT,
     HasSchemaName BeamMA.MerchantAccessT,
     HasSchemaName BeamMPair.MerchantPairT,
+    HasSchemaName BeamPK.PasskeyCredentialT,
     HasSchemaName BeamP.PersonT,
     HasSchemaName BeamPC.PersonCapabilityT,
     HasSchemaName BeamPRA.PersonResourceAccessT,

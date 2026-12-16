@@ -486,11 +486,12 @@ createRidePaymentLedger ::
   (HighPrecMoney, HighPrecMoney) ->
   HighPrecMoney -> -- platformFee (application fee / commission)
   HighPrecMoney -> -- offerDiscountAmount (charge reduction, 0 for CASHBACK)
+  FB.RideTaxRates (HighPrecMoney, HighPrecMoney) -> -- offerChargesDiscount (the parts of offerDiscountAmount a fixed price paid off each charge and its tax)
   HighPrecMoney -> -- cashbackPayoutAmount (amount to pay back to rider, 0 for DISCOUNT)
   (HighPrecMoney, HighPrecMoney) -> -- (payment charge, its VAT); itemised as a pair on the invoice
   (HighPrecMoney, HighPrecMoney) ->
   m (Either FinanceError RidePaymentLedgerResult)
-createRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee offerDiscountAmount cashbackPayoutAmount (paymentChargeAmount, paymentChargeVatAmount) (cancellationCharge, cancellationTax) = do
+createRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee offerDiscountAmount offerChargesDiscount cashbackPayoutAmount (paymentChargeAmount, paymentChargeVatAmount) (cancellationCharge, cancellationTax) = do
   result <- runFinance ctx $ do
     let (riderSrc, riderDst) =
           if ctx.isOnline
@@ -498,20 +499,20 @@ createRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollV
             else (BuyerControl, OwnerControl)
         postRiderObligation amt ref = void $ transferPending riderSrc riderDst amt ref
         rideFareGross = rideFare + gstAmount
-        rideFareShare = if rideFareGross > 0 then max 0 (rideFareGross - offerDiscountAmount) / rideFareGross else 1
+        rideFareShare = if rideFareGross > 0 then max 0 (rideFareGross - (offerDiscountAmount - FB.chargesDiscountTotal offerChargesDiscount)) / rideFareGross else 1
     postRiderObligation (rideFare * rideFareShare) ridePaymentRefRideFare
     postRiderObligation (gstAmount * rideFareShare) (ridePaymentRefGST taxRegime)
-    postRiderObligation tollFare ridePaymentRefTollFare
-    postRiderObligation tollVatAmount (ridePaymentRefTollVAT taxRegime)
-    postRiderObligation parkingCharge ridePaymentRefParkingCharge
-    postRiderObligation parkingChargeVat (ridePaymentRefParkingVAT taxRegime)
-    postRiderObligation airportEntryFee ridePaymentRefAirportEntryFee
-    postRiderObligation airportEntryFeeTax (ridePaymentRefAirportEntryFeeTax taxRegime)
+    postRiderObligation (tollFare - fst offerChargesDiscount.toll) ridePaymentRefTollFare
+    postRiderObligation (tollVatAmount - snd offerChargesDiscount.toll) (ridePaymentRefTollVAT taxRegime)
+    postRiderObligation (parkingCharge - fst offerChargesDiscount.parking) ridePaymentRefParkingCharge
+    postRiderObligation (parkingChargeVat - snd offerChargesDiscount.parking) (ridePaymentRefParkingVAT taxRegime)
+    postRiderObligation (airportEntryFee - fst offerChargesDiscount.airportEntryFee) ridePaymentRefAirportEntryFee
+    postRiderObligation (airportEntryFeeTax - snd offerChargesDiscount.airportEntryFee) (ridePaymentRefAirportEntryFeeTax taxRegime)
     postRiderObligation platformFee ridePaymentRefPlatformFee
     postRiderObligation paymentChargeAmount ridePaymentRefPaymentCharge
     postRiderObligation paymentChargeVatAmount (ridePaymentRefPaymentChargeVAT taxRegime)
-    postRiderObligation cancellationCharge ridePaymentRefCancellationFee
-    postRiderObligation cancellationTax (ridePaymentRefCancellationGST taxRegime)
+    postRiderObligation (cancellationCharge - fst offerChargesDiscount.cancellationFee) ridePaymentRefCancellationFee
+    postRiderObligation (cancellationTax - snd offerChargesDiscount.cancellationFee) (ridePaymentRefCancellationGST taxRegime)
 
     when (offerDiscountAmount > 0) $
       void $ transferPending BuyerExpense BuyerExternal offerDiscountAmount ridePaymentRefOfferDiscount
@@ -601,18 +602,20 @@ upsertCoreRidePaymentLedger ::
   (HighPrecMoney, HighPrecMoney) ->
   HighPrecMoney -> -- platformFee
   HighPrecMoney -> -- offerDiscountAmount
+  FB.RideTaxRates (HighPrecMoney, HighPrecMoney) -> -- offerChargesDiscount
+  Maybe [Text] -> -- fixedPriceIncludedCharges
   HighPrecMoney -> -- cashbackPayoutAmount
   HighPrecMoney -> -- cancellationCharge (a due folded into this ride's fare; 0 when there is none)
   HighPrecMoney -> -- cancellationTax
   (HighPrecMoney, HighPrecMoney) -> -- (payment charge, its VAT)
   m UpsertCoreLedgerResult
-upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee offerDiscountAmount cashbackPayoutAmount cancellationCharge cancellationTax (paymentChargeAmount, paymentChargeVatAmount) = do
+upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee offerDiscountAmount offerChargesDiscount fixedPriceIncludedCharges cashbackPayoutAmount cancellationCharge cancellationTax (paymentChargeAmount, paymentChargeVatAmount) = do
   let rideId = ctx.referenceId
   existingEntries <- findRidePaymentEntries rideId
   let rideInvoiceRefTypes = coreRidePaymentRefTypes <> (ridePaymentRefCancellationFee : map ridePaymentRefCancellationGST taxRegimes)
       coreEntries = filter (\e -> e.referenceType `elem` rideInvoiceRefTypes) existingEntries
       pendingCoreEntries = filter (\e -> e.status == LE.PENDING) coreEntries
-      newTotal = max 0 (rideFare + gstAmount - offerDiscountAmount) + tollFare + tollVatAmount + parkingCharge + parkingChargeVat + airportEntryFee + airportEntryFeeTax + platformFee + paymentChargeAmount + paymentChargeVatAmount + cancellationCharge + cancellationTax
+      newTotal = max 0 (rideFare + gstAmount - (offerDiscountAmount - FB.chargesDiscountTotal offerChargesDiscount)) + tollFare + tollVatAmount + parkingCharge + parkingChargeVat + airportEntryFee + airportEntryFeeTax + platformFee + paymentChargeAmount + paymentChargeVatAmount + cancellationCharge + cancellationTax - FB.chargesDiscountTotal offerChargesDiscount
       -- Exclude subsidy-absorbed entries (OfferDiscount /
       -- CashbackPayout) from the staleness total comparison: they don't
       -- participate in the rider-obligation suspense and change independently.
@@ -621,6 +624,10 @@ upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare t
           (\e -> e.referenceType `notElem` [ridePaymentRefOfferDiscount, ridePaymentRefCashbackPayout])
           pendingCoreEntries
       oldTotal = sum $ map (.amount) pendingRiderObligationEntries
+      -- A fixed price holds the rider's total at the price whatever the final fare, so a fare change shows only in the discount.
+      oldOfferDiscount = sum [e.amount | e <- pendingCoreEntries, e.referenceType == ridePaymentRefOfferDiscount]
+      -- Ledger amounts pass through a Double, so the stored discount is compared to the paisa.
+      fixedPriceDiscountChanged = isJust fixedPriceIncludedCharges && abs (oldOfferDiscount - offerDiscountAmount) >= 0.01
       doCreate = do
         result <-
           createRidePaymentLedger
@@ -636,6 +643,7 @@ upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare t
             (airportEntryFee, airportEntryFeeTax)
             platformFee
             offerDiscountAmount
+            offerChargesDiscount
             cashbackPayoutAmount
             (paymentChargeAmount, paymentChargeVatAmount)
             (cancellationCharge, cancellationTax)
@@ -656,7 +664,7 @@ upsertCoreRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount tollFare t
             logInfo $ "Core ride payment total is zero, skipping create for ride: " <> rideId
             pure UpsertCoreLedgerResult {coreEntryIds = [], invoiceId = Nothing, cancellationEntryIds = [], didCreate = False, didVoidStale = False}
       else
-        if not (null pendingCoreEntries) && newTotal /= oldTotal
+        if not (null pendingCoreEntries) && (newTotal /= oldTotal || fixedPriceDiscountChanged)
           then do
             let staleIds = map (.id) pendingCoreEntries
             voidRidePaymentLedger staleIds
@@ -739,6 +747,7 @@ createFullyDiscountedRidePaymentLedger ctx taxRegime gstRates rideFare gstAmount
       (airportEntryFee, airportEntryFeeTax)
       platformFee
       offerDiscountAmount
+      (pure (0, 0)) -- no charges outside the ride fare are discounted here
       0 -- cashback doesn't apply to fully-discounted flow
       (paymentChargeAmount, paymentChargeVatAmount)
       (cancellationCharge, cancellationTax)

@@ -490,7 +490,6 @@ mkBooking bookingId bookingSearchId merchant merchantOperatingCity integratedBPP
       settleableAmount = Nothing,
       parentBookingId = Nothing,
       rescheduleCount = Nothing,
-      sharedCabNoShows = 0,
       cancellationReason = Nothing,
       cancellationOperationId = Nothing,
       vehicleTripId = Nothing,

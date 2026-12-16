@@ -74,9 +74,10 @@ import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr, getPaymentModeAndVehicleCategoryKey, getStartTimeAndEndTimeRange, mkCachedKeyTotalRidesByDriverId, roundToHalf)
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidBalanceByOwner, handleSubscriptionExpiry)
 import qualified SharedLogic.Finance.SubscriptionPurchase as SubscriptionPurchaseSvc
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
 import qualified SharedLogic.Merchant as SMerchant
 import SharedLogic.Payment
 import qualified SharedLogic.Payment as SPayment
@@ -93,6 +94,8 @@ import Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.DriverInformation as DI
 import qualified Storage.Queries.DriverPlan as QDPlan
 import qualified Storage.Queries.DriverStats as QDS
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
+import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Invoice as QINV
 import qualified Storage.Queries.Mandate as QM
 import qualified Storage.Queries.Person as QP
@@ -638,9 +641,11 @@ getSubsriptionConfigAndPlanSubscription ::
 getSubsriptionConfigAndPlanSubscription serviceName (driverId, _, merchantOpCityId) mbDPlan = do
   subscriptionConfig <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing serviceName >>= fromMaybeM (NoSubscriptionConfigForService merchantOpCityId.getId $ show serviceName)
   vehicleCategory <- getVehicleCategory driverId subscriptionConfig
+  person <- QPerson.findById (cast driverId) >>= fromMaybeM (PersonNotFound driverId.getId)
+  let mbIsFleetOwnerPlan = if DCommon.checkFleetOwnerRole person.role then Just True else Nothing
   let planModeToList = maybe AUTOPAY (.planType) mbDPlan
   plans <- if subscriptionConfig.showManualPlansInUI == Just True then QPD.findByCityServiceAndVehicle merchantOpCityId serviceName vehicleCategory False else QPD.findByMerchantOpCityIdTypeServiceNameVehicle merchantOpCityId planModeToList serviceName vehicleCategory False
-  return (subscriptionConfig, plans)
+  return (subscriptionConfig, filterPlansByFleetOwnerFlag mbIsFleetOwnerPlan plans)
 
 -- This API is for listing all the AUTO PAY plans
 planList ::
@@ -734,10 +739,11 @@ currentPlan serviceName (driverId, _merchantId, merchantOperatingCityId) = do
     PREPAID_SUBSCRIPTION -> pure Nothing
     _ -> QDF.findLatestByFeeTypeAndStatusWithServiceName DF.RECURRING_EXECUTION_INVOICE [DF.CLEARED] driverId serviceName
   vehicleCategory <- QVehicle.findById driverId
+  mbServiceTiers <- fmap (\locked -> locked.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
   now <- getCurrentTime
   let mbMandateSetupDate = mDriverPlan >>= (.mandateSetupDate)
   let mandateSetupDate = maybe now (\date -> if checkIFActiveStatus autoPayStatus then date else now) mbMandateSetupDate
-  currentPlanEntity <- maybe (pure Nothing) (convertPlanToPlanEntity driverId mandateSetupDate True mDriverPlan (Just subscriptionConfig) serviceName ((.selectedServiceTiers) <$> vehicleCategory) >=> (pure . Just)) mPlan
+  currentPlanEntity <- maybe (pure Nothing) (convertPlanToPlanEntity driverId mandateSetupDate True mDriverPlan (Just subscriptionConfig) serviceName mbServiceTiers >=> (pure . Just)) mPlan
   (orderId, lastPaymentType) <-
     case serviceName of
       PREPAID_SUBSCRIPTION -> do
@@ -924,6 +930,10 @@ mkSyntheticDriverPlanFromPurchase purchase =
 -- setting up Autopay (subscribe is the way to join with Autopay).
 planSwitchGeneric :: ServiceNames -> Id Plan -> (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Flow APISuccess
 planSwitchGeneric serviceName planId (driverId, merchantId, merchantOpCityId) = do
+  when (serviceName == YATRI_SUBSCRIPTION) $ do
+    transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+    fleetPaysSubscription <- isFleetPayingSubscription driverId transporterConfig
+    when fleetPaysSubscription $ throwError (InvalidRequest "Your fleet owner pays your subscription, so you cannot select a plan yourself.")
   mbDriverPlan <- B.runInReplica $ QDPlan.findByDriverIdWithServiceName driverId serviceName
   (autoPayStatus, _) <- getSubcriptionStatusWithPlan serviceName driverId
   plan <- QPD.findByIdAndPaymentModeWithServiceName planId (getDriverPaymentMode autoPayStatus) serviceName >>= fromMaybeM (PlanNotFound planId.getId)
@@ -951,6 +961,14 @@ planSwitchGeneric serviceName planId (driverId, merchantId, merchantOpCityId) = 
       Just DI.CANCELLED_PSP -> MANUAL
       _ -> MANUAL
     calculateDues driverFees = sum $ map (\dueInvoice -> roundToHalf dueInvoice.currency (dueInvoice.govtCharges + dueInvoice.platformFee.fee + dueInvoice.platformFee.cgst + dueInvoice.platformFee.sgst)) driverFees
+
+isFleetPayingSubscription :: (BeamFlow m r, EsqDBFlow m r, CacheFlow m r) => Id SP.Person -> TransporterConfig -> m Bool
+isFleetPayingSubscription driverId transporterConfig = do
+  fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+  mbFleetOwnerId <- if fleetPays then QFDA.findFinanceFleetOwnerIdByDriverId driverId else pure Nothing
+  case mbFleetOwnerId of
+    Nothing -> pure False
+    Just fleetOwnerId -> maybe True (.isEligibleForSubscription) <$> QFOI.findByPrimaryKey (Id fleetOwnerId)
 
 -- This API is to make Mandate Inactive and switch to Manual plan type from Autopay.
 planSuspendGeneric :: ServiceNames -> Bool -> (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Flow APISuccess
@@ -1110,7 +1128,8 @@ mkDriverFee driverId merchantId merchantOpCityId serviceName plan currency mbCur
         validDays = validDays,
         cancellationPenaltyAmount = Nothing,
         addedToFeeId = Nothing,
-        collectedAtVendorId = Nothing
+        collectedAtVendorId = Nothing,
+        fleetOwnerId = Nothing
       }
 
 getLatestRegistrationFeeAndInvoice ::
@@ -1213,7 +1232,8 @@ resolvePrepaidPlanFee driverId merchantId merchantOpCityId plan subscriptionConf
             offerListingMetric = if transporterConfig.enableUdfForOffers then Just Payment.IS_VISIBLE else Nothing,
             staticCustomerId = Nothing,
             deviceImei = Nothing,
-            membershipStatus = Just (Payment.MembershipStatus (fromMaybe False isMember))
+            membershipStatus = Just (Payment.MembershipStatus (fromMaybe False isMember)),
+            udf2Override = Nothing
           }
   offerListResp <- SPayment.offerListCache merchantId driverId merchantOpCityId plan.serviceName offerListReq
   let effectiveFee = case offerListResp.offerResp of
@@ -1295,7 +1315,6 @@ createPrepaidSubscriptionOrder serviceName driverId merchantId merchantOpCityId 
       False
       createOrderReq
       createOrderCall
-      Nothing
       False
       Nothing
       False -- skipCreateOrderCall
@@ -1421,7 +1440,7 @@ createMandateInvoiceAndOrder serviceName driverId merchantId merchantOpCityId pl
 
 getDriverServiceTiersIfNeeded :: Id SP.Person -> [Plan] -> Flow (Maybe [DTC.ServiceTierType])
 getDriverServiceTiersIfNeeded driverId plans
-  | any (isJust . (.airportRideSubscriptionByTier)) plans = fmap (.selectedServiceTiers) <$> B.runInReplica (QVehicle.findById driverId)
+  | any (isJust . (.airportRideSubscriptionByTier)) plans = fmap (\locked -> locked.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
   | otherwise = pure Nothing
 
 convertPlanToPlanEntity :: Id SP.Person -> UTCTime -> Bool -> Maybe DriverPlan -> Maybe SubscriptionConfig -> ServiceNames -> Maybe [DTC.ServiceTierType] -> Plan -> Flow PlanEntity
@@ -1434,7 +1453,7 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
       pendingRegistrationDfee' <- B.runInReplica $ QDF.findAllFeeByTypeServiceStatusAndDriver serviceNameParam driverId [DF.MANDATE_REGISTRATION] [DF.PAYMENT_PENDING]
       pure (dueDriverFees', pendingRegistrationDfee')
   transporterConfig_ <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig_
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig_
   currency <- SMerchant.getCurrencyByMerchantOpCity merchantOpCityId
   paymentCurrency <- case currency of
     INR -> pure INR
@@ -1522,7 +1541,8 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
             offerListingMetric = if transporterConfig.enableUdfForOffers then Just Payment.IS_VISIBLE else Nothing,
             staticCustomerId = Nothing,
             deviceImei = Nothing,
-            membershipStatus = Payment.MembershipStatus <$> isMemberEligibleForOffers
+            membershipStatus = Payment.MembershipStatus <$> isMemberEligibleForOffers,
+            udf2Override = Nothing
           }
     mkPlanFareBreakup currency offers now = do
       let baseAmount = offerBaseAmount
@@ -1921,14 +1941,14 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
     Nothing -> QPlanExtra.findById planId >>= fromMaybeM (PlanNotFound planId.getId)
   now <- getCurrentTime
   mbPerson <- QPerson.findById driverId
-  mbDriverInfo <- DI.findById (cast driverId)
+  mbLocked <- DPLocks.findWithPreferenceLocks driverId
   fareProducts <- CQFareProduct.findAllFareProductByMerchantOpCityId merchantOpCityId
   let relevantProducts =
         filter
           (\fp -> fp.enabled && Vehicle.castVehicleVariantToVehicleCategory (Vehicle.castServiceTierToVariant fp.vehicleServiceTier) == plan.vehicleCategory)
           fareProducts
-  entries <- catMaybes <$> mapM (toFareCategory plan now mbPerson mbDriverInfo) relevantProducts
-  conditionalEntries <- conditionalChargeCategories plan now mbPerson mbDriverInfo relevantProducts
+  entries <- catMaybes <$> mapM (toFareCategory plan now mbPerson mbLocked) relevantProducts
+  conditionalEntries <- conditionalChargeCategories plan now mbPerson mbLocked relevantProducts
   pure $
     FareCategoriesRes
       { planId = planId.getId,
@@ -1936,7 +1956,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
         categories = nubBy (\a b -> a.category == b.category) (entries <> conditionalEntries)
       }
   where
-    toFareCategory plan now mbPerson mbDriverInfo fareProduct = do
+    toFareCategory plan now mbPerson mbLocked fareProduct = do
       mbCategory <- categoryOf fareProduct
       case mbCategory of
         Nothing -> pure Nothing
@@ -1955,7 +1975,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
                     FareCategoryEntity
                       { category = categoryName,
                         isWaived,
-                        isEligible = eligibilityFor categoryName now mbPerson mbDriverInfo,
+                        isEligible = eligibilityFor categoryName now mbPerson mbLocked,
                         amount = amt,
                         amountWithCurrency = PriceAPIEntity amt farePolicy.currency,
                         tiers = mbTiers
@@ -2015,7 +2035,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
     -- vehicle service tiers or trip categories, so categoryOf's fare_product scan cannot find
     -- them. They live on the vehicle category's base OneWay fare policy via conditional_charges
     -- instead -- the same mechanism SAFETY_PLUS_CHARGES already uses (see Driver.hs:1889).
-    conditionalChargeCategories plan now mbPerson mbDriverInfo relevantProducts =
+    conditionalChargeCategories plan now mbPerson mbLocked relevantProducts =
       case find isBaseOneWayProduct relevantProducts of
         Nothing -> pure []
         Just baseProduct -> do
@@ -2024,7 +2044,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
             Nothing -> pure []
             Just baseFarePolicy -> do
               charges <- QConditionalCharges.findAllByFp baseFarePolicy.id.getId
-              pure $ mapMaybe (toConditionalEntry plan now mbPerson mbDriverInfo baseFarePolicy.currency) charges
+              pure $ mapMaybe (toConditionalEntry plan now mbPerson mbLocked baseFarePolicy.currency) charges
 
     isBaseOneWayProduct fp = case fp.tripCategory of
       DTC.OneWay DTC.OneWayOnDemandDynamicOffer -> fp.area == SL.Default
@@ -2034,7 +2054,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
     -- need a schema change for a distinction this simple) -- their waived/charged rule is fixed in
     -- code instead: Purple ride is always included, Auto instant follows the plan the same way
     -- Mahila Shakti does.
-    toConditionalEntry plan now mbPerson mbDriverInfo currency chargeRow = do
+    toConditionalEntry plan now mbPerson mbLocked currency chargeRow = do
       (categoryName, isWaived) <- case chargeRow.chargeCategory of
         DCCE.PURPLE_RIDE_CHARGE -> Just ("PURPLE_RIDE", True)
         DCCE.AUTO_INSTANT_CHARGE -> Just ("AUTO_INSTANT", fromMaybe False plan.waivesSpecialRideCharges)
@@ -2043,16 +2063,16 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
         FareCategoryEntity
           { category = categoryName,
             isWaived,
-            isEligible = eligibilityFor categoryName now mbPerson mbDriverInfo,
+            isEligible = eligibilityFor categoryName now mbPerson mbLocked,
             amount = chargeRow.charge,
             amountWithCurrency = PriceAPIEntity chargeRow.charge currency,
             tiers = Nothing
           }
 
-    eligibilityFor categoryName now mbPerson mbDriverInfo = case categoryName of
+    eligibilityFor categoryName now mbPerson mbLocked = case categoryName of
       "MAHILA_SHAKTI" -> Just $ hasCohortTag DTC.MAHILA_SHAKTI now mbPerson
-      "RENTAL" -> Just $ maybe False (.canSwitchToRental) mbDriverInfo
-      "INTERCITY" -> Just $ maybe False (.canSwitchToInterCity) mbDriverInfo
+      "RENTAL" -> Just $ maybe False (\(locked :: DPLocks.LockedDriver) -> locked.canSwitchToRental) mbLocked
+      "INTERCITY" -> Just $ maybe False (\(locked :: DPLocks.LockedDriver) -> locked.canSwitchToInterCity) mbLocked
       -- Every driver can take purple rides -- there is no opt-in or cohort gating them. Note this
       -- only takes effect once purple rides are priced as their own fare product: today the concept
       -- exists solely as booking.disabilityTag (a rider attribute) and the PurpleRideCompleted coin

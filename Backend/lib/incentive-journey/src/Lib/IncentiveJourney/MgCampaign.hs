@@ -65,7 +65,10 @@ data ParsedControlFeatures = ParsedControlFeatures
     autoAssign :: Maybe Value,
     autoAssignEnableIn :: ControlFeatureEnableIn,
     poolingPriority :: Maybe Value,
-    poolingEnableIn :: ControlFeatureEnableIn
+    poolingEnableIn :: ControlFeatureEnableIn,
+    preferencePolicy :: Maybe Value,
+    preferencePolicyEnableIn :: ControlFeatureEnableIn,
+    showAssuredLabel :: Bool
   }
   deriving (Generic, Show, Eq)
 
@@ -77,7 +80,10 @@ defaultParsedControlFeatures =
       autoAssign = Nothing,
       autoAssignEnableIn = TimeBound,
       poolingPriority = Nothing,
-      poolingEnableIn = TimeBound
+      poolingEnableIn = TimeBound,
+      preferencePolicy = Nothing,
+      preferencePolicyEnableIn = TimeBound,
+      showAssuredLabel = False
     }
 
 data MgCampaignSnapshot = MgCampaignSnapshot
@@ -94,7 +100,10 @@ data MgCampaignSnapshot = MgCampaignSnapshot
     autoAssign :: Maybe Value,
     autoAssignEnableIn :: ControlFeatureEnableIn,
     poolingPriority :: Maybe Value,
-    poolingEnableIn :: ControlFeatureEnableIn
+    poolingEnableIn :: ControlFeatureEnableIn,
+    preferencePolicy :: Maybe Value,
+    preferencePolicyEnableIn :: ControlFeatureEnableIn,
+    showAssuredLabel :: Bool
   }
   deriving (Generic, Show, Eq)
 
@@ -111,7 +120,10 @@ instance ToJSON MgCampaignSnapshot where
         "autoAssign" A..= autoAssign,
         "autoAssignEnableIn" A..= autoAssignEnableIn,
         "poolingPriority" A..= poolingPriority,
-        "poolingEnableIn" A..= poolingEnableIn
+        "poolingEnableIn" A..= poolingEnableIn,
+        "preferencePolicy" A..= preferencePolicy,
+        "preferencePolicyEnableIn" A..= preferencePolicyEnableIn,
+        "showAssuredLabel" A..= showAssuredLabel
       ]
 
 instance FromJSON MgCampaignSnapshot where
@@ -127,13 +139,21 @@ instance FromJSON MgCampaignSnapshot where
     autoAssignEnableIn <- o A..:? "autoAssignEnableIn" A..!= TimeBound
     poolingPriority <- o A..:? "poolingPriority"
     poolingEnableIn <- o A..:? "poolingEnableIn" A..!= TimeBound
+    preferencePolicy <- o A..:? "preferencePolicy"
+    preferencePolicyEnableIn <- o A..:? "preferencePolicyEnableIn" A..!= TimeBound
+    showAssuredLabel <- o A..:? "showAssuredLabel" A..!= False
     pure MgCampaignSnapshot {..}
 
+-- | ShowAssuredLabel and AreaPreference are not perks, so they don't occupy the one-campaign-with-perks slot.
 valueHasControlFeatures :: Maybe Value -> Bool
 valueHasControlFeatures = \case
-  Just (A.Array xs) -> not (V.null xs)
+  Just (A.Array xs) -> any isPerk (V.toList xs)
   Just _ -> True
   Nothing -> False
+  where
+    isPerk = \case
+      A.Object o -> AKM.lookup "feature" o `notElem` [Just "ShowAssuredLabel", Just "AreaPreference"]
+      _ -> True
 
 cjmHasControlFeatures :: DCJM.CohortJourneyMapping -> Bool
 cjmHasControlFeatures cjm = valueHasControlFeatures cjm.controlFeatures
@@ -159,7 +179,10 @@ mkSnapshotFromCjm journeyIdText cjm mbTimeBounds optedIn validTill =
           autoAssign = parsed.autoAssign,
           autoAssignEnableIn = parsed.autoAssignEnableIn,
           poolingPriority = parsed.poolingPriority,
-          poolingEnableIn = parsed.poolingEnableIn
+          poolingEnableIn = parsed.poolingEnableIn,
+          preferencePolicy = parsed.preferencePolicy,
+          preferencePolicyEnableIn = parsed.preferencePolicyEnableIn,
+          showAssuredLabel = parsed.showAssuredLabel
         }
 
 parseEnableIn :: Maybe Value -> ControlFeatureEnableIn
@@ -207,6 +230,16 @@ parseControlFeatures = \case
                   acc
                     & field' @"poolingPriority" .~ (config <|> acc.poolingPriority)
                     & field' @"poolingEnableIn" .~ enableIn
+                "PreferencePolicy" ->
+                  acc
+                    & field' @"preferencePolicy" .~ (config <|> acc.preferencePolicy)
+                    & field' @"preferencePolicyEnableIn" .~ enableIn
+                "ShowAssuredLabel" ->
+                  let showLabel = case config of
+                        Just (A.Bool b) -> b
+                        Just (A.Object co) -> AKM.lookup (AKey.fromText "enabled") co == Just (A.Bool True)
+                        _ -> False
+                   in acc & field' @"showAssuredLabel" .~ showLabel
                 _ -> acc
         _ -> acc
 

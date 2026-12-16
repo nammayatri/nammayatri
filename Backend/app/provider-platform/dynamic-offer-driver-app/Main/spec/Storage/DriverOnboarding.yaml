@@ -1,6 +1,12 @@
 imports:
   Person: Domain.Types.Person
   Role: Domain.Types.Person
+  FleetType: Domain.Types.FleetOwnership
+  VehicleOwnership: Dashboard.Common.VehicleOwnership
+  VehicleType: Domain.Types.FleetOwnership
+  CompanyOwnership: Domain.Types.FleetOwnership
+  OnboardingType: Domain.Types.FleetOwnership
+  FleetOnboardingType: Domain.Types.FleetOwnership
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   UTCTime: Kernel.Prelude
@@ -593,6 +599,10 @@ Image:
     deleteById:
       kvFunction: deleteWithKV
       where: id
+    deleteByIds:
+      kvFunction: deleteWithKV
+      where:
+        in: [id]
     updateMerchantIdAndCityIdByPersonId:
       kvFunction: updateWithKV
       params: [merchantId, merchantOperatingCityId]
@@ -729,16 +739,19 @@ DocumentVerificationConfig:
     SupportedVehicleClasses:
       enum: "DLValidClasses [Text],RCValidClasses [VehicleClassVariantMap]"
     DocumentType:
-      enum: "DriverLicense,VehicleRegistrationCertificate,Permissions,SubscriptionPlan,ProfilePhoto,AadhaarCard,PanCard,VehiclePermit,VehicleFitnessCertificate,VehicleInsurance,VehiclePUC,ProfileDetails,SocialSecurityNumber,VehicleInspectionForm,DriverInspectionForm,TrainingForm,UploadProfile,GSTCertificate,BackgroundVerification,VehicleFront,VehicleBack,VehicleRight,VehicleLeft,VehicleFrontInterior,VehicleBackInterior,VehicleNOC,BusinessLicense,Odometer,InspectionHub,DriverInspectionHub,KIWADriverCard,KIWATaxiPermit,KvKChamberOfCommerceRegistration,TAXDetails,BankingDetails,VehicleDetails,SchipolAirportAgreement,SchipolSmartcardProof,TXQualityMark,TaxiDriverPermit,TaxiTransportLicense,FinnishIDResidencePermit,BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLinkage,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof"
+      enum: "DriverLicense,VehicleRegistrationCertificate,Permissions,SubscriptionPlan,ProfilePhoto,AadhaarCard,PanCard,VehiclePermit,VehicleFitnessCertificate,VehicleInsurance,VehiclePUC,ProfileDetails,SocialSecurityNumber,VehicleInspectionForm,DriverInspectionForm,TrainingForm,UploadProfile,GSTCertificate,BackgroundVerification,VehicleFront,VehicleBack,VehicleRight,VehicleLeft,VehicleFrontInterior,VehicleBackInterior,VehicleNOC,BusinessLicense,Odometer,InspectionHub,DriverInspectionHub,KIWADriverCard,KIWATaxiPermit,KvKChamberOfCommerceRegistration,TAXDetails,BankingDetails,VehicleDetails,SchipolAirportAgreement,SchipolSmartcardProof,TXQualityMark,TaxiDriverPermit,TaxiTransportLicense,FinnishIDResidencePermit,BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLinkage,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof,BusinessAgreement,RoadTax,SpeedLimiter,ChallanStatus,ApplicantAadhaar,DriverAadhaar"
       derive: "HttpInstance, Bounded, Enum"
     VehicleClassCheckType:
       enum: "Infix,Prefix,Suffix,Exact"
+    DocumentPermitType:
+      enum: "NONE,PICNIC"
     DocumentCategory:
       enum: "Driver,Vehicle,Permission,Training,Fleet,SelfDeclaration"
     DocumentFlowGrouping:
       enum: "COMMON,STANDARD"
     DocumentApplicableType:
       enum: "FLEET,INDIVIDUAL,FLEET_AND_INDIVIDUAL"
+      derive: "HttpInstance"
     FieldType:
       # FieldObject: this node has no value of its own; its `fields` become a nested JSON object under `requestKey`.
       # FieldArray:  this node is a JSON array under `requestKey`; its `fields` describe the shape of EACH element.
@@ -787,10 +800,17 @@ DocumentVerificationConfig:
     # TextConstraints is the input-transform bag: clients apply trimSpaces -> removeCharacters -> autoCaseCorrect
     # in that order, THEN check the length bounds. Keys left out decode as Nothing, so a literal carries only what
     # it sets. `hint` is tooltip copy for the field; `description` remains the helper text under the input.
+    #
+    # UNIQUENESS: `isUnique: true` on a top-level text or number field of a COMMON document means no two owners in the
+    # merchant may hold an approved document with the same value (a national number). A submit or an approval fails with
+    # DOCUMENT_ALREADY_LINKED_TO_ANOTHER_DRIVER when another owner holds the value; the value becomes the owner's when the
+    # document is approved (SharedLogic.DriverOnboarding.UniqueFields, table document_unique_value). A field with no
+    # `requestKey` is not checked, and on a document stored as a typed record the key must be one that record keeps.
     FieldInfo:
       name: Text
       _type: FieldType
       isMandatory: Bool
+      isUnique: Maybe Bool
       regexValidation: Maybe Text
       description: Maybe Text
       descriptionUrl: Maybe Text
@@ -838,7 +858,8 @@ DocumentVerificationConfig:
     documentCategory: Maybe DocumentCategory
     documentFlowGrouping: Maybe DocumentFlowGrouping
     documentOnboardingStage: Maybe DocumentOnboardingStage
-    applicableTo: DocumentApplicableType
+    applicableTo: DocumentApplicableType # deprecated: read only for rows the backfill has not moved yet; use onboardingType
+    onboardingType: OnboardingType # Individual_<VehicleType>_<VehicleOwnership>_<CompanyOwnership> = individual drivers of that type (Individual_Commercial_DriverOwned_NoCompany = every individual); AnyFleet = every fleet driver; Fleet_<FleetType> = drivers of that fleet type
     documentFields: Maybe [FieldInfo]
     allowLicenseTransfer: Maybe Bool
     forceImageVerification: Maybe Bool
@@ -851,6 +872,7 @@ DocumentVerificationConfig:
     faceMatchSourceDoc: Maybe DocumentType
     allowNonTransportVehicle: Maybe Bool
     aiImageVerificationEnabled: Maybe Bool
+    permitType: Maybe DocumentPermitType
   default:
     order: "0"
     doStrictVerifcation: "true"
@@ -859,10 +881,14 @@ DocumentVerificationConfig:
     filterForOldApks: false
     applicableTo: "'FLEET_AND_INDIVIDUAL'"
     documentFlowGrouping: "'STANDARD'"
+    onboardingType: "'Individual_Commercial_DriverOwned_NoCompany'"
+    permitType: "'NONE'"
   constraints:
     merchantOperatingCityId: PrimaryKey
     vehicleCategory: PrimaryKey
     documentType: PrimaryKey
+    onboardingType: PrimaryKey
+    permitType: PrimaryKey
   sqlType:
     dependencyDocumentType: text[]
     supportedVehicleClassesJSON: json
@@ -890,9 +916,10 @@ DocumentVerificationConfig:
     rolesAllowedToUploadDocument: rolesAllowedToUploadDocumentText >>= traverse (readMaybe . Data.Text.unpack)|E
 
   queries:
-    findAllByMerchantOpCityId:
+    findAllByMerchantOpCityIdAndPermitType:
       kvFunction: findAllWithOptionsKV
-      where: merchantOperatingCityId
+      where:
+        and: [merchantOperatingCityId, permitType]
       orderBy:
         field: order
         order: asc
@@ -1497,15 +1524,19 @@ FleetOwnerDocumentVerificationConfig:
     isApprovalSupported: Maybe Bool
     onlyImageVerificationStatusLookupRequired: Maybe Bool
     documentFields: Maybe [Domain.Types.DocumentVerificationConfig.FieldInfo]
+    fleetType: FleetOnboardingType
   default:
     order: "0"
     role: "'FLEET_OWNER'"
+    fleetType: "'AnyFleet'"
   constraints:
     merchantOperatingCityId: PrimaryKey
     documentType: PrimaryKey
     role: PrimaryKey
+    fleetType: PrimaryKey
   sqlType:
     role: text
+    fleetType: text
     dependencyDocumentType: text[]
     rolesAllowedToUploadDocumentText: text[]
     documentFieldsJSON: json
@@ -1594,6 +1625,62 @@ DocumentVerificationStagesConfig:
   fromTType:
     media: Storage.Queries.Transformers.DocumentVerificationStagesConfig.getMediaFromJSON|M
     guidelines: Storage.Queries.Transformers.DocumentVerificationStagesConfig.getGuidelinesFromJSON|M
+  queries:
+    findAllByMerchantOpCityId:
+      kvFunction: findAllWithOptionsKV
+      where: merchantOperatingCityId
+      orderBy:
+        field: order
+        order: asc
+
+DocumentUniqueValue:
+  tableName: document_unique_value
+  derives: "Generic,Show,Eq"
+  fields:
+    id: Id DocumentUniqueValue
+    documentType: DocumentType
+    fieldKey: Text
+    valueHash: DbHash
+    ownerId: Text
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+  constraints:
+    id: PrimaryKey
+    valueHash: SecondaryKey
+    ownerId: SecondaryKey
+  queries:
+    findAllByValueHash:
+      kvFunction: findAllWithKV
+      where: valueHash
+    findAllByOwnerId:
+      kvFunction: findAllWithKV
+      where: ownerId
+    deleteById:
+      kvFunction: deleteWithKV
+      where: id
+  extraOperations:
+    - GENERATE_INDEXES
+
+DocumentOnboardingFlowConfig:
+  tableName: document_onboarding_flow_config
+  fields:
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    vehicleCategory: VehicleCategory|NoRelation
+    onboardingType: OnboardingType|NoRelation
+    title: Text
+    content: Text
+    iconUrl: Maybe Text
+    order: Int
+    isHidden: Bool
+  default:
+    order: "0"
+    isHidden: "false"
+    onboardingType: "'Individual_Commercial_DriverOwned_NoCompany'"
+  constraints:
+    merchantOperatingCityId: PrimaryKey
+    vehicleCategory: PrimaryKey
+    onboardingType: PrimaryKey
   queries:
     findAllByMerchantOpCityId:
       kvFunction: findAllWithOptionsKV
@@ -1841,6 +1928,7 @@ CommonDriverOnboardingDocuments:
     documentImageId: Maybe (Id Image)
     driverId: Maybe (Id Person)
     rcId: Maybe (Id VehicleRegistrationCertificate)
+    entityId: Maybe Text
     documentType: DocumentType
     documentData: CommonDocumentData|NoRelation  # typed per-documentType payload; stored as raw text, parsed/rendered in fromTType/toTType
     rejectReason: Maybe Text
@@ -1859,6 +1947,7 @@ CommonDriverOnboardingDocuments:
     driverId: SecondaryKey
     documentImageId: SecondaryKey
     rcId: "!SecondaryKey"
+    entityId: SecondaryKey
   queries:
     findById:
       kvFunction: findOneWithKV
@@ -1877,6 +1966,21 @@ CommonDriverOnboardingDocuments:
       kvFunction: updateWithKV
       params: [verificationStatus, updatedAt]
       where: id
+    findAllByEntityId:
+      kvFunction: findAllWithKV
+      where: entityId
+    updateDocumentImageIdAndDocumentDataAndStatus:
+      kvFunction: updateOneWithKV
+      params: [documentImageId, documentData, verificationStatus, updatedAt]
+      where: id
+    updateDocumentDataAndStatus:
+      kvFunction: updateOneWithKV
+      params: [documentData, verificationStatus, updatedAt]
+      where: id
+    deleteByIds:
+      kvFunction: deleteWithKV
+      where:
+        in: [id]
   extraIndexes:
     - columns: [rcId]
   extraOperations:

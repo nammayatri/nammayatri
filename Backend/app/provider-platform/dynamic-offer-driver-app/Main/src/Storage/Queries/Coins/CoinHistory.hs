@@ -72,6 +72,17 @@ getCoinsByEventFunction (Id driverId) eventFunction entityId =
         ]
     ]
 
+-- | Every coin entry (credit or debit) a driver got for one entity, e.g. one ride.
+-- Uses the (driver_id, created_at) index; a driver has few rows per entity.
+findByDriverIdAndEntityId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id SP.Person -> Text -> m [CoinHistory]
+findByDriverIdAndEntityId (Id driverId) entityId =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is BeamDC.driverId $ Se.Eq driverId,
+          Se.Is BeamDC.entityId $ Se.Eq (Just entityId)
+        ]
+    ]
+
 -- | Looks up an existing award only within [windowStart, windowEnd).
 -- Used for incentive configs so yesterday's (or previous-window) award does not block today.
 getCoinsByEventFunctionWithinTimeRange ::
@@ -167,6 +178,7 @@ instance FromTType' BeamDC.CoinHistory CoinHistory where
           { id = Id id,
             driverId = driverId,
             eventFunction = eventFunction,
+            displayName = displayName,
             merchantId = merchantId,
             merchantOptCityId = merchantOptCityId,
             coins = coins,
@@ -189,6 +201,7 @@ instance ToTType' BeamDC.CoinHistory CoinHistory where
         BeamDC.createdAt = createdAt,
         BeamDC.updatedAt = updatedAt,
         BeamDC.eventFunction = eventFunction,
+        BeamDC.displayName = displayName,
         BeamDC.merchantId = merchantId,
         BeamDC.merchantOptCityId = merchantOptCityId,
         BeamDC.coins = coins,

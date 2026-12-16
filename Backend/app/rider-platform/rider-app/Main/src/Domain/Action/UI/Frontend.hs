@@ -29,13 +29,16 @@ import qualified Domain.Action.UI.MultimodalConfirm as DMultimodal
 import Domain.Action.UI.Quote
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.Booking.API as Fields
+import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.BookingStatus as DB
 import Domain.Types.CancellationReason
 import qualified Domain.Types.Extra.Ride as Fields
 import qualified Domain.Types.Journey as DJ
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PersonFlowStatus as DPFS
+import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.Trip as DTrip
 import Environment
@@ -43,6 +46,7 @@ import qualified Kernel.Beam.Functions as B
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess)
 import qualified Kernel.Types.APISuccess as APISuccess
+import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
@@ -54,6 +58,7 @@ import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.CachedQueries.ValueAddNP as QNP
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QB
+import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.Journey as QJourney
 import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import qualified Storage.Queries.Person as QPerson
@@ -67,19 +72,21 @@ data GetPersonFlowStatusRes = GetPersonFlowStatusRes
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
-data FrontendEvent = RATE_DRIVER_SKIPPED | SEARCH_CANCELLED
+data FrontendEvent = RATE_DRIVER_SKIPPED | SEARCH_CANCELLED | CANCELLATION_INFO_SEEN
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
 data NotifyEventReq = NotifyEventReq
   { event :: FrontendEvent,
-    journeyId :: Maybe (Id DJ.Journey)
+    journeyId :: Maybe (Id DJ.Journey),
+    -- required for CANCELLATION_INFO_SEEN: the booking whose cancellation the rider has seen
+    bookingId :: Maybe (Id DB.Booking)
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
 type NotifyEventResp = APISuccess
 
-getPersonFlowStatus :: Id DP.Person -> Id DM.Merchant -> Maybe Bool -> Maybe Bool -> Flow GetPersonFlowStatusRes
-getPersonFlowStatus personId merchantId _ pollActiveBooking = do
+getPersonFlowStatus :: Id DP.Person -> Id DM.Merchant -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Flow GetPersonFlowStatusRes
+getPersonFlowStatus personId merchantId _ pollActiveBooking supportsCancellationInfo = do
   now <- getCurrentTime
   mbRiderConfig <- findRiderConfig personId
   -- Floors guard against a misconfigured low value; they apply only when a window is set (Nothing keeps the deployed behaviour).
@@ -91,6 +98,10 @@ getPersonFlowStatus personId merchantId _ pollActiveBooking = do
       mbFeedbackWindow = max 172800 <$> toWindow (mbRiderConfig >>= (.flowStatusFeedbackWindowSec))
       mbUnpaidJourneyWindow = max 86400 <$> toWindow (mbRiderConfig >>= (.flowStatusUnpaidJourneyWindowSec))
       mbStaleJourneyLookback = toWindow (mbRiderConfig >>= (.flowStatusStaleJourneyLookbackSec))
+      -- CANCELLATION_INFO only for apps that say they can decode it (older apps throw on an unknown
+      -- status) and only in cities that set a window (Nothing keeps the feature off).
+      -- Cancellation info >= 1h: a mistakenly small window would hide the popup before the rider next opens the app.
+      mbCancellationInfoWindow = guard (supportsCancellationInfo == Just True) *> (max 3600 <$> toWindow (mbRiderConfig >>= (.flowStatusCancellationInfoWindowSec)))
   activeJourneys <- QJourney.findAllActiveByRiderId personId
   processedActiveJourneys <- processJourneys now mbFeedbackWindow activeJourneys
   let (normalActiveRideJourneys, updatedActiveJourneys) = partition isNormalRideJourney processedActiveJourneys
@@ -133,10 +144,10 @@ getPersonFlowStatus personId merchantId _ pollActiveBooking = do
       activeJourneysMode = not (null updatedActiveJourneys) && null normalActiveRideJourneys
   if activeJourneysMode
     then return $ GetPersonFlowStatusRes Nothing (DPFS.ACTIVE_JOURNEYS {journeys = publicTransportJourneys}) Nothing
-    else showJourneysWhenIdle extraJourneys publicTransportJourneys <$> getRideFlowStatus now
+    else showJourneysWhenIdle extraJourneys publicTransportJourneys <$> getRideFlowStatus now mbCancellationInfoWindow
   where
-    getRideFlowStatus :: UTCTime -> Flow GetPersonFlowStatusRes
-    getRideFlowStatus now = do
+    getRideFlowStatus :: UTCTime -> Maybe DT.NominalDiffTime -> Flow GetPersonFlowStatusRes
+    getRideFlowStatus now mbCancellationInfoWindow = do
       personStatus' <- QPFS.getStatus personId
       case personStatus' of
         Just personStatus -> do
@@ -158,16 +169,16 @@ getPersonFlowStatus personId merchantId _ pollActiveBooking = do
                 Just booking
                   | booking.status `notElem` DB.terminalBookingStatus ->
                     expirePersonStatusIfNeeded personStatus Nothing now
-                _ -> checkForActiveBooking
+                _ -> checkForActiveBooking mbCancellationInfoWindow
             DPFS.WAITING_FOR_BOOKING_FEE_PAYMENT feeBookingId _ _ _ -> do
               mbFeeBooking <- QB.findById feeBookingId
               case mbFeeBooking of
                 Just feeBooking
                   | feeBooking.status `notElem` DB.terminalBookingStatus ->
                     expirePersonStatusIfNeeded personStatus Nothing now
-                _ -> checkForActiveBooking
-            _ -> checkForActiveBooking
-        Nothing -> checkForActiveBooking
+                _ -> checkForActiveBooking mbCancellationInfoWindow
+            _ -> checkForActiveBooking mbCancellationInfoWindow
+        Nothing -> checkForActiveBooking mbCancellationInfoWindow
 
     showJourneysWhenIdle :: [DJ.Journey] -> [DJ.Journey] -> GetPersonFlowStatusRes -> GetPersonFlowStatusRes
     showJourneysWhenIdle extraJourneys ptJourneys res = case res.currentStatus of
@@ -180,8 +191,8 @@ getPersonFlowStatus personId merchantId _ pollActiveBooking = do
       DJ.CONFIRMED | journey.isPaymentSuccess /= Just True && journey.isPublicTransportIncluded == Just True -> DJ.FAILED
       _ -> DJ.EXPIRED
 
-    checkForActiveBooking :: Flow GetPersonFlowStatusRes
-    checkForActiveBooking = do
+    checkForActiveBooking :: Maybe DT.NominalDiffTime -> Flow GetPersonFlowStatusRes
+    checkForActiveBooking mbCancellationInfoWindow = do
       if isJust pollActiveBooking
         then do
           activeBookings <- bookingList (Just personId, merchantId) Nothing False Nothing Nothing (Just True) Nothing Nothing Nothing Nothing [] Nothing Nothing
@@ -194,10 +205,58 @@ getPersonFlowStatus personId merchantId _ pollActiveBooking = do
                   let isRated = isJust $ booking.rideList & listToMaybe >>= (.rideRating)
                   let isSkipped = fromMaybe True (booking.rideList & listToMaybe <&> (.feedbackSkipped))
                   if isRated || isSkipped
-                    then return $ GetPersonFlowStatusRes Nothing DPFS.IDLE Nothing
+                    then cancellationInfoOrIdle mbCancellationInfoWindow
                     else return $ GetPersonFlowStatusRes Nothing (DPFS.FEEDBACK_PENDING booking) Nothing
-                _ -> return $ GetPersonFlowStatusRes Nothing DPFS.IDLE Nothing
+                _ -> cancellationInfoOrIdle mbCancellationInfoWindow
         else return $ GetPersonFlowStatusRes Nothing DPFS.IDLE Nothing
+
+    -- Checked last: a rider rates or skips a finished ride before booking again, so a pending
+    -- feedback never sits behind a newer cancellation.
+    cancellationInfoOrIdle :: Maybe DT.NominalDiffTime -> Flow GetPersonFlowStatusRes
+    cancellationInfoOrIdle mbCancellationInfoWindow = do
+      mbCancellationInfo <- maybe (pure Nothing) findPendingCancellationInfo mbCancellationInfoWindow
+      pure $ case mbCancellationInfo of
+        Just cancelledBooking -> GetPersonFlowStatusRes Nothing (DPFS.CANCELLATION_INFO cancelledBooking) Nothing
+        Nothing -> GetPersonFlowStatusRes Nothing DPFS.IDLE Nothing
+
+    -- The rider's latest booking (any status) when it is a driver cancel with the customer at
+    -- fault whose no-show fee was charged to the card (immediate capture succeeded), inside the
+    -- window and not yet acknowledged. Taking the latest booking of any status means any newer
+    -- booking hides an older cancellation. Checked on the bare booking row, its reason and its
+    -- ride; the full API entity is built only for a booking that qualifies.
+    findPendingCancellationInfo :: DT.NominalDiffTime -> Flow (Maybe Fields.BookingAPIEntity)
+    findPendingCancellationInfo window = do
+      mbLatest <- QB.findLatestByRiderId personId
+      case mbLatest of
+        -- a better-driver swap cancels the old booking but the rider keeps riding: not a cancellation to explain
+        Just booking | booking.status == DB.CANCELLED && isNothing booking.supersededByBookingId && isCardBooking booking -> do
+          now <- getCurrentTime
+          mbReason <- QBCR.findByRideBookingId booking.id
+          let reasonQualifies = case mbReason of
+                Just reason ->
+                  reason.source == DBCR.ByDriver
+                    && reason.faultParty == Just DBCR.CustomerAtFault
+                    && isNothing reason.riderAcknowledgedAt
+                    && reason.createdAt >= DT.addUTCTime (negate window) now
+                Nothing -> False
+          if not reasonQualifies
+            then pure Nothing
+            else do
+              mbRide <- QR.findOneByBookingId booking.id
+              -- immediate capture only: a fee was due and the card charge cleared it. A deposit-covered
+              -- or zero fee has no charge on cancel; a failed or deferred charge stays PENDING.
+              let feeCharged = case mbRide of
+                    Just ride -> ride.cancellationFeeStatus == Just DRide.CLEARED && maybe False (> 0) ride.cancellationChargesOnCancel
+                    Nothing -> False
+              if feeCharged
+                then Just <$> Fields.buildBookingAPIEntity booking personId False
+                else pure Nothing
+        _ -> pure Nothing
+
+    isCardBooking :: DB.Booking -> Bool
+    isCardBooking booking = case booking.paymentInstrument of
+      Just (DMPM.Card _) -> True
+      _ -> False
 
     findValueAddNP personStatus providerId now = do
       isValueAddNP_ <- maybe (pure True) QNP.isValueAddNP providerId
@@ -244,6 +303,16 @@ notifyEvent personId merchantId req = do
       activeBooking <- B.runInReplica $ QB.findLatestSelfAndPartyBookingByRiderId personId
       whenJust activeBooking $ \booking -> processActiveBooking booking Nothing OnSearch
       QPFS.updateStatus personId DPFS.IDLE
+    CANCELLATION_INFO_SEEN -> do
+      bookingId <- req.bookingId & fromMaybeM (InvalidRequest "bookingId is required for CANCELLATION_INFO_SEEN")
+      booking <- QB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+      unless (booking.riderId == personId) $ throwError (BookingDoesNotExist bookingId.getId)
+      mbReason <- QBCR.findByRideBookingId bookingId
+      -- idempotent: keep the first acknowledgement
+      whenJust mbReason $ \reason ->
+        when (isNothing reason.riderAcknowledgedAt) $ do
+          now <- getCurrentTime
+          QBCR.updateRiderAcknowledgedAt (Just now) bookingId
   pure APISuccess.Success
   where
     markJourneysComplete mbFeedbackWindow =

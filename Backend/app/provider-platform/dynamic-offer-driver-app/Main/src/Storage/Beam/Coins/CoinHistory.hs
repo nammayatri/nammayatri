@@ -27,6 +27,7 @@ import Lib.DriverCoins.Types as DCT
 data CoinHistoryT f = CoinHistoryT
   { id :: B.C f Text,
     eventFunction :: B.C f DCT.DriverCoinsFunctionType,
+    displayName :: B.C f (Maybe Text),
     merchantId :: B.C f Text,
     merchantOptCityId :: B.C f Text,
     coins :: B.C f Int,

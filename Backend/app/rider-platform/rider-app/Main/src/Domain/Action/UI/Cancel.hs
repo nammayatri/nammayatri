@@ -274,6 +274,7 @@ cancel booking mRide req cancellationSource = do
             faultParty = Nothing,
             driverDistToPickup = convertMetersToDistance booking.distanceUnit <$> disToPickup,
             riderId = Just booking.riderId,
+            riderAcknowledgedAt = Nothing,
             distanceUnit = booking.distanceUnit,
             createdAt = now,
             updatedAt = now,

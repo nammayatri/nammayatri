@@ -1,5 +1,7 @@
 module Domain.Action.Dashboard.Fleet.Onboarding
   ( getOnboardingDocumentConfigs,
+    getOnboardingDocumentFlows,
+    getOnboardingFleetTypes,
     getOnboardingRegisterStatus,
     getOnboardingRegisterVehicleStatus,
     getOnboardingVehicleDocuments,
@@ -33,6 +35,7 @@ import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverPanCard as DPan
 import qualified Domain.Types.DriverReferral as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.Person
 import Domain.Types.TranslationKeys (TranslationKey (..))
@@ -49,12 +52,13 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified SharedLogic.DriverOnboarding as SDO
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.VehicleDocs as SVehicleDocs
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VehicleDocs
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Translations as CQTranslations
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverLicense as DLQuery
@@ -69,25 +73,32 @@ getOnboardingDocumentConfigs ::
   -- | The dashboard user's language
   Maybe Language ->
   Text ->
+  Maybe (Id Dashboard.Common.Driver) ->
   Maybe Bool ->
   Maybe Bool ->
   Maybe CommonOnboarding.Role ->
   Maybe OnboardingExtra.DocumentOnboardingStage ->
   Environment.Flow CommonOnboarding.DocumentVerificationConfigList
-getOnboardingDocumentConfigs merchantShortId opCity mbDashboardLanguage fleetOwnerId makeSelfieAadhaarPanMandatory mbOnlyVehicle role documentOnboardingStage = do
+getOnboardingDocumentConfigs merchantShortId opCity mbDashboardLanguage fleetOwnerId mbDriverId makeSelfieAadhaarPanMandatory mbOnlyVehicle role documentOnboardingStage = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  mbPerson <- runInReplica $ PersonQuery.findById (Id fleetOwnerId)
+  let requestorId = maybe (Id fleetOwnerId) cast mbDriverId
+  mbPerson <- runInReplica $ PersonQuery.findById requestorId
   let personLanguage = fromMaybe ENGLISH (mbDashboardLanguage <|> (mbPerson >>= language))
 
+  -- Same rule as the fleet status/flags: a rental fleet gets its own rows (business agreement) once
+  -- configured, the existing rows until then; other fleets keep the existing rows.
+  let fleetConfigsFor personRole fleetType =
+        SVehicleDocs.fleetConfigsForFleetType fleetType
+          <$> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Just [personRole]}) Nothing
   fleetConfigsRaw <- case role of
-    Just CommonOnboarding.NORMAL_FLEET -> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Just [FLEET_OWNER]}) Nothing
-    Just CommonOnboarding.BUSINESS_FLEET -> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Just [FLEET_BUSINESS]}) Nothing
-    _ -> pure []
+    Just fleetRole -> fleetConfigsFor (castFleetRoleToPersonRole fleetRole) (castFleetRoleToFleetType fleetRole)
+    Nothing -> pure []
+  let requestorRole
+        | isJust mbDriverId = (.role) <$> mbPerson
+        | otherwise = (castFleetRoleToPersonRole <$> role) <|> ((.role) <$> mbPerson)
 
-  let requestorRole = (castFleetRoleToPersonRole <$> role) <|> ((.role) <$> mbPerson)
-
-  (Onboarding.DocumentVerificationConfigList {..}, onboardingStages) <- DOnboarding.getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle requestorRole
+  (Onboarding.DocumentVerificationConfigList {..}, onboardingStages) <- DOnboarding.getOnboardingConfigs' personLanguage merchantOpCityId (cast <$> mbDriverId) makeSelfieAadhaarPanMandatory mbOnlyVehicle requestorRole
   let fleetStages = map castOnboardingStageAPIEntity onboardingStages
   fleetConfigs <- filterByStage documentOnboardingStage . SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkFleetOwnerDocumentVerificationConfigAPIEntity personLanguage fleetStages) fleetConfigsRaw
   let castConfigs = fmap castDocumentVerificationConfigAPIEntity
@@ -104,10 +115,65 @@ getOnboardingDocumentConfigs merchantShortId opCity mbDashboardLanguage fleetOwn
         toto = fmap castConfigs toto
       }
 
+getOnboardingDocumentFlows ::
+  ShortId DM.Merchant ->
+  Context.City ->
+  Maybe Language ->
+  Text ->
+  Environment.Flow [CommonOnboarding.OnboardingFlowAPIEntity]
+getOnboardingDocumentFlows merchantShortId opCity mbDashboardLanguage fleetOwnerId = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  mbPerson <- runInReplica $ PersonQuery.findById (Id fleetOwnerId)
+  map castOnboardingFlowAPIEntity <$> DOnboarding.getOnboardingFlows' (fromMaybe ENGLISH (mbDashboardLanguage <|> (mbPerson >>= language))) merchantOpCityId
+
+getOnboardingFleetTypes ::
+  ShortId DM.Merchant ->
+  Context.City ->
+  Maybe Language ->
+  Environment.Flow [CommonOnboarding.FleetTypeAPIEntity]
+getOnboardingFleetTypes merchantShortId opCity mbDashboardLanguage = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  configuredFleetTypes <- map (.fleetType) <$> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Nothing}) Nothing
+  let isAvailable fleetType = DFO.AnyFleet `elem` configuredFleetTypes || DFO.Fleet fleetType `elem` configuredFleetTypes
+      fleetTypes = filter isAvailable [minBound .. maxBound]
+  (textOf, _) <- CQTranslations.findTranslatedTextsCached merchantOpCityId (fromMaybe ENGLISH mbDashboardLanguage) (concatMap (\fleetType -> [FleetType_Title fleetType, FleetType_Description fleetType]) fleetTypes)
+  pure $ map (mkFleetTypeAPIEntity textOf) fleetTypes
+  where
+    mkFleetTypeAPIEntity textOf fleetType =
+      let (fleetVehicleType, fleetVehicleOwnership, fleetCompanyOwnership) = DFO.fleetTypeDims fleetType
+          (englishTitle, englishDescription) = fleetTypeEnglishText fleetType
+       in CommonOnboarding.FleetTypeAPIEntity
+            { fleetType = fleetType,
+              title = textOf (FleetType_Title fleetType) englishTitle,
+              description = textOf (FleetType_Description fleetType) englishDescription,
+              vehicleType = fleetVehicleType,
+              vehicleOwnership = fleetVehicleOwnership,
+              companyOwnership = fleetCompanyOwnership
+            }
+    fleetTypeEnglishText = \case
+      DFO.RENTAL_FLEET -> ("Rental Fleet", "The fleet owns commercial vehicles and rents them to drivers who each run their own company. Rides are driven and invoiced under the driver's company, so each driver submits personal and company documents. The fleet provides the vehicles and their documents.")
+      DFO.BUSINESS_FLEET -> ("Business Fleet", "The fleet is a company that owns commercial vehicles and has drivers drive them for it. Rides are invoiced under the fleet's company, so the fleet submits its company, tax and bank documents along with the vehicle documents. Drivers submit only personal documents.")
+      DFO.NORMAL_FLEET -> ("Fleet", "The fleet owns commercial vehicles and assigns drivers to them. No company is involved, so rides are not invoiced under a company. The fleet submits the vehicle documents and drivers submit only personal documents.")
+      DFO.NORMAL_PRIVATE_VEHICLE_FLEET -> ("Private Vehicle Fleet", "The fleet owns private (non-commercial) vehicles and assigns drivers to them. No company is involved, so rides are not invoiced under a company. The fleet submits the vehicle documents and drivers submit only personal documents.")
+
+castOnboardingFlowAPIEntity :: Onboarding.OnboardingFlowAPIEntity -> CommonOnboarding.OnboardingFlowAPIEntity
+castOnboardingFlowAPIEntity Onboarding.OnboardingFlowAPIEntity {..} = CommonOnboarding.OnboardingFlowAPIEntity {onboardingType = show onboardingType, ..}
+
 castFleetRoleToPersonRole :: CommonOnboarding.Role -> Role
 castFleetRoleToPersonRole = \case
   CommonOnboarding.NORMAL_FLEET -> FLEET_OWNER
   CommonOnboarding.BUSINESS_FLEET -> FLEET_BUSINESS
+  CommonOnboarding.RENTAL_FLEET -> FLEET_OWNER
+  CommonOnboarding.NORMAL_PRIVATE_VEHICLE_FLEET -> FLEET_OWNER
+
+castFleetRoleToFleetType :: CommonOnboarding.Role -> DFO.FleetType
+castFleetRoleToFleetType = \case
+  CommonOnboarding.NORMAL_FLEET -> DFO.NORMAL_FLEET
+  CommonOnboarding.BUSINESS_FLEET -> DFO.BUSINESS_FLEET
+  CommonOnboarding.RENTAL_FLEET -> DFO.RENTAL_FLEET
+  CommonOnboarding.NORMAL_PRIVATE_VEHICLE_FLEET -> DFO.NORMAL_PRIVATE_VEHICLE_FLEET
 
 filterByStage ::
   Maybe OnboardingExtra.DocumentOnboardingStage ->
@@ -134,6 +200,7 @@ castDocumentVerificationConfigAPIEntity Onboarding.DocumentVerificationConfigAPI
       isMandatoryForEnabling = isMandatoryForEnabling,
       rcNumberPrefixList = rcNumberPrefixList,
       applicableTo = SDO.castDocumentApplicableType applicableTo,
+      onboardingType = show onboardingType,
       documentFields = fmap (map castDocumentFieldInfo) documentFields,
       documentFlowGrouping = SDO.castDocumentFlowGrouping documentFlowGrouping,
       documentOnboardingStage = SDO.castDocumentOnboardingStage <$> documentOnboardingStage,
@@ -168,6 +235,7 @@ mkFleetOwnerDocumentVerificationConfigAPIEntity language onboardingStages Domain
         description = translatedDescription,
         disableWarning = translatedDisableWarning,
         applicableTo = CommonOnboarding.FLEET,
+        onboardingType = show fleetType,
         filterForOldApks = Nothing,
         rcNumberPrefixList = [],
         documentType = SDO.castDocumentType documentType,
@@ -351,7 +419,10 @@ castFleetInfoToAssociationInfo f =
       isActive = f.isActive,
       isAssociated = f.isAssociated,
       associatedTill = f.associatedTill,
-      requestReason = f.requestReason
+      requestReason = f.requestReason,
+      responseReason = f.responseReason,
+      requestedBy = DCommon.castRequestedBy <$> f.requestedBy,
+      consentGiven = f.consentGiven
     }
 
 castDocumentStatusItem :: SStatus.DocumentStatusItem -> CommonOnboarding.DocumentStatusItem
@@ -532,7 +603,16 @@ getOnboardingVehicleDocuments merchantShortId opCity mbRcNo mbRcId enableDocumen
   entityImages <- IQuery.findAllByEntityId transporterConfig entity
   now <- getCurrentTime
   let entityImagesInfo = IQuery.EntityImagesInfo {entity, merchantOperatingCity = merchantOpCity, entityImages, transporterConfig, now, enableDocumentMetadata = fromMaybe False enableDocumentMetadata}
-  allDocumentVerificationConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCity.id.getId, documentType = Nothing, vehicleCategory = Nothing}) Nothing
+  vehicleRequestorId <- SStatus.rcRequestorId rc
+  allDocumentVerificationConfigs <-
+    DocConfigs.findDocConfigs
+      DocConfigs.DocConfigContext
+        { merchantOperatingCityId = merchantOpCity.id,
+          requestorId = vehicleRequestorId,
+          docsRequired = DocConfigs.Vehicle,
+          documentType = Nothing,
+          vehicleCategory = Nothing
+        }
   registrationNo <- decrypt rc.certificateNumber
   let skipMessages = True
   vehicleDocuments <- VehicleDocs.fetchVehicleDocuments entityImagesInfo allDocumentVerificationConfigs ENGLISH (Just registrationNo) Nothing skipMessages

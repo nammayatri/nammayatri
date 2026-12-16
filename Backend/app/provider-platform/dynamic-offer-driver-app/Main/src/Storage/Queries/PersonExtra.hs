@@ -80,6 +80,17 @@ updateAcceptedPolicies (Id personId) acceptedPolicies = do
 getDriversByIdIn :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Person] -> m [Person]
 getDriversByIdIn personIds = findAllWithKV [Se.Is BeamP.id $ Se.In $ getId <$> personIds]
 
+-- | Same rows as 'getDriversByIdIn', but Redis is read once and Postgres is queried only for
+-- the persons with no row in Redis. id is the primary key, so a person found in Redis is complete.
+getDriversByIdInBatch :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Person] -> m [Person]
+getDriversByIdInBatch personIds =
+  if null personIds
+    then pure []
+    else findAllWithKVInBatch (clauseFor ids) BeamP.id ids clauseFor
+  where
+    ids = getId <$> personIds
+    clauseFor idTexts = [Se.Is BeamP.id $ Se.In idTexts]
+
 findPersonsByIdsForAnalytics ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   [Id Person] ->
@@ -166,13 +177,13 @@ findPersonIdsByPhoneNumber :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlo
 findPersonIdsByPhoneNumber phoneNumbers = do
   phoneNumbersHashes <- mapM getDbHash phoneNumbers
   let mbhashes = Just <$> phoneNumbersHashes
-  findAllWithDb [Se.Is BeamP.mobileNumberHash $ Se.In mbhashes]
+  findAllWithDb [Se.And [Se.Is BeamP.mobileNumberHash $ Se.In mbhashes, Se.Is BeamP.role $ Se.Not $ Se.Eq Person.CITIZEN]]
 
 findPersonIdsByPhoneNumberAndMerchantId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) => Id Merchant -> [Text] -> m [Person]
 findPersonIdsByPhoneNumberAndMerchantId (Id merchantId) phoneNumbers = do
   phoneNumbersHashes <- mapM getDbHash phoneNumbers
   let mbhashes = Just <$> phoneNumbersHashes
-  findAllWithDb [Se.And [Se.Is BeamP.mobileNumberHash $ Se.In mbhashes, Se.Is BeamP.merchantId $ Se.Eq merchantId]]
+  findAllWithDb [Se.And [Se.Is BeamP.mobileNumberHash $ Se.In mbhashes, Se.Is BeamP.merchantId $ Se.Eq merchantId, Se.Is BeamP.role $ Se.Not $ Se.Eq Person.CITIZEN]]
 
 findByEmail :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Text -> m (Maybe Person)
 findByEmail email = findOneWithKV [Se.Is BeamP.email $ Se.Eq email]
@@ -370,7 +381,8 @@ findByMobileNumberAndMerchantId countryCode mobileNumberHash (Id merchantId) =
     [ Se.And
         [ Se.Is BeamP.mobileCountryCode $ Se.Eq $ Just countryCode,
           Se.Is BeamP.mobileNumberHash $ Se.Eq $ Just mobileNumberHash,
-          Se.Is BeamP.merchantId $ Se.Eq merchantId
+          Se.Is BeamP.merchantId $ Se.Eq merchantId,
+          Se.Is BeamP.role $ Se.Not $ Se.Eq Person.CITIZEN
         ]
     ]
 
@@ -446,6 +458,7 @@ updatePersonRec (Id personId) person = do
       Se.Set BeamP.updatedAt now,
       Se.Set BeamP.clientSdkVersion (versionToText <$> person.clientSdkVersion),
       Se.Set BeamP.reactBundleVersion $ person.reactBundleVersion,
+      Se.Set BeamP.clientFeatures person.clientFeatures,
       Se.Set BeamP.clientBundleVersion (versionToText <$> person.clientBundleVersion),
       Se.Set BeamP.clientConfigVersion (versionToText <$> person.clientConfigVersion),
       Se.Set BeamP.clientOsVersion (deviceVersion <$> person.clientDevice),
@@ -594,7 +607,8 @@ findAllMerchantIdByPhoneNo countryCode mobileNumberHash =
   findAllWithKV
     [ Se.And
         [ Se.Is BeamP.mobileCountryCode $ Se.Eq $ Just countryCode,
-          Se.Or [Se.Is BeamP.mobileNumberHash $ Se.Eq $ Just mobileNumberHash, Se.Is BeamP.alternateMobileNumberHash $ Se.Eq $ Just mobileNumberHash]
+          Se.Or [Se.Is BeamP.mobileNumberHash $ Se.Eq $ Just mobileNumberHash, Se.Is BeamP.alternateMobileNumberHash $ Se.Eq $ Just mobileNumberHash],
+          Se.Is BeamP.role $ Se.Not $ Se.Eq Person.CITIZEN
         ]
     ]
 
@@ -731,7 +745,8 @@ findByMobileNumberAndMerchant mobileNumberHash (Id merchantId) =
   findOneWithKV
     [ Se.And
         [ Se.Is BeamP.mobileNumberHash $ Se.Eq (Just mobileNumberHash),
-          Se.Is BeamP.merchantId $ Se.Eq merchantId
+          Se.Is BeamP.merchantId $ Se.Eq merchantId,
+          Se.Is BeamP.role $ Se.Not $ Se.Eq Person.CITIZEN
         ]
     ]
 
@@ -740,7 +755,8 @@ findAllByMobileNumberAndMerchant mobileNumberHash (Id merchantId) =
   findAllWithKV
     [ Se.And
         [ Se.Is BeamP.mobileNumberHash $ Se.Eq (Just mobileNumberHash),
-          Se.Is BeamP.merchantId $ Se.Eq merchantId
+          Se.Is BeamP.merchantId $ Se.Eq merchantId,
+          Se.Is BeamP.role $ Se.Not $ Se.Eq Person.CITIZEN
         ]
     ]
 
@@ -750,7 +766,8 @@ findByMobileNumberAndMerchantWithCountryCode mobileCountryCode mobileNumberHash 
     [ Se.And
         [ Se.Is BeamP.mobileCountryCode $ Se.Eq (Just mobileCountryCode),
           Se.Is BeamP.mobileNumberHash $ Se.Eq (Just mobileNumberHash),
-          Se.Is BeamP.merchantId $ Se.Eq merchantId
+          Se.Is BeamP.merchantId $ Se.Eq merchantId,
+          Se.Is BeamP.role $ Se.Not $ Se.Eq Person.CITIZEN
         ]
     ]
 

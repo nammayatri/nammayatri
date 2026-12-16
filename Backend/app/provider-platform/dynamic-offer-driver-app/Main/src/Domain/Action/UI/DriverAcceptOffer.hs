@@ -102,7 +102,9 @@ isAllowedExtraFee extraFee val = extraFee.minFee <= val && val <= extraFee.maxFe
 -- | Everything needed to build a driver quote, cache its fare policy, event-stream it, and offer it to the BAP.
 -- Shared by acceptDynamicOfferDriverRequest and every path that replays it server-side (silent-assign, reassignment on cancel/pickup-stall/schedule-update).
 type AcceptDynamicOfferFlow m r c =
-  ( MonadFlow m,
+  ( HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool,
+    MonadFlow m,
     MonadReader r m,
     CoreMetrics m,
     CacheFlow m r,
@@ -165,7 +167,7 @@ acceptDynamicOfferDriverRequest ::
 acceptDynamicOfferDriverRequest mbReusedAssign clientId merchantId merchantOpCityId merchant searchTry searchReq driver sReqFD mbBundleVersion' mbClientVersion' mbConfigVersion' mbReactBundleVersion' mbDevice' reqOfferedValue driverStats transporterConfig mbOneShotAssign mbBetterDriverSwapAssign = do
   let estimateId = fromMaybe searchTry.estimateId sReqFD.estimateId -- backward compatibility
   logDebug $ "offered fare: " <> show reqOfferedValue
-  quoteLimit <- getQuoteLimit searchReq.estimatedDistance sReqFD.vehicleServiceTier searchTry.tripCategory searchReq (fromMaybe SL.Default searchReq.area) searchTry.searchRepeatType searchTry.searchRepeatCounter
+  quoteLimit <- getQuoteLimit searchReq.estimatedDistance sReqFD.vehicleServiceTier searchTry.tripCategory searchReq (fromMaybe SL.Default searchReq.area) searchTry.searchRepeatType searchTry.searchRepeatCounter searchTry.baseFare
   quoteCount <- runInReplica $ QDrQt.countAllBySTId searchTry.id
   when (quoteCount >= quoteLimit) (throwError QuoteAlreadyRejected)
   farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ Maps.getCoordinates searchReq.fromLocation) (Just . Maps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration merchantOpCityId searchTry.tripCategory sReqFD.vehicleServiceTier searchReq.area estimateId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
@@ -205,6 +207,7 @@ acceptDynamicOfferDriverRequest mbReusedAssign clientId merchantId merchantOpCit
     FC.calculateFareParameters
       CalculateFareParametersParams
         { farePolicy = farePolicy',
+          sharing = Nothing,
           computationPhase = FCEstimate,
           mbCapConfig = Nothing,
           mbEstimateFareParams = Nothing,
@@ -225,6 +228,7 @@ acceptDynamicOfferDriverRequest mbReusedAssign clientId merchantId merchantOpCit
           petCharges = if isJust searchTry.petCharges then farePolicy.petCharges else Nothing,
           addOnCharges = addOnCharges,
           negotiatedFareDelta = Nothing,
+          rideEditCharge = Nothing,
           nightShiftCharge = Nothing,
           customerCancellationDues = searchReq.customerCancellationDues,
           customerCancellationDuesTaxBreakup = searchReq.customerCancellationDuesTaxBreakup,
@@ -312,9 +316,9 @@ acceptDynamicOfferDriverRequest mbReusedAssign clientId merchantId merchantOpCit
           pure Nothing
       return (driverFCMPulledList, mbOneShotRideRes)
   where
-    getQuoteLimit dist vehicleServiceTier tripCategory sr area searchRepeatType searchRepeatCounter = do
+    getQuoteLimit dist vehicleServiceTier tripCategory sr area searchRepeatType searchRepeatCounter estimatedFare = do
       L.setOptionLocal TxnIdKey sr.transactionId
-      driverPoolCfg <- SCDPC.getDriverPoolConfig merchantOpCityId vehicleServiceTier tripCategory area dist searchRepeatType searchRepeatCounter sr
+      driverPoolCfg <- SCDPC.getDriverPoolConfig merchantOpCityId vehicleServiceTier tripCategory area dist searchRepeatType searchRepeatCounter estimatedFare sr
       pure driverPoolCfg.driverQuoteLimit
     validateSearchTryActive searchTryId = do
       -- Lock Description: This is a Lock held between Driver Respond and Cancel Search, if UI Cancel Search is OnGoing then the SearchTry will be marked as CANCELLED and Driver Respond will fail with `RideRequestAlreadyAcceptedOrCancelled`.

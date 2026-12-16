@@ -89,6 +89,33 @@ instance IsHTTPError RideFeedbackError where
 
 instance IsAPIError RideFeedbackError
 
+-- | Carries the text the rider sees, already in their language.
+data StopChangeError
+  = StopAlreadyReached Text
+  | StopTooClose Text
+  | StopNotPending Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''StopChangeError
+
+instance IsBaseError StopChangeError where
+  toMessage = \case
+    StopAlreadyReached message -> Just message
+    StopTooClose message -> Just message
+    StopNotPending message -> Just message
+
+instance IsHTTPError StopChangeError where
+  toErrorCode = \case
+    StopAlreadyReached _ -> "STOP_ALREADY_REACHED"
+    StopTooClose _ -> "STOP_TOO_CLOSE"
+    StopNotPending _ -> "STOP_NOT_PENDING"
+  toHttpCode = \case
+    StopAlreadyReached _ -> E400
+    StopTooClose _ -> E400
+    StopNotPending _ -> E400
+
+instance IsAPIError StopChangeError
+
 data EstimateError = EstimateDoesNotExist Text | EstimateStatusDoesNotExist Text | EstimateCancelled Text | EstimateNotFound
   deriving (Eq, Show, IsBecknAPIError)
 
@@ -342,8 +369,10 @@ data PassError
   | PassRequestedVehicleOnOppositeRoute Text
   | PassInvalidVehicleNumber Text
   | PassUnserviceableBetweenRequestedStops Text Text
+  | PassRoundTripUnserviceable Text Text -- outbound sourceStopName, destinationStopName
   | PassUnserviceableOnServiceTier Text
   | PassRecentTicketExists Int
+  | CompanyNotOnboarded Text -- work-email domain with no corporate pass organisation
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''PassError
@@ -368,8 +397,10 @@ instance IsBaseError PassError where
   toMessage (PassRequestedVehicleOnOppositeRoute vehicleNumber) = Just $ "Bus " <> vehicleNumber <> " is running in the opposite direction of your trip."
   toMessage (PassInvalidVehicleNumber vehicleNumber) = Just $ "Bus number " <> vehicleNumber <> " is invalid. Please check again."
   toMessage (PassUnserviceableBetweenRequestedStops sourceStopCode destinationStopCode) = Just $ "This pass cannot be used between " <> sourceStopCode <> " and " <> destinationStopCode
+  toMessage (PassRoundTripUnserviceable sourceStopCode destinationStopCode) = Just $ "This pass works from " <> sourceStopCode <> " to " <> destinationStopCode <> ", but not the return leg (" <> destinationStopCode <> " to " <> sourceStopCode <> ")"
   toMessage (PassUnserviceableOnServiceTier serviceTier) = Just $ "This pass cannot be used on " <> serviceTier <> " buses"
   toMessage (PassRecentTicketExists windowSeconds) = Just $ "You already booked a ticket with this pass in the last " <> show (max 1 (windowSeconds `div` 60)) <> " minute(s)."
+  toMessage (CompanyNotOnboarded domain) = Just $ "Your company (" <> domain <> ") is not onboarded for the corporate shuttle yet"
 
 instance IsHTTPError PassError where
   toErrorCode = \case
@@ -392,8 +423,10 @@ instance IsHTTPError PassError where
     PassRequestedVehicleOnOppositeRoute _ -> "REQUESTED_VEHICLE_ON_OPPOSITE_ROUTE"
     PassInvalidVehicleNumber _ -> "INVALID_VEHICLE_NUMBER"
     PassUnserviceableBetweenRequestedStops _ _ -> "PASS_UNSERVICEABLE_BETWEEN_REQUESTED_STOPS"
+    PassRoundTripUnserviceable _ _ -> "PASS_ROUND_TRIP_UNSERVICEABLE"
     PassUnserviceableOnServiceTier _ -> "PASS_UNSERVICEABLE_ON_SERVICE_TIER"
     PassRecentTicketExists _ -> "PASS_RECENT_TICKET_EXISTS"
+    CompanyNotOnboarded _ -> "COMPANY_NOT_ONBOARDED"
   toHttpCode = \case
     PassNotFound _ -> E500
     PassCategoryNotFound _ -> E500
@@ -414,8 +447,10 @@ instance IsHTTPError PassError where
     PassRequestedVehicleOnOppositeRoute _ -> E400
     PassInvalidVehicleNumber _ -> E400
     PassUnserviceableBetweenRequestedStops _ _ -> E400
+    PassRoundTripUnserviceable _ _ -> E400
     PassUnserviceableOnServiceTier _ -> E400
     PassRecentTicketExists _ -> E400
+    CompanyNotOnboarded _ -> E400
 
 instance IsAPIError PassError
 
@@ -524,6 +559,51 @@ instance IsHTTPError PartnerOrgConfigError where
     PartnerOrgConfigNotFound _ _ -> E500
 
 instance IsAPIError PartnerOrgConfigError
+
+-- | Request errors of the partner offer enrollment API. Errors of a single rider are
+-- reported inside the 200 response instead.
+data PartnerEnrollmentError
+  = PartnerEnrollmentDisabled
+  | PartnerCityNotAllowed Text
+  | PartnerOfferNotAllowed Text
+  | PartnerAutoApplyNotAllowed
+  | PartnerCityNotServed Text
+  | PartnerOfferNotFound Text
+  | PartnerOfferNotActive Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''PartnerEnrollmentError
+
+instance IsBaseError PartnerEnrollmentError where
+  toMessage = \case
+    PartnerEnrollmentDisabled -> Just "Offer enrollment is not enabled for this partner."
+    PartnerCityNotAllowed city -> Just $ "City " <> city <> " is not enabled for this partner."
+    PartnerOfferNotAllowed offerCode -> Just $ "Offer code " <> offerCode <> " is not enabled for this partner."
+    PartnerAutoApplyNotAllowed -> Just "Auto apply is not enabled for this partner."
+    PartnerCityNotServed city -> Just $ "City " <> city <> " is not served."
+    PartnerOfferNotFound offerCode -> Just $ "No offer with code " <> offerCode <> " in this city."
+    PartnerOfferNotActive offerCode -> Just $ "Offer " <> offerCode <> " is not active."
+
+instance IsHTTPError PartnerEnrollmentError where
+  toErrorCode = \case
+    PartnerEnrollmentDisabled -> "PARTNER_ENROLLMENT_DISABLED"
+    PartnerCityNotAllowed _ -> "PARTNER_CITY_NOT_ALLOWED"
+    PartnerOfferNotAllowed _ -> "PARTNER_OFFER_NOT_ALLOWED"
+    PartnerAutoApplyNotAllowed -> "PARTNER_AUTO_APPLY_NOT_ALLOWED"
+    PartnerCityNotServed _ -> "PARTNER_CITY_NOT_SERVED"
+    PartnerOfferNotFound _ -> "PARTNER_OFFER_NOT_FOUND"
+    PartnerOfferNotActive _ -> "PARTNER_OFFER_NOT_ACTIVE"
+
+  toHttpCode = \case
+    PartnerEnrollmentDisabled -> E403
+    PartnerCityNotAllowed _ -> E403
+    PartnerOfferNotAllowed _ -> E403
+    PartnerAutoApplyNotAllowed -> E403
+    PartnerCityNotServed _ -> E404
+    PartnerOfferNotFound _ -> E404
+    PartnerOfferNotActive _ -> E422
+
+instance IsAPIError PartnerEnrollmentError
 
 data RouteError
   = RouteNotFound Text
@@ -1456,6 +1536,35 @@ instance IsHTTPError MetaWebhookError where
 
 instance IsAPIError MetaWebhookError
 
+-- | Thrown by Domain.Action.UI.MetaXyneDeskWebhook, the relay for the Xyne
+-- desk's Facebook Page and Instagram webhooks. A failed forward to Xyne is
+-- an ExternalAPICallError, not one of these.
+data MetaXyneDeskWebhookError
+  = MetaXyneDeskVerifyFailed
+  | MetaXyneDeskAppSecretNotConfigured
+  | MetaXyneDeskSignatureInvalid
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''MetaXyneDeskWebhookError
+
+instance IsBaseError MetaXyneDeskWebhookError where
+  toMessage = \case
+    MetaXyneDeskVerifyFailed -> Just "Xyne desk Meta webhook verification failed: hub.verify_token did not match the configured token."
+    MetaXyneDeskAppSecretNotConfigured -> Just "Xyne desk Meta webhook app secret is not configured for this platform."
+    MetaXyneDeskSignatureInvalid -> Just "Xyne desk Meta webhook X-Hub-Signature-256 did not match the computed HMAC."
+
+instance IsHTTPError MetaXyneDeskWebhookError where
+  toErrorCode = \case
+    MetaXyneDeskVerifyFailed -> "META_XYNE_DESK_WEBHOOK_VERIFY_FAILED"
+    MetaXyneDeskAppSecretNotConfigured -> "META_XYNE_DESK_APP_SECRET_NOT_CONFIGURED"
+    MetaXyneDeskSignatureInvalid -> "META_XYNE_DESK_WEBHOOK_SIGNATURE_INVALID"
+  toHttpCode = \case
+    MetaXyneDeskVerifyFailed -> E400
+    MetaXyneDeskAppSecretNotConfigured -> E500
+    MetaXyneDeskSignatureInvalid -> E400
+
+instance IsAPIError MetaXyneDeskWebhookError
+
 -- | Thrown by WhatsappBot.Adapter.Translations.resolveField when a wired
 -- @wa_bot_*@ field's translation row is missing for a language, with no
 -- fallback available (not even the global English row) -- see that module's
@@ -1477,24 +1586,6 @@ instance IsHTTPError WhatsappBotTranslationError where
     WhatsappBotTranslationNotFound _ _ -> E500
 
 instance IsAPIError WhatsappBotTranslationError
-
-data SharedCabSessionError
-  = SessionNotFound
-  deriving (Eq, Show, IsBecknAPIError)
-
-instance IsAPIError SharedCabSessionError
-
-instanceExceptionWithParent 'HTTPException ''SharedCabSessionError
-
-instance IsBaseError SharedCabSessionError where
-  toMessage = \case
-    SessionNotFound -> Just "No live shared-cab session for this vehicle."
-
-instance IsHTTPError SharedCabSessionError where
-  toErrorCode = \case
-    SessionNotFound -> "SHARED_CAB_SESSION_NOT_FOUND"
-  toHttpCode = \case
-    SessionNotFound -> E404
 
 -- | Thrown by Domain.Action.UI.OpenMeter and returned by the pure transitions in
 -- SharedLogic.OpenMeter. Another rider's ride is reported as not found.

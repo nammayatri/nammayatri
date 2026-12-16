@@ -6,6 +6,8 @@ module Storage.Queries.FleetConfig where
 
 import qualified Data.Aeson
 import qualified Domain.Types.FleetConfig
+import qualified Domain.Types.FleetPoolingPriority
+import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import Kernel.Beam.Functions
@@ -30,6 +32,27 @@ findAllByMerchantOperatingCityId ::
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) ->
   m [Domain.Types.FleetConfig.FleetConfig]
 findAllByMerchantOperatingCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId <$> merchantOperatingCityId)]
+
+updateDriverControls ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Domain.Types.FleetConfig.AutoAssignConfig ->
+  Kernel.Prelude.Bool ->
+  Kernel.Prelude.Maybe Domain.Types.FleetPoolingPriority.FleetPoolingPriority ->
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
+updateDriverControls autoAssign allowCancellationByDriver fleetPoolingPriority merchantId merchantOperatingCityId fleetOwnerId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.autoAssign (Data.Aeson.toJSON <$> autoAssign),
+      Se.Set Beam.allowCancellationByDriver (Just allowCancellationByDriver),
+      Se.Set Beam.fleetPoolingPriority (Data.Aeson.toJSON <$> fleetPoolingPriority),
+      Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId),
+      Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId <$> merchantOperatingCityId),
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.fleetOwnerId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerId)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.FleetConfig.FleetConfig)
 findByPrimaryKey fleetOwnerId = do findOneWithKV [Se.And [Se.Is Beam.fleetOwnerId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerId)]]

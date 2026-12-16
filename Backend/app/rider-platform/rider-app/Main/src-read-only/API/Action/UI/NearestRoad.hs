@@ -22,16 +22,15 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo
 import Tools.Auth
 
-type API = (TokenAuth :> "nearestRoad" :> ReqBody ('[JSON]) API.Types.UI.NearestRoad.NearestRoadReq :> Post ('[JSON]) API.Types.UI.NearestRoad.NearestRoadResp)
+type API = TokenAuth :> "nearestRoad" :> ReqBody '[JSON] API.Types.UI.NearestRoad.NearestRoadReq :> Post '[JSON] API.Types.UI.NearestRoad.NearestRoadResp
 
 handler :: Environment.FlowServer API
 handler = postNearestRoad
 
 postNearestRoad ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    API.Types.UI.NearestRoad.NearestRoadReq ->
-    Environment.FlowHandler API.Types.UI.NearestRoad.NearestRoadResp
-  )
-postNearestRoad a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.NearestRoad.postNearestRoad (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  API.Types.UI.NearestRoad.NearestRoadReq ->
+  Environment.FlowHandler API.Types.UI.NearestRoad.NearestRoadResp
+postNearestRoad auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.NearestRoad.postNearestRoad (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

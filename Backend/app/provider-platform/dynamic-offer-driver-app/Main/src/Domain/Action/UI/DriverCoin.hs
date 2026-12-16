@@ -15,6 +15,7 @@
 module Domain.Action.UI.DriverCoin where
 
 import qualified "this" API.Types.ProviderPlatform.Management.DriverCoins as DCoins hiding (CoinStatus)
+import qualified Data.Map.Strict as Map
 import Data.OpenApi hiding (description, title, value)
 import qualified Data.Text as Text
 import Data.Time (UTCTime (UTCTime, utctDay), addDays)
@@ -80,6 +81,7 @@ import qualified Tools.Payout as Payout
 data CoinTransactionHistoryItem = CoinTransactionHistoryItem
   { coins :: Int,
     eventFunction :: DriverCoinsFunctionType,
+    displayName :: Maybe Text,
     bulkUploadTitle :: Maybe DCoins.Translations,
     createdAt :: UTCTime
   }
@@ -95,7 +97,9 @@ data CoinTransactionRes = CoinTransactionRes
     expiringCoins :: Int,
     expiringDays :: Int,
     coinsExpiredOnThatDay :: Int,
-    coinTransactionHistory :: [CoinTransactionHistoryItem]
+    coinTransactionHistory :: [CoinTransactionHistoryItem],
+    hasMore :: Maybe Bool,
+    manualWithdrawDisabled :: Maybe Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -147,8 +151,11 @@ data CoinInfo = CoinInfo
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
-getCoinEventSummary :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> UTCTime -> Flow CoinTransactionRes
-getCoinEventSummary (driverId, merchantId_, merchantOpCityId) dateInUTC = do
+getCoinEventSummary :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe UTCTime -> Maybe Integer -> Maybe Integer -> Flow CoinTransactionRes
+getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbOffset = do
+  when (isNothing mbDate && isNothing mbLimit) $
+    throwError $ InvalidRequest "Either date or limit is required"
+  dateInUTC <- maybe getCurrentTime pure mbDate
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   unless (transporterConfig.coinFeature) $
     throwError $ CoinServiceUnavailable merchantId_.getId
@@ -162,13 +169,29 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) dateInUTC = do
   coinSummary <- B.runInReplica $ CHistory.getCoinEventSummary driverId dateInIst timeDiffFromUtc
   let todayCoinSummary_ = sum $ map (.coins) coinSummary
   lastDayHistory <- B.runInReplica $ CHistory.getCoinsEarnedLastDay driverId dateInIst timeDiffFromUtc
-  let coinsEarnedPreviousDay_ = sum $ map (.coins) lastDayHistory
-      coinTransactionHistory = map toTransactionHistoryItem coinSummary
+  cityConfigs <- B.runInReplica $ SQCC.findAllByMerchantOptCityId merchantOpCityId
+  let displayNameByEvent =
+        Map.fromList
+          [ (cfg.eventFunction, cfgDisplayName)
+            | cfg <- cityConfigs,
+              Just cfgDisplayName <- [cfg.displayName]
+          ]
+      coinsEarnedPreviousDay_ = sum $ map (.coins) lastDayHistory
       todayStart = UTCTime (utctDay dateInIst) 0
       coinsExpiredOnThatDay = sumExpiredCoinsOnThatDate coinSummary dateInIst todayStart
+  (historyRows, hasMore_) <- case mbLimit of
+    Just limit -> do
+      let pageSize = max 1 (min maxTransactionPageSize limit)
+          offset = max 0 (fromMaybe 0 mbOffset)
+      rows <- B.runInReplica $ CHistory.totalCoinEarnHistory driverId (Just (pageSize + 1)) (Just offset)
+      pure (take (fromInteger pageSize) rows, Just (length rows > fromInteger pageSize))
+    Nothing -> pure (coinSummary, Nothing)
+  let coinTransactionHistory = map (toTransactionHistoryItem displayNameByEvent) historyRows
   coinsExpiring <- B.runInReplica $ CHistory.getExpiringCoinsInXDay driverId transporterConfig.coinExpireTime timeDiffFromUtc
   let totalExpiringCoins = sum $ map (\coinHistory -> coinHistory.coins - coinHistory.coinsUsed) coinsExpiring
       expiringDays_ = fromIntegral (nominalDiffTimeToSeconds transporterConfig.coinExpireTime) `div` 86400
+  payoutCfgsForCity <- getConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing}) Nothing
+  let manualWithdrawDisabled_ = Just (any (\pc -> pc.coinAutoWithdrawEnabled == Just True) payoutCfgsForCity)
   pure
     CoinTransactionRes
       { coinBalance = coinBalance_,
@@ -180,14 +203,20 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) dateInUTC = do
         coinTransactionHistory = coinTransactionHistory,
         expiringCoins = totalExpiringCoins,
         expiringDays = expiringDays_,
-        coinsExpiredOnThatDay = coinsExpiredOnThatDay
+        coinsExpiredOnThatDay = coinsExpiredOnThatDay,
+        hasMore = hasMore_,
+        manualWithdrawDisabled = manualWithdrawDisabled_
       }
   where
-    toTransactionHistoryItem :: CoinHistory -> CoinTransactionHistoryItem
-    toTransactionHistoryItem historyItem =
+    maxTransactionPageSize :: Integer
+    maxTransactionPageSize = 50
+
+    toTransactionHistoryItem :: Map.Map DriverCoinsFunctionType Text -> CoinHistory -> CoinTransactionHistoryItem
+    toTransactionHistoryItem displayNameByEvent historyItem =
       CoinTransactionHistoryItem
         { coins = historyItem.coins,
           eventFunction = historyItem.eventFunction,
+          displayName = historyItem.displayName <|> Map.lookup historyItem.eventFunction displayNameByEvent,
           createdAt = historyItem.createdAt,
           bulkUploadTitle = historyItem.bulkUploadTitle
         }
@@ -293,6 +322,9 @@ useCoinsHandler ::
   ConvertCoinToCashReq ->
   m APISuccess
 useCoinsHandler (driverId, merchantId, merchantOpCityId) ConvertCoinToCashReq {..} = do
+  payoutCfgsForCity <- getConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing}) Nothing
+  when (any (\pc -> pc.coinAutoWithdrawEnabled == Just True) payoutCfgsForCity) $
+    throwError $ InvalidRequest "Manual coin withdraw is disabled; auto-withdraw is enabled for this city"
   isLocked <- withLockDriverId
   if isLocked
     then do
@@ -448,7 +480,7 @@ refundCoins driverId merchantId merchantOperatingCityId payoutOrderId = do
   mbVehicle <- QVeh.findById driverId
   let vehCategory = fromMaybe DVC.AUTO_CATEGORY ((.category) =<< mbVehicle)
       numCoins = round (payoutOrder.amount.amount / transporterConfig.coinConversionRate)
-  void $ Coins.updateEventAndGetCoinsvalue driverId merchantId merchantOperatingCityId CoinsRedemptionRefund Nothing numCoins (Just payoutOrder.id.getId) vehCategory Nothing
+  void $ Coins.updateEventAndGetCoinsvalue driverId merchantId merchantOperatingCityId CoinsRedemptionRefund Nothing numCoins (Just payoutOrder.id.getId) vehCategory Nothing Nothing
   Coins.updateDriverCoins driverId numCoins transporterConfig.timeDiffFromUtc
   QDS.updateCoinsFieldsForDirectPayout driverId (negate payoutOrder.amount.amount)
 

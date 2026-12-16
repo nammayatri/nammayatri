@@ -5,6 +5,7 @@ module Domain.Types.FleetOwnerInformation where
 
 import Data.Aeson
 import qualified Domain.Types.DriverInformation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.InitiatedBy
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -36,13 +37,14 @@ data FleetOwnerInformationE e = FleetOwnerInformation
     businessLicenseNumberDec :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     dailyCancellationRateBlockingCooldown :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     disabledReasonFlag :: Kernel.Prelude.Maybe Domain.Types.DriverInformation.DisabledReasonFlag,
+    enabledReasonFlag :: Kernel.Prelude.Maybe Domain.Types.DriverInformation.EnabledReasonFlag,
     docsVerificationStatusUpdatedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     enableCashRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enabled :: Kernel.Prelude.Bool,
     fleetDob :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     fleetOwnerPersonId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
-    fleetType :: Domain.Types.FleetOwnerInformation.FleetType,
+    fleetType :: Domain.Types.FleetOwnership.FleetType,
     gstImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     gstNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
     gstNumberDec :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -109,6 +111,7 @@ instance EncryptedItem FleetOwnerInformation where
           businessLicenseNumberDec = businessLicenseNumberDec entity,
           dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown entity,
           disabledReasonFlag = disabledReasonFlag entity,
+          enabledReasonFlag = enabledReasonFlag entity,
           docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt entity,
           enableCashRide = enableCashRide entity,
           enabled = enabled entity,
@@ -174,6 +177,7 @@ instance EncryptedItem FleetOwnerInformation where
             businessLicenseNumberDec = businessLicenseNumberDec entity,
             dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown entity,
             disabledReasonFlag = disabledReasonFlag entity,
+            enabledReasonFlag = enabledReasonFlag entity,
             docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt entity,
             enableCashRide = enableCashRide entity,
             enabled = enabled entity,
@@ -233,16 +237,14 @@ data DriverAutoPayStatus
   | MANDATE_EXPIRED
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
-
-data PayoutVpaStatus = VIA_WEBHOOK | MANUALLY_ADDED | VERIFIED_BY_USER deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PayoutVpaStatus
+  = VIA_WEBHOOK
+  | MANUALLY_ADDED
+  | VERIFIED_BY_USER
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DriverAutoPayStatus)
 
 $(mkHttpInstancesForEnum ''DriverAutoPayStatus)
-
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''FleetType)
-
-$(mkHttpInstancesForEnum ''FleetType)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PayoutVpaStatus)

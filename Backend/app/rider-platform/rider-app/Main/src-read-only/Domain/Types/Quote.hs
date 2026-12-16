@@ -43,6 +43,7 @@ data Quote = Quote
     estimatedPickupDuration :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     estimatedTotalFare :: Kernel.Types.Common.Price,
     fareSettlementType :: Kernel.Prelude.Maybe Lib.Types.SpecialLocation.FareSettlementType,
+    fixedPriceIncludedCharges :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     id :: Kernel.Types.Id.Id Domain.Types.Quote.Quote,
     isAirConditioned :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isBlockedRoute :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

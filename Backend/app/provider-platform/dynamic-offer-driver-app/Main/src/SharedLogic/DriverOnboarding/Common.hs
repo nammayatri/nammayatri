@@ -47,6 +47,7 @@ import qualified Domain.Types.DocumentVerificationConfig as DDVC
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as FODVC
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -99,12 +100,16 @@ isDocRequiredFor ForEnabling config = fromMaybe config.isMandatory config.isMand
 
 -- | Whether a doc applies to this driver, by its `applicableTo` and fleet-linkage. `Nothing` (legacy)
 --   = always applies. A non-applicable doc is treated as non-mandatory (doesn't block verified/enabled).
-docAppliesToDriver :: Maybe Bool -> DVC.DocumentApplicableType -> Bool
-docAppliesToDriver Nothing _ = True
-docAppliesToDriver (Just isFleetDriver) applicableTo = case applicableTo of
-  DVC.FLEET_AND_INDIVIDUAL -> True
-  DVC.FLEET -> isFleetDriver
-  DVC.INDIVIDUAL -> not isFleetDriver
+docAppliesToDriver :: Maybe Bool -> DVC.DocumentVerificationConfig -> Bool
+docAppliesToDriver mbIsFleetDriver config = maybe True appliesTo (fleetTypeConfigDriver <|> mbIsFleetDriver)
+  where
+    fleetTypeConfigDriver = case config.onboardingType of
+      DFO.FleetOnboarding (DFO.Fleet _) -> Just True
+      _ -> Nothing
+    appliesTo isFleetDriver = case config.applicableTo of
+      DVC.FLEET_AND_INDIVIDUAL -> True
+      DVC.FLEET -> isFleetDriver
+      DVC.INDIVIDUAL -> not isFleetDriver
 
 -- | Pick the fleet config row for @docType@. Only for a fleet role (FLEET_OWNER/FLEET_BUSINESS) is the
 --   role filter applied — prefer the row matching that exact role, falling back to the first @docType@ row.
@@ -159,7 +164,7 @@ checkIfDocumentValid' mode mbIsFleetDriver (Right driverConfigs) _role docType c
   let mbVerificationConfig = find (\config -> config.documentType == docType && config.vehicleCategory == category) driverConfigs
   case mbVerificationConfig of
     Just verificationConfig ->
-      not (isDocRequiredFor mode verificationConfig && docAppliesToDriver mbIsFleetDriver verificationConfig.applicableTo && (not (fromMaybe False verificationConfig.filterForOldApks) || fromMaybe False makeSelfieAadhaarPanMandatory))
+      not (isDocRequiredFor mode verificationConfig && docAppliesToDriver mbIsFleetDriver verificationConfig && (not (fromMaybe False verificationConfig.filterForOldApks) || fromMaybe False makeSelfieAadhaarPanMandatory))
         || ( case status of
                MANUAL_VERIFICATION_REQUIRED -> case mode of
                  ForVerified -> fromMaybe True verificationConfig.isDefaultVerifiedOnManualVerification
@@ -295,7 +300,7 @@ docSupportsApproval _mbIsFleetDriver (Left fleetConfigs) role d =
     Nothing -> False
 docSupportsApproval mbIsFleetDriver (Right driverConfigs) _role d =
   case find (\c -> c.documentType == d.documentType) driverConfigs of
-    Just c -> c.isApprovalSupported == Just True && docAppliesToDriver mbIsFleetDriver c.applicableTo
+    Just c -> c.isApprovalSupported == Just True && docAppliesToDriver mbIsFleetDriver c
     Nothing -> False
 
 -- | Split a person's documents into (driver-side, vehicle-side). Fleet-owner configs carry no
@@ -305,7 +310,7 @@ partitionDocsBySide (Left _) docs = (docs, [])
 partitionDocsBySide (Right driverConfigs) docs = partition isDriverSide docs
   where
     categoryOf docType = (.documentCategory) =<< find (\c -> c.documentType == docType) driverConfigs
-    isDriverSide d = isDriverSideDocType (categoryOf d.documentType) d.documentType
+    isDriverSide d = SDO.isDriverSideDocType (categoryOf d.documentType) d.documentType
 
 hasActiveFleetAssociation :: OnboardingFlow m r => Id DP.Person -> m Bool
 hasActiveFleetAssociation personId = isJust <$> QFDA.findByDriverId personId True

@@ -197,6 +197,8 @@ mkUpdateMessage req (UPaymentCompletedBuildReqDetails details) = do
       updateReqMessageUpdateTarget = "order.payments, order.fullfillments"
     }
 mkUpdateMessage req (UEditLocationBuildReqDetails details) = do
+  -- stops is set only for a stop change; the tag tells the BPP so, even when no stop is left.
+  let editStopsTags = details.stops $> [Tag.getFullTagGroup Tag.UPDATE_DETAILS [Tag.getFullTag Tag.EDIT_STOPS (Just "true")]]
   Spec.UpdateReqMessage
     { updateReqMessageOrder =
         Spec.Order
@@ -210,7 +212,7 @@ mkUpdateMessage req (UEditLocationBuildReqDetails details) = do
             orderQuote = Nothing,
             orderCreatedAt = Nothing,
             orderUpdatedAt = Nothing,
-            orderTags = Nothing,
+            orderTags = editStopsTags,
             orderStatus = Just $ show details.status,
             orderPayments = Nothing,
             orderFulfillments =

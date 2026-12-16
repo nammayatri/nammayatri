@@ -26,6 +26,10 @@ data IssueBreachBlockType = IBSoft | IBHard deriving (Generic, Show, Eq, Read, T
 -- soft is stier level block, driver will be able to go online
 -- hard is driver level block, driver will not be able to go online
 
+-- DEPRECATED, do not set. Extra fare is now counted in its events window and judged by the judge
+-- (SharedLogic.BehaviourManagement.Packs, ISSUE_BREACH_BEHAVIOR). This old system runs only if
+-- transporter_config.issue_breach_config is set; it must stay unset in every city, or extra fare is
+-- judged a second time outside the behaviour framework. To be removed after the events window is live.
 data IssueBreachConfig = IssueBreachConfig
   { ibCountWindowSizeInDays :: Int,
     ibDailyMinRidesforBlocking :: Int,

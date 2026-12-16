@@ -37,6 +37,9 @@ Offer:
     frequencyType: Maybe OfferFrequency
     maxApplyCount: Maybe Int
     showMilestoneCard: Maybe Bool
+    fixedPriceIncludedCharges: Maybe [Text]
+    driverRedemptionMethod: Maybe DriverRedemptionMethod
+    driverMessages: Maybe Value
     merchantId: Text
     merchantOperatingCityId: Text
     createdAt: UTCTime
@@ -46,12 +49,15 @@ Offer:
     OfferType:
       enum: "DISCOUNT, CASHBACK"
     DiscountType:
-      enum: "FLAT, PERCENTAGE"
+      enum: "FLAT, PERCENTAGE, FIXED_PRICE"
     OfferFrequency:
       enum: "HOURLY, DAILY, WEEKLY, MONTHLY"
+    DriverRedemptionMethod:
+      enum: "CREDIT_TO_WALLET, MANUAL_REDEMPTION"
 
   sqlType:
     offerEligibilityJsonLogic: json
+    driverMessages: json
 
   constraints:
     id: PrimaryKey

@@ -41,8 +41,8 @@ import qualified "this" API.Types.ProviderPlatform.Management.Driver as DCommon
 import qualified Domain.Action.UI.Driver as DDriver
 import qualified Domain.Action.UI.DriverWallet as DDriverWallet
 import qualified Domain.Action.UI.Plan as DAPlan
+import qualified Domain.Action.UI.PublicTransport as PublicTransport
 import qualified Domain.Action.UI.Registration as DRegistration
-import qualified Domain.Action.UI.SharedCab as SharedCab
 import Domain.Types
 import qualified Domain.Types.Booking as DRB
 import Domain.Types.Common as DI
@@ -122,6 +122,7 @@ type API =
            :> Header "x-config-version" Version
            :> Header "x-react-bundle-version" Text
            :> Header "x-device" Text
+           :> Header "x-client-features" Text
            :> ReqBody '[JSON] DDriver.DriverRespondReq
            :> Post '[JSON] DDriver.DriverRespondRes
            :<|> "profile"
@@ -143,6 +144,7 @@ type API =
                     :> Header "x-config-version" Version
                     :> Header "x-react-bundle-version" Text
                     :> Header "x-device" Text
+                    :> Header "x-client-features" Text
                     :> ReqBody '[JSON] DDriver.UpdateDriverReq
                     :> Post '[JSON] DDriver.UpdateDriverRes
                   :<|> "stats"
@@ -312,12 +314,11 @@ handler =
     :<|> marketingEventsPostLogin
 
 getInformation :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> Maybe DPlan.ServiceNames -> Maybe Bool -> FlowHandler DDriver.DriverInformationRes
-getInformation (personId, merchantId, merchantOpCityId) mbClientId serviceName mbFleetInfo = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DDriver.getInformation (personId, merchantId, merchantOpCityId) mbClientId serviceName Nothing mbFleetInfo >>= withSharedCabInfo merchantOpCityId
+getInformation (personId, merchantId, merchantOpCityId) mbClientId serviceName mbFleetInfo = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DDriver.getInformation (personId, merchantId, merchantOpCityId) mbClientId serviceName Nothing mbFleetInfo >>= withPublicTransportVersion merchantOpCityId
 
-withSharedCabInfo :: Id DMOC.MerchantOperatingCity -> DDriver.DriverInformationRes -> Flow DDriver.DriverInformationRes
-withSharedCabInfo merchantOpCityId res = do
-  let isSharedCab = isJust res.activeRideType
-  version <- SharedCab.sharedCabFeedVersion merchantOpCityId isSharedCab
+withPublicTransportVersion :: Id DMOC.MerchantOperatingCity -> DDriver.DriverInformationRes -> Flow DDriver.DriverInformationRes
+withPublicTransportVersion merchantOpCityId res = do
+  version <- PublicTransport.publicTransportFeedVersion merchantOpCityId (isJust res.activeRideType)
   pure res {DDriver.publicTransportVersion = version}
 
 marketingEventsPostLogin :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> DRegistration.MarketEventReq -> FlowHandler APISuccess
@@ -344,8 +345,8 @@ getHomeLocations = withFlowHandlerAPI . DDriver.getHomeLocations
 deleteHomeLocation :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id DDHL.DriverHomeLocation -> FlowHandler APISuccess
 deleteHomeLocation (personId, merchantId, merchantOpCityId) = withFlowHandlerAPI . DDriver.deleteHomeLocation (personId, merchantId, merchantOpCityId)
 
-updateDriver :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> DDriver.UpdateDriverReq -> FlowHandler DDriver.UpdateDriverRes
-updateDriver tokenInfo@(personId, _, _) mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DDriver.updateDriver tokenInfo mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice
+updateDriver :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> Maybe Text -> DDriver.UpdateDriverReq -> FlowHandler DDriver.UpdateDriverRes
+updateDriver tokenInfo@(personId, _, _) mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DDriver.updateDriver tokenInfo mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures
 
 getNearbySearchRequests ::
   (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) ->
@@ -369,10 +370,11 @@ respondQuote ::
   Maybe Version ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   DDriver.DriverRespondReq ->
   FlowHandler DDriver.DriverRespondRes
-respondQuote (personId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice =
-  withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DDriver.respondQuote (personId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice
+respondQuote (personId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures =
+  withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DDriver.respondQuote (personId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures
 
 getStats :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Day -> FlowHandler DDriver.DriverStatsRes
 getStats day = withFlowHandlerAPI . DDriver.getStats day
@@ -441,7 +443,7 @@ acceptScheduledBooking :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantO
 acceptScheduledBooking (personId, merchantId, merchantOpCityId) clientId bookingId = withFlowHandlerAPI $ DDriver.acceptScheduledBooking (personId, merchantId, merchantOpCityId) clientId bookingId Nothing
 
 getInformationV2 :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> Maybe DPlan.ServiceNames -> Maybe Bool -> DDriver.UpdateProfileInfoPoints -> FlowHandler DDriver.DriverInformationRes
-getInformationV2 (personId, merchantId, merchantOpCityId) mbClientId serviceName mbFleetInfo req = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DDriver.getInformationV2 (personId, merchantId, merchantOpCityId) mbClientId serviceName mbFleetInfo req >>= withSharedCabInfo merchantOpCityId
+getInformationV2 (personId, merchantId, merchantOpCityId) mbClientId serviceName mbFleetInfo req = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DDriver.getInformationV2 (personId, merchantId, merchantOpCityId) mbClientId serviceName mbFleetInfo req
 
 getEarnings :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Day -> Day -> DCommon.EarningType -> FlowHandler DCommon.EarningPeriodStatsRes
 getEarnings (personId, merchantId, merchantOpCityId) from to earningType = withFlowHandlerAPI $ DDriver.getEarnings (personId, merchantId, merchantOpCityId) from to earningType

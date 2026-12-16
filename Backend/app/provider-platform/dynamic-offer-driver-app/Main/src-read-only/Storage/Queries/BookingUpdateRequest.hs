@@ -17,36 +17,37 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.BookingUpdateRequest as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.BookingUpdateRequest.BookingUpdateRequest] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.BookingUpdateRequest.BookingUpdateRequest] -> m ()
 createMany = traverse_ create
 
 findAllByBookingId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Domain.Types.Booking.Booking -> m [Domain.Types.BookingUpdateRequest.BookingUpdateRequest])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Booking.Booking -> m [Domain.Types.BookingUpdateRequest.BookingUpdateRequest]))
 findAllByBookingId limit offset bookingId = do findAllWithOptionsKV [Se.Is Beam.bookingId $ Se.Eq (Kernel.Types.Id.getId bookingId)] (Se.Asc Beam.createdAt) limit offset
 
-findByBAPBUReqId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest))
+findByBAPBUReqId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest)
 findByBAPBUReqId bapBookingUpdateRequestId = do findOneWithKV [Se.And [Se.Is Beam.bapBookingUpdateRequestId $ Se.Eq bapBookingUpdateRequestId]]
 
-findByBookingId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Booking.Booking -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest))
+findByBookingId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Booking.Booking -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest)
 findByBookingId bookingId = do findOneWithKV [Se.And [Se.Is Beam.bookingId $ Se.Eq (Kernel.Types.Id.getId bookingId)]]
 
 findByBookingIdAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Booking.Booking -> Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest))
+  Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
+  (Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest))
 findByBookingIdAndStatus bookingId status = do findOneWithKV [Se.And [Se.Is Beam.bookingId $ Se.Eq (Kernel.Types.Id.getId bookingId), Se.Is Beam.status $ Se.Eq status]]
 
-findById ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest))
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest)
 findById id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
 updateMultipleById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> Kernel.Types.Common.HighPrecMoney -> Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> Kernel.Prelude.Maybe Kernel.Prelude.Double -> Kernel.Prelude.Maybe Kernel.Prelude.Double -> Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters ->
+  (Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())))))
 updateMultipleById travelledDistance estimatedFare totalDistance currentPointLat currentPointLon id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -59,34 +60,38 @@ updateMultipleById travelledDistance estimatedFare totalDistance currentPointLat
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStatusByBAPBookingUpdateRequestId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus -> Kernel.Prelude.Text -> m ())
+updateStatusByBAPBookingUpdateRequestId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus -> (Kernel.Prelude.Text -> m ())
 updateStatusByBAPBookingUpdateRequestId status bapBookingUpdateRequestId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.bapBookingUpdateRequestId $ Se.Eq bapBookingUpdateRequestId]
 
 updateStatusById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus -> Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+  Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus ->
+  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
 updateStatusById status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateTravelledDistanceById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters ->
+  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
 updateTravelledDistanceById travelledDistance id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.travelledDistance travelledDistance, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest))
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ()
 updateByPrimaryKey (Domain.Types.BookingUpdateRequest.BookingUpdateRequest {..}) = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.bapBookingUpdateRequestId bapBookingUpdateRequestId,
       Se.Set Beam.bookingId (Kernel.Types.Id.getId bookingId),
+      Se.Set Beam.changeType changeType,
       Se.Set Beam.currentPointLat currentPointLat,
       Se.Set Beam.currentPointLon currentPointLon,
       Se.Set Beam.discountAmount discountAmount,
@@ -122,6 +127,7 @@ instance FromTType' Beam.BookingUpdateRequest Domain.Types.BookingUpdateRequest.
         Domain.Types.BookingUpdateRequest.BookingUpdateRequest
           { bapBookingUpdateRequestId = bapBookingUpdateRequestId,
             bookingId = Kernel.Types.Id.Id bookingId,
+            changeType = changeType,
             createdAt = createdAt,
             currentPointLat = currentPointLat,
             currentPointLon = currentPointLon,
@@ -156,6 +162,7 @@ instance ToTType' Beam.BookingUpdateRequest Domain.Types.BookingUpdateRequest.Bo
     Beam.BookingUpdateRequestT
       { Beam.bapBookingUpdateRequestId = bapBookingUpdateRequestId,
         Beam.bookingId = Kernel.Types.Id.getId bookingId,
+        Beam.changeType = changeType,
         Beam.createdAt = createdAt,
         Beam.currentPointLat = currentPointLat,
         Beam.currentPointLon = currentPointLon,

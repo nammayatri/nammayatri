@@ -32,6 +32,7 @@ import qualified API.Types.ProviderPlatform.Management.CancellationConsequence a
 import qualified Data.Text as Text
 import qualified Domain.Types.CancellationConsequenceMatrix as DCCM
 import qualified Domain.Types.Common as DTC
+import qualified Domain.Types.ConsequenceCollectionMode as CollectionMode
 import qualified Domain.Types.Extra.CancellationConsequenceMatrix as DExtra
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -140,12 +141,10 @@ buildRow merchantId merchantOpCityId rowId apiRow = do
     fromMaybeM (InvalidRequest $ "Invalid tripCategory: " <> tc) (readMaybe (Text.unpack tc) :: Maybe DTC.TripCategory)
   scheduledAcceptanceMode <- forM apiRow.scheduledAcceptanceMode $ \sam ->
     fromMaybeM (InvalidRequest $ "Invalid scheduledAcceptanceMode: " <> sam) (readMaybe (Text.unpack sam) :: Maybe DRide.ScheduledAcceptanceMode)
-  vehicleServiceTier <- forM apiRow.vehicleServiceTier $ \st ->
-    fromMaybeM (InvalidRequest $ "Invalid vehicleServiceTier: " <> st) (readMaybe (Text.unpack st) :: Maybe DTC.ServiceTierType)
   area <- forM apiRow.area $ \a ->
     fromMaybeM (InvalidRequest $ "Invalid area: " <> a) (readMaybe (Text.unpack a) :: Maybe SL.Area)
   collectionMode <- forM apiRow.collectionMode $ \cm ->
-    fromMaybeM (InvalidRequest $ "Invalid collectionMode: " <> cm) (readMaybe (Text.unpack cm) :: Maybe DCCM.ConsequenceCollectionMode)
+    fromMaybeM (InvalidRequest $ "Invalid collectionMode: " <> cm) (readMaybe (Text.unpack cm) :: Maybe CollectionMode.ConsequenceCollectionMode)
   whenJust apiRow.faultRule $ \ruleName -> do
     registered <- CancellationConsequence.isRegisteredFaultRule ruleName
     unless registered $ throwError (InvalidRequest $ "faultRule '" <> ruleName <> "' is not an active entry of the global fault-rule registry — register it first via /registry/upsert")
@@ -184,7 +183,8 @@ buildRow merchantId merchantOpCityId rowId apiRow = do
         tripCategory = tripCategory,
         scheduledAcceptanceMode = scheduledAcceptanceMode,
         isAutoAccepted = apiRow.isAutoAccepted,
-        vehicleServiceTier = vehicleServiceTier,
+        vehicleServiceTier = apiRow.vehicleServiceTier,
+        cohortJourneyMappingId = ID.cast <$> apiRow.cohortJourneyMappingId,
         area = area,
         paymentInstrument = paymentInstrument,
         minDriverRating = apiRow.minDriverRating,
@@ -232,6 +232,7 @@ validateRow merchantOpCityId mbSelfId row =
         && a.scheduledAcceptanceMode == b.scheduledAcceptanceMode
         && a.isAutoAccepted == b.isAutoAccepted
         && a.vehicleServiceTier == b.vehicleServiceTier
+        && a.cohortJourneyMappingId == b.cohortJourneyMappingId
         && a.area == b.area
         && a.paymentInstrument == b.paymentInstrument
     ambiguousTimeBounds a b =
@@ -342,7 +343,8 @@ toListItem row =
             tripCategory = show <$> row.tripCategory,
             scheduledAcceptanceMode = show <$> row.scheduledAcceptanceMode,
             isAutoAccepted = row.isAutoAccepted,
-            vehicleServiceTier = show <$> row.vehicleServiceTier,
+            vehicleServiceTier = row.vehicleServiceTier,
+            cohortJourneyMappingId = ID.cast <$> row.cohortJourneyMappingId,
             area = show <$> row.area,
             paymentInstrument = show <$> row.paymentInstrument,
             minDriverRating = row.minDriverRating,

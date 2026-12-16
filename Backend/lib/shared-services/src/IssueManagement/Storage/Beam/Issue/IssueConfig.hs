@@ -36,6 +36,7 @@ data IssueConfigT f = IssueConfigT
     onIssueCloseMsgs :: B.C f [Text],
     allowedLookupEndpoints :: B.C f (Maybe [Text]),
     shouldSyncStatusWithTicketService :: B.C f Bool,
+    issueListMaxAgeDays :: B.C f (Maybe Int),
     createdAt :: B.C f UTCTime,
     updatedAt :: B.C f UTCTime
   }

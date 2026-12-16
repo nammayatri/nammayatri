@@ -78,6 +78,11 @@ findByIdentifierAndMerchant identifier merchantId = do findOneWithKV [Se.And [Se
 setIsNewFalse :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 setIsNewFalse isNew id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.isNew isNew, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateClientFeatures :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe [Kernel.Prelude.Text] -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateClientFeatures clientFeatures id = do
+  _now <- getCurrentTime
+  updateOneWithKV [Se.Set Beam.clientFeatures clientFeatures, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateClientId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateClientId clientId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.clientId clientId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
@@ -123,6 +128,7 @@ updateByPrimaryKey (Domain.Types.Person.Person {..}) = do
       Se.Set Beam.clientModelName (clientDevice <&> Kernel.Types.Version.deviceModel),
       Se.Set Beam.clientOsType (clientDevice <&> Kernel.Types.Version.deviceType),
       Se.Set Beam.clientOsVersion (clientDevice <&> Kernel.Types.Version.deviceVersion),
+      Se.Set Beam.clientFeatures clientFeatures,
       Se.Set Beam.clientId clientId,
       Se.Set Beam.clientSdkVersion (fmap Kernel.Utils.Version.versionToText clientSdkVersion),
       Se.Set Beam.cloudType cloudType,

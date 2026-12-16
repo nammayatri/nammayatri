@@ -35,10 +35,12 @@ import qualified "this" API.Types.Dashboard.RideBooking.Driver as Common
 import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as Common
 import Control.Applicative ((<|>))
 import qualified Dashboard.Common
+import qualified Dashboard.Common.VehicleOwnership as DVO
 import qualified Data.Map as M
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.Dashboard.Fleet.Driver as Driver
+import qualified Domain.Action.Dashboard.Fleet.RegistrationV2 as DRegV2
 import qualified Domain.Action.Internal.DriverMode as DDriverMode
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import Domain.Types.AadhaarCard
@@ -59,14 +61,18 @@ import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.Feedback as DFeedback
 import qualified Domain.Types.FleetDriverAssociation as FDA
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Image (Image)
 import qualified Domain.Types.Invoice as INV
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
 import qualified Domain.Types.Rating as DRating
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
+import qualified Domain.Types.VehicleCategory as DVCategory
 import Domain.Types.VehicleRegistrationCertificate
 import qualified Domain.Types.VehicleRegistrationCertificate as DVehicleRegistrationCertificate (VehicleRegistrationCertificateE (..))
 import qualified Domain.Types.VehicleServiceTier as DVST
@@ -93,8 +99,10 @@ import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.CancellationRate as SCR
 import qualified SharedLogic.DriverFee as SLDriverFee
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.Finance.PostpaidFeeInvoice as PostpaidFeeInvoice
 import qualified SharedLogic.Finance.Wallet as FWallet
 import qualified SharedLogic.FleetDriverSettings as FDS
@@ -513,31 +521,33 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   merchantOperatingCity <- CQMOC.findById person.merchantOperatingCityId
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
   driverStats <- runInReplica $ QDriverStats.findById person.id >>= fromMaybeM DriverInfoNotFound
+  -- What ops see: the driver's rows with the fleet's and campaigns' locks applied.
+  mbWithLocks <- forM vehicle $ \v -> DPLocks.withPreferenceLocks person.merchantOperatingCityId (DPLocks.DriverRecords person info v)
+  let mbLocked = snd <$> mbWithLocks
+      mbLocks = fst <$> mbWithLocks
   selectedServiceTiers <-
-    maybe
-      (pure [])
-      ( \v ->
-          v.selectedServiceTiers `forM` \serviceTierType -> do
-            let mbServiceTier = find (\vst -> vst.serviceTierType == serviceTierType) cityVehicleServiceTiers
-            return $ maybe (show serviceTierType) (.name) mbServiceTier
-      )
-      vehicle
+    forM (maybe [] (.selectedServiceTiers) mbLocked) $ \serviceTierType -> do
+      let mbServiceTier = find (\vst -> vst.serviceTierType == serviceTierType) cityVehicleServiceTiers
+      return $ maybe (show serviceTierType) (.name) mbServiceTier
   whenJust vehicle $ \v -> do
     transporterConfig <-
       getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
         >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
     fork "backfillSelectedServiceTiers" $
-      VST.backfillSelectedServiceTiers v.selectedServiceTiers v info transporterConfig person.merchantOperatingCityId
+      VST.backfillSelectedServiceTiers (ownValue v.selectedServiceTiers) v info transporterConfig person.merchantOperatingCityId
   let serviceTierACThresholds =
         map
           (\DVST.VehicleServiceTier {..} -> airConditionedThreshold)
           (filter (\v -> maybe False (\veh -> veh.variant `elem` v.allowedVehicleVariant) vehicle) cityVehicleServiceTiers)
   let isACAllowedForDriver = checkIfACAllowedForDriver info (catMaybes serviceTierACThresholds)
-  let isVehicleACWorking = maybe False (\v -> v.airConditioned /= Just False) vehicle
+  let isVehicleACWorking = maybe False (\locked -> locked.airConditioned /= Just False) mbLocked
   cancellationData <- SCR.getCancellationRateData person.merchantOperatingCityId person.id
-  mbActiveFda <- B.runInReplica $ QFleetDriver.findByDriverId person.id True
+  -- The locks already read a fleet driver's link and their fleet's lock row: reuse them.
+  mbActiveFda <- maybe (B.runInReplica $ QFleetDriver.findByDriverId person.id True) (pure . Just) (mbLocks >>= (.fleetAssociation))
+  mbLockedFda <- maybe (DPLocks.lockCashRide info mbActiveFda) (\locks -> pure (DPLocks.withLockedCashRide locks <$> mbActiveFda)) mbLocks
   now <- getCurrentTime
   mbActiveFleetOwnerInfo <- maybe (pure Nothing) (\fda -> B.runInReplica $ QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) mbActiveFda
+  driverFleetType <- QFleetDriver.findDriverFleetType info
   activeFleetInfo <- case mbActiveFda of
     Nothing -> pure Nothing
     Just fda -> do
@@ -547,7 +557,8 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
     Just _ -> pure activeFleetInfo
     Nothing -> do
       allFdas <- B.runInReplica $ QFleetDriver.findAllByDriverIdWithStatus person.id
-      case listToMaybe allFdas of
+      mbFda <- maybe (B.runInReplica $ QFleetDriver.findLastEndedByDriverId person.id) (pure . Just) (listToMaybe allFdas)
+      case mbFda of
         Nothing -> pure Nothing
         Just fda -> do
           fleetOwner <- B.runInReplica $ QPerson.findById (Id fda.fleetOwnerId) >>= fromMaybeM (PersonDoesNotExist fda.fleetOwnerId)
@@ -568,7 +579,8 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   let bankIfsc' = mbBankAccount >>= (.ifscCode)
   let bankVerificationStatus' = mbBankAccount <&> mkBankVerificationStatus
   mbIdentityInfo <- B.runInReplica $ QDII.findByDriverId person.id
-  let courtRecord' = (mbIdentityInfo >>= (.courtRecord)) <&> \cr -> Common.CourtRecordResult {result = cr.result, errorMessage = cr.errorMessage}
+  let mbCompanyOwnership = QFleetDriver.companyOwnershipWith info mbActiveFda mbActiveFleetOwnerInfo
+  let courtRecord' = (mbIdentityInfo >>= (.courtRecord)) <&> \cr -> Common.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage}
   let tdsApplicableFlag' = case mbActiveFda of
         Just _ -> isJust (mbActiveFleetOwnerInfo >>= (.tdsRate))
         Nothing -> isJust driverInfo.tdsRate
@@ -586,7 +598,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         clientVersion = person.clientSdkVersion,
         enabled = info.enabled,
         blocked = info.blocked,
-        blockedReason = info.blockedReason,
+        blockedReason = textAsReceived <$> info.blockedReason,
         blockLiftTime = info.blockExpiryTime,
         verified = info.verified,
         subscribed = info.subscribed,
@@ -594,9 +606,9 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         canDowngradeToSedan = info.canDowngradeToSedan,
         canDowngradeToHatchback = info.canDowngradeToHatchback,
         canDowngradeToTaxi = info.canDowngradeToTaxi,
-        canSwitchToRental = info.canSwitchToRental,
-        canSwitchToInterCity = info.canSwitchToInterCity,
-        canSwitchToIntraCity = info.canSwitchToIntraCity,
+        canSwitchToRental = maybe (ownValue info.canSwitchToRental) (.canSwitchToRental) mbLocked,
+        canSwitchToInterCity = maybe (ownValue info.canSwitchToInterCity) (.canSwitchToInterCity) mbLocked,
+        canSwitchToIntraCity = maybe (ownValue info.canSwitchToIntraCity) (.canSwitchToIntraCity) mbLocked,
         isPetModeEnabled = Just info.isPetModeEnabled,
         tripDistanceMinThreshold = info.tripDistanceMinThreshold,
         tripDistanceMaxThreshold = info.tripDistanceMaxThreshold,
@@ -617,7 +629,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         totalAcRestrictionUnblockCount = info.acRestrictionLiftCount,
         lastACStatusCheckedAt = info.lastACStatusCheckedAt,
         currentACStatus = isACAllowedForDriver && isVehicleACWorking,
-        downgradeReason = vehicle >>= (.downgradeReason),
+        downgradeReason = textAsReceived <$> (vehicle >>= (.downgradeReason)),
         assignedCount = (.assignedCount) <$> cancellationData,
         cancelledCount = (.cancelledCount) <$> cancellationData,
         cancellationRate = (.cancellationRate) <$> cancellationData,
@@ -645,6 +657,9 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         lastOfflineTime = info.lastOfflineTime,
         drunkAndDriveViolationCount,
         onboardingAs = castOnboardingAs <$> info.onboardingAs,
+        onboardingType = Just (show (QFleetDriver.driverOnboardingType info driverFleetType)),
+        fleetType = DRegV2.castFleetTypeToDomain <$> driverFleetType,
+        companyOwnership = DCommon.castDriverCompanyOwnership <$> mbCompanyOwnership,
         activeFleetInfo,
         recentFleetInfo,
         operatorInfo,
@@ -659,7 +674,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         courtRecord = courtRecord',
         approved = driverInfo.approved,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInfo.disabledReasonFlag,
-        enableCashRide = Just $ QFleetDriver.effectiveEnableCashRide now info.enableCashRide mbActiveFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
+        enableCashRide = Just $ QFleetDriver.effectiveEnableCashRide now (ownValue info.enableCashRide) mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
         specialLocWarriorInfo =
           Common.SpecialLocWarriorInfo
             { isSpecialLocWarrior = driverInfo.isSpecialLocWarrior,
@@ -683,7 +698,10 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
             isActive = maybe False (.isActive) mbFda,
             isAssociated = maybe False (\fda -> maybe False (> now) fda.associatedTill) mbFda,
             associatedTill = mbFda >>= (.associatedTill),
-            requestReason = mbFda >>= (.requestReason)
+            requestReason = mbFda >>= (.requestReason),
+            responseReason = mbFda >>= (.responseReason),
+            requestedBy = DCommon.castRequestedBy . QFleetDriver.fleetLinkRequestedBy <$> mbFda,
+            consentGiven = mbFda >>= QFleetDriver.fleetConsentGiven
           }
 
     castOnboardingAs :: DI.OnboardingAs -> Common.OnboardingAs
@@ -745,8 +763,8 @@ buildDriverFeedbackAPIEntity feedbacks ratings =
                         Common.DriverFeedbackAPIEntity
                           { rideId = cast rideId,
                             createdAt = getField @"createdAt" (firstFb :: DFeedback.Feedback),
-                            feedbackText = feedbackText,
-                            feedbackDetails = mbRatingDetails
+                            feedbackText = textAsReceived <$> feedbackText,
+                            feedbackDetails = textAsReceived <$> mbRatingDetails
                           }
                    in if hasContent feedbackText mbRatingDetails
                         then Just entity
@@ -765,7 +783,7 @@ buildDriverFeedbackAPIEntity feedbacks ratings =
                         { rideId = cast (DRating.rideId rating),
                           createdAt = DRating.createdAt rating,
                           feedbackText = Nothing,
-                          feedbackDetails = Just details
+                          feedbackDetails = Just (textAsReceived details)
                         }
                 _ -> Nothing
           )
@@ -790,6 +808,7 @@ buildBlockedListAPIEntity DTDBT.DriverBlockTransactions {..} =
   Common.DriverBlockTransactions
     { blockedBy = show blockedBy,
       blockReasonFlag = show <$> blockReasonFlag,
+      blockReason = textAsReceived <$> blockReason,
       actionType = toCommonActionType <$> actionType,
       ..
     }
@@ -800,15 +819,16 @@ toCommonActionType = \case
   DTDBT.UNBLOCK -> Common.UNBLOCK
 
 buildRCAssociationAPIEntity ::
-  EncFlow m r =>
+  (EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
   (DriverRCAssociation, VehicleRegistrationCertificate) ->
   m Common.DriverRCAssociationAPIEntity
-buildRCAssociationAPIEntity (DriverRCAssociation {..}, vehicleRC) = do
-  details <- buildVehicleRCAPIEntity vehicleRC
-  pure Common.DriverRCAssociationAPIEntity {..}
+buildRCAssociationAPIEntity (dra, vehicleRC) = do
+  dims <- rcDims dra.driverId vehicleRC
+  details <- buildVehicleRCAPIEntity dims vehicleRC
+  pure Common.DriverRCAssociationAPIEntity {associatedOn = dra.associatedOn, associatedTill = dra.associatedTill, isRcActive = dra.isRcActive, details}
 
-buildVehicleRCAPIEntity :: EncFlow m r => VehicleRegistrationCertificate -> m Common.VehicleRegistrationCertificateAPIEntity
-buildVehicleRCAPIEntity VehicleRegistrationCertificate {..} = do
+buildVehicleRCAPIEntity :: EncFlow m r => (Maybe DVO.VehicleOwnership, Maybe DFO.VehicleType) -> VehicleRegistrationCertificate -> m Common.VehicleRegistrationCertificateAPIEntity
+buildVehicleRCAPIEntity (ownership, rcVehicleTypeDim) VehicleRegistrationCertificate {..} = do
   certificateNumber' <- decrypt certificateNumber
   pure
     Common.VehicleRegistrationCertificateAPIEntity
@@ -817,6 +837,8 @@ buildVehicleRCAPIEntity VehicleRegistrationCertificate {..} = do
         certificateNumber = certificateNumber',
         verificationStatus = castVerificationStatus verificationStatus,
         vehicleVariant = DCommon.castVehicleVariantDashboard vehicleVariant,
+        vehicleOwnership = ownership,
+        vehicleType = DCommon.castDriverVehicleType <$> rcVehicleTypeDim,
         ..
       }
 
@@ -1008,7 +1030,18 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
   let createRCInput = createRCInputFromVehicle req mbFleetOwnerId
       expiryFailures = getExpiryFailures transporterConfig createRCInput now
       allFailures = failures <> expiryFailures
-  mbNewRC <- buildRC merchant.id merchantOpCityId createRCInput allFailures
+  rcConfig <-
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = maybe personId Id mbFleetOwnerId,
+            docsRequired = DocConfigs.Vehicle,
+            documentType = Just ODC.VehicleRegistrationCertificate,
+            vehicleCategory = Just (fromMaybe DVCategory.CAR createRCInput.vehicleCategory)
+          }
+      >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show ODC.VehicleRegistrationCertificate))
+  mbNewRC <- buildRC merchant.id merchantOpCityId rcConfig createRCInput allFailures
   case mbNewRC of
     Just builtRC -> do
       let newRC = builtRC {DVehicleRegistrationCertificate.verified = Just True, DVehicleRegistrationCertificate.approved = Just True} :: VehicleRegistrationCertificate

@@ -75,6 +75,7 @@ module Domain.Action.Dashboard.Management.Merchant
     getMerchantConfigVendorSplitDetailsList,
     getMerchantConfigSubscriptionConfigList,
     postMerchantConfigOperatingCityWhiteList,
+    getMerchantConfigOperatingCityWhiteListList,
     postMerchantConfigAllowedDestinationStates,
     getMerchantConfigAllowedDestinationStates,
     postMerchantConfigMerchantCreate,
@@ -148,6 +149,7 @@ import qualified Domain.Types.FarePolicy.FarePolicyInterCityDetailsPricingSlabs 
 import qualified Domain.Types.FarePolicy.FarePolicyRentalDetails.FarePolicyRentalDetailsDistanceBuffer as FPRDDB
 import qualified Domain.Types.FarePolicy.FarePolicyRentalDetails.FarePolicyRentalDetailsPricingSlabs as FPRDPS
 import qualified Domain.Types.FareProduct as DFareProduct
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Geometry as DGEO
 import qualified Domain.Types.GoHomeConfig as DGoHomeConfig
 import qualified Domain.Types.LeaderBoardConfigs as DLC
@@ -228,7 +230,7 @@ import qualified MerchantDocuments.Domain.Action.UI.MerchantDocument as SMD
 import qualified MerchantDocuments.Domain.Types.MerchantDocument as DMD
 import qualified Registry.Beckn.Interface as RegistryIF
 import qualified Registry.Beckn.Interface.Types as RegistryT
-import SharedLogic.Allocator (AggregatedCommissionInvoiceCreationJobData, AllocatorJobType (..), BadDebtCalculationJobData, CalculateDriverFeesJobData, CongestionChargeCalculationRequestJobData, DriverReferralPayoutJobData, IffcoTokioInsuranceJobData, MaterialiseSharedRunsJobData (..), MigratePendingDuesToWalletJobData (..), RetryAutopayCollectionJobData, ScheduledBatchPayoutJobData, SendLegalPolicyNotificationJobData (..), SupplyDemandRequestJobData)
+import SharedLogic.Allocator (AggregatedCommissionInvoiceCreationJobData, AllocatorJobType (..), BadDebtCalculationJobData, CalculateDriverFeesJobData, CongestionChargeCalculationRequestJobData, DriverReferralPayoutJobData, IffcoTokioInsuranceJobData, MigratePendingDuesToWalletJobData (..), RetryAutopayCollectionJobData, ScheduledBatchPayoutJobData, SendLegalPolicyNotificationJobData (..), SupplyDemandRequestJobData)
 import qualified SharedLogic.Allocator as Fields
 import SharedLogic.Allocator.Jobs.FarePolicy.DeleteUnreferencedFarePolicies (scheduleDeleteUnreferencedFarePolicies)
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPool.Config as DriverPool
@@ -236,8 +238,9 @@ import qualified SharedLogic.Allocator.Jobs.Wallet.MigratePendingDues as WalletD
 import qualified SharedLogic.DashboardAlert as SDA
 import qualified SharedLogic.DriverFee as SDF
 import qualified SharedLogic.DriverOnboarding as SDO
+import SharedLogic.Finance.Prepaid (counterpartyDriver)
 import qualified SharedLogic.Finance.Wallet as Wallet
-import SharedLogic.Finance.WalletAccount (isMinBalanceEnforced, isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isMinBalanceEnforced)
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.Merchant as SMerchant
 import qualified SharedLogic.Payment as SPayment
@@ -275,6 +278,7 @@ import qualified Storage.CachedQueries.PlanTranslation as SCQPT
 import qualified Storage.CachedQueries.SubscriptionConfig as CQSC
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.CachedQueries.VendorSplitDetails as CQVSD
+import qualified Storage.CachedQueries.WhiteListOrg as CQWLO
 import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.DriverPoolConfig (DriverPoolConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
@@ -537,6 +541,7 @@ postMerchantConfigCommonUpdate merchantShortId opCity req = do
                      minLeadTime = maybe config.scheduledRideConfig.minLeadTime (.value) req.scheduledRideMinLeadTime,
                      maxLeadTime = maybe config.scheduledRideConfig.maxLeadTime (.value) req.scheduledRideMaxLeadTime,
                      enableScheduledRideActivationChecks = config.scheduledRideConfig.enableScheduledRideActivationChecks,
+                     activationCheckTripCategories = config.scheduledRideConfig.activationCheckTripCategories,
                      driverActivationWindow = config.scheduledRideConfig.driverActivationWindow,
                      scheduledRideVisibilityStages = visibilityStages,
                      enableScheduledRidePenaltyOrReward = config.scheduledRideConfig.enableScheduledRidePenaltyOrReward,
@@ -712,14 +717,6 @@ postMerchantSchedulerTrigger merchantShortId opCity req = do
           case jobData' of
             Just jobData -> do
               createJobIn @_ @'SendLegalPolicyNotification (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) diffTimeS (jobData :: SendLegalPolicyNotificationJobData)
-              pure Success
-            Nothing -> throwError $ InternalError "invalid job data"
-        -- the shared-run engine's daily clock for one city; it re-arms itself, so this is fired once per city
-        Just Common.MaterialiseSharedRunsTrigger -> do
-          let jobData' = decodeFromText jobDataRaw :: Maybe MaterialiseSharedRunsJobData
-          case jobData' of
-            Just jobData -> do
-              createJobIn @_ @'MaterialiseSharedRuns (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) diffTimeS (jobData :: MaterialiseSharedRunsJobData)
               pure Success
             Nothing -> throwError $ InternalError "invalid job data"
         _ -> throwError $ InternalError "invalid job name"
@@ -1223,7 +1220,7 @@ getMerchantConfigOnboardingDocument :: ShortId DM.Merchant -> Context.City -> Ma
 getMerchantConfigOnboardingDocument merchantShortId opCity mbReqDocumentType mbCategory = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory}) Nothing
+  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing
   pure $ mkDocumentVerificationConfigRes <$> configs
 
 mkDocumentVerificationConfigRes :: DVC.DocumentVerificationConfig -> Common.DocumentVerificationConfigItem
@@ -1334,6 +1331,12 @@ castDDocumentType = \case
   DVC.LegalEntityCompanyDetails -> Common.LegalEntityCompanyDetails
   DVC.TermsAndConditions -> Common.TermsAndConditions
   DVC.LedgerAdjustmentProof -> Common.LedgerAdjustmentProof
+  DVC.BusinessAgreement -> Common.BusinessAgreement
+  DVC.RoadTax -> Common.RoadTax
+  DVC.SpeedLimiter -> Common.SpeedLimiter
+  DVC.ChallanStatus -> Common.ChallanStatus
+  DVC.ApplicantAadhaar -> Common.ApplicantAadhaar
+  DVC.DriverAadhaar -> Common.DriverAadhaar
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentUpdate ::
@@ -1348,7 +1351,7 @@ postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity reqDocumentTyp
   merchant <- findMerchantByShortId merchantShortId
   let documentType = castDocumentType reqDocumentType
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
+  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
   let updConfig =
         config{DVC.checkExtraction = maybe config.checkExtraction (.value) req.checkExtraction,
                DVC.checkExpiry = maybe config.checkExpiry (.value) req.checkExpiry,
@@ -1455,6 +1458,12 @@ castDocumentType = \case
   Common.LegalEntityCompanyDetails -> DVC.LegalEntityCompanyDetails
   Common.TermsAndConditions -> DVC.TermsAndConditions
   Common.LedgerAdjustmentProof -> DVC.LedgerAdjustmentProof
+  Common.BusinessAgreement -> DVC.BusinessAgreement
+  Common.RoadTax -> DVC.RoadTax
+  Common.SpeedLimiter -> DVC.SpeedLimiter
+  Common.ChallanStatus -> DVC.ChallanStatus
+  Common.ApplicantAadhaar -> DVC.ApplicantAadhaar
+  Common.DriverAadhaar -> DVC.DriverAadhaar
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentCreate ::
@@ -1469,10 +1478,15 @@ postMerchantConfigOnboardingDocumentCreate merchantShortId opCity reqDocumentTyp
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let documentType = castDocumentType reqDocumentType
-  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory}) Nothing
+  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing
   whenJust mbConfig $ \_ -> throwError (DocumentVerificationConfigAlreadyExists merchantOpCityId.getId $ show documentType)
   newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId documentType req
-  _ <- CQDVC.create newConfig
+  isBackfilled <- any ((== DFO.FleetOnboarding DFO.AnyFleet) . (.onboardingType)) <$> QDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId
+  if isBackfilled
+    then do
+      CQDVC.create newConfig {DVC.applicableTo = DVC.INDIVIDUAL}
+      CQDVC.create newConfig {DVC.onboardingType = DFO.FleetOnboarding DFO.AnyFleet, DVC.applicableTo = DVC.FLEET}
+    else CQDVC.create newConfig
   -- We should clear cache here, because cache contains list of all configs for current merchantId
   CQDVC.clearCache merchantOpCityId
   logTagInfo "dashboard -> postMerchantConfigOnboardingDocumentCreate : " $ show merchant.id <> "documentType : " <> show documentType
@@ -1490,6 +1504,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
   pure
     DVC.DocumentVerificationConfig
       { aiImageVerificationEnabled = Nothing,
+        onboardingType = DFO.individualBaseOnboardingType,
         merchantId = merchantId,
         merchantOperatingCityId = merchantOpCityId,
         vehicleClassCheckType = castVehicleClassCheckType vehicleClassCheckType,
@@ -1528,6 +1543,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
         documentOnboardingStage = SDO.castDocumentOnboardingStageFromCommon <$> documentOnboardingStage,
         isDefaultVerifiedOnManualVerification = Nothing,
         allowNonTransportVehicle = Nothing,
+        permitType = Just DVC.NONE,
         ..
       }
   where
@@ -1744,6 +1760,7 @@ getAllBaseFaresFromFarePolicy fp = case fp.farePolicyDetails of
   FarePolicy.RentalDetails d -> [d.baseFare]
   FarePolicy.InterCityDetails d -> [d.baseFare]
   FarePolicy.AmbulanceDetails d -> (.baseFare) <$> NE.toList d.slabs
+  FarePolicy.SharedRouteDetails d -> [d.baseFare, d.seatBaseFare]
 
 postMerchantConfigFarePolicyUpdate :: ShortId DM.Merchant -> Context.City -> Id Common.FarePolicy -> Common.UpdateFarePolicyReq -> Flow APISuccess
 postMerchantConfigFarePolicyUpdate _ _ reqFarePolicyId req = do
@@ -1798,6 +1815,7 @@ postMerchantConfigFarePolicyUpdate _ _ reqFarePolicyId req = do
         FarePolicy.RentalDetails _ -> pure fPDetails
         FarePolicy.InterCityDetails _ -> pure fPDetails
         FarePolicy.AmbulanceDetails _ -> pure fPDetails
+        FarePolicy.SharedRouteDetails _ -> pure fPDetails
 
     mkUpdatedFPProgressiveDetails FarePolicy.FPProgressiveDetails {..} = do
       FarePolicy.FPProgressiveDetails
@@ -2321,6 +2339,7 @@ getMerchantConfigFarePolicyDetails _ _ reqFarePolicyId = do
         FarePolicy.RentalDetails _ -> ("Rental", Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
         FarePolicy.InterCityDetails _ -> ("InterCity", Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
         FarePolicy.AmbulanceDetails _ -> ("Ambulance", Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
+        FarePolicy.SharedRouteDetails _ -> ("SharedRoute", Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
   pure
     Common.FarePolicyDetailsResp
       { id = cast farePolicy.id,
@@ -2520,6 +2539,7 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
             FarePolicy.RentalDetails _ -> "Rental"
             FarePolicy.InterCityDetails _ -> "InterCity"
             FarePolicy.AmbulanceDetails _ -> "Ambulance"
+            FarePolicy.SharedRouteDetails _ -> "SharedRoute"
 
           -- Extract congestion charge multiplier info
           (congestionMultiplierVal, includeBaseFare) = case farePolicy.congestionChargeMultiplier of
@@ -2737,6 +2757,8 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
                   length driverExtraFeeBoundsList,
                   length perMinSections
                 ]
+            -- the shared-route detail is one row; the CSV carries none of its fields (it is set through the fare policy API)
+            FarePolicy.SharedRouteDetails _ -> maximum [1, length driverExtraFeeBoundsList]
             FarePolicy.RentalDetails _ ->
               maximum
                 [ 1,
@@ -3509,6 +3531,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
 
       farePolicyDetails <-
         case farePolicyType of
+          FarePolicy.SharedRoute -> throwError $ InvalidRequest ("Shared route fare policies are set through the fare policy API, not the CSV, at row: " <> show idx)
           FarePolicy.Progressive -> do
             baseDistance :: Meters <- readCSVField idx row.baseDistance "Base Distance"
             baseFare :: HighPrecMoney <- readCSVField idx row.baseFare "Base Fare"
@@ -3836,6 +3859,7 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
             poolingMode = request.poolingMode <|> (mbExistingSpLoc >>= (.poolingMode)),
             queueGeomGeoJson = request.queueGeom <|> (mbExistingSpLoc >>= (.queueGeomGeoJson)),
             skipQueue = mbExistingSpLoc >>= (.skipQueue),
+            isDriverSelectionEnabled = mbExistingSpLoc >>= (.isDriverSelectionEnabled),
             ..
           }
 
@@ -4460,7 +4484,13 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
     baseRequestedCityMerchant.id
     baseOperatingCityId
 
-  pure $ Common.CreateMerchantOperatingCityRes newMerchantOperatingCityId.getId
+  pure $
+    Common.CreateMerchantOperatingCityRes
+      { cityId = newMerchantOperatingCityId.getId,
+        merchantId = newMerchantId.getId,
+        subscriberId = targetMerchant.subscriberId.getShortId,
+        uniqueKeyId = targetMerchant.uniqueKeyId
+      }
   where
     getCityStdCode newCity mbCityStdCode = do
       mbMerchantOperatingCity <- CQMOC.findByCity newCity
@@ -5197,34 +5227,74 @@ postMerchantPayoutConfigUpdate merchantShortId city req = do
 -- provider side changes here
 postMerchantConfigOperatingCityWhiteList :: ShortId DM.Merchant -> Context.City -> Common.WhiteListOperatingCityReq -> Flow Common.WhiteListOperatingCityRes
 postMerchantConfigOperatingCityWhiteList _ _ req = do
-  let merchantId = req.bppMerchantId
-      merchantOperatingCityId = req.bppMerchantOperatingCityId
-      bapSubId = req.bapSubscriberId
-      bapUniqueKeyId = req.bapUniqueKeyId
-      bppDomain = req.bppSubscriberDomain
+  merchantId <- fromMaybeM (InvalidRequest "bppMerchantId is required for driver side whitelisting") req.bppMerchantId
+  merchantOperatingCityId <- fromMaybeM (InvalidRequest "bppMerchantOperatingCityId is required for driver side whitelisting") req.bppMerchantOperatingCityId
+  bapSubId <- fromMaybeM (InvalidRequest "bapSubscriberId is required for driver side whitelisting") req.bapSubscriberId
+  let bppDomain = req.bppSubscriberDomain
+      source = fromMaybe Common.Internal req.source
+      action = fromMaybe Common.WhiteList req.action
+  mbBapUniqueKeyId <- case (source, action) of
+    (Common.Internal, Common.CreateNew) -> Just <$> fromMaybeM (InvalidRequest "bapUniqueKeyId is required for driver side whitelisting") req.bapUniqueKeyId
+    _ -> pure Nothing
+  validateWhiteListMerchantAndCity (Id merchantId) (Id merchantOperatingCityId)
   now <- getCurrentTime
-  nyRegistryBaseUrl <- asks (.nyRegistryUrl)
   whiteListOrgId <- generateGUID
   let whiteListOrgReq = WLO.WhiteListOrg {domain = bppDomain, id = whiteListOrgId, merchantId = Id merchantId, merchantOperatingCityId = Id merchantOperatingCityId, subscriberId = bapSubId, supportedBecknProtocols = Nothing, createdAt = now, updatedAt = now}
-      -- enableOneShotAssign deliberately Nothing at onboarding: the one-shot assignment
-      -- fast path is opted in per subscriber during rollout, never by default.
-      valueAddNpReq = VNP.ValueAddNP {enabled = True, subscriberId = bapSubId.getShortId, enableOneShotAssign = Nothing, createdAt = now, updatedAt = now}
-      registryMapFallbackReq = RMF.RegistryMapFallback {registryUrl = nyRegistryBaseUrl, subscriberId = bapSubId.getShortId, uniqueId = bapUniqueKeyId}
-  existingWhiteListOrg <- QWLO.findBySubscriberIdDomainMerchantIdAndMerchantOperatingCityId bapSubId bppDomain (Id merchantId) (Id merchantOperatingCityId)
-  when (isNothing existingWhiteListOrg) $ QWLO.create whiteListOrgReq
-  SQVNP.findByPrimaryKey bapSubId.getShortId >>= \case
-    Just existing ->
-      unless existing.enabled $
-        SQVNP.updateByPrimaryKey existing {VNP.enabled = True, VNP.updatedAt = now}
-    Nothing -> SQVNP.create valueAddNpReq
-  existingRegistryMapFallback <- QRMF.findByPrimaryKey bapSubId.getShortId bapUniqueKeyId
-  when (isNothing existingRegistryMapFallback) $ QRMF.create registryMapFallbackReq
+  whiteListCount <- QWLO.countTotalSubscribers (Id merchantId) (Id merchantOperatingCityId)
+  let whiteListActive = whiteListCount > 0
+  when whiteListActive $ do
+    existingWhiteListOrg <- QWLO.findBySubscriberIdDomainMerchantIdAndMerchantOperatingCityId bapSubId bppDomain (Id merchantId) (Id merchantOperatingCityId)
+    when (isNothing existingWhiteListOrg) $ do
+      QWLO.create whiteListOrgReq
+      CQWLO.clearTotalSubscribersCache (Id merchantId) (Id merchantOperatingCityId)
+  when (source == Common.Internal) $ do
+    -- enableOneShotAssign deliberately Nothing at onboarding: the one-shot assignment
+    -- fast path is opted in per subscriber during rollout, never by default.
+    let valueAddNpReq = VNP.ValueAddNP {enabled = True, subscriberId = bapSubId.getShortId, enableOneShotAssign = Nothing, createdAt = now, updatedAt = now}
+    SQVNP.findByPrimaryKey bapSubId.getShortId >>= \case
+      Just existing ->
+        unless existing.enabled $
+          SQVNP.updateByPrimaryKey existing {VNP.enabled = True, VNP.updatedAt = now}
+      Nothing -> SQVNP.create valueAddNpReq
+  whenJust mbBapUniqueKeyId $ \bapUniqueKeyId -> do
+    nyRegistryBaseUrl <- asks (.nyRegistryUrl)
+    let registryMapFallbackReq = RMF.RegistryMapFallback {registryUrl = nyRegistryBaseUrl, subscriberId = bapSubId.getShortId, uniqueId = bapUniqueKeyId}
+    existingRegistryMapFallback <- QRMF.findByPrimaryKey bapSubId.getShortId bapUniqueKeyId
+    when (isNothing existingRegistryMapFallback) $ QRMF.create registryMapFallbackReq
   pure $
     Common.WhiteListOperatingCityRes
       { whiteListSuccess = True,
-        whiteListMessage = "Success",
+        whiteListMessage =
+          if whiteListActive
+            then "Success"
+            else "Success: no whitelist is active for this merchant and city, so all subscribers are already allowed; no whitelist entry added",
         whiteListError = Nothing
       }
+
+getMerchantConfigOperatingCityWhiteListList :: ShortId DM.Merchant -> Context.City -> Maybe Int -> Maybe Int -> Flow Common.WhiteListOrgListRes
+getMerchantConfigOperatingCityWhiteListList merchantShortId city mbLimit mbOffset = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOperatingCity <- CQMOC.findByMerchantIdAndCity merchant.id city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> ", city: " <> show city)
+  let limit = min 100 . max 1 $ fromMaybe 10 mbLimit
+      offset = max 0 $ fromMaybe 0 mbOffset
+  whiteListOrgs <- QWLO.findAllByMerchantIdAndMerchantOperatingCityIdWithLimitOffset merchant.id merchantOperatingCity.id limit offset
+  pure $ Common.WhiteListOrgListRes {list = map mkWhiteListOrgItem whiteListOrgs}
+  where
+    mkWhiteListOrgItem wlo =
+      Common.WhiteListOrgItem
+        { id = wlo.id.getId,
+          subscriberId = wlo.subscriberId.getShortId,
+          domain = wlo.domain,
+          merchantId = wlo.merchantId.getId,
+          merchantOperatingCityId = wlo.merchantOperatingCityId.getId,
+          createdAt = wlo.createdAt
+        }
+
+validateWhiteListMerchantAndCity :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
+validateWhiteListMerchantAndCity merchantId merchantOperatingCityId = do
+  merchantOperatingCity <- CQMOC.findById merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist merchantOperatingCityId.getId)
+  unless (merchantOperatingCity.merchantId == merchantId) $
+    throwError $ InvalidRequest $ "bppMerchantOperatingCityId " <> merchantOperatingCityId.getId <> " does not belong to bppMerchantId " <> merchantId.getId
 
 postMerchantConfigMerchantCreate :: ShortId DM.Merchant -> Context.City -> Common.CreateMerchantOperatingCityReqT -> Flow Common.CreateMerchantOperatingCityRes
 postMerchantConfigMerchantCreate = postMerchantConfigOperatingCityCreate
@@ -5365,7 +5435,7 @@ validateVehicleServiceTierUpdate merchantOpCityId existing req = do
   -- on in the effective config (any ConfigPilot patch applied).
   when (isJust existing.minWalletBalanceToGoOnline && isNothing newMinimum) $ do
     mbConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
-    minBalanceEnforced <- maybe (pure False) isMinBalanceEnforced mbConfig
+    minBalanceEnforced <- maybe (pure False) (isMinBalanceEnforced counterpartyDriver) mbConfig
     when minBalanceEnforced $ do
       tiers <- CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
       when (all (isNothing . (.minWalletBalanceToGoOnline)) (filter ((/= existing.id) . (.id)) tiers)) $
@@ -5964,7 +6034,7 @@ postMerchantConfigDriverWalletMigratePendingDues merchantShortId opCity = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   config <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  walletSubscriptionCity <- isWalletSubscriptionCity config
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity config
   unless walletSubscriptionCity $
     throwError $ InvalidRequest "Turn on subscriptionFromBalance for the city's driver wallet class (finance_account_config) and enableDriverWallet before moving pending dues"
   -- One migration per city at a time (the job releases the slot when it ends).

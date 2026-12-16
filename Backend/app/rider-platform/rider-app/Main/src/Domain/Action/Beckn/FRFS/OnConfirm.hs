@@ -163,7 +163,7 @@ validateRequest DOrder {..} = do
         whenJust mbBookingPayment $ \bookingPayment ->
           void $ SPayment.markRefundPendingAndSyncOrderStatus merchantId booking.riderId bookingPayment.paymentOrderId
       let updatedBooking = booking {Booking.bppOrderId = Just bppOrderId}
-      void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False Nothing updatedBooking
+      void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False False Nothing updatedBooking
       throwM $ InvalidRequest "Booking expired, initated cancel request"
     else return (merchant, booking, quoteCategories)
 
@@ -215,7 +215,7 @@ onConfirmFailure bapConfig ticketBooking = do
       whenJust mbBookingPayment $ \bookingPayment -> void $ SPayment.markRefundPendingAndSyncOrderStatus merchant.id ticketBooking.riderId bookingPayment.paymentOrderId
   -- enforceCap=False: this is a Technical cancellation, so it must not consume the rider's
   -- cancellation allowance (see ExternalBPP.CallAPI.Cancel).
-  void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False Nothing ticketBooking
+  void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False False Nothing ticketBooking
 
 onConfirm ::
   ( CacheFlow m r,
@@ -603,8 +603,9 @@ mkTicket ::
 mkTicket booking dTicket isTicketFree = do
   now <- getCurrentTime
   ticketId <- generateGUID
-  -- on_confirm should never make status inprogress, except for a bus SPOT_BOOKING (the passenger is already boarding, so the
-  -- ticket starts checked-in).
+  -- on_confirm should never make status inprogress, except for a bus SPOT_BOOKING: the passenger
+  -- is already boarding at booking time (no separate conductor scan), so the ticket should start
+  -- checked-in. castTicketStatus's existing BUS branch already turns checkInprogress=True into USED.
   let isSpotBookedBus = booking.vehicleType == Spec.BUS && fromMaybe False booking.isSpotBooking
   ticketStatus <- Utils.getTicketStatus booking isSpotBookedBus dTicket
   processedQrData <- processQRData dTicket.qrData

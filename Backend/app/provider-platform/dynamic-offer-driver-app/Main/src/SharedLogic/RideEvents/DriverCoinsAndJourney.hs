@@ -15,9 +15,11 @@
 -- | EndRide coins / incentive-journey side-effects.
 -- Invoked from kafka-consumers RIDE_EVENTS_CONSUMER (best-effort RideEndedEvent),
 -- not from the EndRide HTTP path, so EndRide latency is unaffected.
--- Same branching as the former EndRide fork: fraud block, metro/valid-ride counters,
--- user_cohort_mapping vs Incentive# / driverCoinsEvent. Journey eval is trip-category
--- agnostic (any valid ride); legacy coins remain DynamicOffer / OTP specific.
+--
+-- Fraud / same-rider coin block only gates legacy coin counters and driverCoinsEvent.
+-- Assigned incentive journeys (cash, NetOff earnings, MG/non-MG) still evaluate on every
+-- valid ride — coin fraud must not withhold journey progress or journey rewards.
+-- Journey eval is trip-category agnostic; legacy coins remain DynamicOffer / OTP specific.
 module SharedLogic.RideEvents.DriverCoinsAndJourney
   ( processRideEndedCoinsAndJourney,
   )
@@ -95,47 +97,54 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
   logDebug $ "RideEnded coins/journey MetroRideType : " <> show metroRideType
   dailyCoinsAlreadyBlocked <- isDriverCoinsBlockedForDay driverId
   let shouldBlockCoins = shouldFlagRiderForRepeatCustomerFraud || dailyCoinsAlreadyBlocked
-  if shouldBlockCoins
-    then blockDriverCoinsForToday driverId thresholdConfig.timeDiffFromUtc
-    else do
-      when (DCT.isMetroRideType metroRideType && validRideTaken) $ do
-        DC.incrementMetroRideCount driverId metroRideType expirationPeriod 1
-      let vehCategory = DTVeh.getVehicleCategoryFromVehicleVariantDefault ride.vehicleVariant
-          timeBoundReferenceUtc = fromMaybe ride.createdAt ride.tripStartTime
-          mbPickupSpecialLocationId = booking.area >>= SL.pickupSpecialZoneIdFromArea
-          mbDropSpecialLocationId = booking.area >>= SL.dropSpecialZoneIdFromArea
-          isDynamicOffer = DTC.isDynamicOfferTrip booking.tripCategory
-          isOtp = DTC.isRideOtpTrip booking.tripCategory
-      when (isDynamicOffer && validRideTaken) $ do
-        DC.incrementValidRideCount driverId expirationPeriod 1
-        DC.incrementValidRideCountForTimeBoundCohort
-          driverId
-          booking.providerId
-          booking.merchantOperatingCityId
-          vehCategory
-          DCT.DynamicOfferTrip
-          expirationPeriod
-          thresholdConfig.timeDiffFromUtc
-          timeBoundReferenceUtc
-        DC.incrementScopedValidRideCounts DCT.DynamicOfferTrip driverId booking.vehicleServiceTier mbPickupSpecialLocationId mbDropSpecialLocationId expirationPeriod
-      when (isOtp && validRideTaken) $ do
-        DC.incrementOTPValidRideCount driverId expirationPeriod 1
-        DC.incrementScopedValidRideCounts DCT.OTPRideTrip driverId booking.vehicleServiceTier mbPickupSpecialLocationId mbDropSpecialLocationId expirationPeriod
-        DC.incrementValidRideCountForTimeBoundCohort
-          driverId
-          booking.providerId
-          booking.merchantOperatingCityId
-          vehCategory
-          DCT.OTPRideTrip
-          expirationPeriod
-          thresholdConfig.timeDiffFromUtc
-          timeBoundReferenceUtc
-      -- Assigned journeys take precedence over Incentive# for any valid ride (any trip category).
-      -- Ride-level SETNX so kafka/retries cannot re-eval the same ride.
-      when validRideTaken $ do
-        hasJourneys <- SLJourney.hasAssignedJourneys driverId
-        if hasJourneys
-          then do
+      vehCategory = DTVeh.getVehicleCategoryFromVehicleVariantDefault ride.vehicleVariant
+      timeBoundReferenceUtc = fromMaybe ride.createdAt ride.tripStartTime
+      mbPickupSpecialLocationId = booking.area >>= SL.pickupSpecialZoneIdFromArea
+      mbDropSpecialLocationId = booking.area >>= SL.dropSpecialZoneIdFromArea
+      isDynamicOffer = DTC.isDynamicOfferTrip booking.tripCategory
+      isOtp = DTC.isRideOtpTrip booking.tripCategory
+  when shouldBlockCoins $ blockDriverCoinsForToday driverId thresholdConfig.timeDiffFromUtc
+  -- Legacy coin counters + EndRide coin events stay behind the fraud gate.
+  unless shouldBlockCoins $ do
+    when (DCT.isMetroRideType metroRideType && validRideTaken) $ do
+      DC.incrementMetroRideCount driverId metroRideType expirationPeriod 1
+    when (isDynamicOffer && validRideTaken) $ do
+      DC.incrementValidRideCount driverId expirationPeriod 1
+      DC.incrementValidRideCountForTimeBoundCohort
+        driverId
+        booking.providerId
+        booking.merchantOperatingCityId
+        vehCategory
+        DCT.DynamicOfferTrip
+        expirationPeriod
+        thresholdConfig.timeDiffFromUtc
+        timeBoundReferenceUtc
+      DC.incrementScopedValidRideCounts DCT.DynamicOfferTrip driverId booking.vehicleServiceTier mbPickupSpecialLocationId mbDropSpecialLocationId expirationPeriod
+    when (isOtp && validRideTaken) $ do
+      DC.incrementOTPValidRideCount driverId expirationPeriod 1
+      when (fromMaybe False booking.isSpotRide) $
+        DC.incrementSpotRideCount driverId expirationPeriod 1
+      DC.incrementScopedValidRideCounts DCT.OTPRideTrip driverId booking.vehicleServiceTier mbPickupSpecialLocationId mbDropSpecialLocationId expirationPeriod
+      DC.incrementValidRideCountForTimeBoundCohort
+        driverId
+        booking.providerId
+        booking.merchantOperatingCityId
+        vehCategory
+        DCT.OTPRideTrip
+        expirationPeriod
+        thresholdConfig.timeDiffFromUtc
+        timeBoundReferenceUtc
+  -- Assigned journeys take precedence over Incentive# for any valid ride (any trip category),
+  -- including when coins are fraud-blocked (cash / NetOff / MG progress must still accumulate).
+  -- Ride-level SETNX so kafka/retries cannot re-eval the same ride.
+  -- Nudge rides (bookingType = NudgeRide) are not real customer trips: skip journey only.
+  when validRideTaken $ do
+    hasJourneys <- SLJourney.hasAssignedJourneys driverId
+    if hasJourneys
+      then
+        if booking.bookingType == SRB.NudgeRide
+          then logInfo $ "Skipping incentive journey for nudge ride " <> ride.id.getId
+          else do
             parkingCharge <-
               case ride.fareParametersId of
                 Just fpId -> maybe 0 (fromMaybe 0 . (.parkingCharge)) <$> QFareParameters.findById fpId
@@ -174,13 +183,13 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
                 mbDropSpecialLocationId
                 timeBoundReferenceUtc
                 rideDeltas
-          else do
-            when isDynamicOffer $
-              DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.DynamicOfferTrip False) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
-            when isOtp $ do
-              let isSpotDerived = fromMaybe False booking.isSpotRide
-              logInfo $ "SpotRideCompleted trace rideId=" <> ride.id.getId <> " isSpotRide=" <> show booking.isSpotRide
-              DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.OTPRideTrip isSpotDerived) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
+      else unless shouldBlockCoins $ do
+        when isDynamicOffer $
+          DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.DynamicOfferTrip False) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
+        when isOtp $ do
+          let isSpotDerived = fromMaybe False booking.isSpotRide
+          logInfo $ "SpotRideCompleted trace rideId=" <> ride.id.getId <> " isSpotRide=" <> show booking.isSpotRide
+          DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.OTPRideTrip isSpotDerived) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
 
 computeShouldFlagRiderForRepeatCustomerFraud ::
   (MonadFlow m, Esq.EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>

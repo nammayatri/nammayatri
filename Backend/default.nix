@@ -129,6 +129,11 @@
           unicode-data.jailbreak = true;
           rust-docs.broken = false;
           unicode-data.check = false;
+          webauthn = {
+            broken = false;
+            jailbreak = true;
+            check = false;
+          };
         };
       };
 

@@ -1,32 +1,57 @@
-module Domain.Action.UI.ParkingBooking (postMultimodalParkingBook, postMultimodalParkingMarshalCreate, parkingBookingOrderStatusHandler) where
+module Domain.Action.UI.ParkingBooking
+  ( postMultimodalParkingBook,
+    postMultimodalParkingMarshalCreate,
+    parkingBookingOrderStatusHandler,
+    postTicketBookingExtend,
+    postTicketBookingStop,
+    postTicketPlacesViolationsMedia,
+    postTicketPlacesViolationsReport,
+  )
+where
 
 import qualified API.Types.UI.ParkingBooking
+import qualified API.Types.UI.TicketService as TicketAPI
+import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified Data.Text
+import qualified Domain.Action.UI.TicketService as TicketService
+import qualified Domain.Types.Alert.VehicleViolation as DVV
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
 import qualified Domain.Types.ParkingTransaction as DPT
 import qualified Domain.Types.Person
 import qualified Domain.Types.Person as SP
+import qualified Domain.Types.ServiceCategory as Fields
+import qualified Domain.Types.TicketBooking as Fields
+import qualified Domain.Types.TicketBookingService as DTB
+import qualified Domain.Types.TicketPlace as DTP
+import qualified Domain.Types.TicketService as Fields
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import qualified IssueManagement.Common.UI.Issue as IssueCommon
 import Kernel.External.Encryption
 import qualified Kernel.External.Payment.Interface as Payment
+import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error
-import qualified Kernel.Types.Id
+import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
+import qualified SharedLogic.ParkingViolation as PV
+import qualified SharedLogic.TimeWindowBooking as TWB
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.ParkingTransaction as QPT
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.TicketBooking as QTB
+import qualified Storage.Queries.TicketBookingService as QTBS
+import qualified Storage.Queries.TicketService as QTicketService
 import qualified Tools.ActorInfo as ActorInfo
+import Tools.Error
 import qualified Tools.Payment as TPayment
-import qualified Tools.Wallet as TWallet
 
 postMultimodalParkingBook ::
   ( Kernel.Prelude.Maybe Data.Text.Text ->
@@ -110,8 +135,7 @@ postMultimodalParkingBook mbApiKey req = ActorInfo.withRequestIdActorInfo $ do
       commonPersonId = Kernel.Types.Id.cast @Domain.Types.Person.Person @DPayment.Person req.customerId
       createOrderCall = TPayment.createOrder person.merchantId merchantOpCityId Nothing TPayment.ParkingBooking (Just req.customerId.getId) person.clientSdkVersion Nothing
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  let createWalletCall = TWallet.createWallet person.merchantId merchantOpCityId
-  orderResp <- DPayment.createOrderService commonMerchantId (Just $ Kernel.Types.Id.cast merchantOpCityId) commonPersonId Nothing Nothing TPayment.ParkingBooking isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False >>= fromMaybeM (InternalError "Failed to create payment order")
+  orderResp <- DPayment.createOrderService commonMerchantId (Just $ Kernel.Types.Id.cast merchantOpCityId) commonPersonId Nothing Nothing TPayment.ParkingBooking isMetroTestTransaction createOrderReq createOrderCall False Nothing False >>= fromMaybeM (InternalError "Failed to create payment order")
 
   paymentLink <- case orderResp.payment_links of
     Just links -> fromMaybeM (InternalError "Payment link not found") links.web
@@ -215,6 +239,7 @@ postMultimodalParkingMarshalCreate mbApiKey req = do
                   falseSafetyAlarmCount = 0,
                   safetyCenterDisabledOnDate = Nothing,
                   referredByCustomer = Nothing,
+                  referralFlaggedAsDriver = Nothing,
                   customerReferralCode = Nothing,
                   blockedCount = Just 0,
                   deviceId = Nothing,
@@ -229,6 +254,7 @@ postMultimodalParkingMarshalCreate mbApiKey req = do
                   payoutVpa = Nothing,
                   frequentLocGeohashes = Just [],
                   liveActivityToken = Nothing,
+                  busEtaPushToStartToken = Nothing,
                   dateOfBirth = Nothing,
                   profilePicture = Nothing,
                   verificationChannel = Nothing,
@@ -284,3 +310,92 @@ parkingBookingOrderStatusHandler paymentOrderId _merchantId status = do
       Payment.CANCELLED -> Just DPT.Failed
       Payment.AUTO_REFUNDED -> Just DPT.Refunded
       _ -> Nothing
+
+type AuthInfo = (Maybe (Id Domain.Types.Person.Person), Id Domain.Types.Merchant.Merchant)
+
+-- | Pay to extend a paid parking booking. Creates an extension booking through the normal book flow; the stay ends later once it is paid.
+postTicketBookingExtend :: AuthInfo -> Id DTB.TicketBookingService -> API.Types.UI.ParkingBooking.ParkingExtendReq -> Environment.Flow Kernel.External.Payment.Interface.Types.CreateOrderResp
+postTicketBookingExtend auth bookingServiceId req = do
+  row <- QTBS.findById bookingServiceId >>= fromMaybeM (InvalidRequest "Parking booking not found")
+  booking <- QTB.findById row.ticketBookingId >>= fromMaybeM (InvalidRequest "Parking booking not found")
+  chain@(root, _) <- TicketService.parkingChain row
+  (_, stayEnd) <- fromMaybeM (InvalidRequest "Only a paid parking booking can be extended") (TicketService.parkingChainWindow chain)
+  service <- QTicketService.findById root.ticketServiceId >>= fromMaybeM (TicketServiceNotFound root.ticketServiceId.getId)
+  (businessHourId, category, peopleCategoryId) <-
+    TicketService.parkingVehicleTypes service
+      >>= fromMaybeM (InternalError $ "Vehicle type of this booking is no longer set up in zone " <> service.id.getId) . find (\(_, c, _) -> Just c.id == root.serviceCategoryId)
+  tz <- TicketService.cityTimeZone booking.merchantOperatingCityId
+  TicketService.postTicketPlacesBook auth booking.ticketPlaceId $
+    TicketAPI.TicketBookingReq
+      { visitDate = TWB.localDay tz stayEnd,
+        ticketSubPlaceId = Nothing,
+        services =
+          [ TicketAPI.TicketBookingServicesReq
+              { serviceId = service.id,
+                businessHourId,
+                categories = [TicketAPI.TicketBookingCategoryReq {categoryId = category.id, peopleCategories = [TicketAPI.TicketBookingPeopleCategoryReq {peopleCategoryId, numberOfUnits = 1}]}],
+                startTime = Nothing,
+                durationMinutes = Just req.durationMinutes,
+                vehicleNumber = Nothing,
+                extendsBookingServiceId = Just root.id
+              }
+          ]
+      }
+
+-- | End a running parking stay now and free its space. Reports the tariff for the time actually parked; nothing is refunded, as in ParkWise.
+postTicketBookingStop :: AuthInfo -> Id DTB.TicketBookingService -> Environment.Flow API.Types.UI.ParkingBooking.ParkingStopResp
+postTicketBookingStop (mbPersonId, _) bookingServiceId = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  row <- QTBS.findById bookingServiceId >>= fromMaybeM (InvalidRequest "Parking booking not found")
+  booking <- QTB.findById row.ticketBookingId >>= fromMaybeM (InvalidRequest "Parking booking not found")
+  unless (booking.personId == personId) $ throwError $ InvalidRequest "Parking booking not found"
+  chain@(root, paid) <- TicketService.parkingChain row
+  (stayStart, stayEnd) <- fromMaybeM (InvalidRequest "Only a paid parking booking can be stopped") (TicketService.parkingChainWindow chain)
+  now <- getCurrentTime
+  when (stayStart > now) $ throwError $ InvalidRequest "Booking has not started yet"
+  unless (stayEnd > now) $ throwError $ InvalidRequest "This booking has already ended"
+  -- price the stop before shortening anything, so a missing tariff leaves the stay untouched
+  service <- QTicketService.findById root.ticketServiceId >>= fromMaybeM (TicketServiceNotFound root.ticketServiceId.getId)
+  (_, _, peopleCategoryId) <-
+    TicketService.parkingVehicleTypes service
+      >>= fromMaybeM (InternalError $ "Vehicle type of this booking is no longer set up in zone " <> service.id.getId) . find (\(_, c, _) -> Just c.id == root.serviceCategoryId)
+  tz <- TicketService.cityTimeZone booking.merchantOperatingCityId
+  tariff <- TicketService.parkingTariff peopleCategoryId (TWB.localDay tz stayStart)
+  forM_ paid $ \r ->
+    whenJust r.expiryDate $ \end ->
+      when (end > now) $ QTBS.updateExpiryDateById (Just (max now (fromMaybe now r.startTime))) r.id
+  pure
+    API.Types.UI.ParkingBooking.ParkingStopResp
+      { finalAmount = TWB.calculateFee tz tariff stayStart now,
+        durationMinutes = ceiling (realToFrac (diffUTCTime now stayStart) / 60 :: Double)
+      }
+
+postTicketPlacesViolationsMedia :: AuthInfo -> Id DTP.TicketPlace -> IssueCommon.IssueMediaUploadReq -> Environment.Flow IssueCommon.IssueMediaUploadRes
+postTicketPlacesViolationsMedia (mbPersonId, merchantId) placeId req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  place <- PV.citizenPlace personId placeId
+  merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+  PV.uploadMedia merchant place req
+
+-- | A citizen's report is always a Warning with no fine; it needs a photo and the reporter's location.
+postTicketPlacesViolationsReport :: AuthInfo -> Id DTP.TicketPlace -> API.Types.UI.ParkingBooking.ParkingViolationReportReq -> Environment.Flow API.Types.UI.ParkingBooking.ParkingViolationReportResp
+postTicketPlacesViolationsReport (mbPersonId, merchantId) placeId req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  when (null req.mediaFileIds) $ throwError $ InvalidRequest "At least one photo is required"
+  place <- PV.citizenPlace personId placeId
+  violation <-
+    PV.prepare merchantId place $
+      PV.RaiseReq
+        { serviceId = req.serviceId,
+          vehicleNumber = req.vehicleNumber,
+          violationType = DVV.Warning,
+          vehicleType = req.vehicleType,
+          mediaFileIds = req.mediaFileIds,
+          location = Just req.location,
+          source = DVV.Citizen,
+          reporterId = personId.getId,
+          reporterType = DDA.CustomerGenerated
+        }
+  PV.checkCitizenLimits personId place req.vehicleNumber
+  PV.create violation
+  pure API.Types.UI.ParkingBooking.ParkingViolationReportResp {violationId = violation.id.getId}

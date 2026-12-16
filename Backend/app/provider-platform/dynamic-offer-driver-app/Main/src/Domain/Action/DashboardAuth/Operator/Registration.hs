@@ -26,14 +26,14 @@ import Tools.Auth.DashboardUserAuth
 
 postOperatorRegister :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Operator.Registration.OperatorRegisterReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postOperatorRegister a4 a3 _a2 a1 = do
-  Tools.Auth.DashboardRegistration.assertOperatorRegistrable a4.getShortId a1.email a1.mobileNumber a1.mobileCountryCode Kernel.Prelude.Nothing
+  Tools.Auth.DashboardRegistration.assertOperatorRegistrable a4.getShortId a1.email a1.mobileNumber a1.mobileCountryCode Kernel.Prelude.Nothing Kernel.Prelude.Nothing
   res <- Domain.Action.Dashboard.Operator.Registration.postOperatorRegister a4 a3 a1
   Tools.Auth.DashboardRegistration.registerOperatorDashboardPerson a4.getShortId a3 a1.email a1.mobileNumber a1.mobileCountryCode a1.firstName a1.lastName Kernel.Prelude.Nothing res.personId.getId Kernel.Prelude.Nothing
   Kernel.Prelude.pure Kernel.Types.APISuccess.Success
 
 postRegistrationDashboardRegister :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Operator.Registration.CreateDashboardOperatorReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postRegistrationDashboardRegister a4 a3 _a2 a1 = do
-  Tools.Auth.DashboardRegistration.assertOperatorRegistrable a4.getShortId (Kernel.Prelude.Just a1.email) a1.mobileNumber a1.mobileCountryCode (Kernel.Prelude.Just a1.roleId)
+  Tools.Auth.DashboardRegistration.assertOperatorRegistrable a4.getShortId (Kernel.Prelude.Just a1.email) a1.mobileNumber a1.mobileCountryCode (Kernel.Prelude.Just a1.roleId) (Kernel.Prelude.Just a1.password)
   res <- Domain.Action.Dashboard.Operator.Registration.postRegistrationDashboardRegister a4 a3 a1
   Tools.Auth.DashboardRegistration.registerOperatorDashboardPerson a4.getShortId a3 (Kernel.Prelude.Just a1.email) a1.mobileNumber a1.mobileCountryCode a1.firstName a1.lastName (Kernel.Prelude.Just a1.password) res.personId.getId (Kernel.Prelude.Just a1.roleId)
   Kernel.Prelude.pure Kernel.Types.APISuccess.Success

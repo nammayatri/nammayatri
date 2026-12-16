@@ -34,9 +34,12 @@ module Domain.Action.UI.MultimodalConfirm
     postMultimodalTicketVerify,
     postMultimodalComplete,
     postMultimodalOrderSoftCancel,
+    postMultimodalOrderSoftCancel',
     getMultimodalOrderCancelStatus,
     postMultimodalOrderCancel,
+    postMultimodalOrderCancel',
     postMultimodalOrderReschedule,
+    postMultimodalOrderReschedule',
     getMultimodalOrderSimilarJourneyLegs,
     postMultimodalOrderSwitchJourneyLeg,
     postMultimodalOrderChangeStops,
@@ -159,8 +162,6 @@ import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.PersonPTStats as SPUS
-import qualified SharedLogic.SharedCab.LegState as SharedCab
-import qualified SharedLogic.SharedCab.WalkUp as SharedCab
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
@@ -204,7 +205,6 @@ import qualified Tools.Metrics.BAPMetrics as BAPMetrics
 import Tools.MultiModal as MM
 import qualified Tools.MultiModal as TMultiModal
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as TWallet
 
 -- Custom JSON instance for PublicTransportData with omitNothingFields
 -- Type of these fields are Defined in Backend/app/rider-platform/rider-app/Main/src-read-only/API/Types/UI/MultimodalConfirm.hs
@@ -648,8 +648,7 @@ buildCreateOrderResp paymentOrder personId merchantOperatingCityId person paymen
     isMetroTestTransaction <- asks (.isMetroTestTransaction)
     mbGatewayReferenceId <- FRFSUtils.findGatewayReferenceIdForPaymentOrder paymentOrder.id
     let createOrderCall = Payment.createOrderWithGatewayReferenceId mbGatewayReferenceId (cast paymentOrder.merchantId) merchantOperatingCityId Nothing paymentServiceType (Just personId.getId) person.clientSdkVersion paymentOrder.isMockPayment
-        createWalletCall = TWallet.createWallet person.merchantId person.merchantOperatingCityId
-    DPayment.createOrderService paymentOrder.merchantId (Just $ cast merchantOperatingCityId) (cast personId) mbPaymentOrderValidTill Nothing paymentServiceType isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) (fromMaybe False paymentOrder.isMockPayment) Nothing False
+    DPayment.createOrderService paymentOrder.merchantId (Just $ cast merchantOperatingCityId) (cast personId) mbPaymentOrderValidTill Nothing paymentServiceType isMetroTestTransaction createOrderReq createOrderCall (fromMaybe False paymentOrder.isMockPayment) Nothing False
 
 -- TODO :: To be deprecated @Kavyashree
 postMultimodalPaymentUpdateOrder ::
@@ -897,7 +896,7 @@ postMultimodalJourneyFeedback (mbPersonId, merchantId) journeyId journeyFeedback
             let mbRatingValue = legFeedback.rating <|> maybe Nothing (bool (Just 1) (Just 5)) legFeedback.isExperienceGood
             case (mbRide, mbRatingValue) of
               (Just ride, Just ratingValue) -> do
-                let feedbackReq = Rating.FeedbackReq {rideId = ride.id, rating = ratingValue, wasRideSafe = Nothing, shouldFavDriver = Nothing, wasOfferedAssistance = Nothing, feedbackDetails = journeyFeedbackForm.additionalFeedBack, mbAudio = Nothing, feedbackAnswers = map (\(legAnswer :: DFeedbackForm.FeedbackAnswer) -> DFeedback.FeedbackAnswer {questionId = legAnswer.questionId, answer = legAnswer.answer}) <$> legFeedback.feedbackAnswers}
+                let feedbackReq = Rating.FeedbackReq {rideId = ride.id, rating = ratingValue, wasRideSafe = Nothing, shouldFavDriver = Nothing, shouldBlacklistDriver = Nothing, wasOfferedAssistance = Nothing, feedbackDetails = journeyFeedbackForm.additionalFeedBack, mbAudio = Nothing, feedbackAnswers = map (\(legAnswer :: DFeedbackForm.FeedbackAnswer) -> DFeedback.FeedbackAnswer {questionId = legAnswer.questionId, answer = legAnswer.answer}) <$> legFeedback.feedbackAnswers}
                 withTryCatch "processRating:postFeedbackJourney" (Rating.processRating (riderId, merchantId) feedbackReq)
                   >>= \case
                     Right _ -> pure ()
@@ -1192,7 +1191,7 @@ postPublicTransportVehicleDataBlock (mbPersonId, _merchantId) vehicleNumber isBl
   -- Authorization: only depot managers explicitly allowed may block/unblock buses
   depotManager <- QDepotManager.findByPersonId personId >>= fromMaybeM (BusBlockNotAllowed personId.getId)
   unless (depotManager.isBlockAllowed == Just True) $ throwError (BusBlockNotAllowed personId.getId)
-  configs <- SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  configs <- SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
   blockedVehicleNumbers <-
     if isBlock
       then do
@@ -1455,9 +1454,7 @@ getPublicTransportDataImpl (mbPersonId, merchantId) mbCity mbEnableSwitchRoute _
   busStationListHackEnabled <- liftIO $ fromMaybe False . (>>= readMaybe) <$> lookupEnv "BUS_STATION_LIST_HACK_ENABLED"
 
   let mkResponse stations routes routeStops bppConfig mbServiceType = do
-        -- a shared-cab feed's routes carry the SHARED_CAB tier and its name for a client that declared the tier (see cabRouteServiceTier)
-        let cabTier = SharedCab.cabRouteServiceTier (SharedCab.isSharedCabAgency bppConfig.agencyKey) mbNewServiceTiers
-        frfsServiceTier <- maybe (pure Nothing) (\serviceType -> CQFRFSVehicleServiceTier.findByServiceTierAndMerchantOperatingCityIdAndIntegratedBPPConfigId serviceType person.merchantOperatingCityId bppConfig.id) (mbServiceType <|> cabTier)
+        frfsServiceTier <- maybe (pure Nothing) (\serviceType -> CQFRFSVehicleServiceTier.findByServiceTierAndMerchantOperatingCityIdAndIntegratedBPPConfigId serviceType person.merchantOperatingCityId bppConfig.id) mbServiceType
         gtfsVersion <-
           withTryCatch "getGtfsVersion:mkResponse" (OTPRest.getGtfsVersion bppConfig) >>= \case
             Left _ -> return bppConfig.feedKey
@@ -1506,7 +1503,7 @@ getPublicTransportDataImpl (mbPersonId, merchantId) mbCity mbEnableSwitchRoute _
                           lN = r.longName,
                           dTC = r.dailyTripCount,
                           stC = r.stopCount,
-                          st = mbServiceType <|> r.serviceTierType <|> cabTier,
+                          st = mbServiceType <|> r.serviceTierType,
                           stn = frfsServiceTier <&> (.shortName),
                           sst = mbServiceSubTypes,
                           vt = show r.vehicleType,
@@ -1765,12 +1762,23 @@ postMultimodalOrderSoftCancel ::
     Kernel.Prelude.Int ->
     Environment.Flow Kernel.Types.APISuccess.APISuccess
   )
-postMultimodalOrderSoftCancel (mbPersonId, _) journeyId legOrder = do
+postMultimodalOrderSoftCancel userInfo journeyId legOrder = postMultimodalOrderSoftCancel' userInfo False journeyId legOrder
+
+postMultimodalOrderSoftCancel' ::
+  ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+    ) ->
+    Kernel.Prelude.Bool ->
+    Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+    Kernel.Prelude.Int ->
+    Environment.Flow Kernel.Types.APISuccess.APISuccess
+  )
+postMultimodalOrderSoftCancel' (mbPersonId, _) isDashboard journeyId legOrder = do
   JM.getJourney journeyId >>= checkJourneyOwner mbPersonId
   legs <- QJourneyLeg.getJourneyLegs journeyId
   checkIfAnyTaxiLegOngoing legs -- check for any ongoing taxi legs, remove this once handled properly from UI
   journeyLeg <- find (\leg -> leg.sequenceNumber == legOrder) legs & fromMaybeM (InvalidRequest "No matching journey leg found for the given legOrder")
-  JM.softCancelLeg journeyLeg (SCR.CancellationReasonCode "") False Nothing
+  JM.softCancelLeg' journeyLeg (SCR.CancellationReasonCode "") False Nothing isDashboard
   return Kernel.Types.APISuccess.Success
 
 getMultimodalOrderCancelStatus ::
@@ -1802,7 +1810,21 @@ postMultimodalOrderCancel ::
     Kernel.Prelude.Int ->
     Environment.Flow Kernel.Types.APISuccess.APISuccess
   )
-postMultimodalOrderCancel (mbPersonId, _) journeyId legOrder = do
+postMultimodalOrderCancel userInfo journeyId legOrder = postMultimodalOrderCancel' userInfo False journeyId legOrder
+
+-- | Dashboard-aware variant. `isDashboard = True` marks the call as originating from the ops
+-- dashboard, letting a FRFS leg's cancel proceed inside its city/provider's grace window even
+-- after the rider's own app would already be blocked. A rider-facing caller can never set this.
+postMultimodalOrderCancel' ::
+  ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+    ) ->
+    Kernel.Prelude.Bool ->
+    Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+    Kernel.Prelude.Int ->
+    Environment.Flow Kernel.Types.APISuccess.APISuccess
+  )
+postMultimodalOrderCancel' (mbPersonId, _) isDashboard journeyId legOrder = do
   JM.getJourney journeyId >>= checkJourneyOwner mbPersonId
   journeyLeg <- QJourneyLeg.getJourneyLeg journeyId legOrder
   -- Rider-facing, so the cap applies. Checked here because cancelLeg reaches
@@ -1811,7 +1833,7 @@ postMultimodalOrderCancel (mbPersonId, _) journeyId legOrder = do
   whenJust mbLegBooking FRFSUtils.checkCancellationQuota
   legs <- QJourneyLeg.getJourneyLegs journeyId
   cancelOngoingTaxiLegs legs -- shouldn't be there once we have leg wise cancellation
-  JM.cancelLeg journeyLeg (SCR.CancellationReasonCode "") False Nothing
+  JM.cancelLeg' journeyLeg (SCR.CancellationReasonCode "") False Nothing isDashboard
   return Kernel.Types.APISuccess.Success
 
 -- | Journey-keyed endpoints act only on the caller's own journey.
@@ -1828,12 +1850,27 @@ postMultimodalOrderReschedule ::
     FRFSTicketServiceAPI.FRFSRescheduleReq ->
     Environment.Flow Kernel.Types.APISuccess.APISuccess
   )
-postMultimodalOrderReschedule userInfo@(mbPersonId, _) journeyId legOrder req = do
+postMultimodalOrderReschedule userInfo journeyId legOrder req = postMultimodalOrderReschedule' userInfo False journeyId legOrder req
+
+-- | Dashboard-aware variant. `isDashboard = True` marks the call as originating from the ops
+-- dashboard, letting the reschedule proceed inside its city/provider's grace window even after the
+-- rider's own app would already be blocked. A rider-facing caller can never set this.
+postMultimodalOrderReschedule' ::
+  ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+    ) ->
+    Kernel.Prelude.Bool ->
+    Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+    Kernel.Prelude.Int ->
+    FRFSTicketServiceAPI.FRFSRescheduleReq ->
+    Environment.Flow Kernel.Types.APISuccess.APISuccess
+  )
+postMultimodalOrderReschedule' userInfo@(mbPersonId, _) isDashboard journeyId legOrder req = do
   JM.getJourney journeyId >>= checkJourneyOwner mbPersonId
   journeyLeg <- QJourneyLeg.getJourneyLeg journeyId legOrder
   legSearchId <- journeyLeg.legSearchId & fromMaybeM (InvalidRequest "No search found for the given leg")
   booking <- QFRFSTicketBooking.findBySearchId (Id legSearchId) >>= fromMaybeM (InvalidRequest "No FRFS booking found for the leg")
-  void $ FRFSTicketService.postFrfsBookingReschedule userInfo booking.id req
+  void $ FRFSTicketService.postFrfsBookingReschedule' userInfo isDashboard booking.id req
   return Kernel.Types.APISuccess.Success
 
 getAbsoluteValue :: Maybe HighPrecMoney -> Maybe HighPrecMoney
@@ -2303,6 +2340,7 @@ data RouteServiceabilityContext = RouteServiceabilityContext
     merchantId :: Id Domain.Types.Merchant.Merchant,
     maxLiveVehiclesPerRoute :: Int,
     maxAlternateRouteVehicles :: Int,
+    dropSchedulesPastSourceStop :: Bool,
     allowUpcomingTrips :: Bool
   }
 
@@ -2324,8 +2362,6 @@ postMultimodalRouteServiceability ::
     API.Types.UI.MultimodalConfirm.RouteServiceabilityReq ->
     Environment.Flow API.Types.UI.MultimodalConfirm.RouteServiceabilityResp
   )
-postMultimodalRouteServiceability (mbPersonId, _) _ req
-  | SharedCab.isSharedCabTier req.serviceTier = SharedCab.routeServiceability mbPersonId req
 postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes req =
   BAPMetrics.withTimeFRFSMerchant "routeServiceability" "total" merchantId.getId $ do
     person <- authenticate mbPersonId
@@ -2336,7 +2372,7 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
       now <- getCurrentTime
       fork "RouteServiceability: record rider location" $
         addPoint (Id journeyIdText) (ApiTypes.RiderLocationReq {latLong, currTime = fromMaybe now req.timestamp}) req.vehicleNumber
-    integratedBPPConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") =<< listToMaybe . SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+    integratedBPPConfig <- fromMaybeM (InvalidRequest "Integrated BPP config not found") =<< listToMaybe <$> SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
     riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigNotFound person.merchantOperatingCityId.getId)
     let routeServiceabilityContext =
           RouteServiceabilityContext
@@ -2345,6 +2381,7 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
               merchantId = person.merchantId,
               maxLiveVehiclesPerRoute = riderConfig.maxLiveVehiclesPerRoute,
               maxAlternateRouteVehicles = riderConfig.maxAlternateRouteVehicles,
+              dropSchedulesPastSourceStop = fromMaybe False riderConfig.dropSchedulesPastSourceStop,
               allowUpcomingTrips = fromMaybe False req.allowUpcomingTrips
             }
     let userRequestedCodes = maybe [] (concatMap (.routeCodes)) req.routeCodes
@@ -2599,7 +2636,7 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
                 transportModes = Nothing,
                 minimumWalkDistance = riderConfig.minimumWalkDistance,
                 permissibleModes = fromMaybe [] riderConfig.permissibleModes,
-                maxAllowedPublicTransportLegs = riderConfig.maxAllowedPublicTransportLegs,
+                maxAllowedPublicTransportLegs = fromMaybe riderConfig.maxAllowedPublicTransportLegs riderConfig.routeServiceabilityMaxPublicTransportLegs,
                 sortingType = MultiModal.Fastest,
                 walkSpeed = Nothing
               }
@@ -2881,8 +2918,8 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
                 )
                 (zip busesForRoutes schedulesForRoutes)
 
-          -- Separate user-requested routes (5 per route, already limited by distance)
-          -- from alternate routes (capped to 7 total combined by ETA)
+          -- Separate user-requested routes (live vehicles already limited per route by distance)
+          -- from alternate routes (their schedules share one cap across routes, by ETA)
           let (requestedRoutes, alternateRoutes) =
                 partition (\r -> r.routeCode `elem` userRequestedCodes) routesWithLiveVehicles
               -- Clustered routes board at their own stop, not the leg's requested one,
@@ -2894,7 +2931,7 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
           let boardingStopFor rc =
                 let stop = maybe rlFromStopCode fst (lookup rc rlStopsByRoute)
                  in fromMaybe [stop] (lookup stop equivalentsByStop)
-              cappedAlternates = capVehiclesAcrossRoutes boardingStopFor ctx.maxAlternateRouteVehicles alternateRoutes
+          cappedAlternates <- capVehiclesAcrossRoutes boardingStopFor ctx.dropSchedulesPastSourceStop ctx.maxAlternateRouteVehicles alternateRoutes
 
           pure $
             ApiTypes.LegRouteWithLiveVehicle
@@ -3001,62 +3038,49 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
       ]
     capVehiclesAcrossRoutes ::
       (Text -> [Text]) ->
+      Bool ->
       Int ->
       [API.Types.UI.MultimodalConfirm.RouteWithLiveVehicle] ->
-      [API.Types.UI.MultimodalConfirm.RouteWithLiveVehicle]
-    capVehiclesAcrossRoutes boardingStopFor maxCount routes =
-      let -- Tag each vehicle with its route code and boarding-stop arrival time
-          taggedLive =
+      Environment.Flow [API.Types.UI.MultimodalConfirm.RouteWithLiveVehicle]
+    capVehiclesAcrossRoutes boardingStopFor dropPastAtSource maxCount routes = do
+      nowIST <- CQMMB.utcToIST <$> getCurrentTime
+      let -- Live vehicles are already limited per route. Each schedule is tagged with its boarding-stop arrival
+          -- and whether it is the active trip; a past one is dropped unless it is the active trip.
+          tagged =
             concatMap
               ( \r ->
                   let boardingStop = boardingStopFor r.routeCode
-                   in map
-                        (\v -> (r.routeCode, Left v, getSourceStopETAFromLive boardingStop v))
-                        r.liveVehicles
-              )
-              routes
-          taggedScheduled =
-            concatMap
-              ( \r ->
-                  let boardingStop = boardingStopFor r.routeCode
-                   in map
-                        (\v -> (r.routeCode, Right v, getSourceStopETAFromScheduled boardingStop v))
+                   in mapMaybe
+                        (\v -> (\(arrival, live) -> (r.routeCode, v, arrival, live)) <$> scheduleAtBoardingStop boardingStop dropPastAtSource nowIST v)
                         r.schedules
               )
               routes
-          allTagged = taggedLive <> taggedScheduled
           -- Sort by arrival time (earliest first, Nothing goes to the end)
-          sorted = sortBy (\(_, _, a) (_, _, b) -> compareETA a b) allTagged
+          sorted = sortBy (\(_, _, a, _) (_, _, b, _) -> compareETA a b) tagged
           compareETA (Just t1) (Just t2) = compare t1 t2
           compareETA (Just _) Nothing = LT
           compareETA Nothing (Just _) = GT
           compareETA Nothing Nothing = EQ
-          top = take maxCount sorted
-          -- Redistribute back into per-route grouping
-          topByRoute =
-            Map.fromListWith
-              (\(l1, s1) (l2, s2) -> (l1 <> l2, s1 <> s2))
-              (map toRouteEntry top)
-          toRouteEntry (rc, Left lv, _) = (rc, ([lv], []))
-          toRouteEntry (rc, Right sv, _) = (rc, ([], [sv]))
-       in -- Rebuild routes, keeping only vehicles that made the cut
-          filter (\r -> not (null r.liveVehicles && null r.schedules)) $
-            map
-              ( \r ->
-                  let (keptLive, keptScheduled) = fromMaybe ([], []) $ Map.lookup r.routeCode topByRoute
-                   in r {RouteWithLiveVehicle.liveVehicles = keptLive, RouteWithLiveVehicle.schedules = keptScheduled}
-              )
-              routes
+          (onLiveTrip, others) = partition (\(_, _, _, live) -> live) sorted
+          kept = onLiveTrip <> take maxCount others
+          keptByRoute = Map.fromListWith (flip (<>)) [(rc, [sv]) | (rc, sv, _, _) <- kept]
+      -- Rebuild routes, keeping all live vehicles and only the kept schedules
+      pure $
+        filter (\r -> not (null r.liveVehicles && null r.schedules)) $
+          map
+            ( \r ->
+                r {RouteWithLiveVehicle.schedules = Map.findWithDefault [] r.routeCode keptByRoute}
+            )
+            routes
 
     -- Takes the boarding stop's equivalent codes: feed ETAs are keyed by platform, so a station
-    -- is only found through the platform codes under it.
-    getSourceStopETAFromLive :: [Text] -> API.Types.UI.MultimodalConfirm.LiveVehicleInfo -> Maybe UTCTime
-    getSourceStopETAFromLive stopCodes v =
-      v.eta >>= find (\e -> e.stopCode `elem` stopCodes) >>= \e -> Just e.arrivalTime
-
-    getSourceStopETAFromScheduled :: [Text] -> API.Types.UI.MultimodalConfirm.ScheduledVehicleInfo -> Maybe UTCTime
-    getSourceStopETAFromScheduled stopCodes v =
-      v.eta >>= find (\e -> e.stopCode `elem` stopCodes) >>= \e -> Just e.arrivalTime
+    -- is only found through the platform codes under it. Returns the schedule's arrival there and whether
+    -- it is the active trip, or Nothing when that arrival is past and it is not the active trip.
+    scheduleAtBoardingStop :: [Text] -> Bool -> UTCTime -> API.Types.UI.MultimodalConfirm.ScheduledVehicleInfo -> Maybe (Maybe UTCTime, Bool)
+    scheduleAtBoardingStop stopCodes dropPastAtSource nowIST v =
+      let arrival = (.arrivalTime) <$> (v.eta >>= find (\e -> e.stopCode `elem` stopCodes))
+          live = v.isActiveTrip == Just True
+       in if dropPastAtSource && not live && maybe False (< nowIST) arrival then Nothing else Just (arrival, live)
 
 postMultimodalRouteAvailability ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -3638,13 +3662,11 @@ getMultimodalTrackStopRoutes ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe ServiceTierType ->
   Environment.Flow [ApiTypes.PassingRoutes]
-getMultimodalTrackStopRoutes _ _ _ _ mbServiceTier
-  | SharedCab.isSharedCabTier mbServiceTier = pure []
 getMultimodalTrackStopRoutes (mbPersonId, _merchantId) stopCode mbAllowClusters mbRouteCodes _ = do
   personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   integratedBPPConfig <-
-    fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe . SharedCab.withoutCabRows (.agencyKey)
+    fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe
       =<< SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
   mappings <- OTPRest.getRouteStopMappingByStopCodeWithClusters mbAllowClusters stopCode integratedBPPConfig
   -- GIMS already expands a station (and, with clusters, its nearby stops) into the platforms each

@@ -5,6 +5,7 @@ module Domain.Types.CancellationConsequenceMatrix where
 
 import Data.Aeson
 import qualified Domain.Types.Common
+import qualified Domain.Types.ConsequenceCollectionMode
 import qualified Domain.Types.Extra.CancellationConsequenceMatrix
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -15,6 +16,7 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.TimeBound
 import qualified Lib.DriverCoins.Types
+import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping
 import qualified Lib.Types.SpecialLocation
 import qualified Tools.Beam.UtilsTH
 
@@ -23,7 +25,8 @@ data CancellationConsequenceMatrix = CancellationConsequenceMatrix
     area :: Kernel.Prelude.Maybe Lib.Types.SpecialLocation.Area,
     blacklistDriverForRiderSeconds :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     cancelledBy :: Kernel.Prelude.Maybe Lib.DriverCoins.Types.CancellationType,
-    collectionMode :: Kernel.Prelude.Maybe Domain.Types.CancellationConsequenceMatrix.ConsequenceCollectionMode,
+    cohortJourneyMappingId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping.CohortJourneyMapping),
+    collectionMode :: Kernel.Prelude.Maybe Domain.Types.ConsequenceCollectionMode.ConsequenceCollectionMode,
     countsTowardCustomerCancellationStats :: Kernel.Prelude.Bool,
     countsTowardDriverCancellationRate :: Kernel.Prelude.Bool,
     customerCommissionAndTax :: Kernel.Prelude.Maybe Domain.Types.Extra.CancellationConsequenceMatrix.CommissionAndTax,
@@ -52,7 +55,3 @@ data CancellationConsequenceMatrix = CancellationConsequenceMatrix
     updatedAt :: Kernel.Prelude.UTCTime
   }
   deriving (Generic, Show, ToJSON, FromJSON, Eq)
-
-data ConsequenceCollectionMode = NextRideDues | ImmediateCapture | PayBeforeNextRide deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
-
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ConsequenceCollectionMode)

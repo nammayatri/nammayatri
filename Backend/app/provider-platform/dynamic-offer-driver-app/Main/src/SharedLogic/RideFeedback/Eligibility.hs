@@ -65,7 +65,7 @@ data Journey = Journey
     -- | The current booking's latest ride that was not cancelled, once a driver is assigned.
     ride :: Maybe DRide.Ride,
     -- | Where the journey is now; Nothing when nothing can be asked (scheduled ride not started yet,
-    -- ride completed, booking cancelled).
+    -- booking cancelled).
     stage :: Maybe DRFC.RideFeedbackStage
   }
 
@@ -81,6 +81,7 @@ resolveJourney anyBooking = do
         Just r -> case r.status of
           DRide.NEW -> Just DRFC.RIDE_ASSIGNED
           DRide.INPROGRESS -> Just DRFC.RIDE_IN_PROGRESS
+          DRide.COMPLETED -> Just DRFC.RIDE_COMPLETED
           _ -> Nothing
         Nothing
           | current.status == DB.NEW -> Just (if driverCancelled then DRFC.AWAITING_REASSIGNMENT else DRFC.BOOKING_CONFIRMED)
@@ -184,6 +185,7 @@ decideQuestion now journey responseByConfig config
   where
     trigger = config.displayTrigger
     -- Each delay counts from the start of its stage: booking, driver assignment, ride start.
+    -- Once the ride is completed there is no delay.
     showAt = case (journey.stage, journey.ride) of
       (Just DRFC.RIDE_IN_PROGRESS, Just ride) -> addSeconds (trigger >>= (.showAfterSecondsFromRideStart)) (fromMaybe ride.createdAt ride.tripStartTime)
       (Just DRFC.RIDE_ASSIGNED, Just ride) -> addSeconds (trigger >>= (.showAfterSecondsFromAssign)) ride.createdAt

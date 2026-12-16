@@ -110,6 +110,16 @@ getBusTripScheduleForBoardingCheck waybillNo tripNumber routeId integratedBPPCon
   baseUrl <- MM.getOTPRestServiceReq integratedBPPConfig.merchantId integratedBPPConfig.merchantOperatingCityId
   Flow.getBusTripSchedule baseUrl integratedBPPConfig.feedKey waybillNo tripNumber routeId
 
+postBusTripCancel ::
+  (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurationRetryCfg r c, Log m, CacheFlow m r, EsqDBFlow m r) =>
+  Text ->
+  Int ->
+  IntegratedBPPConfig ->
+  m BusTripCancelResp
+postBusTripCancel waybillNo tripNumber integratedBPPConfig = do
+  baseUrl <- MM.getOTPRestServiceReq integratedBPPConfig.merchantId integratedBPPConfig.merchantOperatingCityId
+  Flow.postBusTripCancel baseUrl integratedBPPConfig.feedKey waybillNo tripNumber
+
 getWaybillMetadata ::
   (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurationRetryCfg r c, Log m, CacheFlow m r, EsqDBFlow m r) =>
   Text ->
@@ -464,6 +474,7 @@ parseRoutesFromInMemoryServer routes integratedBppConfigId merchantId merchantOp
               vehicleType = route.mode,
               stopCount = route.stopCount,
               serviceTierType = route.serviceTierType,
+              applicableServiceTypes = route.applicableServiceTypes,
               routeTag = route.routeTag,
               timeBounds = Unbounded,
               createdAt = now,
@@ -514,6 +525,8 @@ parseRouteStopMappingInMemoryServer routeStopMappingInMemoryServer integratedBPP
               vehicleType = mapping.vehicleType,
               stageNumber = mapping.stageNumber,
               isStageStop = mapping.isStageStop,
+              unserviceable = mapping.unserviceable,
+              offRouteLine = mapping.offRouteLine,
               createdAt = now,
               updatedAt = now
             }

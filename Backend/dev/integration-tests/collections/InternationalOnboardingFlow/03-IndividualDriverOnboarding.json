@@ -1,0 +1,1892 @@
+{
+  "info": {
+    "name": "03 - Individual Self-Employed Driver Onboarding",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Control Center international onboarding of a self-employed driver for {{dashboard_merchant_id}} {{city}}: dashboard login, identity, onboardingAs INDIVIDUAL, driver and vehicle documents, own RC activate, deactivate, reactivate and delete, verifying driver list, driver info, vehicle info and the driver profile."
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "var cv = function (k) { return pm.collectionVariables.get(k); };",
+          "var digits = function (n) { var s = ''; for (var i = 0; i < n; i++) { s += Math.floor(Math.random() * 10); } return s; };",
+          "var letters = function (n) { var a = 'BCDFGHJKLNPRSTVXZ', s = ''; for (var i = 0; i < n; i++) { s += a[Math.floor(Math.random() * a.length)]; } return s; };",
+          "if (!cv('_test_driver_mobile')) {",
+          "  pm.collectionVariables.set('_test_driver_mobile', '6' + digits(8));",
+          "  pm.collectionVariables.set('_test_vehicle_reg', 'NL' + letters(2) + digits(3));",
+          "  pm.collectionVariables.set('_test_driver_email', 'self' + digits(8) + '@example.com');",
+          "  pm.collectionVariables.set('_test_device_token', 'io-test-' + digits(8));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "IND-00 - Onboarding Flows (document/flows)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/onboarding/document/flows"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var types = d.map(function (x) { return x.onboardingType; });",
+              "pm.test('individual, any-fleet and rental-fleet flows offered', function () {",
+              "  pm.expect(types).to.include('Individual_Commercial_DriverOwned_NoCompany');",
+              "  pm.expect(types).to.include('AnyFleet');",
+              "  pm.expect(types).to.include('Fleet_RENTAL_FLEET');",
+              "});",
+              "pm.test('every flow carries what CC renders', function () { d.forEach(function (x) { pm.expect(x.vehicleCategory).to.be.a('string'); pm.expect(x.title).to.be.a('string').and.not.empty; pm.expect(x.order).to.be.a('number'); }); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-01 - Driver Login OTP (dashboard driver/auth)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/auth",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_driver_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('authId returned', function () { pm.expect(d.authId).to.be.a('string'); });",
+              "pm.collectionVariables.set('_test_dash_auth_id', d.authId);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-02 - Driver Verify OTP (dashboard, onboarding flow)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{_test_dash_auth_id}}/verify",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"otp\": \"{{login_otp}}\",\n  \"deviceToken\": \"control-center-web\",\n  \"isOnboardingFlow\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-03 - Driver Created (driver/info by mobile)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/info?mobileNumber={{_test_driver_mobile}}&mobileCountryCode={{country_code_encoded}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (!!d.driverId); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  pm.collectionVariables.set('_test_driver_id', d.driverId);",
+              "  pm.test('new driver with no onboarding choice yet', function () { pm.expect(d.mobileNumber).to.eql(cv('_test_driver_mobile')); pm.expect(d.enabled).to.eql(false); pm.expect(d.verified).to.eql(false); pm.expect(d.activeFleetInfo).to.eql(null); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-04 - Identity Step (fleet/driver/update names)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/driver/{{_test_driver_id}}/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"firstName\": \"Self\",\n  \"lastName\": \"Employed\",\n  \"gender\": \"MALE\",\n  \"email\": \"{{_test_driver_email}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-05 - Onboard As Individual (fleet/driver/update onboardingAs)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/driver/{{_test_driver_id}}/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"onboardingAs\": \"INDIVIDUAL\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-06 - Individual Driver Info",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/info?personId={{_test_driver_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (d.onboardingAs === 'INDIVIDUAL' && d.lastName === 'Employed'); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  pm.test('identity saved', function () { pm.expect(d.firstName).to.eql('Self'); pm.expect(d.lastName).to.eql('Employed'); pm.expect(d.email).to.eql(cv('_test_driver_email')); pm.expect(d.gender).to.eql('MALE'); });",
+              "  pm.test('individual with no fleet', function () { pm.expect(d.onboardingAs).to.eql('INDIVIDUAL'); pm.expect(d.activeFleetInfo).to.eql(null); pm.expect(d.recentFleetInfo).to.eql(null); pm.expect(d.fleetType).to.eql(null); pm.expect(d.companyOwnership).to.eql(null); });",
+              "  pm.test('onboardingType resolved like the app profile', function () { pm.expect(d.onboardingType).to.eql('Individual_Commercial_DriverOwned_NoCompany'); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-07 - Individual In Driver List",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/list?limit=10&offset=0&phone={{_test_driver_mobile}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (!!rowFor(d, cv('_test_driver_mobile'))) && rowFor(d, cv('_test_driver_mobile')).onboardingAs === 'INDIVIDUAL'; } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  var r = rowFor(d, cv('_test_driver_mobile'));",
+              "  pm.test('individual row without fleet or vehicle', function () { pm.expect(r.onboardingAs).to.eql('INDIVIDUAL'); pm.expect(r.onboardingType).to.eql('Individual_Commercial_DriverOwned_NoCompany'); pm.expect(r.recentFleetInfo).to.eql(null); pm.expect(r.companyOwnership).to.eql(null); pm.expect(r.hasActiveRc).to.eql(false); pm.expect(r.linkedVehicleInfo).to.eql([]); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-08 - Individual Document Configs (configs?driverId, as CC sends)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/onboarding/document/configs?onlyVehicle=false&makeSelfieAadhaarPanMandatory=true&driverId={{_test_driver_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var all = [].concat(d.cabs || [], d.autos || [], d.bikes || [], d.trucks || [], d.ambulances || [], d.bus || []).filter(function (x) { return !x.isHidden && !x.isDisabled; });",
+              "pm.test('individual configs use the individual onboarding type', function () { all.forEach(function (x) { pm.expect(x.onboardingType).to.eql('Individual_Commercial_DriverOwned_NoCompany'); }); });",
+              "pm.test('individual gets vehicle documents', function () { pm.expect(all.map(function (x) { return x.documentType; })).to.include.members(['VehicleRegistrationCertificate', 'DriverLicense']); });",
+              "var mand = all.filter(function (x) { return x.isMandatoryForEnabling; });",
+              "var drv = mand.filter(function (x) { return vehicleDocTypes.indexOf(x.documentType) < 0; });",
+              "var veh = mand.filter(function (x) { return vehicleDocTypes.indexOf(x.documentType) >= 0 && x.documentType !== 'VehicleRegistrationCertificate'; });",
+              "var rc = cv('_test_vehicle_reg');",
+              "pm.collectionVariables.set('_test_driver_doc_types', JSON.stringify(drv.map(function (x) { return x.documentType; })));",
+              "pm.collectionVariables.set('_test_vehicle_doc_types', JSON.stringify(veh.map(function (x) { return x.documentType; })));",
+              "pm.collectionVariables.set('_test_driver_doc_queue', JSON.stringify(drv.map(function (x) { return { t: x.documentType }; }).concat([{ t: 'VehicleRegistrationCertificate', rc: rc }]).concat(veh.map(function (x) { return { t: x.documentType, rc: rc }; }))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-09 - Individual Status Before Documents",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/onboarding/register/status?driverId={{_test_driver_id}}&enableDocumentMetadata=true&providePrefillDetails=true&makeSelfieAadhaarPanMandatory=true&onboardingVehicleCategory=%22{{vehicle_category}}%22"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('every driver document listed, none uploaded', function () { JSON.parse(cv('_test_driver_doc_types')).forEach(function (t) { var x = d.driverDocuments.find(function (y) { return y.documentType === t; }); pm.expect(x, t).to.exist; pm.expect(x.verificationStatus).to.eql('NO_DOC_AVAILABLE'); }); });",
+              "pm.test('no vehicle yet', function () { pm.expect(d.vehicleDocuments).to.eql([]); pm.expect(d.onboardingAs).to.eql('INDIVIDUAL'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-10a - Driver App Login OTP",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/auth",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_driver_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\",\n  \"merchantId\": \"{{driver_merchant_id}}\",\n  \"merchantOperatingCity\": \"{{city}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('authId returned', function () { pm.expect(d.authId).to.be.a('string'); });",
+              "pm.collectionVariables.set('_test_driver_auth_id', d.authId);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-10b - Driver App Verify OTP",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/auth/{{_test_driver_auth_id}}/verify",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"otp\": \"{{login_otp}}\",\n  \"deviceToken\": \"{{_test_device_token}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('driver token returned', function () { pm.expect(d.token).to.be.a('string').and.not.empty; });",
+              "pm.collectionVariables.set('_test_driver_token', d.token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-11 - Individual Profile (app)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/profile?fleetInfo=true"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('individual, driver-owned commercial', function () { pm.expect(d.onboardingAs).to.eql('INDIVIDUAL'); pm.expect(d.onboardingType).to.eql('Individual_Commercial_DriverOwned_NoCompany'); });",
+              "pm.test('no fleet, no vehicle', function () { pm.expect(d.activeFleet).to.eql(null); pm.expect(d.fleetRequest).to.eql(null); pm.expect(d.fleetType).to.eql(null); pm.expect(d.companyOwnership).to.eql(null); pm.expect(d.linkedVehicle).to.eql(null); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-12 - Individual App Configs (vehicle docs included)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/onboarding/configs?onlyVehicle=false"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var all = [].concat(d.cabs || [], d.autos || [], d.bikes || [], d.trucks || [], d.ambulances || [], d.bus || []);",
+              "pm.test('app asks an individual for the RC', function () { pm.expect(all.map(function (x) { return x.documentType; })).to.include('VehicleRegistrationCertificate'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-13a - Upload Individual Document Image (loops per document)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{_test_driver_id}}/document/upload",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_test_upload_body}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var item = JSON.parse(cv('_test_driver_doc_queue'))[0];",
+              "var body = { imageBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', imageType: item.t, fileExtension: 'png' };",
+              "if (item.rc) { body.rcNumber = item.rc; }",
+              "pm.collectionVariables.set('_test_doc_type', item.t);",
+              "pm.collectionVariables.set('_test_doc_rc', item.rc || '');",
+              "pm.collectionVariables.set('_test_upload_body', JSON.stringify(body));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('imageId returned', function () { pm.expect(d.imageId).to.be.a('string').and.not.empty; });",
+              "pm.collectionVariables.set('_test_image_id', d.imageId);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-13b - Register Individual Document (loops per document)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{_test_driver_id}}/document/register?autoApprove=true",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_test_register_body}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var t = cv('_test_doc_type'), img = cv('_test_image_id'), rc = cv('_test_doc_rc');",
+              "var md;",
+              "if (t === 'DriverLicense') {",
+              "  md = { tag: 'DLData', contents: { driverLicenseNumber: 'NL' + Math.floor(10000000 + Math.random() * 89999999), operatingCity: env('city'), driverDateOfBirth: '1990-01-01T00:00:00Z', vehicleCategory: env('vehicle_category'), imageId1: img } };",
+              "} else if (t === 'VehicleRegistrationCertificate') {",
+              "  md = { tag: 'RCData', contents: { vehicleRegistrationCertNumber: rc, imageId: img, operatingCity: env('city'), vehicleCategory: env('vehicle_category'), vehicleDetails: { vehicleManufacturer: env('vehicle_make'), vehicleModel: env('vehicle_model'), vehicleColour: 'Black', vehicleModelYear: 2022 } } };",
+              "} else {",
+              "  md = { tag: 'CommonData', contents: { documentType: t, documentData: '{}', imageId: img, registrationNo: rc || null, vehicleCategory: rc ? env('vehicle_category') : null } };",
+              "}",
+              "pm.collectionVariables.set('_test_register_body', JSON.stringify({ metadata: md }));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('registered', function () { pm.expect(pm.response.json().result).to.eql('Success'); });",
+              "var queue = JSON.parse(cv('_test_driver_doc_queue'));",
+              "queue.shift();",
+              "pm.collectionVariables.set('_test_driver_doc_queue', JSON.stringify(queue));",
+              "if (queue.length > 0) { pm.execution.setNextRequest('IND-13a - Upload Individual Document Image (loops per document)'); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-14 - Individual Status After Upload",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/onboarding/register/status?driverId={{_test_driver_id}}&enableDocumentMetadata=true&providePrefillDetails=true&makeSelfieAadhaarPanMandatory=true&onboardingVehicleCategory=%22{{vehicle_category}}%22&rcNo={{_test_vehicle_reg}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var types = JSON.parse(cv('_test_driver_doc_types'));",
+              "var mine = d.driverDocuments.filter(function (x) { return types.indexOf(x.documentType) >= 0; });",
+              "var v = d.vehicleDocuments.find(function (x) { return x.registrationNo === cv('_test_vehicle_reg'); });",
+              "pm.test('driver documents await review', function () { mine.forEach(function (x) { pm.expect(x.verificationStatus, x.documentType).to.eql('MANUAL_VERIFICATION_REQUIRED'); }); });",
+              "var vpending = v.documents.filter(function (x) { return x.verificationStatus === 'MANUAL_VERIFICATION_REQUIRED'; });",
+              "pm.test('RC and vehicle documents await review', function () { pm.expect(vpending.map(function (x) { return x.documentType; })).to.have.members(['VehicleRegistrationCertificate'].concat(JSON.parse(cv('_test_vehicle_doc_types')))); });",
+              "pm.collectionVariables.set('_test_approve_queue', JSON.stringify(mine.concat(vpending).map(approveBody)));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-15 - Approve Individual Document (loops per document)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/documents/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_test_approve_body}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "pm.collectionVariables.set('_test_approve_body', JSON.stringify(JSON.parse(cv('_test_approve_queue'))[0]));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('approval acts on the document owner', function () { pm.expect(d.personId).to.eql(cv('_test_driver_id')); });",
+              "var queue = JSON.parse(cv('_test_approve_queue'));",
+              "queue.shift();",
+              "pm.collectionVariables.set('_test_approve_queue', JSON.stringify(queue));",
+              "if (queue.length > 0) { pm.execution.setNextRequest(pm.info.requestName); }",
+              "else { pm.test('last approval leaves the owner enabled', function () { pm.expect(d.enabled).to.eql(true); }); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-16 - Individual Status After Approval",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/onboarding/register/status?driverId={{_test_driver_id}}&enableDocumentMetadata=true&providePrefillDetails=true&makeSelfieAadhaarPanMandatory=true&onboardingVehicleCategory=%22{{vehicle_category}}%22&rcNo={{_test_vehicle_reg}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var v = d.vehicleDocuments.find(function (x) { return x.registrationNo === cv('_test_vehicle_reg'); });",
+              "pm.test('driver documents VALID', function () { d.driverDocuments.filter(function (x) { return JSON.parse(cv('_test_driver_doc_types')).indexOf(x.documentType) >= 0; }).forEach(function (x) { pm.expect(x.verificationStatus, x.documentType).to.eql('VALID'); }); });",
+              "pm.test('vehicle verified and approved', function () { pm.expect(v.isVerified).to.eql(true); pm.expect(v.isApproved).to.eql(true); });",
+              "pm.test('enabled, verified, approved', function () { pm.expect(d.enabled).to.eql(true); pm.expect(d.verified).to.eql(true); pm.expect(d.approved).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-17 - Own Vehicle In Driver List",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/list?limit=10&offset=0&phone={{_test_driver_mobile}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (rowFor(d, cv('_test_driver_mobile')).hasActiveRc === true); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  var r = rowFor(d, cv('_test_driver_mobile'));",
+              "  var l = r.linkedVehicleInfo[0];",
+              "  pm.test('own RC active on the row', function () { pm.expect(r.vehicleNo).to.eql(cv('_test_vehicle_reg')); pm.expect(l.isActive).to.eql(true); });",
+              "  pm.test('driver-owned commercial vehicle, no fleet', function () { pm.expect(l.vehicleOwnership).to.eql('DriverOwned'); pm.expect(l.vehicleType).to.eql('Commercial'); pm.expect(r.recentFleetInfo).to.eql(null); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-18 - Own Vehicle In Driver Info",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/info?personId={{_test_driver_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (d.verified === true && d.vehicleRegistrationDetails.length === 1); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  var v = d.vehicleRegistrationDetails[0];",
+              "  pm.test('RC active, no fleet owner', function () { pm.expect(v.isRcActive).to.eql(true); pm.expect(v.details.certificateNumber).to.eql(cv('_test_vehicle_reg')); pm.expect(v.details.fleetOwnerId).to.eql(null); pm.expect(v.details.vehicleOwnership).to.eql('DriverOwned'); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-19 - Own Vehicle Info",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/vehicle/info?vehicleNo={{_test_vehicle_reg}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('vehicle linked to the driver, no fleet', function () { pm.expect(d.linkedDriverInfo.personId).to.eql(cv('_test_driver_id')); pm.expect(d.association.driverId).to.eql(cv('_test_driver_id')); pm.expect(d.association.fleetOwnerId).to.eql(null); pm.expect(d.recentFleetInfo).to.eql(null); });",
+              "pm.test('details from the RC', function () { pm.expect(d.vehicleManufacturer).to.eql(env('vehicle_make')); pm.expect(d.vehicleModel).to.eql(env('vehicle_model')); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20 - Own Vehicle In Profile",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/profile?fleetInfo=true"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('linked own vehicle', function () { pm.expect(d.linkedVehicle.registrationNo).to.eql(cv('_test_vehicle_reg')); pm.expect(d.linkedVehicle.vehicleOwnership).to.eql('DriverOwned'); pm.expect(d.linkedVehicle.variant).to.eql(env('vehicle_variant')); pm.expect(d.enabled).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20a - Go Online Before Bank Account Is Refused",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/setActivity?active=true&mode=%22ONLINE%22",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('blocked until the finance owner has a bank account', function () { pm.expect(pm.response.json().errorCode).to.eql('DRIVER_BANK_ACCOUNT_NOT_FOUND'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20b - Driver Bank Account Link (Stripe)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/register/bankAccount/link?paymentMode=%22LIVE%22"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('account link returned', function () { pm.expect(pm.response.json().accountLink).to.be.a('string').and.not.empty; });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20c - Driver Bank Account Status (Stripe)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/register/bankAccount/status?forceRefresh=true"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('driver charges enabled', function () { pm.expect(pm.response.json().chargesEnabled).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20d - Driver Goes Online (setActivity)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/setActivity?active=true&mode=%22ONLINE%22",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('online', function () { pm.expect(pm.response.json().result).to.eql('Success'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20e - Online In Driver Profile",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/profile?fleetInfo=true"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('active, ONLINE, enabled, with a vehicle', function () { pm.expect(d.active).to.eql(true); pm.expect(d.mode).to.eql('ONLINE'); pm.expect(d.enabled).to.eql(true); pm.expect(d.linkedVehicle.registrationNo).to.eql(cv('_test_vehicle_reg')); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20f - Online In Driver Info",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/info?personId={{_test_driver_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (d.driverMode === 'ONLINE'); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  pm.test('driver mode ONLINE, enabled', function () { pm.expect(d.driverMode).to.eql('ONLINE'); pm.expect(d.enabled).to.eql(true); pm.expect(d.blocked).to.eql(false); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20g - Driver Goes Offline (setActivity)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/setActivity?active=false&mode=%22OFFLINE%22",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-20h - Offline In Driver Profile",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/profile"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('inactive, OFFLINE', function () { pm.expect(d.active).to.eql(false); pm.expect(d.mode).to.eql('OFFLINE'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-21 - Activate Already Active RC Is Refused (setRCStatus)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{_test_driver_id}}/setRCStatus",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"rcNo\": \"{{_test_vehicle_reg}}\",\n  \"isActivate\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('already active', function () { pm.expect(pm.response.json().errorCode).to.eql('ONBOARDING_ACTION_NOT_ALLOWED'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-22 - Deactivate RC (setRCStatus)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{_test_driver_id}}/setRCStatus",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"rcNo\": \"{{_test_vehicle_reg}}\",\n  \"isActivate\": false\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-23 - Deactivated In Driver List",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/list?limit=10&offset=0&phone={{_test_driver_mobile}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (rowFor(d, cv('_test_driver_mobile')).hasActiveRc === false); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  var r = rowFor(d, cv('_test_driver_mobile'));",
+              "  pm.test('no active RC', function () { pm.expect(r.hasActiveRc).to.eql(false); r.linkedVehicleInfo.forEach(function (l) { pm.expect(l.isActive).to.eql(false); }); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-24 - Reactivate RC (setRCStatus)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{_test_driver_id}}/setRCStatus",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"rcNo\": \"{{_test_vehicle_reg}}\",\n  \"isActivate\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-25 - Reactivated In Driver List",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/list?limit=10&offset=0&phone={{_test_driver_mobile}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (rowFor(d, cv('_test_driver_mobile')).hasActiveRc === true); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  var r = rowFor(d, cv('_test_driver_mobile'));",
+              "  pm.test('RC active again', function () { pm.expect(r.vehicleNo).to.eql(cv('_test_vehicle_reg')); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-26 - Deactivate Before Delete (setRCStatus)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{_test_driver_id}}/setRCStatus",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"rcNo\": \"{{_test_vehicle_reg}}\",\n  \"isActivate\": false\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-27 - Delete RC (deleteRC)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{_test_driver_id}}/deleteRC",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"rcNo\": \"{{_test_vehicle_reg}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-28 - Deleted In Driver List",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/list?limit=10&offset=0&phone={{_test_driver_mobile}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (rowFor(d, cv('_test_driver_mobile')).linkedVehicleInfo.length === 0); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  var r = rowFor(d, cv('_test_driver_mobile'));",
+              "  pm.test('no vehicle on the row', function () { pm.expect(r.hasActiveRc).to.eql(false); pm.expect(r.vehicleNo).to.eql(null); pm.expect(r.linkedVehicleInfo).to.eql([]); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-29 - Deleted In Driver Info",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/info?personId={{_test_driver_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "",
+              "var d = pm.response.code === 200 ? pm.response.json() : null;",
+              "var ready = false;",
+              "try { ready = d !== null && (d.vehicleRegistrationDetails.every(function (x) { return x.isRcActive === false; })); } catch (e) { ready = false; }",
+              "var tries = Number(cv('_test_tries') || '0');",
+              "if (!ready && tries < 60) {",
+              "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  setTimeout(function () {}, 2000);",
+              "} else {",
+              "  pm.collectionVariables.set('_test_tries', '0');",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "",
+              "  pm.test('RC association ended', function () { d.vehicleRegistrationDetails.forEach(function (x) { pm.expect(x.isRcActive).to.eql(false); pm.expect(new Date(x.associatedTill).getTime()).to.be.below(Date.now() + 60000); }); });",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "IND-30 - Deleted In Profile",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/profile?fleetInfo=true"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var cv = function (k) { return pm.collectionVariables.get(k); };",
+              "var env = function (k) { return pm.environment.get(k); };",
+              "var vehicleDocTypes = [\"VehicleRegistrationCertificate\", \"VehicleInsurance\", \"VehicleInsuranceImage\", \"VehiclePermit\", \"VehiclePUC\", \"VehicleFitnessCertificate\", \"VehicleInspectionForm\", \"VehicleFront\", \"VehicleBack\", \"VehicleLeft\", \"VehicleRight\", \"VehicleFrontInterior\", \"VehicleBackInterior\", \"VehicleNOC\", \"Odometer\", \"DriverVehicleNOC\", \"VehicleLeftImage\", \"VehicleRightImage\", \"VehicleFrontImage\", \"VehicleBackImage\"];",
+              "var rowFor = function (d, phone) { return ((d && d.drivers) || []).find(function (r) { return r.phoneNo === phone; }); };",
+              "var approveBody = function (x) {",
+              "  if (x.documentType === 'DriverLicense') { return { tag: 'Approve', contents: { tag: 'DL', contents: { documentImageId: x.imageId } } }; }",
+              "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
+              "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
+              "};",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('no linked vehicle, still individual', function () { pm.expect(d.linkedVehicle).to.eql(null); pm.expect(d.onboardingType).to.eql('Individual_Commercial_DriverOwned_NoCompany'); });"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

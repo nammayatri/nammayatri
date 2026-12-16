@@ -101,6 +101,7 @@ mkBookingCancellationReason merchantId reasonCode mbRideId distanceUnit bookingI
         driverDistToPickup = Nothing,
         distanceUnit,
         riderId = Just riderId,
+        riderAcknowledgedAt = Nothing,
         createdAt = now,
         updatedAt = now
       }

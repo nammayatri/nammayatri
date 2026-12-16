@@ -20,7 +20,6 @@ module API.UI.Payment
   )
 where
 
-import qualified API.Types.UI.Payment as PaymentAPI
 import qualified Data.Text
 import qualified Domain.Action.UI.Payment as DPayment
 import qualified Domain.Types.Merchant as Merchant
@@ -29,7 +28,6 @@ import qualified Domain.Types.Ride as DRide
 import Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Payment.Interface as Payment
-import qualified Kernel.External.Wallet as Wallet
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -44,7 +42,7 @@ import Tools.FlowHandling (withFlowHandlerAPIPersonId)
 
 type API =
   TokenAuth
-    :> Payment.API "rideId" "rideId" DRide.Ride DRide.Ride Payment.CreateOrderResp PaymentAPI.WalletRechargeReq
+    :> Payment.API "rideId" "rideId" DRide.Ride DRide.Ride Payment.CreateOrderResp
 
 -- The shared prefix must parenthesize over BOTH alternatives: (:>) binds tighter than
 -- (:<|>), so without the outer parens the status alternative is a bare
@@ -73,8 +71,6 @@ handler authInfo =
     :<|> getStatus authInfo
     :<|> getOrder authInfo
     :<|> createOrder authInfo -- Fix properly
-    :<|> postWalletRecharge authInfo
-    :<|> getWalletBalance authInfo
 
 handlerS2S :: FlowServer S2SAPI
 handlerS2S = paytmEdcCallback :<|> getStatusS2S
@@ -95,9 +91,3 @@ getStatusS2S orderId personId mbApiKey = withFlowHandlerAPI . ActorInfo.withPers
 
 paytmEdcCallback :: DPayment.PaytmEdcCallbackReq -> FlowHandler AckResponse
 paytmEdcCallback = withFlowHandlerAPI . ActorInfo.withRequestIdActorInfo . DPayment.paytmEdcCallbackHandler
-
-postWalletRecharge :: (Id DP.Person, Id Merchant.Merchant) -> PaymentAPI.WalletRechargeReq -> FlowHandler Payment.CreateOrderResp
-postWalletRecharge (personId, merchantId) req = withFlowHandlerAPIPersonId personId . ActorInfo.withPersonIdActorInfo personId . withPersonIdLogTag personId $ DPayment.postWalletRecharge (personId, merchantId) req
-
-getWalletBalance :: (Id DP.Person, Id Merchant.Merchant) -> FlowHandler Wallet.WalletBalanceData
-getWalletBalance (personId, merchantId) = withFlowHandlerAPIPersonId personId . ActorInfo.withPersonIdActorInfo personId . withPersonIdLogTag personId $ DPayment.getWalletBalance (personId, merchantId)

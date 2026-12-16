@@ -46,6 +46,7 @@ instance FromTType' Beam.DailyStats Domain.Types.DailyStats.DailyStats where
             tollCharges = Kernel.Prelude.fromMaybe 0 tollCharges,
             totalDistance = totalDistance,
             totalEarnings = Kernel.Types.Common.mkAmountWithDefault totalEarningsAmount totalEarnings,
+            totalGrossEarnings = Kernel.Prelude.fromMaybe (Kernel.Types.Common.mkAmountWithDefault totalEarningsAmount totalEarnings) totalGrossEarnings,
             totalRideTime = Kernel.Prelude.fromMaybe 0 totalRideTime,
             createdAt = createdAt,
             updatedAt = updatedAt
@@ -81,6 +82,7 @@ instance ToTType' Beam.DailyStats Domain.Types.DailyStats.DailyStats where
         Beam.totalDistance = totalDistance,
         Beam.totalEarnings = Kernel.Prelude.roundToIntegral totalEarnings,
         Beam.totalEarningsAmount = Kernel.Prelude.Just totalEarnings,
+        Beam.totalGrossEarnings = Kernel.Prelude.Just totalGrossEarnings,
         Beam.totalRideTime = Kernel.Prelude.Just totalRideTime,
         Beam.createdAt = createdAt,
         Beam.updatedAt = updatedAt

@@ -70,6 +70,7 @@ import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.CancellationConsequenceMatrix as DCCM
 import qualified Domain.Types.CancellationReason as DTCR
+import qualified Domain.Types.ConsequenceCollectionMode as CollectionMode
 import Domain.Types.DriverLocation
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Merchant as DMerc
@@ -194,6 +195,35 @@ cancellationSourceToType = \case
   SBCR.ByApplication -> DCT.CancellationByApplication
   SBCR.ByFleetOwner -> DCT.CancellationByFleetOwner
 
+-- | Shared by the real and preview resolution paths (decide/preview): fetch the city's
+-- matrix rows ONCE and reuse them for both the cohort gate and resolution. Only pay for the
+-- per-driver cohort lookup when the city actually has a cohort-targeted matrix row;
+-- otherwise the driver's cohort ids can't change the outcome, so it's skipped on the hot
+-- path. 'mbDriver' is the already-loaded Person when the caller has it (decide) — no extra
+-- read; when it's Nothing (preview) and the gate is open, the Person is loaded here.
+resolveCohortConsequenceRow ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  SRB.Booking ->
+  DRide.Ride ->
+  Maybe DP.Person ->
+  Maybe CancellationFault.FaultVerdict ->
+  DCT.CancellationType ->
+  DTC.TransporterConfig ->
+  m (Maybe DCCM.CancellationConsequenceMatrix)
+resolveCohortConsequenceRow booking ride mbDriver mbFaultVerdict cancelledBy transporterConfig = do
+  consequenceRows <- CQCCM.findAllByMerchantOpCityId booking.merchantOperatingCityId
+  driverCohortJourneyMappingIds <-
+    if CancellationConsequence.cityRowsHaveCohort consequenceRows
+      then do
+        now <- getCurrentTime
+        mbTags <- case mbDriver of
+          Just driver -> pure driver.driverTag
+          Nothing -> ((.driverTag) =<<) <$> QPerson.findById ride.driverId
+        pure (SLJourney.cohortJourneyMappingIdsFromTags mbTags now)
+      else pure []
+  consequenceInput <- CancellationConsequence.buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transporterConfig ride.driverId driverCohortJourneyMappingIds
+  CancellationConsequence.resolveConsequenceFromRows consequenceRows consequenceInput
+
 decideCancellationConsequences ::
   ( EsqDBFlow m r,
     CacheFlow m r,
@@ -201,16 +231,16 @@ decideCancellationConsequences ::
   ) =>
   SRB.Booking ->
   DRide.Ride ->
+  DP.Person ->
   DTC.TransporterConfig ->
   SBCR.CancellationSource ->
   Maybe DTCR.CancellationReasonCode ->
   Maybe Meters ->
   m CancellationDecision
-decideCancellationConsequences booking ride transporterConfig source reasonCode disToPickup = do
+decideCancellationConsequences booking ride driver transporterConfig source reasonCode disToPickup = do
   let cancelledBy = cancellationSourceToType source
   (signals, mbFaultVerdict) <- buildCancellationContext booking ride transporterConfig cancelledBy reasonCode disToPickup
-  consequenceInput <- CancellationConsequence.buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transporterConfig ride.driverId
-  mbConsequenceRow <- CancellationConsequence.resolveConsequence consequenceInput
+  mbConsequenceRow <- resolveCohortConsequenceRow booking ride (Just driver) mbFaultVerdict cancelledBy transporterConfig
   pure
     CancellationDecision
       { signals = signals,
@@ -616,8 +646,9 @@ previewCancellationConsequences booking ride transporterConfig source reasonCode
   mbFaultVerdict <-
     CancellationFault.computeFaultVerdictDryRun ride (Just booking.transactionId) transporterConfig.timeDiffFromUtc $
       CancellationFault.mkFaultVerdictData signals cancelledBy reasonCode
-  consequenceInput <- CancellationConsequence.buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transporterConfig ride.driverId
-  mbConsequenceRow <- CancellationConsequence.resolveConsequence consequenceInput
+  -- Preview has no pre-loaded Person; the shared helper loads it only when the cohort gate
+  -- is open (cohort-targeted city), so non-cohort previews pay nothing extra.
+  mbConsequenceRow <- resolveCohortConsequenceRow booking ride Nothing mbFaultVerdict cancelledBy transporterConfig
   pure
     CancellationDecision
       { signals = signals,
@@ -655,7 +686,7 @@ chargesOutcomeFromRow booking = \case
 cancellationPaymentChargeOf :: SRB.Booking -> Maybe Text -> HighPrecMoney -> Maybe (HighPrecMoney, Maybe TaxBreakup)
 cancellationPaymentChargeOf booking mbCollectionMode totalCharges = do
   details <- booking.paymentChargeDetails
-  guard (mbCollectionMode `elem` (Just . show <$> [DCCM.ImmediateCapture, DCCM.PayBeforeNextRide]) && maybe False (`notElem` [DMPM.Cash, DMPM.BoothOnline]) booking.paymentInstrument)
+  guard (mbCollectionMode `elem` (Just . show <$> [CollectionMode.ImmediateCapture, CollectionMode.PayBeforeNextRide]) && maybe False (`notElem` [DMPM.Cash, DMPM.BoothOnline]) booking.paymentInstrument)
   let charge = Settlement.chargeOn details totalCharges
   pure (charge.taxExclusive, Tax.taxOn (maybe Tax.VAT Tax.chargeRegime details.chargeTax) details.chargeTax (Tax.Exclusive charge.taxExclusive))
 

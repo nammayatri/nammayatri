@@ -69,6 +69,16 @@ findAllMerchantAccessByPersonId personId =
     [ Se.Is BeamMA.personId $ Se.Eq $ getId personId
     ]
 
+-- | Every access row of the given people, in one IN (...) query. Callers bound the list.
+findAllMerchantAccessByPersonIds ::
+  BeamFlow m r =>
+  [Id DP.Person] ->
+  m [DAccess.MerchantAccess]
+findAllMerchantAccessByPersonIds personIds =
+  findAllWithKV
+    [ Se.Is BeamMA.personId $ Se.In $ getId <$> personIds
+    ]
+
 findAllByPersonId :: BeamFlow m r => Id DP.Person -> m [DMerchant.Merchant]
 findAllByPersonId personId = do
   merchantAccessMerchantId <-

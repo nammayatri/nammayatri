@@ -1495,6 +1495,12 @@ getShouldFavouriteDriver req = do
       tagValue = Utils.getTag Tags.SHOULD_FAVOURITE_DRIVER tagGroups
    in readMaybe . T.unpack =<< tagValue
 
+getShouldBlacklistDriver :: Spec.Rating -> Maybe Bool
+getShouldBlacklistDriver req = do
+  let tagGroups = req.ratingTag
+      tagValue = Utils.getTag Tags.SHOULD_BLACKLIST_DRIVER tagGroups
+   in readMaybe . T.unpack =<< tagValue
+
 getRiderPhoneNumber :: Spec.Rating -> Maybe Text
 getRiderPhoneNumber req = do
   let tagGroups = req.ratingTag
@@ -1547,11 +1553,13 @@ mkDriverReachedDestinationTagGroup isValueAddNP destinationArrivalTime returnOtp
       Tags.RETURN_TRIP_OTP ~=? returnOtp
     ]
 
-mkRideFareUpdatedTagGroup :: UTCTime -> Bool -> Maybe [Spec.TagGroup]
-mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation =
+mkRideFareUpdatedTagGroup :: UTCTime -> Bool -> Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation discountAmount =
   Tags.buildTagGroups
     [ Tags.FARE_COMPUTED_AT ~=? Just (T.pack $ show computedAt),
-      Tags.TOLL_PENDING_CONFIRMATION ~=? Just (T.pack $ show tollPendingConfirmation)
+      Tags.TOLL_PENDING_CONFIRMATION ~=? Just (T.pack $ show tollPendingConfirmation),
+      -- Offer discount on quote.price (goes in the OFFER_INFO group); absent when there is none.
+      Tags.DISCOUNT_AMOUNT ~=? (highPrecMoneyToText <$> discountAmount)
     ]
 
 mkReturnTripStartedTimeTagGroup :: Maybe UTCTime -> Maybe [Spec.TagGroup]

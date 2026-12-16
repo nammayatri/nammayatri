@@ -44,13 +44,14 @@ data PersonT f = PersonT
     rejectedAt :: B.C f (Maybe Time.UTCTime),
     passwordUpdatedAt :: B.C f (Maybe Time.UTCTime),
     forcePasswordChange :: B.C f (Maybe Bool),
+    forcePasswordResetViaEmail :: B.C f (Maybe Bool),
     merchantId :: B.C f (Maybe Text),
     approvedBy :: B.C f (Maybe Text),
     rejectedBy :: B.C f (Maybe Text),
     language :: B.C f (Maybe KET.Language),
     secretKey :: B.C f (Maybe Text),
-    is2faEnabled :: B.C f Bool,
-    twoFaExempt :: B.C f Bool,
+    twoFaMode :: B.C f (Maybe DRole.TwoFaMode),
+    allowMultiSession :: B.C f (Maybe Bool),
     tokenNoEncrypted :: B.C f (Maybe Text),
     tokenNoHash :: B.C f (Maybe DbHash),
     vpaEncrypted :: B.C f (Maybe Text),
@@ -66,6 +67,6 @@ instance B.Table PersonT where
 
 type Person = PersonT Identity
 
-$(enableKVPG ''PersonT ['id] [])
+$(enableKVPG ''PersonT ['id] [['emailHash], ['mobileNumberHash]])
 
 $(mkTableInstancesGenericSchema ''PersonT "person")

@@ -221,7 +221,7 @@ instance IsBaseError ShardMappingError where
 
 instanceExceptionWithParent 'BaseException ''ShardMappingError
 
-data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating | ExtraFareEvents deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(mkBeamInstancesForEnum ''BlockReasonFlag)
 
@@ -284,6 +284,8 @@ data DriverError
   | NoPlanSelected Text
   | NoActivePrepaidPlan Text
   | DriverAccountBlocked BlockErrorPayload
+  | -- | A blocked driver changing their driving license: the same code and payload, with its own message.
+    DriverBlockedForLicenseChange BlockErrorPayload
   | DriverAccountAlreadyBlocked
   | DriverUnsubscribed
   | DriverNotFound Text
@@ -303,6 +305,8 @@ data DriverError
   | UnacceptedMandatoryPolicies [Common.PolicyType]
   | AvailableForRidesNotIdleEnough Int
   | WalletBalanceBelowMinimum WalletBalanceBelowMinimumPayload
+  | FleetPlanNotSelected Text
+  | FleetWalletBalanceBelowMinimum WalletBalanceBelowMinimumPayload
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''DriverError
@@ -313,6 +317,7 @@ instance IsBaseError DriverError where
   toMessage (NoPlanSelected personId) = Just $ "Driver with id = " <> personId <> " has not selected any plan"
   toMessage (NoActivePrepaidPlan personId) = Just $ "Driver with id = " <> personId <> " has no active prepaid subscription with sufficient balance. Please recharge to go online."
   toMessage (DriverAccountBlocked _) = Just "Driver account has been blocked."
+  toMessage (DriverBlockedForLicenseChange _) = Just "Your Account Is Blocked. Contact Support To Change Your License."
   toMessage DriverAccountAlreadyBlocked = Just "Driver account has been already blocked."
   toMessage DriverUnsubscribed = Just "Driver has been unsubscibed from platform. Pay pending amount to subscribe back."
   toMessage (DriverNotFound phoneNo) = Just $ "No Driver is found Registered  with this phone number = " <> phoneNo
@@ -332,6 +337,8 @@ instance IsBaseError DriverError where
   toMessage (UnacceptedMandatoryPolicies types) = Just $ "Cannot go online: unaccepted mandatory policies: " <> T.intercalate ", " (map (T.pack . show) types)
   toMessage (AvailableForRidesNotIdleEnough minIdleMinutes) = Just $ "Available for rides can be turned on only after " <> show minIdleMinutes <> " minutes online without a ride request."
   toMessage (WalletBalanceBelowMinimum (WalletBalanceBelowMinimumPayload walletBalance required _ _ _ _)) = Just $ "Wallet balance " <> show walletBalance <> " is below the required " <> show required <> ". Recharge your wallet to go online."
+  toMessage (FleetPlanNotSelected fleetOwnerId) = Just $ "Fleet with id = " <> fleetOwnerId <> " has not selected any plan. Ask your fleet owner to choose one to go online."
+  toMessage (FleetWalletBalanceBelowMinimum (WalletBalanceBelowMinimumPayload walletBalance required _ _ _ _)) = Just $ "Fleet wallet balance " <> show walletBalance <> " is below the required " <> show required <> ". Ask your fleet owner to recharge the fleet wallet to go online."
 
 instance IsHTTPError DriverError where
   toErrorCode = \case
@@ -340,6 +347,7 @@ instance IsHTTPError DriverError where
     NoPlanSelected _ -> "NO_PLAN_SELECTED"
     NoActivePrepaidPlan _ -> "NO_ACTIVE_PREPAID_PLAN"
     DriverAccountBlocked _ -> "DRIVER_ACCOUNT_BLOCKED"
+    DriverBlockedForLicenseChange _ -> "DRIVER_ACCOUNT_BLOCKED"
     DriverAccountAlreadyBlocked -> "DRIVER_ACCOUNT_ALREADY_BLOCKED"
     DriverUnsubscribed -> "DRIVER_UNSUBSCRIBED"
     DriverNotFound _ -> "DRIVER_NOT_FOUND"
@@ -359,12 +367,15 @@ instance IsHTTPError DriverError where
     UnacceptedMandatoryPolicies _ -> "UNACCEPTED_MANDATORY_POLICIES"
     AvailableForRidesNotIdleEnough _ -> "AVAILABLE_FOR_RIDES_NOT_IDLE_ENOUGH"
     WalletBalanceBelowMinimum _ -> "WALLET_BALANCE_BELOW_MINIMUM"
+    FleetPlanNotSelected _ -> "FLEET_PLAN_NOT_SELECTED"
+    FleetWalletBalanceBelowMinimum _ -> "FLEET_WALLET_BALANCE_BELOW_MINIMUM"
   toHttpCode = \case
     DriverAccountDisabled -> E403
     DriverWithoutVehicle _ -> E400
     NoPlanSelected _ -> E400
     NoActivePrepaidPlan _ -> E403
     DriverAccountBlocked _ -> E403
+    DriverBlockedForLicenseChange _ -> E403
     DriverAccountAlreadyBlocked -> E403
     DriverUnsubscribed -> E403
     DriverNotFound _ -> E403
@@ -384,10 +395,14 @@ instance IsHTTPError DriverError where
     UnacceptedMandatoryPolicies _ -> E403
     AvailableForRidesNotIdleEnough _ -> E400
     WalletBalanceBelowMinimum _ -> E402
+    FleetPlanNotSelected _ -> E400
+    FleetWalletBalanceBelowMinimum _ -> E402
 
 instance IsAPIError DriverError where
   toPayload (DriverAccountBlocked errorPayload) = toJSON errorPayload
+  toPayload (DriverBlockedForLicenseChange errorPayload) = toJSON errorPayload
   toPayload (WalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
+  toPayload (FleetWalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
   toPayload _ = Null
 
 data DriverWalletError
@@ -597,6 +612,10 @@ instance IsAPIError RideCancellationError
 data FleetDriverSettingsError
   = AreaPreferenceDisabledByFleet
   | NoAutoAcceptTierForVehicle
+  | -- One generic code for every locked preference, carrying the driver-facing message. A new
+    -- DriverPreference reuses it, so neither the backend case nor the app needs a per-preference branch.
+    DriverPreferenceLocked Text
+  | InvalidPreferencePolicy Text
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''FleetDriverSettingsError
@@ -605,14 +624,20 @@ instance IsBaseError FleetDriverSettingsError where
   toMessage = \case
     AreaPreferenceDisabledByFleet -> Just "Area preference is disabled by your fleet"
     NoAutoAcceptTierForVehicle -> Just "The driver's vehicle serves no tier with auto-accept in this city"
+    DriverPreferenceLocked msg -> Just msg
+    InvalidPreferencePolicy reason -> Just reason
 
 instance IsHTTPError FleetDriverSettingsError where
   toErrorCode = \case
     AreaPreferenceDisabledByFleet -> "AREA_PREFERENCE_DISABLED_BY_FLEET"
     NoAutoAcceptTierForVehicle -> "NO_AUTO_ACCEPT_TIER_FOR_VEHICLE"
+    DriverPreferenceLocked _ -> "DRIVER_PREFERENCE_LOCKED"
+    InvalidPreferencePolicy _ -> "INVALID_PREFERENCE_POLICY"
   toHttpCode = \case
     AreaPreferenceDisabledByFleet -> E400
     NoAutoAcceptTierForVehicle -> E400
+    DriverPreferenceLocked _ -> E400
+    InvalidPreferencePolicy _ -> E400
 
 instance IsAPIError FleetDriverSettingsError
 
@@ -1484,6 +1509,8 @@ data DriverOnboardingError
   | FaceMatchFailed
   | DriverAlreadyLinked
   | DLAlreadyLinked
+  | DLHolderOnRide
+  | DLHolderBlocked
   | DLAlreadyUpdated
   | RCAlreadyLinked
   | RCAlreadyUpdated
@@ -1510,6 +1537,7 @@ data DriverOnboardingError
   | RCTakeoverVerificationStale
   | RCTakeoverNoClash
   | RCTakeoverCheckUnavailable
+  | RCTakeoverPhotoHitsLimit Int
   | RCActivationAutoTakeoverRefused
   | RCDataMismatch Text
   | VehicleIsNotRegistered
@@ -1542,6 +1570,7 @@ data DriverOnboardingError
   | DriverBankAccountNotFound Text
   | DriverChargesDisabled Text
   | DocumentAlreadyLinkedToAnotherDriver Text
+  | UniqueDocumentFieldsAlreadyLinked Text [(Text, Text, Text)]
   | UnsyncedImageNotFound
   | DocumentAlreadyInSync
   | NotValidatedUisngFrontendSDK
@@ -1597,6 +1626,8 @@ instance IsBaseError DriverOnboardingError where
     FaceMatchFailed -> Just "Face match failed. The photo on this document does not match your selfie. Please re-upload."
     DriverAlreadyLinked -> Just "Document is already linked with driver."
     DLAlreadyLinked -> Just "Driver License Is Already Linked With Another Driver."
+    DLHolderOnRide -> Just "Driver License Is In Use On An Active Ride. Please Try Again Later."
+    DLHolderBlocked -> Just "This License Is Blocked. Contact Support."
     DLAlreadyUpdated -> Just "No action required. Driver license is already linked to driver."
     RCAlreadyLinked -> Just "Vehicle RC not available."
     RCAlreadyUpdated -> Just "No action required. Vehicle RC is already linked to driver."
@@ -1626,6 +1657,7 @@ instance IsBaseError DriverOnboardingError where
     RCTakeoverVerificationStale -> Just "This vehicle's status changed. Take a new photo to continue."
     RCTakeoverNoClash -> Just "No photo is needed to switch to this vehicle."
     RCTakeoverCheckUnavailable -> Just "The vehicle photo check is unavailable right now. Try again later."
+    RCTakeoverPhotoHitsLimit retryAfterSec -> Just $ "Hits limit reached. Try again in " <> show retryAfterSec <> " sec."
     RCActivationAutoTakeoverRefused -> Just "This vehicle is active on another driver account and was not switched automatically."
     RCDataMismatch fields -> Just $ "Submitted RC data does not match the approved Vehicle Registration Certificate. Mismatched fields: " <> fields <> "."
     RCActivationFailedPaymentDue id_ -> Just $ "cannot activate RC for person \"" <> id_ <> "\" Due to paymentDue."
@@ -1660,6 +1692,7 @@ instance IsBaseError DriverOnboardingError where
     DriverBankAccountNotFound _ -> Just $ "Driver Bank Account not found."
     DriverChargesDisabled _ -> Just $ "Bank account is not verified."
     DocumentAlreadyLinkedToAnotherDriver docName -> Just $ "Document Already linked to another driver " <> docName
+    UniqueDocumentFieldsAlreadyLinked docName fields -> Just $ "Document Already linked to another driver " <> docName <> ": " <> T.intercalate ", " (map (\(_, fieldName, heldBy) -> fieldName <> " (held by " <> heldBy <> ")") fields)
     UnsyncedImageNotFound -> Just "Unsynced image not found"
     DocumentAlreadyInSync -> Just "Document already in sync"
     NotValidatedUisngFrontendSDK -> Just "Document not validated using frontend SDK"
@@ -1711,6 +1744,8 @@ instance IsHTTPError DriverOnboardingError where
     FaceMatchFailed -> "FACE_MATCH_FAILED"
     DriverAlreadyLinked -> "DRIVER_ALREADY_LINKED"
     DLAlreadyLinked -> "DL_ALREADY_LINKED"
+    DLHolderOnRide -> "DL_HOLDER_ON_RIDE"
+    DLHolderBlocked -> "DL_HOLDER_BLOCKED"
     DLAlreadyUpdated -> "DL_ALREADY_UPDATED"
     RCAlreadyLinked -> "RC_ALREADY_LINKED"
     RCAlreadyUpdated -> "RC_ALREADY_UPDATED"
@@ -1741,6 +1776,8 @@ instance IsHTTPError DriverOnboardingError where
     RCTakeoverVerificationStale -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
     RCTakeoverNoClash -> "INVALID_REQUEST"
     RCTakeoverCheckUnavailable -> "SERVICE_UNAVAILABLE"
+    -- same code and status as the kernel's HitsLimitError, so older apps still show "Try again later"
+    RCTakeoverPhotoHitsLimit _ -> "HITS_LIMIT_EXCEED"
     RCActivationAutoTakeoverRefused -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
     RCDataMismatch _ -> "RC_DATA_MISMATCH"
     RCActivationFailedPaymentDue _ -> "RC_ACTIVATION_FAILED_PAYMENT_DUE"
@@ -1770,6 +1807,7 @@ instance IsHTTPError DriverOnboardingError where
     DriverBankAccountNotFound _ -> "DRIVER_BANK_ACCOUNT_NOT_FOUND"
     DriverChargesDisabled _ -> "DRIVER_CHARGES_DISABLED"
     DocumentAlreadyLinkedToAnotherDriver _ -> "DOCUMENT_ALREADY_LINKED_TO_ANOTHER_DRIVER"
+    UniqueDocumentFieldsAlreadyLinked _ _ -> "DOCUMENT_ALREADY_LINKED_TO_ANOTHER_DRIVER"
     UnsyncedImageNotFound -> "UNSYNCED_IMAGE_NOT_FOUND"
     DocumentAlreadyInSync -> "DOCUMENT_ALREADY_IN_SYNC"
     NotValidatedUisngFrontendSDK -> "DOCUMENT_NOT_VALIDATED_USING_FRONTEND_SDK"
@@ -1819,6 +1857,8 @@ instance IsHTTPError DriverOnboardingError where
     FaceMatchFailed -> E400
     DriverAlreadyLinked -> E400
     DLAlreadyLinked -> E400
+    DLHolderOnRide -> E400
+    DLHolderBlocked -> E400
     DLAlreadyUpdated -> E400
     RCAlreadyLinked -> E400
     RCAlreadyUpdated -> E400
@@ -1848,6 +1888,7 @@ instance IsHTTPError DriverOnboardingError where
     RCTakeoverVerificationStale -> E400
     RCTakeoverNoClash -> E400
     RCTakeoverCheckUnavailable -> E503
+    RCTakeoverPhotoHitsLimit _ -> E429
     RCActivationAutoTakeoverRefused -> E400
     RCDataMismatch _ -> E400
     RCActivationFailedPaymentDue _ -> E400
@@ -1877,6 +1918,7 @@ instance IsHTTPError DriverOnboardingError where
     DriverBankAccountNotFound _ -> E400
     DriverChargesDisabled _ -> E400
     DocumentAlreadyLinkedToAnotherDriver _ -> E400
+    UniqueDocumentFieldsAlreadyLinked _ _ -> E400
     UnsyncedImageNotFound -> E400
     DocumentAlreadyInSync -> E400
     NotValidatedUisngFrontendSDK -> E400
@@ -1909,6 +1951,8 @@ instance IsHTTPError DriverOnboardingError where
     DigiLockerAllDocumentsVerified -> E400
 
 instance IsAPIError DriverOnboardingError where
+  toPayload err@(RCTakeoverPhotoHitsLimit retryAfterSec) = object ["reasonCode" .= rcActivationReasonCode err, "retryAfterSec" .= retryAfterSec]
+  toPayload (UniqueDocumentFieldsAlreadyLinked docName fields) = object ["documentType" .= docName, "fields" .= map (\(requestKey, fieldName, heldBy) -> object ["requestKey" .= requestKey, "fieldName" .= fieldName, "heldBy" .= heldBy]) fields]
   toPayload err = maybe Null (\reasonCode -> object ["reasonCode" .= reasonCode]) (rcActivationReasonCode err)
 
 -- | Specific reason for an RC activation rejection, sent alongside the backward-compatible errorCode.
@@ -1928,12 +1972,48 @@ rcActivationReasonCode = \case
   RCTakeoverVerificationStale -> Just "RC_TAKEOVER_VERIFICATION_STALE"
   RCTakeoverNoClash -> Just "RC_TAKEOVER_NO_CLASH"
   RCTakeoverCheckUnavailable -> Just "RC_TAKEOVER_CHECK_UNAVAILABLE"
+  RCTakeoverPhotoHitsLimit _ -> Just "RC_TAKEOVER_PHOTO_HITS_LIMIT"
   RCActivationAutoTakeoverRefused -> Just "RC_AUTO_TAKEOVER_REFUSED"
   _ -> Nothing
 
 instanceExceptionWithParent 'HTTPException ''DriverOnboardingError
 
 $(mkBeamInstancesForEnum ''DriverOnboardingError)
+
+-- | DL takeover answers. A type of its own, not part of DriverOnboardingError, so it is never stored as an
+--   image's failure reason: a stored value an older pod can't read would break reading that image.
+data DLTakeoverError
+  = -- | The takeover's HyperVerge selfie was not approved.
+    DLTakeoverSelfieRejected
+  | -- | DL_ALREADY_LINKED with whether this city lets the driver take the license over.
+    DLAlreadyLinkedWithTakeover Bool
+  | -- | No other driver holds the license: it is uploaded the usual way, with all of that upload's checks.
+    DLTakeoverNoClash
+  deriving (Eq, Show, IsBecknAPIError)
+
+instance IsBaseError DLTakeoverError where
+  toMessage = \case
+    DLTakeoverSelfieRejected -> Just "Selfie Could Not Be Verified. Please Retake Your Selfie."
+    DLAlreadyLinkedWithTakeover _ -> Just "Driver License Is Already Linked With Another Driver."
+    DLTakeoverNoClash -> Just "This Driver License Is Not Linked With Another Driver. Please Upload It Again."
+
+instance IsHTTPError DLTakeoverError where
+  toErrorCode = \case
+    DLTakeoverSelfieRejected -> "SELFIE_REJECTED"
+    DLAlreadyLinkedWithTakeover _ -> "DL_ALREADY_LINKED"
+    DLTakeoverNoClash -> "DL_TAKEOVER_NO_CLASH"
+  toHttpCode = \case
+    DLTakeoverSelfieRejected -> E400
+    DLAlreadyLinkedWithTakeover _ -> E400
+    DLTakeoverNoClash -> E400
+
+instance IsAPIError DLTakeoverError where
+  toPayload = \case
+    DLAlreadyLinkedWithTakeover takeoverAllowed -> object ["takeoverAllowed" .= takeoverAllowed]
+    DLTakeoverSelfieRejected -> Null
+    DLTakeoverNoClash -> Null
+
+instanceExceptionWithParent 'HTTPException ''DLTakeoverError
 
 data TokenizationResponseError
   = ServiceConfigError Text

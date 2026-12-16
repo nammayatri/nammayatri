@@ -1,0 +1,1 @@
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_payout_request_retrying_city_entity_id ON atlas_driver_offer_bpp.payout_request USING btree (merchant_operating_city_id, entity_name, id) WHERE status = 'RETRYING';

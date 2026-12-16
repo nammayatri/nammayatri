@@ -6,6 +6,7 @@ module Lib.IncentiveJourney.Domain.Action.Dashboard.Provider
     putIncentiveJourneyMilestoneUpdate,
     getIncentiveJourneyStatsHistory,
     getIncentiveJourneyDriverAssignments,
+    getIncentiveJourneyCohortJourneyMembers,
     postIncentiveJourneyStatsWaiveOff,
     postIncentiveJourneyStreakEndInspect,
     postIncentiveJourneyCohortCreate,
@@ -29,6 +30,8 @@ where
 
 import qualified API.Types.ProviderPlatform.IncentiveJourney.IncentiveJourney as Common
 import qualified Dashboard.Common
+import qualified Data.Aeson as A
+import qualified Data.Aeson.Types as A
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
 import Data.Time (Day)
@@ -371,6 +374,25 @@ validateStreakEndRewardOnMapping mbRewardType mbRewardValue mbRewardExpirationAt
             throwError (InvalidRequest "Streak-end NetOffEarnings requires streakEndRewardValue > 0 or mgAmountSlabs in metadata")
     Just other -> throwError (InvalidRequest $ show other <> " streak-end reward is not supported yet")
 
+-- | NetOffEarnings on any journey milestone forbids streak-end reward on the CJM
+-- (daily MG settle vs periodized/classic streak are mutually exclusive configs).
+assertNoStreakRewardWhenJourneyHasNetOffMilestone ::
+  BeamFlow m r =>
+  ID.Id DIJ.IncentiveJourney ->
+  Maybe DIJC.MilestoneRewardType ->
+  m ()
+assertNoStreakRewardWhenJourneyHasNetOffMilestone journeyId mbStreakRewardType =
+  case mbStreakRewardType of
+    Nothing -> pure ()
+    Just DIJC.NoReward -> pure ()
+    Just _ -> do
+      milestones <- QMilestone.findByJourneyId Nothing Nothing journeyId
+      when (any (\m -> m.rewardType == DIJC.NetOffEarnings) milestones) $
+        throwError
+          ( InvalidRequest
+              "Streak-end reward is not allowed when the journey has a NetOffEarnings milestone"
+          )
+
 getIncentiveJourneyStatsHistory ::
   BeamFlow m r =>
   ServiceHandle m ->
@@ -413,6 +435,69 @@ getIncentiveJourneyDriverAssignments ::
 getIncentiveJourneyDriverAssignments handle merchantShortId opCity driverId = do
   views <- Core.listAssignmentViews handle merchantShortId opCity (ID.cast @Dashboard.Common.Driver @DIJC.Person driverId)
   pure Common.IncentiveJourneyDriverAssignmentListRes {assignments = map toDriverAssignmentItem views}
+
+getIncentiveJourneyCohortJourneyMembers ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  ID.Id Dashboard.Common.CohortJourneyMapping ->
+  Maybe Common.OptInStatus ->
+  Maybe UTCTime ->
+  Maybe UTCTime ->
+  Maybe Bool ->
+  Maybe Bool ->
+  Maybe (ID.Id Dashboard.Common.Driver) ->
+  Maybe Int ->
+  Maybe Int ->
+  m Common.IncentiveJourneyCampaignMembersRes
+getIncentiveJourneyCohortJourneyMembers handle merchantShortId opCity cjmId mbOptInStatus mbOptedInFrom mbOptedInTo mbEnabled mbActiveNow mbDriverId mbLimit mbOffset = do
+  let flt =
+        Core.CampaignMembersFilter
+          { optInStatus = toDomainOptInStatus <$> mbOptInStatus,
+            optedInFrom = mbOptedInFrom,
+            optedInTo = mbOptedInTo,
+            enabled = mbEnabled,
+            activeNow = mbActiveNow,
+            userId = ID.cast @Dashboard.Common.Driver @DIJC.Person <$> mbDriverId,
+            limit = mbLimit,
+            offset = mbOffset
+          }
+  (summary, members) <-
+    Core.listCampaignMembers
+      handle
+      merchantShortId
+      opCity
+      (ID.cast @Dashboard.Common.CohortJourneyMapping @DCJM.CohortJourneyMapping cjmId)
+      flt
+  pure
+    Common.IncentiveJourneyCampaignMembersRes
+      { summary =
+          Common.IncentiveJourneyCampaignMembersSummary
+            { total = summary.total,
+              optedIn = summary.optedIn,
+              invited = summary.invited,
+              disabled = summary.disabled,
+              expired = summary.expired,
+              optedInToday = summary.optedInToday,
+              optInPeriod = toApiOptInPeriod <$> summary.optInPeriod
+            },
+        members = map toCampaignMemberItem members
+      }
+
+toCampaignMemberItem :: Core.CampaignMemberView -> Common.IncentiveJourneyCampaignMemberItem
+toCampaignMemberItem v =
+  Common.IncentiveJourneyCampaignMemberItem
+    { driverId = ID.cast @DIJC.Person @Dashboard.Common.Driver v.userId,
+      optInStatus = toApiOptInStatus v.optInStatus,
+      optInPeriod = toApiOptInPeriod <$> v.optInPeriod,
+      optedInAt = v.optedInAt,
+      optedInBy = v.optedInBy,
+      assignedAt = v.assignedAt,
+      enabled = v.enabled,
+      validTill = v.validTill,
+      activeNow = v.activeNow
+    }
 
 postIncentiveJourneyStatsWaiveOff ::
   BeamFlow m r =>
@@ -577,11 +662,14 @@ postIncentiveJourneyCohortJourneyCreate handle merchantShortId opCity req = do
           req.streakEndRewardExpirationAt
           req.streakEndSubscriptionWaiveOff
       streakEndRewardMetadata = streakEndRewardMetadataFromSwo <|> req.streakEndRewardMetadata
+  let streakEndRewardType = toDomainRewardType <$> req.streakEndRewardType
   validateStreakEndRewardOnMapping
-    (toDomainRewardType <$> req.streakEndRewardType)
+    streakEndRewardType
     streakEndRewardValue
     streakEndRewardExpirationAt
     streakEndRewardMetadata
+  validateNudgePayoutMetadata streakEndRewardMetadata
+  assertNoStreakRewardWhenJourneyHasNetOffMilestone journeyId streakEndRewardType
   whenJust req.periodDays $ \d -> do
     when (d <= 0) $ throwError (InvalidRequest "periodDays must be > 0")
     -- Campaign length in days must be divisible by periodDays (Daily journeys: streakRange days).
@@ -607,7 +695,7 @@ postIncentiveJourneyCohortJourneyCreate handle merchantShortId opCity req = do
       enabled
       Nothing
       maxWaiveOffCount
-      (toDomainRewardType <$> req.streakEndRewardType)
+      streakEndRewardType
       streakEndRewardValue
       streakEndRewardExpirationAt
       streakMetaWithPeriod
@@ -693,6 +781,8 @@ putIncentiveJourneyCohortJourneyUpdate handle merchantShortId opCity req = do
           else streakEndRewardMetadataFromSwo <|> req.streakEndRewardMetadata <|> cjm.streakEndRewardMetadata
   when (streakRange <= 0) $ throwError (InvalidRequest "streakRange must be > 0")
   validateStreakEndRewardOnMapping streakEndRewardType streakEndRewardValue streakEndRewardExpirationAt streakEndRewardMetadata
+  validateNudgePayoutMetadata (if clearStreakEndReward then Nothing else req.streakEndRewardMetadata)
+  assertNoStreakRewardWhenJourneyHasNetOffMilestone cjm.journeyId streakEndRewardType
   let periodDays =
         if clearPeriodDays
           then Nothing
@@ -1122,6 +1212,12 @@ toApiOptInStatus = \case
   Core.Pending -> Common.Pending
   Core.OptedIn -> Common.OptedIn
 
+toDomainOptInStatus :: Common.OptInStatus -> Core.AssignmentOptInStatus
+toDomainOptInStatus = \case
+  Common.NotRequired -> Core.NotRequired
+  Common.Pending -> Core.Pending
+  Common.OptedIn -> Core.OptedIn
+
 toDomainOptInPeriod :: Common.OptInPeriod -> DCJM.OptInPeriod
 toDomainOptInPeriod = \case
   Common.OptInDaily -> DCJM.Daily
@@ -1225,6 +1321,37 @@ validateSubscriptionWaiveOffConfig cfg = do
     throwError (InvalidRequest "subscription waive-off serviceName must be YATRI_SUBSCRIPTION, PREPAID_SUBSCRIPTION, YATRI_RENTAL, or DASHCAM_RENTAL_<provider>")
   unless (cfg.waiveOffMode `elem` ["WITH_OFFER", "WITHOUT_OFFER"]) $
     throwError (InvalidRequest "subscription waive-off waiveOffMode must be WITH_OFFER or WITHOUT_OFFER")
+
+-- | When streakEndRewardMetadata looks like a nudge payout config (has payoutAmountPerKm /
+-- bufferDistanceKm keys), validate that the values are in range.
+-- A metadata JSON that contains neither key is silently skipped (it belongs to another reward type).
+validateNudgePayoutMetadata :: BeamFlow m r => Maybe Value -> m ()
+validateNudgePayoutMetadata Nothing = pure ()
+validateNudgePayoutMetadata (Just v) = do
+  let parsed =
+        A.parseMaybe
+          ( A.withObject "nudge payout check" $ \o ->
+              (,,)
+                <$> (o A..:? "payoutAmountPerKm" :: A.Parser (Maybe Double))
+                <*> (o A..:? "bufferDistanceKm" :: A.Parser (Maybe Double))
+                <*> (o A..:? "maxDeadKm" :: A.Parser (Maybe Double))
+          )
+          v
+  case parsed of
+    Just (mbAmt, mbBuf, mbDead)
+      | isJust mbAmt || isJust mbBuf -> do
+        case mbAmt of
+          Just amt | amt > 0 -> pure ()
+          Just _ -> throwError (InvalidRequest "streakEndRewardMetadata.payoutAmountPerKm must be > 0")
+          Nothing -> throwError (InvalidRequest "streakEndRewardMetadata.payoutAmountPerKm is required when bufferDistanceKm is set")
+        case mbBuf of
+          Just buf | buf >= 0 -> pure ()
+          Just _ -> throwError (InvalidRequest "streakEndRewardMetadata.bufferDistanceKm must be >= 0")
+          Nothing -> throwError (InvalidRequest "streakEndRewardMetadata.bufferDistanceKm is required when payoutAmountPerKm is set")
+        whenJust mbDead $ \dead ->
+          when (dead < 0) $
+            throwError (InvalidRequest "streakEndRewardMetadata.maxDeadKm must be >= 0")
+    _ -> pure ()
 
 -- | Validate SWO stored as rewardValue + rewardExpirationAt + rewardMetadata.
 validateStoredSubscriptionWaiveOff ::

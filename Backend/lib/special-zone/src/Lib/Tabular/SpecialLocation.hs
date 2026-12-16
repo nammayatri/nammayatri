@@ -57,6 +57,7 @@ mkPersist
       boothSpecificFleet Text Maybe
       poolingMode Domain.PoolingMode Maybe
       skipQueue Bool Maybe
+      isDriverSelectionEnabled Bool Maybe
       geomGeoJson Text Maybe
       queueGeomGeoJson Text Maybe
       createdAt UTCTime

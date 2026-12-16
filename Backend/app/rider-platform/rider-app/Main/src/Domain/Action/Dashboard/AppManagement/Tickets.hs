@@ -30,24 +30,49 @@ module Domain.Action.Dashboard.AppManagement.Tickets
     postTicketPlacesDirectBook,
     getTicketsDashboardBookingStatus,
     getTicketPlaceBookings,
+    getTicketServiceOccupancy,
+    getTicketPlaceRevenue,
+    getTicketCityRevenue,
+    postTicketPlaceViolationMedia,
+    postTicketPlaceViolations,
+    getTicketPlaceViolations,
+    getTicketPlaceViolation,
+    postTicketPlaceViolationRespond,
+    getTicketCityViolations,
   )
 where
 
 import qualified API.Types.Dashboard.AppManagement.Tickets
+import qualified API.Types.Dashboard.AppManagement.Tickets as API
 import qualified "this" API.Types.UI.TicketService
+import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
+import Data.List (nub, partition)
+import qualified Data.Map.Strict as Map
+import qualified Data.Text as T
+import qualified Data.Time
 import qualified Data.Time.Calendar
 import qualified Domain.Action.UI.TicketDashboard
 import qualified Domain.Action.UI.TicketService
+import qualified Domain.Types.Alert.AlertRequestStatus
+import qualified Domain.Types.Alert.AlertRequestStatus as DARS
+import qualified Domain.Types.Alert.VehicleViolation as DVV
 import qualified Domain.Types.Merchant
 import qualified "this" Domain.Types.MerchantOnboarding
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.ServiceCategory
 import qualified "this" Domain.Types.TicketBooking
+import qualified "this" Domain.Types.TicketBooking as DTTB
 import qualified "this" Domain.Types.TicketBookingService
+import qualified "this" Domain.Types.TicketBookingService as DTB
 import qualified "this" Domain.Types.TicketDashboard
 import qualified "this" Domain.Types.TicketPlace
+import qualified "this" Domain.Types.TicketPlace as DTP
 import qualified "this" Domain.Types.TicketService
+import qualified "this" Domain.Types.TicketService as DTS
 import qualified "this" Domain.Types.TicketSubPlace
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import qualified IssueManagement.Common.UI.Issue
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -56,8 +81,13 @@ import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.ParkingViolation as PV
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import qualified Tools.Fields as Fields
+import qualified Storage.Queries.TicketBooking as QTB
+import qualified Storage.Queries.TicketBookingService as QTBS
+import qualified Storage.Queries.TicketPlace as QTicketPlace
+import qualified Storage.Queries.TicketService as QTicketService
+import Tools.Error
 
 postTicketsVerify ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -82,7 +112,7 @@ postTicketsServices ::
     [API.Types.UI.TicketService.TicketServiceResp]
 postTicketsServices merchantShortId _opCity ticketPlaceId date ticketSubPlaceId = do
   m <- findMerchantByShortId merchantShortId
-  Domain.Action.UI.TicketService.getTicketPlacesServices (Nothing, m.id) ticketPlaceId date ticketSubPlaceId
+  Domain.Action.UI.TicketService.getTicketPlacesServices (Nothing, m.id) ticketPlaceId date Nothing Nothing ticketSubPlaceId
 
 getTicketsPlaces ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -224,9 +254,13 @@ postTicketsTicketdashboardTicketplaceUpdate ::
   Kernel.Prelude.Maybe Domain.Types.MerchantOnboarding.RequestorRole ->
   Domain.Types.TicketDashboard.TicketPlaceDashboardDetails ->
   Environment.Flow Kernel.Types.APISuccess.APISuccess
-postTicketsTicketdashboardTicketplaceUpdate _merchantShortId _opCity _requestorId' _requestorRole req = do
+postTicketsTicketdashboardTicketplaceUpdate _merchantShortId opCity _requestorId' _requestorRole req = do
   m <- findMerchantByShortId _merchantShortId
-  moCity <- CQMOC.findByMerchantIdAndCity m.id m.defaultCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> _merchantShortId.getShortId <> " ,city: " <> show m.defaultCity)
+  -- The city a new place, and the rows under it, are created in. A PARKING cluster goes to the city of the URL (the one the
+  -- dashboard user's login is authorised for) and must be one the merchant has. Every other kind of ticket place keeps the old
+  -- rule, the merchant's default city, so other ticket places behave exactly as before.
+  let city = if req.placeType == Domain.Types.TicketPlace.Parking then opCity else m.defaultCity
+  moCity <- CQMOC.findByMerchantIdAndCity m.id city >>= fromMaybeM (MerchantOperatingCityNotFound $ "City " <> show city <> " is not set up for merchant " <> _merchantShortId.getShortId)
   void $ Domain.Action.UI.TicketDashboard.postUpsertTicketPlaceDashboardDetails (m.id, moCity.id) req _requestorId' _requestorRole
   return Kernel.Types.APISuccess.Success
 
@@ -266,8 +300,9 @@ postTicketBookingsVerifyV2 ::
   API.Types.UI.TicketService.TicketServiceVerificationReq ->
   Environment.Flow API.Types.UI.TicketService.TicketServiceVerificationResp
 postTicketBookingsVerifyV2 merchantShortId _opCity personServiceId ticketBookingServiceShortId req = do
-  m <- findMerchantByShortId merchantShortId
-  Domain.Action.UI.TicketService.postTicketBookingsVerifyV2 (Nothing, m.id) personServiceId ticketBookingServiceShortId req
+  void $ findMerchantByShortId merchantShortId
+  -- dashboard staff check parking tickets here too (any cluster); the rider-app route keeps refusing them
+  Domain.Action.UI.TicketService.verifyTicketBookingV2 True personServiceId ticketBookingServiceShortId req
 
 -- New dashboard handlers for ticket booking flow
 
@@ -280,18 +315,20 @@ postTicketPlacesBook ::
   Environment.Flow Kernel.External.Payment.Interface.Types.CreateOrderResp
 postTicketPlacesBook merchantShortId _opCity placeId _mbRequestorId req = do
   m <- findMerchantByShortId merchantShortId
+  Domain.Action.UI.TicketService.rejectParkingPlace placeId
   Domain.Action.UI.TicketService.postTicketPlacesBook (Nothing, m.id) placeId req
 
 getTicketPlaces ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
   Kernel.Types.Beckn.Context.City ->
+  Kernel.Prelude.Maybe Domain.Types.TicketPlace.PlaceType ->
   Environment.Flow [Domain.Types.TicketPlace.TicketPlace]
-getTicketPlaces merchantShortId opCity = do
-  m <- findMerchantByShortId merchantShortId
-  merchantOpCity <-
-    CQMOC.findByMerchantIdAndCity m.id opCity
-      >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantId: " <> m.id.getId <> " city: " <> show opCity)
-  Domain.Action.UI.TicketService.getTicketPlacesByOpCity merchantOpCity.id
+getTicketPlaces merchantShortId opCity mbPlaceType = do
+  merchantOpCity <- operatingCity merchantShortId opCity
+  case mbPlaceType of
+    Nothing -> Domain.Action.UI.TicketService.getTicketPlacesByOpCity merchantOpCity.id
+    -- staff list: every place of the type in this city, drafts included
+    Just placeType -> filter ((== placeType) . (.placeType)) <$> QTicketPlace.getTicketPlaces merchantOpCity.id
 
 getTicketPlaceServices ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -302,7 +339,7 @@ getTicketPlaceServices ::
   Environment.Flow [API.Types.UI.TicketService.TicketServiceResp]
 getTicketPlaceServices merchantShortId _opCity placeId date subPlaceId = do
   m <- findMerchantByShortId merchantShortId
-  Domain.Action.UI.TicketService.getTicketPlacesServices (Nothing, m.id) placeId date subPlaceId
+  Domain.Action.UI.TicketService.getTicketPlacesServices (Nothing, m.id) placeId date Nothing Nothing subPlaceId
 
 getTicketBookingDetails ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -350,8 +387,16 @@ postTicketPlacesDirectBook ::
   Maybe Text ->
   API.Types.UI.TicketService.DirectTicketBookingReq ->
   Environment.Flow API.Types.UI.TicketService.DirectTicketBookingResp
-postTicketPlacesDirectBook merchantShortId _opCity placeId requestorId req = do
+postTicketPlacesDirectBook merchantShortId opCity placeId requestorId req = do
   m <- findMerchantByShortId merchantShortId
+  place <- QTicketPlace.findById placeId >>= fromMaybeM (TicketPlaceNotFound placeId.getId)
+  -- place staff are scoped by the placeId in the path, so a parking booking must stay in this city and in this place's zones
+  when (Domain.Action.UI.TicketService.isParkingPlace place) $ do
+    city <- operatingCity merchantShortId opCity
+    void $ placeInCity city placeId
+    forM_ req.services $ \s -> do
+      zone <- serviceInPlace place s.serviceId
+      unless (zone.bookingMode == DTS.TimeWindow) $ throwError $ InvalidRequest "Every service in a parking booking must be a parking zone"
   Domain.Action.UI.TicketService.postTicketPlacesDirectBook (Nothing, m.id) requestorId placeId req
 
 getTicketFleetVehiclesV2 ::
@@ -372,8 +417,195 @@ getTicketPlaceBookings ::
   Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
   Maybe Int ->
   Maybe Int ->
+  Maybe Kernel.Prelude.UTCTime ->
+  Maybe Kernel.Prelude.UTCTime ->
+  Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService) ->
+  Maybe API.Types.UI.TicketService.ParkingEntryStatus ->
   Domain.Types.TicketBooking.BookingStatus ->
   Environment.Flow API.Types.UI.TicketService.TicketPlaceBookingList
-getTicketPlaceBookings merchantShortId _opCity placeId mbLimit mbOffset status = do
+getTicketPlaceBookings merchantShortId opCity placeId mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry status = do
   m <- findMerchantByShortId merchantShortId
-  Domain.Action.UI.TicketService.getTicketPlaceBookings (Nothing, m.id) placeId mbLimit mbOffset status
+  Domain.Action.UI.TicketService.getTicketPlaceBookingsDashboard m.id merchantShortId opCity placeId mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry status
+
+operatingCity :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.Flow DMOC.MerchantOperatingCity
+operatingCity merchantShortId opCity =
+  CQMOC.findByMerchantShortIdAndCity merchantShortId opCity
+    >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
+
+-- | The path's placeId is what the dashboard scoped the caller to, so it must be a place of the request's city.
+placeInCity :: DMOC.MerchantOperatingCity -> Kernel.Types.Id.Id DTP.TicketPlace -> Environment.Flow DTP.TicketPlace
+placeInCity city placeId = do
+  place <- QTicketPlace.findById placeId >>= fromMaybeM (TicketPlaceNotFound placeId.getId)
+  unless (place.merchantOperatingCityId == city.id) $ throwError $ TicketPlaceNotFound placeId.getId
+  pure place
+
+serviceInPlace :: DTP.TicketPlace -> Kernel.Types.Id.Id DTS.TicketService -> Environment.Flow DTS.TicketService
+serviceInPlace place serviceId = do
+  service <- QTicketService.findById serviceId >>= fromMaybeM (TicketServiceNotFound serviceId.getId)
+  unless (service.placesId == place.id.getId) $ throwError $ InvalidRequest "Service not found in this place"
+  pure service
+
+timeWindowServicesOf :: DTP.TicketPlace -> Environment.Flow [DTS.TicketService]
+timeWindowServicesOf place = filter ((== DTS.TimeWindow) . (.bookingMode)) <$> QTicketService.getTicketServicesByPlaceId place.id.getId
+
+-- | A time-window service (a parking zone) right now: per vehicle type, spaces taken by paid stays and by unpaid holds,
+-- and the stays covering now.
+getTicketServiceOccupancy ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Types.Id.Id DTP.TicketPlace ->
+  Kernel.Types.Id.Id DTS.TicketService ->
+  Environment.Flow API.TicketServiceOccupancyResp
+getTicketServiceOccupancy merchantShortId opCity placeId serviceId = do
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  zone <- serviceInPlace place serviceId
+  unless (zone.bookingMode == DTS.TimeWindow) $ throwError $ InvalidRequest "Occupancy is kept only for time-window services"
+  now <- getCurrentTime
+  rows <- QTBS.findTimeWindowOverlapping zone.id now (addUTCTime 1 now)
+  hold <- Domain.Action.UI.TicketService.cityParkingHold city.id
+  let (unpaid, paid) = partition ((== DTB.Pending) . (.status)) rows
+      held = filter ((> addUTCTime (negate hold) now) . (.createdAt)) unpaid
+  vehicleTypes <- Domain.Action.UI.TicketService.parkingVehicleTypes zone
+  let perType =
+        [ API.TicketCategoryOccupancy
+            { categoryId = category.id,
+              name = category.name,
+              capacity = category.availableSeats,
+              occupiedNow = length (filter inType paid),
+              heldUnpaid = length (filter inType held),
+              businessHourId,
+              peopleCategoryId
+            }
+          | (businessHourId, category, peopleCategoryId) <- vehicleTypes,
+            let inType r = r.serviceCategoryId == Just category.id
+        ]
+  stays <- fmap catMaybes . forM (nub [fromMaybe r.id r.parentBookingServiceId | r <- paid]) $ \rootId -> do
+    root <- QTBS.findById rootId >>= fromMaybeM (InternalError $ "Parking booking missing: " <> rootId.getId)
+    booking <- QTB.findById root.ticketBookingId >>= fromMaybeM (InternalError $ "Ticket booking missing: " <> root.ticketBookingId.getId)
+    mbStay <- Domain.Action.UI.TicketService.parkingStay root
+    pure $ do
+      Domain.Action.UI.TicketService.ParkingStay {stayStart, stayEnd, stayPaid} <- mbStay
+      vehicleNumber <- root.vehicleNumber
+      pure
+        API.TicketServiceStay
+          { bookingServiceId = root.id,
+            categoryId = root.serviceCategoryId,
+            vehicleNumber,
+            startTime = stayStart,
+            endTime = stayEnd,
+            amountPaid = stayPaid,
+            paymentMethod = booking.paymentMethod,
+            verificationCount = root.verificationCount
+          }
+  pure API.TicketServiceOccupancyResp {serviceId = zone.id, name = zone.service, vehicleTypes = perType, stays}
+
+getTicketPlaceRevenue ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Types.Id.Id DTP.TicketPlace ->
+  Data.Time.Day ->
+  Data.Time.Day ->
+  Environment.Flow [API.TicketServiceRevenue]
+getTicketPlaceRevenue merchantShortId opCity placeId from to = do
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  timeWindowRevenue from to [place]
+
+getTicketCityRevenue ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Prelude.Maybe DTP.PlaceType ->
+  Data.Time.Day ->
+  Data.Time.Day ->
+  Environment.Flow [API.TicketServiceRevenue]
+getTicketCityRevenue merchantShortId opCity mbPlaceType from to = do
+  city <- operatingCity merchantShortId opCity
+  places <- filter (\place -> maybe True (== place.placeType) mbPlaceType) <$> QTicketPlace.getTicketPlaces city.id
+  timeWindowRevenue from to places
+
+-- | Paid time-window bookings per service for stays starting on [from, to] (city-local dates), extensions included,
+-- split by payment method. Places without time-window services add no rows.
+timeWindowRevenue :: Data.Time.Day -> Data.Time.Day -> [DTP.TicketPlace] -> Environment.Flow [API.TicketServiceRevenue]
+timeWindowRevenue from to places = do
+  when (to < from || Data.Time.diffDays to from > 30) $ throwError $ InvalidRequest "from..to must be a range of at most 31 days"
+  fmap concat . forM places $ \place -> do
+    zones <- timeWindowServicesOf place
+    forM zones $ \zone -> do
+      paid <- filter ((/= DTB.Pending) . (.status)) <$> QTBS.findTimeWindowCandidatesByServiceId zone.id [from .. to]
+      bookings <- if null paid then pure [] else QTB.findByIds (nub ((.ticketBookingId) <$> paid))
+      let methods = Map.fromList [(b.id, b.paymentMethod) | b <- bookings]
+      let total rows = sum ((.amount.amount) <$> rows)
+          cash = filter (\r -> Map.lookup r.ticketBookingId methods == Just (Just DTTB.CASH)) paid
+      pure
+        API.TicketServiceRevenue
+          { serviceId = zone.id,
+            name = zone.service,
+            placeId = place.id,
+            paidBookings = length (filter (isNothing . (.parentBookingServiceId)) paid),
+            paidExtensions = length (filter (isJust . (.parentBookingServiceId)) paid),
+            onlineAmount = total paid - total cash,
+            cashAmount = total cash,
+            totalAmount = total paid
+          }
+
+postTicketPlaceViolationMedia :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> IssueManagement.Common.UI.Issue.IssueMediaUploadReq -> Environment.Flow IssueManagement.Common.UI.Issue.IssueMediaUploadRes
+postTicketPlaceViolationMedia merchantShortId opCity placeId req = do
+  merchant <- findMerchantByShortId merchantShortId
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  PV.uploadMedia merchant place req
+
+postTicketPlaceViolations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.ParkingViolationReq -> Environment.Flow API.ParkingViolation
+postTicketPlaceViolations merchantShortId opCity placeId mbRequestorId req = do
+  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
+  merchant <- findMerchantByShortId merchantShortId
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  violation <-
+    PV.prepare merchant.id place $
+      PV.RaiseReq
+        { serviceId = req.serviceId,
+          vehicleNumber = req.vehicleNumber,
+          violationType = req.violationType,
+          vehicleType = req.vehicleType,
+          mediaFileIds = req.mediaFileIds,
+          location = req.location,
+          source = DVV.Staff,
+          reporterId = requestorId,
+          reporterType = DDA.StaffGenerated
+        }
+  PV.create violation
+  PV.toView violation & fromMaybeM (InternalError "Parking violation view")
+
+getTicketPlaceViolations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Prelude.Maybe Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.Flow [API.ParkingViolation]
+getTicketPlaceViolations merchantShortId opCity placeId status from to vehicleNumber limit offset = do
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  PV.list city.id (Just place.id) status from to vehicleNumber limit offset
+
+getTicketPlaceViolation :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DDA.DashboardAlert -> Environment.Flow API.ParkingViolation
+getTicketPlaceViolation merchantShortId opCity placeId violationId = do
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  violation <- PV.getOfPlace place violationId
+  details <- PV.toView violation & fromMaybeM (InvalidRequest "Violation not found")
+  photos <- PV.fetchPhotos place.id details.mediaFileIds
+  pure details {API.photos = Just photos}
+
+-- | Approve (ACCEPTED) or reject (REJECTED, with a reason) a violation awaiting approval.
+postTicketPlaceViolationRespond :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DDA.DashboardAlert -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.ParkingViolationRespondReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess
+postTicketPlaceViolationRespond merchantShortId opCity placeId violationId _requestorId req = do
+  reason <- case req.status of
+    DARS.ACCEPTED -> pure Nothing
+    DARS.REJECTED -> Just <$> (mfilter (not . T.null . T.strip) req.reason & fromMaybeM (InvalidRequest "reason is required to reject"))
+    _ -> throwError $ InvalidRequest "status must be ACCEPTED or REJECTED"
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  PV.decide place violationId req.status reason
+  pure Kernel.Types.APISuccess.Success
+
+getTicketCityViolations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Prelude.Maybe Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.Flow [API.ParkingViolation]
+getTicketCityViolations merchantShortId opCity status from to vehicleNumber limit offset = do
+  city <- operatingCity merchantShortId opCity
+  PV.list city.id Nothing status from to vehicleNumber limit offset

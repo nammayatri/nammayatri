@@ -216,6 +216,8 @@ data QuoteBreakupTitle
   | PLATFORM_FEE -- should this be in quote breakup?
   | TIME_BASED_FARE
   | DIST_BASED_FARE
+  | SEAT_CHARGE -- a shared-route run's charge for the seats it sold (the driver's fare)
+  | OCCUPANCY_DISCOUNT -- a shared-route seat's discount for the seats its run sold
   | EXTRA_DISTANCE_FARE
   | RIDE_DURATION_FARE
   | INSURANCE_CHARGES
@@ -231,6 +233,7 @@ data QuoteBreakupTitle
   | RETURN_FEE
   | BOOTH_CHARGE
   | SCHEDULING_CHARGE
+  | RIDE_EDIT_CHARGE -- added when a rider's edit during the ride changes the route distance (see Domain.Types.FareParameters.rideEditCharge)
   | NEGOTIATED_FARE_DELTA -- the accepted negotiation's total delta from the original quoted fare (see Domain.Types.FareParameters.negotiatedFareDelta)
   | ADD_ON_CHARGES -- total charge for the rider add-ons selected at /select (see Domain.Types.FareParameters.addOnCharges)
   | PER_STOP_CHARGES
@@ -383,6 +386,9 @@ data EditDestinationError
   | UNANSWERED_BY_DRIVER
   | NOT_POSSIBLE_NOW
   | TOLL_NOT_ALLOWED
+  | STOP_CHANGE_NOT_ALLOWED
+  | DRIVER_NEAR_STOP
+  | DRIVER_APP_OUTDATED
   deriving (Show, Read, Eq, Ord, Generic, Bounded, Enum)
 
 data TLMethod

@@ -16,6 +16,7 @@ module Beckn.ACL.OnInit where
 
 import qualified Beckn.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as UtilsV2
 import BecknV2.OnDemand.Utils.Constructors
@@ -49,7 +50,7 @@ tfOrder isValueAddNP res becknConfig mbFarePolicy = do
       orderFulfillments = tfFulfillments res,
       orderId = Just res.booking.id.getId,
       orderItems = Utils.tfItems res.booking res.transporter.shortId.getShortId Nothing farePolicy (Just res.paymentId),
-      orderPayments = tfPayments res becknConfig mbFarePolicy,
+      orderPayments = tfPayments res becknConfig,
       orderProvider = Utils.tfProvider (Just res.transporter) becknConfig,
       orderQuote = Utils.tfQuotation isValueAddNP res.booking,
       orderTags = Nothing,
@@ -71,12 +72,12 @@ tfFulfillments res =
     ]
 
 -- TODO: Discuss payment info transmission with ONDC
-tfPayments :: DInit.InitRes -> DBC.BecknConfig -> Maybe FarePolicyD.FullFarePolicy -> Maybe [Spec.Payment]
-tfPayments res bppConfig mbFarePolicy = do
+tfPayments :: DInit.InitRes -> DBC.BecknConfig -> Maybe [Spec.Payment]
+tfPayments res bppConfig = do
   let mPrice = Just $ mkPrice (Just res.booking.currency) res.booking.estimatedFare
   let mkParams :: (Maybe BknPaymentParams) = decodeFromText =<< bppConfig.paymentParamsJson
   let basePayment = Utils.withBapPaymentStatus res.booking.paymentStatus $ mkPayment (show res.transporter.city) (Utils.resolvePaymentCollectedBy res.paymentMethodInfo bppConfig) Enums.NOT_PAID mPrice (Just res.paymentId) mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing (show <$> res.booking.paymentInstrument)
-      commissionTagGroup = Utils.mkCommissionTagGroup (mbFarePolicy >>= (.commissionTaxConfig)) res.booking.commission res.booking.cancellationDuesCommission res.booking.cancellationDuesCommissionTaxBreakup res.booking.paymentCharge res.booking.paymentChargeDetails
+      commissionTagGroup = Utils.mkCommissionTagGroup (res.booking.taxRates >>= (.driverDeductible.commission)) res.booking.commission res.booking.cancellationDuesCommission res.booking.cancellationDuesCommissionTaxBreakup res.booking.paymentCharge res.booking.paymentChargeDetails
   Just . L.singleton $ basePayment {Spec.paymentTags = basePayment.paymentTags <> commissionTagGroup}
 
 tfVehicle :: DInit.InitRes -> Maybe Spec.Vehicle

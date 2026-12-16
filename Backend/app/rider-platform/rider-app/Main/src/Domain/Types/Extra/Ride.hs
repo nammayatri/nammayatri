@@ -6,6 +6,7 @@ import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified BecknV2.OnDemand.Settlement as Settlement
 import Data.Aeson
+import qualified Domain.Types.FareBreakup
 import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.RefundRequest
 import qualified Domain.Types.Ride
@@ -93,12 +94,10 @@ data RideAPIEntity = RideAPIEntity
     isInsured :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     insuredAmount :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tipAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
-    -- | Collect payment: fare the rider would pay if the ride ended at collectedFareAt, shared by the
-    -- driver mid-ride. While the ride is in progress the app shows it instead of the estimate; after
-    -- the ride ends computedPriceWithCurrency (the final fare) is authoritative.
-    collectedFare :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
-    collectedFareAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    collectedFareTollPendingConfirmation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    -- | Collect payment: the latest fare snapshot the driver shared mid-ride and what the rider pays for it.
+    -- Only while the ride is in progress and the driver has collected: the app shows it instead of the
+    -- estimate; after the ride ends computedPriceWithCurrency (the final fare) is authoritative.
+    collectedFareDetails :: Kernel.Prelude.Maybe CollectedFareAPIEntity,
     paymentStatus :: Domain.Types.Ride.PaymentStatus,
     refundRequestStatus :: Maybe Domain.Types.RefundRequest.RefundRequestStatus,
     cancellationFeeStatus :: Maybe Domain.Types.Ride.CancellationFeeStatus,
@@ -111,5 +110,23 @@ data RideAPIEntity = RideAPIEntity
     tollChargeApproval :: Maybe TollChargeApprovalRequestRes,
     componentGrossMultipliers :: Maybe (FB.RideTaxRates Settlement.GrossMultiplier),
     taxRates :: Maybe Tax.RiderTaxRates
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+-- | Collect payment: the latest mid-ride fare snapshot the driver shared, and what the rider pays for it.
+data CollectedFareAPIEntity = CollectedFareAPIEntity
+  { -- | The fare if the ride ended at computedAt, before the offer discount.
+    fare :: Kernel.Types.Common.PriceAPIEntity,
+    -- | The lines that add up to 'fare', as the driver sees them (no discount or tip line).
+    fareBreakup :: [Domain.Types.FareBreakup.FareBreakupAPIEntity],
+    -- | Offer discount on 'fare'. Nothing: no discount.
+    discount :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    -- | Tip the rider added to the ride, as it is now (not part of 'fare' or of the breakup lines).
+    tip :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    -- | What the rider pays: 'fare' minus 'discount' plus 'tip'. The app shows this as the total.
+    payable :: Kernel.Types.Common.PriceAPIEntity,
+    -- | The toll in 'fare' awaits the rider's confirmation and may change at ride end.
+    tollPendingConfirmation :: Kernel.Prelude.Bool,
+    computedAt :: Kernel.Prelude.UTCTime
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)

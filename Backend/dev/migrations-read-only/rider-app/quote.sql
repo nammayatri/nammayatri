@@ -177,3 +177,9 @@ ALTER TABLE atlas_app.quote ADD COLUMN rider_tax_rates json ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.quote ADD COLUMN luggage_fit_enabled boolean ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.quote ADD COLUMN fixed_price_included_charges text[] ;

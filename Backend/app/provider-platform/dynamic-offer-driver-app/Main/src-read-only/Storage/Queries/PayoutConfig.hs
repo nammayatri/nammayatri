@@ -31,7 +31,8 @@ findAllByMerchantOpCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam
 findByMerchantOpCityIdAndIsPayoutEnabled ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Kernel.Prelude.Bool -> m [Domain.Types.PayoutConfig.PayoutConfig])
+  Kernel.Prelude.Bool ->
+  m [Domain.Types.PayoutConfig.PayoutConfig]
 findByMerchantOpCityIdAndIsPayoutEnabled merchantOperatingCityId isPayoutEnabled = do
   findAllWithKV
     [ Se.And
@@ -43,7 +44,8 @@ findByMerchantOpCityIdAndIsPayoutEnabled merchantOperatingCityId isPayoutEnabled
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.PayoutConfig.PayoutConfig))
+  Domain.Types.VehicleCategory.VehicleCategory ->
+  m (Maybe Domain.Types.PayoutConfig.PayoutConfig)
 findByPrimaryKey merchantOperatingCityId vehicleCategory = do
   findOneWithKV
     [ Se.And
@@ -57,6 +59,7 @@ updateByPrimaryKey (Domain.Types.PayoutConfig.PayoutConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.batchLimit batchLimit,
+      Se.Set Beam.coinAutoWithdrawEnabled coinAutoWithdrawEnabled,
       Se.Set Beam.coinRedemptionMinimumLimit coinRedemptionMinimumLimit,
       Se.Set Beam.d2dPayoutType (Just d2dPayoutType),
       Se.Set Beam.expand expand,

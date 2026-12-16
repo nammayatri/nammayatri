@@ -38,6 +38,7 @@ import qualified Data.Aeson as A
 import Data.Ord (comparing)
 import qualified Data.Text as T
 import Kernel.Prelude
+import Kernel.Types.Common (HighPrecMoney)
 import qualified Lib.IncentiveJourney.Evaluation as Evaluation
 
 -- | Unit of mgAmountSlabs[].fromValue as sent by dashboard/UI.
@@ -119,6 +120,8 @@ instance A.ToJSON MetricPercentRule where
 
 data MilestoneRewardMeta = MilestoneRewardMeta
   { includeEarningsAllDay :: Bool,
+    -- | False with milestone timeBounds: MG online slabs + percent rules count only inside the window.
+    includeMetricsAllDay :: Bool,
     -- | Online-time → MG amount. Preferred over static rewardValue when non-empty.
     mgAmountSlabs :: [AmountSlab],
     -- | Unit of mgAmountSlabs.fromValue. Default Minutes (existing configs). UI Hours → *60 at resolve.
@@ -137,6 +140,7 @@ instance A.FromJSON MilestoneRewardMeta where
   parseJSON = withObject "MilestoneRewardMeta" $ \o ->
     MilestoneRewardMeta
       <$> (o .:? "includeEarningsAllDay" A..!= False)
+      <*> (o .:? "includeMetricsAllDay" A..!= True)
       <*> (o .:? "mgAmountSlabs" A..!= [])
       <*> (o .:? "mgAmountSlabsFromValueUnit" A..!= Minutes)
       <*> (o .:? "percentSlabs" A..!= [])
@@ -147,6 +151,7 @@ instance A.ToJSON MilestoneRewardMeta where
   toJSON MilestoneRewardMeta {..} =
     A.object
       [ "includeEarningsAllDay" A..= includeEarningsAllDay,
+        "includeMetricsAllDay" A..= includeMetricsAllDay,
         "mgAmountSlabs" A..= mgAmountSlabs,
         "mgAmountSlabsFromValueUnit" A..= mgAmountSlabsFromValueUnit,
         "percentSlabs" A..= percentSlabs,
@@ -156,6 +161,7 @@ instance A.ToJSON MilestoneRewardMeta where
 
 data StreakRewardMeta = StreakRewardMeta
   { includeEarningsAllDay :: Bool,
+    includeMetricsAllDay :: Bool,
     mgAmountSlabs :: [AmountSlab],
     mgAmountSlabsFromValueUnit :: MgAmountFromValueUnit,
     percentSlabs :: [MetricPercentRule],
@@ -172,7 +178,11 @@ data StreakRewardMeta = StreakRewardMeta
     includeExtraCharges :: Bool,
     -- | SWO fields may share this JSON; ignored for NetOff.
     serviceName :: Maybe Text,
-    waiveOffMode :: Maybe Text
+    waiveOffMode :: Maybe Text,
+    -- | Nudge-payout fields; ignored for NetOff / SWO.
+    payoutAmountPerKm :: Maybe HighPrecMoney,
+    bufferDistanceKm :: Maybe Double,
+    maxDeadKm :: Maybe Double
   }
   deriving (Eq, Show, Generic)
 
@@ -180,6 +190,7 @@ instance A.FromJSON StreakRewardMeta where
   parseJSON = withObject "StreakRewardMeta" $ \o ->
     StreakRewardMeta
       <$> (o .:? "includeEarningsAllDay" A..!= False)
+      <*> (o .:? "includeMetricsAllDay" A..!= True)
       <*> (o .:? "mgAmountSlabs" A..!= [])
       <*> (o .:? "mgAmountSlabsFromValueUnit" A..!= Minutes)
       <*> (o .:? "percentSlabs" A..!= [])
@@ -190,12 +201,16 @@ instance A.FromJSON StreakRewardMeta where
       <*> (o .:? "includeExtraCharges" A..!= False)
       <*> (o .:? "serviceName")
       <*> (o .:? "waiveOffMode")
+      <*> (o .:? "payoutAmountPerKm")
+      <*> (o .:? "bufferDistanceKm")
+      <*> (o .:? "maxDeadKm")
 
 instance A.ToJSON StreakRewardMeta where
   toJSON StreakRewardMeta {..} =
     A.object $
       catMaybes
         [ Just ("includeEarningsAllDay" A..= includeEarningsAllDay),
+          Just ("includeMetricsAllDay" A..= includeMetricsAllDay),
           Just ("mgAmountSlabs" A..= mgAmountSlabs),
           Just ("mgAmountSlabsFromValueUnit" A..= mgAmountSlabsFromValueUnit),
           Just ("percentSlabs" A..= percentSlabs),
@@ -205,7 +220,10 @@ instance A.ToJSON StreakRewardMeta where
           Just ("considerExtraEarning" A..= considerExtraEarning),
           Just ("includeExtraCharges" A..= includeExtraCharges),
           ("serviceName" A..=) <$> serviceName,
-          ("waiveOffMode" A..=) <$> waiveOffMode
+          ("waiveOffMode" A..=) <$> waiveOffMode,
+          ("payoutAmountPerKm" A..=) <$> payoutAmountPerKm,
+          ("bufferDistanceKm" A..=) <$> bufferDistanceKm,
+          ("maxDeadKm" A..=) <$> maxDeadKm
         ]
 
 -- | Slabs with fromValue expressed in minutes for comparison to onlineMinutes.
@@ -241,6 +259,7 @@ emptyMilestoneMeta :: MilestoneRewardMeta
 emptyMilestoneMeta =
   MilestoneRewardMeta
     { includeEarningsAllDay = False,
+      includeMetricsAllDay = True,
       mgAmountSlabs = [],
       mgAmountSlabsFromValueUnit = Minutes,
       percentSlabs = [],
@@ -287,6 +306,7 @@ emptyStreakMeta :: StreakRewardMeta
 emptyStreakMeta =
   StreakRewardMeta
     { includeEarningsAllDay = False,
+      includeMetricsAllDay = True,
       mgAmountSlabs = [],
       mgAmountSlabsFromValueUnit = Minutes,
       percentSlabs = [],
@@ -296,7 +316,10 @@ emptyStreakMeta =
       considerExtraEarning = True,
       includeExtraCharges = False,
       serviceName = Nothing,
-      waiveOffMode = Nothing
+      waiveOffMode = Nothing,
+      payoutAmountPerKm = Nothing,
+      bufferDistanceKm = Nothing,
+      maxDeadKm = Nothing
     }
 
 -- | NetOff ride earnings for a CJM: toll always kept; parking only when includeExtraCharges.
@@ -324,16 +347,17 @@ resolvePercentSlab slabs metricValue =
 
 -- | Minimum % across metric percent rules + violation rule. Empty rules → Nothing.
 resolveMinPercent ::
+  Evaluation.MetricScope ->
   Maybe Value -> -- currentMetrics
   [MetricPercentRule] ->
   [PercentSlab] -> -- violation
   [Text] -> -- violation metric names
   Maybe Int
-resolveMinPercent mbMetrics percentRules violationSlabs violationNames =
+resolveMinPercent scope mbMetrics percentRules violationSlabs violationNames =
   let metricPercents =
         map
           ( \rule ->
-              let val = Evaluation.lookupMetricInt mbMetrics mempty rule.metric
+              let val = Evaluation.lookupMetricIntIn scope mbMetrics mempty rule.metric
                in resolvePercentSlab rule.slabs val
           )
           percentRules

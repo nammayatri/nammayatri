@@ -26,7 +26,8 @@ getFrontendFlowStatus ::
   Environment.Flow Domain.Action.UI.Frontend.GetPersonFlowStatusRes
 getFrontendFlowStatus _merchantShortId _opCity personId isPolling checkForActiveBooking = do
   person <- B.runInReplica $ QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  Domain.Action.UI.Frontend.getPersonFlowStatus personId person.merchantId isPolling checkForActiveBooking
+  -- the dashboard view does not decode CANCELLATION_INFO
+  Domain.Action.UI.Frontend.getPersonFlowStatus personId person.merchantId isPolling checkForActiveBooking Nothing
 
 postFrontendNotifyEvent ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->

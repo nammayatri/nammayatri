@@ -265,8 +265,8 @@ reportWindowProblem logFn counterName cause = do
 -- checked as a whole: Time and Events versions never live together, at most one Events
 -- version, Events only without time windows (the live version must not change by the clock),
 -- an Events version's X fits this city's window size (Z), and no TIME version whose rules
--- read the events window. Versions at 0%, and time-bounded rollouts with every version at 0%,
--- don't count.
+-- read the events window; for a behaviour marked 'Packs.eventsOnly', no TIME version at all.
+-- Versions at 0%, and time-bounded rollouts with every version at 0%, don't count.
 validateEventsRollout :: (BeamFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> [LYT.LogicRolloutObject] -> m ()
 validateEventsRollout merchantOpCityId rolloutReq =
   whenJust (listToMaybe [obj.domain | obj <- rolloutReq, obj.domain `elem` Packs.eventsCapableDomains]) $ \domain -> do
@@ -281,6 +281,12 @@ validateEventsRollout merchantOpCityId rolloutReq =
       throwError $
         InvalidRequest $
           versionsText brokenTime <> " can't be set live: its rules use the offences in the last X events, but it was saved as TIME, so those rules would never fire. Save the rulebook again as EVENTS and set the new version live."
+    -- A behaviour marked eventsOnly has no daily/weekly counts, so a daily/weekly version's rungs
+    -- would never fire.
+    when (maybe False (.eventsOnly) (Packs.findEventsSupport domain) && not (null liveTime)) $
+      throwError $
+        InvalidRequest $
+          versionsText liveTime <> " of " <> show domain <> " can't be set live: it counts daily/weekly, but this behaviour counts only the offences in the last X events, so its rungs would never fire. Save the rulebook as EVENTS (last X events) and set that version live."
     unless (null liveEvents) $ do
       unless (null liveTime) $
         throwError $

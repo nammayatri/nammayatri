@@ -33,7 +33,9 @@ type API =
   "coins"
     :> ( "transactions"
            :> TokenAuth
-           :> MandatoryQueryParam "date" UTCTime
+           :> QueryParam "date" UTCTime
+           :> QueryParam "limit" Integer
+           :> QueryParam "offset" Integer
            :> Get '[JSON] Domain.CoinTransactionRes
            :<|> "usageHistory"
              :> TokenAuth
@@ -61,8 +63,9 @@ handler =
     :<|> getRideStatusPastDays
     :<|> getCoinsInfo
 
-getCoinEventSummary :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> UTCTime -> FlowHandler Domain.CoinTransactionRes
-getCoinEventSummary (personId, merchantId, merchantOpCityId) = withFlowHandlerAPI . Domain.getCoinEventSummary (personId, merchantId, merchantOpCityId)
+getCoinEventSummary :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe UTCTime -> Maybe Integer -> Maybe Integer -> FlowHandler Domain.CoinTransactionRes
+getCoinEventSummary (personId, merchantId, merchantOpCityId) mbDate mbLimit mbOffset =
+  withFlowHandlerAPI $ Domain.getCoinEventSummary (personId, merchantId, merchantOpCityId) mbDate mbLimit mbOffset
 
 getCoinUsageSummary :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Integer -> Maybe Integer -> Maybe DPH.CoinRedemptionType -> FlowHandler Domain.CoinsUsageRes
 getCoinUsageSummary (personId, merchantId, merchantOpCityId) mbLimit mbOffset mbCoinRedemptionType =

@@ -79,7 +79,6 @@ import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics.BAPMetrics as Metrics
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as TWallet
 
 -- pass isMultiModalBooking = True in case of multimodal flow
 frfsBookingStatus ::
@@ -437,9 +436,8 @@ frfsBookingStatus (personId, merchantId_) isMultiModalBooking withPaymentStatusR
         mbPaymentOrderValidTill <- Payment.getPaymentOrderValidity merchantId_ merchantOperatingCityId Nothing (getPaymentType isMultiModalBooking booking.vehicleType)
         isMetroTestTransaction <- asks (.isMetroTestTransaction)
         mbGatewayReferenceId <- Utils.findGatewayReferenceIdForPaymentOrder paymentOrder.id
-        let createWalletCall = TWallet.createWallet person.merchantId person.merchantOperatingCityId
-            isMockPayment = fromMaybe False booking.isMockPayment
-        DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId mbPaymentOrderValidTill Nothing (getPaymentType isMultiModalBooking booking.vehicleType) isMetroTestTransaction createOrderReq (createOrderCall mbGatewayReferenceId merchantOperatingCityId booking (Just person.id.getId) person.clientSdkVersion isMockPayment) (Just createWalletCall) isMockPayment (Just booking.id.getId) False
+        let isMockPayment = fromMaybe False booking.isMockPayment
+        DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId mbPaymentOrderValidTill Nothing (getPaymentType isMultiModalBooking booking.vehicleType) isMetroTestTransaction createOrderReq (createOrderCall mbGatewayReferenceId merchantOperatingCityId booking (Just person.id.getId) person.clientSdkVersion isMockPayment) isMockPayment (Just booking.id.getId) False
 
     createOrderCall mbGatewayReferenceId merchantOperatingCityId booking mRoutingId sdkVersion isMockPayment = Payment.createOrderWithGatewayReferenceId mbGatewayReferenceId merchantId_ merchantOperatingCityId Nothing (getPaymentType isMultiModalBooking booking.vehicleType) mRoutingId sdkVersion (Just isMockPayment)
 

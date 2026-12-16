@@ -1,6 +1,7 @@
 module SharedLogic.Finance.WalletPayout
   ( PayoutContext (..),
     WalletPayoutParams (..),
+    EntryPayout (..),
     WalletPayoutFlow,
     loadPayoutContext,
     ensurePayoutsEnabled,
@@ -13,6 +14,7 @@ module SharedLogic.Finance.WalletPayout
     initiateWalletPayoutWith,
     reversalPendingPrefix,
     WalletPayoutPlan (..),
+    walletPayoutRetryHandle,
   )
 where
 
@@ -39,9 +41,13 @@ import Lib.Finance (LedgerEntryMetadata (..))
 import qualified Lib.Finance.AccountConfig as Fields
 import Lib.Finance.Balance (TransferAmount (..), ownerLockKey)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Domain.Types.Account as FAccount
+import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import qualified Lib.Finance.Domain.Types.Transfer as DTransfer
 import Lib.Finance.Error.Types (AccountErrorCode (InsufficientBalance), FinanceError (..), TransferErrorCode (..))
+import Lib.Finance.Ledger.Service (settleEntry)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.Finance.Storage.Queries.LedgerEntry as QLedgerEntry
 import qualified Lib.Finance.Transfer.Outbound as Outbound
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
@@ -50,6 +56,8 @@ import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
 import qualified Lib.Payment.Payout.Bulk.Transaction as BulkTransaction
 import qualified Lib.Payment.Payout.Bulk.Types as Bulk
 import qualified Lib.Payment.Payout.Request as PayoutRequest
+import qualified Lib.Payment.Payout.Retry as PayoutRetry
+import Lib.Payment.Payout.StatusCheck (isPayoutOrderFailed)
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPR
@@ -85,8 +93,14 @@ data PayoutContext = PayoutContext
 data WalletPayoutParams = WalletPayoutParams
   { payoutType :: PR.PayoutType,
     mbMinimumPayoutOverride :: Maybe HighPrecMoney,
-    throwOnBelowMinimum :: Bool
+    throwOnBelowMinimum :: Bool,
+    -- | Pay out exactly one ledger entry of the wallet instead of the payable balance.
+    mbEntryPayout :: Maybe EntryPayout
   }
+
+-- | One ledger entry paid out in full, fee waived; no minimum payout. Its payout request, waiting for
+--   approval, is the one sent.
+newtype EntryPayout = EntryPayout {payoutRequest :: PR.PayoutRequest}
 
 data WalletPayoutPlan = WalletPayoutPlan
   { payoutableBalance :: HighPrecMoney,
@@ -207,11 +221,12 @@ computePayoutFee (Just feeConfig) amount =
 --   outer lock goes away once every wallet read/write is behind the kernel lock.
 runWalletPayout :: (WalletPayoutFlow m r) => PayoutContext -> WalletPayoutParams -> m ()
 runWalletPayout ctx params =
-  PayoutRequest.runPayoutUnderLock (ownerLockKey ctx.driverId.getId) 10 (findWalletPayoutAmount ctx params) (initiateWalletPayout ctx params.payoutType)
+  PayoutRequest.runPayoutUnderLock (ownerLockKey ctx.driverId.getId) 10 (maybe (findWalletPayoutAmount ctx params) (findEntryPayoutPlan ctx) params.mbEntryPayout) (initiateWalletPayout ctx params)
 
 -- | 'runWalletPayout' with a caller-supplied initiate step, under the same wallet lock and amount checks.
 runWalletPayoutWith :: (WalletPayoutFlow m r) => PayoutContext -> WalletPayoutParams -> (WalletPayoutPlan -> m ()) -> m ()
-runWalletPayoutWith ctx params initiate =
+runWalletPayoutWith ctx params initiate = do
+  when (isJust params.mbEntryPayout) $ throwError (InvalidRequest "An entry payout is not supported on the bulk payout rail")
   PayoutRequest.runPayoutUnderLock (ownerLockKey ctx.driverId.getId) 10 (findWalletPayoutAmount ctx params) initiate
 
 findWalletPayoutAmount :: (WalletPayoutFlow m r) => PayoutContext -> WalletPayoutParams -> m (Maybe WalletPayoutPlan)
@@ -239,11 +254,44 @@ findWalletPayoutAmount ctx params = do
               merchantTransferAmount = eligibility.merchantTransferAmount
             }
 
+-- | The request must still wait for approval, and its entry must be in the payee's wallet, not voided or paid out, and covered by the payable balance.
+--   A pending entry is settled into the wallet first, under the payout lock.
+findEntryPayoutPlan :: (WalletPayoutFlow m r) => PayoutContext -> EntryPayout -> m (Maybe WalletPayoutPlan)
+findEntryPayoutPlan ctx entryPayout = do
+  let counterparty = counterpartyFromRole ctx.person.role
+      payoutRequestId = entryPayout.payoutRequest.id
+  payoutRequest <- QPR.findById payoutRequestId >>= fromMaybeM (InvalidRequest $ "Payout request " <> payoutRequestId.getId <> " not found")
+  unless (payoutRequest.status == PR.APPROVAL_PENDING) $
+    throwError (InvalidRequest $ "Payout request " <> payoutRequestId.getId <> " is not awaiting approval")
+  entryId <- case payoutRequest.ledgerEntryIds of
+    Just [ledgerEntryId] -> pure ledgerEntryId
+    _ -> throwError (InternalError $ "Payout request " <> payoutRequestId.getId <> " does not name one ledger entry")
+  entry <- QLedgerEntry.findById (Id entryId) >>= fromMaybeM (InvalidRequest $ "Ledger entry " <> entryId <> " not found")
+  when (entry.status == LE.VOIDED) $
+    throwError (InvalidRequest $ "Ledger entry " <> entryId <> " is voided")
+  walletAccount <- getWalletAccountByOwner counterparty ctx.driverId.getId >>= fromMaybeM (InvalidRequest "The payee has no wallet yet")
+  unless (entry.toAccountId == walletAccount.id) $
+    throwError (InvalidRequest $ "Ledger entry " <> entryId <> " is not in the payee's wallet")
+  when (entry.settlementStatus `elem` [Just LE.PROCESSING, Just LE.PAID_OUT]) $
+    throwError (InvalidRequest $ "Ledger entry " <> entryId <> " is already paid out or in progress")
+  when (entry.status == LE.PENDING) $ settleEntry entry.id
+  pb <- computePayoutableBalance counterparty ctx.mocId.getId ctx.driverId.getId
+  when (entry.amount > pb.payoutableBalance) $
+    throwError (InvalidRequest $ "The wallet's payable balance (" <> show pb.payoutableBalance <> ") is below the entry's amount")
+  pure $
+    Just
+      WalletPayoutPlan
+        { payoutableBalance = entry.amount,
+          cutoff = pb.resolvedCutoff,
+          redeemableEntryIds = [entryId],
+          merchantTransferAmount = entry.amount
+        }
+
 -- | The initiate step of 'runWalletPayout' (instant payouts and the Juspay/Stripe sweep):
 --   no batch, coverage up to the cutoff, and a per-order status check.
-initiateWalletPayout :: (WalletPayoutFlow m r) => PayoutContext -> PR.PayoutType -> WalletPayoutPlan -> m ()
-initiateWalletPayout ctx payoutType WalletPayoutPlan {..} =
-  void $ initiateWalletPayoutWith ctx payoutableBalance payoutType Nothing cutoff redeemableEntryIds merchantTransferAmount Nothing Nothing afterPayoutOrderCreated
+initiateWalletPayout :: (WalletPayoutFlow m r) => PayoutContext -> WalletPayoutParams -> WalletPayoutPlan -> m ()
+initiateWalletPayout ctx params WalletPayoutPlan {..} =
+  void $ initiateWalletPayoutWithEntry params.mbEntryPayout ctx payoutableBalance params.payoutType Nothing cutoff redeemableEntryIds merchantTransferAmount Nothing Nothing afterPayoutOrderCreated
 
 -- | Payout route and decrypted phone, resolved before the wallet lock so they are not fetched while holding it.
 data PayoutPrefetch = PayoutPrefetch
@@ -251,9 +299,6 @@ data PayoutPrefetch = PayoutPrefetch
     customerPhone :: Maybe Text
   }
 
--- | Create the request and order for one beneficiary and hold the amount, so a second payout cannot
---   see the same money. Every rail submits first and holds after; the bulk rail's submit only writes the
---   order locally, so a failed hold fails that order again (see the FAILED branch below).
 initiateWalletPayoutWith ::
   ( EncFlow m r,
     CacheFlow m r,
@@ -265,6 +310,35 @@ initiateWalletPayoutWith ::
     Redis.HedisLTSFlowEnv r,
     PostActionsEnv r
   ) =>
+  PayoutContext ->
+  HighPrecMoney ->
+  PR.PayoutType ->
+  Maybe UTCTime ->
+  Maybe UTCTime ->
+  [Text] ->
+  HighPrecMoney ->
+  Maybe (Id DPayoutBatch.PayoutBatch) ->
+  Maybe PayoutPrefetch ->
+  (DPayoutOrder.PayoutOrder -> m ()) ->
+  m (Maybe DPayoutOrder.PayoutOrder)
+initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageTo redeemableEntryIds merchantTransferAmount mbBatchId mbPrefetch afterOrderCreated =
+  initiateWalletPayoutWithEntry Nothing ctx payoutableBalance payoutType coverageFrom coverageTo redeemableEntryIds merchantTransferAmount mbBatchId mbPrefetch afterOrderCreated
+
+-- | Create the request and order for one beneficiary and hold the amount, so a second payout cannot
+--   see the same money. Every rail submits first and holds after; the bulk rail's submit only writes the
+--   order locally, so a failed hold fails that order again (see the FAILED branch below).
+initiateWalletPayoutWithEntry ::
+  ( EncFlow m r,
+    CacheFlow m r,
+    Finance.HasActorInfo m r,
+    EsqDBFlow m r,
+    BeamFlow m r,
+    ServiceFlow m r,
+    HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r
+  ) =>
+  Maybe EntryPayout ->
   PayoutContext ->
   HighPrecMoney -> -- payoutable balance
   PR.PayoutType -> -- INSTANT, SCHEDULED or ADHOC
@@ -281,7 +355,7 @@ initiateWalletPayoutWith ::
   --   no job-creator constraint. Ignored on the bulk rail.
   (DPayoutOrder.PayoutOrder -> m ()) ->
   m (Maybe DPayoutOrder.PayoutOrder)
-initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageTo redeemableEntryIds merchantTransferAmount mbBatchId mbPrefetch afterOrderCreated = do
+initiateWalletPayoutWithEntry mbEntryPayout ctx payoutableBalance payoutType coverageFrom coverageTo redeemableEntryIds merchantTransferAmount mbBatchId mbPrefetch afterOrderCreated = do
   phoneNo <- maybe (mapM decrypt ctx.person.mobileNumber) (pure . (.customerPhone)) mbPrefetch
   merchantOperatingCity <- CQMOC.findById (cast ctx.person.merchantOperatingCityId) >>= fromMaybeM (MerchantOperatingCityNotFound ctx.person.merchantOperatingCityId.getId)
   (payoutServiceFlow, payoutServiceName, mbPersonBankAccount) <-
@@ -297,7 +371,7 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
       when (isNothing mbBatchId) $
         throwError (InvalidRequest "A payout on the bulk rail must belong to a payout batch")
       pure Nothing
-  let fee = computePayoutFee ctx.transporterConfig.driverWalletConfig.payoutFee payoutableBalance
+  let fee = if isJust mbEntryPayout then 0 else computePayoutFee ctx.transporterConfig.driverWalletConfig.payoutFee payoutableBalance
       -- Floor (not round-half-up) to whole cents so the disbursed amount never exceeds the
       -- wallet balance; otherwise the hold can overdraw the wallet by a sub-cent rounding delta.
       netAmount = SPayment.floorToTwoDecimalPlaces (payoutableBalance - fee)
@@ -312,10 +386,10 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             beneficiaryId = ctx.driverId.getId,
             entityName = DPayment.DRIVER_WALLET_TRANSACTION,
             entityId = ctx.driverId.getId,
-            entityRefId = Nothing,
+            entityRefId = mbEntryPayout >>= (.payoutRequest.entityRefId),
             amount = netAmount,
             currency = ctx.transporterConfig.currency,
-            payoutFee = if fee > 0 then Just fee else Nothing,
+            payoutFee = if isJust mbEntryPayout then Just 0 else if fee > 0 then Just fee else Nothing,
             transferAmount = Just (min netAmount merchantTransferAmount),
             merchantId = ctx.merchantId.getId,
             merchantOpCityId = ctx.mocId.getId,
@@ -366,8 +440,12 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
       -- transfer, every ledger leg, and the PayoutOrder. Hold/submit ordering, the
       -- compensation ladder and the canonical status live in the kernel now; the rail
       -- closure keeps writing PayoutRequest/PayoutOrder statuses as derived views.
-      pr <- PayoutRequest.buildPayoutRequest submission
-      PayoutRequest.createPayoutRequest pr
+      pr <- case mbEntryPayout of
+        Nothing -> do
+          pr <- PayoutRequest.buildPayoutRequest submission
+          PayoutRequest.createPayoutRequest pr
+          pure pr
+        Just entryPayout -> approvePayoutRequest submission entryPayout.payoutRequest
       walletAccount <-
         getWalletAccountByOwner counterparty ctx.driverId.getId
           >>= fromMaybeM (InternalError $ "Wallet account missing for payout " <> pr.id.getId)
@@ -438,9 +516,15 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             logError $ "Wallet payout needs review for " <> ctx.driverId.getId <> " | payoutRequest " <> pr.id.getId <> ": " <> reviewReason
             pure Nothing
           _ -> do
-            -- Forked so the batch claim, under each wallet lock, does not wait on FCM.
-            fork ("WalletPayoutInitiatedNotify:" <> pr.id.getId) initiatedPush
-            maybe (pure Nothing) QPayoutOrder.findByOrderId transfer.railOrderId
+            mbOrder <- maybe (pure Nothing) QPayoutOrder.findByOrderId transfer.railOrderId
+            case mbOrder of
+              Just order
+                | payoutServiceFlow == IPayout.StripeFlow && isJust order.transferId && isPayoutOrderFailed order.status ->
+                  PayoutRetry.parkPayoutForRetry pr.id (fromMaybe (show order.status) order.responseMessage)
+              _ ->
+                -- Forked so the batch claim, under each wallet lock, does not wait on FCM.
+                fork ("WalletPayoutInitiatedNotify:" <> pr.id.getId) initiatedPush
+            pure mbOrder
   where
     -- HDFC CBX gives no bank name: use the IFSC bank code and the account's last 4 digits.
     bankLabel :: IPayout.PayoutServiceFlow -> Maybe DDBA.DriverBankAccount -> (Maybe Text, Maybe Text)
@@ -452,3 +536,34 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
 
     nonBlank :: Maybe Text -> Maybe Text
     nonBlank = mfilter (not . T.null) . fmap T.strip
+
+-- | Fills the waiting request with the payout's details and moves it to INITIATED; it keeps its id, remark and creation time.
+approvePayoutRequest :: (BeamFlow m r, Finance.HasActorInfo m r) => PayoutRequest.PayoutSubmission -> PR.PayoutRequest -> m PR.PayoutRequest
+approvePayoutRequest submission waiting = do
+  built <- PayoutRequest.buildPayoutRequest submission
+  let pr = built {PR.id = waiting.id, PR.status = waiting.status, PR.remark = waiting.remark, PR.createdAt = waiting.createdAt}
+  QPR.updateByPrimaryKey pr
+  PayoutRequest.updateStatusWithHistoryById PR.INITIATED (Just "Payout approved") pr
+  pure pr {PR.status = PR.INITIATED}
+
+walletPayoutRetryHandle :: (WalletPayoutFlow m r, PaymentBeamFlow.BeamFlow m r) => PayoutRetry.Handle m
+walletPayoutRetryHandle =
+  PayoutRetry.Handle
+    { transferReferenceType = walletReferencePayout,
+      executePayout = executeWalletPayoutWithoutTransfer
+    }
+
+executeWalletPayoutWithoutTransfer :: (WalletPayoutFlow m r, PaymentBeamFlow.BeamFlow m r) => PR.PayoutRequest -> m PayoutRequest.ExecutionOutcome
+executeWalletPayoutWithoutTransfer pr = do
+  let mocId = Id pr.merchantOperatingCityId
+  person <- QPerson.findById (Id pr.beneficiaryId) >>= fromMaybeM (PersonNotFound pr.beneficiaryId)
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = pr.merchantOperatingCityId}) Nothing >>= fromMaybeM (TransporterConfigNotFound pr.merchantOperatingCityId)
+  (payoutServiceFlow, payoutServiceName, mbPersonBankAccount) <-
+    Payout.getCreatePayoutServiceFlow (Payout.SubscriptionConfigOption PREPAID_SUBSCRIPTION) DEMSC.PayoutService person.clientSdkVersion mocId person.id
+  PayoutRequest.executePayoutRequestWithOutcome
+    (Just 0)
+    transporterConfig.currency
+    payoutServiceFlow
+    pr
+    (Payout.createPayoutOrder payoutServiceName mocId person.id mbPersonBankAccount)
+    afterPayoutOrderCreated

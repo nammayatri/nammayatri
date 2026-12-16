@@ -8,6 +8,7 @@ import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Person
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -25,6 +26,7 @@ data FleetOwnerDocumentVerificationConfigT f = FleetOwnerDocumentVerificationCon
     documentFieldsJSON :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     documentOnboardingStage :: B.C f (Kernel.Prelude.Maybe Domain.Types.DocumentOnboardingStage.DocumentOnboardingStage),
     documentType :: B.C f Domain.Types.DocumentVerificationConfig.DocumentType,
+    fleetType :: B.C f Domain.Types.FleetOwnership.FleetOnboardingType,
     isApprovalSupported :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isDefaultEnabledOnManualVerification :: B.C f Kernel.Prelude.Bool,
     isDefaultVerifiedOnManualVerification :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -49,12 +51,16 @@ data FleetOwnerDocumentVerificationConfigT f = FleetOwnerDocumentVerificationCon
 
 instance B.Table FleetOwnerDocumentVerificationConfigT where
   data PrimaryKey FleetOwnerDocumentVerificationConfigT f
-    = FleetOwnerDocumentVerificationConfigId (B.C f Domain.Types.DocumentVerificationConfig.DocumentType) (B.C f Kernel.Prelude.Text) (B.C f Domain.Types.Person.Role)
+    = FleetOwnerDocumentVerificationConfigId
+        (B.C f Domain.Types.DocumentVerificationConfig.DocumentType)
+        (B.C f Domain.Types.FleetOwnership.FleetOnboardingType)
+        (B.C f Kernel.Prelude.Text)
+        (B.C f Domain.Types.Person.Role)
     deriving (Generic, B.Beamable)
-  primaryKey = FleetOwnerDocumentVerificationConfigId <$> documentType <*> merchantOperatingCityId <*> role
+  primaryKey = FleetOwnerDocumentVerificationConfigId <$> documentType <*> fleetType <*> merchantOperatingCityId <*> role
 
 type FleetOwnerDocumentVerificationConfig = FleetOwnerDocumentVerificationConfigT Identity
 
-$(enableKVPG ''FleetOwnerDocumentVerificationConfigT ['documentType, 'merchantOperatingCityId, 'role] [])
+$(enableKVPG ''FleetOwnerDocumentVerificationConfigT ['documentType, 'fleetType, 'merchantOperatingCityId, 'role] [])
 
 $(mkTableInstances ''FleetOwnerDocumentVerificationConfigT "fleet_owner_document_verification_config")

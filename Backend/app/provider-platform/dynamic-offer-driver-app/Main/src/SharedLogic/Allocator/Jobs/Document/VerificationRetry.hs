@@ -33,6 +33,7 @@ import Kernel.External.Types (SchedulerFlow, ServiceFlow, VerificationFlow)
 import qualified Kernel.External.Verification.Interface.Types as VerificationIntTypes
 import qualified Kernel.External.Verification.Types as VT
 import Kernel.Prelude
+import qualified Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Storage.Esqueleto.Config
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
@@ -46,11 +47,12 @@ import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import SharedLogic.Allocator (AllocatorJobType (..))
 import qualified SharedLogic.Allocator as Fields
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import Storage.DocumentVault (DocumentVault)
 import qualified Storage.Queries.DriverLicense as DLQuery
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.HyperVergeVerification as HVQuery
@@ -77,7 +79,9 @@ retryDocumentVerificationJob ::
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
     Metrics.CoreMetrics m,
-    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
+    CH.HasClickhouseEnv CH.ATLAS_KAFKA m,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    HasField "documentVault" r (Maybe DocumentVault)
   ) =>
   Job 'RetryDocumentVerification ->
   m ExecutionResult
@@ -94,7 +98,17 @@ retryDocumentVerificationJob jobDetails = withLogTag ("JobId-" <> jobDetails.id.
           logInfo $ "Skipping retry — doc already in terminal state for driver " <> verificationReq.driverId.getId <> ", docType: " <> show parsedDocType <> ", requestId: " <> jobData.requestId
           IVQuery.updateStatus "source_down_cancelled" verificationReq.requestId
         else do
-          documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just parsedDocType, vehicleCategory = Just (fromMaybe DVC.CAR verificationReq.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show parsedDocType))
+          documentVerificationConfig <-
+            listToMaybe
+              <$> DocConfigs.findDocConfigs
+                DocConfigs.DocConfigContext
+                  { merchantOperatingCityId = person.merchantOperatingCityId,
+                    requestorId = person.id,
+                    docsRequired = DocConfigs.All,
+                    documentType = Just parsedDocType,
+                    vehicleCategory = Just (fromMaybe DVC.CAR verificationReq.vehicleCategory)
+                  }
+              >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show parsedDocType))
           let maxRetryCount = documentVerificationConfig.maxRetryCount
           if (fromMaybe 0 verificationReq.retryCount) <= maxRetryCount
             then do
@@ -108,7 +122,7 @@ retryDocumentVerificationJob jobDetails = withLogTag ("JobId-" <> jobDetails.id.
               IVQuery.updateStatus "source_down_failed" verificationReq.requestId
   return Complete
   where
-    callVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Text -> DP.Person -> DIdfyVerification.IdfyVerification -> m ()
+    callVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, CH.HasClickhouseEnv CH.ATLAS_KAFKA m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg), HasField "documentVault" r (Maybe DocumentVault)) => Text -> DP.Person -> DIdfyVerification.IdfyVerification -> m ()
     callVerifyRC documentNum person verificationReq = do
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
       verifyRes <-

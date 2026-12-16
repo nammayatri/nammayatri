@@ -16,7 +16,44 @@ data CumulativeOfferResp = CumulativeOfferResp
     -- fields never need a backend change.
     metadata :: Maybe Data.Aeson.Value,
     promoCard :: Maybe PromoCard,
-    greetingLottieUrl :: Maybe Text
+    greetingLottieUrl :: Maybe Text,
+    selectedOffer :: Maybe SelectedOfferAPIEntity
+  }
+  deriving (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+-- | The same offer card with another quote's struck-through fare.
+withSelectedOffer :: Maybe SelectedOfferAPIEntity -> CumulativeOfferResp -> CumulativeOfferResp
+withSelectedOffer mbSelected CumulativeOfferResp {..} = CumulativeOfferResp {selectedOffer = mbSelected, ..}
+
+-- | The offer picked for display, priced for the order the screen was built
+--   with (orderAmount -> offeredAmount), plus its rule so the client can price
+--   the order again when the rider changes the tickets. For a total T:
+--     T outside [minOrderAmount, maxOrderAmount] -> normal fare;
+--     discount = PERCENTAGE: T * offerValue / 100
+--                ABSOLUTE: offerValue
+--                FIXED_EFFECTIVE_AMOUNT: T - offerValue;
+--     discount capped at maxBenefitAmount, rounded with roundOffFunction to
+--     roundOffDecimalPlaces (default: half up, 2 places), then kept within 0..T;
+--     offered price = T - discount (no discount -> normal fare).
+data SelectedOfferAPIEntity = SelectedOfferAPIEntity
+  { offerId :: Text,
+    offerCode :: Text,
+    -- | Price of the order on the screen before and after the offer.
+    orderAmount :: HighPrecMoney,
+    offeredAmount :: HighPrecMoney,
+    -- | "PERCENTAGE", "ABSOLUTE" or "FIXED_EFFECTIVE_AMOUNT"
+    calculationRule :: Maybe Text,
+    offerValue :: Maybe HighPrecMoney,
+    -- | Cap on the discount per order; absent = no cap.
+    maxBenefitAmount :: Maybe HighPrecMoney,
+    -- | Order amount range the offer applies to; absent = no limit.
+    minOrderAmount :: Maybe HighPrecMoney,
+    maxOrderAmount :: Maybe HighPrecMoney,
+    -- | "ROUND_DOWN", "ROUND_UP" or absent (half up)
+    roundOffFunction :: Maybe Text,
+    -- | "ZERO", "ONE" or absent (two)
+    roundOffDecimalPlaces :: Maybe Text
   }
   deriving (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

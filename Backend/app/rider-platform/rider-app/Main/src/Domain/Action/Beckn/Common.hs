@@ -145,8 +145,10 @@ import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Payment as SPayment
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
+import qualified SharedLogic.Referral as Referral
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.Yudhishthira ()
@@ -400,7 +402,7 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
   driverAlternateNumber <- mapM encrypt bookingDetails.driverAlternatePhoneNumber
   let fromLocation = booking.fromLocation
       (toLocation, stops) = case booking.bookingDetails of
-        DRB.OneWayDetails details -> (Just details.toLocation, details.stops)
+        DRB.OneWayDetails details -> (Just details.toLocation, DRB.ownStops booking.tripCategory details.stops)
         -- The drop must be written whenever stops are: stops are read back as every non-pickup
         -- mapping except the last, so without a drop the last stop would be taken as the drop.
         DRB.RentalDetails details -> (details.stopLocation, details.stops)
@@ -432,7 +434,8 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
   return
     DRide.Ride
       { id = guid,
-        driverMobileNumber = Nothing,
+        -- Still written so pods on releases where driverMobileNumber is non-null can read the row.
+        driverMobileNumber = Just bookingDetails.driverMobileNumber,
         bookingId = booking.id,
         shortId = ShortId $ DPayment.updateShortId Nothing isMetroTestTransaction shortId.getShortId,
         merchantId = Just booking.merchantId,
@@ -514,6 +517,7 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         collectedFare = Nothing,
         collectedFareAt = Nothing,
         collectedFareTollPendingConfirmation = Nothing,
+        collectedFareDiscount = Nothing,
         ..
       }
 
@@ -570,20 +574,28 @@ rideAssignedReqHandler req = do
         _ | req.isScheduledRideActivated -> DRide.NEW
         Just merchant | (maybe True not booking.isMultimodalSearch) && diffUTCTime booking.startTime now > merchant.scheduleRideBufferTime -> DRide.UPCOMING
         _ -> DRide.NEW
-  mbRide <- QRide.findByBPPRideId bppRideId
-  case mbRide of
-    Just ride -> do
-      QERIDE.updateStatus ride.id rideStatus
-      QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
-      -- a real driver is assigned: close any silent reallocation window for this rider
-      SilentRealloc.clearSilentReallocation booking.riderId
-      unless isInitiatedByCronJob $ do
-        Notify.notifyOnRideAssigned booking ride
-        when req.isDriverBirthDay $
-          Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
-      withLongRetry $ CallBPP.callTrack booking ride
-    Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
+  -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own.
+  -- A run's assignment reaches every seat once per callback, and the driver platform can send two at once (scheduled,
+  -- then activated): a seat's ride is looked up and made under a lock of the seat's own on the BPP ride, so the second
+  -- finds the first's ride and updates it instead of making another. A plain booking is handled as it always was.
+  withSeatRideLock booking bppRideId $ do
+    mbRide <- listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
+    case mbRide of
+      Just ride -> do
+        QERIDE.updateStatus ride.id rideStatus
+        QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
+        -- a real driver is assigned: close any silent reallocation window for this rider
+        SilentRealloc.clearSilentReallocation booking.riderId
+        unless isInitiatedByCronJob $ do
+          Notify.notifyOnRideAssigned booking ride
+          when req.isDriverBirthDay $
+            Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
+        withLongRetry $ CallBPP.callTrack booking ride
+      Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
   where
+    withSeatRideLock booking bppRideId' action
+      | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id bppRideId') 60 50000 action
+      | otherwise = action
     notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
       rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
       forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
@@ -680,7 +692,7 @@ rideAssignedReqHandler req = do
                   (RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId merchantOperatingCityId.getId booking.estimatedFare.currency True booking.riderId.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
                     { issuedToName = assignedRiderName
                     }
-          let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount bookingPayoutAmount applicationFeeAmount ledgerCtx
+          let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount (SOffer.offerEntityIncludedCharges mbBookingOfferEntity) bookingPayoutAmount applicationFeeAmount ledgerCtx
           logDebug $ "makePaymentIntent (ride-assigned): breakups=" <> show estimatedBreakups <> " discount=" <> show bookingDiscountAmount <> " payout=" <> show bookingPayoutAmount <> " platformFee=" <> show applicationFeeAmount <> " -> ledgerInfo=" <> show ledgerInfo
           -- Wrap makePaymentIntent in retry, capture result for orderId
           mbPaymentResp <-
@@ -718,8 +730,8 @@ rideAssignedReqHandler req = do
                       { issuedToName = cashRiderPerson.firstName
                       }
             estimatedBreakups <- traverse (buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) (fromMaybe [] req'.fareBreakups)
-            let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount bookingPayoutAmount applicationFeeAmount ledgerCtx
-            result <- RidePaymentFinance.createRidePaymentLedger ledgerCtx ledgerInfo.taxRegime ledgerInfo.gstRates ledgerInfo.rideFare ledgerInfo.gstAmount ledgerInfo.tollFare ledgerInfo.tollVatAmount ledgerInfo.parkingCharge ledgerInfo.parkingChargeVat (ledgerInfo.airportEntryFee, ledgerInfo.airportEntryFeeTax) ledgerInfo.platformFee ledgerInfo.offerDiscountAmount ledgerInfo.cashbackPayoutAmount (ledgerInfo.paymentCharge, ledgerInfo.paymentChargeVat) (ledgerInfo.cancellationCharge, ledgerInfo.cancellationTax)
+            let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount (SOffer.offerEntityIncludedCharges mbBookingOfferEntity) bookingPayoutAmount applicationFeeAmount ledgerCtx
+            result <- RidePaymentFinance.createRidePaymentLedger ledgerCtx ledgerInfo.taxRegime ledgerInfo.gstRates ledgerInfo.rideFare ledgerInfo.gstAmount ledgerInfo.tollFare ledgerInfo.tollVatAmount ledgerInfo.parkingCharge ledgerInfo.parkingChargeVat (ledgerInfo.airportEntryFee, ledgerInfo.airportEntryFeeTax) ledgerInfo.platformFee ledgerInfo.offerDiscountAmount ledgerInfo.offerChargesDiscount ledgerInfo.cashbackPayoutAmount (ledgerInfo.paymentCharge, ledgerInfo.paymentChargeVat) (ledgerInfo.cancellationCharge, ledgerInfo.cancellationTax)
             case result of
               Right _ -> logInfo $ "Cash ride assigned: created PENDING BAP ledger + invoice for ride: " <> ride.id.getId
               Left err -> logError $ "Cash ride ledger create failed at assign: " <> show err
@@ -1062,7 +1074,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   -- the offer carries a payout.
   let onlinePayment = SPayment.isOnlinePayment mbMerchant booking
   mbOfferStatsInput <- if onlinePayment then pure Nothing else Just <$> SPayment.buildOfferStatsInput person
-  mbRideOfferEntity <- SOffer.processRideOffer mbOfferStatsInput booking person updRide offerBasePrice fareCtx
+  mbRideOfferEntity <- SOffer.processRideOffer mbOfferStatsInput booking person updRide offerBasePrice fareCtx tripEndLocation
   let rideDiscountAmount = maybe 0 (.discountAmount) mbRideOfferEntity
       -- What Stripe must take off is larger than the offer's face value:
       -- discounting the fare also removes the payment charge that sat on it.
@@ -1120,7 +1132,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
               (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency False person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
                 { issuedToName = riderName
                 }
-      let cashLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount ridePayoutAmount applicationFeeAmount' cashLedgerCtx
+      let cashLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount (SOffer.offerEntityIncludedCharges mbRideOfferEntity) ridePayoutAmount applicationFeeAmount' cashLedgerCtx
       upsertRes <-
         RidePaymentFinance.upsertCoreRidePaymentLedger
           cashLedgerCtx
@@ -1135,6 +1147,8 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
           (cashLedgerInfo.airportEntryFee, cashLedgerInfo.airportEntryFeeTax)
           cashLedgerInfo.platformFee
           cashLedgerInfo.offerDiscountAmount
+          cashLedgerInfo.offerChargesDiscount
+          cashLedgerInfo.fixedPriceIncludedCharges
           cashLedgerInfo.cashbackPayoutAmount
           cashLedgerInfo.cancellationCharge
           cashLedgerInfo.cancellationTax
@@ -1158,7 +1172,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
               (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency True person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
                 { issuedToName = riderNameOnline
                 }
-      let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount ridePayoutAmount applicationFeeAmount' ledgerCtx
+      let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount (SOffer.offerEntityIncludedCharges mbRideOfferEntity) ridePayoutAmount applicationFeeAmount' ledgerCtx
       logDebug $ "makePaymentIntent (ride-completed): breakups=" <> show breakups <> " discount=" <> show rideDiscountAmount <> " payout=" <> show ridePayoutAmount <> " platformFee=" <> show applicationFeeAmount' <> " -> ledgerInfo=" <> show ledgerInfo
       let scheduleAfter = riderConfig.executePaymentDelay
           executePaymentIntentJobData = ExecutePaymentIntentJobData {personId = person.id, rideId = ride.id, fare = totalFare, applicationFeeAmount = applicationFeeAmount'}
@@ -1498,6 +1512,10 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
     mFraudDetected <- SMC.anyFraudDetected booking.riderId merchantOperatingCityId merchantConfigs Nothing
     whenJust mFraudDetected $ \mc -> SMC.blockCustomer booking.riderId (Just mc.id) (Just "Blocked by fraud detection") DCBT.Application Nothing
   triggerBookingCancelledEvent BookingEventData {booking = booking{DRB.status = DRB.CANCELLED}}
+  -- Saved before the booking turns CANCELLED, so a flowStatus call in between never sees a
+  -- cancelled booking without its reason (it would miss CANCELLATION_INFO).
+  unless (cancellationSource == DBCR.ByUser) $
+    QBCR.upsert bookingCancellationReason
   QPFS.updateStatus booking.riderId DPFS.IDLE
   otherParties <- Notify.getAllOtherRelatedPartyPersons booking
   unless (booking.status == DRB.CANCELLED) $
@@ -1619,8 +1637,6 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
           else void $ RidePaymentFinance.voidRidePaymentEntriesAndInvoice ride.id.getId
   -- Ledger entries are voided inside cancelPaymentIntent (online) or voidRidePaymentEntriesAndInvoice (cash)
 
-  unless (cancellationSource == DBCR.ByUser) $
-    QBCR.upsert bookingCancellationReason
   fork "Update namma tags and cancellation rate for customer cancellation" $ do
     when (cancellationSource == DBCR.ByUser) $ do
       case mbRide of
@@ -1726,6 +1742,7 @@ mkBookingCancellationReason booking mbRideId cancellationSource mbFaultParty mbR
         driverCancellationLocation = Nothing,
         driverDistToPickup = Nothing,
         riderId = Just booking.riderId,
+        riderAcknowledgedAt = Nothing,
         createdAt = now,
         updatedAt = now
       }
@@ -1742,15 +1759,22 @@ validateRideAssignedReq ::
   RideAssignedReq ->
   m ValidatedRideAssignedReq
 validateRideAssignedReq RideAssignedReq {..} = do
-  bookingRaw <- QRB.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
+  -- a run's assignment names the run (its BPP booking and its own transaction, which no seat has): a seat still to be
+  -- assigned stands for it, and the run's update then assigns every seat it concerns (Domain.Action.Beckn.OnUpdate)
+  bookingRaw <-
+    QRB.findByTransactionId transactionId
+      >>= maybe (Passengers.runSeatFor bookingDetails.bppBookingId isAssignable) (pure . Just)
+      >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
   mbMerchant <- CQM.findById bookingRaw.merchantId
   isValueAddNP <- CQVAN.isValueAddNP bookingRaw.providerId
   -- Dynamic ad-hoc reallocation re-prices per driver, so the payment intent / ledger below bill the new
   -- driver's fare. Scheduled keeps the fare the rider already agreed to, and a non-value-add BPP reaches
-  -- AWAITING_REASSIGNMENT through generic ONDC reallocation, which must not re-price either.
+  -- AWAITING_REASSIGNMENT through generic ONDC reallocation, which must not re-price either. A shared-route seat keeps
+  -- its own fare too: the fare on the run's assignment is the run's, the driver's, not any seat's.
+  let repricedOnReassignment = isValueAddNP && not bookingRaw.isScheduled && not (Trip.hasSharedRouteTrip bookingRaw.tripCategory) && bookingRaw.status == DRB.AWAITING_REASSIGNMENT
   booking <- case mbUpdatedFare of
     Just updatedFare
-      | isValueAddNP && not bookingRaw.isScheduled && bookingRaw.status == DRB.AWAITING_REASSIGNMENT && updatedFare.amount /= bookingRaw.estimatedFare.amount -> do
+      | repricedOnReassignment && updatedFare.amount /= bookingRaw.estimatedFare.amount -> do
         QRB.updateEstimatedFare bookingRaw.id updatedFare.amount
         pure bookingRaw {DRB.estimatedFare = updatedFare, DRB.estimatedTotalFare = updatedFare}
     _ -> pure bookingRaw
@@ -1986,8 +2010,34 @@ customerReferralPayout ride currency isValidRide riderConfig person_ merchantId 
             referredByPerson <- QP.findById (Id referredByCustomerId) >>= fromMaybeM (PersonNotFound referredByCustomerId)
             sendPNToPerson referredByPerson True
             handlePayout referredByPerson payoutConfig.referralRewardAmountPerRide payoutConfig True referredByPersonStats DLP.REFERRAL_AWARD_RIDE dailyPayoutCount
+      when isDriverReferee $ driverReferredRiderPayout payoutConfig
     Nothing -> logTagError "Payout Config Error" $ "PayoutConfig Not Found for cityId: " <> merchantOperatingCityId.getId <> " and category: " <> show vehicleCategory
   where
+    -- One code per account: a saved driver code with no referring customer means the rider was referred by a driver (D2R).
+    isDriverReferee = isNothing person_.referredByCustomer && maybe False (not . Referral.isCustomerReferralCode) person_.referralCode
+
+    -- D2R: the rider who applied a driver's code is paid once, on their first completed ride ever.
+    driverReferredRiderPayout payoutConfig = do
+      let amount = fromMaybe 0 payoutConfig.d2rReferredByRewardAmount
+      when (amount > 0 && fromMaybe False isValidRide && riderConfig.payoutReferralProgram && payoutConfig.isPayoutEnabled) $ do
+        -- person_ is read before this ride sets hasTakenValidRide, so False here means no earlier valid ride
+        personsWithSameDeviceId <- QP.findAllByDeviceId person_.deviceId
+        let isFirstRideEver = not person_.hasTakenValidRide
+            deviceIdCheck = fromMaybe False riderConfig.isDeviceIdCheckDisabled || length personsWithSameDeviceId == 1
+            isConsideredForPayout = maybe False (\referredAt -> referredAt >= riderConfig.payoutReferralStartDate) person_.referredAt
+            isNotFlaggedAsDriver = person_.referralFlaggedAsDriver /= Just True
+        logDebug $ "D2R rider payout checks, personId: " <> person_.id.getId <> " firstRideEver: " <> show isFirstRideEver <> " deviceIdCheck: " <> show deviceIdCheck <> " considered: " <> show isConsideredForPayout <> " notFlaggedAsDriver: " <> show isNotFlaggedAsDriver
+        when (isFirstRideEver && deviceIdCheck && isConsideredForPayout && isNotFlaggedAsDriver) $ do
+          -- guards against a duplicate ride-completed event paying twice; the PersonStats check below is the lasting guard
+          gotLock <- Redis.tryLockRedis (driverReferredRiderPayoutLockKey person_.id.getId) 86400
+          when gotLock $ do
+            personStats <- getPersonStats person_.id
+            let notPaidYet = personStats.referredByEarnings == 0 && isNothing personStats.referredByEarningsPayoutStatus
+            when notPaidYet $ do
+              QPersonStats.updateReferredByEarning amount person_.id
+              sendPNToPerson person_ False
+              handlePayout person_ amount payoutConfig False personStats DLP.REFERRED_BY_AWARD 0
+
     handlePayout person amount payoutConfig isReferredByPerson referredByPersonStats entity dailyPayoutCount = do
       case person.payoutVpa of
         Just vpa -> do
@@ -2102,6 +2152,9 @@ payoutProcessingLockKey personId = "Payout:Processing:PersonId" <> personId
 getDailyPayoutCountKey :: Text -> Text
 getDailyPayoutCountKey personId = "Payout:Daily:PId" <> personId
 
+driverReferredRiderPayoutLockKey :: Text -> Text
+driverReferredRiderPayoutLockKey personId = "Payout:D2RReferredBy:PId-" <> personId
+
 getMonthlyPayoutKey :: Text -> Text
 getMonthlyPayoutKey personId = "Payout:Monthly:PId-" <> personId
 
@@ -2181,6 +2234,10 @@ updateAndNotifyDriverArrivalStatus booking ride newStatus =
 
 driverArrivalStatusLockKey :: Text -> Text
 driverArrivalStatusLockKey rideId = "Ride:DriverArrivalStatus:Lock:" <> rideId
+
+-- | A shared-route seat's ride on a BPP ride is looked up and made under this lock ('rideAssignedReqHandler').
+seatRideLockKey :: Id DRB.Booking -> Id DRide.BPPRide -> Text
+seatRideLockKey bookingId bppRideId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId <> ":" <> bppRideId.getId
 
 createRecentLocationForTaxi :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DRB.Booking -> m ()
 createRecentLocationForTaxi booking = do

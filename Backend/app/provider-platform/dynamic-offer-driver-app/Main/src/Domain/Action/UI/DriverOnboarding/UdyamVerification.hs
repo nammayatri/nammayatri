@@ -35,6 +35,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding (VerificationReqRecord (..), getDriverDocumentInfo)
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverUdyam as DUQuery
@@ -127,6 +128,7 @@ onVerifyUdyam verificationReq output serviceName = do
         Nothing -> do
           udyamCardDetails <- buildDriverUdyamCard person verificationReq.documentNumber output.enterpriseName output.enterpriseType Documents.VALID verificationReq.documentImageId1
           DUQuery.create udyamCardDetails
+      void $ withTryCatch "onVerifyUdyam:dropImagesProcessingAccess" $ dropImagesProcessingAccess [verificationReq.documentImageId1]
       case person.role of
         role
           | DCommon.checkFleetOwnerRole role ->

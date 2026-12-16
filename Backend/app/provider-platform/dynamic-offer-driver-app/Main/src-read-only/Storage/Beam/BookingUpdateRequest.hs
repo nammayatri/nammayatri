@@ -15,6 +15,7 @@ import Tools.Beam.UtilsTH
 data BookingUpdateRequestT f = BookingUpdateRequestT
   { bapBookingUpdateRequestId :: B.C f Kernel.Prelude.Text,
     bookingId :: B.C f Kernel.Prelude.Text,
+    changeType :: B.C f (Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestChangeType),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     currentPointLat :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     currentPointLon :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),

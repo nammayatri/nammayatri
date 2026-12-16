@@ -1222,10 +1222,13 @@ in
                   # origin — point the API at that same origin + /db-manager-backend
                   # (same-origin ⇒ no CORS, session cookies work; host/port agnostic
                   # so it works identically for localhost and a dev-box).
+                  # Keep whatever prefix the page was opened under, so the API is
+                  # found at /, at the front desk's /<workspace>/ and at hopper's
+                  # gateway /api/<devbox>/8888/<workspace>/ alike.
                   DIR="$(mkdir -p ../data/db-manager-frontend && cd ../data/db-manager-frontend && pwd)"
                   cp -rf ${self'.packages.db-manager-frontend}/* "$DIR"/
                   chmod -R u+w "$DIR"
-                  printf '%s\n' "window.__APP_CONFIG__ = { BACKEND_URL: window.location.origin + '/db-manager-backend' };" > "$DIR/config.js"
+                  printf '%s\n' "window.__APP_CONFIG__ = { BACKEND_URL: window.location.origin + window.location.pathname.replace(/\/db-manager-frontend(\/.*)?$/, ''') + '/db-manager-backend' };" > "$DIR/config.js"
                   cd "$DIR"
                   exec python3 -m http.server ${toString ports.db-manager-frontend} --bind 0.0.0.0
                 '';

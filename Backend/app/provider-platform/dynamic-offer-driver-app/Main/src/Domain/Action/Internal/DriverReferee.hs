@@ -46,6 +46,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Kernel.Utils.Text as TU
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.Merchant as SMerchant
 import qualified Storage.CachedQueries.Merchant as QM
@@ -116,16 +117,24 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
   driverStats <- QDriverStats.findByPrimaryKey driver.id >>= fromMaybeM (PersonNotFound driver.id.getId)
   currency <- SMerchant.getCurrencyByMerchantOpCity merchOpCityId
   let alreadyReferred_ = fromMaybe False alreadyReferred
-  unless alreadyReferred_ $ do
-    updateReferralStats driverReferralLinkage.driverId driverStats transporterConfig merchOpCityId checkLastActiveRideValidity
-    numberHash <- getDbHash customerMobileNumber
-    updateRefereeInfoAndNotify transporterConfig isMultipleDeviceIdExist_ numberHash driverReferralLinkage currency driver merchOpCityId
+  -- Nothing when the rider is already referred: nothing is linked, so the rider app has no flag to save
+  mbCustomerExistsAsDriver <-
+    if alreadyReferred_
+      then pure Nothing
+      else do
+        updateReferralStats driverReferralLinkage.driverId driverStats transporterConfig merchOpCityId checkLastActiveRideValidity
+        numberHash <- getDbHash customerMobileNumber
+        updateRefereeInfoAndNotify transporterConfig isMultipleDeviceIdExist_ numberHash driverReferralLinkage currency driver merchOpCityId
+        -- same lookup as the ride-end referral fraud check (CustomerExistAsDriver)
+        driversWithSameNumber <- QP.findAllMerchantIdByPhoneNo customerMobileCountryCode numberHash
+        pure . Just . not $ null driversWithSameNumber
   let shareDriverInfo = fromMaybe False shareReferrerInfo
   res <-
     if not shareDriverInfo
       then pure $ Left Success
       else do
         vehicle <- QVeh.findById driver.id >>= fromMaybeM (VehicleNotFound $ "driverId:-" <> driver.id.getId)
+        mbLocked <- DPLocks.findWithPreferenceLocks driver.id
         let rating =
               liftA2 (,) driverStats.totalRatingScore driverStats.totalRatings
                 >>= \(totalRatingScore, totalRatings) ->
@@ -140,8 +149,9 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
                   totalRides = driverStats.totalRides,
                   vehicleNumber = vehicle.registrationNo,
                   vehicleVariant = show vehicle.variant,
-                  applicableServiceTiers = show <$> vehicle.selectedServiceTiers,
-                  driverImage = Nothing
+                  applicableServiceTiers = show <$> maybe [] (.selectedServiceTiers) mbLocked,
+                  driverImage = Nothing,
+                  customerExistsAsDriver = mbCustomerExistsAsDriver
                 }
         pure $ Right info
   pure $ DRL.LinkRefereeRes res
@@ -233,6 +243,7 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
                     { id = id,
                       driverId = driverId,
                       totalEarnings = 0.0,
+                      totalGrossEarnings = 0.0,
                       numRides = 0,
                       totalDistance = 0,
                       tollCharges = 0.0,

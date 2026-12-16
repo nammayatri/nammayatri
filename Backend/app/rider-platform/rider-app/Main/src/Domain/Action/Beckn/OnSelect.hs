@@ -223,6 +223,7 @@ buildSelectedQuote estimate providerInfo now req@QSRLite.SearchRequestLite {..} 
             billingCategory = billingCategory,
             selectedOfferId = estimate.selectedOfferId,
             selectedOfferDiscountAmount = estimate.selectedOfferDiscountAmount,
+            fixedPriceIncludedCharges = estimate.fixedPriceIncludedCharges,
             area = estimate.area,
             navigationInstruction = estimate.navigationInstruction,
             riderTaxRates = estimate.riderTaxRates,

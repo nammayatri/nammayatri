@@ -74,7 +74,7 @@ validateConfig cityConfigs c =
       optionErrors,
       inputConfigErrors,
       check (maybe True (not . null) c.stages) "stages must not be empty",
-      check (all isRideStage stages || not (any isRideStage stages)) "stages cannot mix booking stages (BOOKING_CONFIRMED, AWAITING_REASSIGNMENT) with ride stages (RIDE_ASSIGNED, RIDE_IN_PROGRESS)",
+      check (all isRideStage stages || not (any isRideStage stages)) "stages cannot mix booking stages (BOOKING_CONFIRMED, AWAITING_REASSIGNMENT) with ride stages (RIDE_ASSIGNED, RIDE_IN_PROGRESS, RIDE_COMPLETED)",
       triggerErrors,
       check (maybe True (>= 0) c.priority) "priority must not be negative",
       check (maybe True isObject c.uiConfig) "uiConfig must be a JSON object",
@@ -178,6 +178,7 @@ isRideStage = \case
   DRFC.AWAITING_REASSIGNMENT -> False
   DRFC.RIDE_ASSIGNED -> True
   DRFC.RIDE_IN_PROGRESS -> True
+  DRFC.RIDE_COMPLETED -> True
 
 -- | Asked before any driver: the answer is about the booking (once per journey), not a ride or driver.
 isBookingQuestion :: DRFC.RideFeedbackConfig -> Bool

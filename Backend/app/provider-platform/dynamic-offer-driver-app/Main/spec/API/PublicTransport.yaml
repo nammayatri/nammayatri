@@ -5,7 +5,40 @@ module: PublicTransport
 
 types:
   BlockedVehiclesResp:
-    blockedVehicleNumbers: "[Text]"
+    blockedVehicleNumbers: "[!Text]"
+
+  # the public-transport feed the driver's city serves: its routes with their ordered stops and shapes, and its stops.
+  # The app caches it and refreshes when publicTransportVersion changes (also on the driver's profile).
+  PublicTransportRouteStop:
+    code: "!Text"
+    name: "!Text"
+    lat: Double
+    lon: Double
+    derive: "Show,Eq"
+
+  PublicTransportRoute:
+    code: "!Text"
+    name: "!Text"
+    direction: "!Text"
+    fromStop: "!Text"
+    toStop: "!Text"
+    stops: "[PublicTransportRouteStop]"
+    shapePolyline: "Maybe !Text"
+    derive: "Show,Eq"
+
+  PublicTransportStop:
+    code: "!Text"
+    name: "!Text"
+    lat: Double
+    lon: Double
+    address: "Maybe !Text"
+    derive: "Show,Eq"
+
+  PublicTransportDataResp:
+    publicTransportVersion: "Maybe !Text"
+    routes: "[PublicTransportRoute]"
+    stops: "[PublicTransportStop]"
+    derive: "Show,Eq"
 
 apis:
   - POST:
@@ -23,3 +56,9 @@ apis:
       auth: TokenAuth PROVIDER_TYPE
       response:
         type: API.Types.UI.PublicTransport.BlockedVehiclesResp
+
+  - GET:
+      endpoint: /publicTransport/data
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: API.Types.UI.PublicTransport.PublicTransportDataResp

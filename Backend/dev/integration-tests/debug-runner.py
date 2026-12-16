@@ -280,6 +280,9 @@ def main():
     parser.add_argument("--verbose", action="store_true", help="Pass --verbose to Newman")
     parser.add_argument("--bail", action="store_true", default=True, help="Stop on first failure")
     parser.add_argument("--timeout-request", type=int, default=15000)
+    # Same as run-tests.sh without -d: steps that wait in a script (e.g. past a validTill) need more than
+    # newman's 30s default.
+    parser.add_argument("--timeout-script", type=int, default=300000)
     args = parser.parse_args()
 
     collection_name = os.path.basename(args.collection).replace(".json", "")
@@ -299,6 +302,7 @@ def main():
         "newman", "run", args.collection,
         "-e", args.env_file,
         "--timeout-request", str(args.timeout_request),
+        "--timeout-script", str(args.timeout_script),
         "--reporters", "cli,json",
         "--reporter-json-export", json_report,
     ]

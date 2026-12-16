@@ -175,6 +175,8 @@ castActionVerb = \case
   Reject -> DOnboardingAlertAction.RejectAction
   SetOnboardingAs -> DOnboardingAlertAction.SetOnboardingAsAction
   LinkToFleet -> DOnboardingAlertAction.LinkToFleetAction
+  RequestToFleet -> DOnboardingAlertAction.LinkToFleetAction
+  InviteToFleet -> DOnboardingAlertAction.LinkToFleetAction
   ActivateToFleet -> DOnboardingAlertAction.ActivateToFleetAction
   DeactivateFromFleet -> DOnboardingAlertAction.DeactivateFromFleetAction
   View -> DOnboardingAlertAction.ViewAction

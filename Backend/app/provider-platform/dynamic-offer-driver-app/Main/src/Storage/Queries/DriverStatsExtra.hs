@@ -37,6 +37,7 @@ createInitialDriverStats currency distanceUnit driverId = do
             idleSince = now,
             totalRides = 0,
             totalEarnings = 0.0,
+            totalGrossEarnings = 0.0,
             bonusEarned = 0.0,
             lateNightTrips = 0,
             earningsMissed = 0.0,
@@ -54,6 +55,7 @@ createInitialDriverStats currency distanceUnit driverId = do
             isValidRating = Just False,
             totalPayoutEarnings = 0.0,
             totalIncentiveJourneyEarnings = 0.0,
+            totalTipAmount = 0.0,
             totalPayoutAmountPaid = Nothing,
             totalValidActivatedRides = 0,
             totalReferralCounts = 0,
@@ -118,6 +120,17 @@ sumOnlineDurationSeconds driverIds =
         Left err -> do
           logTagError "DriverStats" $ "sumOnlineDurationSeconds failed: " <> show err
           pure Nothing
+
+-- | Same rows as 'findAllByDriverIdList', but Redis is read once and Postgres is queried only for
+-- the drivers with no stats row in Redis. driverId is the primary key, so a driver found in Redis is complete.
+findAllByDriverIdListInBatch :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Driver] -> m [DriverStats]
+findAllByDriverIdListInBatch driverIds =
+  if null driverIds
+    then pure []
+    else findAllWithKVInBatch (clauseFor ids) BeamDS.driverId ids clauseFor
+  where
+    ids = getId <$> driverIds
+    clauseFor driverIdTexts = [Se.Is BeamDS.driverId $ Se.In driverIdTexts]
 
 findAllByDriverIdListFromDb :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Driver] -> m [DriverStats]
 findAllByDriverIdListFromDb driverIds =
@@ -189,8 +202,19 @@ setCancelledRidesCountAndIncrementEarningsMissed (Id driverId') cancelledCount m
         ]
         [Se.Is BeamDS.driverId (Se.Eq driverId')]
 
-incrementTotalEarningsAndBonusEarnedAndLateNightTrip :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> HighPrecMoney -> HighPrecMoney -> Int -> m ()
-incrementTotalEarningsAndBonusEarnedAndLateNightTrip (Id driverId') increasedEarning increasedBonus tripCount = do
+updateTotalTipAmountByDelta :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> HighPrecMoney -> m ()
+updateTotalTipAmountByDelta (Id driverId') tipAmountDelta = do
+  now <- getCurrentTime
+  res <- findOneWithKV [Se.Is BeamDS.driverId (Se.Eq driverId')]
+  whenJust res $ \ds ->
+    updateOneWithKV
+      [ Se.Set BeamDS.updatedAt now,
+        Se.Set BeamDS.totalTipAmount $ Just (max 0 (ds.totalTipAmount + tipAmountDelta))
+      ]
+      [Se.Is BeamDS.driverId (Se.Eq driverId')]
+
+incrementTotalEarningsAndBonusEarnedAndLateNightTrip :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> HighPrecMoney -> HighPrecMoney -> HighPrecMoney -> Int -> m ()
+incrementTotalEarningsAndBonusEarnedAndLateNightTrip (Id driverId') increasedEarning increasedGrossEarning increasedBonus tripCount = do
   now <- getCurrentTime
   res <- findOneWithKV [Se.Is BeamDS.driverId (Se.Eq driverId')]
   case res of
@@ -200,6 +224,7 @@ incrementTotalEarningsAndBonusEarnedAndLateNightTrip (Id driverId') increasedEar
         [ Se.Set BeamDS.updatedAt now,
           Se.Set BeamDS.totalEarnings $ roundToIntegral (ds.totalEarnings + increasedEarning),
           Se.Set BeamDS.totalEarningsAmount $ Just (ds.totalEarnings + increasedEarning),
+          Se.Set BeamDS.totalGrossEarnings $ Just (ds.totalGrossEarnings + increasedGrossEarning),
           Se.Set BeamDS.bonusEarned $ roundToIntegral (ds.bonusEarned + increasedBonus),
           Se.Set BeamDS.bonusEarnedAmount $ Just (ds.bonusEarned + increasedBonus),
           Se.Set BeamDS.lateNightTrips (ds.lateNightTrips + tripCount)

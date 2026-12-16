@@ -36,10 +36,13 @@ module Tools.Maps
     getMapsServiceOverrideFromTags,
     getRoutesForService,
     getNearestPoints,
+    getRoadDetails,
+    getRouteAtDeparture,
   )
 where
 
 import qualified Data.Text as T
+import Data.Time (defaultTimeLocale, formatTime)
 import qualified Domain.Action.UI.Person as Fields
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity (..))
@@ -47,6 +50,7 @@ import qualified Domain.Types.MerchantServiceConfig as DMSC
 import Domain.Types.MerchantServiceUsageConfig (MerchantServiceUsageConfig)
 import qualified Domain.Types.MerchantServiceUsageConfig as Fields
 import Domain.Types.Person (Person)
+import Kernel.External.Encryption (decrypt)
 import Kernel.External.Maps as Reexport hiding
   ( autoComplete,
     getDistance,
@@ -58,7 +62,10 @@ import Kernel.External.Maps as Reexport hiding
     snapToRoad,
   )
 import qualified Kernel.External.Maps as Maps
+import qualified Kernel.External.Maps.Google.MapsClient as GoogleMaps
+import qualified Kernel.External.Maps.Google.PolyLinePoints as PolyLinePoints
 import qualified Kernel.External.Maps.Interface.OSRM as OSRM
+import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRMRoads
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -185,13 +192,13 @@ getBetterPointWalkDistance ::
   m (GetDistanceResp a b)
 getBetterPointWalkDistance = runWithServiceConfig Maps.getDistance (.getBetterPointWalkDistance)
 
-getRoutes :: ServiceFlow m r => Maybe Bool -> Id Person -> Id Merchant -> Maybe (Id MerchantOperatingCity) -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
+getRoutes :: (ServiceFlow m r) => Maybe Bool -> Id Person -> Id Merchant -> Maybe (Id MerchantOperatingCity) -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
 getRoutes isAvoidToll personId merchantId mbMOCId entityId req = do
   merchant <- SMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   mOCId <- getMerchantOperatingCityId personId mbMOCId
   runWithServiceConfig (callGetRoutesWrapper $ fromMaybe merchant.isAvoidToll isAvoidToll) (.getRoutes) merchantId mOCId entityId req
 
-getPickupRoutes :: ServiceFlow m r => Id Merchant -> Id MerchantOperatingCity -> MapsService -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
+getPickupRoutes :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> MapsService -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
 getPickupRoutes merchantId merchantOperatingCityId service entityId req = do
   merchant <- SMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   merchantMapsServiceConfig <-
@@ -201,13 +208,13 @@ getPickupRoutes merchantId merchantOperatingCityId service entityId req = do
     DMSC.MapsServiceConfig msc -> Maps.getRoutes entityId (Just merchantOperatingCityId.getId) merchant.isAvoidToll msc req
     _ -> throwError $ InternalError "Unknown Service Config"
 
-getRoutesForService :: ServiceFlow m r => Id Merchant -> Id MerchantOperatingCity -> MapsService -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
+getRoutesForService :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> MapsService -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
 getRoutesForService merchantId merchantOperatingCityId service entityId req = do
   merchant <- SMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   runWithExplicitServiceConfig (callGetRoutesWrapper merchant.isAvoidToll) merchantId merchantOperatingCityId service entityId req
 
 runWithExplicitServiceConfig ::
-  ServiceFlow m r =>
+  (ServiceFlow m r) =>
   (Maybe Text -> Maybe Text -> MapsServiceConfig -> req -> m resp) ->
   Id Merchant ->
   Id MerchantOperatingCity ->
@@ -245,13 +252,13 @@ getFrfsAutocompleteDistances ::
   m (GetDistancesResp a b)
 getFrfsAutocompleteDistances = runWithServiceConfig Maps.getDistances (.getFrfsAutocompleteDistances)
 
-getTripRoutes :: ServiceFlow m r => Id Person -> Id Merchant -> Maybe (Id MerchantOperatingCity) -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
+getTripRoutes :: (ServiceFlow m r) => Id Person -> Id Merchant -> Maybe (Id MerchantOperatingCity) -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
 getTripRoutes personId merchantId mbMOCId entityId req = do
   merchant <- SMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   mOCId <- getMerchantOperatingCityId personId mbMOCId
   runWithServiceConfig (callGetRoutesWrapper merchant.isAvoidToll) (.getTripRoutes) merchantId mOCId entityId req
 
-getInstructionRoute :: ServiceFlow m r => Id Person -> Id Merchant -> Maybe (Id MerchantOperatingCity) -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
+getInstructionRoute :: (ServiceFlow m r) => Id Person -> Id Merchant -> Maybe (Id MerchantOperatingCity) -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
 getInstructionRoute personId merchantId mbMOCId entityId req = do
   mOCId <- getMerchantOperatingCityId personId mbMOCId
   runWithServiceConfig (callGetRoutesWrapper False) (.getInstructionRoute) merchantId mOCId entityId req
@@ -269,18 +276,18 @@ snapToRoad = runWithServiceConfig Maps.snapToRoad (.snapToRoad)
 autoComplete :: (ServiceFlow m r, HasShortDurationRetryCfg r c) => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> AutoCompleteReq -> m AutoCompleteResp
 autoComplete = runWithServiceConfig Maps.autoComplete (.autoComplete)
 
-getPlaceName :: ServiceFlow m r => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> GetPlaceNameReq -> m GetPlaceNameResp
+getPlaceName :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> GetPlaceNameReq -> m GetPlaceNameResp
 getPlaceName = runWithServiceConfig Maps.getPlaceName (.getPlaceName)
 
-getPlaceDetails :: ServiceFlow m r => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> GetPlaceDetailsReq -> m GetPlaceDetailsResp
+getPlaceDetails :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> GetPlaceDetailsReq -> m GetPlaceDetailsResp
 getPlaceDetails = runWithServiceConfig Maps.getPlaceDetails (.getPlaceDetails)
 
 -- | Google Geocoding v4 "search for destinations". Google-only; routed via the
 -- same provider slot as getPlaceName (geocoding).
-searchDestinations :: ServiceFlow m r => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> SearchDestinationsReq -> m SearchDestinationsResp
+searchDestinations :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> SearchDestinationsReq -> m SearchDestinationsResp
 searchDestinations = runWithServiceConfig Maps.searchDestinations (.getPlaceName)
 
-getNearestPoints :: ServiceFlow m r => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> GetNearestPointsReq -> m GetNearestPointsResp
+getNearestPoints :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> GetNearestPointsReq -> m GetNearestPointsResp
 getNearestPoints merchantId merchantOperatingCityId entityId req = do
   merchantMapsServiceConfig <-
     getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.MapsService Maps.OSRM)}) Nothing
@@ -289,11 +296,50 @@ getNearestPoints merchantId merchantOperatingCityId entityId req = do
     DMSC.MapsServiceConfig (OSRMConfig osrmCfg) -> OSRM.getNearestPoints entityId (Just merchantOperatingCityId.getId) osrmCfg req
     _ -> throwError $ InternalError "OSRM maps service config expected for nearest API"
 
-callGetRoutesWrapper :: ServiceFlow m r => Bool -> Maybe Text -> Maybe Text -> MapsServiceConfig -> GetRoutesReq -> m GetRoutesResp
+-- | The roads through points, in order, always from the city's OSRM (our other providers do not tell a road's class and
+-- speed): the whole road line (getRoutes' is cut down to a few points), and each step's road classes and speeds. Nothing
+-- when OSRM finds no route.
+getRoadDetails :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
+getRoadDetails merchantId merchantOperatingCityId = runWithExplicitServiceConfig route merchantId merchantOperatingCityId Maps.OSRM Nothing
+  where
+    route entityId cityId config points = case config of
+      OSRMConfig cfg -> do
+        resp <- OSRMRoads.callOsrmRouteAPI entityId cityId (Maps.GetRoutesReq points (Just Maps.CAR) True) cfg.osrmUrl Maps.CAR (OSRMRoads.PointsList (toList points)) True
+        pure (listToMaybe resp.routes)
+      _ -> throwError $ InternalError "OSRM maps service config expected for routes"
+
+-- | The way from one point to another, from the provider the city's MerchantServiceUsageConfig.getRouteAtDeparture names:
+-- (seconds, metres, road line); Nothing when it has none. Leaving at a time: driving, with the traffic then by Google, as
+-- OSRM has it (no traffic) by OSRM. Without one: walking, on the streets and paths people can walk, by Google only (the
+-- city's OSRM knows only a car's roads). The kernel's transit request is its only Google request with a departure time; it
+-- takes any travel mode.
+getRouteAtDeparture :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe UTCTime -> (LatLong, LatLong) -> m (Maybe (Int, Int, [LatLong]))
+getRouteAtDeparture merchantId merchantOperatingCityId mbDepartAt = runWithServiceConfig route (.getRouteAtDeparture) merchantId merchantOperatingCityId Nothing
+  where
+    waypoint p = GoogleMaps.WayPointV2 (GoogleMaps.LocationV2 (GoogleMaps.LatLngV2 p.lat p.lon))
+    departureTime = formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ" <$> mbDepartAt
+    -- Google refuses a routing preference for a walk
+    (mode, preference) = if isJust mbDepartAt then (GoogleMaps.DRIVE, GoogleMaps.TRAFFIC_AWARE) else (GoogleMaps.WALK, GoogleMaps.ROUTING_PREFERENCE_UNSPECIFIED)
+    route entityId cityId config (from, to) = case config of
+      GoogleConfig cfg -> do
+        key <- decrypt cfg.googleKey
+        resp <- GoogleMaps.transitDirectionsAPI entityId cityId cfg.googleRouteConfig.url key (waypoint from) (waypoint to) (Just mode) False preference Nothing Nothing departureTime
+        pure $ do
+          found <- listToMaybe resp.routes
+          secs <- readMaybe (T.unpack (T.dropWhileEnd (== 's') found.duration)) :: Maybe Double
+          pure (round secs, found.distanceMeters, concat [PolyLinePoints.decode step.polyline.encodedPolyline | leg <- found.legs, step <- leg.steps])
+      OSRMConfig _
+        | isJust mbDepartAt -> do
+          mbRoute <- getRoadDetails merchantId merchantOperatingCityId (from :| [to])
+          pure $ (\found -> (round found.duration, round found.distance, map (.getLatLong) found.geometry.coordinates)) <$> mbRoute
+        | otherwise -> pure Nothing
+      _ -> throwError $ InternalError "Google or OSRM maps service config expected for getRouteAtDeparture"
+
+callGetRoutesWrapper :: (ServiceFlow m r) => Bool -> Maybe Text -> Maybe Text -> MapsServiceConfig -> GetRoutesReq -> m GetRoutesResp
 callGetRoutesWrapper isAvoidToll entityId merchantCityId = Maps.getRoutes entityId merchantCityId isAvoidToll
 
 runWithServiceConfig ::
-  ServiceFlow m r =>
+  (ServiceFlow m r) =>
   (Maybe Text -> Maybe Text -> MapsServiceConfig -> req -> m resp) ->
   (MerchantServiceUsageConfig -> MapsService) ->
   Id Merchant ->
@@ -310,7 +356,7 @@ runWithServiceConfig func getCfg merchantId merchantOperatingCityId entityId req
     DMSC.MapsServiceConfig msc -> func entityId (Just merchantOperatingCityId.getId) msc req
     _ -> throwError $ InternalError "Unknown Service Config"
 
-getMerchantOperatingCityId :: ServiceFlow m r => Id Person -> Maybe (Id MerchantOperatingCity) -> m (Id MerchantOperatingCity)
+getMerchantOperatingCityId :: (ServiceFlow m r) => Id Person -> Maybe (Id MerchantOperatingCity) -> m (Id MerchantOperatingCity)
 getMerchantOperatingCityId personId = \case
   Just mOprCityId -> pure mOprCityId
   Nothing -> CQP.findCityInfoById personId >>= fmap (.merchantOperatingCityId) . fromMaybeM (PersonCityInformationNotFound personId.getId)

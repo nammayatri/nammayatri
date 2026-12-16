@@ -370,3 +370,13 @@ ALTER TABLE atlas_app.person ADD COLUMN email_source text ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.person ADD COLUMN total_valid_rides_count integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.person ADD COLUMN referral_flagged_as_driver boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.person ADD COLUMN bus_eta_push_to_start_token text ;

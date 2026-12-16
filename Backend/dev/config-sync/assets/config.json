@@ -333,6 +333,9 @@
     "domain_discount_config": {
       "dim": []
     },
+    "ride_edit_charge_config": {
+      "dim": []
+    },
     "reminder_config": {
       "dim": []
     },

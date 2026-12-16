@@ -22,6 +22,7 @@
 --   > approval                         DI     : Person, FDA, Vehicle
 --   >   + fleetOwnerId                 DI . FDA : Person, Vehicle
 --   > fleetOwnerId                     FDA    : Person, DI, Vehicle
+--   > consentPending (no fleetOwnerId) DI . FDA : Person, Vehicle
 --
 --   The merchant / operating-city scope is applied to whichever table drives, which is what lets
 --   the per-table (city, ...) indexes be used. Ordering is docsVerificationStatusUpdatedAt (newest first,
@@ -71,6 +72,8 @@ data DriverListFilters = DriverListFilters
     dlfOnboardingAs :: Maybe DriverInfo.OnboardingAs,
     dlfFleetOwnerId :: Maybe Text,
     dlfFleetSeeker :: Maybe Bool,
+    -- | Just True: only pending fleet links (unexpired, not yet active); Just False: only active links.
+    dlfConsentPending :: Maybe Bool,
     dlfFrom :: Maybe UTCTime,
     dlfTo :: Maybe UTCTime
   }
@@ -89,6 +92,7 @@ emptyDriverListFilters =
       dlfOnboardingAs = Nothing,
       dlfFleetOwnerId = Nothing,
       dlfFleetSeeker = Nothing,
+      dlfConsentPending = Nothing,
       dlfFrom = Nothing,
       dlfTo = Nothing
     }
@@ -97,6 +101,10 @@ data DrivingTable = DriveVehicle | DrivePerson | DriveDriverInfo | DriveFleetAss
 
 isFleetSeeker :: DriverListFilters -> Bool
 isFleetSeeker f = f.dlfFleetSeeker == Just True
+
+-- | Filters that need the driver's current fleet association.
+hasFleetAssocFilter :: DriverListFilters -> Bool
+hasFleetAssocFilter f = isJust f.dlfFleetOwnerId || isJust f.dlfConsentPending
 
 hasDriverInfoFilter :: DriverListFilters -> Bool
 hasDriverInfoFilter f =
@@ -164,11 +172,15 @@ driverInfoScoped merchant opCity driverInfo =
           )
 
 -- | An association is only current if it has not lapsed: a NULL or past associatedTill compares as
---   NULL / False, so a lapsed row cannot satisfy a fleetOwnerId filter.
-fleetAssocMatches :: UTCTime -> DriverListFilters -> BeamFDA.FleetDriverAssociationT (B.QGenExpr B.QValueContext Postgres s) -> B.QGenExpr B.QValueContext Postgres s Bool
-fleetAssocMatches now f fda =
+--   NULL / False, so a lapsed row cannot satisfy a fleetOwnerId filter. Links are scoped to the
+--   operating city; rows from before the column existed (NULL) are kept.
+fleetAssocMatches :: UTCTime -> DMOC.MerchantOperatingCity -> DriverListFilters -> BeamFDA.FleetDriverAssociationT (B.QGenExpr B.QValueContext Postgres s) -> B.QGenExpr B.QValueContext Postgres s Bool
+fleetAssocMatches now opCity f fda =
   fda.associatedTill B.>. B.val_ (Just now)
+    B.&&. (B.isNothing_ fda.merchantOperatingCityId B.||. fda.merchantOperatingCityId B.==. B.val_ (Just $ getId opCity.id))
     B.&&. maybe (B.val_ True) (\fleetOwnerId -> fda.fleetOwnerId B.==. B.val_ fleetOwnerId) f.dlfFleetOwnerId
+    -- Every deactivation also expires the row, so an unexpired inactive link is a pending one.
+    B.&&. maybe (B.val_ True) (\pending -> fda.isActive B.==. B.val_ (not pending)) f.dlfConsentPending
 
 vehicleMatches :: Merchant -> DMOC.MerchantOperatingCity -> DriverListFilters -> BeamV.VehicleT (B.QGenExpr B.QValueContext Postgres s) -> B.QGenExpr B.QValueContext Postgres s Bool
 vehicleMatches merchant opCity f vehicle =
@@ -192,12 +204,12 @@ driverIdsQuery now merchant opCity f = case drivingTable f of
   DriveVehicle -> do
     vehicle <- B.filter_ (vehicleMatches merchant opCity f) $ B.all_ (BeamCommon.vehicle BeamCommon.atlasDB)
     driverInfo <- joinDriverInfo vehicle.driverId
-    whenFilter (isJust f.dlfFleetOwnerId) $ existsFleetAssoc vehicle.driverId
+    whenFilter (hasFleetAssocFilter f) $ existsFleetAssoc vehicle.driverId
     pure (vehicle.driverId, driverInfo.docsVerificationStatusUpdatedAt, vehicle.createdAt)
   DrivePerson -> do
     person <- B.filter_ (personMatches merchant opCity f) $ B.all_ (BeamCommon.person BeamCommon.atlasDB)
     driverInfo <- joinDriverInfo person.id
-    whenFilter (isJust f.dlfFleetOwnerId) $ existsFleetAssoc person.id
+    whenFilter (hasFleetAssocFilter f) $ existsFleetAssoc person.id
     whenFilter (isJust f.dlfVehicleNumber) $ existsVehicle person.id
     pure (person.id, driverInfo.docsVerificationStatusUpdatedAt, person.createdAt)
   DriveDriverInfo -> do
@@ -205,12 +217,12 @@ driverIdsQuery now merchant opCity f = case drivingTable f of
       B.filter_ (\di -> driverInfoScoped merchant opCity di B.&&. driverInfoMatches f di) $
         B.all_ (BeamCommon.driverInformation BeamCommon.atlasDB)
     whenFilter (hasPersonFilter f) $ existsPerson driverInfo.driverId
-    whenFilter (isJust f.dlfFleetOwnerId) $ existsFleetAssoc driverInfo.driverId
+    whenFilter (hasFleetAssocFilter f) $ existsFleetAssoc driverInfo.driverId
     whenFilter (isJust f.dlfVehicleNumber) $ existsVehicle driverInfo.driverId
     whenFilter (isFleetSeeker f) $ B.not_ (existsActiveFleetAssoc driverInfo.driverId)
     pure (driverInfo.driverId, driverInfo.docsVerificationStatusUpdatedAt, driverInfo.createdAt)
   DriveFleetAssoc -> do
-    fda <- B.filter_ (fleetAssocMatches now f) $ B.all_ (BeamCommon.fleetDriverAssociation BeamCommon.atlasDB)
+    fda <- B.filter_ (fleetAssocMatches now opCity f) $ B.all_ (BeamCommon.fleetDriverAssociation BeamCommon.atlasDB)
     whenFilter (isJust f.dlfVehicleNumber) $ existsVehicle fda.driverId
     pure (fda.driverId, fda.docsVerificationStatusUpdatedAt, fda.createdAt)
   where
@@ -223,7 +235,7 @@ driverIdsQuery now merchant opCity f = case drivingTable f of
           B.all_ (BeamCommon.vehicle BeamCommon.atlasDB)
     existsFleetAssoc driverId =
       B.exists_ $
-        B.filter_ (\fda -> fda.driverId B.==. driverId B.&&. fleetAssocMatches now f fda) $
+        B.filter_ (\fda -> fda.driverId B.==. driverId B.&&. fleetAssocMatches now opCity f fda) $
           B.all_ (BeamCommon.fleetDriverAssociation BeamCommon.atlasDB)
     existsActiveFleetAssoc driverId =
       B.exists_ $

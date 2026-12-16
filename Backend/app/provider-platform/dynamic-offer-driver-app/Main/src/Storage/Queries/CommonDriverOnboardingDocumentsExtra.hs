@@ -64,7 +64,8 @@ findAllForCommonDocuments flt@CommonDocumentsFilter {..} =
   findAllWithOptionsKV
     [ Se.And $
         [ Se.Is Beam.merchantId $ Se.Eq (Id.getId merchantId),
-          Se.Is Beam.merchantOperatingCityId $ Se.Eq (Id.getId merchantOperatingCityId)
+          Se.Is Beam.merchantOperatingCityId $ Se.Eq (Id.getId merchantOperatingCityId),
+          Se.Is Beam.entityId Se.Null
         ]
           <> maybe [] (\ds -> [Se.Is Beam.driverId $ Se.In (map (Just . Id.getId) ds)]) driverIds
           <> maybe [] (\dts -> [Se.Is Beam.documentType $ Se.In dts]) documentTypes
@@ -90,6 +91,7 @@ countForCommonDocuments CommonDocumentsFilter {..} = do
             ( \row ->
                 B.sqlBool_ (Beam.merchantId row B.==. B.val_ (Id.getId merchantId))
                   B.&&?. B.sqlBool_ (Beam.merchantOperatingCityId row B.==. B.val_ (Id.getId merchantOperatingCityId))
+                  B.&&?. B.sqlBool_ (B.isNothing_ (Beam.entityId row))
                   B.&&?. maybe (B.sqlBool_ (B.val_ True)) (\ds -> B.sqlBool_ (Beam.driverId row `B.in_` (B.val_ . Just . Id.getId <$> ds))) driverIds
                   B.&&?. maybe (B.sqlBool_ (B.val_ True)) (\dts -> B.sqlBool_ (Beam.documentType row `B.in_` (B.val_ <$> dts))) documentTypes
                   B.&&?. maybe (B.sqlBool_ (B.val_ True)) (\vss -> B.sqlBool_ (Beam.verificationStatus row `B.in_` (B.val_ <$> vss))) verificationStatuses

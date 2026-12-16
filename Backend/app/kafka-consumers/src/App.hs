@@ -121,8 +121,8 @@ startKafkaTransport flowRt appEnv = do
       KafkaFlow.runPerEventCommitWithRetry 5 flowRt appEnv kc $ \event _key ->
         RideEventsProcessor.processRideEnded event
     IJ_BEHAVIOR_TICK_CONSUMER -> do
-      kc <- KafkaFlow.newKafkaConsumer appEnv
-      KafkaFlow.runPerEvent flowRt appEnv kc $ \(tick :: BM.BehaviorMetricTick) _key ->
+      kc <- KafkaFlow.newIjBehaviorTickKafkaConsumer appEnv
+      KafkaFlow.runPerEventCommit flowRt appEnv kc $ \(tick :: BM.BehaviorMetricTick) _key ->
         IJBehaviorTick.handleBehaviorMetricTick tick
     BROADCAST_MESSAGE -> do
       kc <- KafkaFlow.newKafkaConsumer appEnv

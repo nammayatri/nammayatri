@@ -24,6 +24,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.Analytics as Analytics
+import qualified SharedLogic.DriverFleetOperatorAssociation as SA
 import qualified SharedLogic.DriverOnboarding.Common as SOnbCommon
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
@@ -36,8 +37,10 @@ import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.RideExtra as QRideExtra
 import Tools.Error
 
-postDriverRegistrationAuth, auth :: ShortId DM.Merchant -> Context.City -> Common.AuthReq -> Flow Common.AuthRes
+postDriverRegistrationAuth :: ShortId DM.Merchant -> Context.City -> Common.AuthReq -> Flow Common.AuthRes
 postDriverRegistrationAuth = auth
+
+auth :: ShortId DM.Merchant -> Context.City -> Common.AuthReq -> Flow Common.AuthRes
 auth merchantShortId opCity req = do
   merchant <- findMerchantByShortId merchantShortId
   res <-
@@ -100,10 +103,15 @@ verify authId mbFleet fleetOwnerId mbOperatorId transporterConfig req = do
     -- Check if driver has any active rides (not completed or cancelled)
     mbActiveRide <- B.runInReplica $ QRideExtra.getUpcomingOrActiveByDriverId res.person.id
     when (isJust mbActiveRide) $ throwError (InvalidRequest "Driver has active rides. Please complete or cancel all rides before adding to fleet")
+    wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig res.person.id
     QFDV.createFleetDriverAssociationWithLTSSync res.person.id (Id fleetOwnerId) mbOperatorId (Just transporterConfig.merchantId) (Just transporterConfig.merchantOperatingCityId)
     fleetLinkDriver <- QP.findById res.person.id >>= fromMaybeM (PersonNotFound res.person.id.getId)
     SOnboardingComms.setOnboardingAs transporterConfig SGuard.None fleetLinkDriver DDI.FLEET_DRIVER
-    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById res.person.id
+    when wasIndividual $
+      fork "Fleet subscription activated notification" $
+        SA.notifyOnFleetSubscriptionActivated transporterConfig.merchantOperatingCityId fleetLinkDriver fleetOwnerId
+    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+      whenM (isJust <$> QFDV.resolveFinanceFleetOwnerId res.person.id (Just fleetOwnerId)) $ QDBA.deleteById res.person.id
     Analytics.handleDriverAnalyticsAndFlowStatus
       transporterConfig
       res.person.id

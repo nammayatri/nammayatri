@@ -51,6 +51,8 @@ import Kernel.Utils.Servant.SignatureAuth (SignatureAuthResult (..))
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.PickupStall as PickupStall
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (mkRideFacts)
 import SharedLogic.Booking
 import SharedLogic.Cancel
 import qualified SharedLogic.CancellationOrchestrator as Orchestrator
@@ -65,6 +67,7 @@ import qualified SharedLogic.OndcCancellationReason as SOCR
 import SharedLogic.Ride
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
+import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -131,7 +134,8 @@ cancel req merchant booking mbActiveSearchTry = do
     whenJust mbRide $ \ride -> releaseLien booking ride
     whenJust mbRide $ \ride -> do
       void $ CQDGR.setDriverGoHomeIsOnRideStatus ride.driverId booking.merchantOperatingCityId False
-      updateOnRideStatusWithAdvancedRideCheck ride.driverId mbRide
+      -- An UPCOMING scheduled ride never set on_ride; the flag belongs to whatever ride the driver is on now.
+      unless (ride.status == SRide.UPCOMING) $ updateOnRideStatusWithAdvancedRideCheck ride.driverId mbRide
       Redis.unlockRedis (offerQuoteLockKeyWithCoolDown ride.driverId)
       void $ LF.rideDetails ride.id SRide.CANCELLED merchant.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = Nothing}))
       QRide.updateStatus ride.id SRide.CANCELLED
@@ -149,6 +153,12 @@ cancel req merchant booking mbActiveSearchTry = do
     bookingCR <- buildBookingCancellationReason transporterConfig disToPickup currentLocation mbRide
     QBCR.upsert bookingCR
     let resolvedReasonCode = (\(DTCR.CancellationReasonCode code) -> code) <$> bookingCR.reasonCode
+    -- A cancel reason that reports the driver (e.g. DRIVER_DEMANDED_EXTRA) is a complaint: its '1' in that
+    -- behaviour's events window, once per ride. Forked; it changes nothing else in the cancel.
+    -- Read from the raw short_desc, not the stored code: with preferOndcCancellationReasonId the stored code
+    -- is the ONDC id's (our rider app sends such reasons as OTHERS), so the complaint would be lost.
+    whenJust ((,) <$> mbRide <*> (req.cancellationReason >>= RecordOffence.cancelReasonDomain)) $ \(ride, domain) ->
+      fork "RF record offence" $ RecordOffence.recordOffence domain (mkRideFacts ride booking.vehicleServiceTier)
     cityLabel <- SML.getCityLabel booking.merchantOperatingCityId
     let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
     Metrics.incrementRideCancelledCount merchant.shortId.getShortId cityLabel (show booking.vehicleServiceTier) (show bookingCR.source) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
@@ -168,7 +178,7 @@ cancel req merchant booking mbActiveSearchTry = do
       if isFindAnotherDriver
         then pure Nothing
         else forM mbRideAndDriver $ \(ride, driver) -> do
-          decision <- Orchestrator.decideCancellationConsequences booking ride transporterConfig bookingCR.source bookingCR.reasonCode disToPickup
+          decision <- Orchestrator.decideCancellationConsequences booking ride driver transporterConfig bookingCR.source bookingCR.reasonCode disToPickup
           let consequenceCtx = Orchestrator.ConsequenceCtx {merchant = merchant, booking = booking, ride = ride, transporterConfig = transporterConfig, driver = driver, source = bookingCR.source, decision = decision}
           -- Campaign dxCancel/dafCancel bumps live in applyImmediateConsequences
           -- (cancellation behaviour framework) — do not re-publish here.

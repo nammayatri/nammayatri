@@ -49,14 +49,15 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
   person <- B.runInReplica $ QP.findByMobileNumberAndMerchantId "+91" phoneNumberDBHash merchant.id >>= fromMaybeM (PersonWithPhoneNotFound phoneNumber)
   let batchRanges = makeMonthlyBatchRanges from to
   bookings <- concat <$> mapM (\(bFrom, bTo) -> CHB.findAllCompletedRiderBookingsByMerchantInRange merchant.id person.id bFrom bTo) batchRanges
-  invoices <- mapM (makeInvoiceResponse merchant) bookings
+  invoices <- mapM (makeInvoiceResponse merchant person.language) bookings
   return $ catMaybes invoices
   where
-    makeInvoiceResponse merchant booking = do
+    makeInvoiceResponse merchant mbLanguage booking = do
       mbRide <- CHR.findRideByBookingId booking.id booking.createdAt
       case mbRide of
         Just ride -> do
           govtChargesLabel <- UIInvoice.govtChargesTitle merchant booking
+          rideEditChargeLabel <- UIInvoice.rideEditChargeTitle mbLanguage booking
           let breakupItems =
                 [ ("BASE_FARE", "Base Fare"),
                   ("CUSTOMER_SELECTED_FARE", "Customer Selected Fare"),
@@ -72,6 +73,8 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                   ("SERVICE_CHARGE", "Service Charge"),
                   ("TIME_BASED_FARE", "Time Based Fare"),
                   ("DIST_BASED_FARE", "Distance Based Fare"),
+                  ("SEAT_CHARGE", "Seat Charge"),
+                  ("OCCUPANCY_DISCOUNT", "Shared Ride Discount"),
                   ("EXTRA_DISTANCE_FARE", "Extra Distance Fare"),
                   ("WAITING_OR_PICKUP_CHARGES", "Wating Charge"),
                   ("PARKING_CHARGE", "Parking Charge"),
@@ -83,7 +86,8 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                   ("AIRPORT_CONVENIENCE_FEE", "Airport Convenience Fee"),
                   ("RETURN_FEE", "Return Fee"),
                   ("BOOTH_CHARGE", "Booth Charge"),
-                  ("SCHEDULING_CHARGE", "Scheduling Charge")
+                  ("SCHEDULING_CHARGE", "Scheduling Charge"),
+                  (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
                 ]
                   <> UIInvoice.taxBreakupItems govtChargesLabel
           fareBreakups <- mapM (getFareBreakup booking) breakupItems

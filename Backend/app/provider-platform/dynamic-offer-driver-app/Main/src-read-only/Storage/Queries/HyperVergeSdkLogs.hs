@@ -19,18 +19,19 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.HyperVergeSdkLogs as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs] -> m ()
 createMany = traverse_ create
 
-findAllByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs])
+findAllByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs]
 findAllByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 findAllByDriverIdAndDocType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentType -> m [Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentType -> m [Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs])))
 findAllByDriverIdAndDocType limit offset driverId docType = do
   findAllWithOptionsKV
     [ Se.And
@@ -44,7 +45,8 @@ findAllByDriverIdAndDocType limit offset driverId docType = do
 
 updateMerchantIdAndCityIdByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+  Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
 updateMerchantIdAndCityIdByDriverId merchantId merchantOperatingCityId driverId = do
   _now <- getCurrentTime
   updateWithKV
@@ -54,10 +56,10 @@ updateMerchantIdAndCityIdByDriverId merchantId merchantOperatingCityId driverId 
     ]
     [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m (Maybe Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m (Maybe Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs)
 findByPrimaryKey txnId = do findOneWithKV [Se.And [Se.Is Beam.txnId $ Se.Eq txnId]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs -> m ()
 updateByPrimaryKey (Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs {..}) = do
   _now <- getCurrentTime
   updateWithKV

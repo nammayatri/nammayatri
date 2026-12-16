@@ -9,7 +9,6 @@ import qualified Data.Singletons.TH
 import qualified Domain.Types.MerchantMessage
 import qualified Domain.Types.VendorFee
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
@@ -17,7 +16,6 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data DriverFeeInfoToUpdate = DriverFeeInfoToUpdate
   { driverFeeId :: Kernel.Prelude.Text,
@@ -65,38 +63,21 @@ data SubscriptionDriverFeesAndInvoicesToUpdate = SubscriptionDriverFeesAndInvoic
 instance Kernel.Types.HideSecrets.HideSecrets SubscriptionDriverFeesAndInvoicesToUpdate where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("plan" :> (PostDriverSubscriptionSendSmsHelper :<|> PostDriverSubscriptionUpdateDriverFeeAndInvoiceInfo))
-
-type PostDriverSubscriptionSendSms = (Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "sendSms" :> ReqBody '[JSON] SendSmsReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type PostDriverSubscriptionSendSmsHelper =
-  ( Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> Capture "volunteerId" Kernel.Prelude.Text :> "sendSms"
-      :> ReqBody
-           '[JSON]
-           SendSmsReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+type PostDriverSubscriptionSendSms =
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "sendSms" :> ReqBody '[JSON] SendSmsReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 type PostDriverSubscriptionUpdateDriverFeeAndInvoiceInfo =
-  ( Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "update" :> "driverFeeAndInvoiceInfo"
-      :> Capture
-           "serviceName"
-           Dashboard.Common.ServiceNames
-      :> ReqBody '[JSON] SubscriptionDriverFeesAndInvoicesToUpdate
-      :> Post
-           '[JSON]
-           SubscriptionDriverFeesAndInvoicesToUpdate
-  )
-
-data DriverSubscriptionAPIs = DriverSubscriptionAPIs
-  { postDriverSubscriptionSendSms :: Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Text -> SendSmsReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postDriverSubscriptionUpdateDriverFeeAndInvoiceInfo :: Kernel.Types.Id.Id Dashboard.Common.Driver -> Dashboard.Common.ServiceNames -> SubscriptionDriverFeesAndInvoicesToUpdate -> EulerHS.Types.EulerClient SubscriptionDriverFeesAndInvoicesToUpdate
-  }
-
-mkDriverSubscriptionAPIs :: (Client EulerHS.Types.EulerClient API -> DriverSubscriptionAPIs)
-mkDriverSubscriptionAPIs driverSubscriptionClient = (DriverSubscriptionAPIs {..})
-  where
-    postDriverSubscriptionSendSms :<|> postDriverSubscriptionUpdateDriverFeeAndInvoiceInfo = driverSubscriptionClient
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "update" :> "driverFeeAndInvoiceInfo"
+    :> Capture
+         "serviceName"
+         Dashboard.Common.ServiceNames
+    :> ReqBody '[JSON] SubscriptionDriverFeesAndInvoicesToUpdate
+    :> Post
+         '[JSON]
+         SubscriptionDriverFeesAndInvoicesToUpdate
 
 data DriverSubscriptionUserActionType
   = POST_DRIVER_SUBSCRIPTION_SEND_SMS

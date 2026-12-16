@@ -11,13 +11,11 @@ import qualified Domain.Types.Ride
 import qualified Domain.Types.RideFeedbackConfig
 import qualified Domain.Types.RideFeedbackResponse
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified IssueManagement.Common
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data QuestionEvaluation = QuestionEvaluation
   { configId :: Kernel.Types.Id.Id Domain.Types.RideFeedbackConfig.RideFeedbackConfig,
@@ -70,24 +68,11 @@ data RideFeedbackResponseItem = RideFeedbackResponseItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("rideFeedback" :> (GetRideFeedbackInspectPreview :<|> GetRideFeedbackInspectResponses :<|> GetRideFeedbackMeta))
+type GetRideFeedbackInspectPreview = "inspect" :> Capture "rideOrBookingId" Data.Text.Text :> "preview" :> Get '[JSON] RideFeedbackPreviewRes
 
-type GetRideFeedbackInspectPreview = ("inspect" :> Capture "rideOrBookingId" Data.Text.Text :> "preview" :> Get '[JSON] RideFeedbackPreviewRes)
+type GetRideFeedbackInspectResponses = "inspect" :> Capture "rideOrBookingId" Data.Text.Text :> "responses" :> Get '[JSON] [RideFeedbackResponseItem]
 
-type GetRideFeedbackInspectResponses = ("inspect" :> Capture "rideOrBookingId" Data.Text.Text :> "responses" :> Get '[JSON] [RideFeedbackResponseItem])
-
-type GetRideFeedbackMeta = ("meta" :> Get '[JSON] RideFeedbackMetaRes)
-
-data RideFeedbackAPIs = RideFeedbackAPIs
-  { getRideFeedbackInspectPreview :: Data.Text.Text -> EulerHS.Types.EulerClient RideFeedbackPreviewRes,
-    getRideFeedbackInspectResponses :: Data.Text.Text -> EulerHS.Types.EulerClient [RideFeedbackResponseItem],
-    getRideFeedbackMeta :: EulerHS.Types.EulerClient RideFeedbackMetaRes
-  }
-
-mkRideFeedbackAPIs :: (Client EulerHS.Types.EulerClient API -> RideFeedbackAPIs)
-mkRideFeedbackAPIs rideFeedbackClient = (RideFeedbackAPIs {..})
-  where
-    getRideFeedbackInspectPreview :<|> getRideFeedbackInspectResponses :<|> getRideFeedbackMeta = rideFeedbackClient
+type GetRideFeedbackMeta = "meta" :> Get '[JSON] RideFeedbackMetaRes
 
 data RideFeedbackUserActionType
   = GET_RIDE_FEEDBACK_INSPECT_PREVIEW

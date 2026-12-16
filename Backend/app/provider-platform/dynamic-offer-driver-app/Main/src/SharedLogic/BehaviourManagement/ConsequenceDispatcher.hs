@@ -34,6 +34,7 @@ import qualified Data.Text.Encoding as TE
 import qualified Domain.Types.Common as DriverInfo
 import qualified Domain.Types.DriverBlockTransactions as DTDBT
 import qualified Domain.Types.DriverInformation as DI
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -67,7 +68,7 @@ import SharedLogic.Allocator
 import qualified SharedLogic.DriverCancellationPenalty as DCP
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import SharedLogic.External.LocationTrackingService.Types
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
 import SharedLogic.VehicleServiceTier (recomputeSelectedServiceTiers, selectedServiceTiersLockKey)
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -366,7 +367,7 @@ dispatchConsequence ctx driverId = \case
         case mbTransporterConfig of
           Nothing -> logError $ "ChargeFee skipped: TransporterConfig not found for city " <> ctx.merchantOperatingCityId.getId
           Just transporterConfig -> do
-            walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+            walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
             if walletSubscriptionCity
               then do
                 -- Wallet-subscription city: debit the driver's wallet right away (a retried job) instead of
@@ -425,8 +426,8 @@ dispatchConsequence ctx driverId = \case
       mbVehicle <- QVehicle.findById driverId
       whenJust mbVehicle $ \(vehicle :: DVeh.Vehicle) -> do
         cityServiceTiers <- CQVST.findAllByMerchantOpCityId ctx.merchantOperatingCityId Nothing
-        let remainingServiceTiers = filter (`notElem` autoAcceptOnlyTierTypes cityServiceTiers) vehicle.selectedServiceTiers
-        when (not (null (fromMaybe [] vehicle.selectedAutoAcceptTiers)) || remainingServiceTiers /= vehicle.selectedServiceTiers) $
+        let remainingServiceTiers = filter (`notElem` autoAcceptOnlyTierTypes cityServiceTiers) (ownValue vehicle.selectedServiceTiers)
+        when (not (null (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers))) || remainingServiceTiers /= ownValue vehicle.selectedServiceTiers) $
           QVehicle.updateSelectedServiceTiersAndAutoAcceptTiers remainingServiceTiers [] driverId
     pure ActionDone
 
@@ -463,6 +464,8 @@ parseBlockReasonFlag = \case
   Just "CancellationRateEvents" -> CancellationRateEvents
   Just "ExtraFareDaily" -> ExtraFareDaily
   Just "ExtraFareWeekly" -> ExtraFareWeekly
+  -- a block by an Events ("last X events") extra-fare rulebook
+  Just "ExtraFareEvents" -> ExtraFareEvents
   Just "DrunkAndDriveViolation" -> DrunkAndDriveViolation
   Just "DocumentExpiry" -> DocumentExpiry
   Just "PickupStall" -> PickupStall

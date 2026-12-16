@@ -3,8 +3,10 @@
 
   For every COMPLETED booking in the chunk:
     * expected = ride fare - parking - govt charges - toll
-    * actual   = first ledger entry with reference_type = 'RideSubscriptionDebit'
-                 and reference_id = booking.id
+    * actual   = first live (not voided) ledger entry with
+                 reference_type = 'RideSubscriptionDebit' and reference_id = booking.id
+
+  Both amounts are rounded to their currency's money unit.
 
   Ports doReconciliationDsrVsSubscription + processDsrVsSubscription from the
   retired SharedLogic.Finance.Reconciliation module.
@@ -27,6 +29,7 @@ import qualified Domain.Types.Ride as DR
 import Kernel.Prelude
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
+import qualified Lib.Finance.Domain.Types.Extra.LedgerEntry as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LedgerEntry
 import Lib.Finance.Reconciliation.Recipe (Recipe (..), defaultClassify)
 import qualified Lib.Finance.Reconciliation.Types as ReconT
@@ -113,13 +116,15 @@ fetchSources scope range = do
             { srcId = bId,
               srcEntityId = Just bId,
               srcPartyId = dcoId,
-              srcAmount = expected,
+              srcAmount = roundToMoneyUnit booking.currency expected,
               srcMatchKey = Just bId, -- ledger.reference_id
               srcComponent = Just "DRIVER_TAKE_HOME_EARNINGS",
               srcMeta =
                 Just $
                   A.object
                     [ "bookingStatus" .= booking.status,
+                      "rideId" .= ((.id.getId) <$> mbRide),
+                      "rideCompletedAt" .= (mbRide >>= (.tripEndTime)),
                       "rideFare" .= rideFare,
                       "parkingCharge" .= parkingCharge,
                       "govtCharges" .= govtCharges,
@@ -144,22 +149,44 @@ fetchTargets _scope bookingIds = do
     QLedgerExtra.findByReferenceTypesAndReferenceIds
       [prepaidRideDebitReferenceType]
       (HS.toList bookingIds)
-  -- Keep the first ledger entry per booking (old code took listToMaybe of
-  -- the returned list; preserve that behaviour).
+  -- Keep the first live ledger entry per booking (old code took listToMaybe of
+  -- the returned list; preserve that behaviour). A voided debit was reversed,
+  -- so it is never the ride's real debit.
   let firstByBooking :: HM.HashMap Text LedgerEntry.LedgerEntry
       firstByBooking =
-        HM.fromListWith (\_new old -> old) [(e.referenceId, e) | e <- entries]
-  pure
-    [ ReconT.TargetRecord
-        { tgtId = e.id.getId, -- ledger row PK, stored as targetRecordId
-          tgtMatchKey = e.referenceId, -- == booking.id, joined against srcMatchKey
-          tgtAmount = e.amount,
-          tgtMeta = Just $ A.object ["referenceType" .= (e.referenceType :: Text)],
-          tgtSettlementId = Nothing,
-          tgtSettlementDate = Nothing,
-          tgtSettlementMode = Nothing,
-          tgtRrn = Nothing,
-          tgtTransactionDate = Just e.createdAt
-        }
-      | (_, e) <- HM.toList firstByBooking
-    ]
+        HM.fromListWith (\_new old -> old) [(e.referenceId, e) | e <- entries, e.status /= LedgerEntry.VOIDED]
+  pure (map debitTarget (HM.elems firstByBooking))
+
+-- | A ride debit as a recon target.
+debitTarget :: LedgerEntry.LedgerEntry -> ReconT.TargetRecord
+debitTarget e =
+  ReconT.TargetRecord
+    { tgtId = e.id.getId, -- ledger row PK, stored as targetRecordId
+      tgtMatchKey = e.referenceId, -- == booking.id, joined against srcMatchKey
+      tgtAmount = roundToMoneyUnit e.currency e.amount,
+      tgtMeta =
+        Just $
+          A.object
+            [ "referenceType" .= (e.referenceType :: Text),
+              -- A ride can draw from two purchases when the first runs out.
+              "subscriptionPurchaseIds" .= allocatedPurchaseIds e
+            ],
+      tgtSettlementId = Nothing,
+      tgtSettlementDate = Nothing,
+      tgtSettlementMode = Nothing,
+      tgtRrn = Nothing,
+      tgtTransactionDate = Just e.createdAt
+    }
+
+allocatedPurchaseIds :: LedgerEntry.LedgerEntry -> [Text]
+allocatedPurchaseIds e =
+  maybe [] (map (.subscriptionPurchaseId)) (e.metadataV2 >>= (.subscriptionAllocations))
+
+-- | Rounds an amount to its currency's money unit (2 decimals for INR).
+--   The DSR side is worked out exactly from fare fields, some of them binary
+--   floats (13.45), while the ledger keeps the same amount cut at 15 decimals
+--   (238.095238…). Unrounded, equal amounts show as "-₹0.00, Higher in Target".
+--   The float noise is stripped first (6 decimals): otherwise an amount on an
+--   exact half unit splits, 1202.074999999999995 → 1202.07 against 1202.075 → 1202.08.
+roundToMoneyUnit :: Currency -> HighPrecMoney -> HighPrecMoney
+roundToMoneyUnit currency = roundHighPrecMoney (getDisplayAccuracy currency) . roundHighPrecMoney 6

@@ -383,3 +383,12 @@ ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN integrated_bpp_config_id text
 ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN collected_fare_at timestamp with time zone ;
 ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN collected_fare double precision ;
 ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN collected_chargeable_distance integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN offer_driver_messages json ;
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN nudge_ride_metadata json ;

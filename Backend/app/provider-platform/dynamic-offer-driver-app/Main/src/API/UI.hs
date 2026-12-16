@@ -22,6 +22,7 @@ where
 import qualified API.Action.UI.AvailableForRides as AvailableForRides
 import qualified API.Action.UI.Cac as Cac
 import qualified API.Action.UI.CallFeedback as CallFeedback
+import qualified API.Action.UI.CancellationDetails as CancellationDetails
 import qualified API.Action.UI.CancellationReasonLookup as CancellationReasonLookup
 import qualified API.Action.UI.DemandHotspots as DemandHotspots
 import qualified API.Action.UI.Dispatcher as Dispatcher
@@ -49,6 +50,8 @@ import qualified API.Action.UI.LmsModule as LmsModule
 import qualified API.Action.UI.Merchant as Merchant
 import qualified API.Action.UI.MerchantDocument as MerchantDocument
 import qualified API.Action.UI.MeterRide as MeterRide
+import qualified API.Action.UI.NudgeRide as NudgeRide
+import qualified API.Action.UI.OnlineTime as OnlineTime
 import qualified API.Action.UI.OperationHub as OH
 import qualified API.Action.UI.Operator as Operator
 import qualified API.Action.UI.PaymentCustomer as PaymentCustomer
@@ -64,7 +67,6 @@ import qualified API.Action.UI.Reels as Reels
 import qualified API.Action.UI.ReferralPayout as ReferralPayout
 import qualified API.Action.UI.RideEvidence as RideEvidence
 import qualified API.Action.UI.SearchRoute as SearchRoute
-import qualified API.Action.UI.SharedCab as SharedCab
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.SpecialLocation as SpecialLocation
 import qualified API.Action.UI.SpecialLocationWarrior as SpecialLocationWarrior
@@ -208,6 +210,7 @@ type API =
            :<|> DriverSafetySettings.API
            :<|> PersonDefaultEmergencyContact.API
            :<|> CancellationReasonLookup.API
+           :<|> CancellationDetails.API
            :<|> QueueRank.API
            :<|> Aarokya.API
            :<|> LiwipStore.API
@@ -222,10 +225,11 @@ type API =
            :<|> DriverFyEarnings.API
            :<|> PaymentCustomer.API
            :<|> SearchRoute.API
+           :<|> OnlineTime.API
            :<|> Dispatcher.API
            :<|> PublicTransport.API
            :<|> TicketVerify.API
-           :<|> SharedCab.API
+           :<|> NudgeRide.API
        )
 
 handler :: FlowServer API
@@ -306,6 +310,7 @@ handler =
     :<|> DriverSafetySettings.handler
     :<|> PersonDefaultEmergencyContact.handler
     :<|> CancellationReasonLookup.handler
+    :<|> CancellationDetails.handler
     :<|> QueueRank.handler
     :<|> Aarokya.handler
     :<|> LiwipStore.handler
@@ -320,7 +325,8 @@ handler =
     :<|> DriverFyEarnings.handler
     :<|> PaymentCustomer.handler
     :<|> SearchRoute.handler
+    :<|> OnlineTime.handler
     :<|> Dispatcher.handler
     :<|> PublicTransport.handler
     :<|> TicketVerify.handler
-    :<|> SharedCab.handler
+    :<|> NudgeRide.handler

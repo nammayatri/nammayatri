@@ -14,8 +14,6 @@ module SharedLogic.IncentiveJourney.CampaignBehaviorBump
     bumpIfCampaignMemberDetailed,
     bumpIfCampaignMemberDetailedFromMemberships,
     bumpCampaignMetricForPerson,
-    bumpOnlineMinutesForClosedSession,
-    OnlineMinuteCredit (..),
     membershipsFromPersonTags,
   )
 where
@@ -45,15 +43,6 @@ import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.IncentiveJourney.CampaignControlsCache (CampaignControls (..), getCampaignControls, mkBehaviorPeriodKey)
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.Queries.Person as QPerson
-
--- | One Redis/stats credit after splitting a closed session by period day + peak window.
-data OnlineMinuteCredit = OnlineMinuteCredit
-  { cjmId :: Text,
-    -- | Local-time sample inside the credited slice (for periodKey + inside/outside).
-    sampleLocalTime :: UTCTime,
-    minutes :: Int
-  }
-  deriving (Eq, Show, Generic)
 
 membershipsFromPersonTags :: [LYT.TagNameValueExpiry] -> [CampaignTag.CampaignMembership]
 membershipsFromPersonTags =
@@ -136,47 +125,6 @@ bumpIfCampaignMemberDetailedFromMemberships driverId memberships metric delta lo
     pure $ if ok then Just m.cjmId else Nothing
   pure $ nub $ catMaybes bumped
 
--- | Credit OnlineMinutes for a closed session by splitting [start,end] across local days
--- and peak windows, then bumping each slice with its own sample time. Avoids:
---   * end-outside-window → zero credit for an otherwise in-window session
---   * cross-midnight session → all minutes on the end day/period
--- Inside slices also INCR Redis tb keys; outside slices still emit credits/ticks so
--- StatsSync can fill onlineMinutesOutsideTimebound (Redis tb stays in-window only).
-bumpOnlineMinutesForClosedSession ::
-  ( BeamFlow m r,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    MonadFlow m,
-    Hedis.HedisFlow m r
-  ) =>
-  Id Person.Person ->
-  UTCTime ->
-  UTCTime ->
-  Seconds ->
-  m [OnlineMinuteCredit]
-bumpOnlineMinutesForClosedSession driverId sessionStartUtc sessionEndUtc timeDiffFromUtc = do
-  let toLocal = addUTCTime (secondsToNominalDiffTime timeDiffFromUtc)
-      startLocal = toLocal sessionStartUtc
-      endLocal = toLocal sessionEndUtc
-  mbPerson <- QPerson.findById driverId
-  case mbPerson >>= (.driverTag) of
-    Nothing -> pure []
-    Just tags -> do
-      now <- getCurrentTime
-      let memberships = membershipsFromPersonTags (YUtils.filterExpiredTags' now tags)
-      creditsNested <- forM memberships $ \m -> do
-        mbControls <- getCampaignControls (Id m.cjmId)
-        case mbControls of
-          Just controls
-            | controls.enabled && controls.trackBehaviorMetrics -> do
-              let segments = Window.onlineMinuteCreditSegments controls.timeBounds startLocal endLocal
-              forM segments $ \(sampleLocal, mins) -> do
-                -- Redis write is best-effort (only succeeds in-window for peak campaigns).
-                void $ bumpCampaignMetricForMembership (cast driverId) m BMRedis.OnlineMinutes mins sampleLocal
-                pure $ OnlineMinuteCredit {cjmId = m.cjmId, sampleLocalTime = sampleLocal, minutes = mins}
-          _ -> pure []
-      pure $ concat creditsNested
-
 bumpCampaignMetricForPerson ::
   ( BeamFlow m r,
     EsqDBFlow m r,
@@ -238,7 +186,8 @@ bumpCampaignMetricForMembership personId membership metric delta localTime = do
             pure True
     _ -> pure False
 
--- | Max Inside/Outside count across period stats rows for this metric (0 if none).
+-- | Max inside-window count across period stats rows for this metric (0 if none).
+-- ij:bm counts only inside the window, so an outside-only row seeds 0; rows without split keys use the flat key.
 behaviorSeedFromStats ::
   BeamFlow m r =>
   Id IJCommon.Person ->
@@ -249,11 +198,11 @@ behaviorSeedFromStats ::
 behaviorSeedFromStats personId cjmId periodKey metric = do
   rows <- QStats.findStatsByPersonCjmAndPeriod personId cjmId periodKey
   let base = metricBaseName metric
-      seeds =
-        map
-          (\row -> Evaluation.lookupMetricInt row.currentMetrics mempty base)
-          rows
-  pure $ maximum (0 : seeds)
+      seed m = case (Evaluation.lookupNumber m (Evaluation.metricInsideKey base), Evaluation.lookupNumber m (Evaluation.metricOutsideKey base)) of
+        (Just inside, _) -> round inside
+        (Nothing, Just _) -> 0
+        (Nothing, Nothing) -> Evaluation.lookupMetricInt m mempty base
+  pure $ maximum (0 : map (seed . (.currentMetrics)) rows)
 
 metricBaseName :: BMRedis.CampaignBehaviorMetric -> Text
 metricBaseName = \case

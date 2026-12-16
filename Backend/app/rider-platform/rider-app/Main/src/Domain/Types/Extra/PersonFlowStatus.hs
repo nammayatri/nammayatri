@@ -46,6 +46,9 @@ data FlowStatus
       { journeys :: [DJ.Journey]
       }
   | FEEDBACK_PENDING SRB.BookingAPIEntity
+  | -- Computed on read, never stored: a driver cancel with the customer at fault that
+    -- the rider has not acknowledged yet. Only sent to apps that ask for it.
+    CANCELLATION_INFO SRB.BookingAPIEntity
   deriving (Show, Generic)
 
 $(mkBeamInstancesForJSON ''FlowStatus)

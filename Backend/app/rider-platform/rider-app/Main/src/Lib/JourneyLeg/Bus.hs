@@ -27,7 +27,7 @@ instance JT.JourneyLeg BusLegRequest m where
     throwError (InternalError "Not supported")
   update _ = throwError (InternalError "Not supported")
 
-  cancel (BusLegRequestCancel legData) = CFRFS.cancel legData.searchId legData.cancellationType
+  cancel (BusLegRequestCancel legData) = CFRFS.cancel legData.searchId legData.cancellationType legData.isDashboard
   cancel _ = throwError (InternalError "Not supported")
 
   getState (BusLegRequestGetState req) = CFRFS.getState req.journeyLeg.mode req.searchId req.riderLastPoints req.movementDetected req.routeCodeForDetailedTracking req.journeyLeg req.mbFleetNo

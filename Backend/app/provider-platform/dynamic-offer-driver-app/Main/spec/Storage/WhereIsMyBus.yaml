@@ -270,3 +270,7 @@ FleetConfig:
     findAllByMerchantOperatingCityId:
       kvFunction: findAllWithKV
       where: merchantOperatingCityId
+    updateDriverControls:
+      kvFunction: updateOneWithKV
+      params: [autoAssign, allowCancellationByDriver, fleetPoolingPriority, merchantId, merchantOperatingCityId]
+      where: fleetOwnerId

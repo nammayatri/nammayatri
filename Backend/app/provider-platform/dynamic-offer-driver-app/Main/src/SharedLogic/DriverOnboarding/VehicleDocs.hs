@@ -18,6 +18,7 @@ import qualified Domain.Types.DriverPanCard as DPan
 import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as FODVC
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeVerification as HV
 import qualified Domain.Types.IdfyVerification as IV
 import qualified Domain.Types.Image as DImage
@@ -49,6 +50,7 @@ import qualified SharedLogic.DriverOnboarding as SDO
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.Queries.CommonDriverOnboardingDocumentsExtra as QCommonDocExtra
+import qualified Storage.Queries.DocumentVerificationConfigExtra as QDVCExtra
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverPlan as QDPlan
 import qualified Storage.Queries.DriverRCAssociation as DRAQuery
@@ -295,24 +297,11 @@ fetchVehicleDocuments entityImagesInfo allDocumentVerificationConfigs language (
       logInfo $ "Processed vehicle documents with RC found for rcNo and " <> entityTxt <> ": " <> entityId
       pure processedVehicleDocumentsWithRC
 
--- | Does this document contribute to the driver-side flags? `documentCategory` is the source of
---   truth; when it is unset we fall back to the legacy documentType list.
-isDriverSideDocType :: Maybe DDVC.DocumentCategory -> DVC.DocumentType -> Bool
-isDriverSideDocType category docType = case category of
-  Just DDVC.Driver -> True
-  Just DDVC.Training -> True
-  Just DDVC.SelfDeclaration -> True
-  Just DDVC.Vehicle -> False
-  Just DDVC.Permission -> False
-  Just DDVC.Fleet -> False
-  Nothing -> docType `elem` SDO.defaultDriverDocumentTypes
-
--- | Does this document contribute to the vehicle-side flags? Same rule, vehicle fallback list.
-isVehicleSideDocType :: Maybe DDVC.DocumentCategory -> DVC.DocumentType -> Bool
-isVehicleSideDocType category docType = case category of
-  Just DDVC.Vehicle -> True
-  Just _ -> False
-  Nothing -> docType `elem` SDO.defaultVehicleDocumentTypes
+fleetConfigsForFleetType :: DFO.FleetType -> [FODVC.FleetOwnerDocumentVerificationConfig] -> [FODVC.FleetOwnerDocumentVerificationConfig]
+fleetConfigsForFleetType fleetType configs =
+  case filter ((== DFO.Fleet fleetType) . (.fleetType)) configs of
+    [] -> filter ((== DFO.AnyFleet) . (.fleetType)) configs
+    taggedForType -> taggedForType
 
 getVehicleDocTypes ::
   (Monad m, Log m) =>
@@ -324,7 +313,7 @@ getVehicleDocTypes ::
   m [DVC.DocumentType]
 getVehicleDocTypes merchantOpCityId allDocumentVerificationConfigs verifiedVehicleCategory userSelectedVehicleCategory onlyMandatoryDocs = do
   let vehicleCategory = fromMaybe userSelectedVehicleCategory verifiedVehicleCategory
-      isVehicleSideDoc config = isVehicleSideDocType config.documentCategory config.documentType
+      isVehicleSideDoc config = QDVCExtra.isVehicleSideDocType config.documentCategory config.documentType
       allVehicleConfigs =
         filter
           ( \config ->
@@ -347,7 +336,7 @@ getVehicleDocTypes merchantOpCityId allDocumentVerificationConfigs verifiedVehic
           <> show vehicleDocumentTypes
       pure vehicleDocumentTypes
     else do
-      let docTypes = if null allVehicleDocumentTypes then SDO.defaultVehicleDocumentTypes else allVehicleDocumentTypes
+      let docTypes = if null allVehicleDocumentTypes then QDVCExtra.defaultVehicleDocumentTypes else allVehicleDocumentTypes
       -- VehicleInspectionForm is the aggregate over these photos; surface them even without their own configs, as validateImageHandler does on upload.
       pure $ if DVC.VehicleInspectionForm `elem` docTypes then nub (docTypes <> vehicleDocsByRcIdList) else docTypes
 

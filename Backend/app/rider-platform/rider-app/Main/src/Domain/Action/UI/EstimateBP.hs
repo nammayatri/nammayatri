@@ -6,9 +6,11 @@ import qualified API.Types.UI.EstimateBP
 import qualified Data.Aeson as A
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import qualified Data.Time as Time
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.DriverOffer as Fields
 import qualified Domain.Types.Estimate as DE
+import qualified Domain.Types.Extra.RentalDetails as DRentalExtra
 import qualified Domain.Types.InterCityDetails
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.Person as Person
@@ -180,22 +182,24 @@ quoteBreakupItem itemTitle breakup = createEstimateBreakup breakup.price itemTit
 -- quote doesn't charge them. The planned trip's distance and duration aren't prices, so they go in its fare's title.
 transformInterCityDetails :: Domain.Types.InterCityDetails.InterCityDetails -> [DQB.QuoteBreakup] -> [API.Types.UI.EstimateBP.EstimateBreakup]
 transformInterCityDetails interCityDetails breakups =
-  [ createEstimateBreakup interCityDetails.baseFare "Base Fare",
-    createEstimateBreakup interCityDetails.deadKmFare "Dead Km Fare",
-    createEstimateBreakup interCityDetails.perExtraKmRate "Per Extra Km Rate",
+  [ createEstimateBreakup interCityDetails.perExtraKmRate "Per Extra Km Rate",
     createEstimateBreakup interCityDetails.perExtraMinRate "Per Extra Min Rate",
-    createEstimateBreakup interCityDetails.perHourCharge "Per Hour Charge",
-    createEstimateBreakup interCityDetails.plannedPerKmRateOneWay "Planned Per Km Rate One Way",
-    createEstimateBreakup interCityDetails.plannedPerKmRateRoundTrip "Planned Per Km Rate Round Trip"
+    createEstimateBreakup interCityDetails.perHourCharge "Per Hour Charge"
   ]
+    <> plannedPerKmRates
     <> catMaybes
       [ quoteBreakupItem plannedTripFareTitle <$> chargedBreakup "PLANNED_TRIP_FARE",
         quoteBreakupItem "State Permit Charge" <$> chargedBreakup "STATE_ENTRY_PERMIT_CHARGES",
         quoteBreakupItem "Tolls" <$> chargedBreakup "TOLL_CHARGES",
-        quoteBreakupItem "Per Extra Hour Rate" <$> chargedBreakup "UNPLANNED_PER_HOUR_CHARGE",
-        quoteBreakupItem "Night Charge Allowance" <$> chargedBreakup "CONSTANT_NIGHT_SHIFT_CHARGE"
+        quoteBreakupItem nightChargeTitle <$> chargedBreakup "CONSTANT_NIGHT_SHIFT_CHARGE"
       ]
   where
+    plannedPerKmRates = case interCityDetails.roundTrip of
+      Just True -> [plannedRoundTripRate]
+      Just False -> [plannedOneWayRate]
+      Nothing -> [plannedOneWayRate, plannedRoundTripRate]
+    plannedOneWayRate = createEstimateBreakup interCityDetails.plannedPerKmRateOneWay "Planned Per Km Rate One Way"
+    plannedRoundTripRate = createEstimateBreakup interCityDetails.plannedPerKmRateRoundTrip "Planned Per Km Rate Round Trip"
     chargedBreakup code = find (\breakup -> breakup.title == code && breakup.price.amount > 0) breakups
     plannedTrip =
       catMaybes
@@ -210,6 +214,24 @@ transformInterCityDetails interCityDetails breakups =
       (0, mins) -> show mins <> " min"
       (hours, 0) -> show hours <> " hr"
       (hours, mins) -> show hours <> " hr " <> show mins <> " min"
+    nightChargeTitle = case interCityDetails.nightShiftInfo of
+      Just nightShift ->
+        "Night Charges ("
+          <> formatClockTime (DRentalExtra.getNightShiftInfoStart nightShift)
+          <> " - "
+          <> formatClockTime (DRentalExtra.getNightShiftInfoEnd nightShift)
+          <> ")"
+      Nothing -> "Night Charges"
+
+-- | Night shift bounds are stored as local time of day, so they are shown as-is, e.g. "10 PM" or "5:30 AM".
+formatClockTime :: Time.TimeOfDay -> Text
+formatClockTime time =
+  show hour12 <> minutes <> " " <> period
+  where
+    hour = Time.todHour time
+    hour12 = if hour `mod` 12 == 0 then 12 else hour `mod` 12
+    minutes = if Time.todMin time == 0 then "" else ":" <> T.justifyRight 2 '0' (show (Time.todMin time))
+    period = if hour < 12 then "AM" else "PM" :: Text
 
 transformRentalDetails :: Domain.Types.RentalDetails.RentalDetails -> [API.Types.UI.EstimateBP.EstimateBreakup]
 transformRentalDetails rentalDetails =

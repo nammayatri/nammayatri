@@ -66,14 +66,14 @@ types:
   - driverId: Text
   - coins: Int
   Translations:
-  - en: Text
-  - bn: Text
-  - hi: Text
-  - ml: Text
-  - ta: Text
-  - te: Text
-  - kn: Text
-  - fr: Text
+  - en: "!Text"
+  - bn: "!Text"
+  - hi: "!Text"
+  - ml: "!Text"
+  - ta: "!Text"
+  - te: "!Text"
+  - kn: "!Text"
+  - fr: "!Text"
   - derive: "Show, Eq, Ord"
   CoinHistoryRes:
   - coinBalance: Int
@@ -85,26 +85,27 @@ types:
   CoinEarnHistoryItem:
   - coins: Int
   - eventFunction: DriverCoinsFunctionType
+  - displayName: "Maybe !Text"
   - createdAt: UTCTime
   - expirationAt: Maybe UTCTime
   - coinsUsed: Int
   - status: CoinStatus
   - bulkUploadTitle: Maybe Translations
-  - rideId: Maybe Text
+  - rideId: "Maybe !Text"
   - rideShortId: Maybe (ShortId Ride)
   CoinBurnHistoryItem:
   - numCoins: Int
   - cash: HighPrecMoney
   - cashWithCurrency: PriceAPIEntity
-  - title: Text
+  - title: "!Text"
   - createdAt: UTCTime
   - updatedAt: UTCTime
   CoinStatus:
   - enum: "Used, Remaining"
   - derive: "Read, Ord"
   BulkUploadFailedItem:
-  - driverId: Text
-  - errorMessage: Text
+  - driverId: "!Text"
+  - errorMessage: "!Text"
   BulkUploadCoinRes:
   - success: Int
   - failed: Int

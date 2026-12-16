@@ -57,7 +57,7 @@ import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
-import SharedLogic.Allocator (AllocatorJobType (..), SendSearchRequestToDriverJobData (..))
+import SharedLogic.Allocator (AllocatorJobType (..), CancelUnassignedScheduledBookingJobData (..), SendSearchRequestToDriverJobData (..))
 import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle (Handle (..), MetricsHandle (..), handler)
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal as I
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPoolUnified as UI
@@ -70,6 +70,7 @@ import SharedLogic.GoogleTranslate (TranslateFlow)
 import SharedLogic.MerchantPaymentMethod (mkPaymentMethodInfo)
 import SharedLogic.ScheduledRideTopDrivers (topDriversRoundCutoff)
 import qualified SharedLogic.SearchTry as SST
+import qualified SharedLogic.SearchTryLocker as CS
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -189,7 +190,9 @@ buildDriversExhaustedMarker searchReq searchTry batchNumber = do
       }
 
 type SendSearchRequestJobFlow m r c =
-  ( EncFlow m r,
+  ( HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool,
+    EncFlow m r,
     TranslateFlow m r,
     EsqDBReplicaFlow m r,
     Metrics.HasSendSearchRequestToDriverMetrics m r,
@@ -258,6 +261,32 @@ sendScheduledSearchRequestToTopDrivers ::
   m ExecutionResult
 sendScheduledSearchRequestToTopDrivers Job {id, jobInfo} = processSendSearchRequestJobWithMode ScheduledTopDriversDispatch id.getId jobInfo.jobData
 
+cancelUnassignedScheduledBooking ::
+  SendSearchRequestJobFlow m r c =>
+  Job 'CancelUnassignedScheduledBooking ->
+  m ExecutionResult
+cancelUnassignedScheduledBooking Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
+  let bookingId = jobInfo.jobData.bookingId
+  mbBooking <- B.runInMasterRedis $ QRB.findById bookingId
+  case mbBooking of
+    Just booking | booking.status == NEW -> do
+      assignmentInProgress <- CS.isBookingAssignmentInprogress booking.id
+      if assignmentInProgress
+        then do
+          logInfo $ "Booking " <> bookingId.getId <> " is being assigned; checking again in a minute"
+          ReSchedule . addUTCTime 60 <$> getCurrentTime
+        else do
+          merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+          CS.whenBookingCancellable booking.id False $ do
+            mbActiveSearchTry <- QST.findActiveTryByQuoteId booking.quoteId
+            whenJust mbActiveSearchTry $ \activeSearchTry -> QST.updateStatus DST.CANCELLED activeSearchTry.id
+            SBooking.cancelBooking booking Nothing merchant
+          logInfo $ "Cancelled booking " <> bookingId.getId <> ": no driver assigned by its cancel time"
+          pure Complete
+    _ -> do
+      logInfo $ "Booking " <> bookingId.getId <> " is no longer unassigned; nothing to cancel"
+      pure Complete
+
 processSendSearchRequestJob ::
   SendSearchRequestJobFlow m r c =>
   Text ->
@@ -277,7 +306,7 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
   searchReq <- B.runInReplica $ QSR.findById searchTry.requestId >>= fromMaybeM (SearchRequestNotFound searchTry.requestId.getId)
   L.setOptionLocal TxnIdKey searchReq.transactionId
   merchant <- CQM.findById searchReq.providerId >>= fromMaybeM (MerchantNotFound (searchReq.providerId.getId))
-  driverPoolConfigFetched <- getDriverPoolConfig searchReq.merchantOperatingCityId searchTry.vehicleServiceTier searchTry.tripCategory (fromMaybe SL.Default searchReq.area) jobData.estimatedRideDistance searchTry.searchRepeatType searchTry.searchRepeatCounter searchReq
+  driverPoolConfigFetched <- getDriverPoolConfig searchReq.merchantOperatingCityId searchTry.vehicleServiceTier searchTry.tripCategory (fromMaybe SL.Default searchReq.area) jobData.estimatedRideDistance searchTry.searchRepeatType searchTry.searchRepeatCounter searchTry.baseFare searchReq
   mbSearchRadiusOverride <- SST.computeBetterDriverSearchRadiusOverride searchTry
   let driverPoolConfig = maybe driverPoolConfigFetched (\radius -> driverPoolConfigFetched {maxRadiusOfSearch = min radius driverPoolConfigFetched.maxRadiusOfSearch}) mbSearchRadiusOverride
   -- An early batch advance orphans the job that was already scheduled. Terminate the orphan here
@@ -359,7 +388,9 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
         HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
         HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
         CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
-        ClickhouseFlow m r
+        ClickhouseFlow m r,
+        HasField "enableAPILatencyLogging" r Bool,
+        HasField "enableAPIPrometheusMetricLogging" r Bool
       ) =>
       SearchTry ->
       DSR.SearchRequest ->

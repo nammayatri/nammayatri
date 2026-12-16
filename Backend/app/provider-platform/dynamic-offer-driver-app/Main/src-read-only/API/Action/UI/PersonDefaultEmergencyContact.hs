@@ -29,35 +29,33 @@ type API =
       :> Get
            '[JSON]
            [API.Types.UI.PersonDefaultEmergencyContact.PersonDefaultEmergencyContact]
-      :<|> TokenAuth
-      :> "driver"
-      :> "personDefaultEmergencyContacts"
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.PersonDefaultEmergencyContact.UpdatePersonDefaultEmergencyContactsReq
-      :> Put
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
   )
+    :<|> TokenAuth
+    :> "driver"
+    :> "personDefaultEmergencyContacts"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.PersonDefaultEmergencyContact.UpdatePersonDefaultEmergencyContactsReq
+    :> Put
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
 handler = getDriverPersonDefaultEmergencyContacts :<|> putDriverPersonDefaultEmergencyContacts
 
 getDriverPersonDefaultEmergencyContacts ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Environment.FlowHandler [API.Types.UI.PersonDefaultEmergencyContact.PersonDefaultEmergencyContact]
-  )
-getDriverPersonDefaultEmergencyContacts a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.PersonDefaultEmergencyContact.getDriverPersonDefaultEmergencyContacts (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Environment.FlowHandler [API.Types.UI.PersonDefaultEmergencyContact.PersonDefaultEmergencyContact]
+getDriverPersonDefaultEmergencyContacts auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PersonDefaultEmergencyContact.getDriverPersonDefaultEmergencyContacts (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 putDriverPersonDefaultEmergencyContacts ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    API.Types.UI.PersonDefaultEmergencyContact.UpdatePersonDefaultEmergencyContactsReq ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
-putDriverPersonDefaultEmergencyContacts a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.PersonDefaultEmergencyContact.putDriverPersonDefaultEmergencyContacts (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  API.Types.UI.PersonDefaultEmergencyContact.UpdatePersonDefaultEmergencyContactsReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+putDriverPersonDefaultEmergencyContacts auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PersonDefaultEmergencyContact.putDriverPersonDefaultEmergencyContacts (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

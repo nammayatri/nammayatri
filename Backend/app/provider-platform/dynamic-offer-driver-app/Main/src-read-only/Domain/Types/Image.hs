@@ -52,7 +52,10 @@ data ImageMetadata = ImageMetadata
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
-data SelfieFetchStatus = APPROVED | NEEDS_REVIEW deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data SelfieFetchStatus
+  = APPROVED
+  | NEEDS_REVIEW
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''SelfieFetchStatus)
 

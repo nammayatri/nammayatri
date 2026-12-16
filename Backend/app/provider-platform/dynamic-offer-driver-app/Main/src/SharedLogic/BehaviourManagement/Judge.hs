@@ -12,8 +12,8 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | The judge: after a rider complaint (an offence in a behaviour's events window), runs that
--- behaviour's rulebook, but never while the driver is on a ride. An offence marks its
+-- | The judge: after a rider complaint or a low rating (an offence in a behaviour's events
+-- window), runs that behaviour's rulebook, but never while the driver is on a ride. An offence marks its
 -- behaviour pending for the driver; one 'JudgeBehaviour' job per driver then runs every
 -- pending behaviour, at ride end or 5 minutes after the offence when the driver is free.
 -- The pending set and the "job scheduled" flag live in the master-cloud Redis cell, so the
@@ -49,9 +49,11 @@ judgeDelay :: NominalDiffTime
 judgeDelay = 5 * 60
 
 -- | A pending set expires this long after its last offence; a driver not judged by then is
--- judged on the next offence (the offences stay in the events window).
+-- judged on the next offence (the offences stay in the events window). It must outlast the ride
+-- an offence was reported on (no job is created until that ride ends), so it covers long rental
+-- and intercity rides, and a driver whose ride was cancelled until his next ride end.
 judgePendingTtlSeconds :: Int
-judgePendingTtlSeconds = 3 * 60 * 60
+judgePendingTtlSeconds = 24 * 60 * 60
 
 -- | Life of the "job scheduled" flag: longer than 'judgeDelay' plus scheduler lag, so new
 -- offences join the waiting job instead of creating a second one.
@@ -76,7 +78,8 @@ judgeRunOrder =
     LYT.UNHYGIENIC_VEHICLE_BEHAVIOR,
     LYT.ISSUE_BREACH_BEHAVIOR,
     LYT.TOLL_ISSUE_BEHAVIOR,
-    LYT.AC_RESTRICTION_BEHAVIOR
+    LYT.AC_RESTRICTION_BEHAVIOR,
+    LYT.RATING_BEHAVIOR
   ]
 
 -- Cooldown tags are hard-coded per behaviour on purpose. The cooldown key is
@@ -89,10 +92,11 @@ judgeCooldownTagTable :: [(LYT.LogicDomain, [Text])]
 judgeCooldownTagTable =
   [ (LYT.AC_RESTRICTION_BEHAVIOR, []),
     (LYT.TOLL_ISSUE_BEHAVIOR, []),
-    (LYT.ISSUE_BREACH_BEHAVIOR, ["ExtraFareDaily", "ExtraFareWeekly"]),
+    (LYT.ISSUE_BREACH_BEHAVIOR, ["ExtraFareDaily", "ExtraFareWeekly", "ExtraFareEvents"]),
     (LYT.UNHYGIENIC_VEHICLE_BEHAVIOR, []),
     (LYT.VEHICLE_UNSAFE_BEHAVIOR, []),
-    (LYT.DRUNK_DRIVE_BEHAVIOR, [])
+    (LYT.DRUNK_DRIVE_BEHAVIOR, []),
+    (LYT.RATING_BEHAVIOR, ["LOW_RATING_BLOCK"])
   ]
 
 -- | The cooldown tags the judge passes to a behaviour's rules; none for a domain not in the table.

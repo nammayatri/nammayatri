@@ -4,6 +4,7 @@
 module Storage.Queries.OrphanInstances.FleetDriverAssociation where
 
 import qualified Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.Lockable
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -19,10 +20,11 @@ instance FromTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociat
         Domain.Types.FleetDriverAssociation.FleetDriverAssociation
           { associatedOn = associatedOn,
             associatedTill = associatedTill,
+            consentGiven = consentGiven,
             createdAt = createdAt,
             docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
             driverId = Kernel.Types.Id.Id driverId,
-            enableCashRide = enableCashRide,
+            enableCashRide = Domain.Types.Lockable.lockable enableCashRide,
             fleetOwnerId = fleetOwnerId,
             id = Kernel.Types.Id.Id id,
             isActive = isActive,
@@ -31,6 +33,7 @@ instance FromTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociat
             onboardedOperatorId = Kernel.Types.Id.Id <$> onboardedOperatorId,
             onboardingVehicleCategory = onboardingVehicleCategory,
             requestReason = requestReason,
+            requestedBy = requestedBy,
             responseReason = responseReason,
             updatedAt = updatedAt
           }
@@ -40,10 +43,11 @@ instance ToTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociatio
     Beam.FleetDriverAssociationT
       { Beam.associatedOn = associatedOn,
         Beam.associatedTill = associatedTill,
+        Beam.consentGiven = consentGiven,
         Beam.createdAt = createdAt,
         Beam.docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
         Beam.driverId = Kernel.Types.Id.getId driverId,
-        Beam.enableCashRide = enableCashRide,
+        Beam.enableCashRide = Domain.Types.Lockable.ownValue enableCashRide,
         Beam.fleetOwnerId = fleetOwnerId,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.isActive = isActive,
@@ -52,6 +56,7 @@ instance ToTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociatio
         Beam.onboardedOperatorId = Kernel.Types.Id.getId <$> onboardedOperatorId,
         Beam.onboardingVehicleCategory = onboardingVehicleCategory,
         Beam.requestReason = requestReason,
+        Beam.requestedBy = requestedBy,
         Beam.responseReason = responseReason,
         Beam.updatedAt = updatedAt
       }

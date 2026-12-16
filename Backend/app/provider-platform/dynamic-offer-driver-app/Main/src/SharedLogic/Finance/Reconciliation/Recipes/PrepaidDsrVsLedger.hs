@@ -13,10 +13,9 @@
   helpers that consume the JSON blobs packed into srcMeta / tgtMeta by
   the fetchers.
 
-  The entry's aggregate expectedAmount / actualAmount is the "storage"
-  value chosen by the same rule as before (Cash-completed → tax
-  expected/actual; Cancelled → cust-total / driver-penalty; else → gross
-  + toll + parking).
+  The entry's expectedAmount / actualAmount is the driver's net take home
+  for the booking, built the same way from the DSR side and from the
+  ledger postings, so its variance means the same thing for every row.
 -}
 
 module SharedLogic.Finance.Reconciliation.Recipes.PrepaidDsrVsLedger
@@ -42,7 +41,7 @@ import Kernel.Utils.Common
 import qualified Lib.Finance.Domain.Types.DirectTaxTransaction as DirectTax
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as IndirectTax
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LedgerEntry
-import Lib.Finance.Reconciliation.Recipe (Recipe (..))
+import Lib.Finance.Reconciliation.Recipe (Recipe (..), toPaise)
 import qualified Lib.Finance.Reconciliation.Types as ReconT
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.DirectTaxTransactionExtra as QDirectTaxExtra
@@ -51,7 +50,8 @@ import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerExtra
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.Finance.Reconciliation.EntitySync as EntitySync
 import SharedLogic.Finance.Wallet
-  ( walletReferenceBaseRide,
+  ( cancellationDuesCarriedVoidReason,
+    walletReferenceBaseRide,
     walletReferenceCommission,
     walletReferenceCustomerCancellationCharges,
     walletReferenceCustomerCancellationTax,
@@ -84,7 +84,10 @@ data ExpectedComponents = ExpectedComponents
     expectedParking :: Maybe KTC.HighPrecMoney,
     expectedTds :: Maybe KTC.HighPrecMoney,
     expectedCustCancelTotal :: Maybe KTC.HighPrecMoney,
-    expectedDriverCancelPenalty :: Maybe KTC.HighPrecMoney
+    expectedDriverCancelPenalty :: Maybe KTC.HighPrecMoney,
+    rideId :: Maybe Text,
+    fleetOwnerId :: Maybe Text,
+    rideEndTime :: Maybe UTCTime
   }
   deriving (Show, Generic, ToJSON, FromJSON)
 
@@ -98,7 +101,8 @@ data ActualComponents = ActualComponents
     toll :: Maybe KTC.HighPrecMoney,
     parking :: Maybe KTC.HighPrecMoney,
     tds :: Maybe KTC.HighPrecMoney,
-    tdsCancel :: Maybe KTC.HighPrecMoney
+    tdsCancel :: Maybe KTC.HighPrecMoney,
+    referenceTypes :: [Text]
   }
   deriving (Show, Generic, ToJSON, FromJSON)
 
@@ -158,7 +162,7 @@ fetchSources scope range = do
   let bookingIds = map (.id) bookings
       bookingIdTexts = map (.getId) bookingIds
   allRides <- QRide.findRidesByBookingId bookingIds
-  let ridesByBookingId = HM.fromList [(r.bookingId.getId, r) | r <- allRides]
+  let ridesByBookingId = HM.fromListWith preferRide [(r.bookingId.getId, r) | r <- allRides]
       fareParamIds = mapMaybe (.fareParametersId) allRides
   allFareParams <- QFareParams.findAllIn fareParamIds
   let fareParamsById = HM.fromList [(fp.id.getId, fp) | fp <- allFareParams]
@@ -201,11 +205,12 @@ fetchTargets ::
 fetchTargets _scope bookingIds = do
   -- Single indexed query for the whole chunk instead of one per booking.
   allEntries <-
-    QLedgerExtra.findByReferenceTypesAndReferenceIds allRefTypes (HS.toList bookingIds)
+    QLedgerExtra.findByReferenceTypesAndReferenceIds ledgerRefTypes (HS.toList bookingIds)
   let byBooking :: HM.HashMap Text [LedgerEntry.LedgerEntry]
       byBooking = HM.fromListWith (<>) [(e.referenceId, [e]) | e <- allEntries]
   pure
-    [ let actual = computeActualFromLedger entries
+    [ let postings = effectivePostings entries
+          actual = computeActualFromLedger postings
           actStored = pickActualStored actual
        in ReconT.TargetRecord
             { tgtId = bId,
@@ -216,28 +221,40 @@ fetchTargets _scope bookingIds = do
               tgtSettlementDate = Nothing,
               tgtSettlementMode = Nothing,
               tgtRrn = Nothing,
-              tgtTransactionDate = firstEntryTimestamp entries
+              tgtTransactionDate = earliestTimestamp postings
             }
       | bId <- HS.toList bookingIds,
         let entries = fromMaybe [] (HM.lookup bId byBooking)
     ]
   where
-    allRefTypes =
-      [ walletReferenceBaseRide,
-        walletReferenceRideTax Tax.GST,
-        walletReferenceRideTax Tax.VAT,
-        walletReferenceCustomerCancellationCharges,
-        walletReferenceDriverCancellationCharges,
-        walletReferenceCustomerCancellationTax Tax.GST,
-        walletReferenceCustomerCancellationTax Tax.VAT,
-        walletReferenceTollCharges,
-        walletReferenceParkingCharges,
-        walletReferenceTDSDeduction,
-        walletReferenceTDSDeductionCancellation,
-        walletReferenceCommission
-      ]
+    earliestTimestamp postings = case map (.timestamp) postings of
+      [] -> Nothing
+      ts -> Just (minimum ts)
 
-    firstEntryTimestamp = fmap (.createdAt) . listToMaybe
+-- | Postings that still stand: not voided, not a reversal, not reversed. A cancellation's legs voided because its
+--   dues moved to the rider's next ride still record this booking's charge, so they stay.
+effectivePostings :: [LedgerEntry.LedgerEntry] -> [LedgerEntry.LedgerEntry]
+effectivePostings entries =
+  let stands e = e.status /= LedgerEntry.VOIDED || e.voidReason == Just cancellationDuesCarriedVoidReason
+      live = filter stands entries
+      reversed = HS.fromList [originalId.getId | e <- live, Just originalId <- [e.reversalOf]]
+   in [e | e <- live, isNothing e.reversalOf, not (HS.member e.id.getId reversed)]
+
+ledgerRefTypes :: [Text]
+ledgerRefTypes =
+  [ walletReferenceBaseRide,
+    walletReferenceRideTax Tax.GST,
+    walletReferenceRideTax Tax.VAT,
+    walletReferenceCustomerCancellationCharges,
+    walletReferenceDriverCancellationCharges,
+    walletReferenceCustomerCancellationTax Tax.GST,
+    walletReferenceCustomerCancellationTax Tax.VAT,
+    walletReferenceTollCharges,
+    walletReferenceParkingCharges,
+    walletReferenceTDSDeduction,
+    walletReferenceTDSDeductionCancellation,
+    walletReferenceCommission
+  ]
 
 -- ─── Classifier (multi-component) ─────────────────────────────────────────
 
@@ -299,17 +316,17 @@ compareComponents expected actual =
            in firstMismatchOfPairs
                 [ ("CustomerCancellationTotal", e.expectedCustCancelTotal, Just actualTotal),
                   ("CustomerCancellationGST", e.expectedTax, a.custCancelGst),
-                  ("TDSCancellation", e.expectedTds, a.tdsCancel)
+                  ("TDSCancellation", e.expectedTds, a.tdsCancel),
+                  ("DriverCancellationCharges", e.expectedDriverCancelPenalty, a.driverCancel)
                 ]
         (_, Just driverAmt) ->
           firstMismatchOfPairs
             [ ("DriverCancellationCharges", e.expectedDriverCancelPenalty, Just driverAmt),
               ("TDSCancellation", e.expectedTds, a.tdsCancel)
             ]
-        _ ->
-          case (e.expectedCustCancelTotal, e.expectedDriverCancelPenalty) of
-            (Nothing, Nothing) -> ReconT.ReconResult ReconT.MATCHED Nothing
-            _ -> ReconT.ReconResult ReconT.MISSING_IN_TARGET (Just "No cancellation entry found")
+        _
+          | all ((== 0) . paise) [e.expectedCustCancelTotal, e.expectedDriverCancelPenalty] -> ReconT.ReconResult ReconT.MATCHED Nothing
+          | otherwise -> ReconT.ReconResult ReconT.MISSING_IN_TARGET (Just "No cancellation entry found")
 
 firstMismatchOfPairs :: [(Text, Maybe KTC.HighPrecMoney, Maybe KTC.HighPrecMoney)] -> ReconT.ReconResult
 firstMismatchOfPairs [] = ReconT.ReconResult ReconT.MATCHED Nothing
@@ -318,12 +335,19 @@ firstMismatchOfPairs ((label, expV, actV) : rest) =
     Nothing -> firstMismatchOfPairs rest
     Just r -> r
 
+-- | A component compared in paise. An absent amount counts as zero: a zero leg is never posted.
 compareMaybe :: Text -> Maybe KTC.HighPrecMoney -> Maybe KTC.HighPrecMoney -> Maybe ReconT.ReconResult
-compareMaybe _label (Just e) (Just a) | e == a = Nothing
-compareMaybe label (Just e) (Just a)
+compareMaybe label expV actV
+  | e == a = Nothing
+  | a == 0 = Just (ReconT.ReconResult ReconT.MISSING_IN_TARGET (Just (label <> " missing")))
   | a > e = Just (ReconT.ReconResult ReconT.HIGHER_IN_TARGET (Just (label <> " mismatch")))
   | otherwise = Just (ReconT.ReconResult ReconT.LOWER_IN_TARGET (Just (label <> " mismatch")))
-compareMaybe label _ _ = Just (ReconT.ReconResult ReconT.MISSING_IN_TARGET (Just (label <> " missing")))
+  where
+    e = paise expV
+    a = paise actV
+
+paise :: Maybe KTC.HighPrecMoney -> KTC.HighPrecMoney
+paise = toPaise . fromMaybe 0
 
 -- ─── Expected-side computation ────────────────────────────────────────────
 
@@ -368,8 +392,19 @@ computeExpected booking mbRide mbFareParams indirectTaxTxns directTaxTxns =
           expectedParking = expectedParking,
           expectedTds = expectedTds,
           expectedCustCancelTotal = expectedCust,
-          expectedDriverCancelPenalty = expectedDriverPen
+          expectedDriverCancelPenalty = expectedDriverPen,
+          rideId = (\r -> r.id.getId) <$> mbRide,
+          fleetOwnerId = (.getId) <$> (mbRide >>= (.fleetOwnerId)),
+          rideEndTime = mbRide >>= (.tripEndTime)
         }
+
+-- | A reallocated booking has several rides; the completed one, else the latest, speaks for it.
+preferRide :: DR.Ride -> DR.Ride -> DR.Ride
+preferRide a b
+  | isCompleted a /= isCompleted b = if isCompleted a then a else b
+  | otherwise = if a.createdAt >= b.createdAt then a else b
+  where
+    isCompleted r = r.status == DR.COMPLETED
 
 determineMode :: Maybe Bool -> Maybe MP.PaymentInstrument -> Maybe BookingMode
 determineMode (Just True) _ = Just ONLINE
@@ -383,20 +418,25 @@ determineMode Nothing (Just MP.NetBanking) = Just ONLINE
 determineMode Nothing (Just MP.Online) = Just ONLINE
 determineMode _ _ = Nothing
 
+-- | DSR net driver take home: fare + toll + parking − TDS on a completed ride; on a cancelled one the
+--   customer's charge excluding GST − TDS, less the driver's penalty, which one matrix row can apply alongside it.
 pickExpectedStored :: ExpectedComponents -> KTC.HighPrecMoney
-pickExpectedStored e = case (e.bookingStatus, e.mode) of
-  (COMPLETED, Just CASH) -> fromMaybe 0 e.expectedTax
-  (CANCELLED, _) -> fromMaybe 0 (e.expectedCustCancelTotal <|> e.expectedDriverCancelPenalty)
-  _ ->
-    fromMaybe 0 e.expectedGross
-      + fromMaybe 0 e.expectedToll
-      + fromMaybe 0 e.expectedParking
+pickExpectedStored e = case e.bookingStatus of
+  COMPLETED -> amt e.expectedGross + amt e.expectedToll + amt e.expectedParking - amt e.expectedTds
+  CANCELLED
+    | paise e.expectedCustCancelTotal /= 0 -> amt e.expectedCustCancelTotal - amt e.expectedTax - amt e.expectedTds - amt e.expectedDriverCancelPenalty
+    | otherwise -> negate (amt e.expectedDriverCancelPenalty)
+  where
+    amt = fromMaybe 0
 
+-- | The same take home from the ledger. A fully discounted fare posts no BaseRide, so any completed-ride leg marks a
+--   completed ride; a cancellation posts only cancellation legs.
 pickActualStored :: ActualComponents -> KTC.HighPrecMoney
-pickActualStored a =
-  fromMaybe 0 a.baseRide
-    + fromMaybe 0 a.toll
-    + fromMaybe 0 a.parking
+pickActualStored a
+  | any isJust [a.baseRide, a.rideTax, a.toll, a.parking, a.tds] = amt a.baseRide + amt a.toll + amt a.parking - amt a.tds
+  | otherwise = amt a.custCancel - amt a.tdsCancel - amt a.driverCancel
+  where
+    amt = fromMaybe 0
 
 financeComponentLabel :: DB.Booking -> ExpectedComponents -> Text
 financeComponentLabel booking _e = case booking.status of
@@ -407,8 +447,8 @@ financeComponentLabel booking _e = case booking.status of
 -- ─── Actual-side computation ──────────────────────────────────────────────
 
 computeActualFromLedger :: [LedgerEntry.LedgerEntry] -> ActualComponents
-computeActualFromLedger entries =
-  let byType = HM.fromListWith const [(e.referenceType, e.amount) | e <- entries]
+computeActualFromLedger postings =
+  let byType = HM.fromListWith const [(e.referenceType, e.amount) | e <- postings]
       look k = HM.lookup k byType
    in ActualComponents
         { baseRide = look walletReferenceBaseRide,
@@ -419,5 +459,6 @@ computeActualFromLedger entries =
           toll = look walletReferenceTollCharges,
           parking = look walletReferenceParkingCharges,
           tds = look walletReferenceTDSDeduction,
-          tdsCancel = look walletReferenceTDSDeductionCancellation
+          tdsCancel = look walletReferenceTDSDeductionCancellation,
+          referenceTypes = filter (`HM.member` byType) ledgerRefTypes
         }

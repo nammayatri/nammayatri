@@ -137,7 +137,6 @@ initiateRegistration merchantId mbMerchantOpCityId personId registrationAmount c
       False -- isTestTransaction
       createOrderReq
       createOrderCall
-      Nothing -- mbCreateWalletCall
       False -- isMockPayment
       Nothing -- mbGroupId
       False -- skipCreateOrderCall

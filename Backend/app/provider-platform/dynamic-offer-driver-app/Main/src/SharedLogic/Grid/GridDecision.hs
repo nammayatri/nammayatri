@@ -51,30 +51,29 @@ aiVerifyDoc ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, CoreMetrics m, HasRequestId r, MonadReader r m) =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
-  -- | Entity types whose questions are asked, e.g. every document type in a batch of photos.
-  NonEmpty Text ->
+  -- | Entity type whose questions are asked, e.g. the document type of the photo.
+  Text ->
   -- | Placeholder values, e.g. [("rc_number", "KA01AB1234")]. Only pass trusted, verified data.
   [(Text, Text)] ->
-  -- | Base64 images.
-  NonEmpty Text ->
+  -- | Base64 image.
+  Text ->
   m (Maybe AiVerifyResult)
-aiVerifyDoc merchantId merchantOpCityId entityTypes placeholders rawImages = do
-  rows <- concat <$> mapM (CQAiQuestion.findAllByMerchantIdAndEntityType merchantId) (toList entityTypes)
+aiVerifyDoc merchantId merchantOpCityId entityType placeholders rawImage = do
+  rows <- CQAiQuestion.findAllByMerchantIdAndEntityType merchantId entityType
   let cityRows = [row | row <- rows, row.merchantOperatingCityId == Just merchantOpCityId]
       merchantRows = [row | row <- rows, isNothing row.merchantOperatingCityId]
-      -- The same label may be configured under several entity types of a batch: the first one wins.
       -- A city row replaces a merchant-wide row with the same label, even when the city row is disabled.
-      byLabel rs = Map.fromListWith (\_new old -> old) [(row.questionLabel, row) | row <- rs]
+      byLabel rs = Map.fromList [(row.questionLabel, row) | row <- rs]
       questionRows = filter (.enabled) . Map.elems $ Map.union (byLabel cityRows) (byLabel merchantRows)
   built <- catMaybes <$> mapM buildQuestion questionRows
   case built of
     [] -> do
-      logWarning $ "AI verification: no valid questions configured for " <> show (toList entityTypes)
+      logWarning $ "AI verification: no valid questions configured for " <> entityType
       pure Nothing
     _ -> do
       let questions = Grid.mkGridQuestions [(key, q) | (key, q, _) <- built]
           thresholds = Map.fromList [(key, t) | (key, _, Just t) <- built]
-      mbResp <- callGridDecision merchantId merchantOpCityId questions rawImages
+      mbResp <- callGridDecision merchantId merchantOpCityId questions (rawImage :| [])
       pure $ (\resp -> AiVerifyResult {answers = Grid.decodeAnswers questions resp, thresholds}) <$> mbResp
   where
     buildQuestion row = case mkGridQuestion placeholders row of
