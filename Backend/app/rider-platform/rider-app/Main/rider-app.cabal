@@ -398,7 +398,6 @@ library
       Domain.Action.UI.PartnerOrganizationFRFS
       Domain.Action.UI.PartnerOrganizationOffer
       Domain.Action.UI.Pass
-      Domain.Action.UI.PassDetails
       Domain.Action.UI.Payment
       Domain.Action.UI.Payout
       Domain.Action.UI.Person
@@ -751,6 +750,7 @@ library
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
+      SharedLogic.StudentPass
       SharedLogic.SyncSearchDispatch
       SharedLogic.TicketRule.Apply
       SharedLogic.TicketRule.Core
@@ -918,7 +918,6 @@ library
       Storage.Queries.PartnerOrganizationExtra
       Storage.Queries.PartnerOrgConfigExtra
       Storage.Queries.PassCategoryExtra
-      Storage.Queries.PassDetailsExtra
       Storage.Queries.PassExtra
       Storage.Queries.PassTypeExtra
       Storage.Queries.PassVerifyTransactionExtra
@@ -1137,7 +1136,6 @@ library
       API.Action.UI.ParkingBooking
       API.Action.UI.PartnerBookingStatement
       API.Action.UI.Pass
-      API.Action.UI.PassDetails
       API.Action.UI.PickupInstructions
       API.Action.UI.Places
       API.Action.UI.PolicyDocument
@@ -1306,7 +1304,6 @@ library
       API.Types.UI.ParkingBooking
       API.Types.UI.PartnerBookingStatement
       API.Types.UI.Pass
-      API.Types.UI.PassDetails
       API.Types.UI.PickupInstructions
       API.Types.UI.Places
       API.Types.UI.PolicyDocument
@@ -1438,7 +1435,6 @@ library
       Domain.Types.PartnerOrgStation
       Domain.Types.Pass
       Domain.Types.PassCategory
-      Domain.Types.PassDetails
       Domain.Types.PassOrganization
       Domain.Types.PassType
       Domain.Types.PassVerifyTransaction
@@ -1493,6 +1489,7 @@ library
       Domain.Types.StationsExtraInformation
       Domain.Types.StopFare
       Domain.Types.StopInformation
+      Domain.Types.StudentPassDetails
       Domain.Types.SvpJourney
       Domain.Types.TicketBooking
       Domain.Types.TicketBookingPeopleCategory
@@ -1504,6 +1501,7 @@ library
       Domain.Types.TicketSubPlace
       Domain.Types.Translations
       Domain.Types.UiRiderConfig
+      Domain.Types.UMISStudentDetails
       Domain.Types.ValueAddNP
       Domain.Types.VehicleActionHistory
       Domain.Types.VehicleConfig
@@ -1621,7 +1619,6 @@ library
       Storage.Beam.PartnerOrgStation
       Storage.Beam.Pass
       Storage.Beam.PassCategory
-      Storage.Beam.PassDetails
       Storage.Beam.PassOrganization
       Storage.Beam.PassType
       Storage.Beam.PassVerifyTransaction
@@ -1675,6 +1672,7 @@ library
       Storage.Beam.StationsExtraInformation
       Storage.Beam.StopFare
       Storage.Beam.StopInformation
+      Storage.Beam.StudentPassDetails
       Storage.Beam.SvpJourney
       Storage.Beam.TicketBooking
       Storage.Beam.TicketBookingPeopleCategory
@@ -1686,6 +1684,7 @@ library
       Storage.Beam.TicketSubPlace
       Storage.Beam.Translations
       Storage.Beam.UiRiderConfig
+      Storage.Beam.UMISStudentDetails
       Storage.Beam.ValueAddNP
       Storage.Beam.VehicleActionHistory
       Storage.Beam.VehicleConfig
@@ -1842,7 +1841,6 @@ library
       Storage.Queries.OrphanInstances.PartnerOrgConfig
       Storage.Queries.OrphanInstances.Pass
       Storage.Queries.OrphanInstances.PassCategory
-      Storage.Queries.OrphanInstances.PassDetails
       Storage.Queries.OrphanInstances.PassType
       Storage.Queries.OrphanInstances.PassVerifyTransaction
       Storage.Queries.OrphanInstances.Person
@@ -1887,7 +1885,6 @@ library
       Storage.Queries.PartnerOrgStation
       Storage.Queries.Pass
       Storage.Queries.PassCategory
-      Storage.Queries.PassDetails
       Storage.Queries.PassOrganization
       Storage.Queries.PassType
       Storage.Queries.PassVerifyTransaction
@@ -1941,6 +1938,7 @@ library
       Storage.Queries.StationsExtraInformation
       Storage.Queries.StopFare
       Storage.Queries.StopInformation
+      Storage.Queries.StudentPassDetails
       Storage.Queries.SvpJourney
       Storage.Queries.TicketBooking
       Storage.Queries.TicketBookingPeopleCategory
@@ -1952,6 +1950,7 @@ library
       Storage.Queries.TicketSubPlace
       Storage.Queries.Translations
       Storage.Queries.UiRiderConfig
+      Storage.Queries.UMISStudentDetails
       Storage.Queries.ValueAddNP
       Storage.Queries.VehicleActionHistory
       Storage.Queries.VehicleConfig

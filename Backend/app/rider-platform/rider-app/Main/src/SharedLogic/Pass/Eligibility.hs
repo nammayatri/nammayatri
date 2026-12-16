@@ -24,7 +24,6 @@ import Data.Default.Class
 import qualified Data.Text as T
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Pass as DPass
-import qualified Domain.Types.PassDetails as DPassDetails
 import qualified Domain.Types.PassType as DPassType
 import qualified Domain.Types.Person as DP
 import Kernel.Prelude
@@ -49,9 +48,7 @@ data PassEligibilityData = PassEligibilityData
     customerNammaTags :: Maybe [LYT.TagNameValueExpiry],
     aadhaarVerified :: Bool,
     enabled :: Bool,
-    blocked :: Bool,
-    verificationStatus :: Maybe DPassDetails.VerificationStatus,
-    numberOfStages :: Maybe Int
+    blocked :: Bool
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -70,9 +67,7 @@ instance Default PassEligibilityData where
         customerNammaTags = Just [],
         aadhaarVerified = False,
         enabled = True,
-        blocked = False,
-        verificationStatus = Nothing,
-        numberOfStages = Nothing
+        blocked = False
       }
 
 -- | Single source of truth for the rule input. Both the listing and the purchase
@@ -83,9 +78,8 @@ mkPassEligibilityData ::
   DP.Person ->
   DPass.Pass ->
   DPassType.PassType ->
-  Maybe DPassDetails.PassDetails ->
   PassEligibilityData
-mkPassEligibilityData person pass passType mbPassDetails =
+mkPassEligibilityData person pass passType =
   PassEligibilityData
     { passId = pass.id.getId,
       passCode = pass.code,
@@ -99,9 +93,7 @@ mkPassEligibilityData person pass passType mbPassDetails =
       customerNammaTags = Just (fromMaybe [] person.customerNammaTags),
       aadhaarVerified = person.aadhaarVerified,
       enabled = person.enabled,
-      blocked = person.blocked,
-      verificationStatus = (.verificationStatus) <$> mbPassDetails,
-      numberOfStages = (.numberOfStages) =<< mbPassDetails
+      blocked = person.blocked
     }
 
 -- | 'reason' is forward-compat for surfacing "why not eligible" UX. Today's

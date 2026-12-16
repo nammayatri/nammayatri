@@ -45,6 +45,7 @@ import qualified "this" Domain.Types.PassType
 import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.PurchasedPass
 import qualified Domain.Types.PurchasedPassPayment
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Common.UI.Issue as IssueCommon
@@ -589,7 +590,7 @@ entityHistory entityType entityId mbLimit mbOffset = do
           delta = entry.delta,
           valueBefore = entry.valueBefore,
           valueAfter = entry.valueAfter,
-          reason = entry.reason,
+          reason = textAsReceived <$> entry.reason,
           actorType = show entry.actorType,
           actorId = entry.actorId,
           createdAt = entry.createdAt
@@ -633,11 +634,11 @@ mkPassTypeItem category passType =
   API.Types.Dashboard.AppManagement.Pass.PassTypeItem
     { id = passType.id,
       passCategoryId = passType.passCategoryId,
-      passCategoryName = category.name,
-      name = passType.name,
-      catchline = passType.catchline,
-      title = passType.title,
-      description = passType.description,
+      passCategoryName = textAsReceived category.name,
+      name = textAsReceived <$> passType.name,
+      catchline = textAsReceived <$> passType.catchline,
+      title = textAsReceived passType.title,
+      description = textAsReceived <$> passType.description,
       order = passType.order,
       passEnum = passType.passEnum,
       maxPhotoChangeLimit = passType.maxPhotoChangeLimit,
@@ -649,8 +650,8 @@ mkPassCategoryItem :: Domain.Types.PassCategory.PassCategory -> API.Types.Dashbo
 mkPassCategoryItem category =
   API.Types.Dashboard.AppManagement.Pass.PassCategoryItem
     { id = category.id,
-      name = category.name,
-      description = category.description,
+      name = textAsReceived category.name,
+      description = textAsReceived category.description,
       order = category.order,
       enable = DPass.isEnabledCategory category
     }

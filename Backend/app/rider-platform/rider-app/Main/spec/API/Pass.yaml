@@ -20,26 +20,27 @@ imports:
   CumulativeOfferResp: SharedLogic.Offer
   Refunds: Lib.Payment.Domain.Types.Refunds
   RefundStatus: Kernel.External.Payment.Interface
-  VerificationStatus: Domain.Types.PassDetails
-  Value: Data.Aeson
   MediaFile: IssueManagement.Domain.Types.MediaFile
   IssueMediaUploadReq: IssueManagement.Common.UI.Issue
   IssueMediaUploadRes: IssueManagement.Common.UI.Issue
+  StudentPassDetails: Domain.Types.StudentPassDetails
+  RoutePair: Domain.Types.StudentPassDetails
+  StudentPassDetailsStatus: Domain.Types.StudentPassDetails
 
 module: Pass
 types:
   PassCategoryAPIEntity:
     id: Id PassCategory
-    name: Text
-    description: Text
+    name: TranslatedText
+    description: TranslatedText
     derive: "Show"
 
   PassTypeAPIEntity:
     id: Id PassType
-    name: Maybe Text
-    catchline: Maybe Text
-    title: Text
-    description: Maybe Text
+    name: Maybe TranslatedText
+    catchline: Maybe TranslatedText
+    title: TranslatedText
+    description: Maybe TranslatedText
     passEnum: Maybe PassEnum
     derive: "Show"
 
@@ -52,16 +53,62 @@ types:
     roundTripRecommendations: "[Int]"
     derive: "Show"
 
+  StudentPassConfigAPIEntity:
+    maxRoutePairs: Int
+    details: Maybe StudentPassDetailsAPIEntity
+    derive: "Show"
+
+  StudentPassRoutesReq:
+    passId: Id Pass
+    routePairs: "[RoutePair]"
+    derive: "Show"
+
+  StudentPassRoutesResp:
+    amount: HighPrecMoney
+    numberOfStages: Int
+    derive: "Show"
+
+  StudentPassSendOtpReq:
+    mobileNumber: Text
+
+  StudentPassVerifyOtpReq:
+    mobileNumber: Text
+    otp: Text
+
+  StudentPassVerifyOtpResp:
+    studentPassDetailsId: Id StudentPassDetails
+    derive: "Show"
+
+  StudentPassLinkStatus:
+    enum: "NOT_LINKED, LINKED_TO_YOU, LINKED_TO_OTHER"
+
+  StudentPassUMISOption:
+    optionId: Int
+    linkStatus: StudentPassLinkStatus
+    eligible: Bool
+    studentName: "Maybe !Text"
+    currentStatusOfStudent: Maybe TranslatedText
+
+  StudentPassDetailsAPIEntity:
+    id: Id StudentPassDetails
+    status: StudentPassDetailsStatus
+    studentName: "Maybe !Text"
+    instituteName: "Maybe !Text"
+    currentStatusOfStudent: Maybe TranslatedText
+    routePairs: "[RoutePair]"
+    numberOfStages: Maybe Int
+    derive: "Show"
+
   RoutePassAPIEntity:
-    sourceStopCode: Maybe Text
-    destinationStopCode: Maybe Text
-    sourceStopName: Maybe Text
-    destinationStopName: Maybe Text
+    sourceStopCode: "Maybe !Text"
+    destinationStopCode: "Maybe !Text"
+    sourceStopName: "Maybe !Text"
+    destinationStopName: "Maybe !Text"
     derive: "Show"
 
   PassCalculateFareReq:
-    sourceStopCode: Text
-    destinationStopCode: Text
+    sourceStopCode: Maybe Text
+    destinationStopCode: Maybe Text
     tripCount: Maybe Int
     validityDays: Maybe Int
     roundTrip: Maybe Bool
@@ -75,6 +122,7 @@ types:
     tripCount: Int
     validityDays: Maybe Int
     serviceTier: ServiceTierType
+    numberOfStages: Maybe Int
     derive: "Show"
 
   FrfsOverrideConfigAPIEntity:
@@ -94,7 +142,7 @@ types:
     originalAmount: HighPrecMoney
     savings: Maybe HighPrecMoney
     benefit: Maybe Benefit
-    benefitDescription: Text
+    benefitDescription: TranslatedText
     vehicleServiceTierType: "[ServiceTierType]"
     vehicleType: VehicleCategory
     maxTrips: Maybe Int
@@ -103,22 +151,18 @@ types:
     frfsCancelLimit: Maybe Int
     documentsRequired: "[PassDocumentType]"
     eligibility: Bool
-    name: Maybe Text
-    description: Maybe Text
-    code: Text
+    name: Maybe TranslatedText
+    description: Maybe TranslatedText
+    code: "!Text"
     offer: Maybe CumulativeOfferResp
     autoApply: Bool
-    minFare: Maybe HighPrecMoney
-    maxFare: Maybe HighPrecMoney
-    verificationStatus: Maybe VerificationStatus
-    formVerificationConfig: Maybe Value
-    referenceNumber: Maybe Int
     minTripsAllowingOverlap: Maybe Int
     minDaysToSuggestRenewal: Maybe Int
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: Maybe [Int]
     routePassConfig: Maybe RoutePassConfigAPIEntity
+    studentPassConfig: Maybe StudentPassConfigAPIEntity
     derive: "Show"
 
   PassInfoAPIEntity:
@@ -157,13 +201,13 @@ types:
 
   PurchasedPassAPIEntity:
     id: Id PurchasedPass
-    passNumber: Text
+    passNumber: "!Text"
     passEntity: PassDetailsAPIEntity
     tripsLeft: Maybe Int
     availableTripCount: Maybe Int
     unlimitedTripCount: Bool
     purchasedPassPaymentId: Maybe (Id PurchasedPassPayment)
-    lastVerifiedVehicleNumber: Maybe Text
+    lastVerifiedVehicleNumber: "Maybe !Text"
     isAutoVerified: Bool
     status: StatusType
     purchaseDate: Day
@@ -175,7 +219,7 @@ types:
     expiryDate: Day
     deviceMismatch: Bool
     deviceSwitchAllowed: Bool
-    profilePicture: Maybe Text
+    profilePicture: "Maybe !Text"
     passPhotoMediaId: Maybe (Id MediaFile)
     futureRenewals: [PurchasedPassTransactionAPIEntity]
     overlappingPasses: [PurchasedPassTransactionAPIEntity]
@@ -193,7 +237,7 @@ types:
     id: Id Refunds
     amount: HighPrecMoney
     status: RefundStatus
-    arn: Maybe Text
+    arn: "Maybe !Text"
     completedAt: Maybe UTCTime
     updatedAt: UTCTime
     createdAt: UTCTime
@@ -202,8 +246,8 @@ types:
   PurchasedPassTransactionAPIEntity:
     id: Id PurchasedPassPayment
     purchasedPassPaymentId: Id PurchasedPassPayment
-    passName: Maybe Text
-    passCode: Text
+    passName: Maybe TranslatedText
+    passCode: "!Text"
     createdAt: UTCTime
     startDate: Day
     endDate: Day
@@ -393,3 +437,57 @@ apis:
         type: SetPassPrefSrcAndDestReq
       response:
         type: APISuccess
+
+  - POST:
+      endpoint: /studentPass/getFare
+      auth: TokenAuth
+      request:
+        type: StudentPassRoutesReq
+      response:
+        type: StudentPassRoutesResp
+
+  - POST:
+      endpoint: /studentPass/{studentPassDetailsId}/routes
+      auth: TokenAuth
+      params:
+        studentPassDetailsId: Id StudentPassDetails
+      request:
+        type: StudentPassRoutesReq
+      response:
+        type: StudentPassRoutesResp
+
+  - POST:
+      endpoint: /studentPass/sendOtp
+      auth: TokenAuth
+      request:
+        type: StudentPassSendOtpReq
+      response:
+        type: APISuccess
+
+  - POST:
+      endpoint: /studentPass/verifyOtp
+      auth: TokenAuth
+      request:
+        type: StudentPassVerifyOtpReq
+      response:
+        type: StudentPassVerifyOtpResp
+
+  - POST:
+      endpoint: /studentPass/{studentPassDetailsId}/umisRecords
+      auth: TokenAuth
+      params:
+        studentPassDetailsId: Id StudentPassDetails
+      query:
+        passId: Id Pass
+      response:
+        type: "[StudentPassUMISOption]"
+
+  - POST:
+      endpoint: /studentPass/{studentPassDetailsId}/confirm/{optionId}
+      auth: TokenAuth
+      params:
+        studentPassDetailsId: Id StudentPassDetails
+        optionId: Int
+      response:
+        type: APISuccess
+

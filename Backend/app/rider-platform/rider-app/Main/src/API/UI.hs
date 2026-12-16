@@ -36,7 +36,6 @@ import qualified API.Action.UI.NyRegularSubscription as NYRegular
 import qualified API.Action.UI.Offers as Offers
 import qualified API.Action.UI.OpenMeter as OpenMeter
 import qualified API.Action.UI.PartnerBookingStatement as PartnerBookingStatement
-import qualified API.Action.UI.PassDetails as PassDetails
 import qualified API.Action.UI.PickupInstructions as PickupInstructions
 import qualified API.Action.UI.Places as Places
 import qualified API.Action.UI.PolicyDocument as PolicyDocument
@@ -215,7 +214,6 @@ type API =
            :<|> ParkingBooking.API
            :<|> Dispatcher.API
            :<|> PartnerBookingStatement.API
-           :<|> PassDetails.API
            :<|> ShuttleInterest.API
            :<|> ChangeServiceTier.API
            :<|> AddBaggage.API
@@ -361,7 +359,6 @@ handler =
     :<|> ParkingBooking.handler
     :<|> Dispatcher.handler
     :<|> PartnerBookingStatement.handler
-    :<|> PassDetails.handler
     :<|> ShuttleInterest.handler
     :<|> ChangeServiceTier.handler
     :<|> AddBaggage.handler

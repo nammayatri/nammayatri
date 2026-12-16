@@ -18,8 +18,6 @@ PassOrganization:
     createdAt: UTCTime
     updatedAt: UTCTime
     passEnum: PassEnum
-    depotPersonId: Maybe (Id Person)
-    depotId: Maybe Text
     # Corporate shuttle: the work-email domains (lower-case, e.g. acme.example) whose verified employees belong to this
     # organisation. Empty for every non-corporate organisation (student / regular pass).
     emailDomains: "[Text]"
@@ -33,7 +31,6 @@ PassOrganization:
   constraints:
     id: PrimaryKey
     personId: SecondaryKey
-    depotPersonId: SecondaryKey
 
   # nullable column (no backfill for the existing organisations); NULL reads as no domains
   beamType:
@@ -59,10 +56,6 @@ PassOrganization:
       kvFunction: findOneWithKV
       where: personId
 
-    findByDepotPersonId:
-      kvFunction: findAllWithKV
-      where: depotPersonId
-
     findByMerchantOperatingCityIdAndPassEnum:
       kvFunction: findAllWithKV
       where:
@@ -87,12 +80,6 @@ PassOrganization:
       kvFunction: updateWithKV
       params: [officeLat, officeLon, updatedAt]
       where: id
-
-    updateDepotAssignment:
-      kvFunction: updateWithKV
-      params: [depotPersonId, depotId, updatedAt]
-      where:
-        in: [id]
 
   extraIndexes:
     - columns: [merchantOperatingCityId, name, passEnum]

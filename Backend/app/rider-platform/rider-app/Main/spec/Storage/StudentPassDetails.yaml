@@ -1,0 +1,155 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  UTCTime: Data.Time
+  Value: Data.Aeson
+  LatLong: Kernel.External.Maps.Types
+  EncryptedHashedField: Kernel.External.Encryption
+  DbHash: Kernel.External.Encryption
+
+StudentPassDetails:
+  tableName: student_pass_details
+
+  types:
+    StudentPassDetailsStatus:
+      enum: "OTP_VERIFIED, UMIS_NOT_FOUND, LINKED, INELIGIBLE"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+
+    RoutePair:
+      srcStopName: Text
+      srcStopId: Text
+      destStopName: Text
+      destStopId: Text
+      srcLatLong: Maybe LatLong
+      destLatLong: Maybe LatLong
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <StudentPassDetailsStatus>
+    - Custom Kernel.Utils.TH.mkHttpInstancesForEnum <StudentPassDetailsStatus>
+
+  fields:
+    id: Id StudentPassDetails
+    personId: Id Person
+    mobileNumber: EncryptedHashedField e Text
+    lookupStatus: StudentPassDetailsStatus
+    umisStudentDetailsId: Maybe (Id UMISStudentDetails)
+    routePairs: "[RoutePair]"
+    applicableRouteIds: "Maybe [Text]"
+    numberOfStages: Maybe Int
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  beamType:
+    routePairs: Maybe Value
+
+  fromTType:
+    routePairs: |-
+      fromMaybe [] ((\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< routePairs)|E
+
+  toTType:
+    routePairs: Just (Kernel.Prelude.toJSON routePairs)|E
+
+  constraints:
+    id: PrimaryKey
+    personId: SecondaryKey
+    umisStudentDetailsId: SecondaryKey
+
+  sqlType:
+    routePairs: jsonb
+    lookupStatus: text
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+
+    findByPersonId:
+      kvFunction: findOneWithKV
+      where: personId
+
+    findByUmisStudentDetailsId:
+      kvFunction: findOneWithKV
+      where: umisStudentDetailsId
+
+  extraIndexes:
+    - columns: [personId]
+      unique: true
+    - columns: [umisStudentDetailsId]
+      unique: true
+
+  extraOperations:
+    - GENERATE_INDEXES
+    - NO_DEFAULT_INDEXES
+
+  excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]
+
+# One row per UMIS record a person has confirmed; deleted when no one links it.
+UMISStudentDetails:
+  tableName: umis_student_details
+
+  fields:
+    id: Id UMISStudentDetails
+    recordHash: DbHash
+    studentName: Maybe Text
+    gender: Maybe Text
+    emailId: Maybe (EncryptedHashedField e Text)
+    communicationPostalAddress: Maybe Text
+    communicationAddressDistrict: Maybe Text
+    communicationAddressVillage: Maybe Text
+    currentStatusOfStudent: Maybe Text
+    instituteId: Maybe Text
+    instituteName: Maybe Text
+    academicYearOfJoining: Maybe Text
+    lastFetchedAt: UTCTime
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  beamFields:
+    emailId:
+      emailIdEncrypted: Maybe Text
+      emailIdHash: Maybe DbHash
+
+  fromTType:
+    emailId: EncryptedHashed <$> (Encrypted <$> emailIdEncrypted) <*> emailIdHash|E
+
+  toTType:
+    emailIdEncrypted: (emailId <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
+    emailIdHash: (emailId <&> Kernel.External.Encryption.hash)|E
+
+  constraints:
+    id: PrimaryKey
+    recordHash: SecondaryKey
+
+  sqlType:
+    recordHash: bytea
+    emailIdEncrypted: character varying(255)
+    emailIdHash: bytea
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+
+    findByRecordHash:
+      kvFunction: findOneWithKV
+      where: recordHash
+
+    deleteById:
+      kvFunction: deleteWithKV
+      where: id
+
+  extraIndexes:
+    - columns: [recordHash]
+      unique: true
+
+  extraOperations:
+    - GENERATE_INDEXES
+    - NO_DEFAULT_INDEXES
+
+  excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]

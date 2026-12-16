@@ -117,3 +117,46 @@ entryPricing (PassTicketBenefit config) = Just config.pricing
 
 firstEntry :: OverrideBenefitConfig -> Maybe OverrideBenefitEntry
 firstEntry config = listToMaybe config.overrideBenefits
+
+data PassExtraConfig
+  = StudentPass StudentPassConfig
+  deriving (Generic, Show, Eq, ToSchema)
+
+data StudentPassConfig = StudentPassConfig
+  { stageFarePolicyId :: Text,
+    maxRoutePairs :: Int,
+    allowedStudentStatuses :: [Text],
+    distanceThresholdMeters :: Int,
+    minMatchingStops :: Int
+  }
+  deriving (Generic, Show, Eq, ToSchema)
+
+instance FromJSON PassExtraConfig where
+  parseJSON = genericParseJSON constructorsWithSnakeCase {tagSingleConstructors = True}
+
+instance ToJSON PassExtraConfig where
+  toJSON = genericToJSON constructorsWithSnakeCase {tagSingleConstructors = True}
+
+instance FromJSON StudentPassConfig where
+  parseJSON = genericParseJSON constructorsWithSnakeCase
+
+instance ToJSON StudentPassConfig where
+  toJSON = genericToJSON constructorsWithSnakeCase
+
+extraStudentPassConfig :: PassExtraConfig -> Maybe StudentPassConfig
+extraStudentPassConfig (StudentPass config) = Just config
+
+passExtraConfigErrors :: PassExtraConfig -> [Text]
+passExtraConfigErrors (StudentPass config) = studentPassConfigErrors config
+
+studentPassConfigErrors :: StudentPassConfig -> [Text]
+studentPassConfigErrors config =
+  [msg | (bad, msg) <- checks, bad]
+  where
+    checks =
+      [ (config.stageFarePolicyId == "", "stage_fare_policy_id is empty"),
+        (config.maxRoutePairs <= 0, "max_route_pairs must be positive"),
+        (null config.allowedStudentStatuses, "allowed_student_statuses is empty"),
+        (config.distanceThresholdMeters <= 0, "distance_threshold_meters must be positive"),
+        (config.minMatchingStops <= 0, "min_matching_stops must be positive")
+      ]
