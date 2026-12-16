@@ -443,7 +443,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
     processEndRidePrepaidSubscription mbFinanceFleetOwnerId fare mbVC expiredPurchases = do
       case mbFinanceFleetOwnerId of
         Just fleetOwnerId -> do
-          Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey fleetOwnerId.getId) 10 10 50000 $ do
+          Redis.withWaitAndMasterCloudLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey fleetOwnerId.getId) 10 10 50000 $ do
             revenueAmount <- getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC
             mbMetadata <- mkRideDebitAllocationMetadata counterpartyFleetOwner fleetOwnerId.getId DSP.FLEET_OWNER fare mbVC
             _ <-
@@ -476,7 +476,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                     }
             finalizeDeferredExpiry expiredPurchases fleetOwnerId.getId DSP.FLEET_OWNER mbVC
         Nothing -> do
-          Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ride.driverId.getId) 10 10 50000 $ do
+          Redis.withWaitAndMasterCloudLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ride.driverId.getId) 10 10 50000 $ do
             revenueAmount <- getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC
             mbMetadata <- mkRideDebitAllocationMetadata counterpartyDriver ride.driverId.getId DSP.DRIVER fare mbVC
             newBalance <-

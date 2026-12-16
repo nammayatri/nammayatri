@@ -978,7 +978,7 @@ planSuspendGeneric serviceName isDashboard (driverId, _merchantId, merchantOpCit
   case autoPayStatusAndDplan of
     (Just DI.ACTIVE, Just driverPlan) -> do
       mandate <- validateActiveMandateExists driverId driverPlan
-      Redis.whenWithLockRedis (DF.mandateProcessingLockKey mandate.id.getId) 60 $ do
+      Redis.whenWithMasterCloudLockRedis (DF.mandateProcessingLockKey mandate.id.getId) 60 $ do
         QM.updateStatus DM.INACTIVE mandate.id
         QDPlan.updatePaymentModeByDriverIdAndServiceName MANUAL (cast driverPlan.driverId) serviceName
         updateSubscriptionStatus serviceName (driverId, _merchantId, merchantOpCityId) (Just DI.SUSPENDED) Nothing
@@ -997,7 +997,7 @@ planResumeGeneric serviceName (driverId, _merchantId, _merchantOpCityId) = do
   case autoPayStatusAndDplan of
     (Just DI.SUSPENDED, Just driverPlan) -> do
       mandate <- validateInActiveMandateExists driverId driverPlan
-      Redis.whenWithLockRedis (DF.mandateProcessingLockKey mandate.id.getId) 60 $ do
+      Redis.whenWithMasterCloudLockRedis (DF.mandateProcessingLockKey mandate.id.getId) 60 $ do
         QM.updateStatus DM.ACTIVE mandate.id
         QDPlan.updateMandateSetupDateByDriverIdAndServiceName (Just now) (cast driverPlan.driverId) serviceName
         QDPlan.updatePaymentModeByDriverIdAndServiceName AUTOPAY (cast driverPlan.driverId) serviceName

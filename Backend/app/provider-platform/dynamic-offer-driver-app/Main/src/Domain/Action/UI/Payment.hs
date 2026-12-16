@@ -57,7 +57,7 @@ import qualified Domain.Types.WalletTransaction as DWT
 import qualified Domain.Types.WebhookExtra as WT
 import Environment
 import Kernel.Beam.Functions (runInMasterDb)
-import Kernel.Beam.Functions as B (runInReplica)
+import Kernel.Beam.Functions as B (runInMasterDb, runInReplica)
 import Kernel.External.Encryption
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import qualified Kernel.External.Payment.Interface as DPayments
@@ -246,7 +246,7 @@ getStatus (personId, merchantId, merchantOperatingCityId) paymentOrderId = do
       when (order.entityName == Just DPayment.DRIVER_WALLET_TOPUP) $ do
         mbTransfer <- QTransfer.findByReference walletReferenceTopup order.id.getId
         when (any ((/= DTransfer.SUCCEEDED) . (.status)) mbTransfer) $ do
-          driver <- B.runInReplica $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
+          driver <- B.runInMasterDb $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
           processWalletTopupWebhook driver order Payment.CHARGED
       paymentReferences <- DPayment.fetchPaymentSupportReferences order
       return $
@@ -282,7 +282,7 @@ getStatus (personId, merchantId, merchantOperatingCityId) paymentOrderId = do
       serviceConfig <-
         CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOperatingCityId Nothing serviceName
           >>= fromMaybeM (NoSubscriptionConfigForService merchantOperatingCityId.getId $ show serviceName)
-      driver <- B.runInReplica $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
+      driver <- B.runInMasterDb $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
       -- Wallet topup uses AirportReachargeService (separate Juspay account); STCL uses MembershipPaymentService; otherwise use the service config's payment service name
       paymentServiceName <-
         if isWalletTopupOrder
@@ -434,7 +434,7 @@ juspayWebhookHandler merchantShortId mbOpCity mbServiceName authData value = do
       mbSubscriptionPurchase <- QSP.findByPaymentOrderId (cast order.id)
       case mbSubscriptionPurchase of
         Just subscriptionPurchase -> do
-          driver <- B.runInReplica $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
+          driver <- B.runInMasterDb $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
           logDebug $ "Webhook Response Status: " <> show transactionStatus <> " Payer Vpa: " <> show payerVpa <> " OrderId: " <> show orderShortId
           when (order.status /= Payment.CHARGED || order.status == transactionStatus) $ do
             unless (transactionStatus /= Payment.CHARGED) $ processSubscriptionPurchasePayment merchantId driver subscriptionPurchase
@@ -445,7 +445,7 @@ juspayWebhookHandler merchantShortId mbOpCity mbServiceName authData value = do
           -- throws when no SubscriptionConfig row exists for the merchant operating city).
           if order.entityName == Just DPayment.PAYOUT_REGISTRATION
             then do
-              driver <- B.runInReplica $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
+              driver <- B.runInMasterDb $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
               let mbVpa = payerVpa <|> ((.payerVpa) =<< upi)
               -- Legacy path: pre-auto-refund Juspay merchants emit CHARGED on the registration ₹2.
               when (transactionStatus == Payment.CHARGED) $ do
@@ -530,7 +530,7 @@ juspayWebhookHandler merchantShortId mbOpCity mbServiceName authData value = do
       notification <- QNTF.findByShortId notificationId >>= fromMaybeM (InternalError "notification not found")
       let driverFeeId = notification.driverFeeId
       driverFee <- QDF.findById driverFeeId >>= fromMaybeM (DriverFeeNotFound driverFeeId.getId)
-      driver <- B.runInReplica $ QP.findById driverFee.driverId >>= fromMaybeM (PersonDoesNotExist driverFee.driverId.getId)
+      driver <- B.runInMasterDb $ QP.findById driverFee.driverId >>= fromMaybeM (PersonDoesNotExist driverFee.driverId.getId)
       processNotification driver.merchantOperatingCityId notification notificationStatus responseCode responseMessage driverFee driver True
     Payment.BadStatusResp -> pure ()
   pure Ack
@@ -548,7 +548,7 @@ juspayWebhookHandler merchantShortId mbOpCity mbServiceName authData value = do
       let firstInvoice = listToMaybe invoices'
       let mbServiceName' = firstInvoice <&> (.serviceName)
       let serviceName' = fromMaybe DP.YATRI_SUBSCRIPTION mbServiceName'
-      driver <- B.runInReplica $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
+      driver <- B.runInMasterDb $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
       serviceConfig <-
         CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName driver.merchantOperatingCityId Nothing serviceName'
           >>= fromMaybeM (InternalError $ "No subscription config found" <> show serviceName')
@@ -678,10 +678,10 @@ processPayment merchantId driver orderId sendNotification (serviceName, subsConf
   let mbInvoice = listToMaybe invoices
   let driverFeeIds = (.driverFeeId) <$> invoices
       postpaidFeeInvoiceOn = serviceName == DP.YATRI_SUBSCRIPTION && fromMaybe False (transporterConfig.invoiceConfig >>= (.enablePostpaidFeeInvoice))
-  outerLockRes <- Redis.whenWithLockRedisAndReturnValue (paymentProcessingLockKey driver.id.getId) 60 $ do
+  outerLockRes <- Redis.whenWithMasterCloudLockRedisAndReturnValue (paymentProcessingLockKey driver.id.getId) 60 $ do
     when ((mbInvoice <&> (.paymentMode)) == Just INV.AUTOPAY_INVOICE && (mbInvoice <&> (.invoiceStatus)) == Just INV.ACTIVE_INVOICE) $ do
       maybe (pure ()) (QDF.updateAutopayPaymentStageById (Just EXECUTION_SUCCESS) (Just now)) (mbInvoice <&> (.driverFeeId))
-    innerLockRes <- Redis.whenWithLockRedisAndReturnValue (DADriver.mkPayoutLockKeyByDriverAndService driver.id serviceName) 60 $ do
+    innerLockRes <- Redis.whenWithMasterCloudLockRedisAndReturnValue (DADriver.mkPayoutLockKeyByDriverAndService driver.id serviceName) 60 $ do
       driverFees <- QDF.findAllByDriverFeeIds driverFeeIds
       let nonClearedDriverFees = filter (\df -> df.status /= CLEARED) driverFees
       nowUtc <- getCurrentTime
@@ -730,7 +730,7 @@ processNonClearedDriverFees ::
   m ()
 processNonClearedDriverFees merchantId person driverFee = do
   when (driverFee.feeType == PREPAID_RECHARGE) $
-    Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey person.id.getId) 10 10 50000 $ do
+    Redis.withWaitAndMasterCloudLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey person.id.getId) 10 10 50000 $ do
       _ <- updatePrepaidBalanceAndExpiry merchantId person driverFee
       pure ()
 
@@ -753,7 +753,7 @@ processSubscriptionPurchasePayment ::
   m ()
 processSubscriptionPurchasePayment merchantId person subscriptionPurchase = do
   when (subscriptionPurchase.status == DSP.PENDING) $
-    Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey person.id.getId) 10 10 50000 $ do
+    Redis.withWaitAndMasterCloudLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey person.id.getId) 10 10 50000 $ do
       latestPurchase <-
         QSP.findByPrimaryKey subscriptionPurchase.id
           >>= fromMaybeM (InternalError $ "Subscription purchase not found: " <> subscriptionPurchase.id.getId)
@@ -1078,7 +1078,7 @@ pdnNotificationStatus (_, merchantId, opCity) notificationId = do
   pdnNotification <- QNTF.findById notificationId >>= fromMaybeM (InternalError $ "No Notification Sent With Id" <> notificationId.getId)
   let driverFeeId = pdnNotification.driverFeeId
   driverFee <- QDF.findById driverFeeId >>= fromMaybeM (DriverFeeNotFound driverFeeId.getId)
-  driver <- B.runInReplica $ QP.findById driverFee.driverId >>= fromMaybeM (PersonDoesNotExist driverFee.driverId.getId)
+  driver <- B.runInMasterDb $ QP.findById driverFee.driverId >>= fromMaybeM (PersonDoesNotExist driverFee.driverId.getId)
   subscriptionConfig <-
     CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName opCity Nothing driverFee.serviceName
       >>= fromMaybeM (NoSubscriptionConfigForService opCity.getId $ show driverFee.serviceName)
@@ -1175,10 +1175,10 @@ processMandate (serviceName, subsConfig) (driverId, merchantId, merchantOpCityId
         mData <- mkMandate currency payerApp payerAppName mandatePaymentFlow
         QM.create mData
         return mData
-  driver <- B.runInReplica $ QP.findById driverId >>= fromMaybeM (PersonDoesNotExist driverId.getId)
+  driver <- B.runInMasterDb $ QP.findById driverId >>= fromMaybeM (PersonDoesNotExist driverId.getId)
   let isWebhookEventEnabled = WT.MANDATE `elem` subsConfig.eventsEnabledForWebhook
   when (mandateStatus == Payment.ACTIVE) $ do
-    Redis.withWaitAndLockRedisWithTimeout (mandateProcessingLockKey driverId.getId) 60 60 50000 $ do
+    Redis.withWaitAndMasterCloudLockRedisWithTimeout (mandateProcessingLockKey driverId.getId) 60 60 50000 $ do
       --- do not update payer vpa from euler for older active mandates also we update only when autopayStatus not suspended because on suspend we make the mandate inactive in table
       (autoPayStatus, mbDriverPlan) <- ADPlan.getSubcriptionStatusWithPlan serviceName driverId
       let toUpdatePayerVpa = checkToUpdatePayerVpa mbExistingMandate autoPayStatus
@@ -1195,7 +1195,7 @@ processMandate (serviceName, subsConfig) (driverId, merchantId, merchantOpCityId
       when (serviceName == DP.YATRI_SUBSCRIPTION) $ QDI.updatPayerVpa payerVpa' (cast driverId)
       when (isWebhookEventEnabled) $ callWebhookInFork driver mandateData
   when (mandateStatus `elem` [Payment.REVOKED, Payment.FAILURE, Payment.EXPIRED, Payment.PAUSED]) $ do
-    Redis.withWaitAndLockRedisWithTimeout (mandateProcessingLockKey driverId.getId) 60 60 50000 $ do
+    Redis.withWaitAndMasterCloudLockRedisWithTimeout (mandateProcessingLockKey driverId.getId) 60 60 50000 $ do
       QM.updateMandateDetails mandateId DM.INACTIVE Nothing payerApp Nothing mandatePaymentFlow --- should we store driver Id in mandate table ?
       mbDriverPlan <- QDP.findByMandateIdAndServiceName (Just mandateId) serviceName
       case mbDriverPlan of
