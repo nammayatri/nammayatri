@@ -187,3 +187,4 @@ tests:
       - tasty
       - tasty-hunit
       - base16-bytestring
+      - http-client
