@@ -913,7 +913,7 @@ validateRefundComponents rideId booking comps = do
     -- Compare at currency precision: the app only ever sees cent-rounded totals (PriceAPIEntity
     -- rounds at serialization) and echoes them back, so a raw comparison spuriously rejects a
     -- full-component refund whenever the true cap rounds up (e.g. cap 25.7953 shown as 25.80).
-    when (roundAmountByCurrency' booking.estimatedFare.currency (already + requested) > roundAmountByCurrency' booking.estimatedFare.currency cap) $
+    when (roundAmountByCurrency booking.estimatedFare.currency (already + requested) > roundAmountByCurrency booking.estimatedFare.currency cap) $
       throwError
         ( InvalidRequest $
             "Refund for " <> show c.component <> " (already " <> show already <> " + requested " <> show requested
@@ -1070,7 +1070,8 @@ getPaymentGetDueAmount ::
 getPaymentGetDueAmount (mbPersonId, _) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  SPayment.getDuesForPerson person
+  duesResp <- SPayment.getDuesForPerson person
+  pure $ maybe duesResp (`roundPriceByCurrency` duesResp) duesResp.currency
 
 -- | SIMPLIFIED: Clear pending dues by creating NEW payment order and DEBT_SETTLEMENT invoice
 -- Creates a new order for the total due amount and settles parent invoices on success
@@ -1085,7 +1086,8 @@ postPaymentClearDues (mbPersonId, _merchantId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   duesResp <- SPayment.getDuesForPerson person
-  when (duesResp.totalDueAmount <= 0 || null duesResp.rides) $
+  duesPaymentService <- TPayment.resolvePaymentServiceByMode (.createPaymentIntent) person.merchantOperatingCityId Nothing
+  when (maybe True (\currency -> not (PaymentInterface.isChargeableAmount duesPaymentService currency duesResp.totalDueAmount)) duesResp.currency || null duesResp.rides) $
     throwError $ InvalidRequest "No pending dues to clear"
   paymentMethodId <- case req.paymentMethodId of
     Just pmId ->

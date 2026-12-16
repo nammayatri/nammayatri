@@ -87,6 +87,7 @@ instance Constructor c => GConstructorName (C1 c f) where
 -- a translation key through the app's "Storage.CachedQueries.Translations"; a string literal does
 -- not fit it. It is sent as the same plain string as 'Text'.
 newtype TranslatedText = TranslatedText Text
+  deriving stock (Generic)
   deriving newtype (Show, Eq, ToJSON, FromJSON, ToSchema)
 
 translatedTextToText :: TranslatedText -> Text

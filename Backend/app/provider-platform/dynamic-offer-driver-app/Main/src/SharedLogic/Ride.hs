@@ -641,9 +641,9 @@ mkOfferFareSplit driver booking = case booking.discountAmount of
           Notify.OfferFareSplit
             { title = translated (fareSplitKey TK.SplitTitle) "Collect your fare in 2 steps",
               subtitle = translated (fareSplitKey TK.SplitSubtitle) "This ride includes a customer discount",
-              customerAmount = roundAmountByCurrency' booking.currency (max 0 (booking.estimatedFare - discount)),
+              customerAmount = roundAmountByCurrency booking.currency (max 0 (booking.estimatedFare - discount)),
               customerLabel = translated (fareSplitKey TK.FromCustomer) "from customer",
-              boothAmount = roundAmountByCurrency' booking.currency discount,
+              boothAmount = roundAmountByCurrency booking.currency discount,
               boothLabel = translated (fareSplitKey TK.FromBooth) "from the airport booth",
               currency = booking.currency
             }

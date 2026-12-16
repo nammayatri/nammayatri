@@ -29,12 +29,11 @@ import Data.Time.Format.ISO8601 (iso8601ParseM)
 import Domain.Types.Invoice (InvoiceType)
 import Kernel.External.Types (Language)
 import Kernel.Prelude
-import Kernel.Types.Common (Currency (..), HighPrecMoney)
+import Kernel.Types.Common (Currency (..), HighPrecMoney, highPrecMoneyToText, roundPriceByCurrency)
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as FITxn
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.Finance.Invoice.Interface (InvoiceLineItem (..), ItemType (..), LineItemDescription)
 import Lib.Finance.Utils.GstBreakdown (mkComponentRateFromTxn)
-import Text.Printf (printf)
 
 data InvoiceContext = InvoiceContext
   { invoiceNumber :: Text,
@@ -181,12 +180,13 @@ buildTemplateChecked paramVars tmpl = stripResiduals (buildTemplate paramVars tm
                       let (tailCleaned, tailLeftovers) = stripResiduals (T.drop 2 closing)
                        in (before <> tailCleaned, key : tailLeftovers)
 
--- | Format every leaf for display: Number → @"%.2f"@; ISO8601 String →
--- @"%d.%m.%Y"@; other String → HTML-escaped; Null → @""@; Bool → @"true"@\/@"false"@.
+-- | Format every leaf for display: Number → its exact decimal value, unformatted (amounts are rounded by
+-- currency on the typed context before they get here); ISO8601 String → @"%d.%m.%Y"@; other String → HTML-escaped;
+-- Null → @""@; Bool → @"true"@\/@"false"@.
 cleanJson :: DT.TimeZone -> A.Value -> A.Value
 cleanJson tz = go
   where
-    go (A.Number n) = A.String (T.pack (printf "%.2f" (realToFrac n :: Double)))
+    go (A.Number n) = A.String (highPrecMoneyToText (realToFrac n))
     go (A.String s) = case iso8601ParseM (T.unpack s) :: Maybe UTCTime of
       Just utc -> A.String (T.pack (DT.formatTime DT.defaultTimeLocale "%d.%m.%Y" (DT.utcToLocalTime tz utc)))
       Nothing -> A.String (escHtml s)
@@ -240,64 +240,65 @@ data BuildInvoiceContextInput = BuildInvoiceContextInput
 
 buildInvoiceContext :: BuildInvoiceContextInput -> InvoiceContext
 buildInvoiceContext BuildInvoiceContextInput {..} =
-  InvoiceContext
-    { invoiceNumber = invoice.invoiceNumber,
-      referenceInvoiceNumber = invoice.referenceInvoiceNumber,
-      issuedAt = invoice.issuedAt,
-      dueAt = invoice.dueAt,
-      invoiceType = invoice.invoiceType,
-      language = language,
-      currency = invoice.currency,
-      currencyCode = currencyText invoice.currency,
-      merchantId = invoice.merchantId,
-      merchantShortId = invoice.merchantId,
-      paymentMode = paymentModeUpper mbPaymentMode,
-      hasAdjustments = containsAdjustments lineItems,
-      issuedToName = invoice.issuedToName,
-      issuedToAddress = invoice.issuedToAddress,
-      issuedToGstin = invoice.issuedToGstin,
-      supplierName = invoice.supplierName,
-      supplierAddress = invoice.supplierAddress,
-      supplierGSTIN = invoice.supplierGSTIN,
-      supplierTaxNo = invoice.supplierTaxNo,
-      issuedByName = invoice.issuedByName,
-      issuedByAddress = invoice.issuedByAddress,
-      merchantGstin = invoice.merchantGstin,
-      sellerTradeName = sellerTradeName,
-      mbRecipientBusinessId = mbRecipientBusinessId,
-      mbSellerBusinessId = mbSellerBusinessId,
-      mbSellerVatNumber = mbSellerVatNumber,
-      logoUrl = logoUrl,
-      appName = appName,
-      periodStart = invoice.periodStart,
-      periodEnd = invoice.periodEnd,
-      taxTxnRate = mbTaxTxn >>= (.taxRate),
-      taxTxnGstRate = (.gstRate) <$> mbTaxTxn,
-      taxTxnCgstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.cgstAmount)),
-      taxTxnSgstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.sgstAmount)),
-      taxTxnIgstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.igstAmount)),
-      cardBrand = mbCardBrand,
-      cardLastFour = mbCardLastFour,
-      subtotal = invoice.subtotal,
-      totalAmount = invoice.totalAmount,
-      igstAmount = (.igstAmount) <$> mbTaxTxn,
-      cgstAmount = (.cgstAmount) <$> mbTaxTxn,
-      sgstAmount = (.sgstAmount) <$> mbTaxTxn,
-      igstRate = (\txn -> if txn.igstAmount > 0 then txn.taxRate else Nothing) =<< mbTaxTxn,
-      cgstRate = (\txn -> if txn.cgstAmount > 0 then (/ 2) <$> txn.taxRate else Nothing) =<< mbTaxTxn,
-      sgstRate = (\txn -> if txn.sgstAmount > 0 then (/ 2) <$> txn.taxRate else Nothing) =<< mbTaxTxn,
-      qrImageDataUri = qrImageDataUri,
-      reverseCharge = reverseCharge,
-      ecoName = ecoName,
-      ecoAddress = ecoAddress,
-      ecoGstin = ecoGstin,
-      hsnSacCode = hsnSacCode,
-      placeOfSupply = invoice.placeOfSupply,
-      categoryOfServices = categoryOfServices,
-      signatureImageUrl = signatureImageUrl,
-      cityState = cityState,
-      lineItems = stampLanguage language (attachTaxToFares lineItems)
-    }
+  roundPriceByCurrency invoice.currency $
+    InvoiceContext
+      { invoiceNumber = invoice.invoiceNumber,
+        referenceInvoiceNumber = invoice.referenceInvoiceNumber,
+        issuedAt = invoice.issuedAt,
+        dueAt = invoice.dueAt,
+        invoiceType = invoice.invoiceType,
+        language = language,
+        currency = invoice.currency,
+        currencyCode = currencyText invoice.currency,
+        merchantId = invoice.merchantId,
+        merchantShortId = invoice.merchantId,
+        paymentMode = paymentModeUpper mbPaymentMode,
+        hasAdjustments = containsAdjustments lineItems,
+        issuedToName = invoice.issuedToName,
+        issuedToAddress = invoice.issuedToAddress,
+        issuedToGstin = invoice.issuedToGstin,
+        supplierName = invoice.supplierName,
+        supplierAddress = invoice.supplierAddress,
+        supplierGSTIN = invoice.supplierGSTIN,
+        supplierTaxNo = invoice.supplierTaxNo,
+        issuedByName = invoice.issuedByName,
+        issuedByAddress = invoice.issuedByAddress,
+        merchantGstin = invoice.merchantGstin,
+        sellerTradeName = sellerTradeName,
+        mbRecipientBusinessId = mbRecipientBusinessId,
+        mbSellerBusinessId = mbSellerBusinessId,
+        mbSellerVatNumber = mbSellerVatNumber,
+        logoUrl = logoUrl,
+        appName = appName,
+        periodStart = invoice.periodStart,
+        periodEnd = invoice.periodEnd,
+        taxTxnRate = mbTaxTxn >>= (.taxRate),
+        taxTxnGstRate = (.gstRate) <$> mbTaxTxn,
+        taxTxnCgstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.cgstAmount)),
+        taxTxnSgstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.sgstAmount)),
+        taxTxnIgstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.igstAmount)),
+        cardBrand = mbCardBrand,
+        cardLastFour = mbCardLastFour,
+        subtotal = invoice.subtotal,
+        totalAmount = invoice.totalAmount,
+        igstAmount = (.igstAmount) <$> mbTaxTxn,
+        cgstAmount = (.cgstAmount) <$> mbTaxTxn,
+        sgstAmount = (.sgstAmount) <$> mbTaxTxn,
+        igstRate = (\txn -> if txn.igstAmount > 0 then txn.taxRate else Nothing) =<< mbTaxTxn,
+        cgstRate = (\txn -> if txn.cgstAmount > 0 then (/ 2) <$> txn.taxRate else Nothing) =<< mbTaxTxn,
+        sgstRate = (\txn -> if txn.sgstAmount > 0 then (/ 2) <$> txn.taxRate else Nothing) =<< mbTaxTxn,
+        qrImageDataUri = qrImageDataUri,
+        reverseCharge = reverseCharge,
+        ecoName = ecoName,
+        ecoAddress = ecoAddress,
+        ecoGstin = ecoGstin,
+        hsnSacCode = hsnSacCode,
+        placeOfSupply = invoice.placeOfSupply,
+        categoryOfServices = categoryOfServices,
+        signatureImageUrl = signatureImageUrl,
+        cityState = cityState,
+        lineItems = stampLanguage language (attachTaxToFares lineItems)
+      }
   where
     currencyText :: Currency -> Text
     currencyText EUR = "EUR"

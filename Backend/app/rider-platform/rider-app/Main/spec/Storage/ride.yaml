@@ -177,7 +177,7 @@ Ride:
     driverRating: numeric(10,2)
     endOdometerReading: double precision
     vehicleAge: int
-    fare: numeric(30,2)
+    fare: numeric(30,2) # numeric
     id: character(36)
     merchantId: character(36)
     merchantOperatingCityId: character(36)
@@ -185,7 +185,7 @@ Ride:
     rideRating: bigint
     startOdometerReading: double precision
     status: character varying(255)
-    totalFare: numeric(30,2)
+    totalFare: numeric(30,2) # numeric
     currency: character varying(255)
     trackingUrl: character varying(255)
     traveledDistance: numeric(30,2)
@@ -195,10 +195,15 @@ Ride:
     vehicleVariant: character varying(60)
     driverNumberHash: bytea
     driverAlternateNumberHash: bytea
-    tipAmount: numeric(30,2)
-    collectedFare: numeric(30,2)
-    collectedFareDiscount: numeric(30,2)
+    tipAmount: numeric(30,2) # numeric
+    collectedFare: numeric(30,2) # numeric
+    collectedFareDiscount: numeric(30,2) # numeric
     rideTags: "text[]"
+    cancellationChargesOnCancel: double precision # numeric
+    cancellationFeeIfCancelled: double precision # numeric
+    cancellationPaymentCharge: double precision # numeric
+    commission: double precision # numeric
+    paymentCharge: double precision # numeric
 
   default:
     driverMobileNumber: "NULL"

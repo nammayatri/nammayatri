@@ -74,7 +74,6 @@ import Kernel.Types.Common hiding (mkPrice)
 import qualified Kernel.Types.Common as Common
 import Kernel.Types.Confidence
 import Kernel.Types.Id
-import qualified Kernel.Types.Price
 import qualified Kernel.Types.Registry as Registry
 import Kernel.Utils.Common hiding (mkPrice)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
@@ -1025,8 +1024,8 @@ tfItemPrice estimatedFare currency =
   Just
     emptyPrice
       { Spec.priceCurrency = Just $ show currency,
-        Spec.priceOfferedValue = Just $ Kernel.Types.Price.showPriceWithRoundingWithoutCurrency $ Kernel.Types.Price.mkPrice Nothing estimatedFare, -- TODO : Remove this and make non mandatory on BAP side
-        Spec.priceValue = Just $ Kernel.Types.Price.showPriceWithRoundingWithoutCurrency $ Kernel.Types.Price.mkPrice Nothing estimatedFare -- Sending Nothing here becuase priceCurrency in hardcoded to INR, TODO: make this logic dynamic based on country
+        Spec.priceOfferedValue = Just $ highPrecMoneyToText estimatedFare,
+        Spec.priceValue = Just $ highPrecMoneyToText estimatedFare
       }
 
 tfItemDescriptor :: DBooking.Booking -> Maybe Spec.Descriptor
