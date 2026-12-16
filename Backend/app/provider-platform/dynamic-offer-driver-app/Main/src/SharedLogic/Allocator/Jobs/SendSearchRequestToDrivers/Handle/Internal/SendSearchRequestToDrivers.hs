@@ -918,7 +918,7 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
           MgCampaign.UseNoCampaign -> True
           MgCampaign.CampaignMember {} ->
             isJust (MgCampaign.mgAutoAssignConfig mgSource)
-              && meetsMinFare dp (MgCampaign.mgAutoAssignMinFare mgSource)
+              && meetsMinFare dp (MgCampaign.mgAutoAssignMinFare mgSource dp.driverPoolResult.serviceTier)
     -- Below the campaign's minimum fare the driver still gets the normal broadcast, just no silent assign.
     meetsMinFare _ Nothing = True
     meetsMinFare dp (Just minFare) =
