@@ -18,6 +18,17 @@
  * WhatsApp so he knows to go back to the app. Free: it is a reply inside the
  * 24 hours his own message opened, which needs no template.
  *
+ * ── The wrong WhatsApp (2026-12-16, the boss approved) ──────────────────────
+ * After launch, people typed one number in the app and sent the code from a
+ * WhatsApp on another -- a dual-SIM phone, WhatsApp on the other SIM. The code
+ * is refused, as it must be, and they were told nothing: WhatsApp stayed
+ * silent and the app kept waiting. Now, when a signed code arrives that a
+ * sign-in is waiting for UNDER ANOTHER NUMBER, the sender is told so, once per
+ * ten minutes. It never says which number, and it opens nothing: `codeFrom()`
+ * still answers only for the number that sent. A code nobody is waiting for
+ * (late, mistyped, already used) is still answered with silence -- "this code
+ * is for another number" would be untrue there.
+ *
  * ── The two halves of Meta's contract ───────────────────────────────────────
  *   GET  ?hub.mode=subscribe&hub.verify_token=…&hub.challenge=…
  *        Meta checking the URL when somebody presses "Verify and save". The
@@ -72,6 +83,11 @@ const KEEP_MAX = 5000;
 
 /** Sender (digits, no +) → the latest message from him. */
 const inbox = new Map();
+/** Sender → when he was last told his code is for another number. */
+const warned = new Map();
+const WRONG_NUMBER =
+  'Mova : ce code a été demandé pour un autre numéro. Pour vous connecter, entrez dans ' +
+  'l’application le numéro de ce WhatsApp, ou choisissez la connexion par SMS.';
 let received = 0;
 let rejected = 0;
 
@@ -88,8 +104,18 @@ const CODE = /\b(?:MOVA|MOVIN)\s*[-:]?\s*(\d{6})\b/i;
 function prune(now) {
   for (const [from, m] of inbox) if (now - m.at > KEEP_MS) inbox.delete(from);
   for (const [from, e] of expected) if (now - e.at > KEEP_MS) expected.delete(from);
+  for (const [from, at] of warned) if (now - at > KEEP_MS) warned.delete(from);
+  while (warned.size > KEEP_MAX) warned.delete(warned.keys().next().value);
   while (expected.size > KEEP_MAX) expected.delete(expected.keys().next().value);
   while (inbox.size > KEEP_MAX) inbox.delete(inbox.keys().next().value);
+}
+
+/** Whether a sign-in under a number other than `from` is waiting for this code. */
+function waitingElsewhere(code, from, now) {
+  for (const [number, e] of expected) {
+    if (number !== from && e.code === code && now - e.at <= KEEP_MS) return true;
+  }
+  return false;
 }
 
 /** The text messages in one delivery. Anything else (status, image) is counted and skipped. */
@@ -159,6 +185,10 @@ function deliver(raw, headers) {
     if (signed && code && waiting && waiting.code === code && now - waiting.at <= KEEP_MS) {
       expected.delete(from);
       void answer(m.from, 'Mova : votre numéro est vérifié ✅ Retournez dans l’application.');
+    } else if (signed && code && waitingElsewhere(code, from, now) && !warned.has(from)) {
+      warned.set(from, now);
+      void answer(m.from, WRONG_NUMBER);
+      console.log(`[whatsapp] the code from ${mask(m.from)} is for another number: told him`);
     }
     console.log(
       `[whatsapp] message from ${mask(m.from)} (${m.type}${code ? ', with a sign-in code' : ''}` +

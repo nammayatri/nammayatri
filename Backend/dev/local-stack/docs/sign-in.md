@@ -336,6 +336,17 @@ Built (2026-09-27): **sign-in by WhatsApp**, end to end, in the guard
   Algerian trunk zero (WhatsApp writes `213555…`, the app `+2130555…`).
 - The sender is answered « vérifié ✅ » on WhatsApp — free, inside the 24 h
   his own message opened.
+- **The wrong WhatsApp (2026-12-16, the boss approved).** After launch, people
+  typed one number in the app and sent the code from a WhatsApp on another
+  (a dual-SIM phone): refused, rightly, and told nothing — the app just kept
+  waiting. Now, when a signed code arrives that a sign-in is waiting for under
+  ANOTHER number, the sender is answered « Mova : ce code a été demandé pour
+  un autre numéro. Pour vous connecter, entrez dans l’application le numéro
+  de ce WhatsApp, ou choisissez la connexion par SMS. », once per ten minutes
+  per sender. It names no number and opens nothing. A code nobody is waiting
+  for (late, mistyped, already used) still gets silence. The log line is
+  `[whatsapp] the code from …NNN is for another number: told him`.
+  `tests/auth-guard-whatsapp-wrong-number.test.js`.
 
 Proved live the same day through the public edge with a delivery signed by
 the real app secret: verify before the message → 400; after → 200 with a
