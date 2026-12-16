@@ -510,18 +510,25 @@ notifyOnFleetSubscriptionActivated merchantOpCityId driver fleetOwnerId = do
     else sendPush
   where
     sendPush = do
+      mbFleetOwner <- QP.findById (Id fleetOwnerId)
+      let fleetOwnerName = maybe "" personFullName mbFleetOwner
+          fallbackBody = case mbFleetOwner of
+            Just _ -> "You have successfully been associated with " <> fleetOwnerName <> "'s fleet. The fleet subscription is now active"
+            Nothing -> "You have successfully been associated with a fleet. The fleet subscription is now active"
       content <-
         TN.buildMerchantPNContentWithFallback
           merchantOpCityId
           driver.language
           DriverPush_Driver_FleetSubscriptionActivated
-          []
-          ("Fleet subscription active", "You have successfully been associated with a fleet. The fleet subscription is now active")
+          [("fleetOwnerName", fleetOwnerName)]
+          ("Fleet subscription active", fallbackBody)
       let entityData =
             TN.OnboardingChangeEntityData
               { driverId = driver.id.getId,
-                driverName = driver.firstName <> maybe "" (" " <>) driver.lastName,
+                driverName = personFullName driver,
                 fleetOwnerId = Just fleetOwnerId,
                 onboardingAs = Just (show DI.FLEET_DRIVER)
               }
       TN.notifyDriverWithProviders merchantOpCityId Notification.DRIVER_NOTIFY content driver driver.deviceToken Nothing entityData
+    personFullName :: DP.Person -> Text
+    personFullName p = p.firstName <> maybe "" (" " <>) p.lastName
