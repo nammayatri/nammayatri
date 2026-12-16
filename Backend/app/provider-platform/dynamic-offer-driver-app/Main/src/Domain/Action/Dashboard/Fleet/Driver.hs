@@ -4059,7 +4059,12 @@ getListOfVehiclesMultiFleet mbVehicleNo fleetOwnerIds mbLimit mbOffset mbStatus 
   let limit = fromIntegral $ min 10 $ fromMaybe 5 mbLimit
       offset = fromIntegral $ fromMaybe 0 mbOffset
   case mbVehicleNo of
-    Just vehicleNo -> RCQuery.partialFindLastVehicleRCFleetMF vehicleNo merchantId merchantOperatingCityId.getId fleetOwnerIds limit offset mbApproved
+    Just vehicleNo -> do
+      let mbVerificationStatus =
+            if mbStatus `elem` map Just [Common.Valid, Common.Invalid, Common.Pending]
+              then Just (castFleetVehicleStatus mbStatus)
+              else Nothing
+      RCQuery.partialFindLastVehicleRCFleetMF vehicleNo merchantId merchantOperatingCityId.getId fleetOwnerIds limit offset mbVerificationStatus mbApproved
     Nothing -> do
       case mbStatus of
         -- This Status is Associated with Driver and

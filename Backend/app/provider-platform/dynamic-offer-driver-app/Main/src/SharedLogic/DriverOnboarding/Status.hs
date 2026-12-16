@@ -331,7 +331,13 @@ appendRcFailedRulesToVehicleDoc merchantOpCityId language rc vehicleDoc
       case (doc.documentType, doc.verificationStatus, doc.verificationMessage) of
         (DVC.VehicleRegistrationCertificate, status, Just msg)
           | status /= VALID -> do
-            msgWithReasons <- addVerificationReasons merchantOpCityId language (Just rc.failedRules) msg
+            translatedReasons <- addVerificationReasons merchantOpCityId language (Just rc.failedRules) ""
+            let rawReasons = T.intercalate ", " rc.failedRules
+                -- An INVALID RC's message is already its raw failed rules (getProcessedVehicleDocuments): translate them in place.
+                msgWithReasons =
+                  if not (T.null rawReasons) && rawReasons `T.isInfixOf` msg
+                    then T.replace rawReasons translatedReasons msg
+                    else msg <> translatedReasons
             pure doc {verificationMessage = Just msgWithReasons}
         _ -> pure doc
     pure vehicleDoc {documents = documents}
