@@ -844,6 +844,7 @@ types:
     heldUnpaid: Int # unpaid bookings still inside their hold
     businessHourId: Id BusinessHour # with categoryId and peopleCategoryId: what a directBook request needs
     peopleCategoryId: Id ServicePeopleCategory
+    vehicleType: Maybe Text # a bay's vehicle type in a slot-level zone (name is then the bay); otherwise the name
 
   TicketServiceStay:
     bookingServiceId: Id TicketBookingService # the original booking
