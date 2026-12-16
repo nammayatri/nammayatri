@@ -1,6 +1,7 @@
 module Passetto.Lib
   ( mkPassettoContextFromKeys,
     mkPassettoContextAuto,
+    maskQuoted,
   )
 where
 
@@ -32,6 +33,7 @@ import Passetto.Client.Bulk
   )
 import Passetto.Client.Error (PassettoClientError (..))
 import Passetto.Kms (decryptKmsTexts)
+import Servant.Client.Core (ClientError (..), ResponseF (..))
 import System.Environment (getEnv, lookupEnv)
 import System.IO.Error (userError)
 import System.Random (randomRIO)
@@ -211,15 +213,24 @@ maskQuoted = maskBetween '\'' . maskBetween '"'
 -- | The passetto HTTP client decodes each decrypted value as JSON and, when that
 -- fails, raises 'UnexpectedResponse' with the parser's message, which quotes the
 -- decrypted (secret) text. Callers log exceptions, so that put a secret in the logs.
--- Mask the quoted parts of those messages; transport errors ('PClientError') carry
--- no plaintext and are kept as they are.
+-- Mask the quoted parts of those messages.
+--
+-- Servant errors that carry a successful decrypt response ('DecodeFailure',
+-- 'UnsupportedContentType', 'InvalidContentTypeHeader') hold the decrypted values in
+-- the response body, so the body is dropped and the decode message masked. The rest
+-- carry no plaintext and are kept as they are: an error status ('FailureResponse')
+-- means passetto decrypted nothing, and its error bodies are fixed texts.
 hideDecryptErrors :: PassettoContext -> PassettoContext
 hideDecryptErrors ctx =
   ctx {bulkDecryptAction = \encs -> bulkDecryptAction ctx encs `catchError` (throwError . hide)}
   where
     hide = \case
       UnexpectedResponse msg -> UnexpectedResponse (maskQuoted msg)
+      PClientError (DecodeFailure msg resp) -> PClientError (DecodeFailure (maskQuoted msg) (withoutBody resp))
+      PClientError (UnsupportedContentType mediaType resp) -> PClientError (UnsupportedContentType mediaType (withoutBody resp))
+      PClientError (InvalidContentTypeHeader resp) -> PClientError (InvalidContentTypeHeader (withoutBody resp))
       other -> other
+    withoutBody resp = resp {responseBody = ""}
 
 mkPassettoContextAuto :: MonadIO m => String -> Word16 -> m PassettoContext
 mkPassettoContextAuto host port = do
