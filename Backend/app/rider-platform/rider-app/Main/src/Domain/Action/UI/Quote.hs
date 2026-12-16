@@ -115,7 +115,6 @@ import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Estimate as QEstimate
 import qualified Storage.Queries.Journey as QJourney
-import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
@@ -243,8 +242,7 @@ data JourneyData = JourneyData
     journeyLegs :: [JourneyLeg],
     relevanceScore :: Double,
     hasPreferredServiceTier :: Maybe Bool,
-    hasPreferredTransitModes :: Maybe Bool,
-    fareStatus :: Maybe Fields.JourneyFareStatus
+    hasPreferredTransitModes :: Maybe Bool
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -720,6 +718,8 @@ getJourneys searchRequest hasMultimodalSearch = do
     Just True -> do
       allJourneys :: [DJ.Journey] <- QJourney.findBySearchId searchRequest.id.getId
       fareStates <- JM.getJourneysFirstFareStates searchRequest.id
+      when (not (null fareStates) && searchRequest.allJourneysLoaded /= Just True) $
+        JM.markJourneysFirstAllLoadedIfPriced searchRequest.id
       pollTime <- getCurrentTime
       void $
         forM (JM.journeysFirstStuckJourneyIds pollTime fareStates allJourneys) $ \stuckJourneyId ->
@@ -736,16 +736,15 @@ getJourneys searchRequest hasMultimodalSearch = do
         Nothing -> True
     buildJourneyData :: Maybe Fields.JourneyFareState -> DJ.Journey -> Flow JourneyData
     buildJourneyData mbFareState journey = do
-      legsInfo <- JMU.measureLatency (JM.getAllLegsInfoWithoutSearch searchRequest.riderId journey.id) "getJourneys legsInfo"
-      legs <- JMU.measureLatency (QJourneyLeg.getJourneyLegs journey.id) "getJourneys getJourneyLegs"
+      (legs, legsInfo) <- JMU.measureLatency (JM.getJourneyLegsAndInfoWithoutSearch searchRequest.riderId journey.id) "getJourneys legsInfo"
       mbLegsRouteInfo <- forM mbFareState $ \_ -> JMU.measureLatency (JM.getJourneyLegsRouteInfo legs) "getJourneys legsRouteInfo"
-      return $ mkJourneyData ((.fareStatus) <$> mbFareState) mbLegsRouteInfo legsInfo journey legs
+      return $ mkJourneyData mbLegsRouteInfo legsInfo journey legs
 
 maxConcurrentJourneyDataBuilds :: Int
 maxConcurrentJourneyDataBuilds = 4
 
-mkJourneyData :: Maybe Fields.JourneyFareStatus -> Maybe (Map.Map (Id DJL.JourneyLeg) [Fields.LegRouteInfo]) -> [Fields.LegInfo] -> DJ.Journey -> [DJL.JourneyLeg] -> JourneyData
-mkJourneyData mbFareStatus mbLegsRouteInfo legsInfo journey legs =
+mkJourneyData :: Maybe (Map.Map (Id DJL.JourneyLeg) [Fields.LegRouteInfo]) -> [Fields.LegInfo] -> DJ.Journey -> [DJL.JourneyLeg] -> JourneyData
+mkJourneyData mbLegsRouteInfo legsInfo journey legs =
   let displayField :: Maybe a -> Maybe a
       displayField value = if isJust mbLegsRouteInfo then value else Nothing
       journeyLegs =
@@ -790,8 +789,7 @@ mkJourneyData mbFareStatus mbLegsRouteInfo legsInfo journey legs =
           distance = journey.estimatedDistance,
           relevanceScore = fromMaybe 1 journey.relevanceScore, -- 1 is the max possible score.
           hasPreferredServiceTier = journey.hasPreferredServiceTier,
-          hasPreferredTransitModes = journey.hasPreferredTransitModes,
-          fareStatus = mbFareStatus
+          hasPreferredTransitModes = journey.hasPreferredTransitModes
         }
 
 getSpecialLocationTierOrder :: Maybe Text -> Maybe DRC.RiderConfig -> [DVST.ServiceTierType]
