@@ -145,7 +145,7 @@ parseBookingDetails order msgId = do
     Common.BookingDetails
       { bppBookingId = Id bppBookingId,
         bppRideId = Id bppRideId,
-        driverMobileCountryCode = Just "+91", -----------TODO needs to be added in agent Tags------------
+        driverMobileCountryCode = Just $ fromMaybe "+91" (Utils.getTag Tag.DRIVER_PHONE_COUNTRY_CODE tagGroups),
         driverRating = realToFrac <$> rating,
         driverRegisteredAt = registeredAt,
         vehicleModel = fromMaybe "UNKWOWN" vehicleModel,

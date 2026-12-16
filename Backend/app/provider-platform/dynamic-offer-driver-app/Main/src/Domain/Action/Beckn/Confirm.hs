@@ -167,8 +167,13 @@ handler merchant req validatedQuote = do
   unless isNewRider $ do
     QRD.updateNightSafetyChecks req.nightSafetyCheck storedRiderDetails.id
     whenJust req.consentToShareMobileNumber $ \consent -> QRD.updateConsentToShareMobileNumber (Just consent) storedRiderDetails.id
+    when (req.customerMobileCountryCode /= storedRiderDetails.mobileCountryCode) $ QRD.updateMobileCountryCode req.customerMobileCountryCode storedRiderDetails.id
   whenJust req.customerCallIdentity $ \callIdentity -> QRB.updateRiderCallIdentity (Just callIdentity) booking.id
-  let riderDetails = storedRiderDetails {DRD.consentToShareMobileNumber = maybe storedRiderDetails.consentToShareMobileNumber Just req.consentToShareMobileNumber}
+  let riderDetails =
+        storedRiderDetails
+          { DRD.consentToShareMobileNumber = maybe storedRiderDetails.consentToShareMobileNumber Just req.consentToShareMobileNumber,
+            DRD.mobileCountryCode = req.customerMobileCountryCode
+          }
 
   case validatedQuote of
     DriverQuote driver driverQuote -> handleDynamicOfferFlow isNewRider driver driverQuote booking riderDetails
@@ -397,7 +402,7 @@ handler merchant req validatedQuote = do
           { booking = uBooking,
             rideInfo = mbRideInfo,
             riderDetails,
-            riderMobileCountryCode = req.customerMobileCountryCode,
+            riderMobileCountryCode = riderDetails.mobileCountryCode,
             riderPhoneNumber = req.customerPhoneNumber,
             riderName = req.mbRiderName,
             transporter = merchant,
