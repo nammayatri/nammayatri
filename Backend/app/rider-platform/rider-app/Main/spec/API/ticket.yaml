@@ -75,6 +75,7 @@ types:
     isClosed: Bool
     inclusionPoints: "Maybe [Text]"
     peopleCategories: [PeopleCategoriesResp]
+    vehicleType: Maybe Text # parking only; a bay's own name is in name
 
   PeopleCategoriesResp:
     id: Id ServicePeopleCategory
@@ -114,6 +115,7 @@ types:
     durationMinutes: Maybe Int # TimeWindow services only
     vehicleNumber: Maybe Text # TimeWindow services only
     extendsBookingServiceId: Maybe (Id TicketBookingService) # TimeWindow: extends this paid booking; start = its current end
+    anySlot: Maybe Bool # TimeWindow: book the first free bay with the category's vehicle type and tariff instead of that category itself
 
   TicketBookingCategoryReq:
     categoryId: Id ServiceCategory
@@ -184,6 +186,7 @@ types:
     # parking only (Nothing for every other kind of place): the stay behind this row
     vehicleNumber: Maybe Text
     vehicleType: Maybe Text
+    slotName: Maybe Text # the bay, in a slot-level zone
     startTime: Maybe UTCTime
     paymentMethod: Maybe PaymentMethod
 
