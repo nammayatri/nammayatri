@@ -43,6 +43,9 @@ type API =
     :> Header
          "x-forwarded-for"
          Kernel.Prelude.Text
+    :> Header
+         "x-package"
+         Kernel.Prelude.Text
     :> ReqBody
          '[JSON]
          API.Types.UI.SocialLogin.SocialLoginV2Req
@@ -68,6 +71,9 @@ type API =
          Kernel.Prelude.Text
     :> "verify"
     :> "v2"
+    :> Header
+         "x-package"
+         Kernel.Prelude.Text
     :> ReqBody
          '[JSON]
          API.Types.UI.SocialLogin.EmailAuthVerifyV2Req
@@ -113,14 +119,14 @@ postSocialUpdateProfile ::
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postSocialUpdateProfile auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SocialLogin.postSocialUpdateProfile (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
-postSocialLoginV2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SocialLogin.SocialLoginV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginV2Res
-postSocialLoginV2 xForwardedFor req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postSocialLoginV2 xForwardedFor req
+postSocialLoginV2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SocialLogin.SocialLoginV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginV2Res
+postSocialLoginV2 xForwardedFor xPackage req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postSocialLoginV2 xForwardedFor xPackage req
 
 postAuthEmailV2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SocialLogin.EmailAuthV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.EmailAuthV2Res
 postAuthEmailV2 xForwardedFor req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postAuthEmailV2 xForwardedFor req
 
-postAuthEmailVerifyV2 :: Kernel.Prelude.Text -> API.Types.UI.SocialLogin.EmailAuthVerifyV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginV2Res
-postAuthEmailVerifyV2 authId req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postAuthEmailVerifyV2 authId req
+postAuthEmailVerifyV2 :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SocialLogin.EmailAuthVerifyV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginV2Res
+postAuthEmailVerifyV2 authId xPackage req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postAuthEmailVerifyV2 authId xPackage req
 
 postSocialLink ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

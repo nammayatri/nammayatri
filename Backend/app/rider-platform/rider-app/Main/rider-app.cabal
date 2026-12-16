@@ -463,6 +463,7 @@ library
       Domain.Types.Extra.IntegratedBPPConfig
       Domain.Types.Extra.InterCityDetails
       Domain.Types.Extra.LeanFlow
+      Domain.Types.Extra.MerchantClientConfig
       Domain.Types.Extra.MerchantMessage
       Domain.Types.Extra.MerchantPaymentMethod
       Domain.Types.Extra.MerchantServiceConfig
@@ -908,6 +909,7 @@ library
       Storage.Queries.JourneyExtra
       Storage.Queries.JourneyLegExtra
       Storage.Queries.LocationMappingExtra
+      Storage.Queries.MerchantClientConfigExtra
       Storage.Queries.MerchantExtra
       Storage.Queries.MerchantOperatingCityExtra
       Storage.Queries.MerchantPaymentMethodExtra
@@ -968,6 +970,7 @@ library
       Storage.Queries.Transformers.Journey
       Storage.Queries.Transformers.JourneyLeg
       Storage.Queries.Transformers.Merchant
+      Storage.Queries.Transformers.MerchantClientConfig
       Storage.Queries.Transformers.MerchantConfig
       Storage.Queries.Transformers.MerchantMessage
       Storage.Queries.Transformers.MerchantPaymentMethod
@@ -1414,6 +1417,7 @@ library
       Domain.Types.Location
       Domain.Types.LocationMapping
       Domain.Types.Merchant
+      Domain.Types.MerchantClientConfig
       Domain.Types.MerchantConfig
       Domain.Types.MerchantMessage
       Domain.Types.MerchantOnboarding
@@ -1597,6 +1601,7 @@ library
       Storage.Beam.Location
       Storage.Beam.LocationMapping
       Storage.Beam.Merchant
+      Storage.Beam.MerchantClientConfig
       Storage.Beam.MerchantConfig
       Storage.Beam.MerchantMessage
       Storage.Beam.MerchantOnboarding
@@ -1785,6 +1790,7 @@ library
       Storage.Queries.Location
       Storage.Queries.LocationMapping
       Storage.Queries.Merchant
+      Storage.Queries.MerchantClientConfig
       Storage.Queries.MerchantConfig
       Storage.Queries.MerchantMessage
       Storage.Queries.MerchantOnboarding
@@ -1835,6 +1841,7 @@ library
       Storage.Queries.OrphanInstances.JourneyLeg
       Storage.Queries.OrphanInstances.LocationMapping
       Storage.Queries.OrphanInstances.Merchant
+      Storage.Queries.OrphanInstances.MerchantClientConfig
       Storage.Queries.OrphanInstances.MerchantOperatingCity
       Storage.Queries.OrphanInstances.MerchantPaymentMethod
       Storage.Queries.OrphanInstances.MerchantServiceConfig

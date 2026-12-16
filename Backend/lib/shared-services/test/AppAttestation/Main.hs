@@ -69,11 +69,13 @@ truecallerTests =
         Truecaller.plausibleCredentials "code" (T.drop 1 verifier) @?= False
         Truecaller.plausibleCredentials "code" (T.replicate 129 "a") @?= False,
       testCase "the Redis key is per login and hides the code" $ do
-        let key = Truecaller.loginRecordKey "NAMMA_YATRI" "code" verifier
+        let key = keyOf "NAMMA_YATRI" "id-1" "code"
         (verifier `T.isInfixOf` key, "code" `T.isInfixOf` key) @?= (False, False)
-        (key == Truecaller.loginRecordKey "NAMMA_YATRI" "other" verifier) @?= False,
+        (key == keyOf "NAMMA_YATRI" "id-1" "other") @?= False,
       testCase "one merchant's login record is not another's" $
-        (Truecaller.loginRecordKey "NAMMA_YATRI" "code" verifier == Truecaller.loginRecordKey "OTHER" "code" verifier) @?= False,
+        (keyOf "NAMMA_YATRI" "id-1" "code" == keyOf "OTHER" "id-1" "code") @?= False,
+      testCase "one app's login record is not another's" $
+        (keyOf "NAMMA_YATRI" "id-1" "code" == keyOf "NAMMA_YATRI" "id-2" "code") @?= False,
       testCase "a call past its deadline is cancelled, not just abandoned" $ do
         finished <- newIORef False
         result <- Truecaller.withinDeadline 20000 $ threadDelay 100000 >> writeIORef finished True >> pure (Right ())
@@ -83,8 +85,8 @@ truecallerTests =
       testCase "a call within its deadline keeps its result" $
         Truecaller.withinDeadline 1000000 (pure (Right 'x')) >>= (@?= Right 'x'),
       testCase "the per-IP limit is 30 unless configured" $ do
-        Truecaller.loginsPerIpPerMinute <$> Truecaller.parseTruecallerLoginConfig "{}" @?= Right 30
-        Truecaller.loginsPerIpPerMinute <$> Truecaller.parseTruecallerLoginConfig "{\"loginsPerIpPerMinute\":200}" @?= Right 200,
+        configOf "{\"clientId\":\"id-1\"}" @?= Just (Truecaller.TruecallerClientConfig "id-1" 30)
+        configOf "{\"clientId\":\"id-1\",\"loginsPerIpPerMinute\":200}" @?= Just (Truecaller.TruecallerClientConfig "id-1" 200),
       testCase "a refused code is told apart from Truecaller not working" $ do
         forNumbers [400, 401, 403] $ \status ->
           Truecaller.statusFailure "token call" status @?= Truecaller.Refused ("token call: refused with status " <> T.pack (show status))
@@ -96,15 +98,18 @@ truecallerTests =
         failureOf Http.ResponseTimeout @?= Truecaller.Unavailable "token call: no response in time"
         failureOf (Http.ConnectionFailure (toException (userError "host not found"))) @?= Truecaller.Unavailable "token call: could not connect: user error (host not found)"
         failureOf (Http.InvalidRequestHeader "secret") @?= Truecaller.Unavailable "token call: HTTP error",
-      testCase "a merchant without a client id has Truecaller off" $ do
-        let config = either error id $ Truecaller.parseTruecallerLoginConfig "{\"clientIds\":{\"NAMMA_YATRI\":\"id\",\"OTHER\":\"\"}}"
-        Truecaller.clientIdFor "NAMMA_YATRI" config @?= Just "id"
-        Truecaller.clientIdFor "OTHER" config @?= Nothing
-        Truecaller.clientIdFor "JATRI_SAATHI" config @?= Nothing
+      testCase "an app's settings need a client id" $ do
+        configOf "{}" @?= Nothing
+        configOf "{\"clientId\":\"\"}" @?= Nothing,
+      testCase "an app's settings survive being saved" $ do
+        let config = Truecaller.TruecallerClientConfig "id-1" 200
+        A.decode (A.encode config) @?= Just config
     ]
   where
     verifier = T.replicate 43 "a"
     forNumbers = flip mapM_
+    configOf body = A.decode body :: Maybe Truecaller.TruecallerClientConfig
+    keyOf merchantShortId clientId code = Truecaller.loginRecordKey merchantShortId $ Truecaller.TokenReq clientId code verifier
     profileOf body = A.decode body >>= Truecaller.toVerifiedProfile
     numberOf body = (\profile -> (Truecaller.mobileCountryCode profile, Truecaller.mobileNumber profile)) <$> profileOf body
     userInfo number country verified =
