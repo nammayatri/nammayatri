@@ -63,8 +63,9 @@ types:
     placeName: Text
     serviceId: Id TicketService # the zone
     zoneName: Text
-    categoryId: Maybe (Id ServiceCategory) # the vehicle type
+    categoryId: Maybe (Id ServiceCategory) # the vehicle type, or the bay in a slot-level zone
     vehicleType: Maybe Text
+    slotName: Maybe Text # the bay, in a slot-level zone
     vehicleNumber: Text
     startTime: UTCTime
     endTime: UTCTime # includes paid extensions

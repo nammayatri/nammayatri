@@ -231,7 +231,8 @@ getTicketPlaceDashboardDetails placeId _requestorId _requestorRole = do
           peopleCategory = sc.peopleCategory,
           inclusionPoints = sc.inclusionPoints,
           rules = sc.rules,
-          maxSelection = sc.maxSelection
+          maxSelection = sc.maxSelection,
+          vehicleType = sc.vehicleType
         }
 
     toServicePeopleCategoryDetails :: DServicePeopleCategory.ServicePeopleCategory -> ServicePeopleCategoryDetails
@@ -445,7 +446,8 @@ updateServiceCategory existingSC scDetails = do
       DServiceCategory.peopleCategory = scDetails.peopleCategory,
       DServiceCategory.rules = scDetails.rules,
       DServiceCategory.inclusionPoints = scDetails.inclusionPoints,
-      DServiceCategory.maxSelection = scDetails.maxSelection
+      DServiceCategory.maxSelection = scDetails.maxSelection,
+      DServiceCategory.vehicleType = scDetails.vehicleType <|> existingSC.vehicleType
     }
 
 createServiceCategory :: (Id Merchant.Merchant, Id MOCity.MerchantOperatingCity) -> ServiceCategoryDetails -> Id DTicketPlace.TicketPlace -> Environment.Flow DServiceCategory.ServiceCategory
@@ -468,7 +470,8 @@ createServiceCategory (merchantId, merchantOpCityId) scDetails placeId = do
         DServiceCategory.isClosed = False,
         DServiceCategory.remainingActions = Nothing,
         DServiceCategory.inclusionPoints = scDetails.inclusionPoints,
-        DServiceCategory.maxSelection = scDetails.maxSelection
+        DServiceCategory.maxSelection = scDetails.maxSelection,
+        DServiceCategory.vehicleType = scDetails.vehicleType
       }
 
 updateServicePeopleCategory :: DServicePeopleCategory.ServicePeopleCategory -> ServicePeopleCategoryDetails -> DServicePeopleCategory.ServicePeopleCategory

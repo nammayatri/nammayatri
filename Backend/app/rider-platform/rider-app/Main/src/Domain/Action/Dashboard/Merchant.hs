@@ -1585,6 +1585,7 @@ postMerchantTicketConfigUpsert merchantShortId opCity request = do
                 remainingActions = Nothing,
                 inclusionPoints = Nothing,
                 maxSelection = Nothing,
+                vehicleType = Nothing,
                 ..
               }
 
