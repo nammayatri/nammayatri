@@ -798,6 +798,7 @@ mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccount
       Tags.DRIVER_ACCOUNT_ID ~=? driverAccountId,
       Tags.DRIVER_TRACKING_URL ~= showBaseUrl driverTrackingUrl,
       Tags.DRIVER_ALTERNATE_NUMBER ~=? driverAlternateNumber,
+      Tags.DRIVER_PHONE_COUNTRY_CODE ~=? driver.mobileCountryCode,
       Tags.IS_ALREADY_FAVOURITE ~=| (isAlreadyFav, show isAlreadyFav),
       Tags.FAVOURITE_COUNT ~= show favCount,
       Tags.IS_SAFETY_PLUS ~=| (isSafetyPlus, show isSafetyPlus),

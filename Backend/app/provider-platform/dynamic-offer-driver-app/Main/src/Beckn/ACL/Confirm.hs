@@ -52,7 +52,7 @@ buildConfirmReqV2 req isValueAddNP = do
   let bookingId = booking.id
   fulfillment <- req.confirmReqMessage.confirmReqMessageOrder.orderFulfillments >>= listToMaybe & fromMaybeM (InvalidRequest "Fulfillment not found")
   customerPhoneNumber <- fulfillment.fulfillmentCustomer >>= (.customerContact) >>= (.contactPhone) & fromMaybeM (InvalidRequest "Customer Phone not found")
-  let customerMobileCountryCode = "+91" -- TODO: check how to get countrycode via ONDC
+  let customerMobileCountryCode = fromMaybe "+91" $ Utils.getTag Tag.CUSTOMER_PHONE_COUNTRY_CODE (fulfillment.fulfillmentCustomer >>= (.customerPerson) >>= (.personTags))
   fromAddress' <- fulfillment.fulfillmentStops >>= Utils.getStartLocation >>= (.stopLocation) & maybe (pure Nothing) (Utils.parseAddressWithTag fulfillment.fulfillmentTags Tag.PICKUP_ADDRESS)
   fromAddress <- fromAddress' & fromMaybeM (InvalidRequest "Start location not found")
   let mbRiderName = fulfillment.fulfillmentCustomer >>= (.customerPerson) >>= (.personName)

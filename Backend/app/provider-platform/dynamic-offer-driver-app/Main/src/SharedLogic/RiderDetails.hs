@@ -26,8 +26,9 @@ import qualified Storage.Queries.RiderDetails as QRD
 getRiderDetails :: (CacheFlow m r, EncFlow m r, EsqDBFlow m r) => Currency -> Id DM.Merchant -> Maybe (Id DMOC.MerchantOperatingCity) -> Text -> Text -> Text -> Bool -> Maybe Bool -> m (DRD.RiderDetails, Bool)
 getRiderDetails currency merchantId mbMerchantOperatingCityId customerMobileCountryCode customerPhoneNumber bapId nightSafetyCheck consentToShareMobileNumber = do
   now <- getCurrentTime
-  QRD.findByMobileNumberAndMerchantAndBapId customerPhoneNumber merchantId bapId >>= \case
+  QRD.findByMobileNumberAndCountryCodeAndMerchantAndBapId customerPhoneNumber customerMobileCountryCode merchantId bapId >>= \case
     Nothing -> do
+      -- older records may carry a wrong country code (+91 was assumed), so fall back to the phone number alone
       riderD <- QRD.findByMobileNumberAndMerchant customerPhoneNumber merchantId
       case riderD of
         Nothing -> fmap (,True) . encrypt =<< buildRiderDetails now
