@@ -133,14 +133,15 @@ getInvoice (mbPersonId, merchantId) from to = do
            in if Kernel.Prelude.null parts then notAvailableText else T.intercalate ", " parts
     notAvailableText = "N/A"
 
--- | A booking's fare items as (description, price) pairs, read once per booking.
+-- | Gets the fare items of a booking as (description, price) pairs.
 --
--- Reads fare_breakup_info (one row per booking, written by SharedLogic.FareBreakupInfo);
--- when that has no row, reads fare_breakup (one row per item) in a single query
--- rather than one query per item. Shared by the app and dashboard invoices.
+-- First, it reads fare_breakup_info. That table has one row for each booking
+-- (SharedLogic.FareBreakupInfo writes it). If that table has no row, it reads
+-- fare_breakup in one query. That table has one row for each item.
+-- The app invoice and the dashboard invoice both use this function.
 --
--- A gate fee item's title carries an operator-configured name, so callers pick
--- gate fees out of this list by their GATE_FEE: prefix rather than by a fixed tag.
+-- The title of a gate fee item is a name that an operator sets. Thus the callers
+-- find gate fees by their GATE_FEE: prefix, not by a fixed tag.
 bookingFareAmounts :: CHB.Booking -> Flow [(Text, Text)]
 bookingFareAmounts booking = do
   mbInfoItems <- CHFBI.findFareBreakupItemsByEntityIdAndType booking.id.getId DFareBreakup.BOOKING booking.createdAt

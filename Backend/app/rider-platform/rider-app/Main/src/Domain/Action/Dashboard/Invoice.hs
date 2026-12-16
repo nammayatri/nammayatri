@@ -95,8 +95,8 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                   | (tag, title) <- breakupItems,
                     Just price <- [snd <$> Kernel.Prelude.find ((== tag) . fst) fareAmounts]
                 ]
-              -- A gate fee item's title carries an operator-configured name, so it
-              -- cannot be in the fixed list above: pick them out by their GATE_FEE: prefix.
+              -- The title of a gate fee item is a name that an operator sets.
+              -- It is not in the fixed list above. Find gate fees by their GATE_FEE: prefix.
               gateFeeBreakups =
                 [ Common.FareBreakup {price, title}
                   | (description, price) <- fareAmounts,

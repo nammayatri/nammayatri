@@ -46,11 +46,11 @@ type FareBreakup = FareBreakupT Identity
 
 $(TH.mkClickhouseInstances ''FareBreakupT 'SELECT_FINAL_MODIFIER)
 
--- | Every breakup row for a booking, in one query; callers pick items by description.
---   The rider app now writes fares to fare_breakup_info (SharedLogic.FareBreakupInfo),
---   so read that first and use this table for bookings it does not have.
---   No upper bound on date: a destination edit writes the booking's fare items again
---   when it is confirmed (Domain.Action.Beckn.OnUpdate, OUValidatedEditDestConfirmUpdateReq).
+-- | Gets all fare rows of a booking in one query. The caller selects the items.
+--   The app now writes fares to fare_breakup_info (SharedLogic.FareBreakupInfo).
+--   Read fare_breakup_info first. Use this table only if fare_breakup_info has no row.
+--   This query has no time limit. A confirmed destination edit writes the fare
+--   rows of the booking again (Domain.Action.Beckn.OnUpdate, OUValidatedEditDestConfirmUpdateReq).
 findFareBreakupsByBookingId ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Id DB.Booking ->

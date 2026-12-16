@@ -57,13 +57,13 @@ findLocationById ::
   UTCTime ->
   m (Maybe Location)
 findLocationById id createdAt = do
-  -- The table is partitioned by week and sorted by created_at first. The first
-  -- query bounds created_at on both sides, so it reads only the partitions in that
-  -- window. Code does not bound a booking's location in time: the booking takes the
-  -- search request's locations (SharedLogic.Confirm), and a destination edit maps a
-  -- location to the booking later (Domain.Action.Beckn.OnUpdate,
-  -- OUValidatedEditDestConfirmUpdateReq). So when the window finds nothing, the
-  -- second query is the original one.
+  -- The table has one partition for each week. It is sorted by created_at first.
+  -- The first query uses a short time window, so it reads one or two partitions.
+  -- The code does not set a time limit for a booking's location:
+  --   * The booking uses the locations of its search request (SharedLogic.Confirm).
+  --   * A destination edit adds a new location later
+  --     (Domain.Action.Beckn.OnUpdate, OUValidatedEditDestConfirmUpdateReq).
+  -- Thus, if the first query finds no row, the second query is the original query.
   mbLocation <- findLocations (addUTCTime (-3600) createdAt) (Just (addUTCTime 300 createdAt))
   case mbLocation of
     Just location -> pure (Just location)

@@ -67,12 +67,14 @@ findRideByBookingId ::
   UTCTime ->
   m (Maybe Ride)
 findRideByBookingId bookingId createdAt = do
-  -- The table is partitioned by week and sorted by created_at first. The first
-  -- query bounds created_at above, so it reads only the partitions in that window.
-  -- Nothing bounds a ride's created_at above in code: a ride row is created at
-  -- driver assignment (Domain.Action.Beckn.Common.buildRide, createdAt = now) or
-  -- later from on_status (Domain.Action.Beckn.OnStatus.buildRideEntity). So when
-  -- the window finds nothing, the second query is the original unbounded one.
+  -- The table has one partition for each week. It is sorted by created_at first.
+  -- The first query uses a short time window, so it reads one or two partitions.
+  -- The code does not set a time limit for a ride after its booking:
+  --   * The app creates the ride when a driver is assigned
+  --     (Domain.Action.Beckn.Common.buildRide, createdAt = now).
+  --   * The app can also create the ride later, from on_status
+  --     (Domain.Action.Beckn.OnStatus.buildRideEntity).
+  -- Thus, if the first query finds no row, the second query is the original query.
   mbRide <- findRides (Just (addUTCTime 86400 createdAt))
   case mbRide of
     Just ride -> pure (Just ride)
