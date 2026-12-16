@@ -33,6 +33,7 @@ type API =
            :> Post '[JSON] DReg.LoginRes
            :<|> "logout"
              :> DashboardAuth 'DASHBOARD_USER
+             :> QueryParam "logoutFromAllDevices" Bool
              :> Post '[JSON] DReg.LogoutRes
            :<|> "logoutAllMerchants"
              :> DashboardAuth 'DASHBOARD_USER
@@ -125,8 +126,8 @@ handler =
 login :: DashboardLoginFlow r => DReg.LoginReq -> FlowHandlerR r DReg.LoginRes
 login = withDashboardDbFlowHandlerAPI . DReg.login
 
-logout :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DReg.LogoutRes
-logout = withDashboardDbFlowHandlerAPI . DReg.logout
+logout :: DashboardLoginFlow r => TokenInfo -> Maybe Bool -> FlowHandlerR r DReg.LogoutRes
+logout tokenInfo = withDashboardDbFlowHandlerAPI . DReg.logout tokenInfo
 
 logoutAllMerchants :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DReg.LogoutRes
 logoutAllMerchants = withDashboardDbFlowHandlerAPI . DReg.logoutAllMerchants
