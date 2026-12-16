@@ -39,6 +39,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import SharedLogic.Finance.Prepaid
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.BookingExtra as QBookingE
 import qualified Storage.Queries.Person as QP
@@ -60,7 +61,7 @@ getSubscriptionTransactions ::
   Maybe EntryStatus ->
   Maybe UTCTime ->
   m SubscriptionTransactionResponse
-getSubscriptionTransactions (mbDriverId, _, merchantOperatingCityId) mbFrom mbLimit mbMaxAmount mbMinAmount mbOffset mbStatus mbTo = do
+getSubscriptionTransactions (mbDriverId, _, merchantOperatingCityId) mbFrom mbLimit mbMaxAmount mbMinAmount mbOffset mbStatus mbTo = withCityCurrencyRounding merchantOperatingCityId $ do
   driverId' <- mbDriverId & fromMaybeM (PersonNotFound "No person found")
   driver <- QP.findById driverId' >>= fromMaybeM (PersonNotFound driverId'.getId)
   now <- getCurrentTime

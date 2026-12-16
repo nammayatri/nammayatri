@@ -68,9 +68,9 @@ Transfer:
     updatedAt: UTCTime
 
   sqlType:
-    amount: numeric(30,2)
-    feeAmount: numeric(30,2)
-    requestedAmount: numeric(30,2)
+    amount: numeric(30,2) # numeric
+    feeAmount: numeric(30,2) # numeric
+    requestedAmount: numeric(30,2) # numeric
     metadata: "json"
 
   default:

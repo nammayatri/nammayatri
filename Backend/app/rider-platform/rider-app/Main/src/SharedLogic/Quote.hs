@@ -72,31 +72,32 @@ data QuoteBreakupAPIEntity = QuoteBreakupAPIEntity
 
 makeQuoteAPIEntity :: Maybe PaymentCharge.PaymentChargeDetails -> Quote -> DBppDetails.BppDetails -> Bool -> QuoteAPIEntity
 makeQuoteAPIEntity mbPaymentCharge (Quote {..}) bppDetails isValueAddNP =
-  let agencyCompletedRidesCount = Just 0
-      providerNum = fromMaybe "+91" bppDetails.supportNumber
-      gross fare = mkPrice (Just fare.currency) $ case DTC.tripCategoryToPricingPolicy <$> tripCategory of
-        Just DTC.EstimateBased {} -> fare.amount
-        _ -> Settlement.grossTotalTaxInclusive mbPaymentCharge fare.amount
-      grossComponent component charge = mkPrice (Just charge.currency) (roundAmountByCurrency' charge.currency (Settlement.grossTaxExclusive component mbPaymentCharge riderTaxRates charge.amount))
-   in QuoteAPIEntity
-        { agencyName = bppDetails.name,
-          agencyNumber = Just providerNum,
-          tripTerms = [],
-          quoteDetails = mkQuoteAPIDetails (grossComponent (.rideFare)) (tollChargesInfo <&> (mkPriceAPIEntity . grossComponent (.toll) . (.tollCharges))) quoteDetails,
-          estimatedFare = (gross estimatedFare).amountInt,
-          estimatedTotalFare = (gross estimatedTotalFare).amountInt,
-          discount = discount <&> (.amountInt),
-          estimatedFareWithCurrency = mkRoundedPriceAPIEntity (gross estimatedFare),
-          estimatedTotalFareWithCurrency = mkRoundedPriceAPIEntity (gross estimatedTotalFare),
-          discountWithCurrency = mkRoundedPriceAPIEntity <$> discount,
-          bookingDepositWithCurrency = mkPriceAPIEntity . mkPrice (Just estimatedFare.currency) <$> bookingDeposit,
-          vehicleVariant = vehicleServiceTierType,
-          customerOffers = Nothing,
-          quoteFareBreakup = mkQuoteBreakupAPIEntity <$> FB.withoutHiddenLines (.title) quoteBreakupList,
-          vehicleIconUrl = showBaseUrl <$> vehicleIconUrl,
-          componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> riderTaxRates,
-          ..
-        }
+  roundPriceByCurrency estimatedFare.currency $
+    let agencyCompletedRidesCount = Just 0
+        providerNum = fromMaybe "+91" bppDetails.supportNumber
+        gross fare = mkPrice (Just fare.currency) $ case DTC.tripCategoryToPricingPolicy <$> tripCategory of
+          Just DTC.EstimateBased {} -> fare.amount
+          _ -> Settlement.grossTotalTaxInclusive mbPaymentCharge fare.amount
+        grossComponent component charge = mkPrice (Just charge.currency) (roundAmountByCurrency charge.currency (Settlement.grossTaxExclusive component mbPaymentCharge riderTaxRates charge.amount))
+     in QuoteAPIEntity
+          { agencyName = bppDetails.name,
+            agencyNumber = Just providerNum,
+            tripTerms = [],
+            quoteDetails = mkQuoteAPIDetails (grossComponent (.rideFare)) (tollChargesInfo <&> (mkPriceAPIEntity . grossComponent (.toll) . (.tollCharges))) quoteDetails,
+            estimatedFare = (gross estimatedFare).amountInt,
+            estimatedTotalFare = (gross estimatedTotalFare).amountInt,
+            discount = discount <&> (.amountInt),
+            estimatedFareWithCurrency = mkRoundedPriceAPIEntity (gross estimatedFare),
+            estimatedTotalFareWithCurrency = mkRoundedPriceAPIEntity (gross estimatedTotalFare),
+            discountWithCurrency = mkRoundedPriceAPIEntity <$> discount,
+            bookingDepositWithCurrency = mkPriceAPIEntity . mkPrice (Just estimatedFare.currency) <$> bookingDeposit,
+            vehicleVariant = vehicleServiceTierType,
+            customerOffers = Nothing,
+            quoteFareBreakup = mkQuoteBreakupAPIEntity <$> FB.withoutHiddenLines (.title) quoteBreakupList,
+            vehicleIconUrl = showBaseUrl <$> vehicleIconUrl,
+            componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> riderTaxRates,
+            ..
+          }
 
 mkQuoteBreakupAPIEntity :: QuoteBreakup -> QuoteBreakupAPIEntity
 mkQuoteBreakupAPIEntity QuoteBreakup {..} = do

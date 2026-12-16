@@ -169,7 +169,7 @@ getInvoiceList (mbPersonId, _) mbInvoiceType mbLimit mbOffset mbReferenceId = do
         )
         <$> InvoiceSvc.findByIssuedTo RIDER riderIdText
   let invoices = Kernel.Prelude.take limit . Kernel.Prelude.drop offset $ matchingInvoices
-  items <- forM invoices $ \inv -> buildInvoiceItem inv <$> QInvoiceExtra.findLinkedInvoices inv
+  items <- forM invoices $ \inv -> roundPriceByCurrency inv.currency . buildInvoiceItem inv <$> QInvoiceExtra.findLinkedInvoices inv
   pure $
     DTInvoice.FinanceInvoiceListRes
       { invoices = items,

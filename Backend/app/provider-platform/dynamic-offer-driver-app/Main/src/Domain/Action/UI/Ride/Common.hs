@@ -1,3 +1,5 @@
+{-# OPTIONS_GHC -freduction-depth=0 #-}
+
 -- Common types and functions to break import cycles between UI.Ride, UI.Ride.EndRide, and Dashboard.Ride
 module Domain.Action.UI.Ride.Common
   ( DriverRideRes (..),
@@ -480,7 +482,7 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
             Just
               FareUIComponent
                 { title = key,
-                  price = PriceAPIEntity (roundAmountByCurrency' cur value) cur,
+                  price = PriceAPIEntity (roundAmountByCurrency cur value) cur,
                   uiTranslation = fillTaxRates <$> mbLabel,
                   section = FareBreakup,
                   _type = componentType,
@@ -521,7 +523,7 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
   buyerDiscountLabel <- resolveLabel inputs.inputCityId lang BuyerDiscount
   let farePaidSubItems =
         farePaidComponentSubItems
-          <> [ FareUISubItem {title = "BUYER_DISCOUNT", price = PriceAPIEntity (roundAmountByCurrency' cur discount) cur, uiTranslation = buyerDiscountLabel <|> lblDiscount, _type = Deduction, subItems = []}
+          <> [ FareUISubItem {title = "BUYER_DISCOUNT", price = PriceAPIEntity (roundAmountByCurrency cur discount) cur, uiTranslation = buyerDiscountLabel <|> lblDiscount, _type = Deduction, subItems = []}
                | isJust mbFarePaidSubItemsConfig,
                  isNothing mbCancellationDues,
                  discount > 0
@@ -621,7 +623,7 @@ buildFootnotes lang booking ride estimatedFareParams finalFareParams mbFreeWaiti
 resolveRawComponent :: HM.HashMap Text Text -> FareUIComponentRaw -> Maybe FareUIComponent
 resolveRawComponent txMap raw =
   let ui = resolveUiTranslationFromMap txMap raw.title raw.uiTranslation
-      roundedAmount = roundAmountByCurrency' raw.price.currency raw.price.amount
+      roundedAmount = roundAmountByCurrency raw.price.currency raw.price.amount
    in if maybe False (T.isInfixOf "{{") ui || roundedAmount == 0
         then Nothing
         else
@@ -852,225 +854,226 @@ mkDriverRideRes ::
   Maybe Bool ->
   Maybe [CallBAPInternal.SharedRunPassenger] ->
   m DriverRideRes
-mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers = do
-  let estimatedFareParams = booking.fareParams
-      (customerBearsCharge, driverBearsCharge) = paymentChargeBearers ride.paymentChargeBearer
-      chargeInAppFee = customerBearsCharge || driverBearsCharge
-      ridePaymentCharge = fromMaybe 0 ride.paymentCharge
-      edcCollectsParking = SL.edcCollectsParking booking.fareSettlementType
-      displayParkingCharge = if edcCollectsParking then Nothing else estimatedFareParams.parkingCharge
-  finalFareParams <- maybe (pure Nothing) SQFP.findById ride.fareParametersId
-  mbFullFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
-  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing
-  let mbDriverTaxRates = rideDriverTaxRates booking mbFullFarePolicy mbTransporterConfig
-  let mbWaitingChargeInfo = mbFullFarePolicy >>= getWaitingChargeInfo booking.estimatedDistance rideDetails.vehicleAge
-      taxRegime = if fromMaybe False estimatedFareParams.isVatTaxType then Tax.VAT else Tax.GST
-      showGrossFares = fromMaybe False (mbTransporterConfig >>= (.showGrossFares))
-      netOf component mbTaxConfig amount = if showGrossFares then amount else netTaxExclusive (mbFullFarePolicy >>= (.commissionChargeConfig)) booking.paymentChargeDetails taxRegime (Just component) mbTaxConfig amount
-      tollNet = netOf FarePolicyD.TollChargesComponent (mbFullFarePolicy >>= (.tollTaxConfig))
-      parkingNet = netOf FarePolicyD.ParkingChargeComponent (mbFullFarePolicy >>= (.parkingTaxConfig))
-      waitingNet = netOf FarePolicyD.WaitingCharge (mbFullFarePolicy >>= (.rideTaxConfig))
-      driverSelectedFareNet = netOf FarePolicyD.DriverSelectedFareComponent Nothing $ fromMaybe 0.0 estimatedFareParams.driverSelectedFare
-      customerExtraFeeNet = netOf FarePolicyD.CustomerExtraFeeComponent Nothing <$> estimatedFareParams.customerExtraFee
-      netInclusive mbChargeDetails mbTax mbCommission amount = if showGrossFares then amount else netTaxInclusive mbChargeDetails taxRegime mbTax mbCommission amount
-      cancellationDuesNet = netInclusive booking.paymentChargeDetails estimatedFareParams.cancellationDuesTax booking.cancellationDuesCommission $ fromMaybe 0 estimatedFareParams.customerCancellationDues
-  mbCancellationDuesDetails <- if isJust ride.cancellationChargesOnCancel then QCDD.findByRideId ride.id else pure Nothing
-  let RideAmounts {estimatedBaseFareGross, estimatedBaseFareNet, computedFareGross, computedFareNet, cancellationCompensationGross, cancellationCompensationNet, mbAmountToCollectInCash, mbAmountToBeSettledOnline} = computeRideAmounts finalFareParams mbCancellationDuesDetails booking ride
-      estimatedBaseFareV2 = if showGrossFares then estimatedBaseFareGross else estimatedBaseFareNet
-      computedFareShown = if showGrossFares then computedFareGross else computedFareNet
-      cancellationCompensationShown = if showGrossFares then cancellationCompensationGross else cancellationCompensationNet
-      estimatedBaseFare = estimatedBaseFareV2 - driverSelectedFareNet
-      penalityChargeNet = netInclusive Nothing ride.cancellationFeeTaxIfCancelled Nothing <$> ride.cancellationFeeIfCancelled
-      isCancelled = ride.status == DRide.CANCELLED
-      cancelledRideAmount = max 0 (fromMaybe 0 cancellationCompensationShown)
-  let initial = "" :: Text
-  (nextStopLocation, lastStopLocation) <- case booking.tripCategory of
-    DTC.Rental _ -> rentalNextAndLastStop ride booking
-    DTC.IntercityRental _ _ -> rentalNextAndLastStop ride booking
-    _ -> return (Nothing, Nothing)
-  -- The booking's list picks up destinations reached and replaced mid-ride, which have no stop record.
-  let rideStopLocations =
-        QLM.getLatestStopsByEntityId ride.id.getId
-          >>= mapM (\stopMapping -> QLoc.findById stopMapping.locationId >>= fromMaybeM (StopsLocationNotFound stopMapping.locationId.getId))
-  rideStops <- case booking.tripCategory of
-    DTC.Rental _ -> rideStopLocations
-    DTC.IntercityRental _ _ -> rideStopLocations
-    _ -> pure booking.stops
-  cancellationReason <- if ride.status == DRide.CANCELLED then runInReplica (QBCR.findByRideId (Just ride.id)) else pure Nothing
-  mbRiderDetails <- maybe (pure Nothing) (runInReplica . QRiderDetails.findById) booking.riderId
-  mbInvoiceId <- case rideFinanceInvoiceId ride booking of
-    Just invoiceId | ride.status == DRide.CANCELLED -> do
-      bookingRides <- runInReplica (QRide.findRidesByBookingId [ride.bookingId])
-      pure $ if isFinalRideOfBooking ride.createdAt bookingRides then Just invoiceId else Nothing
-    mbEligibleInvoiceId -> pure mbEligibleInvoiceId
+mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers =
+  roundPriceByCurrency ride.currency <$> do
+    let estimatedFareParams = booking.fareParams
+        (customerBearsCharge, driverBearsCharge) = paymentChargeBearers ride.paymentChargeBearer
+        chargeInAppFee = customerBearsCharge || driverBearsCharge
+        ridePaymentCharge = fromMaybe 0 ride.paymentCharge
+        edcCollectsParking = SL.edcCollectsParking booking.fareSettlementType
+        displayParkingCharge = if edcCollectsParking then Nothing else estimatedFareParams.parkingCharge
+    finalFareParams <- maybe (pure Nothing) SQFP.findById ride.fareParametersId
+    mbFullFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
+    mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing
+    let mbDriverTaxRates = rideDriverTaxRates booking mbFullFarePolicy mbTransporterConfig
+    let mbWaitingChargeInfo = mbFullFarePolicy >>= getWaitingChargeInfo booking.estimatedDistance rideDetails.vehicleAge
+        taxRegime = if fromMaybe False estimatedFareParams.isVatTaxType then Tax.VAT else Tax.GST
+        showGrossFares = fromMaybe False (mbTransporterConfig >>= (.showGrossFares))
+        netOf component mbTaxConfig amount = if showGrossFares then amount else netTaxExclusive (mbFullFarePolicy >>= (.commissionChargeConfig)) booking.paymentChargeDetails taxRegime (Just component) mbTaxConfig amount
+        tollNet = netOf FarePolicyD.TollChargesComponent (mbFullFarePolicy >>= (.tollTaxConfig))
+        parkingNet = netOf FarePolicyD.ParkingChargeComponent (mbFullFarePolicy >>= (.parkingTaxConfig))
+        waitingNet = netOf FarePolicyD.WaitingCharge (mbFullFarePolicy >>= (.rideTaxConfig))
+        driverSelectedFareNet = netOf FarePolicyD.DriverSelectedFareComponent Nothing $ fromMaybe 0.0 estimatedFareParams.driverSelectedFare
+        customerExtraFeeNet = netOf FarePolicyD.CustomerExtraFeeComponent Nothing <$> estimatedFareParams.customerExtraFee
+        netInclusive mbChargeDetails mbTax mbCommission amount = if showGrossFares then amount else netTaxInclusive mbChargeDetails taxRegime mbTax mbCommission amount
+        cancellationDuesNet = netInclusive booking.paymentChargeDetails estimatedFareParams.cancellationDuesTax booking.cancellationDuesCommission $ fromMaybe 0 estimatedFareParams.customerCancellationDues
+    mbCancellationDuesDetails <- if isJust ride.cancellationChargesOnCancel then QCDD.findByRideId ride.id else pure Nothing
+    let RideAmounts {estimatedBaseFareGross, estimatedBaseFareNet, computedFareGross, computedFareNet, cancellationCompensationGross, cancellationCompensationNet, mbAmountToCollectInCash, mbAmountToBeSettledOnline} = computeRideAmounts finalFareParams mbCancellationDuesDetails booking ride
+        estimatedBaseFareV2 = if showGrossFares then estimatedBaseFareGross else estimatedBaseFareNet
+        computedFareShown = if showGrossFares then computedFareGross else computedFareNet
+        cancellationCompensationShown = if showGrossFares then cancellationCompensationGross else cancellationCompensationNet
+        estimatedBaseFare = estimatedBaseFareV2 - driverSelectedFareNet
+        penalityChargeNet = netInclusive Nothing ride.cancellationFeeTaxIfCancelled Nothing <$> ride.cancellationFeeIfCancelled
+        isCancelled = ride.status == DRide.CANCELLED
+        cancelledRideAmount = max 0 (fromMaybe 0 cancellationCompensationShown)
+    let initial = "" :: Text
+    (nextStopLocation, lastStopLocation) <- case booking.tripCategory of
+      DTC.Rental _ -> rentalNextAndLastStop ride booking
+      DTC.IntercityRental _ _ -> rentalNextAndLastStop ride booking
+      _ -> return (Nothing, Nothing)
+    -- The booking's list picks up destinations reached and replaced mid-ride, which have no stop record.
+    let rideStopLocations =
+          QLM.getLatestStopsByEntityId ride.id.getId
+            >>= mapM (\stopMapping -> QLoc.findById stopMapping.locationId >>= fromMaybeM (StopsLocationNotFound stopMapping.locationId.getId))
+    rideStops <- case booking.tripCategory of
+      DTC.Rental _ -> rideStopLocations
+      DTC.IntercityRental _ _ -> rideStopLocations
+      _ -> pure booking.stops
+    cancellationReason <- if ride.status == DRide.CANCELLED then runInReplica (QBCR.findByRideId (Just ride.id)) else pure Nothing
+    mbRiderDetails <- maybe (pure Nothing) (runInReplica . QRiderDetails.findById) booking.riderId
+    mbInvoiceId <- case rideFinanceInvoiceId ride booking of
+      Just invoiceId | ride.status == DRide.CANCELLED -> do
+        bookingRides <- runInReplica (QRide.findRidesByBookingId [ride.bookingId])
+        pure $ if isFinalRideOfBooking ride.createdAt bookingRides then Just invoiceId else Nothing
+      mbEligibleInvoiceId -> pure mbEligibleInvoiceId
 
-  -- Lookup pickup zone gate info for entry fee
-  (mbGateInfo, mbSpecialLoc) <- case booking.pickupGateId of
-    Just gateId -> do
-      mbGate <- QGI.findById (Id gateId)
-      mbSL <- case mbGate of
-        Just gate -> QSL.findById gate.specialLocationId
-        Nothing -> pure Nothing
-      pure (mbGate, mbSL)
-    Nothing -> pure (Nothing, Nothing)
+    -- Lookup pickup zone gate info for entry fee
+    (mbGateInfo, mbSpecialLoc) <- case booking.pickupGateId of
+      Just gateId -> do
+        mbGate <- QGI.findById (Id gateId)
+        mbSL <- case mbGate of
+          Just gate -> QSL.findById gate.specialLocationId
+          Nothing -> pure Nothing
+        pure (mbGate, mbSL)
+      Nothing -> pure (Nothing, Nothing)
 
-  mbRideEarningsVal <- case mfilter (const (not (isCancelled && cancelledRideAmount == 0))) mbEarningsLabels of
-    Just earningsLabels -> do
-      Just <$> buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
-    Nothing -> pure Nothing
-  tierName <- translatedTierName (Just language) booking
-  offerRedemptionMessage <- fixedPriceOfferMessage language booking ride
+    mbRideEarningsVal <- case mfilter (const (not (isCancelled && cancelledRideAmount == 0))) mbEarningsLabels of
+      Just earningsLabels -> do
+        Just <$> buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
+      Nothing -> pure Nothing
+    tierName <- translatedTierName (Just language) booking
+    offerRedemptionMessage <- fixedPriceOfferMessage language booking ride
 
-  return $
-    DriverRideRes
-      { id = ride.id,
-        shortRideId = ride.shortId,
-        status = ride.status,
-        fromLocation = DLocUI.makeLocationAPIEntity booking.fromLocation,
-        toLocation = DLocUI.makeLocationAPIEntity <$> booking.toLocation,
-        stops = map (makeStop stopsInfo) rideStops,
-        driverName = rideDetails.driverName,
-        driverNumber,
-        vehicleNumber = rideDetails.vehicleNumber,
-        vehicleColor = fromMaybe initial rideDetails.vehicleColor,
-        vehicleVariant = fromMaybe DVeh.SEDAN rideDetails.vehicleVariant,
-        vehicleModel = fromMaybe initial rideDetails.vehicleModel,
-        computedFare = roundToIntegral <$> computedFareShown,
-        computedFareWithCurrency = (\fare -> PriceAPIEntity (roundAmountByCurrency' ride.currency fare) ride.currency) <$> computedFareShown,
-        estimatedDuration = booking.estimatedDuration,
-        actualDuration = roundToIntegral <$> (diffUTCTime <$> ride.tripEndTime <*> ride.tripStartTime),
-        estimatedBaseFare = roundToIntegral estimatedBaseFare,
-        estimatedBaseFareWithCurrency = PriceAPIEntity (roundAmountByCurrency' ride.currency estimatedBaseFare) ride.currency,
-        estimatedBaseFareWithCurrencyV2 = PriceAPIEntity (roundAmountByCurrency' ride.currency estimatedBaseFareV2) ride.currency,
-        estimatedDistance = booking.estimatedDistance,
-        estimatedDistanceWithUnit = convertMetersToDistance booking.distanceUnit <$> booking.estimatedDistance,
-        driverSelectedFare = roundToIntegral driverSelectedFareNet,
-        driverSelectedFareWithCurrency = PriceAPIEntity (roundAmountByCurrency' ride.currency driverSelectedFareNet) ride.currency,
-        actualRideDistance = ride.traveledDistance,
-        actualRideDistanceWithUnit = convertHighPrecMetersToDistance ride.distanceUnit ride.traveledDistance,
-        createdAt = ride.createdAt,
-        updatedAt = ride.updatedAt,
-        riderName = booking.riderName,
-        driverArrivalTime = ride.driverArrivalTime,
-        pickupDropOutsideOfThreshold = ride.pickupDropOutsideOfThreshold,
-        tripStartTime = ride.tripStartTime,
-        tripEndTime = ride.tripEndTime,
-        specialLocationTag = booking.specialLocationTag,
-        rideRating = rideRating <&> (.ratingValue),
-        chargeableDistance = ride.chargeableDistance,
-        chargeableDistanceWithUnit = convertMetersToDistance ride.distanceUnit <$> ride.chargeableDistance,
-        exoPhone = mkExoPhone mbExophone booking,
-        customerExtraFee = roundToIntegral <$> customerExtraFeeNet,
-        customerExtraFeeWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> customerExtraFeeNet,
-        bapName = bapMetadata <&> (.name),
-        bapLogo = bapMetadata >>= (.logoUrl),
-        disabilityTag = booking.disabilityTag,
-        coinsRewardedOnGoldTierRide = booking.coinsRewardedOnGoldTierRide,
-        requestedVehicleVariant = DVeh.castServiceTierToVariant booking.vehicleServiceTier,
-        isOdometerReadingsRequired = DTC.isOdometerReadingsRequired booking.tripCategory,
-        vehicleServiceTier = booking.vehicleServiceTier,
-        vehicleServiceTierName = tierName,
-        vehicleCapacity = booking.vehicleServiceTierSeatingCapacity,
-        isVehicleAirConditioned = booking.isAirConditioned,
-        driverGoHomeRequestId = goHomeReqId,
-        payerVpa = driverInfo >>= (.payerVpa),
-        autoPayStatus = driverInfo >>= (.autoPayStatus),
-        isFreeRide = ride.isFreeRide,
-        customerCancellationDues = cancellationDuesNet,
-        driverCancellationNotAllowed = estimatedFareParams.driverCancellationNotAllowed,
-        estimatedTollCharges = tollNet <$> estimatedFareParams.tollCharges,
-        parkingCharge = parkingNet <$> displayParkingCharge,
-        tollCharges = tollNet <$> ride.tollCharges,
-        tollConfidence = ride.tollConfidence,
-        -- A toll-applicable trip can only need the panel off an estimate: without one the detector
-        -- refuses to validate pending tolls, so the requirements check could only answer "no panel".
-        mustCallEndRideRequirements = maybe False (\config -> isManualTollChargeEnabled config booking.tripCategory && not (DTC.isTollExemptVehicleTier booking.vehicleServiceTier) && (not (DTC.isTollApplicableForTrip booking.vehicleServiceTier booking.tripCategory) || maybe False (> 0) ride.estimatedTollCharges || maybe False (not . null) ride.estimatedTollIds)) mbTransporterConfig,
-        rideEvidenceEnabled = (\config -> RideEvidence.isRideEvidenceEnabled config && ride.status /= DRide.UPCOMING) <$> mbTransporterConfig,
-        rideEvidenceMaxFiles = RideEvidence.maxFilesPerRide <$> mbTransporterConfig,
-        customerCancellationDuesWithCurrency = PriceAPIEntity (roundAmountByCurrency' ride.currency cancellationDuesNet) ride.currency,
-        estimatedTollChargesWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency (tollNet amt)) ride.currency) <$> estimatedFareParams.tollCharges,
-        parkingChargeWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency (parkingNet amt)) ride.currency) <$> displayParkingCharge,
-        tollChargesWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency (tollNet amt)) ride.currency) <$> ride.tollCharges,
-        startOdometerReading = ride.startOdometerReading,
-        endOdometerReading = ride.endOdometerReading,
-        stopLocationId = booking.stopLocationId,
-        tripCategory = booking.tripCategory,
-        returnTime = booking.returnTime,
-        vehicleAge = rideDetails.vehicleAge,
-        roundTrip = fromMaybe False booking.roundTrip,
-        destinationReachedAt = ride.destinationReachedAt,
-        returnStartedAt = ride.returnStartedAt,
-        nextStopLocation = nextStopLocation,
-        lastStopLocation = lastStopLocation,
-        tripScheduledAt = booking.startTime,
-        bookingType = if ride.status == DRide.NEW && ride.isAdvanceBooking && maybe False (.hasAdvanceBooking) driverInfo then ADVANCED else CURRENT,
-        isScheduled = booking.isScheduled,
-        isValueAddNP,
-        enableFrequentLocationUpdates = ride.enableFrequentLocationUpdates,
-        fleetOwnerId = rideDetails.fleetOwnerId,
-        enableOtpLessRide = fromMaybe False ride.enableOtpLessRide,
-        -- per-ride columns preferred (correct under reallocation), BCR as fallback for old rides
-        cancellationSource = maybe (fmap (\cr -> cr.source) cancellationReason) Just (ride.cancelledBy >>= (readMaybe . T.unpack)),
-        cancellationReasonCode = maybe (cancellationReason >>= (.reasonCode)) Just ride.cancellationReasonCode <&> (\(DTCR.CancellationReasonCode code) -> code),
-        cancellationAdditionalInfo = maybe (cancellationReason >>= (.additionalInfo)) Just ride.cancellationAdditionalInfo,
-        cancellationFaultVerdict = ride.cancellationFaultVerdict,
-        cancellationCompensation = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> cancellationCompensationShown,
-        tipAmount = flip PriceAPIEntity ride.currency <$> ride.tipAmount,
-        penalityCharge = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> penalityChargeNet,
-        senderDetails = booking.senderDetails <&> (\sd -> DeliveryPersonDetailsAPIEntity (sd.name) sd.primaryExophone),
-        receiverDetails = booking.receiverDetails <&> (\rd -> DeliveryPersonDetailsAPIEntity (rd.name) rd.primaryExophone),
-        extraFareMitigationFlag = driverInfo >>= (.extraFareMitigationFlag),
-        parcelType = booking.parcelType,
-        parcelQuantity = booking.parcelQuantity,
-        isInsured = Just $ ride.isInsured,
-        insuredAmount = ride.insuredAmount,
-        isPetRide = booking.isPetRide,
-        riderMobileNumber = resolvedCalling.riderMobileNumber,
-        callingNumber = resolvedCalling.callingNumber,
-        billingCategory = booking.billingCategory,
-        paymentInstrument = booking.paymentInstrument,
-        paymentMode = booking.paymentMode,
-        commissionCharges = ride.commission,
-        paymentCharge = if chargeInAppFee && ridePaymentCharge > 0 then Just ridePaymentCharge else Nothing,
-        customerPaymentCharge = if customerBearsCharge && ridePaymentCharge > 0 then Just ridePaymentCharge else Nothing,
-        taxRates = mbDriverTaxRates,
-        discountAmount = ride.discountAmount,
-        pickupZoneGateId = booking.pickupGateId,
-        pickupZoneGateName = mbGateInfo <&> (.name),
-        pickupZoneGateType = mbGateInfo <&> (pack . show . (.gateType)),
-        -- What this booking's service tier is actually charged: a gate can exempt
-        -- individual tiers from its entry fee.
-        pickupZoneEntryFeeAmount =
-          mbGateInfo >>= \gate ->
-            let fee = DGI.gateEntryFeeFor gate (Just . pack . show $ booking.vehicleServiceTier)
-             in if fee > 0 then Just fee else Nothing,
-        specialLocationName = mbSpecialLoc <&> (.locationName),
-        specialLocationCategory = mbSpecialLoc <&> (.category),
-        isValidRide = Just $ Tools.isValidRide ride,
-        amountToCollectInCash = roundAmountByCurrency' ride.currency <$> mbAmountToCollectInCash,
-        amountToBeSettledOnline = roundAmountByCurrency' ride.currency <$> mbAmountToBeSettledOnline,
-        amountToCollectInCashWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> mbAmountToCollectInCash,
-        amountToBeSettledOnlineWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> mbAmountToBeSettledOnline,
-        offerRedemptionMessage,
-        rideEarnings = mbRideEarningsVal,
-        customerLanguage = booking.customerLanguage,
-        isAutoAccepted = booking.isAutoAccepted,
-        freeWaitingTimeInMin = (.freeWaitingTime) <$> mbWaitingChargeInfo,
-        waitingChargePerMin =
-          mbWaitingChargeInfo >>= \wci -> case wci.waitingCharge of
-            DFPC.PerMinuteWaitingCharge rate -> Just $ PriceAPIEntity (roundAmountByCurrency' ride.currency (waitingNet rate)) ride.currency
-            DFPC.ConstantWaitingCharge _ -> Nothing,
-        constantWaitingCharge =
-          mbWaitingChargeInfo >>= \wci -> case wci.waitingCharge of
-            DFPC.ConstantWaitingCharge amount -> Just $ PriceAPIEntity (roundAmountByCurrency' ride.currency (waitingNet amount)) ride.currency
-            DFPC.PerMinuteWaitingCharge _ -> Nothing,
-        customerRating = mbRiderDetails >>= (.customerRating),
-        showRoutePerRequest,
-        enableManualArrival,
-        routeCode = ride.routeCode,
-        sharedRunPassengers = mbSharedRunPassengers,
-        invoiceId = mbInvoiceId
-      }
+    return $
+      DriverRideRes
+        { id = ride.id,
+          shortRideId = ride.shortId,
+          status = ride.status,
+          fromLocation = DLocUI.makeLocationAPIEntity booking.fromLocation,
+          toLocation = DLocUI.makeLocationAPIEntity <$> booking.toLocation,
+          stops = map (makeStop stopsInfo) rideStops,
+          driverName = rideDetails.driverName,
+          driverNumber,
+          vehicleNumber = rideDetails.vehicleNumber,
+          vehicleColor = fromMaybe initial rideDetails.vehicleColor,
+          vehicleVariant = fromMaybe DVeh.SEDAN rideDetails.vehicleVariant,
+          vehicleModel = fromMaybe initial rideDetails.vehicleModel,
+          computedFare = roundToIntegral <$> computedFareShown,
+          computedFareWithCurrency = (\fare -> PriceAPIEntity (roundAmountByCurrency ride.currency fare) ride.currency) <$> computedFareShown,
+          estimatedDuration = booking.estimatedDuration,
+          actualDuration = roundToIntegral <$> (diffUTCTime <$> ride.tripEndTime <*> ride.tripStartTime),
+          estimatedBaseFare = roundToIntegral estimatedBaseFare,
+          estimatedBaseFareWithCurrency = PriceAPIEntity (roundAmountByCurrency ride.currency estimatedBaseFare) ride.currency,
+          estimatedBaseFareWithCurrencyV2 = PriceAPIEntity (roundAmountByCurrency ride.currency estimatedBaseFareV2) ride.currency,
+          estimatedDistance = booking.estimatedDistance,
+          estimatedDistanceWithUnit = convertMetersToDistance booking.distanceUnit <$> booking.estimatedDistance,
+          driverSelectedFare = roundToIntegral driverSelectedFareNet,
+          driverSelectedFareWithCurrency = PriceAPIEntity (roundAmountByCurrency ride.currency driverSelectedFareNet) ride.currency,
+          actualRideDistance = ride.traveledDistance,
+          actualRideDistanceWithUnit = convertHighPrecMetersToDistance ride.distanceUnit ride.traveledDistance,
+          createdAt = ride.createdAt,
+          updatedAt = ride.updatedAt,
+          riderName = booking.riderName,
+          driverArrivalTime = ride.driverArrivalTime,
+          pickupDropOutsideOfThreshold = ride.pickupDropOutsideOfThreshold,
+          tripStartTime = ride.tripStartTime,
+          tripEndTime = ride.tripEndTime,
+          specialLocationTag = booking.specialLocationTag,
+          rideRating = rideRating <&> (.ratingValue),
+          chargeableDistance = ride.chargeableDistance,
+          chargeableDistanceWithUnit = convertMetersToDistance ride.distanceUnit <$> ride.chargeableDistance,
+          exoPhone = mkExoPhone mbExophone booking,
+          customerExtraFee = roundToIntegral <$> customerExtraFeeNet,
+          customerExtraFeeWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> customerExtraFeeNet,
+          bapName = bapMetadata <&> (.name),
+          bapLogo = bapMetadata >>= (.logoUrl),
+          disabilityTag = booking.disabilityTag,
+          coinsRewardedOnGoldTierRide = booking.coinsRewardedOnGoldTierRide,
+          requestedVehicleVariant = DVeh.castServiceTierToVariant booking.vehicleServiceTier,
+          isOdometerReadingsRequired = DTC.isOdometerReadingsRequired booking.tripCategory,
+          vehicleServiceTier = booking.vehicleServiceTier,
+          vehicleServiceTierName = tierName,
+          vehicleCapacity = booking.vehicleServiceTierSeatingCapacity,
+          isVehicleAirConditioned = booking.isAirConditioned,
+          driverGoHomeRequestId = goHomeReqId,
+          payerVpa = driverInfo >>= (.payerVpa),
+          autoPayStatus = driverInfo >>= (.autoPayStatus),
+          isFreeRide = ride.isFreeRide,
+          customerCancellationDues = cancellationDuesNet,
+          driverCancellationNotAllowed = estimatedFareParams.driverCancellationNotAllowed,
+          estimatedTollCharges = tollNet <$> estimatedFareParams.tollCharges,
+          parkingCharge = parkingNet <$> displayParkingCharge,
+          tollCharges = tollNet <$> ride.tollCharges,
+          tollConfidence = ride.tollConfidence,
+          -- A toll-applicable trip can only need the panel off an estimate: without one the detector
+          -- refuses to validate pending tolls, so the requirements check could only answer "no panel".
+          mustCallEndRideRequirements = maybe False (\config -> isManualTollChargeEnabled config booking.tripCategory && not (DTC.isTollExemptVehicleTier booking.vehicleServiceTier) && (not (DTC.isTollApplicableForTrip booking.vehicleServiceTier booking.tripCategory) || maybe False (> 0) ride.estimatedTollCharges || maybe False (not . null) ride.estimatedTollIds)) mbTransporterConfig,
+          rideEvidenceEnabled = (\config -> RideEvidence.isRideEvidenceEnabled config && ride.status /= DRide.UPCOMING) <$> mbTransporterConfig,
+          rideEvidenceMaxFiles = RideEvidence.maxFilesPerRide <$> mbTransporterConfig,
+          customerCancellationDuesWithCurrency = PriceAPIEntity (roundAmountByCurrency ride.currency cancellationDuesNet) ride.currency,
+          estimatedTollChargesWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency (tollNet amt)) ride.currency) <$> estimatedFareParams.tollCharges,
+          parkingChargeWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency (parkingNet amt)) ride.currency) <$> displayParkingCharge,
+          tollChargesWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency (tollNet amt)) ride.currency) <$> ride.tollCharges,
+          startOdometerReading = ride.startOdometerReading,
+          endOdometerReading = ride.endOdometerReading,
+          stopLocationId = booking.stopLocationId,
+          tripCategory = booking.tripCategory,
+          returnTime = booking.returnTime,
+          vehicleAge = rideDetails.vehicleAge,
+          roundTrip = fromMaybe False booking.roundTrip,
+          destinationReachedAt = ride.destinationReachedAt,
+          returnStartedAt = ride.returnStartedAt,
+          nextStopLocation = nextStopLocation,
+          lastStopLocation = lastStopLocation,
+          tripScheduledAt = booking.startTime,
+          bookingType = if ride.status == DRide.NEW && ride.isAdvanceBooking && maybe False (.hasAdvanceBooking) driverInfo then ADVANCED else CURRENT,
+          isScheduled = booking.isScheduled,
+          isValueAddNP,
+          enableFrequentLocationUpdates = ride.enableFrequentLocationUpdates,
+          fleetOwnerId = rideDetails.fleetOwnerId,
+          enableOtpLessRide = fromMaybe False ride.enableOtpLessRide,
+          -- per-ride columns preferred (correct under reallocation), BCR as fallback for old rides
+          cancellationSource = maybe (fmap (\cr -> cr.source) cancellationReason) Just (ride.cancelledBy >>= (readMaybe . T.unpack)),
+          cancellationReasonCode = maybe (cancellationReason >>= (.reasonCode)) Just ride.cancellationReasonCode <&> (\(DTCR.CancellationReasonCode code) -> code),
+          cancellationAdditionalInfo = maybe (cancellationReason >>= (.additionalInfo)) Just ride.cancellationAdditionalInfo,
+          cancellationFaultVerdict = ride.cancellationFaultVerdict,
+          cancellationCompensation = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> cancellationCompensationShown,
+          tipAmount = flip PriceAPIEntity ride.currency <$> ride.tipAmount,
+          penalityCharge = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> penalityChargeNet,
+          senderDetails = booking.senderDetails <&> (\sd -> DeliveryPersonDetailsAPIEntity (sd.name) sd.primaryExophone),
+          receiverDetails = booking.receiverDetails <&> (\rd -> DeliveryPersonDetailsAPIEntity (rd.name) rd.primaryExophone),
+          extraFareMitigationFlag = driverInfo >>= (.extraFareMitigationFlag),
+          parcelType = booking.parcelType,
+          parcelQuantity = booking.parcelQuantity,
+          isInsured = Just $ ride.isInsured,
+          insuredAmount = ride.insuredAmount,
+          isPetRide = booking.isPetRide,
+          riderMobileNumber = resolvedCalling.riderMobileNumber,
+          callingNumber = resolvedCalling.callingNumber,
+          billingCategory = booking.billingCategory,
+          paymentInstrument = booking.paymentInstrument,
+          paymentMode = booking.paymentMode,
+          commissionCharges = ride.commission,
+          paymentCharge = if chargeInAppFee && ridePaymentCharge > 0 then Just ridePaymentCharge else Nothing,
+          customerPaymentCharge = if customerBearsCharge && ridePaymentCharge > 0 then Just ridePaymentCharge else Nothing,
+          taxRates = mbDriverTaxRates,
+          discountAmount = ride.discountAmount,
+          pickupZoneGateId = booking.pickupGateId,
+          pickupZoneGateName = mbGateInfo <&> (.name),
+          pickupZoneGateType = mbGateInfo <&> (pack . show . (.gateType)),
+          -- What this booking's service tier is actually charged: a gate can exempt
+          -- individual tiers from its entry fee.
+          pickupZoneEntryFeeAmount =
+            mbGateInfo >>= \gate ->
+              let fee = DGI.gateEntryFeeFor gate (Just . pack . show $ booking.vehicleServiceTier)
+               in if fee > 0 then Just fee else Nothing,
+          specialLocationName = mbSpecialLoc <&> (.locationName),
+          specialLocationCategory = mbSpecialLoc <&> (.category),
+          isValidRide = Just $ Tools.isValidRide ride,
+          amountToCollectInCash = roundAmountByCurrency ride.currency <$> mbAmountToCollectInCash,
+          amountToBeSettledOnline = roundAmountByCurrency ride.currency <$> mbAmountToBeSettledOnline,
+          amountToCollectInCashWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> mbAmountToCollectInCash,
+          amountToBeSettledOnlineWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> mbAmountToBeSettledOnline,
+          offerRedemptionMessage,
+          rideEarnings = mbRideEarningsVal,
+          customerLanguage = booking.customerLanguage,
+          isAutoAccepted = booking.isAutoAccepted,
+          freeWaitingTimeInMin = (.freeWaitingTime) <$> mbWaitingChargeInfo,
+          waitingChargePerMin =
+            mbWaitingChargeInfo >>= \wci -> case wci.waitingCharge of
+              DFPC.PerMinuteWaitingCharge rate -> Just $ PriceAPIEntity (roundAmountByCurrency ride.currency (waitingNet rate)) ride.currency
+              DFPC.ConstantWaitingCharge _ -> Nothing,
+          constantWaitingCharge =
+            mbWaitingChargeInfo >>= \wci -> case wci.waitingCharge of
+              DFPC.ConstantWaitingCharge amount -> Just $ PriceAPIEntity (roundAmountByCurrency ride.currency (waitingNet amount)) ride.currency
+              DFPC.PerMinuteWaitingCharge _ -> Nothing,
+          customerRating = mbRiderDetails >>= (.customerRating),
+          showRoutePerRequest,
+          enableManualArrival,
+          routeCode = ride.routeCode,
+          sharedRunPassengers = mbSharedRunPassengers,
+          invoiceId = mbInvoiceId
+        }
 
 getWaitingChargeInfo :: Maybe Meters -> Maybe Months -> FarePolicyD.FullFarePolicy -> Maybe DFPC.WaitingChargeInfo
 getWaitingChargeInfo mbEstimatedDistance mbVehicleAge fp = case fp.farePolicyDetails of

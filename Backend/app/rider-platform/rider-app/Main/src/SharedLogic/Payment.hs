@@ -1023,10 +1023,10 @@ makePaymentIntent ::
 makePaymentIntent merchantId merchantOpCityId paymentMode personId mbRideId mbExistingOrderId paymentServiceType req mbLedgerInfo platformOnly = do
   logDebug $ "makePaymentIntent: rideId=" <> show ((.getId) <$> mbRideId) <> " existingOrderId=" <> show ((.getId) <$> mbExistingOrderId) <> " mbLedgerInfo=" <> show mbLedgerInfo
   let effectiveAmount = req.amount - req.discountAmount
-  -- If offer fully covers the fare, skip payment service (treat as cash/free ride flow)
-  if effectiveAmount <= 0
+  resolvedPaymentService <- TPayment.resolvePaymentServiceByMode (.createPaymentIntent) merchantOpCityId paymentMode
+  if not (Payment.isChargeableAmount resolvedPaymentService req.currency effectiveAmount)
     then do
-      logInfo $ "Post-offer amount <= 0, skipping payment intent creation for ride: " <> show ((.getId) <$> mbRideId)
+      logInfo $ "Post-offer amount " <> show effectiveAmount <> " " <> show req.currency <> " is below the " <> show resolvedPaymentService <> " minimum charge, skipping payment intent creation for ride: " <> show ((.getId) <$> mbRideId)
       pure Nothing
     else do
       let commonMerchantId = cast @Merchant.Merchant @DPayment.Merchant merchantId
@@ -1053,7 +1053,6 @@ makePaymentIntent merchantId merchantOpCityId paymentMode personId mbRideId mbEx
       -- On Stripe the basket has no wire representation and is dropped by createPayment.
       offerBasket <- TPayment.mkOfferBasket merchantId merchantOpCityId Nothing paymentServiceType effectiveAmount 1
       mbCardMetadata <- getCardMetadataForPaymentMethod personId paymentMode req.paymentMethod
-      resolvedPaymentService <- TPayment.resolvePaymentServiceByMode (.createPaymentIntent) merchantOpCityId paymentMode
       logDebug $ "paymentMode|intent|mode=" <> show paymentMode <> " resolvedService=" <> show resolvedPaymentService <> " customer=" <> req.customer <> " driverAccountId=" <> req.driverAccountId
       let serviceReq =
             DPayment.CreatePaymentServiceReq
@@ -1484,7 +1483,8 @@ clearDuesForPerson ::
   m APIRidePayment.ClearDuesResp
 clearDuesForPerson person paymentMethodId = Redis.withWaitAndLockRedis ("ClearDues:PersonId-" <> person.id.getId) 10 5000 $ do
   duesResp <- getDuesForPerson person
-  when (duesResp.totalDueAmount <= 0 || null duesResp.rides) $
+  duesPaymentService <- TPayment.resolvePaymentServiceByMode (.createPaymentIntent) person.merchantOperatingCityId Nothing
+  when (maybe True (\currency -> not (Payment.isChargeableAmount duesPaymentService currency duesResp.totalDueAmount)) duesResp.currency || null duesResp.rides) $
     throwError $ InvalidRequest "No pending dues to clear"
   currency <- duesResp.currency & fromMaybeM (InvalidRequest "Currency required when dues present")
   rideId <- listToMaybe duesResp.rides <&> (.rideId) & fromMaybeM (InvalidRequest "No ride id found")

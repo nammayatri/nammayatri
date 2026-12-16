@@ -81,11 +81,11 @@ LedgerEntry:
 
   sqlType:
     metadataV2: "json"
-    amount: numeric(30,15)
-    fromStartingBalance: numeric(30,15)
-    toStartingBalance: numeric(30,15)
-    fromEndingBalance: numeric(30,15)
-    toEndingBalance: numeric(30,15)
+    amount: numeric(30,15) # numeric
+    fromStartingBalance: numeric(30,15) # numeric
+    toStartingBalance: numeric(30,15) # numeric
+    fromEndingBalance: numeric(30,15) # numeric
+    toEndingBalance: numeric(30,15) # numeric
 
   beamType:
     metadataV2: Maybe Value
