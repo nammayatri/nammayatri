@@ -12,6 +12,7 @@ module Domain.Action.UI.DriverAreaPreference
     postDriverAreaPreferenceUpdateInfo,
     getDriverAreaPreferenceList,
     campaignAreaPreference,
+    CampaignAreaTrigger (..),
     applyCampaignAreaPreference,
   )
 where
@@ -200,19 +201,22 @@ campaignAreaPreference merchantOpCityId controlFeatures =
         validateSelection merchantOpCityId minCells (APIT.SelectGeohashCells cells)
     A.Success _ -> throwError (InvalidRequest "A campaign can have only one AreaPreference entry")
 
+-- | Enrolment writes the cells; opt-in (and re-assigning an active member) re-writes them only for a campaign that
+-- hides them all day (the driver can't have changed them), so a failed or skipped enrolment write still lands.
+data CampaignAreaTrigger = OnEnrolment | OnOptIn
+
 -- | Written once when drivers join; a failing driver is logged and skipped so the rest still get it.
--- joinedBy: Assigned for assign / bulk insert, OptIn for opt-in (an OptIn assign is only an invite).
 applyCampaignAreaPreference ::
   (BeamFlow m r, MonadFlow m, CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
-  DCJM.CampaignUserLinkType ->
+  CampaignAreaTrigger ->
   Kernel.Types.Id.Id DCJM.CohortJourneyMapping ->
   [Kernel.Types.Id.Id Domain.Types.Person.Person] ->
   m ()
-applyCampaignAreaPreference joinedBy cjmId driverIds = do
+applyCampaignAreaPreference trigger cjmId driverIds = do
   -- Never throws: the driver has already joined, so a bad campaign config is only logged.
   campaign <- withTryCatch "applyCampaignAreaPreference" $ do
     mbCjm <- QCJMExtra.findCohortJourneyMappingById cjmId
-    fmap join . forM (mfilter ((== joinedBy) . fromMaybe DCJM.Assigned . (.campaignUserLinkType)) mbCjm) $ \cjm ->
+    fmap join . forM (mfilter (applies . (.controlFeatures)) mbCjm) $ \cjm ->
       fmap (cjm.merchantOperatingCityId,)
         <$> campaignAreaPreference (Kernel.Types.Id.cast cjm.merchantOperatingCityId) cjm.controlFeatures
   mbPref <- either (\err -> Nothing <$ logError (logPrefix <> "unreadable: " <> show err)) pure campaign
@@ -231,9 +235,15 @@ applyCampaignAreaPreference joinedBy cjmId driverIds = do
       logError $ logPrefix <> "failed for driver " <> driverId.getId <> ": " <> show err
   where
     logPrefix = "Campaign " <> cjmId.getId <> " area preference "
+    applies controlFeatures = case trigger of
+      OnEnrolment -> True
+      OnOptIn -> case areaPreferenceEntries controlFeatures of
+        -- Only an all-day hide: with a milestone-hours hide the driver can edit outside it, so don't overwrite.
+        A.Success entries -> any (\e -> e.config.hideFromDriver == Just True && e.enableIn == Just Mg.AllDay) entries
+        A.Error _ -> False
 
--- | An active campaign membership (OptIn: opted in for the current period) hides area preference while its
--- entry's window is open (city-local time). Reads memberships, not the IJCampaign tag: Assigned tags are written lazily.
+-- | Any enrolment (OptIn invites included, opted in or not) hides area preference until membership / campaign
+-- end while its entry's window is open (city-local time). Reads memberships, not the IJCampaign tag: tags are lazy.
 isAreaPreferenceHiddenByCampaign ::
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
@@ -243,12 +253,14 @@ isAreaPreferenceHiddenByCampaign merchantOpCityId personId = do
     getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   now <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
-  memberships <- CQAssignment.findAssignmentsByUserId DriverActor (Kernel.Types.Id.cast personId) now
-  campaigns <- catMaybes <$> mapM (CampaignControlsCache.getCampaignControls . (.cohortJourneyMapping.id)) memberships
+  memberships <- CQAssignment.findMembershipsByUserId DriverActor (Kernel.Types.Id.cast personId) now
+  -- Only this city's campaigns: a pending invite from the driver's previous city must not hide the setting here.
+  let inCity = filter ((== Kernel.Types.Id.cast merchantOpCityId) . (.cohortJourneyMapping.merchantOperatingCityId)) memberships
+  campaigns <- catMaybes <$> mapM (CampaignControlsCache.getCampaignControls . (.cohortJourneyMapping.id)) inCity
   pure $ any (hides now) campaigns
   where
     hides now c =
-      c.enabled && c.campaignStartDate <= now && now < c.campaignEndDate
+      c.enabled && now < c.campaignEndDate
         && case areaPreferenceEntries c.controlFeatures of
           A.Success entries -> any (hidesNow now c) entries
           A.Error _ -> False
