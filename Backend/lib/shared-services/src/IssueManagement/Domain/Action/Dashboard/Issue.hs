@@ -122,7 +122,7 @@ issueCategoryList merchantShortId city issueHandle identifier = do
     mkIssueCategory (issueCategory, issueTranslation) =
       Common.IssueCategoryRes
         { issueCategoryId = cast issueCategory.id,
-          label = issueCategory.category & T.toUpper & T.replace " " "_",
+          label = fromMaybe (issueCategory.category & T.toUpper & T.replace " " "_") issueCategory.label,
           category = fromMaybe issueCategory.category $ issueTranslation <&> (.translation),
           logoUrl = issueCategory.logoUrl,
           categoryType = issueCategory.categoryType,
@@ -1530,7 +1530,7 @@ getCategoryDetail merchantShortId city categoryId mbLanguage issueHandle identif
     mkIssueCategoryRes issueCategory mbTranslation =
       Common.IssueCategoryRes
         { issueCategoryId = cast issueCategory.id,
-          label = issueCategory.category & T.toUpper & T.replace " " "_",
+          label = fromMaybe (issueCategory.category & T.toUpper & T.replace " " "_") issueCategory.label,
           category = fromMaybe issueCategory.category $ mbTranslation <&> (.translation),
           logoUrl = issueCategory.logoUrl,
           categoryType = issueCategory.categoryType,
@@ -1764,7 +1764,7 @@ previewCategoryFlow merchantShortId city categoryId mbLanguage issueHandle ident
     mkIssueCategoryResForPreview issueCategory mbTranslation =
       Common.IssueCategoryRes
         { issueCategoryId = cast issueCategory.id,
-          label = issueCategory.category & T.toUpper & T.replace " " "_",
+          label = fromMaybe (issueCategory.category & T.toUpper & T.replace " " "_") issueCategory.label,
           category = fromMaybe issueCategory.category $ mbTranslation <&> (.translation),
           logoUrl = issueCategory.logoUrl,
           categoryType = issueCategory.categoryType,
