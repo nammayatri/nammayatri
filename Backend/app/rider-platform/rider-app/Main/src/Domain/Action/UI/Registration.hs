@@ -1197,7 +1197,7 @@ verify tokenId req mbClientId mbXForwardedFor = do
       SSL.linkPendingIdentity unlinkedPerson linkToken
       checkPersonExists entityId
   whenJust req.commsConsent $ \commsConsent -> PersonExtra.updateCommsConsent person.id commsConsent
-  when (isNothing person.clientId && isJust mbClientId) $ Person.updateClientId mbClientId person.id
+  when (isJust mbClientId && person.clientId /= mbClientId) $ Person.updateClientId mbClientId person.id
   let deviceToken = Just req.deviceToken
   cleanCachedTokens person.id
   blockIfDeviceBlocked person deviceToken

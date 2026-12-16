@@ -64,9 +64,9 @@ data LoginKind
     EmailOtpLogin
   | -- | @POST <prefix>/social/login@
     SocialLogin
-  | -- | @POST <prefix>/social/login/v2@, with its @x-forwarded-for@: finding a Truecaller login's
-    -- rider calls Truecaller, which is limited per user IP
-    SocialLoginV2 (Maybe Text)
+  | -- | @POST <prefix>/social/login/v2@, with its @x-forwarded-for@ and @x-package@: finding a
+    -- Truecaller login's rider calls Truecaller, which is limited per user IP and set up per app
+    SocialLoginV2 (Maybe Text) (Maybe Text)
   | -- | @POST <prefix>/auth/signature@
     SignatureLogin
   | -- | @POST <prefix>/auth/password@
@@ -83,7 +83,7 @@ authRouteOf req
     ["auth"] -> Just (LoginStart OtpLogin)
     ["auth", "email", "v2"] -> Just (LoginStart EmailOtpLogin)
     ["social", "login"] -> Just (LoginStart SocialLogin)
-    ["social", "login", "v2"] -> Just (LoginStart (SocialLoginV2 forwardedFor))
+    ["social", "login", "v2"] -> Just (LoginStart (SocialLoginV2 (headerText "x-forwarded-for") (headerText "x-package")))
     ["auth", "signature"] -> Just (LoginStart SignatureLogin)
     ["auth", "password"] -> Just (LoginStart PasswordLogin)
     ["auth", "attestation", "ios", "key"] -> Just (LoginStart AttestKeyRegistration)
@@ -93,7 +93,7 @@ authRouteOf req
     ["auth", "email", authId, "verify", "v2"] -> Just (AuthById authId)
     _ -> Nothing
   where
-    forwardedFor = TE.decodeUtf8With TE.lenientDecode <$> L.lookup "x-forwarded-for" (Wai.requestHeaders req)
+    headerText headerName = TE.decodeUtf8With TE.lenientDecode <$> L.lookup headerName (Wai.requestHeaders req)
 
 forwarderConfigId :: Text
 forwarderConfigId = "cross_cloud_forwarder"

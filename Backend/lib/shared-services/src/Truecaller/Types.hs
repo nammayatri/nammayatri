@@ -13,10 +13,7 @@
 -}
 
 module Truecaller.Types
-  ( TruecallerLoginConfig (..),
-    truecallerLoginConfigId,
-    parseTruecallerLoginConfig,
-    clientIdFor,
+  ( TruecallerClientConfig (..),
     TokenReq (..),
     TokenRes (..),
     UserInfo (..),
@@ -31,38 +28,26 @@ import Crypto.Hash (SHA256 (..), hashWith)
 import qualified Data.Aeson as A
 import Data.ByteString (ByteString)
 import Data.Char (isAlphaNum, isAscii, isControl, isDigit, isSpace)
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Kernel.Prelude
 import Web.FormUrlEncoded (ToForm (..))
 
--- | Truecaller login switch (system config @truecaller_login@): our Truecaller client id
--- for each merchant, e.g. @{"clientIds": {"NAMMA_YATRI": "<client id>"}}@.
--- A merchant that is not listed has Truecaller login off.
+-- | One app's Truecaller settings, e.g. @{"clientId": "<client id>"}@. Truecaller gives every app
+-- its own client id.
 -- @loginsPerIpPerMinute@ is optional. Many riders can share one mobile network IP.
-data TruecallerLoginConfig = TruecallerLoginConfig
-  { clientIds :: Map.Map Text Text,
+data TruecallerClientConfig = TruecallerClientConfig
+  { clientId :: Text,
     loginsPerIpPerMinute :: Int
   }
-  deriving (Show, Eq)
+  deriving (Show, Eq, Generic, ToJSON)
 
-instance FromJSON TruecallerLoginConfig where
-  parseJSON = A.withObject "TruecallerLoginConfig" $ \obj ->
-    TruecallerLoginConfig
-      <$> obj A..:? "clientIds" A..!= Map.empty
-      <*> obj A..:? "loginsPerIpPerMinute" A..!= 30
-
-truecallerLoginConfigId :: Text
-truecallerLoginConfigId = "truecaller_login"
-
-parseTruecallerLoginConfig :: Text -> Either String TruecallerLoginConfig
-parseTruecallerLoginConfig = A.eitherDecodeStrict . TE.encodeUtf8
-
-clientIdFor :: Text -> TruecallerLoginConfig -> Maybe Text
-clientIdFor merchantShortId config =
-  Map.lookup merchantShortId config.clientIds >>= \clientId ->
-    if T.null clientId then Nothing else Just clientId
+instance FromJSON TruecallerClientConfig where
+  parseJSON = A.withObject "TruecallerClientConfig" $ \obj -> do
+    clientId <- obj A..: "clientId"
+    when (T.null clientId) $ fail "clientId is empty"
+    loginsPerIpPerMinute <- obj A..:? "loginsPerIpPerMinute" A..!= 30
+    pure TruecallerClientConfig {clientId, loginsPerIpPerMinute}
 
 data TokenReq = TokenReq
   { clientId :: Text,
@@ -154,7 +139,8 @@ plausibleCredentials authorizationCode codeVerifier =
     && T.length codeVerifier <= 128
     && T.all (\c -> isAscii c && (isAlphaNum c || c `elem` ['-', '.', '_', '~'])) codeVerifier
 
--- | Redis key of a login's record, for one merchant. Holds a hash, never the code or the verifier.
-loginRecordKey :: Text -> Text -> Text -> Text
-loginRecordKey merchantShortId authorizationCode codeVerifier =
-  "Truecaller:Login:" <> merchantShortId <> ":" <> show (hashWith SHA256 (TE.encodeUtf8 (authorizationCode <> "|" <> codeVerifier) :: ByteString))
+-- | Redis key of a login's record, for one merchant and one app's client id. Holds a hash, never
+-- the code or the verifier.
+loginRecordKey :: Text -> TokenReq -> Text
+loginRecordKey merchantShortId TokenReq {..} =
+  "Truecaller:Login:" <> merchantShortId <> ":" <> clientId <> ":" <> show (hashWith SHA256 (TE.encodeUtf8 (authorizationCode <> "|" <> codeVerifier) :: ByteString))
