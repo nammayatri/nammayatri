@@ -74,7 +74,7 @@ resolveAuthOwner loginKind loginBody = do
     CCP.OtpLogin -> cityOf DReg.resolveAuthMerchantAndCity
     CCP.EmailOtpLogin -> cityOf DSocial.resolveEmailAuthMerchantAndCity
     CCP.SocialLogin -> cityIfAny DSocial.resolveSocialLoginMerchantAndCity
-    CCP.SocialLoginV2 -> cityIfAny DSocial.resolveSocialLoginV2MerchantAndCity
+    CCP.SocialLoginV2 mbXForwardedFor -> cityIfAny (DSocial.resolveSocialLoginV2MerchantAndCity mbXForwardedFor)
     CCP.SignatureLogin -> cityOf DReg.resolveSignatureAuthMerchantAndCity
     CCP.PasswordLogin -> cityIfAny DReg.resolvePasswordAuthMerchantAndCity
     CCP.AttestKeyRegistration -> cityOf DReg.resolveAttestKeyMerchantAndCity

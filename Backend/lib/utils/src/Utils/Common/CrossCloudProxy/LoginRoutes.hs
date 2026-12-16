@@ -40,6 +40,7 @@ import qualified Data.ByteString.Lazy as LBS
 import qualified Data.List as L
 import qualified Data.Map as Map
 import qualified Data.Text.Encoding as TE
+import qualified Data.Text.Encoding.Error as TE
 import Kernel.Prelude
 import Kernel.Types.CloudTag (cloudCodeOfId)
 import Kernel.Types.Version (CloudType (..), cloudTypeFromCode)
@@ -63,8 +64,9 @@ data LoginKind
     EmailOtpLogin
   | -- | @POST <prefix>/social/login@
     SocialLogin
-  | -- | @POST <prefix>/social/login/v2@
-    SocialLoginV2
+  | -- | @POST <prefix>/social/login/v2@, with its @x-forwarded-for@: finding a Truecaller login's
+    -- rider calls Truecaller, which is limited per user IP
+    SocialLoginV2 (Maybe Text)
   | -- | @POST <prefix>/auth/signature@
     SignatureLogin
   | -- | @POST <prefix>/auth/password@
@@ -81,7 +83,7 @@ authRouteOf req
     ["auth"] -> Just (LoginStart OtpLogin)
     ["auth", "email", "v2"] -> Just (LoginStart EmailOtpLogin)
     ["social", "login"] -> Just (LoginStart SocialLogin)
-    ["social", "login", "v2"] -> Just (LoginStart SocialLoginV2)
+    ["social", "login", "v2"] -> Just (LoginStart (SocialLoginV2 forwardedFor))
     ["auth", "signature"] -> Just (LoginStart SignatureLogin)
     ["auth", "password"] -> Just (LoginStart PasswordLogin)
     ["auth", "attestation", "ios", "key"] -> Just (LoginStart AttestKeyRegistration)
@@ -90,6 +92,8 @@ authRouteOf req
     ["auth", "otp", authId, "resend"] -> Just (AuthById authId)
     ["auth", "email", authId, "verify", "v2"] -> Just (AuthById authId)
     _ -> Nothing
+  where
+    forwardedFor = TE.decodeUtf8With TE.lenientDecode <$> L.lookup "x-forwarded-for" (Wai.requestHeaders req)
 
 forwarderConfigId :: Text
 forwarderConfigId = "cross_cloud_forwarder"

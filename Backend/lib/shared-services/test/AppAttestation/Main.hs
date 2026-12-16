@@ -10,17 +10,23 @@ import qualified AppAttestation.PlayIntegrity.Types as PI
 import qualified AppAttestation.PlayIntegrity.Verify as PI
 import AppAttestation.Policy
 import AppAttestation.Types
+import Control.Concurrent (threadDelay)
+import Control.Exception (toException)
 import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base16 as B16
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (fromJust, isJust)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import GHC.Generics (Generic)
+import qualified Network.HTTP.Client as Http
 import Test.Tasty
 import Test.Tasty.HUnit
+import qualified Truecaller.Client as Truecaller
+import qualified Truecaller.Types as Truecaller
 import Prelude
 
 main :: IO ()
@@ -35,8 +41,74 @@ main = do
         playIntegrityTests,
         appAttestTests fixture,
         wireFormatTests,
-        configTests
+        configTests,
+        truecallerTests
       ]
+
+truecallerTests :: TestTree
+truecallerTests =
+  testGroup
+    "Truecaller login"
+    [ testCase "a verified Indian number, in each form Truecaller may send it" $
+        forNumbers ["919876543210", "+919876543210", "9876543210"] $ \number ->
+          numberOf (userInfo number "IN" "true") @?= Just ("+91", "9876543210"),
+      testCase "an unverified number is refused" $ do
+        numberOf (userInfo "919876543210" "IN" "false") @?= Nothing
+        numberOf "{\"phone_number\":\"919876543210\",\"phone_number_country_code\":\"IN\"}" @?= Nothing,
+      testCase "a number outside India is refused" $ numberOf (userInfo "14155550123" "US" "true") @?= Nothing,
+      testCase "a malformed number is refused" $
+        forNumbers ["", "91987654321", "929876543210", "91987654321x", "911234567890"] $ \number ->
+          numberOf (userInfo number "IN" "true") @?= Nothing,
+      testCase "a blank name is dropped" $
+        (Truecaller.firstName <$> profileOf "{\"phone_number\":\"919876543210\",\"phone_number_verified\":true,\"phone_number_country_code\":\"IN\",\"given_name\":\"  \"}") @?= Just Nothing,
+      testCase "codes and verifiers of the wrong shape are refused" $ do
+        Truecaller.plausibleCredentials "code" verifier @?= True
+        Truecaller.plausibleCredentials "" verifier @?= False
+        Truecaller.plausibleCredentials "two words" verifier @?= False
+        Truecaller.plausibleCredentials (T.replicate 2049 "a") verifier @?= False
+        Truecaller.plausibleCredentials "code" (T.drop 1 verifier) @?= False
+        Truecaller.plausibleCredentials "code" (T.replicate 129 "a") @?= False,
+      testCase "the Redis key is per login and hides the code" $ do
+        let key = Truecaller.loginRecordKey "NAMMA_YATRI" "code" verifier
+        (verifier `T.isInfixOf` key, "code" `T.isInfixOf` key) @?= (False, False)
+        (key == Truecaller.loginRecordKey "NAMMA_YATRI" "other" verifier) @?= False,
+      testCase "one merchant's login record is not another's" $
+        (Truecaller.loginRecordKey "NAMMA_YATRI" "code" verifier == Truecaller.loginRecordKey "OTHER" "code" verifier) @?= False,
+      testCase "a call past its deadline is cancelled, not just abandoned" $ do
+        finished <- newIORef False
+        result <- Truecaller.withinDeadline 20000 $ threadDelay 100000 >> writeIORef finished True >> pure (Right ())
+        result @?= Left (Truecaller.Unavailable "no answer in time")
+        threadDelay 150000
+        readIORef finished >>= (@?= False),
+      testCase "a call within its deadline keeps its result" $
+        Truecaller.withinDeadline 1000000 (pure (Right 'x')) >>= (@?= Right 'x'),
+      testCase "the per-IP limit is 30 unless configured" $ do
+        Truecaller.loginsPerIpPerMinute <$> Truecaller.parseTruecallerLoginConfig "{}" @?= Right 30
+        Truecaller.loginsPerIpPerMinute <$> Truecaller.parseTruecallerLoginConfig "{\"loginsPerIpPerMinute\":200}" @?= Right 200,
+      testCase "a refused code is told apart from Truecaller not working" $ do
+        forNumbers [400, 401, 403] $ \status ->
+          Truecaller.statusFailure "token call" status @?= Truecaller.Refused ("token call: refused with status " <> T.pack (show status))
+        forNumbers [302, 404, 429, 500, 503] $ \status ->
+          Truecaller.statusFailure "token call" status @?= Truecaller.Unavailable ("token call: failed with status " <> T.pack (show status)),
+      testCase "a connection failure says why, without the request" $ do
+        let failureOf = Truecaller.connectionFailure "token call" . Http.HttpExceptionRequest (Http.defaultRequest {Http.queryString = "secret"})
+        failureOf Http.ConnectionTimeout @?= Truecaller.Unavailable "token call: connection timed out"
+        failureOf Http.ResponseTimeout @?= Truecaller.Unavailable "token call: no response in time"
+        failureOf (Http.ConnectionFailure (toException (userError "host not found"))) @?= Truecaller.Unavailable "token call: could not connect: user error (host not found)"
+        failureOf (Http.InvalidRequestHeader "secret") @?= Truecaller.Unavailable "token call: HTTP error",
+      testCase "a merchant without a client id has Truecaller off" $ do
+        let config = either error id $ Truecaller.parseTruecallerLoginConfig "{\"clientIds\":{\"NAMMA_YATRI\":\"id\",\"OTHER\":\"\"}}"
+        Truecaller.clientIdFor "NAMMA_YATRI" config @?= Just "id"
+        Truecaller.clientIdFor "OTHER" config @?= Nothing
+        Truecaller.clientIdFor "JATRI_SAATHI" config @?= Nothing
+    ]
+  where
+    verifier = T.replicate 43 "a"
+    forNumbers = flip mapM_
+    profileOf body = A.decode body >>= Truecaller.toVerifiedProfile
+    numberOf body = (\profile -> (Truecaller.mobileCountryCode profile, Truecaller.mobileNumber profile)) <$> profileOf body
+    userInfo number country verified =
+      "{\"phone_number\":\"" <> number <> "\",\"phone_number_verified\":" <> verified <> ",\"phone_number_country_code\":\"" <> country <> "\"}"
 
 configTests :: TestTree
 configTests =

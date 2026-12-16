@@ -40,6 +40,9 @@ type API =
     :<|> "social"
     :> "login"
     :> "v2"
+    :> Header
+         "x-forwarded-for"
+         Kernel.Prelude.Text
     :> ReqBody
          '[JSON]
          API.Types.UI.SocialLogin.SocialLoginV2Req
@@ -110,8 +113,8 @@ postSocialUpdateProfile ::
   Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
 postSocialUpdateProfile auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SocialLogin.postSocialUpdateProfile (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
-postSocialLoginV2 :: API.Types.UI.SocialLogin.SocialLoginV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginV2Res
-postSocialLoginV2 req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postSocialLoginV2 req
+postSocialLoginV2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SocialLogin.SocialLoginV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.SocialLoginV2Res
+postSocialLoginV2 xForwardedFor req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postSocialLoginV2 xForwardedFor req
 
 postAuthEmailV2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SocialLogin.EmailAuthV2Req -> Environment.FlowHandler API.Types.UI.SocialLogin.EmailAuthV2Res
 postAuthEmailV2 xForwardedFor req = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SocialLogin.postAuthEmailV2 xForwardedFor req
