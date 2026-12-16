@@ -137,6 +137,27 @@ newtype MultipleRideSyncReq = MultipleRideSyncReq {rides :: [MultipleRideItem]}
 instance Kernel.Types.HideSecrets.HideSecrets MultipleRideSyncReq where
   hideSecrets = Kernel.Prelude.identity
 
+data PendingRideCompletionItem = PendingRideCompletionItem
+  { rideId :: Kernel.Types.Id.Id Dashboard.Common.Ride,
+    bookingId :: Kernel.Types.Id.Id Dashboard.Common.Booking,
+    state :: PendingRideCompletionState,
+    failedStep :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receivedAt :: Kernel.Prelude.UTCTime,
+    startedAt :: Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+newtype PendingRideCompletionRes = PendingRideCompletionRes {rides :: [PendingRideCompletionItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data PendingRideCompletionState
+  = PROCESSING
+  | FAILED
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data RideCardDetails = RideCardDetails {cardBrand :: Kernel.Prelude.Maybe Kernel.Prelude.Text, cardType :: Kernel.Prelude.Maybe Kernel.Prelude.Text, cardLastFourDigits :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -399,6 +420,8 @@ type GetRidePickupRoute =
 
 type PostRideSyncMultiple = "sync" :> ReqBody '[JSON] MultipleRideSyncReq :> Post '[JSON] Dashboard.Common.Ride.MultipleRideSyncResp
 
+type GetRidePendingCompletion = "pendingCompletion" :> Get '[JSON] PendingRideCompletionRes
+
 type PostRidePayoutOfferSync = "payoutOfferSync" :> ReqBody '[JSON] MultipleRideSyncReq :> Post '[JSON] Dashboard.Common.Ride.MultipleRideSyncResp
 
 type PostRideCancelMultiple = "cancel" :> ReqBody '[JSON] MultipleRideCancelReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
@@ -439,6 +462,7 @@ data RideUserActionType
   | GET_RIDE_TRIP_ROUTE
   | GET_RIDE_PICKUP_ROUTE
   | POST_RIDE_SYNC_MULTIPLE
+  | GET_RIDE_PENDING_COMPLETION
   | POST_RIDE_PAYOUT_OFFER_SYNC
   | POST_RIDE_CANCEL_MULTIPLE
   | GET_RIDE_KAPTURE_LIST

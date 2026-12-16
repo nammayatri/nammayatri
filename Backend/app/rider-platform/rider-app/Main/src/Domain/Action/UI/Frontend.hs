@@ -53,6 +53,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.JourneyLeg.Types as JL
 import qualified Lib.JourneyModule.Base as JM
 import qualified Lib.JourneyModule.State.Types as JMState
+import qualified SharedLogic.RideCompletionTracker as RideCompletionTracker
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.CachedQueries.ValueAddNP as QNP
@@ -195,20 +196,34 @@ getPersonFlowStatus personId merchantId _ pollActiveBooking supportsCancellation
     checkForActiveBooking mbCancellationInfoWindow = do
       if isJust pollActiveBooking
         then do
-          activeBookings <- bookingList (Just personId, merchantId) Nothing False Nothing Nothing (Just True) Nothing Nothing Nothing Nothing [] Nothing Nothing
+          -- A ride the driver ended but whose completion failed here is synced first, so the rider isn't left on the
+          -- ride screen. The cached ids are tried before bookingList, which starts a sync of its own for overdue rides.
+          mbCachedBookingIds <- QB.getActiveRideAvailableFromCacheKey personId
+          syncedFromCache <- syncStuckBookingsAndWait RideCompletionTracker.FLOW_STATUS $ fromMaybe [] mbCachedBookingIds
+          listedBookings <- getActiveBookings
+          syncedFromList <-
+            if isNothing mbCachedBookingIds
+              then syncStuckBookingsAndWait RideCompletionTracker.FLOW_STATUS $ map (.id) listedBookings.list
+              else pure False
+          activeBookings <- if syncedFromList then getActiveBookings else pure listedBookings
           if not (null activeBookings.list)
             then return $ GetPersonFlowStatusRes Nothing (DPFS.ACTIVE_BOOKINGS activeBookings.list) Nothing
-            else do
-              pendingFeedbackBookings <- bookingList (Just personId, merchantId) Nothing False (Just 1) Nothing (Just False) (Just DB.COMPLETED) Nothing Nothing Nothing [] Nothing Nothing
-              case pendingFeedbackBookings.list of
-                [booking] -> do
-                  let isRated = isJust $ booking.rideList & listToMaybe >>= (.rideRating)
-                  let isSkipped = fromMaybe True (booking.rideList & listToMaybe <&> (.feedbackSkipped))
-                  if isRated || isSkipped
-                    then cancellationInfoOrIdle mbCancellationInfoWindow
-                    else return $ GetPersonFlowStatusRes Nothing (DPFS.FEEDBACK_PENDING booking) Nothing
-                _ -> cancellationInfoOrIdle mbCancellationInfoWindow
+            else
+              if syncedFromCache || syncedFromList
+                then return $ GetPersonFlowStatusRes Nothing DPFS.IDLE Nothing
+                else do
+                  pendingFeedbackBookings <- bookingList (Just personId, merchantId) Nothing False (Just 1) Nothing (Just False) (Just DB.COMPLETED) Nothing Nothing Nothing [] Nothing Nothing
+                  case pendingFeedbackBookings.list of
+                    [booking] -> do
+                      let isRated = isJust $ booking.rideList & listToMaybe >>= (.rideRating)
+                      let isSkipped = fromMaybe True (booking.rideList & listToMaybe <&> (.feedbackSkipped))
+                      if isRated || isSkipped
+                        then cancellationInfoOrIdle mbCancellationInfoWindow
+                        else return $ GetPersonFlowStatusRes Nothing (DPFS.FEEDBACK_PENDING booking) Nothing
+                    _ -> cancellationInfoOrIdle mbCancellationInfoWindow
         else return $ GetPersonFlowStatusRes Nothing DPFS.IDLE Nothing
+      where
+        getActiveBookings = bookingList (Just personId, merchantId) Nothing False Nothing Nothing (Just True) Nothing Nothing Nothing Nothing [] Nothing Nothing
 
     -- Checked last: a rider rates or skips a finished ride before booking again, so a pending
     -- feedback never sits behind a newer cancellation.

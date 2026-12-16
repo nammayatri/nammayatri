@@ -55,7 +55,8 @@ data BAPMetricsContainer = BAPMetricsContainer
     frfsExternalBppCounter :: FRFSExternalBppCounterMetric,
     externalBppApiCallCounter :: ExternalBppApiCallCounterMetric,
     frfsOperationDurationByMerchant :: FRFSOperationDurationByMerchantMetric,
-    externalProviderFailureCounter :: ExternalProviderFailureCounterMetric
+    externalProviderFailureCounter :: ExternalProviderFailureCounterMetric,
+    rideCompletionCounter :: RideCompletionCounterMetric
   }
 
 type SearchRequestCounterMetric = P.Vector P.Label3 P.Counter
@@ -100,6 +101,9 @@ type FRFSOperationDurationByMerchantMetric = P.Vector P.Label3 P.Histogram
 
 type ExternalProviderFailureCounterMetric = P.Vector P.Label3 P.Counter
 
+-- merchant_id, version, merchantOperatingCityId, event, source, step
+type RideCompletionCounterMetric = P.Vector P.Label6 P.Counter
+
 registerBAPMetricsContainer :: Seconds -> IO BAPMetricsContainer
 registerBAPMetricsContainer searchDurationTimeout = do
   searchRequestCounter <- registerSearchRequestCounterMetric
@@ -119,6 +123,7 @@ registerBAPMetricsContainer searchDurationTimeout = do
   frfsExternalBppCounter <- registerFRFSExternalBppCounterMetric
   externalBppApiCallCounter <- registerExternalBppApiCallCounterMetric
   externalProviderFailureCounter <- registerExternalProviderFailureCounterMetric
+  rideCompletionCounter <- registerRideCompletionCounterMetric
   searchDuration <- registerSearchDurationMetric searchDurationTimeout
   searchDurationFRFS <- registerDurationMetricFRFS searchDurationTimeout "merchant_name" "version" "merchantOperatingCityId" "beckn_search_frfs_round_trip" "beckn_search_frfs_round_trip_failure_counter"
   selectDurationFRFS <- registerDurationMetricFRFS searchDurationTimeout "merchant_name" "version" "merchantOperatingCityId" "beckn_select_frfs_round_trip" "beckn_select_frfs_round_trip_failure_counter"
@@ -158,6 +163,9 @@ registerExternalProviderFailureCounterMetric =
 
 registerRideCreatedCounterMetric :: IO RideCreatedCounterMetric
 registerRideCreatedCounterMetric = P.register $ P.vector ("merchant_id", "version", "category", "merchantOperatingCityId") $ P.counter $ P.Info "ride_created_count" ""
+
+registerRideCompletionCounterMetric :: IO RideCompletionCounterMetric
+registerRideCompletionCounterMetric = P.register $ P.vector ("merchant_id", "version", "merchantOperatingCityId", "event", "source", "step") $ P.counter $ P.Info "ride_completion_count" ""
 
 registerVehicleHistoricCounterMetric :: IO VehicleHistoricCounterMetric
 registerVehicleHistoricCounterMetric = P.register $ P.vector ("merchant_name", "version", "merchantOperatingCityId") $ P.counter $ P.Info "vehicle_historic_count" ""

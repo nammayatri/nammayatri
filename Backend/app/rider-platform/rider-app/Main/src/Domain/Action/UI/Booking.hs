@@ -81,6 +81,7 @@ import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Ride
+import qualified SharedLogic.RideCompletionTracker as RideCompletionTracker
 import qualified SharedLogic.Serviceability as Serviceability
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import SharedLogic.Type as SLT
@@ -234,12 +235,67 @@ checkBookingsForStatus (currBooking : bookings) = do
           let callStatusConditionNew = (currBooking.status == SRB.NEW && diff > fromIntegral timeDiffThreshold) || (currBooking.status == SRB.CONFIRMED && diff > fromIntegral timeDiffThreshold)
               callStatusConditionTripAssigned = currBooking.status == SRB.TRIP_ASSIGNED && diff > fromIntegral timeDiffThreshold
           when callStatusConditionNew $ do
-            callOnStatus currBooking
+            syncOverdueBooking currBooking
           when callStatusConditionTripAssigned $ do
-            callOnStatus currBooking
+            syncOverdueBooking currBooking
           checkBookingsForStatus bookings
         (_, _) -> logError "Nothing values for time diff threshold or booking end duration"
 checkBookingsForStatus [] = pure ()
+
+-- | A booking whose ride-completed message was taken up but not finished is synced under the shared gap, so that this
+-- and the flowStatus sync don't run the ride-completed handler twice at once. Any other booking is synced every time.
+syncOverdueBooking :: SRB.Booking -> Flow ()
+syncOverdueBooking booking =
+  RideCompletionTracker.getCompletionRecord booking.id >>= \case
+    Nothing -> callOnStatus booking
+    Just record -> whenM (claimStuckBooking RideCompletionTracker.BOOKING_STATUS booking.id record) $ syncStuckBooking RideCompletionTracker.BOOKING_STATUS booking record
+
+-- | True when the booking's ride completion is stuck and no sync of it was started lately: the caller must start one.
+claimStuckBooking :: RideCompletionTracker.CompletionSource -> Id SRB.Booking -> RideCompletionTracker.CompletionRecord -> Flow Bool
+claimStuckBooking source bookingId record = do
+  now <- getCurrentTime
+  if RideCompletionTracker.isStuck now record
+    then RideCompletionTracker.claimSync source bookingId
+    else pure False
+
+syncStuckBooking :: RideCompletionTracker.CompletionSource -> SRB.Booking -> RideCompletionTracker.CompletionRecord -> Flow ()
+syncStuckBooking source booking record = do
+  RideCompletionTracker.logSyncStarted source booking (Just record)
+  withTryCatch "syncStuckBooking:callOnStatus" (callOnStatus booking) >>= \case
+    Right () -> pure ()
+    Left err -> RideCompletionTracker.logSyncRequestFailed source booking err
+
+-- | Syncs those of the bookings whose ride completion is stuck, and waits up to 3 seconds for it. True when one of them
+-- completed in that time.
+syncStuckBookingsAndWait :: RideCompletionTracker.CompletionSource -> [Id SRB.Booking] -> Flow Bool
+syncStuckBookingsAndWait source bookingIds = do
+  started <- catMaybes <$> mapM startSync bookingIds
+  waitForCompletion (10 :: Int) started
+  where
+    startSync bookingId =
+      RideCompletionTracker.getCompletionRecord bookingId >>= \case
+        Nothing -> pure Nothing
+        Just record ->
+          ifM
+            (claimStuckBooking source bookingId record)
+            ( QRB.findById bookingId >>= \case
+                Nothing -> pure Nothing
+                Just booking -> do
+                  fork "sync stuck ride completion" $ syncStuckBooking source booking record
+                  pure $ Just (bookingId, record)
+            )
+            (pure Nothing)
+
+    waitForCompletion _ [] = pure False
+    waitForCompletion 0 _ = pure False
+    waitForCompletion attemptsLeft pending = do
+      threadDelayMilliSec 300
+      outcomes <- forM pending $ \(bookingId, record) -> (bookingId,record,) <$> RideCompletionTracker.getCompletionRecord bookingId
+      if any (\(_, _, mbLatest) -> isNothing mbLatest) outcomes
+        then pure True
+        else waitForCompletion (attemptsLeft - 1) [(bookingId, record) | (bookingId, record, Just latest) <- outcomes, not (failedAgain record latest)]
+
+    failedAgain record latest = latest.state == RideCompletionTracker.FAILED && latest.startedAt /= record.startedAt
 
 getBookingList :: (Maybe (Id Person.Person), Id Merchant.Merchant) -> Maybe Text -> Bool -> Maybe Integer -> Maybe Integer -> Maybe Bool -> Maybe SRB.BookingStatus -> Maybe (Id DC.Client) -> Maybe Integer -> Maybe Integer -> [SRB.BookingStatus] -> Maybe (Id DMOC.MerchantOperatingCity) -> Flow ([SRB.Booking], [SRB.Booking])
 getBookingList (mbPersonId, merchantId) mbAgentId onlyDashboard mbLimit mbOffset mbOnlyActive mbBookingStatus mbClientId mbFromDate' mbToDate' mbBookingStatusList mbMerchantOperatingCityId = do

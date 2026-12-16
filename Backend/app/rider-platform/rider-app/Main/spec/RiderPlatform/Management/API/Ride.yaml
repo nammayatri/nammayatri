@@ -109,6 +109,14 @@ apis:
         type: MultipleRideSyncReq
       response:
         type: MultipleRideSyncResp
+  - GET: # Rides the driver has ended whose completion did not finish here, to be sent to /ride/sync
+      endpoint: /pendingCompletion
+      name: GetRidePendingCompletion
+      auth: ApiAuthV2
+      response:
+        type: PendingRideCompletionRes
+      migrate:
+        capability: city-operations.ride.read
   - POST:
       endpoint: /payoutOfferSync
       name: PostRidePayoutOfferSync
@@ -309,6 +317,18 @@ types:
     - recordType: NewType
     - rides: [MultipleRideItem]
     - derive: "'HideSecrets"
+  PendingRideCompletionRes:
+    - recordType: NewType
+    - rides: [PendingRideCompletionItem]
+  PendingRideCompletionItem:
+    - rideId: Id Ride
+    - bookingId: Id Booking
+    - state: PendingRideCompletionState
+    - failedStep: "Maybe !Text" # the handler step that failed last, e.g. cash_ledger
+    - receivedAt: UTCTime # when the first ride-completed message was taken up
+    - startedAt: UTCTime # when the handler last started
+  PendingRideCompletionState:
+    - enum: "PROCESSING, FAILED"
   MultipleRideItem:
     - recordType: NewType
     - rideId: Id Ride
