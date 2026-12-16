@@ -175,6 +175,8 @@ types:
     additions: WalletLedgerTotal
     deductions: WalletLedgerTotal
     netAmount: HighPrecMoney
+    startingBalance: Maybe HighPrecMoney
+    endingBalance: Maybe HighPrecMoney
     totalGroups: Int
     groups: "[WalletLedgerEntryGroup]"
 

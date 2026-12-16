@@ -120,8 +120,10 @@ data WalletItemGroup = WalletItemGroup {items :: [WalletItem], totalAmount :: Ke
 data WalletLedgerEntriesResponse = WalletLedgerEntriesResponse
   { additions :: WalletLedgerTotal,
     deductions :: WalletLedgerTotal,
+    endingBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     groups :: [WalletLedgerEntryGroup],
     netAmount :: Kernel.Types.Common.HighPrecMoney,
+    startingBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     totalGroups :: Kernel.Prelude.Int
   }
   deriving stock (Generic)
