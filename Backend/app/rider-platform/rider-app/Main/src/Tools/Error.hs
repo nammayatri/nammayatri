@@ -630,7 +630,7 @@ instance IsHTTPError RouteError where
   toHttpCode = \case
     RouteNotFound _ -> E404
     RouteDoesNotExist _ -> E400
-    RouteFareNotFound _ _ _ -> E500
+    RouteFareNotFound _ _ _ -> E400
     RouteMappingDoesNotExist _ _ _ -> E500
     RouteMappingNotFound _ -> E500
 
