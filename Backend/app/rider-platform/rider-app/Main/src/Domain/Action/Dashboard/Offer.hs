@@ -24,6 +24,7 @@ import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Storage.Queries.Offer as QOffer
 import qualified Lib.Yudhishthira.Tools.Utils as LYUtils
@@ -46,6 +47,7 @@ postOfferCreate merchantShortId opCity req = do
   validateMinimumAmount req.minimumAmount
   validateMaxApplyCount req.maxApplyCount
   validateValidityWindow req.validFrom req.validTill
+  mbMinAppVersions <- mapM validateMinAppVersions req.minAppVersions
   -- offer codes are unique per city (unique_offer_code_per_city); fail here instead of in the KV drainer
   existingOffer <- QOffer.findByOfferCodeAndCity req.offerCode merchantOpCity.id.getId
   when (isJust existingOffer) $
@@ -78,6 +80,7 @@ postOfferCreate merchantShortId opCity req = do
             fixedPriceIncludedCharges = req.fixedPriceIncludedCharges,
             driverRedemptionMethod = req.driverRedemptionMethod,
             driverMessages = req.driverMessages,
+            minAppVersions = join mbMinAppVersions,
             merchantId = merchant.id.getId,
             merchantOperatingCityId = merchantOpCity.id.getId,
             createdAt = now,
@@ -99,6 +102,7 @@ postOfferUpdate merchantShortId opCity offerId req = do
   offer <- QOffer.findById offerId >>= fromMaybeM (InvalidRequest $ "Offer not found: " <> offerId.getId)
   validateMinimumAmount req.minimumAmount
   validateMaxApplyCount req.maxApplyCount
+  mbMinAppVersions <- mapM validateMinAppVersions req.minAppVersions
   now <- getCurrentTime
   let updatedOffer =
         offer
@@ -121,6 +125,7 @@ postOfferUpdate merchantShortId opCity offerId req = do
             DOffer.fixedPriceIncludedCharges = req.fixedPriceIncludedCharges <|> offer.fixedPriceIncludedCharges,
             DOffer.driverRedemptionMethod = req.driverRedemptionMethod <|> offer.driverRedemptionMethod,
             DOffer.driverMessages = req.driverMessages <|> offer.driverMessages,
+            DOffer.minAppVersions = fromMaybe offer.minAppVersions mbMinAppVersions,
             DOffer.updatedAt = now
           }
   validateValidityWindow updatedOffer.validFrom updatedOffer.validTill
@@ -163,6 +168,18 @@ validateDriverMessages driverMessages = do
   unless (null unknownLanguages) $ throwError (InvalidRequest $ "Unknown languages in driverMessages: " <> T.intercalate ", " unknownLanguages)
   when (any (T.null . T.strip) (Map.elems messages)) $ throwError (InvalidRequest "driverMessages cannot have an empty text")
   unless (Map.member (show ENGLISH) messages) $ throwError (InvalidRequest "driverMessages needs an ENGLISH text")
+
+-- | Nothing when no version is set, which removes the limit.
+validateMinAppVersions :: DOffer.MinAppVersions -> Flow (Maybe DOffer.MinAppVersions)
+validateMinAppVersions DOffer.MinAppVersions {..} = do
+  let minAppVersions = DOffer.MinAppVersions {androidSdkVersion = clean androidSdkVersion, androidBundleVersion = clean androidBundleVersion, iosSdkVersion = clean iosSdkVersion, iosBundleVersion = clean iosBundleVersion}
+      versions = catMaybes [minAppVersions.androidSdkVersion, minAppVersions.androidBundleVersion, minAppVersions.iosSdkVersion, minAppVersions.iosBundleVersion]
+  unless (all DPayment.isVersionText versions) $ throwError (InvalidRequest "minAppVersions must be in x.y.z form with up to 9 digits per part, e.g. 1.2.3")
+  when (isJust minAppVersions.androidSdkVersion /= isJust minAppVersions.androidBundleVersion) $ throwError (InvalidRequest "minAppVersions needs both the Android SDK and bundle versions, or neither")
+  when (isJust minAppVersions.iosSdkVersion /= isJust minAppVersions.iosBundleVersion) $ throwError (InvalidRequest "minAppVersions needs both the iOS SDK and bundle versions, or neither")
+  pure $ if null versions then Nothing else Just minAppVersions
+  where
+    clean = mfilter (not . T.null) . fmap T.strip
 
 validateValidityWindow :: Maybe UTCTime -> Maybe UTCTime -> Flow ()
 validateValidityWindow mbValidFrom mbValidTill =
@@ -207,6 +224,7 @@ mkOfferResp offer =
       fixedPriceIncludedCharges = offer.fixedPriceIncludedCharges,
       driverRedemptionMethod = offer.driverRedemptionMethod,
       driverMessages = offer.driverMessages,
+      minAppVersions = offer.minAppVersions,
       createdAt = offer.createdAt,
       updatedAt = offer.updatedAt
     }

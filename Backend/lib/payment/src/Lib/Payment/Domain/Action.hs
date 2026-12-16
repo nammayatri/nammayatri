@@ -53,6 +53,9 @@ module Lib.Payment.Domain.Action
     segmentOfferListService,
     listDomainOffers,
     listDomainOffersWithBasket,
+    RiderAppVersion (..),
+    passesMinAppVersion,
+    isVersionText,
     splitOfferRespByProduct,
     -- Unified payment service (replaces createPaymentIntentService + createOrderService for new callers)
     CreatePaymentServiceReq (..),
@@ -82,6 +85,7 @@ where
 
 import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
+import Data.Char (isDigit)
 import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -108,6 +112,7 @@ import Kernel.Storage.Esqueleto as Esq hiding (Value, isNothing)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error
 import Kernel.Types.Id
+import Kernel.Types.Version (DeviceType (..), Version, textToVersion)
 import Kernel.Utils.Common
 import qualified Kernel.Utils.Text as TU
 import qualified Lib.Finance.Core.Types as Finance
@@ -1393,11 +1398,12 @@ listDomainOffersWithBasket ::
   Currency ->
   (Text -> Maybe Value) -> -- domain context for a productId
   Maybe Counters.OfferRiderContext ->
+  Maybe RiderAppVersion -> -- checked against each offer's minAppVersions; Nothing skips the check
   Maybe (Text, [Text]) -> -- (offer id, charge codes): the charges a fixed-price offer includes, as fixed by the caller at booking
   m [(Text, PInterface.OfferListResp)]
-listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider mbFixedIncludedCharges = do
+listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider mbRiderAppVersion mbFixedIncludedCharges = do
   now <- getCurrentTime
-  activeOffers <- map withFixedIncludedCharges . filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
+  activeOffers <- map withFixedIncludedCharges . filter passesAppVersion . filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
   passedIdsByProduct <-
     forM products $ \(productId, _, _) ->
       fmap catMaybes . forM activeOffers $ \offer -> do
@@ -1411,9 +1417,49 @@ listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency
         let eligible = filter (\(offer, _) -> offer.id `elem` passedIds) withinLimit
     ]
   where
+    passesAppVersion offer = case (mbRiderAppVersion, offer.minAppVersions) of
+      (Just riderAppVersion, Just minAppVersions) -> passesMinAppVersion riderAppVersion minAppVersions
+      _ -> True
     withFixedIncludedCharges offer = case mbFixedIncludedCharges of
       Just (offerId, includedCharges) | offerId == offer.id.getId && offer.discountType == DOffer.FIXED_PRICE -> offer {DOffer.fixedPriceIncludedCharges = Just includedCharges}
       _ -> offer
+
+-- | The rider's app as last reported in the request headers.
+data RiderAppVersion = RiderAppVersion
+  { osType :: Maybe DeviceType,
+    sdkVersion :: Maybe Version,
+    bundleVersion :: Maybe Version
+  }
+  deriving (Show)
+
+data Cutoff = NoCutoff | Cutoff Version Version | MalformedCutoff
+
+-- | SDK decides first and the bundle only breaks a tie; equal versions pass.
+--   A missing rider OS or version, or a malformed cutoff, withholds the offer.
+passesMinAppVersion :: RiderAppVersion -> DOffer.MinAppVersions -> Bool
+passesMinAppVersion RiderAppVersion {..} minAppVersions@DOffer.MinAppVersions {..} =
+  case osType of
+    Nothing -> minAppVersions == DOffer.MinAppVersions Nothing Nothing Nothing Nothing
+    Just os ->
+      let cutoff = case os of
+            ANDROID -> cutoffOf androidSdkVersion androidBundleVersion
+            IOS -> cutoffOf iosSdkVersion iosBundleVersion
+       in case cutoff of
+            NoCutoff -> True
+            MalformedCutoff -> False
+            Cutoff minSdk minBundle -> maybe False (>= (minSdk, minBundle)) ((,) <$> sdkVersion <*> bundleVersion)
+
+cutoffOf :: Maybe Text -> Maybe Text -> Cutoff
+cutoffOf Nothing Nothing = NoCutoff
+cutoffOf (Just sdk) (Just bundle)
+  | isVersionText sdk && isVersionText bundle = either (const MalformedCutoff) identity $ Cutoff <$> textToVersion sdk <*> textToVersion bundle
+cutoffOf _ _ = MalformedCutoff
+
+-- | Exactly "x.y.z", each part 1 to 9 digits: anything else would parse as 0.0.0, and a longer part overflows Int.
+isVersionText :: Text -> Bool
+isVersionText version = case T.splitOn "." version of
+  parts@[_, _, _] -> all (\part -> T.length part `elem` [1 .. 9] && T.all isDigit part) parts
+  _ -> False
 
 -- | Split a PG basket OfferListResp into per-product responses using productDiscounts.
 --   For PRODUCT-level offers (productDiscounts present): creates per-product entries with product amounts.
