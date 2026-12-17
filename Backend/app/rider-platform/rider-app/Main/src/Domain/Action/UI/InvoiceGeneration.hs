@@ -140,7 +140,7 @@ generateInvoice (personId, merchantId) req@GenerateInvoiceReq {..} = do
   when (null validBookingAPIEntities) $
     throwError $ InvalidRequest "No valid bookings with completed rides found"
 
-  -- Step 6: Calculate total amount from actual ride fares (computedPrice)
+  -- Step 6: Calculate total amount from what the rider paid for each ride (after any offer)
   let totalAmount = calculateTotalFromRides validBookingAPIEntities
       totalCount = length validBookingAPIEntities
 
@@ -233,7 +233,7 @@ hasExactlyOneRide booking =
   let completedRides = filter (\ride -> ride.status == DRide.COMPLETED) booking.rideList
    in length completedRides == 1
 
--- | Calculate total amount from actual ride computed prices
+-- | Calculate total amount from what the rider paid for each ride: the price after its offer, else its computed price
 calculateTotalFromRides :: [DBAPI.BookingAPIEntity] -> Maybe HighPrecMoney
 calculateTotalFromRides bookings =
   -- The booking deposit is refunded when the ride completes, so it is not part of what the rider paid.
@@ -245,7 +245,7 @@ calculateTotalFromRides bookings =
       let completedRide = filter (\ride -> ride.status == DRide.COMPLETED) booking.rideList
       ride <- listToMaybe completedRide
       computedPrice <- ride.computedPrice
-      return $ fromIntegral computedPrice
+      return $ maybe (fromIntegral computedPrice) getHighPrecMoney (PDF.ridePostOfferAmount ride)
 
 -- | Calculate total amount from raw bookings (fallback, not used anymore)
 calculateTotalAmountFromBookings :: [DRB.Booking] -> Maybe HighPrecMoney
