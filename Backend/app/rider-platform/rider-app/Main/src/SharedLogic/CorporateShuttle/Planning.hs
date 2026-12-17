@@ -30,7 +30,10 @@ module SharedLogic.CorporateShuttle.Planning
     unnamedStop,
     walkDistances,
     googleRoutes,
+    closestOn,
+    stopName,
     nearestRoad,
+    routeThrough,
     roadDistances,
     roadMatrix,
     driveThrough,
@@ -81,9 +84,16 @@ plannerConfigOf cfg =
       autoSeats = from (.autoSeats) d.autoSeats,
       autoMinSeats = from (.minRidersPerAuto) d.autoMinSeats,
       fare = from (.seatFare) d.fare,
+      -- the vehicles ops have (the console's settings): auto, sedan (only when its seats are set) and SUV, the shuttle
+      vehicles =
+        [RP.Vehicle "AUTO" (from (.autoSeats) d.autoSeats) (from (.minRidersPerAuto) d.autoMinSeats) (cfg.planner >>= (.autoCount))]
+          <> [RP.Vehicle "SEDAN" seats (fromMaybe seats (cfg.planner >>= (.minRidersPerSedan))) (cfg.planner >>= (.sedanCount)) | Just seats <- [cfg.planner >>= (.sedanSeats)]]
+          <> [RP.Vehicle "SUV" cfg.seatsPerShuttle (from (.minRidersPerShuttle) d.minSeats) (cfg.planner >>= (.suvCount))],
+      preferenceExtraRideShare = maybe d.preferenceExtraRideShare percent (cfg.planner >>= (.preferenceExtraRidePercent)),
       rules =
         d.rules
-          { RP.slotGapMinutes = from (.slotGapMinutes) d.rules.slotGapMinutes,
+          { RP.extraRideShare = maybe d.rules.extraRideShare percent (cfg.planner >>= (.extraRidePercent)),
+            RP.slotGapMinutes = from (.slotGapMinutes) d.rules.slotGapMinutes,
             RP.mergeMeters = maybe d.rules.mergeMeters fromIntegral (cfg.planner >>= (.mergeStopsMeters)),
             RP.endDetourSecs = maybe d.rules.endDetourSecs fromIntegral (cfg.planner >>= (.endStopDetourSec))
           }
@@ -92,6 +102,8 @@ plannerConfigOf cfg =
     d = RP.defaultPlannerConfig
     from :: (DRC.ShuttlePlannerConfig -> Maybe a) -> a -> a
     from field whenLeftOut = fromMaybe whenLeftOut (cfg.planner >>= field)
+    percent :: Int -> Double
+    percent x = fromIntegral x / 100
 
 -- | How the city's sessions are re-planned once their cancellation window closes, from the same config: DR fills shuttles
 -- by the planner's own seats, fewest riders and longest ride; the planner block's defaultPlan, minRidersToRun,
@@ -123,6 +135,10 @@ plannerProblems cfg =
     <> ["planner.minRidersPerShuttle must be at least 1" | p.minSeats < 1]
     <> ["planner.minRidersPerAuto must be from 1 to planner.autoSeats" | p.autoMinSeats < 1 || p.autoMinSeats > p.autoSeats]
     <> ["planner.seatFare must be positive" | p.fare <= 0]
+    <> ["planner.minRidersPerSedan must be from 1 to planner.sedanSeats" | Just seats <- [cfg.planner >>= (.sedanSeats)], let m = fromMaybe seats (cfg.planner >>= (.minRidersPerSedan)), seats < 1 || m < 1 || m > seats]
+    <> ["planner.autoCount, sedanCount and suvCount must not be negative" | any (maybe False (< 0)) [cfg.planner >>= (.autoCount), cfg.planner >>= (.sedanCount), cfg.planner >>= (.suvCount)]]
+    <> ["planner.extraRidePercent must not be negative" | p.rules.extraRideShare < 0]
+    <> ["planner.preferenceExtraRidePercent must be at least planner.extraRidePercent" | p.preferenceExtraRideShare < p.rules.extraRideShare]
     <> ["planner.slotGapMinutes must be at least 30" | p.rules.slotGapMinutes < 30]
     <> ["planner.mergeStopsMeters must not be negative" | p.rules.mergeMeters < 0]
     <> ["planner.endStopDetourSec must not be negative" | p.rules.endDetourSecs < 0]
@@ -238,9 +254,8 @@ pickupPoints planner trafficFor merchantOperatingCity officeAt riders = do
       | pk.pickupAtDoor = pure pk.pickupAt
       | otherwise = do
         q <- facingOffice planner.rules morning merchantOperatingCity officeAt pk.pickupAt
-        -- the evening shuttle drops them at the morning's stop, over the road: fine even when the walk round to cross it is
-        -- past the limit
-        walkable <- if not morning || placeKey q == placeKey pk.pickupAt then pure True else canWalkTo pk q
+        -- each way within the walk limit: the evening side over the road too (the walk round to cross it counts)
+        walkable <- if placeKey q == placeKey pk.pickupAt then pure True else canWalkTo pk q
         pure (if walkable then q else pk.pickupAt)
 
 -- | Where a stop is each way: one place, or the two sides of a divided road.
@@ -252,7 +267,7 @@ sideOf :: Bool -> Sides -> Maps.LatLong
 sideOf morning sides = if morning then sides.toOfficeSide else sides.fromOfficeSide
 
 -- | Every stop where its shuttles lose the least time for it, on each of its routes (way, True to the office, and nodes in
--- driving order), never past the walk limit (but for the evening side of a stop that is within it). By OSRM
+-- driving order), never past the walk limit, either way. By OSRM
 -- first (settle, placeStop: a place to turn round at or come back past loses to any other), then by Google: backInReach,
 -- alongTheDrive, nearTheHome. Gives every node where it is now.
 onTheWay :: RP.PlannerConfig -> (Bool -> Maybe Traffic) -> DMOC.MerchantOperatingCity -> IntMap.IntMap Sides -> IntMap.IntMap [Maps.LatLong] -> [(Bool, [Int])] -> Environment.Flow (IntMap.IntMap Sides)
@@ -297,11 +312,8 @@ onTheWay planner trafficFor merchantOperatingCity nodes homesAt ways = do
     furthestOf homes q = maximum (0 : [RP.metersBetween h q | h <- homes])
     roadLine parts = [(a, b) | part <- parts, (a, b) <- zip part (drop 1 part)]
     googleWalk homes q = maximum . (0 :) <$> furthestWalks unitsKey homes [q]
-    -- the evening side of the morning's stop (the mornings are looked at first)
-    acrossFromMorning placed n stopNow = maybe False ((<= rules.acrossMeters) . RP.metersBetween stopNow) (placeOf placed True n)
     backInReach allowedWalk placed (morning, n) = case (placeOf placed morning n, placeOf nodes morning n) of
-      (Just stopNow, Just before) | placeKey stopNow /= placeKey before,
-                                    morning || not (acrossFromMorning placed n stopNow) -> do
+      (Just stopNow, Just before) | placeKey stopNow /= placeKey before -> do
         walk <- googleWalk (homesOf n) stopNow
         pure (if walk > IntMap.findWithDefault walkMeters n allowedWalk then moveSide morning n before placed else placed)
       _ -> pure placed

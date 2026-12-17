@@ -268,7 +268,7 @@ data RiderConfig = RiderConfig
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }
-  deriving (Show, Generic, ToJSON, FromJSON, Eq)
+  deriving (Show, (Generic), (ToJSON), (FromJSON), (Eq))
 
 data BetterPointWalkDistanceSource
   = STRAIGHT_LINE
@@ -358,22 +358,29 @@ data ServiceTierSource
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data ShuttlePlannerConfig = ShuttlePlannerConfig
-  { autoSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+  { autoCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    autoSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     bufferMaxMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     bufferWarnMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     defaultPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     endStopDetourSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    extraRidePercent :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     isolatedMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxPickupShiftMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxRideMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     mergeStopsMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersPerAuto :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersPerSedan :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersPerShuttle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersToRun :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    preferenceExtraRidePercent :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    sedanCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    sedanSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     slotGapMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    suvCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     testMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
@@ -384,10 +391,10 @@ data SpecialVehicleNotificationConfig = SpecialVehicleNotificationConfig {notifi
 data StudentPassVerifyConfig = StudentPassVerifyConfig {distanceThresholdMeters :: Kernel.Types.Common.Meters, minMatchingStops :: Kernel.Prelude.Int, validityDurationDays :: Kernel.Prelude.Int}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BetterPointWalkDistanceSource)
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''BetterPointWalkDistanceSource))
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ExternalSOSFlow)
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''ExternalSOSFlow))
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ExternalSOSTriggerSource)
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''ExternalSOSTriggerSource))
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ServiceTierSource)
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''ServiceTierSource))

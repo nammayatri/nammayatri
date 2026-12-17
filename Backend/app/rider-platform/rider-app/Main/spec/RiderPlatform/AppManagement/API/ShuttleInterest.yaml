@@ -167,6 +167,9 @@ types:
     maxWalkMeters: Maybe Int # the furthest a rider should walk to a stop (planner.maxWalkMeters); a longer walk is one to look at
     routes: "[ShuttlePublishedRoute]"
     unserved: "[ShuttleUnservedRider]" # the base plan's riders it does not serve (in a slot, or at all), with why
+    newRiders: Maybe Int # the plan shown is older than the forms: this many subscribed riders are not on it yet (plan again with replan)
+    planOutdated: Maybe Bool # true: forms, preferences or settings changed since this plan was made (plan again with replan)
+    preferencesNotMet: "Maybe [ShuttleUnservedRider]" # riders whose vehicle preference the plan does not give them, with why (reason PREFERENCE_NOT_MET)
 
   # An interest-form rider the base plan does not serve, and why (reason: NO_PICKUP_NEARBY, NOBODY_NEARBY,
   # TOO_FEW_TO_SHARE, NO_OFFICE_LOCATION, FORM_INCOMPLETE, PLANNING_FAILED).
@@ -458,6 +461,8 @@ types:
     pickupTime: Maybe Text
     dropTime: Maybe Text
     daysOfWeek: "Maybe [Text]"
+    tripType: Maybe Text # TO_OFFICE, TO_HOME or ROUND_TRIP
+    vehicleApproved: Maybe Bool # true: ops give the rider their preferred vehicle even when it needs a route of its own; false: no longer
 
   ShuttleLeave:
     personId: Id Person
@@ -576,6 +581,7 @@ apis:
         - subscribedOnly: Bool # only the riders subscribed and coming
         - serviceDate: Day # with session: that session's plan (the riders coming that date and session)
         - session: ShuttleSession
+        - replan: Bool # plan again from the forms as they are now; otherwise the plan last made is shown (and says what changed since)
       response:
         type: ShuttlePublishedRoutesResp
   - POST:

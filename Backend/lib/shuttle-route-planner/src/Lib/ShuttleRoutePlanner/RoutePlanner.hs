@@ -29,6 +29,7 @@ module Lib.ShuttleRoutePlanner.RoutePlanner
     fillShuttlesWith,
     fillWithAutos,
     shareLoneRides,
+    mergeRuns,
     PlannerLimits (..),
     withinBuffer,
     straightOn,
@@ -38,6 +39,10 @@ module Lib.ShuttleRoutePlanner.RoutePlanner
     -- * Config
     PlannerConfig (..),
     defaultPlannerConfig,
+    Vehicle (..),
+    availableVehicles,
+    vehicleFor,
+    assignVehicles,
     PlannerRules (..),
     defaultPlannerRules,
     baseLimits,
@@ -365,6 +370,27 @@ fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
           cost rest <= lim.limitMaxRideSecs
       ]
 
+-- | Half-empty runs joined: two runs whose riders together fit the largest vehicle (limitSeats) become one run when it keeps
+-- the ride limits (the ride time, every rider's buffer, no turning back), its stops in the best order (vnd); the pair that
+-- adds the least driving first, until no two can join. Fewer vehicles, fuller seats: two riders in an SUV and two in an auto
+-- going the same way are one run of four.
+mergeRuns :: PlannerLimits -> Matrix -> RouteKind -> [([Int], [Text])] -> [([Int], [Text])]
+mergeRuns lim m kind runs = case sortOn fst joins of
+  (_, runs') : _ -> mergeRuns lim m kind runs'
+  [] -> runs
+  where
+    cost = rideSecs lim m kind
+    fits ps = cost ps <= lim.limitMaxRideSecs && withinBuffer lim m kind ps && straightOn m kind ps
+    bestOrder ps = listToMaybe (sortOn cost (filter fits [vnd cost fits ps, vnd cost fits (reverse ps)]))
+    joins =
+      [ (cost ps - cost a - cost b, (ps, ida <> idb) : [r | (k, r) <- zip [0 :: Int ..] runs, k /= i, k /= j])
+        | (i, (a, ida)) <- zip [0 ..] runs,
+          (j, (b, idb)) <- zip [0 ..] runs,
+          i < j,
+          length ida + length idb <= lim.limitSeats,
+          Just ps <- [bestOrder (nubOrd (a <> b))]
+      ]
+
 -- | The runs with as few riders alone as can be: someone with a run to themselves joins another run with a free seat, or
 -- someone from another run comes along with them (whoever that leaves alone joins a run in turn), whichever drives least,
 -- until nobody alone can share. Within the limits given: the caller allows more extra ride here (limitExtraSecs) than
@@ -501,9 +527,40 @@ data PlannerConfig = PlannerConfig
     autoMinSeats :: Int,
     -- | the seat fare of every route
     fare :: HighPrecMoney,
-    rules :: PlannerRules
+    rules :: PlannerRules,
+    -- | the vehicles ops have, smallest first (the city's settings)
+    vehicles :: [Vehicle],
+    -- | how much longer than driving straight there anyone rides on a route planned to give riders the vehicle they prefer
+    preferenceExtraRideShare :: Double
   }
   deriving (Show, Eq)
+
+-- | A kind of vehicle (AUTO, SEDAN, SUV): its seats, the fewest riders it runs with, and how many there are at one time
+-- (Nothing: as many as needed). A vehicle is used again in another slot or the other way.
+data Vehicle = Vehicle {vehicleKind :: Text, vehicleSeats :: Int, vehicleMinSeats :: Int, vehicleCount :: Maybe Int}
+  deriving (Show, Eq)
+
+-- | The vehicles there are any of, smallest first.
+availableVehicles :: PlannerConfig -> [Vehicle]
+availableVehicles p = sortOn (.vehicleSeats) (filter (\v -> v.vehicleCount /= Just 0 && v.vehicleSeats > 0) p.vehicles)
+
+-- | The vehicle a trip of this many riders runs: the smallest there is that seats them (two riders an auto; a sedan only
+-- when there are no autos). Nothing: none seats them.
+vehicleFor :: [Vehicle] -> Int -> Maybe Vehicle
+vehicleFor vs n = find (\v -> v.vehicleSeats >= n) vs
+
+-- | Each trip's vehicle within the vehicles there are at one time (the trips are of one slot one way on one day: key, riders):
+-- the larger trips first; a trip whose vehicle has run out takes the next larger one left. Nothing: none is left that seats
+-- it.
+assignVehicles :: Ord k => [Vehicle] -> [(k, Int)] -> Map.Map k (Maybe Vehicle)
+assignVehicles vs trips = snd (foldl pick (Map.empty :: Map.Map Text Int, Map.empty) (sortOn (negate . snd) trips))
+  where
+    pick (used, out) (k, n) =
+      let fromHere = maybe [] (\v -> dropWhile ((/= v.vehicleKind) . (.vehicleKind)) vs) (vehicleFor vs n)
+          free v = maybe True (> Map.findWithDefault 0 v.vehicleKind used) v.vehicleCount
+       in case find (\v -> v.vehicleSeats >= n && free v) fromHere of
+            Just v -> (Map.insertWith (+) v.vehicleKind 1 used, Map.insert k (Just v) out)
+            Nothing -> (used, Map.insert k Nothing out)
 
 -- | What the planner holds the stops and routes to. slotGapMinutes, mergeMeters and endDetourSecs can be set in
 -- the same planner block; the rest are defaultPlannerRules' in every city.
@@ -574,23 +631,36 @@ defaultPlannerConfig =
       autoSeats = 3,
       autoMinSeats = 2,
       fare = 40,
-      rules = defaultPlannerRules
+      rules = defaultPlannerRules,
+      vehicles = [Vehicle "AUTO" 3 2 Nothing, Vehicle "SUV" 6 4 Nothing],
+      preferenceExtraRideShare = 0.35
     }
 
--- | The limits the base routes' shuttles and autos are filled within.
+-- | The limits the base routes' shuttles and autos are filled within: the largest vehicle there is fills first (with the
+-- fewest riders any but the smallest runs with), the smallest takes who is left.
 baseLimits :: PlannerConfig -> PlannerLimits
 baseLimits p =
   PlannerLimits
-    { limitSeats = p.seats,
-      limitMinSeats = min p.minSeats p.seats,
+    { limitSeats = big.vehicleSeats,
+      limitMinSeats = min big.vehicleSeats (minimum (map (.vehicleMinSeats) shared)),
       limitMaxRideSecs = p.maxRideSecs,
       limitStopSecs = p.stopSecs,
-      limitAutoSeats = p.autoSeats,
-      limitAutoMinSeats = p.autoMinSeats,
+      limitAutoSeats = small.vehicleSeats,
+      limitAutoMinSeats = small.vehicleMinSeats,
       limitExtraRide = p.rules.extraRideShare,
       limitExtraSecs = 0,
       limitDriven = mempty
     }
+  where
+    -- none there at all: the seats as set
+    vs = case availableVehicles p of
+      [] -> [Vehicle "AUTO" p.autoSeats p.autoMinSeats Nothing, Vehicle "SUV" p.seats p.minSeats Nothing]
+      xs -> xs
+    small = fromMaybe (Vehicle "" p.autoSeats p.autoMinSeats Nothing) (listToMaybe vs)
+    big = fromMaybe small (lastMay vs)
+    shared = case drop 1 vs of
+      [] -> [big]
+      xs -> xs
 
 -- | The minutes waited at this many stops.
 waitedMinutes :: PlannerConfig -> Int -> Int

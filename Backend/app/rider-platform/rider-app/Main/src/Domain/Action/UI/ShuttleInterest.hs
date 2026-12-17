@@ -171,6 +171,9 @@ postShuttleInterest (mbPersonId, _) req = do
   case mbExisting of
     Just _ -> QShuttleInterest.updateByPrimaryKey interest
     Nothing -> QShuttleInterest.create interest
+  -- subscribed now: their base route, trip and stop go on their form, so they ride from their start date
+  when (isNothing (mbExisting >>= (.startDate)) && isJust interest.startDate) $
+    DShuttleSession.subscribeToBase person.merchantOperatingCityId person.id
   pure Success
 
 -- | The start date the form saves. Once set it is fixed (none keeps it; discontinuing clears it). Setting it is
@@ -183,7 +186,11 @@ startDateOf person now onBase unchanged req saved = case (req.startDate, saved) 
     | date == kept -> pure saved
     | otherwise -> throwError $ InvalidRequest "Your shuttle start date is set already"
   (Just date, Nothing) -> do
-    let onRoute (old, _) = SShuttleConfig.isPlannable old && isJust (old.morningStopCode <|> old.eveningStopCode)
+    -- their stop is on the saved base (their form gets it only once they subscribe), or ops proposed them a new stop on a
+    -- base route (planned there once they subscribe)
+    onCopy <- not . null <$> DShuttleSession.basePlacesOf person.merchantOperatingCityId person.id.getId
+    proposed <- not . null <$> DShuttleSession.proposedStopsOf person.id.getId
+    let onRoute (old, _) = SShuttleConfig.isPlannable old && (onCopy || proposed || isJust (old.morningStopCode <|> old.eveningStopCode))
     unless (maybe False onRoute onBase) $ throwError $ InvalidRequest "You can subscribe once your stop is approved and on a route"
     unless unchanged $ throwError $ InvalidRequest "Subscribe with the commute that was approved; send changes to it on their own"
     timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
@@ -283,16 +290,23 @@ getShuttleInterest (mbPersonId, _) = do
 -- name is the saved stop's when it is one of the rider's stops, else GIMS's; GIMS failing only loses the name (the code
 -- is shown).
 baseStopOf :: DP.Person -> Maybe DPassOrganization.PassOrganization -> (DShuttleInterest.ShuttleInterest, Places.Places) -> Environment.Flow (Maybe API.ShuttleCurrentStop)
-baseStopOf person mbCompany (interest, places) = case interest.morningStopCode <|> interest.eveningStopCode of
-  Nothing -> pure Nothing
-  Just code -> do
-    name <- case find ((== code) . (.code)) (catMaybes [places.morningStop, places.eveningStop]) of
-      Just stop -> pure (Just stop.name)
-      Nothing -> maybe (pure Nothing) (gimsStopName code) mbCompany
-    -- a stop the planner made for the rider (CORP_…) may not be named in GIMS: its name is on their rides there
-    name' <- maybe (rideStopName code) (pure . Just) name
-    pure $ Just API.ShuttleCurrentStop {API.stopCode = code, API.name = fromMaybe code name'}
+baseStopOf person mbCompany (interest, places) = do
+  -- before they subscribe their form has no base stop: it is on the saved base
+  onCopy <- if isJust (interest.morningStopCode <|> interest.eveningStopCode) then pure [] else DShuttleSession.basePlacesOf person.merchantOperatingCityId interest.personId.getId
+  case interest.morningStopCode <|> interest.eveningStopCode <|> listToMaybe [stop | (_, (_, _, stop)) <- sortOn (not . fst) onCopy] of
+    Just code -> knownStop code
+    -- a new stop ops proposed on a base route: shown until the base has their stop
+    Nothing -> do
+      proposed <- DShuttleSession.proposedStopsOf interest.personId.getId
+      pure $ listToMaybe [API.ShuttleCurrentStop {API.stopCode = o.offerCode, API.name = o.offerName} | (_, o) <- sortOn (not . fst) proposed]
   where
+    knownStop code = do
+      name <- case find ((== code) . (.code)) (catMaybes [places.morningStop, places.eveningStop]) of
+        Just stop -> pure (Just stop.name)
+        Nothing -> maybe (pure Nothing) (gimsStopName code) mbCompany
+      -- a stop the planner made for the rider (CORP_…) may not be named in GIMS: its name is on their rides there
+      name' <- maybe (rideStopName code) (pure . Just) name
+      pure $ Just API.ShuttleCurrentStop {API.stopCode = code, API.name = fromMaybe code name'}
     rideStopName code = do
       result <- withTryCatch "getShuttleInterest:rideStopName" $ do
         rides <- DShuttleSession.upcomingRides person

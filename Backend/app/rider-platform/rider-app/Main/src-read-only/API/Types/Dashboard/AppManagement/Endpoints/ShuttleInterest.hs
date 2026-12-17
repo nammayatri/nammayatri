@@ -274,7 +274,9 @@ data ShuttlePreferenceEdit = ShuttlePreferenceEdit
     dropTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     pickupTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    vehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    tripType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleApproved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -301,6 +303,9 @@ data ShuttlePublishedRoute = ShuttlePublishedRoute
 data ShuttlePublishedRoutesResp = ShuttlePublishedRoutesResp
   { feedKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    newRiders :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    planOutdated :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    preferencesNotMet :: Kernel.Prelude.Maybe [ShuttleUnservedRider],
     routes :: [ShuttlePublishedRoute],
     unserved :: [ShuttleUnservedRider]
   }
@@ -582,7 +587,12 @@ type GetShuttleInterestPublishedRoutes =
          "serviceDate"
          Data.Time.Day
     :> QueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession
-    :> Get ('[JSON]) ShuttlePublishedRoutesResp
+    :> QueryParam
+         "replan"
+         Kernel.Prelude.Bool
+    :> Get
+         ('[JSON])
+         ShuttlePublishedRoutesResp
 
 type PostShuttleInterestShuttleRoutesPublish =
   "shuttleRoutes" :> "publish" :> QueryParam "subscribedOnly" Kernel.Prelude.Bool :> QueryParam "serviceDate" Data.Time.Day

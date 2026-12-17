@@ -104,6 +104,13 @@ RiderConfig:
       minRidersPerShuttle: Maybe Int # 4: the fewest riders a shuttle runs with
       autoSeats: Maybe Int # 3: riders one auto carries
       minRidersPerAuto: Maybe Int # 2: the fewest riders an auto runs with
+      sedanSeats: Maybe Int # riders one sedan carries; none: no sedans (seatsPerShuttle and minRidersPerShuttle are the SUV's)
+      minRidersPerSedan: Maybe Int # the fewest riders a sedan runs with
+      autoCount: Maybe Int # autos available at one time; none: as many as needed; 0: none. Reused between slots and ways
+      sedanCount: Maybe Int # sedans available at one time, as autoCount
+      suvCount: Maybe Int # SUVs available at one time, as autoCount
+      extraRidePercent: Maybe Int # 30: how much longer than driving straight there anyone rides, in percent of that drive
+      preferenceExtraRidePercent: Maybe Int # 35: the same, on a route planned to give riders the vehicle they prefer
       seatFare: Maybe HighPrecMoney # 40: the seat fare of every route
       defaultPlan: Maybe Text # FR: the plan (FR or DR) a session is confirmed on when ops have not chosen one by confirmBeforeSec
       minRidersToRun: Maybe Int # 1: FR: a route left with fewer riders than this is not run that session
