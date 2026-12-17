@@ -12,6 +12,7 @@
 module StaffCreationTests (tests) where
 
 import Data.Either (isLeft)
+import Data.List (isInfixOf)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian)
 import "lib-dashboard" Domain.Action.Dashboard.Person
@@ -63,10 +64,11 @@ row =
       roleName = Nothing,
       entityId = Nothing,
       entityIds = Nothing,
-      tokenNo = Nothing,
+      tokenNo = Just "T1",
       vpa = Nothing,
       clusterIds = Nothing,
-      entityName = Nothing
+      entityName = Nothing,
+      password = Nothing
     }
 
 agencyRow :: BulkUpsertPerson
@@ -176,5 +178,22 @@ tests =
             assertLeft "clusters on agent" (staffRow ["e1"] Nothing row {clusterIds = Just ["c1"]} towingAgent),
           testCase "an agency cannot add a marshal without clusters" $
             assertLeft "marshal" (staffRow ["e1"] Nothing row marshal)
+        ],
+      testGroup
+        "staffRow, how the person logs in"
+        [ testCase "a password with an email passes" $
+            case staffRow ["e1"] Nothing row {tokenNo = Nothing, email = Just "a@b.in", password = Just "Str0ng!pass"} towingAgent of
+              Right p -> p.password @?= Just "Str0ng!pass"
+              Left e -> assertFailure (show e),
+          testCase "a password without an email is refused" $
+            assertLeft "password, no email" (staffRow ["e1"] Nothing row {password = Just "Str0ng!pass"} towingAgent),
+          testCase "a token number alone passes" $
+            case staffRow ["e1"] Nothing row {tokenNo = Just "T9"} towingAgent of
+              Right _ -> pure ()
+              Left e -> assertFailure (show e),
+          testCase "no password and no token number is refused, nobody could log in" $
+            assertLeft "no login" (staffRow ["e1"] Nothing row {tokenNo = Nothing, email = Just "a@b.in"} towingAgent),
+          testCase "a shown row never carries the password" $
+            assertBool "password leaked into show" (not ("Str0ng" `isInfixOf` show row {password = Just "Str0ng!pass"}))
         ]
     ]

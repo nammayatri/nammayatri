@@ -349,6 +349,63 @@ instance IsHTTPError TicketBookingError where
 
 instance IsAPIError TicketBookingError
 
+-- | Why the booking webhook of a parking vendor was refused. The vendor reads the code to tell a rider it must refund from one whose event
+-- it can fix and send again, so a code is never renamed once the vendor has it.
+data ParkingVendorProblem
+  = BadBody
+  | BadCurrency
+  | BadAmount
+  | BadTime
+  | NoVehicleNumber
+  | NoVehicleType
+  | UnknownZone
+  | ZoneNotOfVendor
+  | UnknownCity
+  | UnknownUser
+  | UserNotOfMerchant
+  | UnknownVehicleTypeForZone
+  | UnknownParentBooking
+  | ParentInOtherZone
+  | VehicleTypeNotOfParent
+  deriving (Eq, Show)
+
+data ParkingVendorWebhookError
+  = ParkingVendorRejected ParkingVendorProblem Text
+  | ParkingVendorIpNotAllowed
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''ParkingVendorWebhookError
+
+instance IsBaseError ParkingVendorWebhookError where
+  toMessage = \case
+    ParkingVendorRejected _ message -> Just message
+    ParkingVendorIpNotAllowed -> Just "This address is not allowed to call the webhook"
+
+instance IsHTTPError ParkingVendorWebhookError where
+  toErrorCode = \case
+    ParkingVendorRejected problem _ -> case problem of
+      BadBody -> "BAD_BODY"
+      BadCurrency -> "BAD_CURRENCY"
+      BadAmount -> "BAD_AMOUNT"
+      BadTime -> "BAD_TIME"
+      NoVehicleNumber -> "NO_VEHICLE_NUMBER"
+      NoVehicleType -> "NO_VEHICLE_TYPE"
+      UnknownZone -> "UNKNOWN_ZONE"
+      ZoneNotOfVendor -> "ZONE_NOT_OF_VENDOR"
+      UnknownCity -> "UNKNOWN_CITY"
+      UnknownUser -> "UNKNOWN_USER"
+      UserNotOfMerchant -> "USER_NOT_OF_MERCHANT"
+      UnknownVehicleTypeForZone -> "UNKNOWN_VEHICLE_TYPE"
+      UnknownParentBooking -> "UNKNOWN_PARENT_BOOKING"
+      ParentInOtherZone -> "PARENT_IN_OTHER_ZONE"
+      VehicleTypeNotOfParent -> "VEHICLE_TYPE_NOT_OF_PARENT"
+    ParkingVendorIpNotAllowed -> "IP_NOT_ALLOWED"
+  toHttpCode = \case
+    ParkingVendorRejected _ _ -> E400
+    ParkingVendorIpNotAllowed -> E403
+
+instance IsAPIError ParkingVendorWebhookError
+
 data PassError
   = PassNotFound Text
   | PassCategoryNotFound Text
