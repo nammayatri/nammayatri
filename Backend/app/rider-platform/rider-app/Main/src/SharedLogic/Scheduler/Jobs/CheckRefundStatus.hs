@@ -21,6 +21,7 @@ import qualified Domain.Action.UI.Pass as Pass
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import Environment (Flow)
 import Kernel.External.MasterCloudForward (HasMasterCloudForwarder)
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
@@ -47,8 +48,10 @@ import SharedLogic.JobScheduler
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import qualified SharedLogic.RiderPayment.Refund as Refund
+import qualified SharedLogic.Towing as Towing
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.Queries.Person as QP
+import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import Tools.Metrics.BAPMetrics (HasBAPMetrics)
 import qualified Tools.Payment as Payment
 import qualified UrlShortner.Common as UrlShortner
@@ -77,7 +80,8 @@ checkRefundStatusJob ::
     HasMasterCloudForwarder r,
     HasField "enableAPILatencyLogging" r Bool,
     HasField "enableAPIPrometheusMetricLogging" r Bool,
-    MonadMask m
+    MonadMask m,
+    m ~ Flow
   ) =>
   Job 'CheckRefundStatus ->
   m ExecutionResult
@@ -132,7 +136,8 @@ processRefundStatus ::
     HasMasterCloudForwarder r,
     HasField "enableAPILatencyLogging" r Bool,
     HasField "enableAPIPrometheusMetricLogging" r Bool,
-    MonadMask m
+    MonadMask m,
+    m ~ Flow
   ) =>
   DRefunds.Refunds ->
   DP.Person ->
@@ -147,7 +152,8 @@ processRefundStatus refundEntry person paymentOrder = do
   let unknownDepositOutcome = isJust kernelTransfer && Refund.unknownRefundOutcome refundEntry
   if refundEntry.status `elem` nonTerminalStatuses || unknownDepositOutcome
     then do
-      let orderStatusCall = Payment.orderStatus person.merchantId person.merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
+      towingPlaceId <- SPayment.towingPlaceOfOrder paymentOrder
+      let orderStatusCall = Payment.orderStatus person.merchantId person.merchantOperatingCityId towingPlaceId paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
           commonMerchantOperatingCityId = Kernel.Types.Id.cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity person.merchantOperatingCityId
       paymentStatusResponse <- DPayment.orderStatusService commonMerchantOperatingCityId paymentOrder.personId paymentOrder.id orderStatusCall
       let matchingRefund = find (\refund -> refund.requestId == refundEntry.id.getId) paymentStatusResponse.refunds
@@ -179,9 +185,13 @@ processRefundStatus refundEntry person paymentOrder = do
       Payment.FRFSPassPurchase -> do
         status <- DPayment.getTransactionStatus paymentStatusResp
         Pass.passOrderStatusHandler orderId merchantId status
-      Payment.ParkingBooking -> do
-        status <- DPayment.getTransactionStatus paymentStatusResp
-        ParkingBooking.parkingBookingOrderStatusHandler orderId merchantId status
+      -- the online payment of a towing is of this type too; it is found by its payment order id, as on the webhook path
+      Payment.ParkingBooking ->
+        QVRE.findByPaymentOrderId orderId.getId >>= \case
+          Just recovery -> Towing.settlePayment recovery paymentStatusResp
+          Nothing -> do
+            status <- DPayment.getTransactionStatus paymentStatusResp
+            ParkingBooking.parkingBookingOrderStatusHandler orderId merchantId status
       Payment.BBPS -> do
         paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler merchantId paymentStatusResp
         pure (paymentFulfillStatus, Nothing, Nothing)
