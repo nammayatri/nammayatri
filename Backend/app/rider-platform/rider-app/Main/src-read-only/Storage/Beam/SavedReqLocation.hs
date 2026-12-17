@@ -36,6 +36,7 @@ data SavedReqLocationT f = SavedReqLocationT
     recurrenceRuleDays :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Int]),
     reminderScheduleVersion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     reminderTime :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    reminderWindowMins :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     riderGeoHash :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     riderId :: B.C f Kernel.Prelude.Text,
     routeCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
