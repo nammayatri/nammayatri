@@ -586,8 +586,8 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
     toXyneInboundReqs issue = do
       mbCategory <- maybe (pure Nothing) (`CQIC.findById` identifier) issue.categoryId
       defaultChannelId <- resolveDefaultChannelId issue
-      let channelId = fromMaybe defaultChannelId (mbCategory >>= (.xyneChannelId))
-          subject = maybe issue.description (.category) mbCategory
+      channelId <- fromMaybe defaultChannelId <$> DUI.resolveXyneChannelId issueHandle issue mbCategory
+      let subject = maybe issue.description (.category) mbCategory
       chatMessages <- QCM.findChatMessagesAfter issue.id Nothing Nothing
       liveReqs <- forM chatMessages $ \chatMessage -> do
         item <- DUI.toChatMessageItem identifier chatMessage
@@ -657,6 +657,7 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
                 Common.BOT -> "Auto Reply"
                 Common.USER -> customerName,
             senderEmail = Nothing,
+            assignedToEmail = Nothing,
             additionalFormFields = Just (buildHistoricalFormFields chatDetail)
           }
 
@@ -678,6 +679,7 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
           externalId = Just $ DUI.xyneLiveMessageExternalId (Id item.messageId) issue.id,
           senderName = Just senderName,
           senderEmail = Nothing,
+          assignedToEmail = Nothing,
           additionalFormFields = Just (buildFormFields item)
         }
     buildFormFields item =
