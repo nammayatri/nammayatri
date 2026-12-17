@@ -467,6 +467,22 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
         estimatedTollIds = rideOld.estimatedTollIds
         shouldRectifyDistantPointsSnapToRoadFailure = DTC.shouldRectifyDistantPointsSnapToRoadFailure booking.tripCategory
     advanceRide <- runInMasterDbAndRedis $ QRide.getActiveAdvancedRideByDriverId driverId
+    -- None of these reads depend on the distance, so they run while it is being calculated.
+    sameRiderCheckFork <- awaitableFork "endRide->sameRiderCheck" $ do
+      let merchantLocalDay = utctDay $ addUTCTime (secondsToNominalDiffTime thresholdConfig.timeDiffFromUtc) now
+          countPriorRides = QRide.countPriorCompletedRidesWithSameCustomer (cast driverId) booking.riderId rideOld.id merchantLocalDay
+      mbRiderDetails <- join <$> (QRiderDetails.findById `mapM` booking.riderId)
+      riderBlockedForCoins <- QRiderDetails.isRiderFlaggedForCoinZero booking.riderId
+      priorRidesSameCustomer <- countPriorRides thresholdConfig.sameRiderDriverRideCountLookbackDays
+      isFavouritePair <- isFavouriteDriverRiderPair (cast driverId) booking.riderId
+      if isFavouritePair
+        then do
+          priorRidesSameCustomerToday <- countPriorRides 1
+          let exceededFavouriteDailyCap = priorRidesSameCustomerToday >= thresholdConfig.favouriteDriverDailyCoinRideThreshold
+          pure (mbRiderDetails, exceededFavouriteDailyCap, False)
+        else do
+          let exceededLookback = riderBlockedForCoins || priorRidesSameCustomer > thresholdConfig.sameRiderDriverRideCountThreshold
+          pure (mbRiderDetails, exceededLookback, exceededLookback)
     (allTripEndPoints, accTripEndPoints) <- do
       let mbAdvanceRideId = (.id) <$> advanceRide
       res <- withTimeAPI "endRide" "locationServiceRideEnd" $ LF.rideEnd rideId tripEndPoint.lat tripEndPoint.lon booking.providerId driverId mbAdvanceRideId Nothing (Just $ floor $ utcTimeToPOSIXSeconds now)
@@ -560,29 +576,18 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
           CallBasedReq callBasedReq -> Just callBasedReq.requestor
           _ -> Nothing
     mbDriver <- maybe (QP.findById driverId) (pure . Just) mbDriverFromReq
-    mbRiderDetails <- join <$> (QRiderDetails.findById `mapM` booking.riderId)
-    riderBlockedForCoins <- QRiderDetails.isRiderFlaggedForCoinZero booking.riderId
     let mbDriverMobileHash = (.hash) <$> (mbDriver >>= (.mobileNumber))
-        mbRiderMobileHash = (.hash) . (.mobileNumber) <$> mbRiderDetails
-        isDriverSameAsCustomer = isJust mbDriverMobileHash && isJust mbRiderMobileHash && mbDriverMobileHash == mbRiderMobileHash
-        merchantLocalDay = utctDay $ addUTCTime (secondsToNominalDiffTime thresholdConfig.timeDiffFromUtc) now
         rideDurationSeconds = maybe 0 (\tStart -> max 0 $ roundToIntegral (diffUTCTime now tStart)) updRide'.tripStartTime
-    priorRidesSameCustomer <- QRide.countPriorCompletedRidesWithSameCustomer (cast driverId) booking.riderId updRide'.id merchantLocalDay thresholdConfig.sameRiderDriverRideCountLookbackDays
-    isFavouritePair <- isFavouriteDriverRiderPair (cast driverId) booking.riderId
-    (shouldBlockCoinsForSameRiderFlow, shouldFlagRiderForRepeatCustomerFraud) <-
-      if isFavouritePair
-        then do
-          priorRidesSameCustomerToday <- QRide.countPriorCompletedRidesWithSameCustomer (cast driverId) booking.riderId updRide'.id merchantLocalDay 1
-          let exceededFavouriteDailyCap = priorRidesSameCustomerToday >= thresholdConfig.favouriteDriverDailyCoinRideThreshold
-          pure (exceededFavouriteDailyCap, False)
-        else do
-          let exceededLookback = riderBlockedForCoins || priorRidesSameCustomer > thresholdConfig.sameRiderDriverRideCountThreshold
-          pure (exceededLookback, exceededLookback)
+    (mbRiderDetails, shouldBlockCoinsForSameRiderFlow, shouldFlagRiderForRepeatCustomerFraud) <-
+      L.await Nothing sameRiderCheckFork >>= either (throwError . InternalError . ("Same rider check failed: " <>) . show) pure
+    let mbRiderMobileHash = (.hash) . (.mobileNumber) <$> mbRiderDetails
+        isDriverSameAsCustomer = isJust mbDriverMobileHash && isJust mbRiderMobileHash && mbDriverMobileHash == mbRiderMobileHash
     when shouldFlagRiderForRepeatCustomerFraud $
       fork "endRide->flagRiderForCoinZero" $ QRiderDetails.flagRiderForCoinZero booking.riderId
     newRideTags <- withTimeAPI "endRide" "computeRideEndTags" $ withTryCatch "computeNammaTags:RideEnd" (LYDL.computeNammaTagsWithDebugLog LYDL.Driver (cast booking.merchantOperatingCityId) LYT.RideEnd (Just booking.transactionId) (Y.EndRideTagData updRide' booking isDriverSameAsCustomer shouldBlockCoinsForSameRiderFlow rideDurationSeconds))
     let updRide = updRide' {DRide.rideTags = ride.rideTags <> eitherToMaybe newRideTags}
-    QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
+    -- Forked before endRideTransaction publishes the ride-ended event, whose consumer reads this count.
+    fork "endRide->incrementDriverRiderRideCount" $ QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
     fork "updating time and latlong in advance ride if any" $ do
       whenJust advanceRide $ \advanceRide' -> do
         QRide.updatePreviousRideTripEndPosAndTime (Just tripEndPoint) (Just now) advanceRide'.id
