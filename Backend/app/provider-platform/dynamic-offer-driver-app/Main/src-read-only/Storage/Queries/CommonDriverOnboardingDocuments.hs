@@ -26,6 +26,12 @@ create = createWithKV
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments] -> m ()
 createMany = traverse_ create
 
+deleteByIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments] -> m ()
+deleteByIds id = do deleteWithKV [Se.Is Beam.id $ Se.In (Kernel.Types.Id.getId <$> id)]
+
+findAllByEntityId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments]
+findAllByEntityId entityId = do findAllWithKV [Se.Is Beam.entityId $ Se.Eq entityId]
+
 findByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) ->
@@ -50,6 +56,33 @@ findByImageId ::
   m (Maybe Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments)
 findByImageId documentImageId = do findOneWithKV [Se.Is Beam.documentImageId $ Se.Eq (Kernel.Types.Id.getId <$> documentImageId)]
 
+updateDocumentDataAndStatus ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Domain.Types.CommonDocumentData.CommonDocumentData ->
+  (Kernel.Types.Documents.VerificationStatus -> (Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments -> m ()))
+updateDocumentDataAndStatus documentData verificationStatus id = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.documentData (Domain.Types.CommonDocumentData.renderCommonDocumentData documentData),
+      Se.Set Beam.verificationStatus verificationStatus,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
+updateDocumentImageIdAndDocumentDataAndStatus ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) ->
+  (Domain.Types.CommonDocumentData.CommonDocumentData -> (Kernel.Types.Documents.VerificationStatus -> (Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments -> m ())))
+updateDocumentImageIdAndDocumentDataAndStatus documentImageId documentData verificationStatus id = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.documentImageId (Kernel.Types.Id.getId <$> documentImageId),
+      Se.Set Beam.documentData (Domain.Types.CommonDocumentData.renderCommonDocumentData documentData),
+      Se.Set Beam.verificationStatus verificationStatus,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateVerificationStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Documents.VerificationStatus ->
@@ -72,6 +105,7 @@ updateByPrimaryKey (Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnb
       Se.Set Beam.documentImageId (Kernel.Types.Id.getId <$> documentImageId),
       Se.Set Beam.documentType documentType,
       Se.Set Beam.driverId (Kernel.Types.Id.getId <$> driverId),
+      Se.Set Beam.entityId entityId,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId merchantOperatingCityId),
       Se.Set Beam.rcId (Kernel.Types.Id.getId <$> rcId),
@@ -90,6 +124,7 @@ instance FromTType' Beam.CommonDriverOnboardingDocuments Domain.Types.CommonDriv
             documentImageId = Kernel.Types.Id.Id <$> documentImageId,
             documentType = documentType,
             driverId = Kernel.Types.Id.Id <$> driverId,
+            entityId = entityId,
             id = Kernel.Types.Id.Id id,
             merchantId = Kernel.Types.Id.Id merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id merchantOperatingCityId,
@@ -107,6 +142,7 @@ instance ToTType' Beam.CommonDriverOnboardingDocuments Domain.Types.CommonDriver
         Beam.documentImageId = Kernel.Types.Id.getId <$> documentImageId,
         Beam.documentType = documentType,
         Beam.driverId = Kernel.Types.Id.getId <$> driverId,
+        Beam.entityId = entityId,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.merchantId = Kernel.Types.Id.getId merchantId,
         Beam.merchantOperatingCityId = Kernel.Types.Id.getId merchantOperatingCityId,

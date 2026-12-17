@@ -44,6 +44,9 @@ ShuttleInterest:
     # until they resume
     pausedFrom: Maybe Day
     pausedUntil: Maybe Day
+    # the first date the rider rides, set when they subscribe (once ops approved their stop and it is on a route); set:
+    # subscribed. Fixed once set; discontinuing (a pause with no end) clears it
+    startDate: Maybe Day
     # the rider's home-side stop (the morning pickup and the evening drop): one they picked from GIMS, or the one the
     # planner gave their own location once ops approved it; stopStatus is ops' review of the request
     stopCode: Maybe Text
@@ -54,6 +57,9 @@ ShuttleInterest:
     # what the rider asked for: one of the company's GIMS stops, or their own location (the company's stop mode decides
     # which the form takes); ops approve or reject either
     stopRequestType: Maybe ShuttleStopRequestType
+    # the vehicle the rider prefers (AUTO, SEDAN or SUV): the rider's choice on the form (ops review it like the rest of
+    # the form), or what ops set from the control centre; none: no preference
+    vehiclePreference: Maybe Text
     # ops' note on the review (the reason for a rejection), shown to the rider as typed, and when ops reviewed it
     stopReviewNote: Maybe Text
     stopReviewedAt: Maybe UTCTime
@@ -116,11 +122,13 @@ ShuttleInterest:
     stopStatus: text
     stopRequestType: text
     stopReviewNote: text
+    vehiclePreference: text
     pickupTime: time
     dropTime: time
     daysOfWeek: "text[]"
     pausedFrom: date
     pausedUntil: date
+    startDate: date
     previousForm: json
 
   constraints:

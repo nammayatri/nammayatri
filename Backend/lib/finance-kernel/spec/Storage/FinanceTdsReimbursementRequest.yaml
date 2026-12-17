@@ -58,6 +58,7 @@ FinanceTdsReimbursementRequest:
     certNumber: character varying(64)
     quarter: character varying(10)
     status: character varying(20)
+    certAmount: double precision # numeric
 
   queries:
     findAllByFleetOwnerIdQuarterAndAssessmentYear:

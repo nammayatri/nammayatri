@@ -28,7 +28,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "shuttleInterest" :> (GetShuttleInterestList :<|> (GetShuttleInterestMapPoints :<|> (GetShuttleInterestPublishedRoutes :<|> (PostShuttleInterestShuttleRoutesPublish :<|> (GetShuttleInterestSubscriptions :<|> (GetShuttleInterestSessionStatus :<|> (GetShuttleInterestAnalysis :<|> (PostShuttleInterestAnalysisCancel :<|> (PostShuttleInterestSessionSelect :<|> (PostShuttleInterestSessionReset :<|> (PostShuttleInterestSessionInGims :<|> (GetShuttleInterestHistory :<|> (PostShuttleInterestSessionWindow :<|> (GetShuttleInterestStopRequests :<|> (PostShuttleInterestStopRequestsReview :<|> (GetShuttleInterestCompaniesStopMode :<|> (PostShuttleInterestCompaniesStopMode :<|> PostShuttleInterestManualRuns)))))))))))))))))
+type API = "shuttleInterest" :> (GetShuttleInterestList :<|> GetShuttleInterestMapPoints :<|> GetShuttleInterestPublishedRoutes :<|> PostShuttleInterestShuttleRoutesPublish :<|> GetShuttleInterestSubscriptions :<|> GetShuttleInterestSessionStatus :<|> GetShuttleInterestAnalysis :<|> PostShuttleInterestAnalysisCancel :<|> PostShuttleInterestSessionSelect :<|> PostShuttleInterestSessionReset :<|> PostShuttleInterestSessionInGims :<|> GetShuttleInterestHistory :<|> PostShuttleInterestSessionWindow :<|> GetShuttleInterestStopRequests :<|> PostShuttleInterestStopRequestsReview :<|> PostShuttleInterestStopRequestsGimsCheck :<|> GetShuttleInterestCompaniesStopMode :<|> PostShuttleInterestCompaniesStopMode :<|> PostShuttleInterestManualRuns :<|> PostShuttleInterestRequestsDecisions :<|> PostShuttleInterestPublishedRoutesWithEdits :<|> PostShuttleInterestSessionReplan)
 
 type GetShuttleInterestList =
   DashboardUserAuth
@@ -120,6 +120,12 @@ type PostShuttleInterestStopRequestsReview =
     "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_REVIEW"
     :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestStopRequestsReview
 
+type PostShuttleInterestStopRequestsGimsCheck =
+  DashboardUserAuth
+    ('APP_BACKEND_MANAGEMENT)
+    "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_GIMS_CHECK"
+    :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestStopRequestsGimsCheck
+
 type GetShuttleInterestCompaniesStopMode =
   DashboardUserAuth
     ('APP_BACKEND_MANAGEMENT)
@@ -138,158 +144,212 @@ type PostShuttleInterestManualRuns =
     "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_MANUAL_RUNS"
     :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestManualRuns
 
-handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
-handler merchantId city = getShuttleInterestList merchantId city :<|> getShuttleInterestMapPoints merchantId city :<|> getShuttleInterestPublishedRoutes merchantId city :<|> postShuttleInterestShuttleRoutesPublish merchantId city :<|> getShuttleInterestSubscriptions merchantId city :<|> getShuttleInterestSessionStatus merchantId city :<|> getShuttleInterestAnalysis merchantId city :<|> postShuttleInterestAnalysisCancel merchantId city :<|> postShuttleInterestSessionSelect merchantId city :<|> postShuttleInterestSessionReset merchantId city :<|> postShuttleInterestSessionInGims merchantId city :<|> getShuttleInterestHistory merchantId city :<|> postShuttleInterestSessionWindow merchantId city :<|> getShuttleInterestStopRequests merchantId city :<|> postShuttleInterestStopRequestsReview merchantId city :<|> getShuttleInterestCompaniesStopMode merchantId city :<|> postShuttleInterestCompaniesStopMode merchantId city :<|> postShuttleInterestManualRuns merchantId city
+type PostShuttleInterestRequestsDecisions =
+  DashboardUserAuth
+    ('APP_BACKEND_MANAGEMENT)
+    "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_REQUESTS_DECISIONS"
+    :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestRequestsDecisions
 
-getShuttleInterestList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleInterestListResp))))))
-getShuttleInterestList a7 a6 a5 a4 a3 a2 a1 =
+type PostShuttleInterestPublishedRoutesWithEdits =
+  DashboardUserAuth
+    ('APP_BACKEND_MANAGEMENT)
+    "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_PUBLISHED_ROUTES_WITH_EDITS"
+    :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestPublishedRoutesWithEdits
+
+type PostShuttleInterestSessionReplan =
+  DashboardUserAuth
+    ('APP_BACKEND_MANAGEMENT)
+    "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_REPLAN"
+    :> API.Types.Dashboard.AppManagement.ShuttleInterest.PostShuttleInterestSessionReplan
+
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
+handler merchantId city = getShuttleInterestList merchantId city :<|> getShuttleInterestMapPoints merchantId city :<|> getShuttleInterestPublishedRoutes merchantId city :<|> postShuttleInterestShuttleRoutesPublish merchantId city :<|> getShuttleInterestSubscriptions merchantId city :<|> getShuttleInterestSessionStatus merchantId city :<|> getShuttleInterestAnalysis merchantId city :<|> postShuttleInterestAnalysisCancel merchantId city :<|> postShuttleInterestSessionSelect merchantId city :<|> postShuttleInterestSessionReset merchantId city :<|> postShuttleInterestSessionInGims merchantId city :<|> getShuttleInterestHistory merchantId city :<|> postShuttleInterestSessionWindow merchantId city :<|> getShuttleInterestStopRequests merchantId city :<|> postShuttleInterestStopRequestsReview merchantId city :<|> postShuttleInterestStopRequestsGimsCheck merchantId city :<|> getShuttleInterestCompaniesStopMode merchantId city :<|> postShuttleInterestCompaniesStopMode merchantId city :<|> postShuttleInterestManualRuns merchantId city :<|> postShuttleInterestRequestsDecisions merchantId city :<|> postShuttleInterestPublishedRoutesWithEdits merchantId city :<|> postShuttleInterestSessionReplan merchantId city
+
+getShuttleInterestList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleInterestListResp
+getShuttleInterestList merchantShortId opCity dashboardUser passOrganizationId companyDomain limit offset =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a5 a7 a6
-        Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestList a7 a6 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestList merchantShortId opCity passOrganizationId companyDomain limit offset
     )
 
-getShuttleInterestMapPoints :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleInterestMapResp))))
-getShuttleInterestMapPoints a5 a4 a3 a2 a1 =
+getShuttleInterestMapPoints :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleInterestMapResp
+getShuttleInterestMapPoints merchantShortId opCity dashboardUser passOrganizationId companyDomain =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestMapPoints a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestMapPoints merchantShortId opCity passOrganizationId companyDomain
     )
 
-getShuttleInterestPublishedRoutes :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Kernel.Prelude.Maybe (Data.Time.Day) -> (Kernel.Prelude.Maybe (Domain.Types.ShuttleTrip.ShuttleSession) -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttlePublishedRoutesResp))))))
-getShuttleInterestPublishedRoutes a7 a6 a5 a4 a3 a2 a1 =
+getShuttleInterestPublishedRoutes :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Data.Time.Day -> Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttlePublishedRoutesResp
+getShuttleInterestPublishedRoutes merchantShortId opCity dashboardUser day subscribedOnly serviceDate session =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a5 a7 a6
-        Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestPublishedRoutes a7 a6 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestPublishedRoutes merchantShortId opCity day subscribedOnly serviceDate session
     )
 
-postShuttleInterestShuttleRoutesPublish :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Kernel.Prelude.Maybe (Data.Time.Day) -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleRoutesPublishResp))))
-postShuttleInterestShuttleRoutesPublish a5 a4 a3 a2 a1 =
+postShuttleInterestShuttleRoutesPublish :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Data.Time.Day -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleRoutesPublishResp
+postShuttleInterestShuttleRoutesPublish merchantShortId opCity dashboardUser subscribedOnly serviceDate =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SHUTTLE_ROUTES_PUBLISH" a3 (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestShuttleRoutesPublish a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SHUTTLE_ROUTES_PUBLISH" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestShuttleRoutesPublish merchantShortId opCity subscribedOnly serviceDate
     )
 
-getShuttleInterestSubscriptions :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Data.Time.Day) -> (Kernel.Prelude.Maybe (Domain.Types.ShuttleTrip.ShuttleSession) -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleSubscriptionListResp))))
-getShuttleInterestSubscriptions a5 a4 a3 a2 a1 =
+getShuttleInterestSubscriptions :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Data.Time.Day -> Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleSubscriptionListResp
+getShuttleInterestSubscriptions merchantShortId opCity dashboardUser serviceDate session =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestSubscriptions a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestSubscriptions merchantShortId opCity serviceDate session
     )
 
-getShuttleInterestSessionStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleSessionStatusResp))))
-getShuttleInterestSessionStatus a5 a4 a3 a2 a1 =
+getShuttleInterestSessionStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleSessionStatusResp
+getShuttleInterestSessionStatus merchantShortId opCity dashboardUser serviceDate session =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestSessionStatus a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestSessionStatus merchantShortId opCity serviceDate session
     )
 
-getShuttleInterestAnalysis :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleAnalysisResp)))))
-getShuttleInterestAnalysis a6 a5 a4 a3 a2 a1 =
+getShuttleInterestAnalysis :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleAnalysisResp
+getShuttleInterestAnalysis merchantShortId opCity dashboardUser recompute serviceDate session =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a4 a6 a5
-        Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestAnalysis a6 a5 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestAnalysis merchantShortId opCity recompute serviceDate session
     )
 
-postShuttleInterestAnalysisCancel :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Bool -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))))
-postShuttleInterestAnalysisCancel a7 a6 a5 a4 a3 a2 a1 =
+postShuttleInterestAnalysisCancel :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Kernel.Prelude.Bool -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestAnalysisCancel merchantShortId opCity dashboardUser personId serviceDate session cancel =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a5 a7 a6
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_ANALYSIS_CANCEL" a5 (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestAnalysisCancel a7 a6 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_ANALYSIS_CANCEL" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestAnalysisCancel merchantShortId opCity personId serviceDate session cancel
     )
 
-postShuttleInterestSessionSelect :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))))
-postShuttleInterestSessionSelect a6 a5 a4 a3 a2 a1 =
+postShuttleInterestSessionSelect :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Kernel.Prelude.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestSessionSelect merchantShortId opCity dashboardUser serviceDate session plan =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a4 a6 a5
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_SELECT" a4 (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionSelect a6 a5 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_SELECT" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionSelect merchantShortId opCity serviceDate session plan
     )
 
-postShuttleInterestSessionReset :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
-postShuttleInterestSessionReset a5 a4 a3 a2 a1 =
+postShuttleInterestSessionReset :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestSessionReset merchantShortId opCity dashboardUser serviceDate session =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_RESET" a3 (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionReset a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_RESET" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionReset merchantShortId opCity serviceDate session
     )
 
-postShuttleInterestSessionInGims :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))))
-postShuttleInterestSessionInGims a6 a5 a4 a3 a2 a1 =
+postShuttleInterestSessionInGims :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Kernel.Prelude.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestSessionInGims merchantShortId opCity dashboardUser serviceDate session what =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a4 a6 a5
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_IN_GIMS" a4 (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionInGims a6 a5 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_IN_GIMS" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionInGims merchantShortId opCity serviceDate session what
     )
 
-getShuttleInterestHistory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Time.Day -> (Data.Time.Day -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleHistoryResp))))
-getShuttleInterestHistory a5 a4 a3 a2 a1 =
+getShuttleInterestHistory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Time.Day -> Data.Time.Day -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleHistoryResp
+getShuttleInterestHistory merchantShortId opCity dashboardUser from to =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestHistory a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestHistory merchantShortId opCity from to
     )
 
-postShuttleInterestSessionWindow :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Int -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))))
-postShuttleInterestSessionWindow a6 a5 a4 a3 a2 a1 =
+postShuttleInterestSessionWindow :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Kernel.Prelude.Int -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestSessionWindow merchantShortId opCity dashboardUser serviceDate session minutes =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a4 a6 a5
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_WINDOW" a4 (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionWindow a6 a5 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_WINDOW" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionWindow merchantShortId opCity serviceDate session minutes
     )
 
-getShuttleInterestStopRequests :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Domain.Types.ShuttleInterest.ShuttleStopStatus) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleStopRequestListResp))))
-getShuttleInterestStopRequests a5 a4 a3 a2 a1 =
+getShuttleInterestStopRequests :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleStopRequestListResp
+getShuttleInterestStopRequests merchantShortId opCity dashboardUser status passOrganizationId =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestStopRequests a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestStopRequests merchantShortId opCity status passOrganizationId
     )
 
-postShuttleInterestStopRequestsReview :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleStopRequestReviewReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
-postShuttleInterestStopRequestsReview a4 a3 a2 a1 =
+postShuttleInterestStopRequestsReview :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleStopRequestReviewReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestStopRequestsReview merchantShortId opCity dashboardUser req =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_REVIEW" a2 (Kernel.Prelude.Just a1)
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestStopRequestsReview a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_REVIEW" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestStopRequestsReview merchantShortId opCity req
     )
 
-getShuttleInterestCompaniesStopMode :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleCompanyStopModeListResp))
-getShuttleInterestCompaniesStopMode a3 a2 a1 =
+postShuttleInterestStopRequestsGimsCheck :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleStopGimsCheckReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleStopGimsCheckResp
+postShuttleInterestStopRequestsGimsCheck merchantShortId opCity dashboardUser req =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a1 a3 a2
-        Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestCompaniesStopMode a3 a2
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_STOP_REQUESTS_GIMS_CHECK" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestStopRequestsGimsCheck merchantShortId opCity req
     )
 
-postShuttleInterestCompaniesStopMode :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleCompanyStopModeReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
-postShuttleInterestCompaniesStopMode a4 a3 a2 a1 =
+getShuttleInterestCompaniesStopMode :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleCompanyStopModeListResp
+getShuttleInterestCompaniesStopMode merchantShortId opCity dashboardUser =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_COMPANIES_STOP_MODE" a2 (Kernel.Prelude.Just a1)
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestCompaniesStopMode a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.getShuttleInterestCompaniesStopMode merchantShortId opCity
     )
 
-postShuttleInterestManualRuns :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleManualRunsReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleManualRunsResp)))
-postShuttleInterestManualRuns a4 a3 a2 a1 =
+postShuttleInterestCompaniesStopMode :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleCompanyStopModeReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestCompaniesStopMode merchantShortId opCity dashboardUser req =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_MANUAL_RUNS" a2 (Kernel.Prelude.Just a1)
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestManualRuns a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_COMPANIES_STOP_MODE" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestCompaniesStopMode merchantShortId opCity req
+    )
+
+postShuttleInterestManualRuns :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleManualRunsReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleManualRunsResp
+postShuttleInterestManualRuns merchantShortId opCity dashboardUser req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_MANUAL_RUNS" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestManualRuns merchantShortId opCity req
+    )
+
+postShuttleInterestRequestsDecisions :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleRequestDecisionsReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestRequestsDecisions merchantShortId opCity dashboardUser req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_REQUESTS_DECISIONS" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestRequestsDecisions merchantShortId opCity req
+    )
+
+postShuttleInterestPublishedRoutesWithEdits :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleRouteEditsReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postShuttleInterestPublishedRoutesWithEdits merchantShortId opCity dashboardUser req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_PUBLISHED_ROUTES_WITH_EDITS" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestPublishedRoutesWithEdits merchantShortId opCity req
+    )
+
+postShuttleInterestSessionReplan :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleRideChangesReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.ShuttleInterest.ShuttleRideChangesResp
+postShuttleInterestSessionReplan merchantShortId opCity dashboardUser req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_REPLAN" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.ShuttleInterest.postShuttleInterestSessionReplan merchantShortId opCity req
     )

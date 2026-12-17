@@ -25,18 +25,11 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  (TokenAuth :> ("driver" :> ("demandHotspots" :> Get '[JSON] API.Types.UI.DemandHotspots.GetDemandHotspotsResp)))
-    :<|> ( TokenAuth
-             :> ( "driver"
-                    :> ( "demandHotspot"
-                           :> ( ReqBody
-                                  '[JSON]
-                                  API.Types.UI.DemandHotspots.DemandNudgeReq
-                                  :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-                              )
-                       )
-                )
-         )
+  (TokenAuth :> "driver" :> "demandHotspots" :> Get '[JSON] API.Types.UI.DemandHotspots.GetDemandHotspotsResp) :<|> TokenAuth :> "driver" :> "demandHotspot"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.DemandHotspots.DemandNudgeReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
 handler = getDriverDemandHotspots :<|> postDriverDemandHotspot
@@ -47,12 +40,13 @@ getDriverDemandHotspots ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.DemandHotspots.GetDemandHotspotsResp
-getDriverDemandHotspots a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DemandHotspots.getDriverDemandHotspots (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getDriverDemandHotspots auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DemandHotspots.getDriverDemandHotspots (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postDriverDemandHotspot ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
-  (API.Types.UI.DemandHotspots.DemandNudgeReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
-postDriverDemandHotspot a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.DemandHotspots.postDriverDemandHotspot (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  API.Types.UI.DemandHotspots.DemandNudgeReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postDriverDemandHotspot auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DemandHotspots.postDriverDemandHotspot (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req

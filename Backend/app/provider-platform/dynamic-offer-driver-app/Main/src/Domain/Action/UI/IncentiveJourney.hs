@@ -5,6 +5,7 @@ module Domain.Action.UI.IncentiveJourney
   )
 where
 
+import qualified Domain.Action.UI.DriverAreaPreference as DAreaPref
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
@@ -19,6 +20,7 @@ import qualified Lib.IncentiveJourney as IJ
 import qualified Lib.IncentiveJourney.Common.UI.IncentiveJourney as LibUI
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Action.UI.IncentiveJourney as LibUIAction
+import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
@@ -139,7 +141,7 @@ postIncentiveJourneyOptIn ::
   ) ->
   LibUI.OptInIncentiveJourneyReq ->
   Flow APISuccess
-postIncentiveJourneyOptIn (mbPersonId, merchantId, merchantOpCityId) =
-  LibUIAction.postIncentiveJourneyOptIn
-    mkHandle
-    (cast <$> mbPersonId, cast merchantId, cast merchantOpCityId)
+postIncentiveJourneyOptIn (mbPersonId, merchantId, merchantOpCityId) req = do
+  res <- LibUIAction.postIncentiveJourneyOptIn mkHandle (cast <$> mbPersonId, cast merchantId, cast merchantOpCityId) req
+  whenJust mbPersonId $ \personId -> DAreaPref.applyCampaignAreaPreference DCJM.OptIn req.cohortJourneyMappingId [personId]
+  pure res

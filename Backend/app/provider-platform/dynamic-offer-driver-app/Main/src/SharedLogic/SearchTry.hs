@@ -89,6 +89,13 @@ firstScheduledDispatchIn searchReq = if isJust searchReq.rescheduledFromBookingI
 unassignedScheduledBookingCancelAfterPickup :: NominalDiffTime
 unassignedScheduledBookingCancelAfterPickup = 45 * 60
 
+scheduledRideActivationChecksEnabled :: DTC.TripCategory -> DTTC.ScheduledRideConfig -> Bool
+scheduledRideActivationChecksEnabled tripCategory config =
+  maybe
+    (config.enableScheduledRideActivationChecks /= Just False)
+    (any (`DTC.tripCategoryMatches` tripCategory))
+    config.activationCheckTripCategories
+
 getNextScheduleTime ::
   ( MonadFlow m,
     Metrics.CoreMetrics m,
@@ -246,7 +253,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
                 booking <- QRB.findByQuoteId searchTry.estimateId >>= fromMaybeM (BookingDoesNotExist searchTry.estimateId)
                 QST.updateStatus DST.CANCELLED searchTry.id
                 mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-                if (mbTransporterConfig >>= (.scheduledRideConfig.enableScheduledRideActivationChecks)) == Just False
+                if not (maybe True (scheduledRideActivationChecksEnabled booking.tripCategory . (.scheduledRideConfig)) mbTransporterConfig)
                   then do
                     let cancelIn = max 2 (diffUTCTime (addUTCTime unassignedScheduledBookingCancelAfterPickup searchReq.startTime) now)
                     JC.createJobIn @_ @'CancelUnassignedScheduledBooking (Just merchant.id) (Just booking.merchantOperatingCityId) cancelIn $

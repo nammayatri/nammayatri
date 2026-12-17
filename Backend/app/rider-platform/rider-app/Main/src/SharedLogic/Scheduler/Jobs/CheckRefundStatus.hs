@@ -18,12 +18,11 @@ import qualified Domain.Action.UI.BBPS as BBPS
 import qualified Domain.Action.UI.FRFSTicketService as FRFSTicketService
 import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
-import qualified Domain.Action.UI.Payment as DPaymentAction
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import Kernel.External.MasterCloudForward (HasMasterCloudForwarder)
-import Kernel.External.Types (SchedulerFlow)
+import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -42,11 +41,12 @@ import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
-import qualified SharedLogic.BookingDepositLedger as BookingDepositLedger
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import qualified SharedLogic.Finance.Rails as FinanceRails
 import SharedLogic.JobScheduler
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
+import qualified SharedLogic.RiderPayment.Refund as Refund
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.Queries.Person as QP
 import Tools.Metrics.BAPMetrics (HasBAPMetrics)
@@ -64,6 +64,8 @@ checkRefundStatusJob ::
     HasLongDurationRetryCfg r c,
     HasShortDurationRetryCfg r c,
     CallFRFSBPP.BecknAPICallFlow m r,
+    ServiceFlow m r,
+    HasRequestId r,
     HasFlowEnv m r '["googleSAPrivateKey" ::: String],
     HasBAPMetrics m r,
     HasFlowEnv m r '["smsCfg" ::: SmsConfig],
@@ -117,6 +119,8 @@ processRefundStatus ::
     HasLongDurationRetryCfg r c,
     HasShortDurationRetryCfg r c,
     CallFRFSBPP.BecknAPICallFlow m r,
+    ServiceFlow m r,
+    HasRequestId r,
     HasFlowEnv m r '["googleSAPrivateKey" ::: String],
     HasBAPMetrics m r,
     HasFlowEnv m r '["smsCfg" ::: SmsConfig],
@@ -137,8 +141,10 @@ processRefundStatus ::
 processRefundStatus refundEntry person paymentOrder = do
   let nonTerminalStatuses = [Payment.REFUND_PENDING, Payment.MANUAL_REVIEW]
       paymentServiceType = fromMaybe Payment.FRFSMultiModalBooking paymentOrder.paymentServiceType
-      -- A deposit refund call that threw is recorded FAILURE but may have reached the gateway: keep asking it.
-      unknownDepositOutcome = paymentServiceType == Payment.BookingDeposit && BookingDepositLedger.unknownRefundOutcome refundEntry
+  -- A refund the kernel tracks whose API call threw is recorded FAILURE but may have reached the
+  -- gateway: keep asking it until the gateway answers.
+  kernelTransfer <- Refund.transferOfAttempt refundEntry.id
+  let unknownDepositOutcome = isJust kernelTransfer && Refund.unknownRefundOutcome refundEntry
   if refundEntry.status `elem` nonTerminalStatuses || unknownDepositOutcome
     then do
       let orderStatusCall = Payment.orderStatus person.merchantId person.merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
@@ -152,6 +158,11 @@ processRefundStatus refundEntry person paymentOrder = do
             void $ DPayment.upsertRefundStatus commonMerchantOperatingCityId paymentOrder refund
             logInfo $ "Updated refund status for " <> refundEntry.id.getId <> " to " <> show newStatus
 
+          -- a kernel-tracked refund lands here with the full environment (push, invoice email) before
+          -- the generic handler below sees the same answer and finds nothing left to move
+          when (isJust kernelTransfer) $ do
+            refreshed <- fromMaybe refundEntry <$> HQRefunds.findById refundEntry.id
+            Refund.landAttempt Refund.fullAfterEffects refundEntry.id newStatus (Refund.unknownRefundOutcome refreshed)
           when (newStatus `notElem` nonTerminalStatuses) $ do
             let fulfillmentHandler = mkFulfillmentHandler paymentServiceType (cast paymentOrder.merchantId) paymentOrder.id
             void $ SPayment.orderStatusHandler person.merchantOperatingCityId fulfillmentHandler paymentServiceType paymentOrder orderStatusCall
@@ -174,6 +185,8 @@ processRefundStatus refundEntry person paymentOrder = do
       Payment.BBPS -> do
         paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler merchantId paymentStatusResp
         pure (paymentFulfillStatus, Nothing, Nothing)
-      -- The fallback answers with no domain entity, which would clear the order's booking link.
-      Payment.BookingDeposit -> DPaymentAction.bookingDepositOrderStatusHandler True orderId merchantId paymentStatusResp
+      -- Ride-hailing orders land through the rider payment webhook (the fallback would answer with no
+      -- domain entity and clear the order's booking link). The deposit confirm is suppressed here.
+      Payment.BookingDeposit -> BeforeConfirm.onOrderStatus True orderId paymentStatusResp
+      Payment.RideBooking -> BeforeConfirm.onOrderStatus True orderId paymentStatusResp
       _ -> SPayment.fallbackOrderStatusHandler paymentStatusResp

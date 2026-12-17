@@ -38,6 +38,7 @@ module Domain.Action.UI.Ride.CollectPayment
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified Domain.Action.UI.Ride.EndRide as RideEnd
 import Domain.Action.UI.Ride.EndRide.FareChangeReason (FareChangeReason (..))
 import qualified Domain.Types as DTC
@@ -96,7 +97,16 @@ data CollectPaymentResp = CollectPaymentResp
     -- the toll is pending confirmation, or the city recomputes the surge at end ride from live
     -- demand). Empty: 'fare' is what end ride bills. The driver app can show "fare may change".
     fareMayChangeReasons :: [FareChangeReason],
-    computedAt :: UTCTime
+    computedAt :: UTCTime,
+    -- | Offer discount on 'fare', the same one the rider app shows (Nothing: no discount). Left out for a
+    -- fixed-price offer redeemed by hand, until what the driver collects in that case is settled.
+    discountAmount :: Maybe PriceAPIEntity,
+    -- | Tip the rider added to the ride, as it is now. Not part of 'fare' or 'fareBreakup'.
+    tipAmount :: Maybe PriceAPIEntity,
+    -- | What the driver collects from the rider: 'fare' minus 'discountAmount' (the platform pays the
+    -- discount into the driver's wallet at end ride) plus 'tipAmount'; the same total the rider app shows
+    -- (both use 'FB.collectPaymentPayable').
+    amountToCollect :: PriceAPIEntity
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -127,6 +137,12 @@ collectPayment (driverId, merchantId, _) rideId req = do
   endRideHandle <- RideEnd.buildEndRideHandle merchantId ride.merchantOperatingCityId (Just rideId) False
   preview <- RideEnd.previewRideFare endRideHandle booking ride req.point req.odometer
   computedAt <- getCurrentTime
+  -- The discount both apps take off. A fixed-price offer redeemed by hand is left out until what the driver
+  -- collects in that case is settled: both apps then show the fare, as before the discount was shared.
+  let discountAmount =
+        if Fare.isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod (fromMaybe 0 preview.discountAmount)
+          then Nothing
+          else preview.discountAmount
 
   -- Persist the snapshot (fare, distance, time). The breakup is not stored: nothing reads it back, the
   -- response and the BAP quote are built from the in-memory fareParams, and end ride recomputes anyway.
@@ -135,10 +151,10 @@ collectPayment (driverId, merchantId, _) rideId req = do
   QRide.updateCollectedFare (Just preview.fare) (Just preview.chargeableDistance) (Just computedAt) ride.id DRide.INPROGRESS
   updatedRide <- runInMasterDbAndRedis $ QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   if updatedRide.status == DRide.INPROGRESS
-    then fork "collectPayment->sendRideFareUpdatedToBAP" $ CallBAP.sendRideFareUpdatedToBAP booking updatedRide preview.fare preview.fareParams computedAt preview.tollPendingConfirmation
+    then fork "collectPayment->sendRideFareUpdatedToBAP" $ CallBAP.sendRideFareUpdatedToBAP booking updatedRide preview.fare preview.fareParams computedAt preview.tollPendingConfirmation discountAmount
     else logWarning $ "Ride ended while collecting payment, snapshot not shared with the rider. RideId: " <> rideId.getId
 
-  logInfo $ "Collect payment for ride " <> rideId.getId <> ": fare " <> show preview.fare <> ", estimated fare " <> show booking.estimatedFare <> ", chargeable distance " <> show preview.chargeableDistance
+  logInfo $ "Collect payment for ride " <> rideId.getId <> ": fare " <> show preview.fare <> ", estimated fare " <> show booking.estimatedFare <> ", chargeable distance " <> show preview.chargeableDistance <> ", discount " <> show preview.discountAmount <> ", discount shared " <> show discountAmount
   let mkPriceEntity amount = PriceAPIEntity {amount, currency = booking.currency}
   pure
     CollectPaymentResp
@@ -150,5 +166,9 @@ collectPayment (driverId, merchantId, _) rideId req = do
         tollCharges = mkPriceEntity <$> preview.tollCharges,
         tollPendingConfirmation = preview.tollPendingConfirmation,
         fareMayChangeReasons = preview.fareChangeReasons,
-        computedAt
+        computedAt,
+        discountAmount = mkPriceEntity <$> discountAmount,
+        -- updatedRide: read after the snapshot, so it has the latest tip.
+        tipAmount = mkPriceEntity <$> mfilter (> 0) updatedRide.tipAmount,
+        amountToCollect = mkPriceEntity $ FB.collectPaymentPayable preview.fare discountAmount updatedRide.tipAmount
       }

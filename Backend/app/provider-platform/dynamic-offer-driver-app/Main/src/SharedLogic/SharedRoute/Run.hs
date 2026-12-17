@@ -56,6 +56,7 @@ import qualified Kernel.External.Maps as Maps
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.ClickhouseV2 as CH
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -86,7 +87,8 @@ type RunFlow m r c =
     SRide.InitializeRideFlow m r c,
     CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m,
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasFlowEnv m r '["nwAddress" ::: BaseUrl]
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    MonadMask m
   )
 
 -- | Who the run answers to: the rider platform whose seat's init made it (its callbacks go there, as for any booking).
@@ -130,9 +132,12 @@ ensureRunFromInit merchant moc origin spec = do
 ensureRun :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DFareProduct.FareProduct -> RunOrigin -> SharedRunSpec -> Maybe (Id DP.Person) -> m (DRB.Booking, Bool)
 ensureRun merchant moc fareProduct origin spec mbDedicatedDriver = do
   let key = sharedRunKey spec.routeCode spec.tripId spec.serviceDate
-  QRB.findById (Id key) >>= \case
-    Just booking -> pure (booking, False)
-    Nothing -> (,True) <$> createRun merchant moc fareProduct origin spec mbDedicatedDriver key
+  -- every seat's init on the run arrives at once: without this lock several see no run and each makes it, each adding a
+  -- set of the run's stops to its booking (the driver's card then lists every stop as many times)
+  Redis.withWaitAndLockRedis ("SharedRun:Ensure:" <> key) 60 50000 $
+    QRB.findById (Id key) >>= \case
+      Just booking -> pure (booking, False)
+      Nothing -> (,True) <$> createRun merchant moc fareProduct origin spec mbDedicatedDriver key
 
 createRun :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DFareProduct.FareProduct -> RunOrigin -> SharedRunSpec -> Maybe (Id DP.Person) -> Text -> m DRB.Booking
 createRun merchant moc fareProduct origin spec mbDedicatedDriver key = do

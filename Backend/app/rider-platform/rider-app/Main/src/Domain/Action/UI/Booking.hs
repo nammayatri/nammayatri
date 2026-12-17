@@ -53,6 +53,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.Ride as DTR
 import qualified Domain.Types.RideStatus as SRide
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTC
 import Environment
@@ -76,11 +77,11 @@ import Lib.JourneyModule.Base (generateJourneyInfoResponse, getAllLegsInfo)
 import Lib.JourneyModule.Types (GetStateFlow)
 import qualified Lib.JourneyModule.Utils as JMU
 import qualified SharedLogic.Booking as SB
-import qualified SharedLogic.BookingDepositStatus as BookingDepositStatus
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Ride
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import qualified SharedLogic.Serviceability as Serviceability
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import SharedLogic.Type as SLT
@@ -197,8 +198,8 @@ handleConfirmTtlExpiry booking = do
   let ttlInInt = initTtl + confirmTtl + confirmBufferTtl
       ttlToNominalDiffTime = intToNominalDiffTime ttlInInt
       ttlUtcTime = addDurationToUTCTime booking.createdAt ttlToNominalDiffTime
-      isFeePending = booking.requiresPaymentBeforeConfirm && isJust booking.bookingDepositAmount
-  when (booking.status == SRB.NEW && (ttlUtcTime < now) && not isFeePending) do
+  -- a booking waiting for its before-confirm payment is ended by its own expiry job, not the TTL
+  when (booking.status == SRB.NEW && (ttlUtcTime < now) && not booking.requiresPaymentBeforeConfirm) do
     dCancelRes <- DCancel.cancel booking Nothing cancelReq SBCR.ByApplication
     void . withShortRetry $ CallBPP.cancelV2 booking.merchantId dCancelRes.bppUrl =<< CancelACL.buildCancelReqV2 dCancelRes Nothing
     throwError $ RideInvalidStatus "Booking Invalid"
@@ -602,7 +603,7 @@ buildApiEntityForRideOrJourneyOrPassWithCounts personId finalLimit bookings jour
       where
         go _ [] acc = pure (toList acc)
         go riderId' (MBooking booking : ls) acc = do
-          bookingEntity <- SRB.buildBookingAPIEntity booking riderId' dontNeedFareBreakup >>= BookingDepositStatus.withBookingDeposit booking
+          bookingEntity <- SRB.buildBookingAPIEntity booking riderId' dontNeedFareBreakup >>= Deposit.withBookingDeposit booking
           go riderId' ls (acc Seq.|> Ride bookingEntity)
         go riderId' (MJourney journey : ls) acc = do
           mbJourneyEntity <- JMU.measureLatency (buildJourneyApiEntity journey) (show journey.id <> " buildJourneyApiEntity measureLatency: ")
@@ -773,7 +774,7 @@ requestOneWayStopChange personId merchantId booking details maxStops minDistance
     throwStopChangeError :: (Text -> StopChangeError) -> RiderTranslationKey -> Text -> Flow a
     throwStopChangeError mkError key english = do
       person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-      CQTranslations.findTextByKeyWithFallback booking.merchantOperatingCityId person.language key english >>= throwError . mkError
+      CQTranslations.findTextByKey booking.merchantOperatingCityId person.language key >>= throwError . mkError . fromMaybe english . storedText
 
     buildCheckedStop merchant stopReq = do
       validateStopCity booking stopReq merchant

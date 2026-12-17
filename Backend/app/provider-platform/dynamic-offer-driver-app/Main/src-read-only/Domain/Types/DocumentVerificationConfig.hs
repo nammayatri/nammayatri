@@ -55,6 +55,7 @@ data DocumentVerificationConfig = DocumentVerificationConfig
     onboardingType :: Domain.Types.FleetOwnership.OnboardingType,
     onlyImageVerificationStatusLookupRequired :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     order :: Kernel.Prelude.Int,
+    permitType :: Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentPermitType,
     rcNumberPrefixList :: [Kernel.Prelude.Text],
     rolesAllowedToUploadDocument :: Kernel.Prelude.Maybe [Domain.Types.Person.Role],
     supportedVehicleClasses :: Domain.Types.DocumentVerificationConfig.SupportedVehicleClasses,
@@ -84,6 +85,11 @@ data DocumentCategory
 data DocumentFlowGrouping
   = COMMON
   | STANDARD
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data DocumentPermitType
+  = NONE
+  | PICNIC
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data DocumentType
@@ -158,6 +164,11 @@ data DocumentType
   | TermsAndConditions
   | LedgerAdjustmentProof
   | BusinessAgreement
+  | RoadTax
+  | SpeedLimiter
+  | ChallanStatus
+  | ApplicantAadhaar
+  | DriverAadhaar
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 data FieldInfo = FieldInfo
@@ -170,6 +181,7 @@ data FieldInfo = FieldInfo
     hint :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     images :: Kernel.Prelude.Maybe [Domain.Types.DocumentVerificationConfig.ImageInfo],
     isMandatory :: Kernel.Prelude.Bool,
+    isUnique :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     name :: Kernel.Prelude.Text,
     placeholder :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     regexValidation :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -225,6 +237,8 @@ $(mkHttpInstancesForEnum ''DocumentApplicableType)
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentCategory)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentFlowGrouping)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentPermitType)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DocumentType)
 

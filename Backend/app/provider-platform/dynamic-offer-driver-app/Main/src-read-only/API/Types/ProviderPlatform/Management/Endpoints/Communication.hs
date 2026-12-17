@@ -9,7 +9,6 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time.Calendar
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
@@ -17,7 +16,6 @@ import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import Servant
-import Servant.Client
 
 data CTAButtonReq = CTAButtonReq {label :: Kernel.Prelude.Text, url :: Kernel.Prelude.Text, linkType :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -250,113 +248,87 @@ data SendCommunicationRequest = SendCommunicationRequest
 instance Kernel.Types.HideSecrets.HideSecrets SendCommunicationRequest where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("communication" :> (PostCommunicationCreate :<|> GetCommunicationList :<|> GetCommunicationInfo :<|> PostCommunicationSend :<|> PutCommunicationEdit :<|> DeleteCommunicationDelete :<|> GetCommunicationDeliveryStatus :<|> GetCommunicationRecipients :<|> GetCommunicationTemplate))
-
 type PostCommunicationCreate =
-  ( "create" :> MandatoryQueryParam "personId" (Kernel.Types.Id.Id Dashboard.Common.Person) :> ReqBody '[JSON] CreateCommunicationRequest
-      :> Post
-           '[JSON]
-           CreateCommunicationResponse
-  )
+  "create" :> MandatoryQueryParam "personId" (Kernel.Types.Id.Id Dashboard.Common.Person) :> ReqBody '[JSON] CreateCommunicationRequest
+    :> Post
+         '[JSON]
+         CreateCommunicationResponse
 
 type GetCommunicationList =
-  ( "list" :> QueryParam "listType" CommunicationListType :> QueryParam "channel" CommunicationChannelType
-      :> QueryParam
-           "domain"
-           CommunicationDomainType
-      :> QueryParam "search" Kernel.Prelude.Text
-      :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "fromDate"
-           Data.Time.Calendar.Day
-      :> QueryParam
-           "toDate"
-           Data.Time.Calendar.Day
-      :> MandatoryQueryParam
-           "personId"
-           (Kernel.Types.Id.Id Dashboard.Common.Person)
-      :> Get
-           '[JSON]
-           CommunicationListResponse
-  )
+  "list" :> QueryParam "listType" CommunicationListType :> QueryParam "channel" CommunicationChannelType
+    :> QueryParam
+         "domain"
+         CommunicationDomainType
+    :> QueryParam "search" Kernel.Prelude.Text
+    :> QueryParam "limit" Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "fromDate"
+         Data.Time.Calendar.Day
+    :> QueryParam
+         "toDate"
+         Data.Time.Calendar.Day
+    :> MandatoryQueryParam
+         "personId"
+         (Kernel.Types.Id.Id Dashboard.Common.Person)
+    :> Get
+         '[JSON]
+         CommunicationListResponse
 
-type GetCommunicationInfo = (Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "info" :> Get '[JSON] CommunicationInfoResponse)
+type GetCommunicationInfo = Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "info" :> Get '[JSON] CommunicationInfoResponse
 
 type PostCommunicationSend =
-  ( Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "send" :> ReqBody '[JSON] SendCommunicationRequest
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "send" :> ReqBody '[JSON] SendCommunicationRequest
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 type PutCommunicationEdit =
-  ( Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "edit" :> ReqBody '[JSON] EditCommunicationRequest
-      :> Put
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "edit" :> ReqBody '[JSON] EditCommunicationRequest
+    :> Put
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type DeleteCommunicationDelete = (Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess)
+type DeleteCommunicationDelete = Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type GetCommunicationDeliveryStatus =
-  ( Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "deliveryStatus"
-      :> QueryParam
-           "channel"
-           CommunicationChannelType
-      :> QueryParam "status" CommunicationDeliveryStatusType
-      :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> Get
-           '[JSON]
-           DeliveryStatusResponse
-  )
+  Capture "communicationId" (Kernel.Types.Id.Id Dashboard.Common.Communication) :> "deliveryStatus"
+    :> QueryParam
+         "channel"
+         CommunicationChannelType
+    :> QueryParam "status" CommunicationDeliveryStatusType
+    :> QueryParam "limit" Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> Get
+         '[JSON]
+         DeliveryStatusResponse
 
 type GetCommunicationRecipients =
-  ( "recipients" :> QueryParam "role" CommunicationRoleType :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "operatorId"
-           Kernel.Prelude.Text
-      :> QueryParam "search" Kernel.Prelude.Text
-      :> QueryParam "selectAll" Kernel.Prelude.Bool
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> Get
-           '[JSON]
-           RecipientsResponse
-  )
+  "recipients" :> QueryParam "role" CommunicationRoleType :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
+    :> QueryParam
+         "operatorId"
+         Kernel.Prelude.Text
+    :> QueryParam "search" Kernel.Prelude.Text
+    :> QueryParam "selectAll" Kernel.Prelude.Bool
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> Get
+         '[JSON]
+         RecipientsResponse
 
 type GetCommunicationTemplate =
-  ( "template" :> MandatoryQueryParam "domain" CommunicationDomainType :> MandatoryQueryParam "channel" CommunicationChannelType
-      :> Get
-           '[JSON]
-           CommunicationTemplateResponse
-  )
-
-data CommunicationAPIs = CommunicationAPIs
-  { postCommunicationCreate :: Kernel.Types.Id.Id Dashboard.Common.Person -> CreateCommunicationRequest -> EulerHS.Types.EulerClient CreateCommunicationResponse,
-    getCommunicationList :: Kernel.Prelude.Maybe CommunicationListType -> Kernel.Prelude.Maybe CommunicationChannelType -> Kernel.Prelude.Maybe CommunicationDomainType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Data.Time.Calendar.Day -> Kernel.Prelude.Maybe Data.Time.Calendar.Day -> Kernel.Types.Id.Id Dashboard.Common.Person -> EulerHS.Types.EulerClient CommunicationListResponse,
-    getCommunicationInfo :: Kernel.Types.Id.Id Dashboard.Common.Communication -> EulerHS.Types.EulerClient CommunicationInfoResponse,
-    postCommunicationSend :: Kernel.Types.Id.Id Dashboard.Common.Communication -> SendCommunicationRequest -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    putCommunicationEdit :: Kernel.Types.Id.Id Dashboard.Common.Communication -> EditCommunicationRequest -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    deleteCommunicationDelete :: Kernel.Types.Id.Id Dashboard.Common.Communication -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getCommunicationDeliveryStatus :: Kernel.Types.Id.Id Dashboard.Common.Communication -> Kernel.Prelude.Maybe CommunicationChannelType -> Kernel.Prelude.Maybe CommunicationDeliveryStatusType -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient DeliveryStatusResponse,
-    getCommunicationRecipients :: Kernel.Prelude.Maybe CommunicationRoleType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient RecipientsResponse,
-    getCommunicationTemplate :: CommunicationDomainType -> CommunicationChannelType -> EulerHS.Types.EulerClient CommunicationTemplateResponse
-  }
-
-mkCommunicationAPIs :: (Client EulerHS.Types.EulerClient API -> CommunicationAPIs)
-mkCommunicationAPIs communicationClient = (CommunicationAPIs {..})
-  where
-    postCommunicationCreate :<|> getCommunicationList :<|> getCommunicationInfo :<|> postCommunicationSend :<|> putCommunicationEdit :<|> deleteCommunicationDelete :<|> getCommunicationDeliveryStatus :<|> getCommunicationRecipients :<|> getCommunicationTemplate = communicationClient
+  "template" :> MandatoryQueryParam "domain" CommunicationDomainType :> MandatoryQueryParam "channel" CommunicationChannelType
+    :> Get
+         '[JSON]
+         CommunicationTemplateResponse
 
 data CommunicationUserActionType
   = POST_COMMUNICATION_CREATE

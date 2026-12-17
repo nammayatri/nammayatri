@@ -32,3 +32,8 @@ ALTER TABLE atlas_app.finance_scheduled_transfer_rule ADD COLUMN remark text ;
 ALTER TABLE atlas_app.finance_scheduled_transfer_rule ADD COLUMN order_type text ;
 ALTER TABLE atlas_app.finance_scheduled_transfer_rule ADD COLUMN bulk_status_check_interval_minutes integer ;
 ALTER TABLE atlas_app.finance_scheduled_transfer_rule ADD COLUMN bulk_status_check_batch_limit integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.finance_scheduled_transfer_rule ADD COLUMN payout_retry_interval_minutes integer ;

@@ -541,6 +541,7 @@ postMerchantConfigCommonUpdate merchantShortId opCity req = do
                      minLeadTime = maybe config.scheduledRideConfig.minLeadTime (.value) req.scheduledRideMinLeadTime,
                      maxLeadTime = maybe config.scheduledRideConfig.maxLeadTime (.value) req.scheduledRideMaxLeadTime,
                      enableScheduledRideActivationChecks = config.scheduledRideConfig.enableScheduledRideActivationChecks,
+                     activationCheckTripCategories = config.scheduledRideConfig.activationCheckTripCategories,
                      driverActivationWindow = config.scheduledRideConfig.driverActivationWindow,
                      scheduledRideVisibilityStages = visibilityStages,
                      enableScheduledRidePenaltyOrReward = config.scheduledRideConfig.enableScheduledRidePenaltyOrReward,
@@ -1331,6 +1332,11 @@ castDDocumentType = \case
   DVC.TermsAndConditions -> Common.TermsAndConditions
   DVC.LedgerAdjustmentProof -> Common.LedgerAdjustmentProof
   DVC.BusinessAgreement -> Common.BusinessAgreement
+  DVC.RoadTax -> Common.RoadTax
+  DVC.SpeedLimiter -> Common.SpeedLimiter
+  DVC.ChallanStatus -> Common.ChallanStatus
+  DVC.ApplicantAadhaar -> Common.ApplicantAadhaar
+  DVC.DriverAadhaar -> Common.DriverAadhaar
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentUpdate ::
@@ -1453,6 +1459,11 @@ castDocumentType = \case
   Common.TermsAndConditions -> DVC.TermsAndConditions
   Common.LedgerAdjustmentProof -> DVC.LedgerAdjustmentProof
   Common.BusinessAgreement -> DVC.BusinessAgreement
+  Common.RoadTax -> DVC.RoadTax
+  Common.SpeedLimiter -> DVC.SpeedLimiter
+  Common.ChallanStatus -> DVC.ChallanStatus
+  Common.ApplicantAadhaar -> DVC.ApplicantAadhaar
+  Common.DriverAadhaar -> DVC.DriverAadhaar
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentCreate ::
@@ -1532,6 +1543,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
         documentOnboardingStage = SDO.castDocumentOnboardingStageFromCommon <$> documentOnboardingStage,
         isDefaultVerifiedOnManualVerification = Nothing,
         allowNonTransportVehicle = Nothing,
+        permitType = Just DVC.NONE,
         ..
       }
   where
@@ -1941,7 +1953,11 @@ data FarePolicyCSVRow = FarePolicyCSVRow
     negotiationFareMinTolerancePct :: Text,
     negotiationFareMaxTolerancePct :: Text,
     platformFeeSlabSetId :: Text,
-    luggageFitEnabled :: Text
+    luggageFitEnabled :: Text,
+    rideTaxConfig :: Text,
+    tollTaxConfig :: Text,
+    parkingTaxConfig :: Text,
+    commissionTaxConfig :: Text
   }
   deriving (Show)
 
@@ -2059,7 +2075,11 @@ instance ToNamedRecord FarePolicyCSVRow where
           "negotiation_fare_min_tolerance_pct" .= negotiationFareMinTolerancePct,
           "negotiation_fare_max_tolerance_pct" .= negotiationFareMaxTolerancePct,
           "platform_fee_slab_set_id" .= platformFeeSlabSetId,
-          "luggage_fit_enabled" .= luggageFitEnabled
+          "luggage_fit_enabled" .= luggageFitEnabled,
+          "ride_tax_config" .= rideTaxConfig,
+          "toll_tax_config" .= tollTaxConfig,
+          "parking_tax_config" .= parkingTaxConfig,
+          "commission_tax_config" .= commissionTaxConfig
         ]
     where
       sanitizeNamedField (columnName, value) =
@@ -2173,7 +2193,11 @@ farePolicyCSVHeader =
       "negotiation_fare_min_tolerance_pct",
       "negotiation_fare_max_tolerance_pct",
       "platform_fee_slab_set_id",
-      "luggage_fit_enabled"
+      "luggage_fit_enabled",
+      "ride_tax_config",
+      "toll_tax_config",
+      "parking_tax_config",
+      "commission_tax_config"
     ]
 
 instance FromNamedRecord FarePolicyCSVRow where
@@ -2294,6 +2318,10 @@ instance FromNamedRecord FarePolicyCSVRow where
           <*> (r .: "negotiation_fare_max_tolerance_pct" <|> pure "")
           <*> (r .: "platform_fee_slab_set_id" <|> pure "")
           <*> (r .: "luggage_fit_enabled" <|> pure "")
+          <*> (r .: "ride_tax_config" <|> pure "")
+          <*> (r .: "toll_tax_config" <|> pure "")
+          <*> (r .: "parking_tax_config" <|> pure "")
+          <*> (r .: "commission_tax_config" <|> pure "")
 
 -- | Total UTF-8 decode. TEnc.decodeUtf8 is partial and throws UnicodeException; the CSV paths
 -- must not fail on a byte sequence Postgres happened to accept.
@@ -2731,6 +2759,7 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
           conditionalChargesJson = if null farePolicy.conditionalCharges then "" else TEnc.decodeUtf8 $ LBS.toStrict $ A.encode farePolicy.conditionalCharges
           commissionChargeJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode) farePolicy.commissionChargeConfig
           fareRecomputeCapConfigJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode) farePolicy.fareRecomputeCapConfig
+          taxConfigJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode)
           returnFeeVal = maybe "" showT farePolicy.returnFee
           boothChargesVal = maybe "" showT farePolicy.boothCharges
           schedulingChargeVal = maybe "" showT farePolicy.schedulingCharge
@@ -2968,7 +2997,11 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
                     negotiationFareMinTolerancePct = maybe "" showT farePolicy.negotiationFareMinTolerancePct,
                     negotiationFareMaxTolerancePct = maybe "" showT farePolicy.negotiationFareMaxTolerancePct,
                     platformFeeSlabSetId = fromMaybe "" farePolicy.platformFeeSlabSetId,
-                    luggageFitEnabled = maybe "" showT farePolicy.luggageFitEnabled
+                    luggageFitEnabled = maybe "" showT farePolicy.luggageFitEnabled,
+                    rideTaxConfig = taxConfigJson farePolicy.rideTaxConfig,
+                    tollTaxConfig = taxConfigJson farePolicy.tollTaxConfig,
+                    parkingTaxConfig = taxConfigJson farePolicy.parkingTaxConfig,
+                    commissionTaxConfig = taxConfigJson farePolicy.commissionTaxConfig
                   }
        in map buildRow [0 .. numRows - 1]
 
@@ -3668,6 +3701,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
             defaultStepFee :: HighPrecMoney <- readCSVField idx row.defaultStepFee "Default Step Fee"
             return $ NE.nonEmpty [DFPEFB.DriverExtraFeeBounds {..}]
 
+      mbExistingFarePolicy <- CQFP.findFarePolicyFromDB (Id idText)
       let fareRecomputeCapConfigText = cleanMaybeCSVField idx row.fareRecomputeCapConfig "Fare Recompute Cap Config"
       fareRecomputeCapConfig <- case fareRecomputeCapConfigText of
         -- Blank/omitted column: preserve whatever's already on this fare
@@ -3676,14 +3710,25 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
         -- entirely) must not silently wipe an existing cap config out. A
         -- present-but-empty config here is also how capping gets turned off,
         -- since the config's presence IS the on/off switch.
-        Nothing -> (>>= (.fareRecomputeCapConfig)) <$> CQFP.findFarePolicyFromDB (Id idText)
+        Nothing -> return (mbExistingFarePolicy >>= (.fareRecomputeCapConfig))
         Just text -> case A.eitherDecode (LBS.fromStrict $ TEnc.encodeUtf8 text) of
           Left err -> throwError $ InvalidRequest ("Fare Recompute Cap Config parsing failed :: " <> T.pack err)
           Right config -> case FarePolicy.validateFareRecomputeCapConfig config of
             Left validationErr -> throwError $ InvalidRequest ("Fare Recompute Cap Config invalid (row " <> show idx <> ") :: " <> validationErr)
             Right () -> return (Just config)
 
-      return (((Just . mapToBool) row.disableRecompute, (Just . mapToBool) row.disableDownwardRecompute), city, vehicleServiceTier, tripCategory, area, timeBound, searchSource, enabled, FarePolicy.FarePolicy {id = Id idText, description = Just description, platformFee = platformFeeChargeFarePolicyLevel, sgst = platformFeeSgstFarePolicyLevel, cgst = platformFeeCgstFarePolicyLevel, platformFeeChargesBy = fromMaybe FarePolicy.Subscription platformFeeChargesBy, additionalCongestionCharge = 0, merchantId = Just merchantId, merchantOperatingCityId = Just merchantOpCity, conditionalCharges = conditionalCharges, perLuggageCharge = perLuggageCharge, returnFee = returnFee, boothCharges = boothCharges, schedulingCharge = schedulingCharge, commissionChargeConfig = commissionChargeConfig, rideTaxConfig = Nothing, tollTaxConfig = Nothing, parkingTaxConfig = Nothing, commissionTaxConfig = Nothing, fareRecomputeCapConfig = fareRecomputeCapConfig, ..})
+      let parseTaxConfig fieldValue fieldName existingTaxConfig =
+            case cleanMaybeCSVField idx fieldValue fieldName of
+              Nothing -> return (mbExistingFarePolicy >>= existingTaxConfig)
+              Just text -> case A.eitherDecode (LBS.fromStrict $ TEnc.encodeUtf8 text) of
+                Left err -> throwError $ InvalidRequest (fieldName <> " parsing failed (row " <> show idx <> ") :: " <> T.pack err)
+                Right config -> return config
+      rideTaxConfig <- parseTaxConfig row.rideTaxConfig "Ride Tax Config" (.rideTaxConfig)
+      tollTaxConfig <- parseTaxConfig row.tollTaxConfig "Toll Tax Config" (.tollTaxConfig)
+      parkingTaxConfig <- parseTaxConfig row.parkingTaxConfig "Parking Tax Config" (.parkingTaxConfig)
+      commissionTaxConfig <- parseTaxConfig row.commissionTaxConfig "Commission Tax Config" (.commissionTaxConfig)
+
+      return (((Just . mapToBool) row.disableRecompute, (Just . mapToBool) row.disableDownwardRecompute), city, vehicleServiceTier, tripCategory, area, timeBound, searchSource, enabled, FarePolicy.FarePolicy {id = Id idText, description = Just description, platformFee = platformFeeChargeFarePolicyLevel, sgst = platformFeeSgstFarePolicyLevel, cgst = platformFeeCgstFarePolicyLevel, platformFeeChargesBy = fromMaybe FarePolicy.Subscription platformFeeChargesBy, additionalCongestionCharge = 0, merchantId = Just merchantId, merchantOperatingCityId = Just merchantOpCity, conditionalCharges = conditionalCharges, perLuggageCharge = perLuggageCharge, returnFee = returnFee, boothCharges = boothCharges, schedulingCharge = schedulingCharge, commissionChargeConfig = commissionChargeConfig, rideTaxConfig = rideTaxConfig, tollTaxConfig = tollTaxConfig, parkingTaxConfig = parkingTaxConfig, commissionTaxConfig = commissionTaxConfig, fareRecomputeCapConfig = fareRecomputeCapConfig, ..})
 
     validateFarePolicyType farePolicyType = \case
       InterCity _ _ -> unless (farePolicyType `elem` [FarePolicy.InterCity, FarePolicy.Progressive]) $ throwError $ InvalidRequest "Fare Policy Type not supported for intercity"

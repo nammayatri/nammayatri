@@ -21,8 +21,7 @@ data SearchTryT f = SearchTryT
     searchRepeatCounter :: C f (Maybe Text),
     vehicleVariant :: C f (Maybe Text),
     vehicleServiceTierName :: C f (Maybe Text),
-    createdAt :: C f UTCTime,
-    sign :: C f Int
+    createdAt :: C f UTCTime
   }
   deriving (Generic)
 
@@ -37,8 +36,7 @@ searchTryTTable =
       searchRepeatCounter = "search_repeat_counter",
       vehicleVariant = "vehicle_variant",
       vehicleServiceTierName = "vehicle_service_tier_name",
-      createdAt = "created_at",
-      sign = "sign"
+      createdAt = "created_at"
     }
 
 type SearchTry = SearchTryT Identity
@@ -58,7 +56,6 @@ data ZoneSearchTry = ZoneSearchTry
 -- | The newest search tries of these searches created since @since@ (a try comes after its search, so
 -- the bound only prunes old partitions), at most @limit@, and whether the read reached @limit@: the
 -- limit is across all the searches, so when it is reached the oldest searches can be missing tries.
--- search_try is a collapsing table: only rows with sign 1 are live.
 findRecentByRequestIds ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   UTCTime ->
@@ -75,7 +72,6 @@ findRecentByRequestIds since requestIds limit =
             ( \searchTry ->
                 searchTry.requestId `CH.in_` map (Just . (.getId)) requestIds
                   CH.&&. searchTry.createdAt >=. since
-                  CH.&&. searchTry.sign CH.==. 1
             )
             (CH.all_ @CH.APP_SERVICE_CLICKHOUSE searchTryTTable)
 

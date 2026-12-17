@@ -124,7 +124,16 @@ data DriverPoolData = DriverPoolData
     -- cold-start builder and bumped on every LTS sync. Used to pick the freshest
     -- copy when the same driver key exists in both primary and secondary LTS.
     -- 'Nothing' means a pre-timestamp record (treated as oldest).
-    lastUpdatedAt :: Maybe Milliseconds
+    lastUpdatedAt :: Maybe Milliseconds,
+    -- | When the preference locks in this entry next change (a window opens or closes). The first read
+    -- after it works the locks out again ('refreshPreferenceLocks'). 'Nothing' = no end.
+    lockedUntil :: Maybe UTCTime,
+    -- | When preference locks were last worked out for this driver. Not 'lastUpdatedAt', which every
+    -- sync bumps: a sync during a window would hide that the window had opened.
+    locksCheckedAt :: Maybe UTCTime,
+    -- | A sync wrote the driver's own value over a field a lock may govern, so the next read must
+    -- work the locks out again.
+    locksOutdated :: Maybe Bool
   }
   deriving (Generic, Show, ToJSON)
 
@@ -265,7 +274,10 @@ defaultDriverPoolData dId =
       walletBalance = Nothing,
       schemaVersion = Nothing,
       lastUpdatedAt = Nothing,
-      lastRideEndedAt = Nothing
+      lastRideEndedAt = Nothing,
+      lockedUntil = Nothing,
+      locksCheckedAt = Nothing,
+      locksOutdated = Nothing
     }
 
 -- | Set/overwrite the full pool data for a driver in LTS Redis.
@@ -278,7 +290,7 @@ setDriverPoolData ::
   ) =>
   DriverPoolData ->
   m ()
-setDriverPoolData dpd = do
+setDriverPoolData dpd =
   Redis.withLTSRedis $ Redis.setExp (driverPoolDataKey dpd.driverId) dpd (2592000 * 12) -- 1 year
 
 -- | Cloud-aware write: routes the SET to primary or secondary LTS Redis

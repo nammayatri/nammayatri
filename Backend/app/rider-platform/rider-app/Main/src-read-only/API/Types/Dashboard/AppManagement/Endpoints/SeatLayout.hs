@@ -10,14 +10,12 @@ import qualified Data.Text
 import qualified "this" Domain.Types.Seat
 import qualified "this" Domain.Types.SeatLayout
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data SeatDef = SeatDef
   { col :: Data.Maybe.Maybe Kernel.Prelude.Int,
@@ -58,27 +56,13 @@ data SeatLayoutUpsertReq = SeatLayoutUpsertReq
 instance Kernel.Types.HideSecrets.HideSecrets SeatLayoutUpsertReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("seatLayout" :> (UpsertSeatLayout :<|> ListSeatLayout :<|> GetSeatLayout :<|> DeleteSeatLayout))
+type UpsertSeatLayout = "upsert" :> ReqBody '[JSON] SeatLayoutUpsertReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type UpsertSeatLayout = ("upsert" :> ReqBody '[JSON] SeatLayoutUpsertReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type ListSeatLayout = "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] [Domain.Types.SeatLayout.SeatLayout]
 
-type ListSeatLayout = ("list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] [Domain.Types.SeatLayout.SeatLayout])
+type GetSeatLayout = Capture "seatLayoutId" (Kernel.Types.Id.Id Domain.Types.SeatLayout.SeatLayout) :> Get '[JSON] SeatLayoutDetailResp
 
-type GetSeatLayout = (Capture "seatLayoutId" (Kernel.Types.Id.Id Domain.Types.SeatLayout.SeatLayout) :> Get '[JSON] SeatLayoutDetailResp)
-
-type DeleteSeatLayout = (Capture "seatLayoutId" (Kernel.Types.Id.Id Domain.Types.SeatLayout.SeatLayout) :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-data SeatLayoutAPIs = SeatLayoutAPIs
-  { upsertSeatLayout :: SeatLayoutUpsertReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    listSeatLayout :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient [Domain.Types.SeatLayout.SeatLayout],
-    getSeatLayout :: Kernel.Types.Id.Id Domain.Types.SeatLayout.SeatLayout -> EulerHS.Types.EulerClient SeatLayoutDetailResp,
-    deleteSeatLayout :: Kernel.Types.Id.Id Domain.Types.SeatLayout.SeatLayout -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkSeatLayoutAPIs :: (Client EulerHS.Types.EulerClient API -> SeatLayoutAPIs)
-mkSeatLayoutAPIs seatLayoutClient = (SeatLayoutAPIs {..})
-  where
-    upsertSeatLayout :<|> listSeatLayout :<|> getSeatLayout :<|> deleteSeatLayout = seatLayoutClient
+type DeleteSeatLayout = Capture "seatLayoutId" (Kernel.Types.Id.Id Domain.Types.SeatLayout.SeatLayout) :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data SeatLayoutUserActionType
   = UPSERT_SEAT_LAYOUT

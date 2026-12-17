@@ -25,40 +25,23 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  ( TokenAuth
-      :> ( "publicTransport"
-             :> ( "vehicleData"
-                    :> ( Capture "vehicleNumber" Data.Text.Text
-                           :> ( "block"
-                                  :> ( MandatoryQueryParam "isBlock" Kernel.Prelude.Bool
-                                         :> Post
-                                              '[JSON]
-                                              API.Types.UI.PublicTransport.BlockedVehiclesResp
-                                     )
-                              )
-                       )
-                )
-         )
+  ( TokenAuth :> "publicTransport" :> "vehicleData" :> Capture "vehicleNumber" Data.Text.Text :> "block" :> MandatoryQueryParam "isBlock" Kernel.Prelude.Bool
+      :> Post
+           '[JSON]
+           API.Types.UI.PublicTransport.BlockedVehiclesResp
   )
-    :<|> ( ( TokenAuth
-               :> ( "publicTransport"
-                      :> ( "blockedVehicles"
-                             :> Get
-                                  '[JSON]
-                                  API.Types.UI.PublicTransport.BlockedVehiclesResp
-                         )
-                  )
-           )
-             :<|> ( TokenAuth
-                      :> ( "publicTransport"
-                             :> ( "data"
-                                    :> Get
-                                         '[JSON]
-                                         API.Types.UI.PublicTransport.PublicTransportDataResp
-                                )
-                         )
-                  )
-         )
+    :<|> TokenAuth
+    :> "publicTransport"
+    :> "blockedVehicles"
+    :> Get
+         '[JSON]
+         API.Types.UI.PublicTransport.BlockedVehiclesResp
+    :<|> TokenAuth
+    :> "publicTransport"
+    :> "data"
+    :> Get
+         '[JSON]
+         API.Types.UI.PublicTransport.PublicTransportDataResp
 
 handler :: Environment.FlowServer API
 handler = postPublicTransportVehicleDataBlock :<|> getPublicTransportBlockedVehicles :<|> getPublicTransportData
@@ -68,8 +51,10 @@ postPublicTransportVehicleDataBlock ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
-  (Data.Text.Text -> (Kernel.Prelude.Bool -> Environment.FlowHandler API.Types.UI.PublicTransport.BlockedVehiclesResp))
-postPublicTransportVehicleDataBlock a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.PublicTransport.postPublicTransportVehicleDataBlock (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  Data.Text.Text ->
+  Kernel.Prelude.Bool ->
+  Environment.FlowHandler API.Types.UI.PublicTransport.BlockedVehiclesResp
+postPublicTransportVehicleDataBlock auth vehicleNumber isBlock = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PublicTransport.postPublicTransportVehicleDataBlock (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) vehicleNumber isBlock
 
 getPublicTransportBlockedVehicles ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -77,7 +62,7 @@ getPublicTransportBlockedVehicles ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.PublicTransport.BlockedVehiclesResp
-getPublicTransportBlockedVehicles a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.PublicTransport.getPublicTransportBlockedVehicles (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getPublicTransportBlockedVehicles auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PublicTransport.getPublicTransportBlockedVehicles (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getPublicTransportData ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -85,4 +70,4 @@ getPublicTransportData ::
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
   Environment.FlowHandler API.Types.UI.PublicTransport.PublicTransportDataResp
-getPublicTransportData a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.PublicTransport.getPublicTransportData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getPublicTransportData auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.PublicTransport.getPublicTransportData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

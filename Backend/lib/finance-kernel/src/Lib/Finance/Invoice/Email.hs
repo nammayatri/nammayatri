@@ -21,7 +21,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Time as DT
 import Kernel.Prelude
-import Kernel.Types.Common (Currency (..), HighPrecMeters (..), HighPrecMoney (..), getDisplayAccuracy)
+import Kernel.Types.Common (Currency (..), HighPrecMeters (..), HighPrecMoney (..), highPrecMoneyToText, roundAmountByCurrency)
 import Lib.Finance.Invoice.RenderTemplate (buildTemplateChecked, escHtml)
 import Text.Printf (printf)
 
@@ -146,8 +146,7 @@ formatEmailDistance meters =
 
 formatEmailMoney :: Currency -> HighPrecMoney -> Text
 formatEmailMoney currency amount =
-  let decimals = getDisplayAccuracy currency
-   in currencySymbol currency <> " " <> T.pack (printf "%.*f" decimals (realToFrac (getHighPrecMoney amount) :: Double))
+  currencySymbol currency <> " " <> highPrecMoneyToText (roundAmountByCurrency currency amount)
 
 currencySymbol :: Currency -> Text
 currencySymbol = \case

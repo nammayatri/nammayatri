@@ -95,7 +95,6 @@ library
       API.Types.Dashboard.AppManagement.OrphanInstances.TicketDashboard
       API.Types.Dashboard.AppManagement.OrphanInstances.TransitOperator
       API.Types.UI.PartnerBookingStatementExtra
-      API.Types.UI.Payment
       API.UI
       API.UI.AadhaarVerification
       API.UI.Aarokya
@@ -264,6 +263,7 @@ library
       Domain.Action.Dashboard.Notification
       Domain.Action.Dashboard.Offer
       Domain.Action.Dashboard.OpenMeter
+      Domain.Action.Dashboard.PartnerOrganization
       Domain.Action.Dashboard.Payout
       Domain.Action.Dashboard.PolicyDocument
       Domain.Action.Dashboard.Rewards
@@ -379,7 +379,6 @@ library
       Domain.Action.UI.InvoiceGeneration
       Domain.Action.UI.LegalPublishInternal
       Domain.Action.UI.Location
-      Domain.Action.UI.Loyalty
       Domain.Action.UI.Maps
       Domain.Action.UI.MerchantPaymentMethod
       Domain.Action.UI.MetaWhatsappWebhook
@@ -429,6 +428,7 @@ library
       Domain.Action.UI.SharedCabInternal
       Domain.Action.UI.ShuttleInterest
       Domain.Action.UI.SocialLogin
+      Domain.Action.UI.SocialLogin.Truecaller
       Domain.Action.UI.Sos
       Domain.Action.UI.SpecialZoneQuote
       Domain.Action.UI.Support
@@ -462,6 +462,7 @@ library
       Domain.Types.Extra.IntegratedBPPConfig
       Domain.Types.Extra.InterCityDetails
       Domain.Types.Extra.LeanFlow
+      Domain.Types.Extra.MerchantClientConfig
       Domain.Types.Extra.MerchantMessage
       Domain.Types.Extra.MerchantPaymentMethod
       Domain.Types.Extra.MerchantServiceConfig
@@ -475,6 +476,7 @@ library
       Domain.Types.Extra.RefundRequest
       Domain.Types.Extra.RentalDetails
       Domain.Types.Extra.Ride
+      Domain.Types.Extra.RiderCharge
       Domain.Types.Extra.RiderConfig
       Domain.Types.Extra.RiderPreferences
       Domain.Types.Extra.ShuttleInterest
@@ -592,18 +594,15 @@ library
       SharedLogic.BetterRoutePointCache
       SharedLogic.BetterRoutePointSearch
       SharedLogic.Booking
-      SharedLogic.BookingDeposit
-      SharedLogic.BookingDepositLedger
-      SharedLogic.BookingDepositStatus
       SharedLogic.CallBPP
       SharedLogic.CallBPPInternal
       SharedLogic.CallFRFSBPP
       SharedLogic.CallIGMBPP
       SharedLogic.Cancel
-      SharedLogic.CancellationFee
       SharedLogic.Confirm
       SharedLogic.CorporateMembership
       SharedLogic.CorporateShuttle.Config
+      SharedLogic.CorporateShuttle.Places
       SharedLogic.CorporateShuttle.Planning
       SharedLogic.CorporateShuttle.PlanTrip
       SharedLogic.CorporateShuttle.TripRules
@@ -682,6 +681,8 @@ library
       SharedLogic.OfferTypes
       SharedLogic.OpenMeter
       SharedLogic.OTP
+      SharedLogic.Ownership
+      SharedLogic.ParkingViolation
       SharedLogic.Pass.Eligibility
       SharedLogic.PassengerLuggage
       SharedLogic.PassExpiryReminder
@@ -703,9 +704,21 @@ library
       SharedLogic.RideFeedback.Actions
       SharedLogic.RideFeedback.Types
       SharedLogic.RiderConsentPush
+      SharedLogic.RiderPayment.BeforeConfirm
+      SharedLogic.RiderPayment.Charge
+      SharedLogic.RiderPayment.Dues
+      SharedLogic.RiderPayment.Policy
+      SharedLogic.RiderPayment.Purpose.Cancellation
+      SharedLogic.RiderPayment.Purpose.Deposit
+      SharedLogic.RiderPayment.Purpose.RideFare
+      SharedLogic.RiderPayment.Purpose.Tip
+      SharedLogic.RiderPayment.Refund
+      SharedLogic.RiderPayment.TopUp
+      SharedLogic.RiderPayment.Wallet
+      SharedLogic.RiderPayment.Webhook
+      SharedLogic.RiderPayment.WithheldConfirm
       SharedLogic.RoutePassPricing
       SharedLogic.ScheduledNotifications
-      SharedLogic.Scheduler.Jobs.BookingDepositExpiry
       SharedLogic.Scheduler.Jobs.CallPoliceApi
       SharedLogic.Scheduler.Jobs.Chakras
       SharedLogic.Scheduler.Jobs.CheckExotelCallStatusAndNotifyBPP
@@ -715,7 +728,6 @@ library
       SharedLogic.Scheduler.Jobs.CrisRecon
       SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
       SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
-      SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
       SharedLogic.Scheduler.Jobs.FavouriteBusCard
       SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
       SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
@@ -730,6 +742,7 @@ library
       SharedLogic.Scheduler.Jobs.PayoutStatusCheck
       SharedLogic.Scheduler.Jobs.PostRideSafetyNotification
       SharedLogic.Scheduler.Jobs.ReconcileRewardInflight
+      SharedLogic.Scheduler.Jobs.RiderChargeDeadline
       SharedLogic.Scheduler.Jobs.SafetyCSAlert
       SharedLogic.Scheduler.Jobs.SafetyIVR
       SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
@@ -864,6 +877,7 @@ library
       Storage.ConfigPilot.Config.MerchantServiceUsageConfig
       Storage.ConfigPilot.Config.PassCategory
       Storage.ConfigPilot.Config.PayoutConfig
+      Storage.ConfigPilot.Config.RiderChargePolicy
       Storage.ConfigPilot.Config.RiderConfig
       Storage.ConfigPilot.Config.RideRelatedNotificationConfig
       Storage.ConfigPilot.Config.Translation
@@ -877,7 +891,6 @@ library
       Storage.Queries.BookingCancellationReasonExtra
       Storage.Queries.BookingExtra
       Storage.Queries.BookingPartiesLinkExtra
-      Storage.Queries.BookingPaymentExtra
       Storage.Queries.BusinessHourExtra
       Storage.Queries.CachedRouteResponseExtra
       Storage.Queries.CallStatusExtra
@@ -904,6 +917,7 @@ library
       Storage.Queries.JourneyExtra
       Storage.Queries.JourneyLegExtra
       Storage.Queries.LocationMappingExtra
+      Storage.Queries.MerchantClientConfigExtra
       Storage.Queries.MerchantExtra
       Storage.Queries.MerchantOperatingCityExtra
       Storage.Queries.MerchantPaymentMethodExtra
@@ -912,6 +926,7 @@ library
       Storage.Queries.MetaWebhookConfigExtra
       Storage.Queries.NyRegularSubscriptionExtra
       Storage.Queries.OpenMeterRideExtra
+      Storage.Queries.ParkingViolation
       Storage.Queries.PartnerOrganizationExtra
       Storage.Queries.PartnerOrgConfigExtra
       Storage.Queries.PassCategoryExtra
@@ -936,7 +951,6 @@ library
       Storage.Queries.RegistrationTokenExtra
       Storage.Queries.RewardCampaignExtra
       Storage.Queries.RewardCohortExtra
-      Storage.Queries.RewardCouponUploadBatchExtra
       Storage.Queries.RewardUnlockExtra
       Storage.Queries.RideExtra
       Storage.Queries.RiderPreferencesExtra
@@ -964,6 +978,7 @@ library
       Storage.Queries.Transformers.Journey
       Storage.Queries.Transformers.JourneyLeg
       Storage.Queries.Transformers.Merchant
+      Storage.Queries.Transformers.MerchantClientConfig
       Storage.Queries.Transformers.MerchantConfig
       Storage.Queries.Transformers.MerchantMessage
       Storage.Queries.Transformers.MerchantPaymentMethod
@@ -1002,13 +1017,13 @@ library
       Tools.Insurance
       Tools.InvoicePDF
       Tools.JSON
-      Tools.LoyaltyWallet
       Tools.Maps
       Tools.Meta
       Tools.Metrics
       Tools.Metrics.BAPMetrics
       Tools.Metrics.BAPMetrics.Types
       Tools.MultiModal
+      Tools.NoOwnershipCheck
       Tools.Notifications
       Tools.OndcOnboarding
       Tools.PartnerSdk
@@ -1025,7 +1040,6 @@ library
       Tools.SMS
       Tools.Streaming.Kafka
       Tools.Ticket
-      Tools.Wallet
       Tools.Whatsapp
       WhatsappBot.Adapter.Backend
       WhatsappBot.Adapter.Env
@@ -1072,6 +1086,7 @@ library
       API.Action.DashboardAuth.Management.Notification
       API.Action.DashboardAuth.Management.Offer
       API.Action.DashboardAuth.Management.OpenMeter
+      API.Action.DashboardAuth.Management.PartnerOrganization
       API.Action.DashboardAuth.Management.Payout
       API.Action.DashboardAuth.Management.PolicyDocument
       API.Action.DashboardAuth.Management.Rewards
@@ -1122,7 +1137,6 @@ library
       API.Action.UI.InsuranceInternal
       API.Action.UI.Invoice
       API.Action.UI.LegalPublishInternal
-      API.Action.UI.Loyalty
       API.Action.UI.MeterRideInternal
       API.Action.UI.Metrics
       API.Action.UI.Miscellaneous
@@ -1240,6 +1254,7 @@ library
       API.Types.RiderPlatform.Management.Endpoints.Notification
       API.Types.RiderPlatform.Management.Endpoints.Offer
       API.Types.RiderPlatform.Management.Endpoints.OpenMeter
+      API.Types.RiderPlatform.Management.Endpoints.PartnerOrganization
       API.Types.RiderPlatform.Management.Endpoints.Payout
       API.Types.RiderPlatform.Management.Endpoints.PolicyDocument
       API.Types.RiderPlatform.Management.Endpoints.Rewards
@@ -1259,6 +1274,7 @@ library
       API.Types.RiderPlatform.Management.Notification
       API.Types.RiderPlatform.Management.Offer
       API.Types.RiderPlatform.Management.OpenMeter
+      API.Types.RiderPlatform.Management.PartnerOrganization
       API.Types.RiderPlatform.Management.Payout
       API.Types.RiderPlatform.Management.PolicyDocument
       API.Types.RiderPlatform.Management.Rewards
@@ -1291,7 +1307,6 @@ library
       API.Types.UI.Insurance
       API.Types.UI.Invoice
       API.Types.UI.LegalPublishInternal
-      API.Types.UI.Loyalty
       API.Types.UI.MeterRideInternal
       API.Types.UI.Metrics
       API.Types.UI.Miscellaneous
@@ -1341,7 +1356,6 @@ library
       Domain.Types.BookingCancellationReason
       Domain.Types.BookingLocation
       Domain.Types.BookingPartiesLink
-      Domain.Types.BookingPayment
       Domain.Types.BookingUpdateRequest
       Domain.Types.BppDetails
       Domain.Types.BusinessHour
@@ -1408,6 +1422,7 @@ library
       Domain.Types.Location
       Domain.Types.LocationMapping
       Domain.Types.Merchant
+      Domain.Types.MerchantClientConfig
       Domain.Types.MerchantConfig
       Domain.Types.MerchantMessage
       Domain.Types.MerchantOnboarding
@@ -1469,6 +1484,7 @@ library
       Domain.Types.RewardCouponUploadBatch
       Domain.Types.RewardUnlock
       Domain.Types.Ride
+      Domain.Types.RiderChargePolicy
       Domain.Types.RiderConfig
       Domain.Types.RideRelatedNotificationConfig
       Domain.Types.RiderPreferences
@@ -1524,7 +1540,6 @@ library
       Storage.Beam.BookingCancellationReason
       Storage.Beam.BookingLocation
       Storage.Beam.BookingPartiesLink
-      Storage.Beam.BookingPayment
       Storage.Beam.BookingUpdateRequest
       Storage.Beam.BppDetails
       Storage.Beam.BusinessHour
@@ -1591,6 +1606,7 @@ library
       Storage.Beam.Location
       Storage.Beam.LocationMapping
       Storage.Beam.Merchant
+      Storage.Beam.MerchantClientConfig
       Storage.Beam.MerchantConfig
       Storage.Beam.MerchantMessage
       Storage.Beam.MerchantOnboarding
@@ -1651,6 +1667,7 @@ library
       Storage.Beam.RewardCouponUploadBatch
       Storage.Beam.RewardUnlock
       Storage.Beam.Ride
+      Storage.Beam.RiderChargePolicy
       Storage.Beam.RiderConfig
       Storage.Beam.RideRelatedNotificationConfig
       Storage.Beam.RiderPreferences
@@ -1712,7 +1729,6 @@ library
       Storage.Queries.BookingCancellationReason
       Storage.Queries.BookingLocation
       Storage.Queries.BookingPartiesLink
-      Storage.Queries.BookingPayment
       Storage.Queries.BookingUpdateRequest
       Storage.Queries.BppDetails
       Storage.Queries.BusinessHour
@@ -1779,6 +1795,7 @@ library
       Storage.Queries.Location
       Storage.Queries.LocationMapping
       Storage.Queries.Merchant
+      Storage.Queries.MerchantClientConfig
       Storage.Queries.MerchantConfig
       Storage.Queries.MerchantMessage
       Storage.Queries.MerchantOnboarding
@@ -1804,7 +1821,6 @@ library
       Storage.Queries.OrphanInstances.Booking
       Storage.Queries.OrphanInstances.BookingCancellationReason
       Storage.Queries.OrphanInstances.BookingPartiesLink
-      Storage.Queries.OrphanInstances.BookingPayment
       Storage.Queries.OrphanInstances.BusinessHour
       Storage.Queries.OrphanInstances.CachedRouteResponse
       Storage.Queries.OrphanInstances.CallStatus
@@ -1829,6 +1845,7 @@ library
       Storage.Queries.OrphanInstances.JourneyLeg
       Storage.Queries.OrphanInstances.LocationMapping
       Storage.Queries.OrphanInstances.Merchant
+      Storage.Queries.OrphanInstances.MerchantClientConfig
       Storage.Queries.OrphanInstances.MerchantOperatingCity
       Storage.Queries.OrphanInstances.MerchantPaymentMethod
       Storage.Queries.OrphanInstances.MerchantServiceConfig
@@ -1857,7 +1874,6 @@ library
       Storage.Queries.OrphanInstances.RegistrationToken
       Storage.Queries.OrphanInstances.RewardCampaign
       Storage.Queries.OrphanInstances.RewardCohort
-      Storage.Queries.OrphanInstances.RewardCouponUploadBatch
       Storage.Queries.OrphanInstances.RewardUnlock
       Storage.Queries.OrphanInstances.Ride
       Storage.Queries.OrphanInstances.RiderPreferences
@@ -1918,6 +1934,7 @@ library
       Storage.Queries.RewardCouponUploadBatch
       Storage.Queries.RewardUnlock
       Storage.Queries.Ride
+      Storage.Queries.RiderChargePolicy
       Storage.Queries.RiderConfig
       Storage.Queries.RideRelatedNotificationConfig
       Storage.Queries.RiderPreferences
@@ -2263,12 +2280,16 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      CollectedFarePayableTests
       CorporateShuttleLocalTimeTests
+      CorporateShuttlePlacesTests
       CorporateShuttleTripRulesTests
       FavouriteBusCardTests
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
+      PartnerOfferEnrollmentConfigTests
+      RiderPaymentTests
       StopDistanceTests
       TimeWindowBookingTests
       Paths_rider_app
@@ -2341,6 +2362,7 @@ test-suite rider-app-test
     , euler-hs
     , extra
     , filepath
+    , finance-kernel
     , geohash ==1.0.1
     , hashable
     , hedis

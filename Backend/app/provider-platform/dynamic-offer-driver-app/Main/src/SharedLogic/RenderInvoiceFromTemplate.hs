@@ -15,7 +15,7 @@ import qualified Data.Time as DT
 import qualified Data.Vector as V
 import qualified "beckn-spec" Domain.Types.Invoice
 import qualified Domain.Types.MerchantOperatingCity as DMOC
-import Domain.Types.TranslationKey (translatedTextToText)
+import Domain.Types.TranslationKey (storedText)
 import qualified Domain.Types.TranslationKeys as TK
 import qualified Kernel.External.Types
 import Kernel.Prelude
@@ -127,10 +127,10 @@ lineItemsForRender mocId language invoiceType items
               kindRow : _ <- [sameKind]
           ]
         ledgerRef li = if li.itemType == Just InvoiceI.Fare then ledgerGroupReferenceType li.groupId else Nothing
-    nameOf <- CQTranslations.findTranslatedTexts (Just mocId) language (TK.Wallet_Item <$> mapMaybe ledgerRef rows)
+    textOf <- CQTranslations.findTextsByKeys (Just mocId) language (TK.Wallet_Item <$> mapMaybe ledgerRef rows)
     pure $
       rows <&> \li -> case ledgerRef li of
-        Just ref -> li {InvoiceI.description = translatedTextToText (nameOf (TK.Wallet_Item ref) li.description)}
+        Just ref -> li {InvoiceI.description = fromMaybe li.description (storedText (textOf (TK.Wallet_Item ref)))}
         Nothing -> li
   where
     kindOf :: InvoiceI.InvoiceLineItem -> (Maybe Text, Text, Text, Bool)

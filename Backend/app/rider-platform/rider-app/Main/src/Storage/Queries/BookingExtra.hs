@@ -28,6 +28,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Sequelize as Se
 import qualified SharedLogic.LocationMapping as SLM
+import SharedLogic.Ownership ()
 import qualified Storage.Beam.Booking as BeamB
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Queries.BookingLocation as QBBL
@@ -145,6 +146,16 @@ updateStatus personId rbId rbStatus = do
         CONFIRMED -> Just [NEW]
         -- TODO :: Handle other status race conditions if observed
         _ -> Nothing
+
+-- | The deposit the city's policy planned for the booking (SharedLogic.RiderPayment.BeforeConfirm).
+updateBookingDepositAmount :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Maybe HighPrecMoney -> m ()
+updateBookingDepositAmount rbId amount = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.bookingDepositAmount amount,
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId rbId)]
 
 updateRequiresPaymentBeforeConfirm :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Bool -> m ()
 updateRequiresPaymentBeforeConfirm rbId flag = do

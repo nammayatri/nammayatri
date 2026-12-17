@@ -32,9 +32,6 @@ $(mkBeamInstancesForEnum ''DashboardAccessType)
 
 genSingletons [''DashboardAccessType]
 
-allowsMultiSession :: DashboardAccessType -> Bool
-allowsMultiSession accessType = accessType `elem` [FLEET_OWNER, RENTAL_FLEET_OWNER]
-
 -------- Two-factor delivery mode --------
 
 -- | The second-factor delivery mechanism for a dashboard login. Persisted on both Person and

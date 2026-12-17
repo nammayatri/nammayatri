@@ -47,3 +47,8 @@ ALTER TABLE atlas_driver_offer_bpp.indirect_tax_transaction ADD COLUMN updated_b
 ALTER TABLE atlas_driver_offer_bpp.indirect_tax_transaction ADD COLUMN updated_by text ;
 ALTER TABLE atlas_driver_offer_bpp.indirect_tax_transaction ADD COLUMN created_by_id text ;
 ALTER TABLE atlas_driver_offer_bpp.indirect_tax_transaction ADD COLUMN created_by text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.indirect_tax_transaction ADD COLUMN reference_type text ;

@@ -17,6 +17,7 @@ module SharedLogic.Finance.InvoiceDocument
     generateAndStoreInvoicePdf,
     getInvoiceDocumentUrl,
     getStoredInvoiceDocumentUrl,
+    presignStoredInvoicePdf,
     getInvoicePdfPresignedUrl,
     interactivePresignTtl,
     mkInvoiceQrDataUri,
@@ -46,6 +47,7 @@ import qualified Lib.Finance.Invoice.RenderTemplate as FRT
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTaxExtra
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
+import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
@@ -91,7 +93,11 @@ renderInvoicePdfBase64 inv = do
   let items = parseLineItems inv.lineItems
 
   taxTxns <- QIndirectTaxExtra.findByInvoiceNumber (Just inv.invoiceNumber)
-  let mbTaxTxn = listToMaybe taxTxns
+  -- Synthesize an invoice-level view: pick the first row's categorical fields
+  -- (sacCode/gstinOfParty/issuedToTaxNo/issuedByTaxNo are same across rows
+  -- for one invoice) and SUM the numeric amounts (each row now carries only a
+  -- scaled slice). Downstream PDF rendering reads fields off this one Maybe.
+  let mbTaxTxn = summariseInvoiceTaxTxns taxTxns
 
   (mbPayType, mbBrand, mbLast4) <- case inv.entityReferenceId of
     Just orderId -> do
@@ -231,11 +237,23 @@ getInvoiceDocumentUrl booking = case booking.financeInvoiceId of
 getStoredInvoiceDocumentUrl :: DRB.Booking -> Flow (Maybe Text)
 getStoredInvoiceDocumentUrl booking = case booking.financeInvoiceId of
   Nothing -> pure Nothing
-  Just invIdText ->
-    neverThrow "getStoredInvoiceDocumentUrl" invIdText $ do
-      mbInv <- QFInvoice.findById (Id invIdText)
-      forM (mbInv >>= (.pdfS3Path)) $ \path ->
-        S3.generateDownloadUrl (T.unpack path) ondcDocumentPresignTtl
+  Just invIdText -> neverThrow "getStoredInvoiceDocumentUrl" invIdText $ presignStoredInvoicePdf (Id invIdText)
+
+-- | Presign a stored invoice PDF. Nothing when the row or 'pdfS3Path' is missing.
+--   Does not render. Polymorphic so the invoice PDF job can attach the URL to on_status.
+presignStoredInvoicePdf ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    HasField "s3Env" r (S3.S3Env m)
+  ) =>
+  Id FinanceInvoice.Invoice ->
+  m (Maybe Text)
+presignStoredInvoicePdf invoiceId = do
+  mbInv <- QFInvoice.findById invoiceId
+  forM (mbInv >>= (.pdfS3Path)) $ \path ->
+    S3.generateDownloadUrl (T.unpack path) ondcDocumentPresignTtl
 
 neverThrow :: Text -> Text -> Flow (Maybe Text) -> Flow (Maybe Text)
 neverThrow tag invIdText action = do

@@ -61,7 +61,6 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRideStatus
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.RiderDriverCorrelation as Fields
-import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleServiceTier as Fields
 import Environment
 import qualified IssueManagement.Common as Issue
@@ -91,12 +90,15 @@ import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.Booking as SLB
 import qualified SharedLogic.DriverPool as DP
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
+import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import SharedLogic.FarePolicy (getScheduledRideMinWalletBalance)
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.PassengerLuggage as SPL
 import Storage.Beam.IssueManagement ()
 import "lib-dashboard" Storage.Beam.SchemaInstances ()
+import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -675,7 +677,10 @@ nearbyDriversForBooking isScheduledBooking booking mbLimit mbMaxCancellationRate
     then pure emptyRes
     else do
       -- One batched mGet over LTS redis (primary + secondary) for the whole pool.
-      driverPool <- DPD.getDriverPoolDataBatch (cast <$> driverIds)
+      provider <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+      driverPool <-
+        DPD.getDriverPoolDataBatch (cast <$> driverIds)
+          >>= DPDBuilder.refreshPreferenceLocks provider.onlinePayment (fromMaybe False provider.prepaidSubscriptionAndWalletEnabled)
       let poolByDriver = Map.fromList [(pd.driverId, pd) | pd <- driverPool]
 
           driverTagTexts pd =
@@ -784,7 +789,8 @@ postScheduledBookingAssign merchantShortId opCity transactionId _mbRequestorId r
   let driverPersonId = cast req.driverId :: Id DP.Person
   -- driver's vehicle must be able to serve the booking's service tier (same check the fleet-assign uses)
   vehicle <- QVehicle.findById driverPersonId >>= fromMaybeM (VehicleNotFound driverPersonId.getId)
-  unless (booking.vehicleServiceTier `elem` vehicle.selectedServiceTiers) $
+  servesTier <- DPLocks.hasTierSelected vehicle booking.vehicleServiceTier
+  unless servesTier $
     throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
   void $ UIDriver.acceptScheduledBooking (driverPersonId, merchant.id, merchantOpCity.id) req.clientId booking.id (Just DRide.AssignedByOps)
   pure APISuccess.Success

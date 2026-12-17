@@ -51,7 +51,6 @@ BUS_DIR="$SCRIPT_DIR/collections/BusTicketBookingFlow"
 METRO_DIR="$SCRIPT_DIR/collections/MetroTicketBookingFlow"
 SUBWAY_DIR="$SCRIPT_DIR/collections/SubwayTicketBookingFlow"
 SCHEDULER_DIR="$SCRIPT_DIR/collections/SchedulerFlow"
-LOYALTY_DIR="$SCRIPT_DIR/collections/LoyaltyWalletFlow"
 # EasyBookingRideFlow had no command, so CI couldn't run it; added `easy`.
 EASY_BOOKING_DIR="$SCRIPT_DIR/collections/EasyBookingRideFlow"
 NUDGE_DIR="$SCRIPT_DIR/collections/NudgeRideFlow"
@@ -61,7 +60,11 @@ RENTAL_DIR="$SCRIPT_DIR/collections/RentalRideFlow"
 SCHEDULED_DIR="$SCRIPT_DIR/collections/ScheduledBookingFlow"
 FLEET_DIR="$SCRIPT_DIR/collections/FleetManagementFlow"
 INTL_ONBOARDING_DIR="$SCRIPT_DIR/collections/InternationalOnboardingFlow"
-PREF_POLICY_DIR="$SCRIPT_DIR/collections/FleetPreferencePolicyFlow"
+# Rider wallet: dues after a declined capture (Helsinki) and the booking deposit on a scheduled rental (Bangalore).
+RIDER_PAYMENT_DIR="$SCRIPT_DIR/collections/RiderPaymentFlow"
+REFUND_REQUEST_DIR="$SCRIPT_DIR/collections/RefundRequestFlow"
+BOOKING_DEPOSIT_DIR="$SCRIPT_DIR/collections/BookingDepositFlow"
+PREF_LOCK_DIR="$SCRIPT_DIR/collections/DriverPreferenceLockFlow"
 SMS_DIR="$SCRIPT_DIR/collections/KaleyraSmsFlow"
 OPHUB_DIR="$SCRIPT_DIR/collections/OperationHubFlow"
 # Login / OTP rules (e.g. SMS OTP country restriction).
@@ -635,6 +638,13 @@ restore_auth_rollouts() {
 
 # ── FRFS Ticket Booking (generic for bus/metro/subway) ──
 
+# The `_suite_env` collection variable of a collection, if it has one (see run_frfs).
+suite_env_of() {
+    python3 -c 'import json,sys
+c=json.load(open(sys.argv[1]))
+print(next((v.get("value","") for v in c.get("variable",[]) if v.get("key")=="_suite_env"),""))' "$1" 2>/dev/null
+}
+
 run_frfs() {
     local flow_dir="$1"
     local flow_label="$2"
@@ -672,6 +682,15 @@ run_frfs() {
             suite_name=$(basename "$f" .json)
 
             if [ -n "$filter_suite" ] && [ "$filter_suite" != "$suite_name" ]; then
+                continue
+            fi
+
+            # A collection pinned to one city (a `_suite_env` collection variable, e.g. NY_Bangalore)
+            # runs only against that city's environment file.
+            local suite_env
+            suite_env=$(suite_env_of "$f")
+            if [ -n "$suite_env" ] && [ "$suite_env" != "$env_name" ]; then
+                echo "  (skip $suite_name: pinned to $suite_env)"
                 continue
             fi
 
@@ -753,7 +772,6 @@ run_scheduler() {
     [ "$failed" -eq 0 ]
 }
 
-run_loyalty() { run_frfs "$LOYALTY_DIR" "LOYALTY WALLET" "${1:-}" "${2:-}"; }
 run_easy_booking() { run_frfs "$EASY_BOOKING_DIR" "EASY BOOKING RIDE" "${1:-}" "${2:-}"; }
 run_nudge() { run_frfs "$NUDGE_DIR" "NUDGE RIDE" "${1:-}" "${2:-}"; }
 run_stcl() { run_frfs "$STCL_DIR" "STCL MEMBERSHIP" "${1:-}" "${2:-}"; }
@@ -769,7 +787,10 @@ run_rental() { run_frfs "$RENTAL_DIR" "RENTAL" "${1:-}" "${2:-}"; }
 run_scheduled() { run_frfs "$SCHEDULED_DIR" "SCHEDULED BOOKING" "${1:-}" "${2:-}"; }
 run_fleet() { run_frfs "$FLEET_DIR" "FLEET MANAGEMENT" "${1:-}" "${2:-}"; }
 run_intl_onboarding() { run_frfs "$INTL_ONBOARDING_DIR" "INTERNATIONAL ONBOARDING" "${1:-}" "${2:-}"; }
-run_pref_policy() { run_frfs "$PREF_POLICY_DIR" "FLEET PREFERENCE POLICY" "${1:-}" "${2:-}"; }
+run_rider_payment() { run_frfs "$RIDER_PAYMENT_DIR" "RIDER PAYMENT" "${1:-}" "${2:-}"; }
+run_refund_request() { run_frfs "$REFUND_REQUEST_DIR" "REFUND REQUEST" "${1:-}" "${2:-}"; }
+run_booking_deposit() { run_frfs "$BOOKING_DEPOSIT_DIR" "BOOKING DEPOSIT" "${1:-}" "${2:-}"; }
+run_pref_locks() { run_frfs "$PREF_LOCK_DIR" "DRIVER PREFERENCE LOCKS" "${1:-}" "${2:-}"; }
 run_sms() {
     echo ""
     echo "  NOTE: OTP tests run with useFakeSms (no real SMS sent)."
@@ -922,9 +943,11 @@ show_help() {
     echo "  online              Run online (Stripe) ride booking suites"
     echo "  online-offers       Run online ride discount offer suites"
     echo "  international       Run international (Helsinki) ride booking suites"
+    echo "  rider-payment       Run rider wallet suites (dues after a declined capture; Helsinki)"
+    echo "  refund-request      Run refund request suites (settled fare refunds, cancellation fee; Helsinki)"
+    echo "  booking-deposit     Run the booking deposit suite (scheduled rental deposit; Bangalore)"
     echo "  offline-offers      Run offline ride cashback offer suites"
     echo "  scheduler           Run scheduler job integration tests"
-    echo "  loyalty             Run loyalty wallet topup/burn suites"
     echo "  easy                Run easy booking ride suites"
     echo "  nudge               Run nudge ride E2E (seeds demand hotspot via 100 BAP searches, driver payout)"
     echo "  stcl                Run STCL membership share-purchase suites (partial + full)"
@@ -932,7 +955,7 @@ show_help() {
     echo "  rental              Run rental ride suites (Bangalore 4hr/40km, normal + airport OTP)"
     echo "  fleet               Run fleet management suites (driver name, association)"
     echo "  intl-onboarding     Run international onboarding suites (rental fleet, business fleet, self-employed)"
-    echo "  pref-policy         Run fleet driver preference lock suites (policy save, locks, apply job)"
+    echo "  pref-locks          Run driver preference lock suites (fleet and campaign locks, saves, driver writes)"
     echo "  sms|kaleyra         Run Kaleyra SMS integration tests (non-OTP needs test_phone_number in env)"
     echo "  ophub               Run operation hub suites (hub requests, driver mobile search)"
     echo "  airport             Run airport taxi booth flow suites (Delhi BHARAT_TAXI)"
@@ -977,9 +1000,6 @@ show_help() {
     echo "  ./run-tests.sh online                             # Online (Stripe) ride suites"
     echo "  ./run-tests.sh online-offers                      # Online discount offer suites"
     echo "  ./run-tests.sh offline-offers                     # Offline cashback offer suites"
-    echo "  ./run-tests.sh loyalty                            # All loyalty wallet suites"
-    echo "  ./run-tests.sh loyalty FRFS_Chennai               # Loyalty suites for Chennai"
-    echo "  ./run-tests.sh loyalty FRFS_Chennai 01-WalletRechargeTopup  # Specific suite"
     echo "  ./run-tests.sh stcl                               # All STCL membership suites"
     echo "  ./run-tests.sh stcl NY_Bangalore                  # STCL suites for Bangalore"
     echo "  ./run-tests.sh stcl NY_Bangalore 01-StclMembershipPartialPurchaseFlow  # Specific suite"
@@ -1114,6 +1134,15 @@ case "${1:-}" in
     international)
         run_international "${2:-}" "${3:-}"
         ;;
+    rider-payment)
+        run_rider_payment "${2:-}" "${3:-}"
+        ;;
+    refund-request|refund)
+        run_refund_request "${2:-}" "${3:-}"
+        ;;
+    booking-deposit)
+        run_booking_deposit "${2:-}" "${3:-}"
+        ;;
     online-offers)
         run_online_offers "${2:-}" "${3:-}"
         ;;
@@ -1122,9 +1151,6 @@ case "${1:-}" in
         ;;
     scheduler)
         run_scheduler "${2:-}" "${3:-}"
-        ;;
-    loyalty|wallet)
-        run_loyalty "${2:-}" "${3:-}"
         ;;
     easy|easy-booking)
         run_easy_booking "${2:-}" "${3:-}"
@@ -1150,8 +1176,8 @@ case "${1:-}" in
     intl-onboarding)
         run_intl_onboarding "${2:-}" "${3:-}"
         ;;
-    pref-policy)
-        run_pref_policy "${2:-}" "${3:-}"
+    pref-locks)
+        run_pref_locks "${2:-}" "${3:-}"
         ;;
     sms|kaleyra)
         run_sms "${2:-}" "${3:-}"

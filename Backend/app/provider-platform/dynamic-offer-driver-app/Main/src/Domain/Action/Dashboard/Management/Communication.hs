@@ -468,6 +468,7 @@ personRoleToCommRole DP.FLEET_BUSINESS = CommAPI.ROLE_FLEET_OWNER
 personRoleToCommRole DP.BUS_CONDUCTOR = CommAPI.ROLE_DRIVER
 personRoleToCommRole DP.BUS_DRIVER = CommAPI.ROLE_DRIVER
 personRoleToCommRole DP.PT_PROVIDER = CommAPI.ROLE_OPERATOR
+personRoleToCommRole DP.CITIZEN = CommAPI.ROLE_DRIVER
 
 buildRecipientItem ::
   (EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>

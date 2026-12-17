@@ -26,6 +26,7 @@ module Domain.Action.Beckn.Search
     buildEstimate,
     buildSearchRequest,
     buildQuote,
+    checkForIntercityOrCrossCity,
     getIsInterCity,
     getInterStateDestination,
     searchTxnDedupKey,
@@ -264,9 +265,9 @@ data DSearchRes = DSearchRes
     searchMetricsMVar :: Metrics.SearchMetricsMVar,
     paymentMethodsInfo :: [DMPM.PaymentMethodInfo],
     provider :: DM.Merchant,
-    fromLocation :: LatLong,
-    toLocation :: Maybe LatLong,
-    stops :: [LatLong],
+    fromLocation :: DLoc.Location,
+    toLocation :: Maybe DLoc.Location,
+    stops :: [DLoc.Location],
     now :: UTCTime,
     startTime :: UTCTime, -- scheduled pickup time (= now for immediate rides)
     reservedTime :: Maybe Seconds, -- trip time the fare covers, see 'interCityReservedTime'
@@ -361,7 +362,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
             join ((.isTwoWheelerAllowed) <$> mbTollChargesAndNames),
             mbTollChargesAndNames
           )
-      (Just dropLoc, Just _, Just _) -> do
+      -- A special location on one side or both: no route lookup, but the drop point still gets its location.
+      (Just dropLoc, _, _) -> do
         toLocation <- withTimeAPI "search" "buildToLocation" $ buildSearchReqLocation merchant.id merchantOpCityId sessiontoken sReq.dropAddrress sReq.customerLanguage dropLoc
         return (Nothing, Just toLocation, sReq.routeDistance, sReq.routeDuration, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
       _ -> return (Nothing, Nothing, sReq.routeDistance, sReq.routeDuration, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -- estimate distance and durations by user
@@ -482,9 +484,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
 
   driverInfoQuotes <- withTimeAPI "search" "addNearestDriverInfoQuotes" $ addNearestDriverInfo merchantOpCityId driverPool quotes configVersionMap (mbAreaForVST >>= SL.pickupSpecialZoneIdFromArea)
   driverInfoEstimates <- withTimeAPI "search" "addNearestDriverInfoEstimates" $ addNearestDriverInfo merchantOpCityId driverPool estimates configVersionMap (mbAreaForVST >>= SL.pickupSpecialZoneIdFromArea)
-  buildDSearchResp sReq.pickupLocation sReq.dropLocation (stopsLatLong sReq.stops) spcllocationTag searchMetricsMVar driverInfoQuotes driverInfoEstimates specialLocName specialLocationSupportNumber allFarePoliciesProduct.fareSettlementType now possibleTripOption.schedule sReq.isMultimodalSearch mbDuration
+  buildDSearchResp fromLocation toLocation stops spcllocationTag searchMetricsMVar driverInfoQuotes driverInfoEstimates specialLocName specialLocationSupportNumber allFarePoliciesProduct.fareSettlementType now possibleTripOption.schedule sReq.isMultimodalSearch mbDuration
   where
-    stopsLatLong = map (.gps)
     --   Check if the pickup gate supports queueing and get default driver extra.
     -- The pickupGateId is now extracted directly from the Area tag.
     getSpecialZoneQueueInfo :: SL.Area -> DLoc.Location -> Flow (Bool, Maybe HighPrecMoney, Maybe Text)

@@ -18,9 +18,14 @@ module Domain.Types.TranslationKeys
   ( TranslationKey (..),
     EarningsLabel (..),
     AcUsageMessage (..),
+    PreferenceLockMessage (..),
+    preferenceLockMessageText,
     DummyRideSkipReason (..),
     dummyRideSkipReasonText,
+    CoinLabel (..),
+    coinLabelText,
     PushWord (..),
+    FareSplitText (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
     documentRejectReasonText,
@@ -33,6 +38,7 @@ where
 
 import qualified Dashboard.Common.DriverCoins as DCoins
 import qualified DashboardAlert.Domain.Types.Audience as DAA
+import qualified Data.Text as T
 import qualified Domain.Types.Alert.AlertRequestType as DAlertType
 import qualified Domain.Types.Alert.OnboardingAlertAction as DOAA
 import Domain.Types.DocumentOnboardingStage (DocumentOnboardingStage (..), LegalStructure (..))
@@ -46,6 +52,7 @@ import qualified Domain.Types.VehicleCategory as DVehicleCategory
 import qualified IssueManagement.Common as IC
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.Prelude
+import qualified Lib.IncentiveJourney.Domain.Types.Common as DIJC
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Text.Show
 
@@ -75,11 +82,13 @@ data TranslationKey
   | DocumentDecision_Body DMM.MessageKey
   | Earnings_Label EarningsLabel
   | AcUsage_Message AcUsageMessage
+  | PreferenceLock_Message PreferenceLockMessage
   | DummyRide_SkipReason DummyRideSkipReason
   | RcRule_Failure RcRuleFailure
   | DocumentReason_Text DocumentRejectReason
   | Coins_MetroMessage DCoins.MetroRideType
   | Coins_Message DCoins.CoinMessage
+  | Coins_Label CoinLabel
   | ServiceTier_Name DST.ServiceTierType
   | ServiceTier_ShortDescription DST.ServiceTierType
   | ServiceTier_LongDescription DST.ServiceTierType
@@ -97,6 +106,12 @@ data TranslationKey
   | -- A rider-feedback badge, by the key the rider platform sends with it
     FeedbackBadge_Name Text
   | OfferRedemption_Message DOffer.DriverRedemptionMethod
+  | OfferRedemption_FareSplit FareSplitText
+  | -- | Driver-facing reward type word on milestone overlays ({#rewardType#}).
+    IncentiveJourney_RewardType DIJC.MilestoneRewardType
+  | -- Untyped: a name held or built by a config row (a cancellation reason, a coin event, a fare
+    -- sub-item). Stored and read under the name as given.
+    Untyped_Key Text
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -124,11 +139,13 @@ instance Show TranslationKey where
     DocumentDecision_Body k -> dotted ["DocumentDecision", "Body", keyName k]
     Earnings_Label l -> dotted ["Earnings", "Label", keyName l]
     AcUsage_Message m -> dotted ["AcUsage", "Message", keyName m]
+    PreferenceLock_Message m -> dotted ["PreferenceLock", "Message", keyName m]
     DummyRide_SkipReason r -> dotted ["DummyRide", "SkipReason", keyName r]
     RcRule_Failure f -> dotted ["RcRule", "Failure", keyName f]
     DocumentReason_Text r -> dotted ["DocumentReason", "Text", keyName r]
     Coins_MetroMessage m -> dotted ["Coins", "MetroMessage", keyName m]
     Coins_Message m -> dotted ["Coins", "Message", keyName m]
+    Coins_Label l -> dotted ["Coins", "Label", keyName l]
     ServiceTier_Name t -> dotted ["ServiceTier", "Name", keyName t]
     ServiceTier_ShortDescription t -> dotted ["ServiceTier", "ShortDescription", keyName t]
     ServiceTier_LongDescription t -> dotted ["ServiceTier", "LongDescription", keyName t]
@@ -143,6 +160,9 @@ instance Show TranslationKey where
     DocumentField_ImageText d f n -> dotted ["DocumentField", "ImageText", keyName d, f, n]
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
+    OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
+    IncentiveJourney_RewardType t -> dotted ["IncentiveJourney", "RewardType", keyName t]
+    Untyped_Key name -> T.unpack name
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -166,22 +186,36 @@ instance IsTranslationKey TranslationKey where
         map DocumentDecision_Body documentDecisions,
         map Earnings_Label [minBound .. maxBound],
         map AcUsage_Message [minBound .. maxBound],
+        map PreferenceLock_Message [minBound .. maxBound],
         map DummyRide_SkipReason [minBound .. maxBound],
         map RcRule_Failure [minBound .. maxBound],
         map DocumentReason_Text [minBound .. maxBound],
         map Coins_MetroMessage [minBound .. maxBound],
         map Coins_Message [minBound .. maxBound],
+        map Coins_Label [minBound .. maxBound],
         map ServiceTier_Name serviceTiers,
         map ServiceTier_ShortDescription serviceTiers,
         map ServiceTier_LongDescription serviceTiers,
         map OnboardingAs_Name [DI.FLEET_DRIVER, DI.INDIVIDUAL],
         map PushValue_Word [minBound .. maxBound],
-        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION]
+        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
+        map OfferRedemption_FareSplit [minBound .. maxBound],
+        map IncentiveJourney_RewardType incentiveJourneyRewardTypes
       ]
     where
       documentTypes = [minBound .. maxBound]
       serviceTiers = [minBound .. maxBound]
       documentDecisions = [DMM.DOCUMENT_INVALID, DMM.DOCUMENT_VALID]
+      incentiveJourneyRewardTypes =
+        [ DIJC.Coins,
+          DIJC.Cash,
+          DIJC.Coupons,
+          DIJC.WalletMoney,
+          DIJC.SubscriptionWaiveOff,
+          DIJC.PoolingPriority,
+          DIJC.NoReward,
+          DIJC.NetOffEarnings
+        ]
 
   -- The fleet-owner keys read the same rows as the driver keys, so both carry that name.
   legacyKeyName = \case
@@ -209,11 +243,13 @@ instance IsTranslationKey TranslationKey where
     Earnings_Label l -> Just (earningsLabelText l)
     AcUsage_Message Restricted -> Just "AC_RESTRICTION_MESSAGE"
     AcUsage_Message Working -> Just "AC_WORKING_MESSAGE"
+    PreferenceLock_Message _ -> Nothing
     DummyRide_SkipReason _ -> Nothing
     RcRule_Failure f -> Just (keyName f)
     DocumentReason_Text _ -> Nothing
     Coins_MetroMessage m -> Just (keyName m)
     Coins_Message m -> Just (keyName m)
+    Coins_Label _ -> Nothing
     ServiceTier_Name _ -> Nothing
     ServiceTier_ShortDescription _ -> Nothing
     ServiceTier_LongDescription _ -> Nothing
@@ -228,6 +264,9 @@ instance IsTranslationKey TranslationKey where
     DocumentField_ImageText {} -> Nothing
     FeedbackBadge_Name _ -> Nothing
     OfferRedemption_Message _ -> Nothing
+    OfferRedemption_FareSplit _ -> Nothing
+    IncentiveJourney_RewardType _ -> Nothing
+    Untyped_Key _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =
@@ -312,6 +351,16 @@ earningsLabelText = \case
 data AcUsageMessage = Restricted | Working
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
+-- | Why a driver can't change a preference, when the lock has no message of its own for them: who manages it.
+data PreferenceLockMessage = ManagedByFleet | ManagedByCampaign
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text: the fallback when no translation row exists.
+preferenceLockMessageText :: PreferenceLockMessage -> Text
+preferenceLockMessageText = \case
+  ManagedByFleet -> "Your fleet manages this setting"
+  ManagedByCampaign -> "Your campaign manages this setting"
+
 -- | Why a test ride request was not sent to the driver.
 data DummyRideSkipReason = DriverBlocked | DriverNotSubscribed | DriverOffline | DriverAlreadyOnRide | GpsIssue | UnknownReason
   deriving stock (Show, Eq, Ord, Bounded, Enum)
@@ -326,8 +375,20 @@ dummyRideSkipReasonText = \case
   GpsIssue -> "GPS issue"
   UnknownReason -> "Unknown error"
 
+-- | A label in the driver's coin history.
+data CoinLabel = CampaignBonus
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text of a coin label: the fallback when no translation row exists.
+coinLabelText :: CoinLabel -> Text
+coinLabelText CampaignBonus = "Campaign bonus"
+
 -- | The praise word in the ride-started push.
 data PushWord = OfferAdjective
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The text of the overlay that tells the driver of a fixed-price offer ride paid by hand to collect the fare from the customer and the booth.
+data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The reason shown when a vehicle registration fails a rule.
@@ -492,6 +553,9 @@ data DriverPushKey
     DriverPush_ConfigAlert DAlertType.AlertRequestType DAA.DashboardAccessType
   | -- Alerts a bus trip raises to its fleet owner (the bell row and the push), by alert type
     DriverPush_FleetAlert DAlertType.AlertRequestType
+  | -- Untyped: a push name held by a config row (a scheduled notification, a nudge stage) or built
+    -- from what another service sends. Read under the name as given.
+    DriverPush_Untyped Text
   deriving stock (Eq, Generic)
 
 instance Show DriverPushKey where
@@ -501,6 +565,7 @@ instance Show DriverPushKey where
     DriverPush_IssueStatus status -> dotted ["DriverPush", "IssueStatus", keyName status]
     DriverPush_ConfigAlert requestType audience -> dotted ["DriverPush", "ConfigAlert", keyName requestType, keyName audience]
     DriverPush_FleetAlert requestType -> dotted ["DriverPush", "FleetAlert", keyName requestType]
+    DriverPush_Untyped name -> T.unpack name
     k -> dottedConstructorName k
 
 instance IsTranslationKey DriverPushKey where
@@ -747,6 +812,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Safety_LiveTrackingStopped -> Just "LIVE_TRACKING_STOPPED"
     DriverPush_ConfigAlert requestType audience -> Just ("CONFIG_ALERT_" <> configAlertRequestText requestType <> "_" <> keyName audience)
     DriverPush_FleetAlert _ -> Nothing
+    DriverPush_Untyped _ -> Nothing
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
 -- sender passes in code, so the row only carries the texts. Nothing for keys whose sender takes

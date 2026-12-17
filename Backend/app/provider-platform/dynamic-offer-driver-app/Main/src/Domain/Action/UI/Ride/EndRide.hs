@@ -597,8 +597,8 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
       findPaymentMethodByIdAndMerchantId paymentMethodId booking.merchantOperatingCityId
         >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
     let mbPaymentMethodInfo = DMPM.mkPaymentMethodInfo <$> mbPaymentMethod
-    notifyCompleteToBAPFork <- awaitableFork "endRide->notifyCompleteToBAP" $ withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
-    awaitAll [clearEditDestinationWayAndSnappedPointsFork, endRideTransactionFork, clearInterpolatedPointsFork, notifyCompleteToBAPFork, clearReachedStopLocationsFork]
+    fork "endRide->notifyCompleteToBAP" $ withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
+    awaitAll [clearEditDestinationWayAndSnappedPointsFork, endRideTransactionFork, clearInterpolatedPointsFork, clearReachedStopLocationsFork]
 
     whenJust (booking.area >>= SL.dropSpecialZoneIdFromArea) $ \slIdText ->
       fork "endRide -> airport drop queue priority" $ do
@@ -934,7 +934,10 @@ data RideFarePreview = RideFarePreview
     -- so the toll in 'fare' is the automatic one and may change at end ride.
     tollPendingConfirmation :: Bool,
     -- | Why end ride may bill a different fare (empty: it bills this one).
-    fareChangeReasons :: [FareChangeReason.FareChangeReason]
+    fareChangeReasons :: [FareChangeReason.FareChangeReason],
+    -- | Offer discount on 'fare', worked out by the BAP on this fare (the same refresh end ride does).
+    -- Not taken off 'fare': the rider pays 'fare' minus this. Nothing: no discount.
+    discountAmount :: Maybe HighPrecMoney
   }
 
 -- | Collect-payment preview: distance driven so far, up to the driver's current location (see
@@ -988,7 +991,7 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
             thresholdConfig
             pickupDropOutsideOfThreshold
             (ManualTollCharge.resolveManualTollChargeForPreview thresholdConfig ride booking.tripCategory booking.vehicleServiceTier)
-  FinalisedRideFare {chargeRes} <- finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
+  FinalisedRideFare {chargeRes, discountAmount} <- finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
   let rcfg = RD.mkRecomputeConfig thresholdConfig
       fareChangeReasons =
         FareChangeReason.fareChangeReasons
@@ -1007,7 +1010,8 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
         -- Same as end ride's ride.tollCharges: the toll that actually went into the fare.
         tollCharges = mbUpdatedFareParams >>= (.tollCharges),
         tollPendingConfirmation,
-        fareChangeReasons
+        fareChangeReasons,
+        discountAmount
       }
 
 -- | Shadow-mode evaluation of the pure recompute decision core. Read-only:
@@ -1135,8 +1139,6 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
   let measuredDuration = ride.tripStartTime <&> \startTime -> roundToIntegral $ diffUTCTime tripEndTime startTime
       actualDuration = if useEstimatedDuration then booking.estimatedDuration <|> measuredDuration else measuredDuration
   pickupDropOutsideOfThreshold <- isDropOutsideOfThreshold booking tripEndPoint thresholdConfig
-  -- Preview only reads the flag; the ride is stamped once, at end ride.
-  whenEndRideMode mode $ QRide.updatePassedThroughDestination ride.id passedThroughDrop
   let rcfg = RD.mkRecomputeConfig thresholdConfig
   let notAllowedComponents =
         if useEstimatedDuration || DTC.isOdometerReadingsRequired booking.tripCategory
@@ -1163,7 +1165,8 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
       then getFarePolicyOnEndRide pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration (getCoordinates tripEndPoint) booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
       else getFarePolicyByEstOrQuoteId pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
   -- The fare policy the ride was finally billed with is recorded only when it is actually billed (end ride).
-  whenEndRideMode mode $ QRide.updateFinalFarePolicyId (Just farePolicy.id) ride.id
+  -- Preview only reads the drop flag; both are stamped once, at end ride, in a single write.
+  whenEndRideMode mode $ QRide.updatePassedThroughDestinationAndFinalFarePolicyId ride.id passedThroughDrop farePolicy.id
   if farePolicy.disableRecompute == Just True && not endedAtPickup
     then return (fromMaybe 0 booking.estimatedDistance, booking.estimatedFare, Nothing, Just farePolicy)
     else do

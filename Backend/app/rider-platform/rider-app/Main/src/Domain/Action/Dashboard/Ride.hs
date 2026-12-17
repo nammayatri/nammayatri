@@ -25,6 +25,8 @@ module Domain.Action.Dashboard.Ride
     getRideKaptureList,
     getRideTripRoute,
     getRidePickupRoute,
+    getRideTripRouteForMerchant,
+    getRidePickupRouteForMerchant,
     postRideSyncMultiple,
     postRidePayoutOfferSync,
     validateMultipleRideSyncReq,
@@ -42,6 +44,7 @@ import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified Dashboard.Common
 import qualified "lib-dashboard" Dashboard.Common.RideDebug as ProviderCommon
 import Data.Coerce (coerce)
+import qualified Data.HashMap.Strict as HM
 import qualified Data.List as DL
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.RideFlowDebug as RideFlowDebug
@@ -65,7 +68,7 @@ import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.SearchRequest as Fields
-import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKey (optionalTranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import Kernel.Beam.Functions as B
@@ -79,6 +82,7 @@ import Kernel.Storage.Esqueleto hiding (count, isNothing, on)
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import Kernel.Tools.Logging
+import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Error
@@ -97,7 +101,6 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrderOffer as QPaymentOrderO
 import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import SharedLogic.DriverNumber (getDriverMobileNumber)
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
@@ -105,7 +108,9 @@ import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
+import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.Ride
+import qualified SharedLogic.RiderPayment.Charge as Charge
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
@@ -423,7 +428,7 @@ rideInfo merchantId mbLanguage reqRideId = do
   person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
   mbOfferInfo <- getRideOfferInfo mbLanguage booking ride person
   translatedTierName <- forM booking.serviceTierName $ \tierName -> case mbLanguage of
-    Just language -> CQTranslations.findTranslatedTextOrOpsText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
+    Just language -> translatedTextWithFallback tierName <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
     Nothing -> pure (textAsReceived tierName)
   mbBCReason <-
     if ride.status == DRide.CANCELLED
@@ -535,7 +540,7 @@ getRideOfferInfo mbLanguage booking ride person =
         | otherwise -> (,Nothing) <$> getDiscountOfferStatus ride.id rideOffer.offerId
     let mbOffer = listToMaybe $ catMaybes [mbRideOffer, mbBookingOffer]
     translatedOfferTitle <- fmap join . forM mbOffer $ \offer -> case mbLanguage of
-      Just _ -> CQTranslations.findOptionalTranslatedText booking.merchantOperatingCityId mbLanguage (Offer_Title offer.offerId) offer.offerTitle
+      Just _ -> optionalTranslatedText offer.offerTitle <$> CQTranslations.findTextByKey booking.merchantOperatingCityId mbLanguage (Offer_Title offer.offerId)
       Nothing -> pure (textAsReceived <$> offer.offerTitle)
     pure
       Common.RideOfferInfo
@@ -637,10 +642,14 @@ bookingCancel ::
     EsqDBReplicaFlow m r,
     ServiceFlow m r,
     EncFlow m r,
+    MonadMask m,
     SchedulerFlow r,
     Finance.HasActorInfo m r,
     HasShortDurationRetryCfg r c,
     HasKafkaProducer r,
+    CoreMetrics m,
+    HasRequestId r,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasField "blackListedJobs" r [Text],
     HasFlowEnv m r '["maxNotificationShards" ::: Int]
   ) =>
@@ -659,7 +668,7 @@ bookingCancel Common.BookingCancelledReq {bookingId = reqBookingId} = do
   _ <- QBPL.makeAllInactiveByBookingId booking.id
   _ <- whenJust mbRide $ \ride -> void $ QRide.updateStatus ride.id DRide.CANCELLED
   void $ QBCReason.upsert bookingCancellationReason
-  void $ withTryCatch "dashboardCancelRide:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
+  void $ withTryCatch "dashboardCancelRide:unwindCharges" $ Charge.unwind booking
   where
     isBookingCancellable booking =
       booking.status `elem` [DTB.NEW, DTB.CONFIRMED, DTB.AWAITING_REASSIGNMENT, DTB.TRIP_ASSIGNED]
@@ -735,7 +744,15 @@ getRideTripRoute ::
   Double ->
   Double ->
   Flow Maps.GetRoutesResp
-getRideTripRoute merchantShortId _ rideId pickupLocationLat pickupLocationLon =
+getRideTripRoute merchantShortId _ = getRideTripRouteForMerchant merchantShortId
+
+getRideTripRouteForMerchant ::
+  ShortId DM.Merchant ->
+  Id Common.Ride ->
+  Double ->
+  Double ->
+  Flow Maps.GetRoutesResp
+getRideTripRouteForMerchant merchantShortId rideId pickupLocationLat pickupLocationLon =
   mkGetLocation merchantShortId rideId pickupLocationLat pickupLocationLon False
 
 getRidePickupRoute ::
@@ -745,7 +762,15 @@ getRidePickupRoute ::
   Double ->
   Double ->
   Flow Maps.GetRoutesResp
-getRidePickupRoute merchantShortId _ rideId currLocationLat currLocationLon =
+getRidePickupRoute merchantShortId _ = getRidePickupRouteForMerchant merchantShortId
+
+getRidePickupRouteForMerchant ::
+  ShortId DM.Merchant ->
+  Id Common.Ride ->
+  Double ->
+  Double ->
+  Flow Maps.GetRoutesResp
+getRidePickupRouteForMerchant merchantShortId rideId currLocationLat currLocationLon =
   mkGetLocation merchantShortId rideId currLocationLat currLocationLon True
 
 postRideSyncMultiple ::

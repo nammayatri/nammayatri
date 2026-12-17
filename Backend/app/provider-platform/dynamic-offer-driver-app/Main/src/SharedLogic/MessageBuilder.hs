@@ -172,7 +172,7 @@ newtype WelcomeToPlatformMessageReq = WelcomeToPlatformMessageReq
 buildWelcomeToPlatformMessage :: (EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> WelcomeToPlatformMessageReq -> m (Maybe Text, SmsBody, Text, Maybe Text)
 buildWelcomeToPlatformMessage merchantOpCityId req = do
   merchantMessage <-
-    QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCityId DMM.WELCOME_TO_PLATFORM Nothing Nothing
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCityId DMM.WELCOME_TO_PLATFORM Nothing Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId (show DMM.WELCOME_TO_PLATFORM))
   let msg =
         merchantMessage.message
@@ -297,7 +297,7 @@ buildSOSAlertMessage merchantOperatingCityId req = do
       rideEndTimeParam = fromMaybe "time unknown" req.rideEndTime
       smsParams = if req.isRideEnded then [("userName", req.userName), ("rideEndTime", rideEndTimeParam)] else [("userName", req.userName), ("rideLink", req.rideLink)]
   merchantMessage <-
-    QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOperatingCityId messageKey Nothing Nothing
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOperatingCityId messageKey Nothing Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show messageKey))
   buildSendSmsReq merchantMessage smsParams
 
@@ -347,7 +347,7 @@ buildSendReceiptMessage merchantOperatingCityId req = do
   let referralLink = T.replace "{referralCode}" req.referralCode meterRideReferralLink
   shortReferralLink <- UrlShortner.generateShortUrl (UrlShortner.GenerateShortUrlReq referralLink Nothing Nothing Nothing (Just UrlShortner.METER_RIDE_REFERRAL_LINK) Nothing)
   merchantMessage <-
-    QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOperatingCityId DMM.SEND_FARE_RECEIPT_MESSAGE Nothing Nothing
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOperatingCityId DMM.SEND_FARE_RECEIPT_MESSAGE Nothing Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show DMM.SEND_FARE_RECEIPT_MESSAGE))
   let msg =
         merchantMessage.message

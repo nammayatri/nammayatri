@@ -38,6 +38,7 @@ import qualified Data.Aeson as A
 import Data.Ord (comparing)
 import qualified Data.Text as T
 import Kernel.Prelude
+import Kernel.Types.Common (HighPrecMoney)
 import qualified Lib.IncentiveJourney.Evaluation as Evaluation
 
 -- | Unit of mgAmountSlabs[].fromValue as sent by dashboard/UI.
@@ -177,7 +178,11 @@ data StreakRewardMeta = StreakRewardMeta
     includeExtraCharges :: Bool,
     -- | SWO fields may share this JSON; ignored for NetOff.
     serviceName :: Maybe Text,
-    waiveOffMode :: Maybe Text
+    waiveOffMode :: Maybe Text,
+    -- | Nudge-payout fields; ignored for NetOff / SWO.
+    payoutAmountPerKm :: Maybe HighPrecMoney,
+    bufferDistanceKm :: Maybe Double,
+    maxDeadKm :: Maybe Double
   }
   deriving (Eq, Show, Generic)
 
@@ -196,6 +201,9 @@ instance A.FromJSON StreakRewardMeta where
       <*> (o .:? "includeExtraCharges" A..!= False)
       <*> (o .:? "serviceName")
       <*> (o .:? "waiveOffMode")
+      <*> (o .:? "payoutAmountPerKm")
+      <*> (o .:? "bufferDistanceKm")
+      <*> (o .:? "maxDeadKm")
 
 instance A.ToJSON StreakRewardMeta where
   toJSON StreakRewardMeta {..} =
@@ -212,7 +220,10 @@ instance A.ToJSON StreakRewardMeta where
           Just ("considerExtraEarning" A..= considerExtraEarning),
           Just ("includeExtraCharges" A..= includeExtraCharges),
           ("serviceName" A..=) <$> serviceName,
-          ("waiveOffMode" A..=) <$> waiveOffMode
+          ("waiveOffMode" A..=) <$> waiveOffMode,
+          ("payoutAmountPerKm" A..=) <$> payoutAmountPerKm,
+          ("bufferDistanceKm" A..=) <$> bufferDistanceKm,
+          ("maxDeadKm" A..=) <$> maxDeadKm
         ]
 
 -- | Slabs with fromValue expressed in minutes for comparison to onlineMinutes.
@@ -305,7 +316,10 @@ emptyStreakMeta =
       considerExtraEarning = True,
       includeExtraCharges = False,
       serviceName = Nothing,
-      waiveOffMode = Nothing
+      waiveOffMode = Nothing,
+      payoutAmountPerKm = Nothing,
+      bufferDistanceKm = Nothing,
+      maxDeadKm = Nothing
     }
 
 -- | NetOff ride earnings for a CJM: toll always kept; parking only when includeExtraCharges.

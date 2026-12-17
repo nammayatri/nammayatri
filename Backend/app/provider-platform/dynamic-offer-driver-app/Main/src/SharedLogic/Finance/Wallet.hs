@@ -108,6 +108,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
     walletReferenceNudgePayout,
+    walletReferenceOfferAmount,
     walletCreditRefs,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
@@ -311,7 +312,7 @@ walletReferencePaymentChargeTaxPaidByCustomer taxRegime = case taxRegime of
   Tax.GST -> "PaymentChargeGstPaidByCustomer"
 
 walletReferenceDriverCancellationCharges :: Text
-walletReferenceDriverCancellationCharges = "DriverCancellationCharges"
+walletReferenceDriverCancellationCharges = "CustomerCancellationBonus"
 
 walletReferenceCustomerCancellationCharges :: Text
 walletReferenceCustomerCancellationCharges = "CustomerCancellationCharges"
@@ -396,7 +397,11 @@ walletReferenceIncentiveBonus :: Text
 walletReferenceIncentiveBonus = "IncentiveBonus"
 
 walletReferenceNudgePayout :: Text
-walletReferenceNudgePayout = "NudgePayout"
+walletReferenceNudgePayout = "HotspotTravelBonus"
+
+-- | A cash ride's manual fixed-price offer amount: pending from ride end until ops approve its payout.
+walletReferenceOfferAmount :: Text
+walletReferenceOfferAmount = "OfferAmount"
 
 -- Per-component refund refTypes. Same string values as the BAP side
 -- (SharedLogic.Finance.RidePayment) so cap/settlement reconcile across BAP+BPP.
@@ -498,6 +503,7 @@ walletCreditRefs =
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
     walletReferenceNudgePayout,
+    walletReferenceOfferAmount,
     walletReferenceTips,
     walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,
@@ -515,9 +521,9 @@ walletCreditRefs =
 --   instead of waiting for the payout cut-off. A TDS reimbursement refunds tax the owner
 --   already paid. Matched only among the owner's own wallet entries, so the platform-side
 --   entry that shares the "TDSReimbursement" reference type (Prepaid.creditPrepaidBalance) is
---   never picked up.
+--   never picked up. An offer amount settles only when ops approve its payout, which pays it at once.
 alwaysRedeemableWalletRefs :: [Text]
-alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType]
+alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType, walletReferenceOfferAmount]
 
 -- | Reference types for entries that represent merchant-to-driver transfers
 --   (amounts funded by the merchant, not by the rider's payment).

@@ -233,6 +233,7 @@ instance YTH.GenericDefaults DDVC.FieldInfo where
           DDVC.dropdownValues = Just ["defaultText"],
           DDVC.fields = Nothing,
           DDVC.isMandatory = True,
+          DDVC.isUnique = Just False,
           DDVC.name = "defaultText",
           DDVC.placeholder = Just "defaultText",
           DDVC.regexValidation = Just "defaultText",
@@ -1307,7 +1308,7 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       cfg :: DTPN.MerchantPushNotification <- parseConfigData req.configData
       -- Upsert on the runtime lookup slot (city + key + language + tripCategory +
       -- subCategory): a second create for the same slot would insert a duplicate row
-      -- that findMatchingMerchantPN resolves arbitrarily. Updating in place (id
+      -- that findMatchingMerchantPNByKey resolves arbitrarily. Updating in place (id
       -- preserved) is also the dashboard's only edit path for PN content.
       existingRows <- SQMPN.findAllByMerchantOpCityIdAndMessageKey cfg.merchantOperatingCityId cfg.key
       let sameSlot r = r.language == cfg.language && r.tripCategory == cfg.tripCategory && r.fcmSubCategory == cfg.fcmSubCategory
@@ -1324,7 +1325,7 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       invalidateConfigInMem LYT.MerchantServiceUsageConfigDriver
     LYT.DocumentVerificationConfig -> do
       cfg :: DDVC.DocumentVerificationConfig <- parseConfigData req.configData
-      SQDVC.create cfg
+      SQDVC.create cfg {DDVC.permitType = Just (fromMaybe DDVC.NONE cfg.permitType)}
       invalidateConfigInMem LYT.DocumentVerificationConfig
       invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
     LYT.GoHomeConfig -> do

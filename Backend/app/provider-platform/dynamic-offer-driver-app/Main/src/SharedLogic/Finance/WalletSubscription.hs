@@ -49,8 +49,8 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Finance hiding (runFinance)
-import Lib.Finance.Invoice.Email (currencySymbol)
 import qualified Lib.Finance.FinanceM as FinanceCtx (FinanceCtx (..))
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import qualified SharedLogic.Finance.PostpaidFeeInvoice as PostpaidFeeInvoice

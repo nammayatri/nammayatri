@@ -21,6 +21,7 @@ module Lib.DriverCoins.Coins
     getExpirationSeconds,
     incrementValidRideCount,
     incrementOTPValidRideCount,
+    incrementSpotRideCount,
     incrementScopedValidRideCount,
     incrementScopedValidRideCounts,
     getScopedValidRideCount,
@@ -54,6 +55,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MonetaryRewardConfig as DWC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DR
+import Domain.Types.TranslationKey (storedText)
 import qualified Domain.Types.TranslationKeys as TK
 import Domain.Types.TransporterConfig
 import Domain.Types.VehicleCategory as DTV
@@ -243,7 +245,7 @@ driverCoinsEvent driverId mbDriver merchantId merchantOpCityId eventType entityI
                 SL.Drop slId -> mbRideDropSpecialLocationId == Just slId.getId
                 SL.PickupDrop pickupSlId dropSlId _ -> mbRidePickupSpecialLocationId == Just pickupSlId.getId && mbRideDropSpecialLocationId == Just dropSlId.getId
                 SL.Default -> False
-              DCT.SpotRideCompleted ->
+              DCT.SpotRideCompleted _ ->
                 case eventType of
                   DCT.EndRide {tripCategoryType = DCT.OTPRideTrip, isSpotDerived = True} -> True
                   _ -> False
@@ -517,10 +519,11 @@ hEndRide driverId merchantId merchantOpCityId isDisabled coinsRewardedOnGoldTier
         [ pure goldTierRide
         ]
         awardCoins
-    DCT.SpotRideCompleted -> do
-      logInfo $ "SpotRideCompleted awarding driverId=" <> driverId.getId <> " rideId=" <> show entityId <> " coins=" <> show numCoins
+    DCT.SpotRideCompleted a -> do
+      spotRideCount <- fromMaybe 0 <$> getSpotRideCountByDriverIdKey driverId
+      logInfo $ "SpotRideCompleted check driverId=" <> driverId.getId <> " rideId=" <> show entityId <> " count=" <> show spotRideCount <> " threshold=" <> show a
       runActionWhenValidConditions
-        []
+        [pure (spotRideCount == a)]
         awardCoins
     DCT.MetroRideCompleted mRideType maybeCount -> do
       metroRideCount <- fromMaybe 0 <$> getMetroRideCountByDriverIdKey driverId mRideType
@@ -660,7 +663,7 @@ awardJourneyMilestoneCoins driverId merchantId merchantOpCityId journeyName mbex
     entityId
     vehCategory
     mbServiceTierType
-    (Just "Campaign bonus")
+    (Just (TK.coinLabelText TK.CampaignBonus))
 
 -- This function is to be removed after next apk deployment
 sendCoinsNotificationV3 :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFlowEnv r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> Int -> DCT.DriverCoinsFunctionType -> m ()
@@ -668,7 +671,7 @@ sendCoinsNotificationV3 merchantOpCityId driverId coinsValue (DCT.MetroRideCompl
   B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
     let language = fromMaybe L.ENGLISH driver.language
         entityData = Notify.CoinsNotificationData {coins = coinsValue, event = DCT.MetroRideCompleted metroRideType Nothing}
-     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_MetroMessage metroRideType) >>= processMessage driver entityData
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_MetroMessage metroRideType)) >>= processMessage driver entityData
   where
     processMessage driver entityData mbCoinsMessage =
       case mbCoinsMessage of
@@ -685,7 +688,7 @@ sendCoinsNotificationV2 :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFl
 sendCoinsNotificationV2 merchantOpCityId driverId amount coinsValue (DCT.BulkUploadFunctionV2 messageKey) = do
   B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
     let language = fromMaybe L.ENGLISH driver.language
-     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message messageKey) >>= processMessage driver amount
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message messageKey)) >>= processMessage driver amount
   where
     processMessage driver amount' mbCoinsMessage =
       case mbCoinsMessage of
@@ -706,7 +709,7 @@ sendCoinsNotification merchantOpCityId driverId coinsValue eventFunction =
     let language = fromMaybe L.ENGLISH driver.language
         queryType = if coinsValue > 0 then CoinAdded else CoinSubtracted
         entityData = Notify.CoinsNotificationData {coins = coinsValue, event = eventFunction}
-     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message queryType) >>= processMessage driver entityData
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message queryType)) >>= processMessage driver entityData
   where
     processMessage driver entityData mbCoinsMessage =
       case mbCoinsMessage of
@@ -888,6 +891,24 @@ incrementOTPValidRideCount driverId expirationPeriod incrementValue = do
   case otpValidRideCountKeyExists of
     Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkOTPValidRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
     Nothing -> setOTPValidRideCountByDriverIdKey driverId expirationPeriod incrementValue
+
+mkSpotRideCountByDriverIdKey :: Id DP.Person -> Text
+mkSpotRideCountByDriverIdKey driverId = "DriverSpotRideCount:DriverId:" <> driverId.getId
+
+getSpotRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> m (Maybe Int)
+getSpotRideCountByDriverIdKey driverId = Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkSpotRideCountByDriverIdKey driverId)
+
+setSpotRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+setSpotRideCountByDriverIdKey driverId expirationPeriod count = do
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkSpotRideCountByDriverIdKey driverId) (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkSpotRideCountByDriverIdKey driverId) expirationPeriod
+
+incrementSpotRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+incrementSpotRideCount driverId expirationPeriod incrementValue = do
+  spotRideCountKeyExists <- getSpotRideCountByDriverIdKey driverId
+  case spotRideCountKeyExists of
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkSpotRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
+    Nothing -> setSpotRideCountByDriverIdKey driverId expirationPeriod incrementValue
 
 incrementOTPValidRideCountInWindow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
 incrementOTPValidRideCountInWindow driverId windowKey expirationPeriod incrementValue = do

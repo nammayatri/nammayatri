@@ -48,6 +48,7 @@ data ShuttleInterest = ShuttleInterest
     pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
     previousForm :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    startDate :: Kernel.Prelude.Maybe Data.Time.Day,
     stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -57,7 +58,8 @@ data ShuttleInterest = ShuttleInterest
     stopReviewedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
-    updatedAt :: Data.Time.UTCTime
+    updatedAt :: Data.Time.UTCTime,
+    vehiclePreference :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

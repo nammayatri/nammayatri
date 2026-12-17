@@ -70,6 +70,7 @@ import qualified Domain.Types.DriverInformation as DriverInfo
 import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.Extra.Plan as DEP
 import qualified Domain.Types.IntegratedBPPConfig as Fields
+import Domain.Types.Lockable (lockable)
 import qualified Domain.Types.Merchant as DO
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
@@ -629,12 +630,12 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             canDowngradeToSedan = transporterConfig.canDowngradeToSedan,
             canDowngradeToHatchback = transporterConfig.canDowngradeToHatchback,
             canDowngradeToTaxi = transporterConfig.canDowngradeToTaxi,
-            canSwitchToRental = transporterConfig.canSwitchToRental,
-            canSwitchToInterCity = transporterConfig.canSwitchToInterCity,
+            canSwitchToRental = lockable transporterConfig.canSwitchToRental,
+            canSwitchToInterCity = lockable transporterConfig.canSwitchToInterCity,
             enableForAirport = DriverInfo.ENABLED,
             airportBlockExpiryTime = Nothing,
-            canSwitchToIntraCity = True,
-            enableCashRide = Just True,
+            canSwitchToIntraCity = lockable True,
+            enableCashRide = lockable (Just True),
             aadhaarVerified = False,
             blockedReason = Nothing,
             blockExpiryTime = Nothing,

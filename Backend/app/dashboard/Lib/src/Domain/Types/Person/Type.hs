@@ -65,6 +65,13 @@ data PersonE e = Person
     -- a TOTP authenticator app (enrolment recorded by secretKey); MOBILE_OTP sends a code to the
     -- registered mobile number. Changed only by a SUPER_ADMIN (Registration.setTwoFaMode, by email).
     twoFaMode :: DRole.TwoFaMode,
+    -- | Whether this person may hold several concurrent dashboard sessions. When True, login keeps
+    -- any existing tokens (a new session is added alongside) and logout ends only the current token;
+    -- when False/Nothing the person is single-session (login wipes old tokens, logout wipes all).
+    -- Replaces the old role-based 'allowsMultiSession' policy with a per-person flag. Currently set
+    -- only at person creation (Just True for fleet owners, Nothing otherwise); there is no update
+    -- endpoint yet. Nothing on rows that predate the column (treated as single-session).
+    allowMultiSession :: Maybe Bool,
     tokenNo :: Maybe (EncryptedHashedField e Text),
     vpa :: Maybe (EncryptedHashedField e Text)
   }

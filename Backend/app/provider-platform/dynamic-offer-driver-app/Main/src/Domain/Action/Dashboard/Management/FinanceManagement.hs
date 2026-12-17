@@ -109,6 +109,7 @@ import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerEntryExt
 import qualified Lib.Finance.Storage.Queries.PgPaymentSettlementReportExtra as QPgPaymentSettlementReport
 import qualified Lib.Finance.Storage.Queries.ReconciliationEntryExtra as QReconEntryExtra
 import qualified Lib.Finance.Storage.Queries.SapJournalEntry as QSJE
+import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
 import qualified Lib.Payment.Domain.Types.PaymentOrder as PaymentOrder
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as PaymentTransaction
 import qualified Lib.Payment.Domain.Types.Refunds as PaymentRefund
@@ -165,13 +166,14 @@ mkPageOffset = max 0 . fromMaybe 0
 subscriptionPurchaseIdFromReconEntry :: ReconciliationEntry.ReconciliationEntry -> Maybe Text
 subscriptionPurchaseIdFromReconEntry entry = entry.entityId <|> entry.sourceRecordId
 
+-- | Source is the PG settlement (external), target the subscription purchase (system).
 pgPaymentVsSubscriptionMismatchCategory :: ReconciliationEntry.ReconciliationEntry -> Maybe Text
 pgPaymentVsSubscriptionMismatchCategory entry = case entry.reconStatus of
   ReconT.MATCHED -> Just "Matched"
-  ReconT.MISSING_IN_TARGET -> Just "Missing in Pg Payment Settlement Report"
-  ReconT.MISSING_IN_SOURCE -> Just "Missing in Subscription Purchase"
-  ReconT.HIGHER_IN_TARGET -> Just "Overpaid"
-  ReconT.LOWER_IN_TARGET -> Just "Underpaid"
+  ReconT.MISSING_IN_TARGET -> Just "Missing in Subscription Purchase"
+  ReconT.MISSING_IN_SOURCE -> Just "Missing in Pg Payment Settlement Report"
+  ReconT.HIGHER_IN_TARGET -> Just "Underpaid"
+  ReconT.LOWER_IN_TARGET -> Just "Overpaid"
   ReconT.AWAITING_SETTLEMENT -> Just "Awaiting Settlement"
 
 purchaseVsTxnMismatchCategory :: ReconciliationEntry.ReconciliationEntry -> Maybe Text
@@ -343,9 +345,25 @@ getFinanceManagementSubscriptionPurchaseList merchantShortId opCity mbAmountMax 
       merchantOpCity <- CQMOC.findById subscription.merchantOperatingCityId
       let planGeography = merchantOpCity <&> (.city) <&> show
 
-      -- Get GST details from indirect tax transaction
+      -- Get GST details from indirect tax transaction. Summarise across all
+      -- Subscription-type ITT rows (each row now carries only a scaled slice
+      -- of the invoice-level breakdown). Keep only rows belonging to an
+      -- active (non-Voided, non-Cancelled) invoice so a prior regenerated or
+      -- cancelled subscription invoice doesn't double-count into the summary.
+      -- Prepaid subscription invoices are written with invoice.referenceId =
+      -- Nothing (SharedLogic/Finance/Prepaid.hs), so we can't resolve them
+      -- via the subscription id; look each up by invoice_number from the ITT
+      -- rows instead.
       indirectTaxTxns <- QIndirectTax.findByReferenceId subscription.id.getId
-      let mbSubscriptionTxn = listToMaybe $ filter (\txn -> txn.transactionType == IndirectTax.Subscription) indirectTaxTxns
+      let txnInvoiceNums = nub $ mapMaybe (.invoiceNumber) indirectTaxTxns
+      subscriptionInvoices <- QFinanceInvoiceExtra.findByNumbers txnInvoiceNums
+      let activeInvoiceNums = [inv.invoiceNumber | inv <- subscriptionInvoices, inv.status `notElem` [FinanceInvoice.Voided, FinanceInvoice.Cancelled]]
+          isFromActive mbNum = maybe False (`elem` activeInvoiceNums) mbNum
+          mbSubscriptionTxn =
+            summariseInvoiceTaxTxns $
+              filter
+                (\txn -> txn.transactionType == IndirectTax.Subscription && isFromActive txn.invoiceNumber)
+                indirectTaxTxns
 
       -- Financials from Plan table (as per Excel)
       let baseAmount = Just $ getPlanAmount plan.planBaseAmount
@@ -616,11 +634,13 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
       linkedInvoices <- forM linkedGroups $ \(linkedType, linked) -> do
         linkedItems <- mapM (buildInvoiceItem []) linked
         pure API.LinkedInvoices {invoiceType = linkedType, invoices = linkedItems}
-      -- Get GST details from indirect tax transaction
+      -- Get GST details from indirect tax transaction. Summarise across all
+      -- rows for this invoice — each row carries only a scaled slice of the
+      -- invoice-level breakdown, so picking one would be a partial amount.
       indirectTaxTxns <- QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
 
-      let (taxableValue, gstRate, gstAmount, cgstAmount, sgstAmount, igstAmount, gstinOfParty, sacCode, mbTaxRate, mbIssuedToTaxNo, mbIssuedByTaxNo) = case indirectTaxTxns of
-            (txn : _) ->
+      let (taxableValue, gstRate, gstAmount, cgstAmount, sgstAmount, igstAmount, gstinOfParty, sacCode, mbTaxRate, mbIssuedToTaxNo, mbIssuedByTaxNo) = case summariseInvoiceTaxTxns indirectTaxTxns of
+            Just txn ->
               ( Just txn.taxableValue,
                 Just txn.gstRate,
                 Just txn.totalGstAmount,
@@ -633,7 +653,7 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
                 txn.issuedToTaxNo,
                 txn.issuedByTaxNo
               )
-            _ -> (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
+            Nothing -> (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
 
       -- Get TDS details from direct tax transaction by invoiceNumber
       directTaxTxns <- QDirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
@@ -934,7 +954,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 -- ── Timestamps ────────────────────────────────────
                 timestamp = Just entry.timestamp,
                 transactionDate = entry.transactionDate,
-                settlementDate = entry.settlementDate,
+                -- PG settlement recipes carry the settlement file's date in the source meta.
+                settlementDate = entry.settlementDate <|> metaField meta "settlementDate",
                 -- ── Settlement context ────────────────────────────
                 settlementId = entry.settlementId,
                 settlementMode = entry.settlementMode,
@@ -1003,6 +1024,15 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 { API.subscriptionPurchaseId = entry.entityId,
                   API.purchaseTimestamp = metaField meta "purchaseTimestamp",
                   API.purchaseStatus = metaField meta "purchaseStatus"
+                }
+            -- The transaction date is the PG report's; the subscription amounts come with the target.
+            (ReconT.PG_PAYMENT_SETTLEMENT, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.subscriptionPurchaseId = entry.entityId,
+                  API.transactionDate = metaField meta "txnDate",
+                  API.subscriptionAmountExclGst = metaField targetSide "subscriptionAmountExclGst",
+                  API.gstOnSubscription = metaField targetSide "gstOnSubscription",
+                  API.totalTransactionAmount = metaField targetSide "totalTransactionAmount"
                 }
             _ -> baseEntry
 
@@ -2001,7 +2031,10 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
     res <- withTryCatch ("renderInvoice:" <> inv.invoiceNumber) $ do
       let items = parseLineItems inv.lineItems
       taxTxns <- QIndirectTax.findByInvoiceNumber (Just inv.invoiceNumber)
-      let mbTaxTxn = Kernel.Prelude.listToMaybe taxTxns
+      -- Summarise across all ITT rows for the invoice; a single row only
+      -- carries a scaled slice of cgst/sgst/igst and a per-component
+      -- taxable_value after the invoice service's per-entry allocation.
+      let mbTaxTxn = summariseInvoiceTaxTxns taxTxns
       (mbPayType, mbBrand, mbLast4) <- case inv.entityReferenceId of
         Just orderId -> do
           txns <- HQPaymentTransaction.findAllByOrderId (Id orderId)
@@ -2263,16 +2296,19 @@ buildTdsReimbursementRequest merchantShortId opCity requestorId req = do
 
   forM_ invoicesWithLines $ \(line, invoice) -> do
     indirectTaxTxns <- QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
-    forM_ indirectTaxTxns $ \txn ->
-      unless (abs (invoice.subtotal - txn.taxableValue) <= roundingTolerance) $
-        throwError
-          ( InvalidRequest $
-              "Base value mismatch for invoice " <> line.invoiceId.getId <> ": invoice subtotal ("
-                <> show invoice.subtotal
-                <> ") does not match its indirect tax taxable value ("
-                <> show txn.taxableValue
-                <> ")"
-          )
+    -- Invoice-level taxable base is the SUM of ITT rows' taxable_values (each
+    -- row now stores per-component base; summing recovers the invoice's taxed
+    -- subtotal). Single-entry invoices also work — the sum is just one row.
+    let invoiceTaxableFromItt = Kernel.Prelude.sum $ map (.taxableValue) indirectTaxTxns
+    unless (null indirectTaxTxns || abs (invoice.subtotal - invoiceTaxableFromItt) <= roundingTolerance) $
+      throwError
+        ( InvalidRequest $
+            "Base value mismatch for invoice " <> line.invoiceId.getId <> ": invoice subtotal ("
+              <> show invoice.subtotal
+              <> ") does not match sum of indirect tax taxable values ("
+              <> show invoiceTaxableFromItt
+              <> ")"
+        )
 
     let expectedTdsAmount = invoice.subtotal * realToFrac req.tdsRate / 100
     when (abs (line.tdsAmount - expectedTdsAmount) > roundingTolerance) $
@@ -2553,7 +2589,13 @@ buildInvoiceLinesByMapping mappings = do
   invoices <- QFinanceInvoiceExtra.findByIds (map (.invoiceId) mappings)
   let invoiceById = HM.fromList [(invoice.id.getId, invoice) | invoice <- invoices]
   indirectTaxTxns <- QIndirectTaxExtra.findByInvoiceNumbers (map (.invoiceNumber) invoices)
-  let indirectTaxByInvoiceNumber = HM.fromListWith (\_new existing -> existing) [(invoiceNumber, txn) | txn <- indirectTaxTxns, Just invoiceNumber <- [txn.invoiceNumber]]
+  -- Group all ITT rows by invoice_number, then summarise each group into one
+  -- invoice-level synthesised row — each real row now stores only a scaled
+  -- slice of cgst/sgst/igst and a per-component taxable_value.
+  let txnsByInvoiceNumber =
+        HM.fromListWith (<>) [(invoiceNumber, [txn]) | txn <- indirectTaxTxns, Just invoiceNumber <- [txn.invoiceNumber]]
+      indirectTaxByInvoiceNumber =
+        HM.mapMaybe summariseInvoiceTaxTxns txnsByInvoiceNumber
   forM mappings $ \mapping -> do
     mbLine <- forM (HM.lookup mapping.invoiceId.getId invoiceById) $ \invoice -> do
       (baseValue, gst) <- case HM.lookup invoice.invoiceNumber indirectTaxByInvoiceNumber of

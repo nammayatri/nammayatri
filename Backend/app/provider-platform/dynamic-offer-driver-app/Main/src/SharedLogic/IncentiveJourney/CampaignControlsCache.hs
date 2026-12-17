@@ -33,6 +33,7 @@ import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourney as QJourney
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestone as QMilestone
+import qualified Lib.IncentiveJourney.Streak as Streak
 import Storage.Beam.IncentiveJourney ()
 
 data CampaignControls = CampaignControls
@@ -48,12 +49,17 @@ data CampaignControls = CampaignControls
     -- | For period-scoped ij:bm keys (Day:… / Week:… / Month:…).
     journeyType :: DIJ.IncentiveJourneyType,
     campaignStartDate :: UTCTime,
+    -- | Exclusive end (startDate + streakRange periods).
+    campaignEndDate :: UTCTime,
     allowCancellationByDriver :: Bool,
     cancelEnableIn :: Mg.ControlFeatureEnableIn,
     autoAssign :: Maybe A.Value,
     autoAssignEnableIn :: Mg.ControlFeatureEnableIn,
     poolingPriority :: Maybe A.Value,
-    poolingEnableIn :: Mg.ControlFeatureEnableIn
+    poolingEnableIn :: Mg.ControlFeatureEnableIn,
+    preferencePolicy :: Maybe A.Value,
+    preferencePolicyEnableIn :: Mg.ControlFeatureEnableIn,
+    showAssuredLabel :: Bool
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
@@ -113,10 +119,14 @@ toControls cjm milestones journeyType =
           trackBehaviorMetrics = any CampaignTag.isBehaviorRelatedMilestone milestones,
           journeyType = journeyType,
           campaignStartDate = cjm.startDate,
+          campaignEndDate = Streak.computeStreakEndDate cjm.startDate cjm.streakRange journeyType,
           allowCancellationByDriver = parsed.allowCancellationByDriver,
           cancelEnableIn = parsed.cancelEnableIn,
           autoAssign = parsed.autoAssign,
           autoAssignEnableIn = parsed.autoAssignEnableIn,
           poolingPriority = parsed.poolingPriority,
-          poolingEnableIn = parsed.poolingEnableIn
+          poolingEnableIn = parsed.poolingEnableIn,
+          preferencePolicy = parsed.preferencePolicy,
+          preferencePolicyEnableIn = parsed.preferencePolicyEnableIn,
+          showAssuredLabel = parsed.showAssuredLabel
         }

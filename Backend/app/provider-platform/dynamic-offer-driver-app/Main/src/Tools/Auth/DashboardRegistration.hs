@@ -28,7 +28,6 @@ module Tools.Auth.DashboardRegistration
     fleetLoginDashboardPersonId,
     assertFleetLoginRole,
     resolveDashboardAccessType,
-    personAllowsMultiSession,
     createFleetOwnerDashboardPerson,
     markDashboardPersonVerifiedOnOnboarding,
     adminApprovalRequiredForDriver,
@@ -115,9 +114,9 @@ issueFleetOwnerAuthToken merchantShortId opCity mobileNumber mobileCountryCode =
   merchant <- merchantByShortId merchantShortId
   unless (opCity `elem` merchant.supportedOperatingCities) $
     throwError (InvalidRequest "Invalid request city is not supported by Merchant")
-  -- Fleet owners are allowed concurrent logins from multiple places; every other
-  -- dashboard role stays single-session.
-  token <- DRegistration.generateToken (DDashboardRole.allowsMultiSession accessType) person.id
+  -- Persons flagged allowMultiSession keep concurrent logins from multiple places; everyone
+  -- else stays single-session (the new token wipes any existing ones).
+  token <- DRegistration.generateToken (fromMaybe False person.allowMultiSession) person.id
   when
     ( person.verified /= Just True
         && merchant.verifyFleetWhileLogin == Just True
@@ -159,11 +158,6 @@ assertFleetLoginAccessType accessType =
 assertFleetLoginRole :: BeamFlow m r => DDashboardPerson.Person -> m ()
 assertFleetLoginRole person = resolveDashboardAccessType person >>= assertFleetLoginAccessType
 
--- | Whether a person may hold several concurrent sessions, resolving their
--- access type first. Uses the shared 'DDashboardRole.allowsMultiSession' policy.
-personAllowsMultiSession :: BeamFlow m r => DDashboardPerson.Person -> m Bool
-personAllowsMultiSession person = DDashboardRole.allowsMultiSession <$> resolveDashboardAccessType person
-
 -- | Create the dashboard-side fleet owner, mirroring
 -- @createFleetOwnerDashboardOnly@ as provider-dashboard called it after the
 -- application server allocated the person id.
@@ -197,7 +191,7 @@ createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountr
             city = Just opCity,
             email = Nothing
           }
-  DRegistration.createFleetOwnerDashboardOnly fleetOwnerRole merchant req (Id personId)
+  void $ DRegistration.createFleetOwnerDashboardOnly fleetOwnerRole merchant req (Id personId)
 
 -- | Whether the merchant still needs an admin to approve this fleet owner.
 --

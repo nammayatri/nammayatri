@@ -1115,6 +1115,7 @@ TransporterConfig:
       avgSpeedKmph: Maybe Double
       maxHoldsPerDriver: Int
       enableScheduledRideActivationChecks: Maybe Bool
+      activationCheckTripCategories: Maybe [Text]
       driverActivationWindow: Maybe Seconds
       scheduledRideVisibilityStages: Maybe [ScheduledRideVisibilityStage]
       enableScheduledRidePenaltyOrReward: Maybe Bool
@@ -1648,10 +1649,12 @@ TransporterConfig:
     enableScheduleReallocation: Maybe Bool
     enableBppReallocation: Maybe Bool # when True, the BPP owns reallocation for ALL rides (ad-hoc + scheduled) regardless of the BAP's isReallocationEnabled flag; Nothing/False = today's BAP-gated behaviour
     enableCoinsToDirectPayout: Maybe Bool
+    enableBlacklistDriverOnRating: Maybe Bool # when True, a rating submission flagged shouldBlacklistDriver actually blacklists the driver for that rider; Nothing/False = flag is ignored
     airportEntryFeeEnabled: Maybe Bool
     airportEntryFeeCheckAtStartRide: Maybe Bool
     minBaseFare: Maybe HighPrecMoney
     allowFarePolicyUpdateBelowMinBaseFare: Maybe Bool
+    showGrossFares: Maybe Bool
     enableDirectWalletIncentives: Maybe Bool
     driverSearchBlacklistDurationSeconds: Maybe Seconds
     driverLocationStalenessThresholdSeconds: Maybe Seconds
@@ -1685,7 +1688,6 @@ TransporterConfig:
     supportedMapProviders: "Maybe [MapProvider]" # Merchant-level allowlist constraining driver-selectable map providers; Nothing = allow all.
     blockDriverOwnRCForFleetDrivers: Maybe Bool # When True, fleet-linked drivers cannot onboard/activate their own (non-fleet) RC
     lookingForFleetSupported: Maybe Bool # When True, a fleet driver whose last fleet link ends stays a fleet driver (looking for a fleet); otherwise becomes self-employed
-    allowFleetToLinkIndividualDriver: Maybe Bool # When True, a fleet owner or operator can make an individual (self-employed) driver a fleet driver; otherwise only an admin can
     overrideOperatorDriverJoiningWithDeepLink: Maybe Bool
     mandateEmailVerification: Maybe Bool
     forceDirectCalling: Maybe Bool
@@ -2769,6 +2771,7 @@ ScheduledPayoutConfig:
     bulkStatusCheckIntervalMinutes: Maybe Int
     # Most batches one status-check run takes (1..500); the rest go in the next run. Absent: 50.
     bulkStatusCheckBatchLimit: Maybe Int
+    payoutRetryIntervalMinutes: Maybe Int
     createdAt: UTCTime
     updatedAt: UTCTime
   constraints:

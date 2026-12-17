@@ -53,12 +53,10 @@ module Lib.Payment.Domain.Action
     segmentOfferListService,
     listDomainOffers,
     listDomainOffersWithBasket,
+    RiderAppVersion (..),
+    passesMinAppVersion,
+    isVersionText,
     splitOfferRespByProduct,
-    createWalletService,
-    walletPostingService,
-    walletBalanceService,
-    walletReversalService,
-    walletVerifyTxnService,
     -- Unified payment service (replaces createPaymentIntentService + createOrderService for new callers)
     CreatePaymentServiceReq (..),
     CreatePaymentServiceResp (..),
@@ -87,6 +85,7 @@ where
 
 import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
+import Data.Char (isDigit)
 import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -108,14 +107,12 @@ import qualified Kernel.External.Payout.Interface.Types as Payout
 import qualified Kernel.External.Payout.Juspay.Types as Juspay
 import qualified Kernel.External.Payout.Juspay.Types.Payout as JuspayPayout
 import qualified Kernel.External.Payout.Types as Payout
-import qualified Kernel.External.Wallet as Wallet
--- import qualified Tools.Wallet as TWallet
-
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto as Esq hiding (Value, isNothing)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error
 import Kernel.Types.Id
+import Kernel.Types.Version (DeviceType (..), Version, textToVersion)
 import Kernel.Utils.Common
 import qualified Kernel.Utils.Text as TU
 import qualified Lib.Finance.Core.Types as Finance
@@ -135,7 +132,6 @@ import qualified Lib.Payment.Domain.Types.PayoutTransaction as PT
 import qualified Lib.Payment.Domain.Types.PersonDailyOfferStats as DPersonDailyOfferStats
 import Lib.Payment.Domain.Types.Refunds (Refunds (..))
 import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, paymentSupportReferences)
-import qualified Lib.Payment.Domain.Types.WalletRewardPosting as DWalletRewardPosting
 import qualified Lib.Payment.Offer.Counters as Counters
 import Lib.Payment.PGFee (PGFeeConfig (..), PGFeeResult (..), PGFeeType (..), recordPGFeeLedgerEntries)
 import qualified Lib.Payment.Payout.RequestStatus as RequestStatus
@@ -179,7 +175,6 @@ data PaymentStatusResp
         domainEntityId :: Maybe Text,
         amount :: HighPrecMoney,
         validTill :: Maybe UTCTime,
-        orderLoyaltyInfo :: Maybe Payment.LoyaltyInfo,
         supportReferences :: Maybe SupportReferences
       }
   | MandatePaymentStatus
@@ -204,10 +199,6 @@ data PaymentStatusResp
         responseCode :: Maybe Text,
         responseMessage :: Maybe Text,
         notificationId :: Text
-      }
-  | WalletPaymentStatusResp
-      { walletStatus :: Maybe DWalletRewardPosting.WalletPostingStatus,
-        walletPostingId :: Maybe (Id DWalletRewardPosting.WalletRewardPosting)
       }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -862,12 +853,11 @@ createOrderService ::
   Bool ->
   Payment.CreateOrderReq ->
   (Payment.CreateOrderReq -> m Payment.CreateOrderResp) ->
-  Maybe (Wallet.CreateWalletReq -> m Wallet.CreateWalletResp) ->
   Bool ->
   Maybe Text ->
   Bool ->
   m (Maybe Payment.CreateOrderResp)
-createOrderService merchantId mbMerchantOpCityId personId mbPaymentOrderValidity mbEntityName paymentServiceType isTestTransaction createOrderRequest createOrderCall _mbCreateWalletCall _isMockPayment mbGroupId skipCreateOrderCall = do
+createOrderService merchantId mbMerchantOpCityId personId mbPaymentOrderValidity mbEntityName paymentServiceType isTestTransaction createOrderRequest createOrderCall _isMockPayment mbGroupId skipCreateOrderCall = do
   logInfo $ "CreateOrderService: skipCreateOrderCall-" <> show skipCreateOrderCall
   let updatedOrderShortId = updateShortId (Just paymentServiceType) isTestTransaction createOrderRequest.orderShortId
       createOrderReq = createOrderRequest {CreateOrderReq.orderShortId = updatedOrderShortId}
@@ -1408,11 +1398,12 @@ listDomainOffersWithBasket ::
   Currency ->
   (Text -> Maybe Value) -> -- domain context for a productId
   Maybe Counters.OfferRiderContext ->
+  Maybe RiderAppVersion -> -- checked against each offer's minAppVersions; Nothing skips the check
   Maybe (Text, [Text]) -> -- (offer id, charge codes): the charges a fixed-price offer includes, as fixed by the caller at booking
   m [(Text, PInterface.OfferListResp)]
-listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider mbFixedIncludedCharges = do
+listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider mbRiderAppVersion mbFixedIncludedCharges = do
   now <- getCurrentTime
-  activeOffers <- map withFixedIncludedCharges . filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
+  activeOffers <- map withFixedIncludedCharges . filter passesAppVersion . filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
   passedIdsByProduct <-
     forM products $ \(productId, _, _) ->
       fmap catMaybes . forM activeOffers $ \offer -> do
@@ -1426,9 +1417,49 @@ listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency
         let eligible = filter (\(offer, _) -> offer.id `elem` passedIds) withinLimit
     ]
   where
+    passesAppVersion offer = case (mbRiderAppVersion, offer.minAppVersions) of
+      (Just riderAppVersion, Just minAppVersions) -> passesMinAppVersion riderAppVersion minAppVersions
+      _ -> True
     withFixedIncludedCharges offer = case mbFixedIncludedCharges of
       Just (offerId, includedCharges) | offerId == offer.id.getId && offer.discountType == DOffer.FIXED_PRICE -> offer {DOffer.fixedPriceIncludedCharges = Just includedCharges}
       _ -> offer
+
+-- | The rider's app as last reported in the request headers.
+data RiderAppVersion = RiderAppVersion
+  { osType :: Maybe DeviceType,
+    sdkVersion :: Maybe Version,
+    bundleVersion :: Maybe Version
+  }
+  deriving (Show)
+
+data Cutoff = NoCutoff | Cutoff Version Version | MalformedCutoff
+
+-- | SDK decides first and the bundle only breaks a tie; equal versions pass.
+--   A missing rider OS or version, or a malformed cutoff, withholds the offer.
+passesMinAppVersion :: RiderAppVersion -> DOffer.MinAppVersions -> Bool
+passesMinAppVersion RiderAppVersion {..} minAppVersions@DOffer.MinAppVersions {..} =
+  case osType of
+    Nothing -> minAppVersions == DOffer.MinAppVersions Nothing Nothing Nothing Nothing
+    Just os ->
+      let cutoff = case os of
+            ANDROID -> cutoffOf androidSdkVersion androidBundleVersion
+            IOS -> cutoffOf iosSdkVersion iosBundleVersion
+       in case cutoff of
+            NoCutoff -> True
+            MalformedCutoff -> False
+            Cutoff minSdk minBundle -> maybe False (>= (minSdk, minBundle)) ((,) <$> sdkVersion <*> bundleVersion)
+
+cutoffOf :: Maybe Text -> Maybe Text -> Cutoff
+cutoffOf Nothing Nothing = NoCutoff
+cutoffOf (Just sdk) (Just bundle)
+  | isVersionText sdk && isVersionText bundle = either (const MalformedCutoff) identity $ Cutoff <$> textToVersion sdk <*> textToVersion bundle
+cutoffOf _ _ = MalformedCutoff
+
+-- | Exactly "x.y.z", each part 1 to 9 digits: anything else would parse as 0.0.0, and a longer part overflows Int.
+isVersionText :: Text -> Bool
+isVersionText version = case T.splitOn "." version of
+  parts@[_, _, _] -> all (\part -> T.length part `elem` [1 .. 9] && T.all isDigit part) parts
+  _ -> False
 
 -- | Split a PG basket OfferListResp into per-product responses using productDiscounts.
 --   For PRODUCT-level offers (productDiscounts present): creates per-product entries with product amounts.
@@ -2022,7 +2053,6 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
             validTill = order.validTill,
             paymentFulfillmentStatus = order.paymentFulfillmentStatus,
             domainEntityId = order.domainEntityId, -- To be filled by Domain
-            orderLoyaltyInfo = loyaltyInfo,
             supportReferences = Just $ paymentSupportReferences order.shortId gatewayOrderId bankReferenceId,
             ..
           }
@@ -2439,8 +2469,7 @@ mkPayoutOrderStatusRespFromPayout orderId pObj =
       refunds = Nothing,
       payments = Nothing,
       fulfillments = Nothing,
-      customerId = pObj.customerId,
-      merchantTopUpAmount = Nothing
+      customerId = pObj.customerId
     }
 
 txnStripeProccessingKey :: Text -> Text
@@ -2910,8 +2939,7 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
         createPayoutOrderResp.idAssignedByServiceProvider
         createPayoutOrderResp.transferStatus
         createPayoutOrderResp.transferId
-        (Just (createPayoutServiceReq.transferAmount + fromMaybe 0 createPayoutOrderResp.merchantTopUpAmount))
-        createPayoutOrderResp.merchantTopUpAmount
+        (Just createPayoutServiceReq.transferAmount)
       latestPayoutOrder <- QPayoutOrder.findByOrderId createPayoutServiceReq.orderId
       forM_ latestPayoutOrder $ \order ->
         void $ withTryCatch "afterPayoutOrderCreated" (afterPayoutOrderCreated order)
@@ -3098,60 +3126,3 @@ getTransactionStatus :: MonadFlow m => PaymentStatusResp -> m Payment.Transactio
 getTransactionStatus paymentStatusResp = case paymentStatusResp of
   PaymentStatus {..} -> pure status
   _ -> throwError $ InternalError "Transaction Status not found in response."
-
----------------------  Wallet APIs ---------------------
-
-createWalletService :: PaymentBeamFlow.BeamFlow m r => Wallet.CreateWalletReq -> (Wallet.CreateWalletReq -> m Wallet.CreateWalletResp) -> m Wallet.CreateWalletResp
-createWalletService createWalletReq createWalletCall = do
-  mbCreateWalletResp <- withTryCatch "createWalletService" (createWalletCall createWalletReq)
-  case mbCreateWalletResp of
-    Right createWalletResp -> do
-      case createWalletResp.success of
-        True -> do
-          return createWalletResp
-        False -> throwError $ InternalError $ "createWalletService failed with error: " <> show createWalletResp
-    Left err -> throwError $ InternalError $ "createWalletService failed with error: " <> show err
-
-walletPostingService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletPostingReq -> (Wallet.WalletPostingReq -> m Wallet.WalletPostingResp) -> m Wallet.WalletPostingResp
-walletPostingService walletPostingReq walletPostingCall = do
-  mbWalletPostingResp <- withTryCatch "walletPostingService" (walletPostingCall walletPostingReq)
-  case mbWalletPostingResp of
-    Right walletPostingResp -> do
-      case walletPostingResp.success of
-        True -> do
-          return walletPostingResp
-        False -> throwError $ InternalError $ "walletPostingService failed with error: " <> show walletPostingResp
-    Left err -> throwError $ InternalError $ "walletPostingService failed with error: " <> show err
-
-walletBalanceService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletBalanceReq -> (Wallet.WalletBalanceReq -> m Wallet.WalletBalanceResp) -> m Wallet.WalletBalanceResp
-walletBalanceService walletBalanceReq walletBalanceCall = do
-  mbWalletBalanceResp <- withTryCatch "walletBalanceService" (walletBalanceCall walletBalanceReq)
-  case mbWalletBalanceResp of
-    Right walletBalanceResp -> do
-      case walletBalanceResp.success of
-        True -> do
-          return walletBalanceResp
-        False -> throwError $ InternalError $ "walletBalanceService failed with error: " <> show walletBalanceResp
-    Left err -> throwError $ InternalError $ "walletBalanceService failed with error: " <> show err
-
-walletReversalService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletReversalReq -> (Wallet.WalletReversalReq -> m Wallet.WalletReversalResp) -> m Wallet.WalletReversalResp
-walletReversalService walletReversalReq walletReversalCall = do
-  mbWalletReversalResp <- withTryCatch "walletReversalService" (walletReversalCall walletReversalReq)
-  case mbWalletReversalResp of
-    Right walletReversalResp -> do
-      case walletReversalResp.success of
-        True -> do
-          return walletReversalResp
-        False -> throwError $ InternalError $ "walletReversalService failed with error: " <> show walletReversalResp
-    Left err -> throwError $ InternalError $ "walletReversalService failed with error: " <> show err
-
-walletVerifyTxnService :: PaymentBeamFlow.BeamFlow m r => Wallet.WalletVerifyTxnReq -> (Wallet.WalletVerifyTxnReq -> m Wallet.WalletVerifyTxnResp) -> m Wallet.WalletVerifyTxnResp
-walletVerifyTxnService walletVerifyTxnReq walletVerifyTxnCall = do
-  mbWalletVerifyTxnResp <- withTryCatch "walletVerifyTxnService" (walletVerifyTxnCall walletVerifyTxnReq)
-  case mbWalletVerifyTxnResp of
-    Right walletVerifyTxnResp -> do
-      case walletVerifyTxnResp.success of
-        True -> do
-          return walletVerifyTxnResp
-        False -> throwError $ InternalError $ "walletVerifyTxnService failed with error: " <> show walletVerifyTxnResp
-    Left err -> throwError $ InternalError $ "walletVerifyTxnService failed with error: " <> show err

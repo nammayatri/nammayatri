@@ -2,8 +2,8 @@
   Prepaid Subscription :: PG_PAYOUT_SETTLEMENT ↔ PAYOUT_REQUEST.
 
   For every PG payout settlement report in the chunk:
-    * expected = payout_request.amount (target)
-    * actual   = report.txnAmount      (source)
+    * expected = report.txnAmount      (source)
+    * actual   = payout_request.amount (target)
 
   The join key is the payout_request id. Target status is mapped to
   'Lifecycle' on the source: CREDITED → Settled, INITIATED/PROCESSING/
@@ -120,7 +120,7 @@ buildSourceRecords reports = do
        in ReconT.SourceRecord
             { srcId = report.id.getId,
               srcEntityId = report.payoutRequestId,
-              srcPartyId = Nothing,
+              srcPartyId = ((.beneficiaryId) <$> mbValidPr) <|> report.payoutCustomerId,
               srcAmount = report.txnAmount,
               srcMatchKey = srcMatchKeyVal,
               srcComponent = Just "PG_PAYOUT_SETTLEMENT",
@@ -128,6 +128,7 @@ buildSourceRecords reports = do
                 Just $
                   A.object
                     [ "settlementId" .= report.settlementId,
+                      "settlementDate" .= report.settlementDate,
                       "txnDate" .= report.txnDate,
                       "pgTransactionDate" .= report.txnDate,
                       "rrn" .= report.rrn,
@@ -288,3 +289,5 @@ statusToLifecycle = \case
   PayoutRequest.CASH_PENDING -> ReconT.Cancelled
   -- Never sent to a partner, so there is no PG leg to reconcile and nothing settled.
   PayoutRequest.EXCLUDED -> ReconT.Cancelled
+  -- Not sent until ops approve it.
+  PayoutRequest.APPROVAL_PENDING -> ReconT.Cancelled

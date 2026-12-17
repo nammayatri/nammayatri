@@ -27,6 +27,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.LocationUpdates.Internal as LU
 import qualified SharedLogic.External.LocationTrackingService.Types as LTS
 import SharedLogic.FarePolicy
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Quote as QQuote
@@ -72,7 +73,7 @@ postMeterRidePrice ::
     Environment.Flow API.Types.UI.PriceBreakup.MeterRidePriceRes
   )
 postMeterRidePrice (Nothing, _, _) rideId _ = throwError . InternalError $ "PersonId is requried while fetching meter ride fare: " <> rideId.getId
-postMeterRidePrice (Just driverId, merchantId, merchantOpCityId) rideId req = do
+postMeterRidePrice (Just driverId, merchantId, merchantOpCityId) rideId req = withCityCurrencyRounding merchantOpCityId $ do
   ride <- B.runInReplica $ QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
   booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   let tripStartTime = ride.tripStartTime
@@ -81,7 +82,7 @@ postMeterRidePrice (Just driverId, merchantId, merchantOpCityId) rideId req = do
     let locationUpdates = fmap (\point -> LTS.LocationUpdate {lat = point.lat, lon = point.lon, ts = Nothing, acc = Just 0.0}) locUpdates
     void $ BLoc.bulkLocUpdate (BLoc.BulkLocUpdateReq ride.id driverId locationUpdates)
   traveledDistance <- LU.getTravelledDistance driverId
-  fareEstimates <- FC.calculateFareUtil merchantId merchantOpCityId Nothing (LatLong ride.fromLocation.lat ride.fromLocation.lon) (Just $ highPrecMetersToMeters traveledDistance) Nothing Nothing (OneWay MeterRide) (Just booking.vehicleServiceTier) booking.configInExperimentVersions
+  fareEstimates <- FC.calculateFareUtil merchantId merchantOpCityId Nothing (LatLong ride.fromLocation.lat ride.fromLocation.lon) (Just $ highPrecMetersToMeters traveledDistance) Nothing Nothing (OneWay MeterRide) (Just booking.vehicleServiceTier) booking.configInExperimentVersions Nothing
   let mbMeterRideEstimate = Kernel.Prelude.listToMaybe fareEstimates.estimatedFares
   maybe
     (throwError . InternalError $ "Nahi aa rha hai fare :(" <> rideId.getId)

@@ -300,7 +300,6 @@ let RiderJobType =
       | CallPoliceApi
       | SafetyCSAlert
       | CheckExotelCallStatusAndNotifyBPP
-      | ExecutePaymentIntent
       | OtherJobTypes
       | MetroIncentivePayout
       | Daily
@@ -330,7 +329,7 @@ let RiderJobType =
       | PassExpiryReminderMaster
       | SettlementReportIngestion
       | ReconcileRewardInflight
-      | BookingDepositExpiry
+      | RiderChargeDeadline
       | SilentReallocationExpiry
       | SendLegalPolicyNotification
       | SendRideInvoiceEmail
@@ -353,7 +352,6 @@ let jobInfoMapx =
         , mapValue = False
         }
       , { mapKey = RiderJobType.SafetyIVR, mapValue = False }
-      , { mapKey = RiderJobType.ExecutePaymentIntent, mapValue = True }
       , { mapKey = RiderJobType.CallPoliceApi, mapValue = False }
       , { mapKey = RiderJobType.SafetyCSAlert, mapValue = False }
       , { mapKey = RiderJobType.CheckExotelCallStatusAndNotifyBPP
@@ -389,7 +387,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.PassExpiryReminderMaster, mapValue = True }
       , { mapKey = RiderJobType.SettlementReportIngestion, mapValue = True }
       , { mapKey = RiderJobType.ReconcileRewardInflight, mapValue = False }
-      , { mapKey = RiderJobType.BookingDepositExpiry, mapValue = True }
+      , { mapKey = RiderJobType.RiderChargeDeadline, mapValue = True }
       , { mapKey = RiderJobType.SilentReallocationExpiry, mapValue = True }
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
@@ -439,7 +437,7 @@ let dashboardClickhouseCfg = riderClickhouseCfg
 
 let tsServiceConfig = { url = "http://0.0.0.0:3001/" }
 
-let inMemConfig = { enableInMem = True, maxInMemSize = +100000000 }
+let inMemConfig = { enableInMem = False, maxInMemSize = +100000000 }
 
 let disableViaPointTimetableCheck = False
 
@@ -545,6 +543,7 @@ in  { esqDBCfg
       [ "dev/migrations-read-only/rider-app"
       , "dev/ddl-migrations/scheduler"
       , env:RIDER_APP_MIGRATION_PATH as Text ? "dev/ddl-migrations/rider-app"
+      , "dev/migrations-after-release/rider-app"
       ]
     , autoMigrate = True
     , coreVersion = "0.9.4"

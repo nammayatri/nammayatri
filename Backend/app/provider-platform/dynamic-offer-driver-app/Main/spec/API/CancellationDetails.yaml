@@ -1,0 +1,44 @@
+imports:
+  Ride: Domain.Types.Ride
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  UTCTime: Kernel.Prelude
+  HighPrecMoney: Kernel.Types.Common
+  Meters: Kernel.Types.Common
+  CancellationSource: Domain.Types.BookingCancellationReason
+
+module: CancellationDetails
+
+types:
+  CancellationDetailsRes:
+    rideId: Id Ride
+    cancelledBy: Maybe CancellationSource
+    reasonCode: "Maybe !Text"
+    reasonMessage: Maybe TranslatedText
+    additionalInfo: "Maybe !Text"
+    acceptedAt: UTCTime
+    arrivedAt: Maybe UTCTime
+    isArrivedAtPickup: Bool
+    cancelledAt: Maybe UTCTime
+    waitingSeconds: Maybe Int
+    distanceToPickup: Maybe Meters
+    callAttemptCount: Int
+    faultVerdict: "Maybe !Text"
+    compensation: Maybe HighPrecMoney
+    penaltyAmount: Maybe HighPrecMoney
+    penaltyWaivedReason: "Maybe !Text"
+    coins: "[CancellationCoinItem]"
+
+  CancellationCoinItem:
+    coins: Int
+    eventFunction: "!Text"
+    createdAt: UTCTime
+
+apis:
+  - GET:
+      endpoint: /ride/{rideId}/cancellationDetails
+      auth: TokenAuth PROVIDER_TYPE
+      params:
+        rideId: Id Ride
+      response:
+        type: API.Types.UI.CancellationDetails.CancellationDetailsRes

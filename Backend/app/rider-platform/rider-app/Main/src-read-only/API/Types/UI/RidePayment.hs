@@ -34,6 +34,7 @@ data ClearDuesResp = ClearDuesResp
     errorMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     orderId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder),
     ridesCleared :: [Kernel.Types.Id.Id Domain.Types.Ride.Ride],
+    sdkPayload :: Kernel.Prelude.Maybe Kernel.External.Payment.Interface.Types.CreateOrderResp,
     status :: ClearDuesStatus
   }
   deriving stock (Generic)
@@ -42,6 +43,7 @@ data ClearDuesResp = ClearDuesResp
 data ClearDuesStatus
   = SUCCESS
   | FAILED
+  | PAYABLE
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 

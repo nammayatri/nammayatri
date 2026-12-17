@@ -280,7 +280,7 @@ Booking:
     fromLocationId: character varying(36)
     toLocationId: character varying(36)
     vehicleVariant: character varying(255)
-    estimatedFare: double precision
+    estimatedFare: double precision # numeric
     estimatedDistance: double precision
     quoteId: character varying(36)
     fareParametersId: character varying(36)
@@ -304,6 +304,13 @@ Booking:
     searchTryId: character varying(36)
     dqDurationToPickup: bigint
     pickupGateId: character varying(36)
+    bookingDeposit: double precision # numeric
+    cancellationDuesCommission: double precision # numeric
+    commission: double precision # numeric
+    discountAmount: double precision # numeric
+    estimatedCongestionCharge: double precision # numeric
+    paymentCharge: double precision # numeric
+    tollCharges: double precision # numeric
 
   default:
     bookingType: "'NormalBooking'"

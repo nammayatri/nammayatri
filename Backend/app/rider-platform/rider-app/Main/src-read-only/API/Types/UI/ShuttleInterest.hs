@@ -49,46 +49,34 @@ data ShuttleEligibilityResp = ShuttleEligibilityResp
 data ShuttleInterestDetails = ShuttleInterestDetails
   { companyDomain :: Kernel.Prelude.Text,
     daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
-    dropAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    dropAddress :: Kernel.Prelude.Text,
-    dropLat :: Kernel.Prelude.Double,
-    dropLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
-    dropLon :: Kernel.Prelude.Double,
     dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
     eveningRouteId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    homeDrop :: Kernel.Prelude.Maybe ShuttlePlace,
+    homePickup :: ShuttlePlace,
     morningRouteId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    office :: ShuttlePlace,
     pausedFrom :: Kernel.Prelude.Maybe Data.Time.Day,
     pausedUntil :: Kernel.Prelude.Maybe Data.Time.Day,
-    pickupAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    pickupAddress :: Kernel.Prelude.Text,
-    pickupLat :: Kernel.Prelude.Double,
-    pickupLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
-    pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
-    stop :: Kernel.Prelude.Maybe ShuttleInterestStop,
+    startDate :: Kernel.Prelude.Maybe Data.Time.Day,
     submittedAt :: Kernel.Prelude.UTCTime,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
-    updatedAt :: Kernel.Prelude.UTCTime
+    updatedAt :: Kernel.Prelude.UTCTime,
+    vehiclePreference :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleInterestReq = ShuttleInterestReq
   { daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
-    dropAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    dropAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    dropLat :: Kernel.Prelude.Double,
-    dropLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
-    dropLon :: Kernel.Prelude.Double,
     dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
-    pickupAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    pickupAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    pickupLat :: Kernel.Prelude.Double,
-    pickupLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
-    pickupLon :: Kernel.Prelude.Double,
+    homeDrop :: Kernel.Prelude.Maybe ShuttlePlaceReq,
+    homePickup :: ShuttlePlaceReq,
+    office :: ShuttlePlaceReq,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
-    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    tripType :: Domain.Types.ShuttleInterest.ShuttleTripType
+    startDate :: Kernel.Prelude.Maybe Data.Time.Day,
+    tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
+    vehiclePreference :: Kernel.Prelude.Maybe ShuttleVehicleChoice
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -119,6 +107,28 @@ data ShuttlePauseReq = ShuttlePauseReq {fromDate :: Data.Time.Day, untilDate :: 
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttlePauseResp = ShuttlePauseResp {tripsCancelled :: Kernel.Prelude.Int, tripsKept :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttlePlace = ShuttlePlace
+  { accuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    address :: Kernel.Prelude.Text,
+    lat :: Kernel.Prelude.Double,
+    locationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
+    lon :: Kernel.Prelude.Double,
+    stop :: Kernel.Prelude.Maybe ShuttleInterestStop
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttlePlaceReq = ShuttlePlaceReq
+  { accuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    lat :: Kernel.Prelude.Double,
+    locationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
+    lon :: Kernel.Prelude.Double,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -192,6 +202,7 @@ data ShuttleTripResp = ShuttleTripResp
     changeWindowClosesAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     driverMobileNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fare :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     finalised :: Kernel.Prelude.Bool,
     officeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     plan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -201,6 +212,8 @@ data ShuttleTripResp = ShuttleTripResp
     showRide :: Kernel.Prelude.Bool,
     status :: Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleTripStatus,
     stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     vehicleModel :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -211,4 +224,12 @@ data ShuttleTripResp = ShuttleTripResp
 
 data ShuttleUpcomingTripsResp = ShuttleUpcomingTripsResp {trips :: [ShuttleTripResp]}
   deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleVehicleChoice
+  = ANY
+  | AUTO
+  | SEDAN
+  | SUV
+  deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

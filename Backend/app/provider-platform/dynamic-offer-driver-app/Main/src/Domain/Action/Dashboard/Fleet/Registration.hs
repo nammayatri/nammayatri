@@ -262,6 +262,7 @@ createFleetOwnerInfo personId merchantId mbFleetType mbFleetName mbEnabled mbGst
             addressDocumentType = Nothing,
             approved = Nothing,
             disabledReasonFlag = Nothing,
+            enabledReasonFlag = Nothing,
             initiatedBy = Nothing,
             latestScheduledCommissionAggregationPeriodEnd = Nothing
           }

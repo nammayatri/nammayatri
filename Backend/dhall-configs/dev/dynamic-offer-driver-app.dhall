@@ -337,6 +337,7 @@ let AllocatorJobType =
       | ScheduledBatchPayout
       | PayoutStatusCheck
       | BulkPayoutStatusCheck
+      | WalletPayoutRetry
       | SettlementReportIngestion
       | PgSettlementIngestion
       | CheckPickupZoneArrival
@@ -365,7 +366,6 @@ let AllocatorJobType =
       | CancelUnassignedScheduledBooking
       | CompleteStaleNudgeRide
       | CoinAutoWithdraw
-      | ApplyPreferencePolicy
       >
 
 let jobRetryOnExceptionMapx =
@@ -386,7 +386,6 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.ProcessEndRideFinance, mapValue = True }
       , { mapKey = AllocatorJobType.WalletIntegrityCheck, mapValue = True }
       , { mapKey = AllocatorJobType.ChargeWalletPenalty, mapValue = True }
-      , { mapKey = AllocatorJobType.ApplyPreferencePolicy, mapValue = True }
       , { mapKey = AllocatorJobType.SendScheduledSearchRequestToDriver
         , mapValue = True
         }
@@ -455,6 +454,7 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.ScheduledBatchPayout, mapValue = True }
       , { mapKey = AllocatorJobType.PayoutStatusCheck, mapValue = True }
       , { mapKey = AllocatorJobType.BulkPayoutStatusCheck, mapValue = True }
+      , { mapKey = AllocatorJobType.WalletPayoutRetry, mapValue = True }
       , { mapKey = AllocatorJobType.ConnectAccountChargeDeduction
         , mapValue = True
         }
@@ -513,7 +513,7 @@ let modelNamesMap =
 
 let tsServiceConfig = { url = "http://0.0.0.0:3001/" }
 
-let inMemConfig = { enableInMem = True, maxInMemSize = +100000000 }
+let inMemConfig = { enableInMem = False, maxInMemSize = +100000000 }
 
 let driverFleetLocationListAPIRateLimitOptions =
       { limit = +5, limitResetTimeInSec = +30 }

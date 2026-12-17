@@ -43,6 +43,7 @@ data ShuttleInterestT f = ShuttleInterestT
     pickupLon :: (B.C f Kernel.Prelude.Double),
     pickupTime :: (B.C f (Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay)),
     previousForm :: (B.C f (Kernel.Prelude.Maybe Data.Aeson.Value)),
+    startDate :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
     stopCode :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
     stopLat :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
     stopLon :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
@@ -52,7 +53,8 @@ data ShuttleInterestT f = ShuttleInterestT
     stopReviewedAt :: (B.C f (Kernel.Prelude.Maybe Data.Time.UTCTime)),
     stopStatus :: (B.C f (Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus)),
     tripType :: (B.C f Domain.Types.ShuttleInterest.ShuttleTripType),
-    updatedAt :: (B.C f Data.Time.UTCTime)
+    updatedAt :: (B.C f Data.Time.UTCTime),
+    vehiclePreference :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text))
   }
   deriving (Generic, B.Beamable)
 

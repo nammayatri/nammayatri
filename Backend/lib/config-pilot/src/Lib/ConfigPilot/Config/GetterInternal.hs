@@ -6,6 +6,8 @@ module Lib.ConfigPilot.Config.GetterInternal
     configPilotInMemKey,
     getCodeVersion,
     PersonIdKey (..),
+    ValidatedEntityKey (..),
+    OwnershipCheckEnabledKey (..),
   )
 where
 
@@ -44,6 +46,20 @@ data PersonIdKey = PersonIdKey
   deriving anyclass (ToJSON, FromJSON)
 
 instance OptionEntity PersonIdKey Text
+
+-- | Per-request cache of an ownership check result, keyed by entity id.
+data ValidatedEntityKey = ValidatedEntityKey Text
+  deriving stock (Generic, Typeable, Show, Eq)
+  deriving anyclass (ToJSON, FromJSON)
+
+instance OptionEntity ValidatedEntityKey Bool
+
+-- | False skips the automatic ownership check (IsOwner) for this request. Absent means enforced.
+data OwnershipCheckEnabledKey = OwnershipCheckEnabledKey
+  deriving stock (Generic, Typeable, Show, Eq)
+  deriving anyclass (ToJSON, FromJSON)
+
+instance OptionEntity OwnershipCheckEnabledKey Bool
 
 -- | Per-request selection of the active dynamic-logic element versions for a
 -- config domain.

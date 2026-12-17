@@ -34,41 +34,40 @@ type API =
       :> Get
            '[JSON]
            API.Types.UI.MerchantDocument.MerchantDocumentListRes
-      :<|> "merchant"
-      :> "document"
-      :> Capture
-           "documentType"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "language"
-           Kernel.External.Types.Language
-      :> QueryParam
-           "merchantCity"
-           Kernel.Types.Beckn.Context.City
-      :> MandatoryQueryParam
-           "merchantId"
-           (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant)
-      :> Header
-           "x-forwarded-for"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           MerchantDocuments.Domain.Types.MerchantDocument.MerchantDocument
   )
+    :<|> "merchant"
+    :> "document"
+    :> Capture
+         "documentType"
+         Kernel.Prelude.Text
+    :> QueryParam
+         "language"
+         Kernel.External.Types.Language
+    :> QueryParam
+         "merchantCity"
+         Kernel.Types.Beckn.Context.City
+    :> MandatoryQueryParam
+         "merchantId"
+         (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant)
+    :> Header
+         "x-forwarded-for"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         MerchantDocuments.Domain.Types.MerchantDocument.MerchantDocument
 
 handler :: Environment.FlowServer API
 handler = getMerchantDocumentList :<|> getMerchantDocument
 
 getMerchantDocumentList ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Prelude.Maybe Kernel.External.Types.Language ->
-    MerchantDocuments.Domain.Types.MerchantDocument.Role ->
-    Environment.FlowHandler API.Types.UI.MerchantDocument.MerchantDocumentListRes
-  )
-getMerchantDocumentList a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.MerchantDocument.getMerchantDocumentList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Prelude.Maybe Kernel.External.Types.Language ->
+  MerchantDocuments.Domain.Types.MerchantDocument.Role ->
+  Environment.FlowHandler API.Types.UI.MerchantDocument.MerchantDocumentListRes
+getMerchantDocumentList auth language role = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.MerchantDocument.getMerchantDocumentList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) language role
 
-getMerchantDocument :: (Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.External.Types.Language -> Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler MerchantDocuments.Domain.Types.MerchantDocument.MerchantDocument)
-getMerchantDocument a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.MerchantDocument.getMerchantDocument a5 a4 a3 a2 a1
+getMerchantDocument :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.External.Types.Language -> Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler MerchantDocuments.Domain.Types.MerchantDocument.MerchantDocument
+getMerchantDocument documentType language merchantCity merchantId xForwardedFor = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.MerchantDocument.getMerchantDocument documentType language merchantCity merchantId xForwardedFor

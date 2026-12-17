@@ -23,6 +23,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (defaultTimeLocale, parseTimeM)
 import qualified Data.Vector as V
+import qualified Domain.Action.UI.DriverAreaPreference as DAreaPref
 import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -283,7 +284,7 @@ processChunk jobId jobData = do
       pure Complete
 
 processAssignRows ::
-  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m) =>
+  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
   [AssignCSVRow] ->
   m (Int, Int, [Id Common.Person])
 processAssignRows chunk = do
@@ -294,19 +295,23 @@ processAssignRows chunk = do
            parseBool row.enabled
          ) of
       (Just userIdText, Just cohortMappingIdText, Just validTill, Just enabled) -> do
+        let cjmId = Id cohortMappingIdText :: Id DCJM.CohortJourneyMapping
         insertedUserId <-
           QUCMExtra.insertUserCohortMappingIgnoringConflict
             (Id userIdText)
-            (Id cohortMappingIdText :: Id DCJM.CohortJourneyMapping)
+            cjmId
             enabled
             validTill
-        pure (Just (Id userIdText), insertedUserId)
+        pure (Just (Id userIdText), (cjmId,enabled,) <$> insertedUserId)
       _ -> pure (Nothing, Nothing)
   let parsedUserIds = mapMaybe fst rowResults
-      insertedUserIds = mapMaybe snd rowResults
-      insertedCount = length insertedUserIds
+      inserted = mapMaybe snd rowResults
+      insertedCount = length inserted
       skipped = length chunk - insertedCount
       distinctUserIds = List.nub parsedUserIds
+      -- A CSV can mix campaigns: each campaign is loaded once for its newly joined drivers.
+      joinedByCampaign = M.fromListWith (<>) [(cjmId, [cast userId]) | (cjmId, True, userId) <- inserted]
+  forM_ (M.toList joinedByCampaign) $ uncurry (DAreaPref.applyCampaignAreaPreference DCJM.Assigned)
   pure (insertedCount, skipped, distinctUserIds)
 
 processUnassignRows ::

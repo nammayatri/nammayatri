@@ -23,10 +23,11 @@ import qualified API.Types.UI.ShuttleInterest as API
 import qualified BecknV2.FRFS.Enums as FRFSEnums
 import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as KM
 import Data.Hashable (hash)
-import Data.List (nub, sortOn)
+import Data.List (nub, sort, sortOn)
 import qualified Data.Text as T
-import Data.Time (Day, addDays)
+import Data.Time (Day, addDays, dayOfWeek)
 import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.PassOrganization as DPassOrganization
@@ -46,6 +47,7 @@ import Kernel.Utils.Common
 import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
 import qualified SharedLogic.CorporateMembership as SCorporate
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
+import qualified SharedLogic.CorporateShuttle.Places as Places
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -59,6 +61,8 @@ import qualified Tools.Maps as Maps
 -- | Submit the corporate shuttle interest form (page 2). Page 1 is the existing business-email OTP flow
 -- (/auth/business-email/send-verification and /verify); the form is accepted only after it, and only when the email's
 -- domain belongs to a company (SharedLogic.CorporateMembership). A second submission replaces the first (one row per person).
+-- The rider's places each way (the morning pickup, the evening drop and their stops) are kept in the location tables
+-- (SharedLogic.CorporateShuttle.Places), the row's pickup and stop columns copying the morning ones.
 postShuttleInterest :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.ShuttleInterestReq -> Environment.Flow APISuccess
 postShuttleInterest (mbPersonId, _) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
@@ -67,68 +71,188 @@ postShuttleInterest (mbPersonId, _) req = do
   validateRequest req
   -- the location the employee chose (their GPS position or the address they picked) is kept exactly; only a missing
   -- address is filled in, from those same coordinates
-  pickupAddress <- resolveAddress person "pickup" req.pickupLat req.pickupLon req.pickupAddress
-  dropAddress <- resolveAddress person "drop" req.dropLat req.dropLon req.dropAddress
+  pickupAddress <- resolveAddress person "pickup" req.homePickup
+  officeAddress <- resolveAddress person "office" req.office
+  let morningHome = Places.Home {lat = req.homePickup.lat, lon = req.homePickup.lon, address = pickupAddress}
+  -- the home drop: their own when they set another place and ride home, else the pickup
+  eveningHome <- case homeDropOf req of
+    Just homeDrop | needsDropTime req.tripType -> do
+      address <- resolveAddress person "home drop" homeDrop
+      pure Places.Home {lat = homeDrop.lat, lon = homeDrop.lon, address}
+    _ -> pure morningHome
   now <- getCurrentTime
   mbExisting <- QShuttleInterest.findByPrimaryKey personId
+  mbOld <- forM mbExisting $ \old -> (old,) <$> Places.load old
   shuttleCfg <- SShuttleConfig.getShuttleConfig person.merchantOperatingCityId
-  stop <- formStop person company shuttleCfg mbExisting req
-  let onBase = mfilter ((== company.id) . (.passOrganizationId)) mbExisting
-      interest =
-        DShuttleInterest.ShuttleInterest
-          { DShuttleInterest.personId = personId,
-            DShuttleInterest.passOrganizationId = company.id,
-            DShuttleInterest.companyDomain = companyDomain,
-            DShuttleInterest.pickupLat = req.pickupLat,
-            DShuttleInterest.pickupLon = req.pickupLon,
-            DShuttleInterest.pickupAddress = pickupAddress,
-            DShuttleInterest.pickupLocationSource = req.pickupLocationSource,
-            DShuttleInterest.pickupAccuracyMeters = req.pickupAccuracyMeters,
-            DShuttleInterest.dropLat = req.dropLat,
-            DShuttleInterest.dropLon = req.dropLon,
-            DShuttleInterest.dropAddress = dropAddress,
-            DShuttleInterest.dropLocationSource = req.dropLocationSource,
-            DShuttleInterest.dropAccuracyMeters = req.dropAccuracyMeters,
-            DShuttleInterest.tripType = req.tripType,
-            -- a leg the employee did not ask for keeps no time
-            DShuttleInterest.pickupTime = if needsPickupTime req.tripType then req.pickupTime else Nothing,
-            DShuttleInterest.dropTime = if needsDropTime req.tripType then req.dropTime else Nothing,
-            DShuttleInterest.daysOfWeek = nub req.daysOfWeek,
-            -- editing the form keeps a pause; it ends only by resuming
-            DShuttleInterest.pausedFrom = mbExisting >>= (.pausedFrom),
-            DShuttleInterest.pausedUntil = mbExisting >>= (.pausedUntil),
-            DShuttleInterest.stopCode = stop.formStopCode,
-            DShuttleInterest.stopName = stop.formStopName,
-            DShuttleInterest.stopLat = stop.formStopLat,
-            DShuttleInterest.stopLon = stop.formStopLon,
-            DShuttleInterest.stopStatus = stop.formStopStatus,
-            DShuttleInterest.stopRequestType = stop.formRequestType,
-            DShuttleInterest.stopReviewNote = stop.formReviewNote,
-            DShuttleInterest.stopReviewedAt = stop.formReviewedAt,
-            -- their base place is ops', not the form's: kept while they are with the same company
-            DShuttleInterest.morningRouteId = onBase >>= (.morningRouteId),
-            DShuttleInterest.morningTripId = onBase >>= (.morningTripId),
-            DShuttleInterest.morningStopCode = onBase >>= (.morningStopCode),
-            DShuttleInterest.eveningRouteId = onBase >>= (.eveningRouteId),
-            DShuttleInterest.eveningTripId = onBase >>= (.eveningTripId),
-            DShuttleInterest.eveningStopCode = onBase >>= (.eveningStopCode),
-            DShuttleInterest.previousForm = mbExisting >>= previousFormOf,
-            DShuttleInterest.merchantId = person.merchantId,
-            DShuttleInterest.merchantOperatingCityId = person.merchantOperatingCityId,
-            DShuttleInterest.createdAt = maybe now (.createdAt) mbExisting,
-            DShuttleInterest.updatedAt = now
-          }
+  let onBase = mfilter ((== company.id) . (.passOrganizationId) . fst) mbOld
+  (morningStop, eveningStop, requestType) <- formStops person company shuttleCfg onBase req morningHome eveningHome
+  let places = Places.Places {morningHome, eveningHome, morningStop, eveningStop}
+      draft =
+        Places.withMorningColumns places $
+          DShuttleInterest.ShuttleInterest
+            { DShuttleInterest.personId = personId,
+              DShuttleInterest.passOrganizationId = company.id,
+              DShuttleInterest.companyDomain = companyDomain,
+              DShuttleInterest.pickupLat = req.homePickup.lat,
+              DShuttleInterest.pickupLon = req.homePickup.lon,
+              DShuttleInterest.pickupAddress = pickupAddress,
+              DShuttleInterest.pickupLocationSource = req.homePickup.locationSource,
+              DShuttleInterest.pickupAccuracyMeters = req.homePickup.accuracyMeters,
+              DShuttleInterest.dropLat = req.office.lat,
+              DShuttleInterest.dropLon = req.office.lon,
+              DShuttleInterest.dropAddress = officeAddress,
+              DShuttleInterest.dropLocationSource = req.office.locationSource,
+              DShuttleInterest.dropAccuracyMeters = req.office.accuracyMeters,
+              DShuttleInterest.tripType = req.tripType,
+              -- a leg the employee did not ask for keeps no time
+              DShuttleInterest.pickupTime = if needsPickupTime req.tripType then req.pickupTime else Nothing,
+              DShuttleInterest.dropTime = if needsDropTime req.tripType then req.dropTime else Nothing,
+              DShuttleInterest.daysOfWeek = nub req.daysOfWeek,
+              -- editing the form keeps a pause; it ends only by resuming
+              DShuttleInterest.pausedFrom = mbExisting >>= (.pausedFrom),
+              DShuttleInterest.pausedUntil = mbExisting >>= (.pausedUntil),
+              -- the vehicle they prefer (ANY: none); an older app sends none, and the one saved (theirs or ops') is kept
+              DShuttleInterest.vehiclePreference = case req.vehiclePreference of
+                Nothing -> mbExisting >>= (.vehiclePreference)
+                Just API.ANY -> Nothing
+                Just vehicle -> Just (show vehicle),
+              -- set below: subscribing sets it once, and editing the form keeps it
+              DShuttleInterest.startDate = mbExisting >>= (.startDate),
+              DShuttleInterest.stopCode = Nothing,
+              DShuttleInterest.stopName = Nothing,
+              DShuttleInterest.stopLat = Nothing,
+              DShuttleInterest.stopLon = Nothing,
+              -- ops' review of the form they have, kept only when it is sent again unchanged (below)
+              DShuttleInterest.stopStatus = (onBase >>= (.stopStatus) . fst) <|> Just DShuttleInterest.PENDING_APPROVAL,
+              DShuttleInterest.stopRequestType = Just requestType,
+              DShuttleInterest.stopReviewNote = onBase >>= (.stopReviewNote) . fst,
+              DShuttleInterest.stopReviewedAt = onBase >>= (.stopReviewedAt) . fst,
+              -- their base place is ops', not the form's: kept while they are with the same company
+              DShuttleInterest.morningRouteId = onBase >>= (.morningRouteId) . fst,
+              DShuttleInterest.morningTripId = onBase >>= (.morningTripId) . fst,
+              DShuttleInterest.morningStopCode = onBase >>= (.morningStopCode) . fst,
+              DShuttleInterest.eveningRouteId = onBase >>= (.eveningRouteId) . fst,
+              DShuttleInterest.eveningTripId = onBase >>= (.eveningTripId) . fst,
+              DShuttleInterest.eveningStopCode = onBase >>= (.eveningStopCode) . fst,
+              DShuttleInterest.previousForm = mbOld >>= previousFormOf,
+              DShuttleInterest.merchantId = person.merchantId,
+              DShuttleInterest.merchantOperatingCityId = person.merchantOperatingCityId,
+              DShuttleInterest.createdAt = maybe now (.createdAt) mbExisting,
+              DShuttleInterest.updatedAt = now
+            }
+      -- any change to the form (a place or stop either way, the office, the commute) waits for ops; until they approve
+      -- it the rider rides on the form they approved before (previousForm). Sending the same form again keeps ops'
+      -- review, unless they rejected it: then it goes to them again.
+      unchanged = maybe False (\(old, oldPlaces) -> formKeyOf old oldPlaces == formKeyOf draft places && old.stopStatus /= Just DShuttleInterest.REJECTED) onBase
+      -- withdrawing a change: the form ops approved before it, sent back as it was, is that form again, approved
+      withdrawn = do
+        (old, oldPlaces) <- onBase
+        guard (old.stopStatus `elem` [Just DShuttleInterest.PENDING_APPROVAL, Just DShuttleInterest.REJECTED])
+        let (approved, approvedPlaces) = SShuttleConfig.inEffect (old, oldPlaces)
+        guard (approved.stopStatus == Just DShuttleInterest.APPROVED && requestKeyOf approved approvedPlaces == requestKeyOf draft places)
+        let (note, reviewedAt) = maybe (Nothing, Nothing) SShuttleConfig.approvedReview old.previousForm
+        pure (approved {DShuttleInterest.stopReviewNote = note, DShuttleInterest.stopReviewedAt = reviewedAt, DShuttleInterest.updatedAt = now}, approvedPlaces)
+  (interest, savedPlaces) <- case withdrawn of
+    Just restored -> pure restored
+    Nothing -> do
+      startDate <- startDateOf person now onBase unchanged req (mbExisting >>= (.startDate))
+      let subscribing = isNothing (mbExisting >>= (.startDate)) && isJust startDate
+          form = if unchanged then draft else awaitingReview draft
+      pure
+        ( form
+            { DShuttleInterest.startDate = startDate,
+              -- subscribing again after discontinuing ends that stop
+              DShuttleInterest.pausedFrom = if subscribing then Nothing else form.pausedFrom,
+              DShuttleInterest.pausedUntil = if subscribing then Nothing else form.pausedUntil
+            },
+          places
+        )
+  Places.save interest savedPlaces
   case mbExisting of
     Just _ -> QShuttleInterest.updateByPrimaryKey interest
     Nothing -> QShuttleInterest.create interest
   pure Success
 
--- | The form to show the rider's changes against: while their earlier request still waits for ops, the form from before
--- it (so several edits read as one change); else the form they are replacing.
-previousFormOf :: DShuttleInterest.ShuttleInterest -> Maybe A.Value
-previousFormOf old
-  | old.stopStatus == Just DShuttleInterest.PENDING_APPROVAL, isJust old.previousForm = old.previousForm
-  | otherwise = Just (A.toJSON (mkInterestDetails old))
+-- | The start date the form saves. Once set it is fixed (none keeps it; discontinuing clears it). Setting it is
+-- subscribing: the form must be the one ops approved, sent unchanged, with the rider's stop on a route; the date a weekday
+-- they ride, from tomorrow on (today's plan is fixed already).
+startDateOf :: DP.Person -> UTCTime -> Maybe (DShuttleInterest.ShuttleInterest, Places.Places) -> Bool -> API.ShuttleInterestReq -> Maybe Day -> Environment.Flow (Maybe Day)
+startDateOf person now onBase unchanged req saved = case (req.startDate, saved) of
+  (Nothing, _) -> pure saved
+  (Just date, Just kept)
+    | date == kept -> pure saved
+    | otherwise -> throwError $ InvalidRequest "Your shuttle start date is set already"
+  (Just date, Nothing) -> do
+    let onRoute (old, _) = SShuttleConfig.isPlannable old && isJust (old.morningStopCode <|> old.eveningStopCode)
+    unless (maybe False onRoute onBase) $ throwError $ InvalidRequest "You can subscribe once your stop is approved and on a route"
+    unless unchanged $ throwError $ InvalidRequest "Subscribe with the commute that was approved; send changes to it on their own"
+    timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
+    when (date <= TripRules.localDay timeDiff now) $ throwError $ InvalidRequest "Pick a start date from tomorrow on"
+    unless (dayOfWeek date `elem` req.daysOfWeek) $ throwError $ InvalidRequest "Pick a day you go to the office"
+    pure (Just date)
+
+-- | The home drop the form sets, when it is not the pickup (none: the same place).
+homeDropOf :: API.ShuttleInterestReq -> Maybe API.ShuttlePlaceReq
+homeDropOf req = mfilter (\d -> (d.lat, d.lon) /= (req.homePickup.lat, req.homePickup.lon)) req.homeDrop
+
+-- | The form ops last approved, kept while a change waits for them: the app shows the change against it, and the rider is
+-- planned on it until ops approve the change (SShuttleConfig.inEffect). Replacing an approved form (or one saved before
+-- reviews) keeps that form; replacing a request still waiting, or a rejected one, keeps the approved form from before it.
+previousFormOf :: (DShuttleInterest.ShuttleInterest, Places.Places) -> Maybe A.Value
+previousFormOf (old, places) = case old.stopStatus of
+  Nothing -> Just (approvedSnapshot old places)
+  Just DShuttleInterest.APPROVED -> Just (approvedSnapshot old places)
+  Just _ -> old.previousForm
+
+-- | An approved form as previousForm keeps it: the app's ShuttleInterestDetails, with the places each way as the planner
+-- needs them (stops with their points), what the rider asked for, and the mark that ops approved it.
+approvedSnapshot :: DShuttleInterest.ShuttleInterest -> Places.Places -> A.Value
+approvedSnapshot i places = case A.toJSON (mkInterestDetails i places) of
+  A.Object o ->
+    A.Object $
+      KM.union
+        ( KM.fromList
+            [ (SShuttleConfig.approvedFormKey, A.Bool True),
+              (SShuttleConfig.approvedPlacesKey, A.toJSON places),
+              ("stopRequestType", A.toJSON i.stopRequestType),
+              -- ops' review of it, given back when the rider withdraws a change to it
+              ("stopReviewNote", A.toJSON i.stopReviewNote),
+              ("stopReviewedAt", A.toJSON i.stopReviewedAt)
+            ]
+        )
+        o
+  other -> other
+
+type FormKey = (((Double, Double), (Double, Double)), (Double, Double), DShuttleInterest.ShuttleTripType, (Maybe TimeOfDay, Maybe TimeOfDay), [Int], (Maybe Text, Maybe Text, Maybe DShuttleInterest.ShuttleStopRequestType), Maybe Text)
+
+-- | What ops review on a form: the rider's places and stops each way and office, their commute, what they asked for and
+-- the vehicle they prefer. Not the start date: subscribing never sends the form to ops.
+formKeyOf :: DShuttleInterest.ShuttleInterest -> Places.Places -> FormKey
+formKeyOf i p =
+  ( ((p.morningHome.lat, p.morningHome.lon), (p.eveningHome.lat, p.eveningHome.lon)),
+    (i.dropLat, i.dropLon),
+    i.tripType,
+    (i.pickupTime, i.dropTime),
+    sort (nub (map fromEnum i.daysOfWeek)),
+    ((.code) <$> p.morningStop, (.code) <$> p.eveningStop, i.stopRequestType),
+    i.vehiclePreference
+  )
+
+-- | formKeyOf as the rider sends it: an own-location request carries no stop (the planner gives it one), so its stops are
+-- not compared.
+requestKeyOf :: DShuttleInterest.ShuttleInterest -> Places.Places -> FormKey
+requestKeyOf i p = case formKeyOf i p of
+  (homes, office, trip, times, days, (_, _, Just DShuttleInterest.CUSTOM_LOCATION), vehicle) -> (homes, office, trip, times, days, (Nothing, Nothing, Just DShuttleInterest.CUSTOM_LOCATION), vehicle)
+  key -> key
+
+-- | A changed form, sent to ops: it waits for their review, and the form they approved before stays the one ridden.
+awaitingReview :: DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest
+awaitingReview i =
+  i
+    { DShuttleInterest.stopStatus = Just DShuttleInterest.PENDING_APPROVAL,
+      DShuttleInterest.stopReviewNote = Nothing,
+      DShuttleInterest.stopReviewedAt = Nothing
+    }
 
 -- | The caller's saved interest form, so the app can show it with an edit option (POST /shuttle/interest saves the
 -- edit, replacing it). None for a new user, who gets the empty form.
@@ -137,12 +261,13 @@ getShuttleInterest (mbPersonId, _) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   mbInterest <- QShuttleInterest.findByPrimaryKey personId
+  mbForm <- forM mbInterest $ \i -> (i,) <$> Places.load i
   shuttleCfg <- SShuttleConfig.findShuttleConfig person.merchantOperatingCityId
   mbCompany <- fmap fst <$> SCorporate.findCorporateOrg person
-  currentStop <- maybe (pure Nothing) (baseStopOf person mbCompany) mbInterest
+  currentStop <- maybe (pure Nothing) (baseStopOf person mbCompany) mbForm
   pure
     API.ShuttleInterestResp
-      { API.interest = mkInterestDetails <$> mbInterest,
+      { API.interest = uncurry mkInterestDetails <$> mbForm,
         API.allowNewStops = maybe False (SShuttleConfig.allowsAnyLocation shuttleCfg) mbCompany,
         API.stopStatus = mbInterest >>= (.stopStatus),
         API.stopRequestType = mbInterest >>= (.stopRequestType),
@@ -155,17 +280,24 @@ getShuttleInterest (mbPersonId, _) = do
       }
 
 -- | The stop the rider rides from now: their base stop (morning, else evening), which only saving the base changes. Its
--- name is the saved stop's when it is that stop, else GIMS's; GIMS failing only loses the name (the code is shown).
-baseStopOf :: DP.Person -> Maybe DPassOrganization.PassOrganization -> DShuttleInterest.ShuttleInterest -> Environment.Flow (Maybe API.ShuttleCurrentStop)
-baseStopOf person mbCompany interest = case interest.morningStopCode <|> interest.eveningStopCode of
+-- name is the saved stop's when it is one of the rider's stops, else GIMS's; GIMS failing only loses the name (the code
+-- is shown).
+baseStopOf :: DP.Person -> Maybe DPassOrganization.PassOrganization -> (DShuttleInterest.ShuttleInterest, Places.Places) -> Environment.Flow (Maybe API.ShuttleCurrentStop)
+baseStopOf person mbCompany (interest, places) = case interest.morningStopCode <|> interest.eveningStopCode of
   Nothing -> pure Nothing
   Just code -> do
-    name <-
-      if interest.stopCode == Just code && isJust interest.stopName
-        then pure interest.stopName
-        else maybe (pure Nothing) (gimsStopName code) mbCompany
-    pure $ Just API.ShuttleCurrentStop {API.stopCode = code, API.name = fromMaybe code name}
+    name <- case find ((== code) . (.code)) (catMaybes [places.morningStop, places.eveningStop]) of
+      Just stop -> pure (Just stop.name)
+      Nothing -> maybe (pure Nothing) (gimsStopName code) mbCompany
+    -- a stop the planner made for the rider (CORP_…) may not be named in GIMS: its name is on their rides there
+    name' <- maybe (rideStopName code) (pure . Just) name
+    pure $ Just API.ShuttleCurrentStop {API.stopCode = code, API.name = fromMaybe code name'}
   where
+    rideStopName code = do
+      result <- withTryCatch "getShuttleInterest:rideStopName" $ do
+        rides <- DShuttleSession.upcomingRides person
+        pure $ listToMaybe [n | (date, session, view) <- rides, let t = mkTripResp date session view, t.stopCode == Just code, Just n <- [t.stopName], not (T.null (T.strip n))]
+      pure $ either (const Nothing) identity result
     gimsStopName code company = do
       result <- withTryCatch "getShuttleInterest:baseStopName" $ do
         moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
@@ -173,61 +305,56 @@ baseStopOf person mbCompany interest = case interest.morningStopCode <|> interes
         pure $ (.stopName) <$> find ((== code) . (.stopCode)) mappings
       pure $ either (const Nothing) identity result
 
--- | The stop request a saved form carries, and ops' review of it.
-data FormStop = FormStop
-  { formStopCode :: Maybe Text,
-    formStopName :: Maybe Text,
-    formStopLat :: Maybe Double,
-    formStopLon :: Maybe Double,
-    formStopStatus :: Maybe DShuttleInterest.ShuttleStopStatus,
-    formRequestType :: Maybe DShuttleInterest.ShuttleStopRequestType,
-    formReviewNote :: Maybe Text,
-    formReviewedAt :: Maybe UTCTime
-  }
-
--- | The rider's stop request for the form they submit. The company's stop mode (set by ops) decides what it takes:
+-- | The rider's stop each way for the form they submit, and what the form asks for. The company's stop mode (set by ops)
+-- decides what it takes:
 --
--- * GIMS stops: one of the company's stops in GIMS (from /shuttle/stops or /shuttle/stops/nearby);
--- * any location: their pickup location itself (the planner plans a stop there once ops approve it), or a GIMS stop.
+-- * GIMS stops: one of the company's stops in GIMS (from /shuttle/stops or /shuttle/stops/nearby) each way; the evening
+--   home drop's own when it is another place, else the pickup's;
+-- * any location: their places themselves (the planner plans a stop at each once ops approve it), or GIMS stops.
 --
--- Every request waits for ops to approve or reject it. Resubmitting the same request (e.g. only the days or times
--- changed) keeps ops' review, unless it was rejected: sending it again asks ops again.
-formStop :: DP.Person -> DPassOrganization.PassOrganization -> DRC.CorporateShuttleConfig -> Maybe DShuttleInterest.ShuttleInterest -> API.ShuttleInterestReq -> Environment.Flow FormStop
-formStop person company shuttleCfg mbExisting req = case T.strip <$> req.stopCode of
-  Just code | not (T.null code) -> do
-    moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
-    (_, pickups) <- DShuttleSession.companyGimsStops moc company
-    m <- find ((== code) . (.stopCode)) pickups & fromMaybeM (InvalidRequest "That is not one of your company's shuttle stops")
-    let point = stopPointOf m
-        same old = old.stopRequestType /= Just DShuttleInterest.CUSTOM_LOCATION && old.stopCode == Just m.stopCode
-    pure $ reviewed same FormStop {formStopCode = Just m.stopCode, formStopName = Just m.stopName, formStopLat = Just point.lat, formStopLon = Just point.lon, formStopStatus = Nothing, formRequestType = Just DShuttleInterest.GIMS_STOP, formReviewNote = Nothing, formReviewedAt = Nothing}
-  _
-    | not (SShuttleConfig.allowsAnyLocation (Just shuttleCfg) company) -> throwError $ InvalidRequest "Pick one of your company's shuttle stops"
-    | otherwise -> do
-      let same old = old.stopRequestType /= Just DShuttleInterest.GIMS_STOP && old.pickupLat == req.pickupLat && old.pickupLon == req.pickupLon
-          -- the same location keeps the stop the planner gave it
-          kept = mfilter same sameCompany
-      pure $
-        reviewed
-          same
-          FormStop
-            { formStopCode = kept >>= (.stopCode),
-              formStopName = kept >>= (.stopName),
-              formStopLat = kept >>= (.stopLat),
-              formStopLon = kept >>= (.stopLon),
-              formStopStatus = Nothing,
-              formRequestType = Just DShuttleInterest.CUSTOM_LOCATION,
-              formReviewNote = Nothing,
-              formReviewedAt = Nothing
-            }
+-- A place left as it was keeps the stop the planner gave it. One place both ways always has one stop both ways. Every
+-- change waits for ops to approve or reject it (postShuttleInterest).
+formStops ::
+  DP.Person ->
+  DPassOrganization.PassOrganization ->
+  DRC.CorporateShuttleConfig ->
+  Maybe (DShuttleInterest.ShuttleInterest, Places.Places) ->
+  API.ShuttleInterestReq ->
+  Places.Home ->
+  Places.Home ->
+  Environment.Flow (Maybe Places.Stop, Maybe Places.Stop, DShuttleInterest.ShuttleStopRequestType)
+formStops person company shuttleCfg sameCompany req morningHome eveningHome =
+  case nonEmpty req.homePickup.stopCode of
+    Just code -> do
+      moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
+      (_, pickups) <- DShuttleSession.companyGimsStops moc company
+      let gimsStop c = do
+            m <- find ((== c) . (.stopCode)) pickups & fromMaybeM (InvalidRequest "That is not one of your company's shuttle stops")
+            let point = stopPointOf m
+            pure Places.Stop {code = m.stopCode, name = m.stopName, lat = point.lat, lon = point.lon}
+      morningStop <- gimsStop code
+      eveningStop <-
+        if sameHome
+          then pure morningStop
+          else nonEmpty (req.homeDrop >>= (.stopCode)) & fromMaybeM (InvalidRequest "Pick the shuttle stop for your home drop") >>= gimsStop
+      pure (Just morningStop, Just eveningStop, DShuttleInterest.GIMS_STOP)
+    Nothing
+      | not (SShuttleConfig.allowsAnyLocation (Just shuttleCfg) company) -> throwError $ InvalidRequest "Pick one of your company's shuttle stops"
+      | isJust (nonEmpty (req.homeDrop >>= (.stopCode))) -> throwError $ InvalidRequest "Pick the shuttle stop for your pickup too"
+      | otherwise -> do
+        -- the same location keeps the stop the planner gave it
+        let ownLocation = mfilter ((/= Just DShuttleInterest.GIMS_STOP) . (.stopRequestType) . fst) sameCompany
+            kept home stopOf homeOf = do
+              (_, old) <- ownLocation
+              guard (samePoint (homeOf old) home)
+              stopOf old
+            morningStop = kept morningHome (.morningStop) (.morningHome)
+            eveningStop = if sameHome then morningStop else kept eveningHome (.eveningStop) (.eveningHome)
+        pure (morningStop, eveningStop, DShuttleInterest.CUSTOM_LOCATION)
   where
-    sameCompany = mfilter ((== company.id) . (.passOrganizationId)) mbExisting
-    -- an unchanged request keeps ops' review (approved, or still waiting); anything else waits for ops
-    reviewed same fs = case mfilter same sameCompany of
-      Just old
-        | old.stopStatus /= Just DShuttleInterest.REJECTED ->
-          fs {formStopStatus = old.stopStatus <|> Just DShuttleInterest.PENDING_APPROVAL, formReviewNote = old.stopReviewNote, formReviewedAt = old.stopReviewedAt}
-      _ -> fs {formStopStatus = Just DShuttleInterest.PENDING_APPROVAL}
+    sameHome = samePoint morningHome eveningHome
+    samePoint (a :: Places.Home) (b :: Places.Home) = a.lat == b.lat && a.lon == b.lon
+    nonEmpty = mfilter (not . T.null) . fmap T.strip
 
 resultToMaybe :: A.Result a -> Maybe a
 resultToMaybe r = case r of
@@ -237,32 +364,38 @@ resultToMaybe r = case r of
 stopPointOf :: NandiTypes.RouteStopMappingInMemoryServer -> Maps.LatLong
 stopPointOf m = m.stopPoint
 
-mkInterestDetails :: DShuttleInterest.ShuttleInterest -> API.ShuttleInterestDetails
-mkInterestDetails i =
+mkInterestDetails :: DShuttleInterest.ShuttleInterest -> Places.Places -> API.ShuttleInterestDetails
+mkInterestDetails i places =
   API.ShuttleInterestDetails
     { API.companyDomain = i.companyDomain,
-      API.pickupLat = i.pickupLat,
-      API.pickupLon = i.pickupLon,
-      API.pickupAddress = i.pickupAddress,
-      API.pickupLocationSource = i.pickupLocationSource,
-      API.pickupAccuracyMeters = i.pickupAccuracyMeters,
-      API.dropLat = i.dropLat,
-      API.dropLon = i.dropLon,
-      API.dropAddress = i.dropAddress,
-      API.dropLocationSource = i.dropLocationSource,
-      API.dropAccuracyMeters = i.dropAccuracyMeters,
+      API.homePickup = placeOf places.morningHome i.pickupLocationSource i.pickupAccuracyMeters places.morningStop,
+      -- the form keeps no GPS details for another drop place
+      API.homeDrop = if Places.sameHome places then Nothing else Just (placeOf places.eveningHome Nothing Nothing places.eveningStop),
+      API.office = placeOf Places.Home {lat = i.dropLat, lon = i.dropLon, address = i.dropAddress} i.dropLocationSource i.dropAccuracyMeters Nothing,
       API.tripType = i.tripType,
       API.pickupTime = i.pickupTime,
       API.dropTime = i.dropTime,
       API.daysOfWeek = i.daysOfWeek,
       API.pausedFrom = i.pausedFrom,
       API.pausedUntil = i.pausedUntil,
-      API.stop = (\code name status -> API.ShuttleInterestStop {API.stopCode = code, API.name = name, API.status = status}) <$> i.stopCode <*> i.stopName <*> i.stopStatus,
+      API.vehiclePreference = i.vehiclePreference,
+      API.startDate = i.startDate,
       API.morningRouteId = i.morningRouteId,
       API.eveningRouteId = i.eveningRouteId,
       API.submittedAt = i.createdAt,
       API.updatedAt = i.updatedAt
     }
+  where
+    placeOf (h :: Places.Home) locationSource accuracyMeters mbStop =
+      API.ShuttlePlace
+        { API.lat = h.lat,
+          API.lon = h.lon,
+          API.address = h.address,
+          API.locationSource = locationSource,
+          API.accuracyMeters = accuracyMeters,
+          API.stop = stopOf mbStop
+        }
+    stopOf mbStop = (\(s :: Places.Stop) status -> API.ShuttleInterestStop {API.stopCode = s.code, API.name = s.name, API.status = status}) <$> mbStop <*> i.stopStatus
 
 -- | Between the work-email OTP and the form: whether the caller can fill it, and for which company. The company's
 -- address prefills the form's drop.
@@ -294,10 +427,10 @@ needsDropTime tripType = tripType /= DShuttleInterest.TO_OFFICE
 
 validateRequest :: API.ShuttleInterestReq -> Environment.Flow ()
 validateRequest req = do
-  unless (validLatLon req.pickupLat req.pickupLon) $ throwError $ InvalidRequest "Invalid pickup location"
-  unless (validLatLon req.dropLat req.dropLon) $ throwError $ InvalidRequest "Invalid drop location"
-  checkGps "pickup" req.pickupLocationSource req.pickupAccuracyMeters
-  checkGps "drop" req.dropLocationSource req.dropAccuracyMeters
+  checkPlace "pickup" req.homePickup
+  checkPlace "office" req.office
+  forM_ req.homeDrop (checkPlace "home drop")
+  when (isJust (mfilter (not . T.null) (T.strip <$> req.office.stopCode))) $ throwError $ InvalidRequest "The office takes no shuttle stop"
   when (needsPickupTime req.tripType && isNothing req.pickupTime) $
     throwError $
       InvalidRequest "Pickup time is required for this trip type"
@@ -306,6 +439,9 @@ validateRequest req = do
       InvalidRequest "Drop time is required for this trip type"
   when (null req.daysOfWeek) $ throwError $ InvalidRequest "Select at least one day of the week"
   where
+    checkPlace leg (place :: API.ShuttlePlaceReq) = do
+      unless (validLatLon place.lat place.lon) $ throwError $ InvalidRequest ("Invalid " <> leg <> " location")
+      checkGps leg place.locationSource place.accuracyMeters
     validLatLon lat lon = lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 && not (lat == 0 && lon == 0)
     -- a GPS location must say how accurate it is, and be accurate enough to plan a pickup point 500 m away from; else
     -- the employee is asked to search for their address instead of the form keeping an approximate point
@@ -321,8 +457,8 @@ maxGpsAccuracyMeters :: Double
 maxGpsAccuracyMeters = 50
 
 -- | The address given, or else the formatted address of those exact coordinates (the coordinates are never changed).
-resolveAddress :: DP.Person -> Text -> Double -> Double -> Maybe Text -> Environment.Flow Text
-resolveAddress person leg lat lon mbAddress = case mfilter (not . T.null) (T.strip <$> mbAddress) of
+resolveAddress :: DP.Person -> Text -> API.ShuttlePlaceReq -> Environment.Flow Text
+resolveAddress person leg API.ShuttlePlaceReq {lat, lon, address = mbAddress} = case mfilter (not . T.null) (T.strip <$> mbAddress) of
   Just address -> pure address
   Nothing -> do
     res <- withTryCatch "shuttleInterest:address" (Maps.getPlaceName person.merchantId person.merchantOperatingCityId Nothing (Maps.GetPlaceNameReq (Maps.ByLatLong (Maps.LatLong lat lon)) Nothing Nothing))
@@ -392,6 +528,8 @@ mkTripResp serviceDate session view =
       finalised = view.viewFinalised,
       stopCode = trip >>= (.stopCode),
       stopName = ((.name) . (.legStop) <$> view.viewLeg) <|> (trip >>= (.stopName)),
+      stopLat = ((.lat) . (.legStop) <$> view.viewLeg) <|> (trip >>= (.stopLat)),
+      stopLon = ((.lon) . (.legStop) <$> view.viewLeg) <|> (trip >>= (.stopLon)),
       routeId = trip >>= (.routeId),
       tripId = trip >>= (.tripId),
       boardingTime = fst <$> view.viewTimes,
@@ -404,6 +542,7 @@ mkTripResp serviceDate session view =
       officeName = trip >>= (.officeName),
       plan = trip >>= (.chosenPlan),
       driverName = (.driverName) <$> ride,
+      fare = mkPriceAPIEntity <$> view.viewFare,
       driverMobileNumber = ride >>= (.driverMobileNumber),
       vehicleNumber = (.vehicleNumber) <$> ride,
       vehicleModel = (.vehicleModel) <$> ride
@@ -422,7 +561,7 @@ getShuttleStops (mbPersonId, _) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   (company, _) <- SCorporate.requireCorporateOrg person
-  home <- fmap (\i -> Maps.LatLong i.pickupLat i.pickupLon) <$> QShuttleInterest.findByPrimaryKey personId
+  home <- QShuttleInterest.findByPrimaryKey personId >>= mapM (fmap (\p -> Maps.LatLong p.morningHome.lat p.morningHome.lon) . Places.load)
   moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
   mappings <- DShuttleSession.companyGimsMappings moc company
   let (office, pickups) = DShuttleSession.splitOfficeStop company mappings
@@ -470,7 +609,7 @@ getShuttleCommute (mbPersonId, _) = do
   interest <- QShuttleInterest.findByPrimaryKey personId >>= fromMaybeM (InvalidRequest "Fill the shuttle interest form first")
   pure API.ShuttleCommute {daysOfWeek = interest.daysOfWeek, tripType = interest.tripType}
 
--- | Change the days and direction on the subscription page: each session's riders follow them (a morning rider rides
+-- | Change the days and direction on the subscription page (a change waits for ops, as on the form): each session's riders follow them (a morning rider rides
 -- TO_OFFICE or ROUND_TRIP on those days, an evening rider TO_HOME or ROUND_TRIP). A direction needs its time from the form.
 postShuttleCommute :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.ShuttleCommute -> Environment.Flow APISuccess
 postShuttleCommute (mbPersonId, _) req = do
@@ -480,7 +619,13 @@ postShuttleCommute (mbPersonId, _) req = do
   when (needsPickupTime req.tripType && isNothing interest.pickupTime) $ throwError $ InvalidRequest "Add your office arrival time on the interest form first"
   when (needsDropTime req.tripType && isNothing interest.dropTime) $ throwError $ InvalidRequest "Add your leaving time on the interest form first"
   now <- getCurrentTime
-  QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.daysOfWeek = nub req.daysOfWeek, DShuttleInterest.tripType = req.tripType, DShuttleInterest.updatedAt = now}
+  places <- Places.load interest
+  let edited = interest {DShuttleInterest.daysOfWeek = nub req.daysOfWeek, DShuttleInterest.tripType = req.tripType, DShuttleInterest.updatedAt = now}
+  -- new days or a new direction wait for ops, like any change of the form: until then the approved ones are ridden
+  QShuttleInterest.updateByPrimaryKey $
+    if formKeyOf edited places == formKeyOf interest places
+      then edited
+      else (awaitingReview edited) {DShuttleInterest.previousForm = previousFormOf (interest, places)}
   pure Success
 
 -- | Subscribe for a month from today (mock payment, for the local demo): the commute is saved on the interest form and
@@ -498,19 +643,21 @@ postShuttleSubscribe (mbPersonId, merchantId) req = do
   (_, pickups) <- DShuttleSession.companyGimsStops moc company
   forM_ (find ((== req.stopCode) . (.stopCode)) pickups) $ \m -> do
     interest <- QShuttleInterest.findByPrimaryKey personId >>= fromMaybeM (InvalidRequest "Fill the shuttle interest form first")
+    places <- Places.load interest
     stampedAt <- getCurrentTime
     let point = stopPointOf m
-        unchanged = interest.stopCode == Just m.stopCode && interest.stopStatus /= Just DShuttleInterest.REJECTED
+        stop = Places.Stop {code = m.stopCode, name = m.stopName, lat = point.lat, lon = point.lon}
+        -- the stop subscribed for is the morning one, and the evening one too when they are dropped where they are picked up
+        new = places {Places.morningStop = Just stop, Places.eveningStop = if Places.sameHome places then Just stop else places.eveningStop}
+        unchanged = ((.code) <$> places.morningStop) == Just m.stopCode && interest.stopStatus /= Just DShuttleInterest.REJECTED
+    Places.save interest new
     QShuttleInterest.updateByPrimaryKey
-      interest
-        { DShuttleInterest.stopCode = Just m.stopCode,
-          DShuttleInterest.stopName = Just m.stopName,
-          DShuttleInterest.stopLat = Just point.lat,
-          DShuttleInterest.stopLon = Just point.lon,
-          DShuttleInterest.stopStatus = if unchanged then interest.stopStatus else Just DShuttleInterest.PENDING_APPROVAL,
+      (Places.withMorningColumns new interest)
+        { DShuttleInterest.stopStatus = if unchanged then interest.stopStatus else Just DShuttleInterest.PENDING_APPROVAL,
           DShuttleInterest.stopRequestType = Just DShuttleInterest.GIMS_STOP,
           DShuttleInterest.stopReviewNote = if unchanged then interest.stopReviewNote else Nothing,
           DShuttleInterest.stopReviewedAt = if unchanged then interest.stopReviewedAt else Nothing,
+          DShuttleInterest.previousForm = if unchanged then interest.previousForm else previousFormOf (interest, places),
           DShuttleInterest.updatedAt = stampedAt
         }
   timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
@@ -618,7 +765,8 @@ mkSubscription t =
     }
 
 -- | Pause the shuttle from a date, through untilDate or (without one) until the rider resumes: they are left out of every
--- session not yet planned on those dates. Trips on sessions whose cancellation window has closed stay booked (their routes are
+-- session not yet planned on those dates. Stopping it (no untilDate) is discontinuing: it also clears the start date, so
+-- the rider is no longer subscribed. Trips on sessions whose cancellation window has closed stay booked (their routes are
 -- final), and the answer says how many.
 postShuttleInterestPause :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.ShuttlePauseReq -> Environment.Flow API.ShuttlePauseResp
 postShuttleInterestPause (mbPersonId, _) req = do
@@ -629,7 +777,9 @@ postShuttleInterestPause (mbPersonId, _) req = do
   now <- getCurrentTime
   when (req.fromDate < TripRules.localDay timeDiff now) $ throwError $ InvalidRequest "A pause cannot start in the past"
   whenJust req.untilDate $ \untilDate -> when (untilDate < req.fromDate) $ throwError $ InvalidRequest "A pause cannot end before it starts"
-  QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.pausedFrom = Just req.fromDate, DShuttleInterest.pausedUntil = req.untilDate, DShuttleInterest.updatedAt = now}
+  -- stopping it (no end) also ends the subscription: subscribing again sets a new start date
+  let startDate = if isNothing req.untilDate then Nothing else interest.startDate
+  QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.pausedFrom = Just req.fromDate, DShuttleInterest.pausedUntil = req.untilDate, DShuttleInterest.startDate = startDate, DShuttleInterest.updatedAt = now}
   (tripsCancelled, tripsKept) <- DShuttleSession.cancelTripsInPause person req.fromDate req.untilDate
   pure API.ShuttlePauseResp {tripsCancelled, tripsKept}
 

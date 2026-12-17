@@ -27,7 +27,6 @@ import qualified Domain.Types.Person as DP
 import Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Payment.Interface as Payment
-import qualified Kernel.External.Wallet as Wallet
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Payment.API as PaymentAPI
@@ -44,7 +43,7 @@ type API =
            :> "v2"
            :> Capture "orderId" Text
            :> Get '[JSON] DPayment.PaymentStatusResp
-           :<|> PaymentAPI.API "invoiceId" "notificationId" Invoice Notification Payment.NotificationStatusResp ()
+           :<|> PaymentAPI.API "invoiceId" "notificationId" Invoice Notification Payment.NotificationStatusResp
        )
 
 handler :: FlowServer API
@@ -54,8 +53,6 @@ handler authInfo =
              :<|> getStatus authInfo
              :<|> getOrder authInfo
              :<|> getNotificationStatus authInfo
-             :<|> postWalletRecharge authInfo
-             :<|> getWalletBalance authInfo
          )
 
 createOrder :: (Id DP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Invoice -> FlowHandler Payment.CreateOrderResp
@@ -70,12 +67,6 @@ getOrder tokenDetails@(personId, _, _) orderId = withFlowHandlerAPI . ActorInfo.
 
 getNotificationStatus :: (Id DP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Notification -> FlowHandler Payment.NotificationStatusResp
 getNotificationStatus tokenDetails@(personId, _, _) = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DPayment.pdnNotificationStatus tokenDetails
-
-postWalletRecharge :: (Id DP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> () -> FlowHandler Payment.CreateOrderResp
-postWalletRecharge tokenDetails@(personId, _, _) _ = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DPayment.postWalletRecharge tokenDetails ()
-
-getWalletBalance :: (Id DP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> FlowHandler Wallet.WalletBalanceData
-getWalletBalance tokenDetails@(personId, _, _) = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DPayment.getWalletBalance tokenDetails
 
 getStatusV2 :: (Id DP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Text -> FlowHandler DPayment.PaymentStatusResp
 getStatusV2 tokenDetails@(personId, _, _) orderIdText = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DPayment.getStatusV2 tokenDetails orderIdText

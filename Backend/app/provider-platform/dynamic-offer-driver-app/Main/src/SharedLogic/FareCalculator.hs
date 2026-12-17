@@ -48,6 +48,7 @@ module SharedLogic.FareCalculator
     buildComponentMap,
     componentAmount,
     clampDiscountToDiscountable,
+    isManualOfferRedemption,
     includedChargesDiscount,
     ComponentMap,
     entryFeeForGateId,
@@ -90,6 +91,7 @@ import qualified Kernel.Types.Price as Price
 import Kernel.Utils.Common hiding (isTimeWithinBounds, mkPrice)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Types.GateInfoExtra as DGI
 import qualified Lib.Types.SpecialLocation as SL
@@ -1684,6 +1686,20 @@ clampDiscountToDiscountable fixedPriceIncludedCharges fareParams mbRaw = do
   raw <- mbRaw
   let clamped = FB.clampOfferDiscount fixedPriceIncludedCharges (fareSum fareParams Nothing) (offerBreakupLines fareParams) raw
   if clamped > 0 then Just clamped else Nothing
+
+-- | A fixed-price offer whose discount the driver is paid by hand, not through the wallet (a fixed price with
+-- no redemption method counts as by hand). End ride keeps it out of the wallet on a cash ride; collect payment
+-- leaves the discount out until what the driver collects in that case is settled.
+isManualOfferRedemption ::
+  -- | The booking's fixedPriceIncludedCharges (Just: a fixed-price offer).
+  Maybe [Text] ->
+  -- | The booking's fixedPriceRedemptionMethod.
+  Maybe DOffer.DriverRedemptionMethod ->
+  -- | The offer discount.
+  HighPrecMoney ->
+  Bool
+isManualOfferRedemption fixedPriceIncludedCharges redemptionMethod discount =
+  isJust fixedPriceIncludedCharges && discount > 0 && redemptionMethod /= Just DOffer.CREDIT_TO_WALLET
 
 -- | The parts of a fixed-price discount taken off each charge it includes and that charge's tax, worked out on
 --   the same fare lines the discount is capped on.

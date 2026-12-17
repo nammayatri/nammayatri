@@ -247,3 +247,98 @@ library
     ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
     ghc-options: -Wno-incomplete-uni-patterns -O2 -j4
+
+test-suite lib-dashboard-tests
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  other-modules:
+      Paths_lib_dashboard
+  hs-source-dirs:
+      test
+  default-extensions:
+      ConstraintKinds
+      DataKinds
+      DefaultSignatures
+      DeriveAnyClass
+      DeriveFunctor
+      DeriveGeneric
+      DerivingStrategies
+      DuplicateRecordFields
+      ExplicitNamespaces
+      FlexibleContexts
+      FlexibleInstances
+      FunctionalDependencies
+      GADTs
+      LambdaCase
+      MultiParamTypeClasses
+      MultiWayIf
+      NamedFieldPuns
+      NoImplicitPrelude
+      OverloadedLabels
+      OverloadedStrings
+      PackageImports
+      PatternSynonyms
+      PolyKinds
+      RankNTypes
+      RecordWildCards
+      ScopedTypeVariables
+      StandaloneDeriving
+      TemplateHaskell
+      TupleSections
+      TypeApplications
+      TypeFamilies
+      TypeOperators
+      ViewPatterns
+      BlockArguments
+      TypeSynonymInstances
+      UndecidableInstances
+      OverloadedRecordDot
+  ghc-options: -Wall -Wcompat -Werror -Widentities -Wunused-imports -fwrite-ide-info -hiedir=.hie
+  build-depends:
+      aeson
+    , base >=4.7 && <5
+    , base32
+    , beam-core
+    , beam-mysql
+    , beam-postgres
+    , beckn-spec
+    , bytestring
+    , cassava
+    , cereal
+    , containers
+    , crypton
+    , cryptonite
+    , esqueleto
+    , euler-hs
+    , extra
+    , hashable
+    , hourglass
+    , hspec
+    , http-types
+    , lens
+    , lib-dashboard
+    , memory
+    , mobility-core
+    , openapi3
+    , passetto-client
+    , passetto-lib
+    , persistent
+    , persistent-postgresql
+    , postgresql-simple
+    , random
+    , sequelize
+    , servant-client
+    , servant-openapi3
+    , servant-server
+    , singletons
+    , singletons-th
+    , special-zone-a
+    , template-haskell
+    , text
+    , time
+    , unordered-containers
+    , validation
+    , vector
+    , wai
+    , webauthn
+  default-language: Haskell2010

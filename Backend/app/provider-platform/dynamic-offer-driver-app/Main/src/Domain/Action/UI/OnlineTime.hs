@@ -18,8 +18,10 @@ import qualified SharedLogic.IncentiveJourney as SIJ
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Tools.Error
 
--- | One CH fetch → response totals (sum of credited gaps). Today's campaign ij:bm/stats sync
--- is forked with the same intervals (no second CH). Rate-limited.
+-- | Only live writer of campaign onlineMinutes. Today: incremental CH fetch(es) in ≤1-day
+-- windows (pings since the driver's last fetched ping) → response totals; campaign ij:bm/stats
+-- sync is forked with the new intervals (no second CH). The ping watermark advances only after
+-- that sync succeeds. Rate-limited.
 postDriverOnlineTimeRefresh ::
   (Maybe (Id DP.Person), Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Common.RefreshDriverOnlineTimeReq ->
@@ -31,23 +33,23 @@ postDriverOnlineTimeRefresh (mbPersonId, merchantId, merchantOpCityId) req = do
     getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
-  (day, res, mbIntervals, isToday) <-
+  (day, res, mbCampaignSlice, isToday) <-
     SDOT.refreshDriverOnlineTimeWithIntervals
       personId
       req.date
       req.maxGapSeconds
       transporterConfig.timeDiffFromUtc
       now
-  when isToday $
-    forM_ mbIntervals $ \intervals ->
+  whenJust mbCampaignSlice $ \(intervals, mbWatermark) ->
+    when (isToday && not (null intervals)) $
       fork "IncentiveJourney:syncTodayPingOnlineMinutes" $
         SIJ.syncTodayPingOnlineMinutesToCampaign
           personId
           merchantId
           merchantOpCityId
           transporterConfig
-          day
           intervals
+          mbWatermark
   pure $ toResp day res
 
 toResp :: Time.Day -> SDOT.OnlineTimeResult -> Common.RefreshDriverOnlineTimeResp
@@ -60,7 +62,8 @@ toResp day r =
       excludedGapSeconds = r.excludedGapSeconds,
       pingCount = r.pingCount,
       firstPingAt = r.firstPingAt,
-      lastPingAt = r.lastPingAt
+      lastPingAt = r.lastPingAt,
+      lastUpdatedAt = r.lastUpdatedAt
     }
 
 -- | At most 5 refreshes per driver per minute (request path reads ClickHouse once).

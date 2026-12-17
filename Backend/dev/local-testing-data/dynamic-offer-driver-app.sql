@@ -696,19 +696,20 @@ WHERE tc.merchant_operating_city_id = c.id
 -- 14. IJ Cash/NetOff wallet for NAMMA_YATRI_PARTNER Bangalore (Local_NY_Bangalore).
 -- Local-only: S3 master_to_local often ships enableDriverWallet=false and omits
 -- finance_account_config. sync_config re-applies this file after import.
+-- Wallet on, and no cash-ride wallet minimum (master_to_local v21 sets it to 1): a minimum
+-- would drop every fresh test driver (wallet 0) from the nearby driver pool.
 -- ────────────────────────────────────────────────────────────────────────
 UPDATE atlas_driver_offer_bpp.transporter_config tc
-SET driver_wallet_config = jsonb_set(
-      COALESCE(tc.driver_wallet_config::jsonb, '{}'::jsonb),
-      '{enableDriverWallet}',
-      'true'::jsonb
+SET driver_wallet_config = (
+      (COALESCE(tc.driver_wallet_config::jsonb, '{}'::jsonb)
+        || '{"enableDriverWallet": true}'::jsonb)   -- turn the wallet on
+      - 'minWalletAmountForCashRides'               -- remove the cash-ride minimum
     )::json
   , updated_at = now()
 FROM atlas_driver_offer_bpp.merchant_operating_city c
 WHERE tc.merchant_operating_city_id = c.id
   AND c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
-  AND c.city = 'Bangalore'
-  AND coalesce((tc.driver_wallet_config::jsonb ->> 'enableDriverWallet')::boolean, false) = false;
+  AND c.city = 'Bangalore';
 
 INSERT INTO atlas_driver_offer_bpp.finance_account_config
   (id, merchant_id, merchant_operating_city_id, account_type, counterparty_type, sub_ledger,

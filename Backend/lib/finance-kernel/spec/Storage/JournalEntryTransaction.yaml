@@ -11,6 +11,9 @@ imports:
   ActorType: Lib.Finance.Core.Types
 
 JournalEntryTransaction:
+  sqlType:
+    creditAmount: double precision # numeric
+    debitAmount: double precision # numeric
   tableName: journal_entry_transaction
   derives: "Generic"
 

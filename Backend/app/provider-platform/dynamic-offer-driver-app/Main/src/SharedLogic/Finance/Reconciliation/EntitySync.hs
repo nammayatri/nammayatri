@@ -25,6 +25,7 @@ where
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.SubscriptionPurchase as Fields
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
 import qualified Lib.Finance.Reconciliation.StatusMap as StatusMap
@@ -65,7 +66,8 @@ syncSubscriptionStatus ::
   m ()
 syncSubscriptionStatus spec src status = case src.srcEntityId of
   Nothing -> pure ()
-  Just entityId -> do
+  -- Several recons write their own key into one subscription's map, so each read and write runs under its lock.
+  Just entityId -> Redis.withWaitAndLockRedis ("ReconSubscriptionStatusLock:" <> entityId) 10 50000 $ do
     mbSub <- QSubPurchase.findByPrimaryKey (Id entityId)
     forM_ mbSub $ \sub -> do
       let existing = StatusMap.fromJsonValue sub.reconciliationStatus

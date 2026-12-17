@@ -5,6 +5,7 @@
 module Storage.Queries.FleetDriverAssociation (module Storage.Queries.FleetDriverAssociation, module ReExport) where
 
 import qualified Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.Lockable
 import qualified Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
@@ -47,7 +48,7 @@ updateByPrimaryKey (Domain.Types.FleetDriverAssociation.FleetDriverAssociation {
       Se.Set Beam.consentGiven consentGiven,
       Se.Set Beam.docsVerificationStatusUpdatedAt docsVerificationStatusUpdatedAt,
       Se.Set Beam.driverId (Kernel.Types.Id.getId driverId),
-      Se.Set Beam.enableCashRide enableCashRide,
+      Se.Set Beam.enableCashRide (Domain.Types.Lockable.ownValue enableCashRide),
       Se.Set Beam.fleetOwnerId fleetOwnerId,
       Se.Set Beam.isActive isActive,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId),

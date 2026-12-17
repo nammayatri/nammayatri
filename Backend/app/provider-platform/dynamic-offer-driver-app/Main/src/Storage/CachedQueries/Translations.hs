@@ -12,7 +12,22 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Storage.CachedQueries.Translations (findTextByKey, findAllRowsByKeys, findByOpsKey, findTranslatedText, findOptionalTranslatedText, findTranslatedTexts, findTranslatedTextsCached, findTranslatedTextByOpsKey) where
+-- | The readers of the @translations@ table.
+--
+-- 'findTextByKey' reads one key and returns a 'KeyText'. The caller takes what it needs from it:
+--
+-- * an API field: @translatedTextWithFallback english \<$> findTextByKey city language key@
+-- * an optional API field: @optionalTranslatedText fallback \<$> findTextByKey city language key@
+-- * any other text, or to act on a key with no row: @storedText \<$> findTextByKey city language key@
+--
+-- Many keys at once:
+--
+-- * 'findTextsByKeys': each key read once (wallet items, fare split).
+-- * 'findTextsByKeysInBatch': a whole key set in one query (document forms, onboarding stages
+--   and flows, fleet types).
+--
+-- A name a config row holds or builds is read as @Untyped_Key name@.
+module Storage.CachedQueries.Translations (findTextByKey, findTextsByKeys, findTextsByKeysInBatch) where
 
 import Control.Applicative ((<|>))
 import qualified Crypto.Hash as Hash
@@ -21,7 +36,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Domain.Types.MerchantOperatingCity as DMOC
-import Domain.Types.TranslationKey (TranslatedText, keyName, lookupNames, textReadByKey)
+import Domain.Types.TranslationKey (KeyText, keyName, lookupNames, mkKeyText)
 import Domain.Types.TranslationKeys (TranslationKey)
 import qualified Domain.Types.Translations as DTranslations
 import Kernel.External.Types (Language (..))
@@ -34,69 +49,57 @@ import qualified Lib.Yudhishthira.Types as LYT
 import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import qualified Storage.Queries.TranslationsExtra as QTE
 
--- | The text of a code-owned key. The reader's language wins over English, and the key's own
--- name over its legacy name: own name, then legacy name, in the reader's language; else English
--- under either name. The legacy name is only read when the own name has no row in the reader's
--- language. Each name resolves the city's row, then the shared row
--- (see "Storage.ConfigPilot.Config.Translation").
-findTextByKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> TranslationKey -> m (Maybe Text)
+-- | Reads one key.
+--
+-- * Names: the key's own name, then its legacy name. The legacy name is read only when the own
+--   name has no row in the reader's language.
+-- * Rows: for each name, the city's row, then the shared one
+--   (see "Storage.ConfigPilot.Config.Translation").
+findTextByKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> TranslationKey -> m KeyText
 findTextByKey mbCityId language key = go (lookupNames key) Nothing
   where
-    go [] english = pure english
+    go [] english = pure (mkKeyText Nothing english)
     go (name : rest) english = do
-      mbRow <- byName name
+      mbRow <- findRowByName mbCityId language name
       case mbRow of
-        Just row | row.language == language -> pure (Just row.message)
+        Just row | row.language == language -> pure (mkKeyText (Just row.message) english)
         _ -> go rest (english <|> ((.message) <$> mbRow))
-    byName = findByOpsKey mbCityId language
 
--- | 'findTextByKey' as the translatable text of an API field; the given text when the key has no row.
-findTranslatedText :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> TranslationKey -> Text -> m TranslatedText
-findTranslatedText mbCityId language key fallback = textReadByKey . fromMaybe fallback <$> findTextByKey mbCityId language key
+-- | Reads each distinct key once and returns a lookup; the caller gives each use its own default.
+-- A key that was not in the list has no text.
+findTextsByKeys :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> [TranslationKey] -> m (TranslationKey -> KeyText)
+findTextsByKeys mbCityId language keys = do
+  texts <- foldM (\seen key -> if any ((== keyName key) . fst) seen then pure seen else (\found -> (keyName key, found) : seen) <$> findTextByKey mbCityId language key) [] keys
+  pure $ \key -> fromMaybe (mkKeyText Nothing Nothing) (lookup (keyName key) texts)
 
--- | 'findTranslatedText' for a field that may be absent: the key's text, else the given text when there is one.
-findOptionalTranslatedText :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> TranslationKey -> Maybe Text -> m (Maybe TranslatedText)
-findOptionalTranslatedText mbCityId language key fallback = fmap textReadByKey . (<|> fallback) <$> findTextByKey mbCityId language key
-
--- | 'findTranslatedText' for code that names many items at once: the keys are read here, each one once,
--- and the result gives a key's text, else the text given at use.
-findTranslatedTexts :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> [TranslationKey] -> m (TranslationKey -> Text -> TranslatedText)
-findTranslatedTexts mbCityId language keys = do
-  texts <- foldM (\seen key -> if any ((== keyName key) . fst) seen then pure seen else (\mbText -> (keyName key, mbText) : seen) <$> findTextByKey mbCityId language key) [] keys
-  pure $ \key fallback -> textReadByKey (fromMaybe fallback (join (lookup (keyName key) texts)))
-
--- | 'findByOpsKey' as the translatable text of an API field; the given text when the key has no row.
-findTranslatedTextByOpsKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> Text -> Text -> m TranslatedText
-findTranslatedTextByOpsKey mbCityId language key fallback = textReadByKey . maybe fallback (.message) <$> findByOpsKey mbCityId language key
-
--- | Many keys (a document type's, a stage's) as the translatable text of API fields:
--- the first function for a field that always has text, the second for an optional one. Each key
--- reads in the reader's language where it has a row, else its English row, a city row before a
--- shared one, else the given text. One cached read per key set and city, in every language, rather
--- than one per key; none when there are no keys. The cache is named under the driver
--- translations' config-pilot prefix, so a save that clears the translations' cache (the dashboard
--- translation editor, NammaTag) clears it on every pod too. A digest of the keys is part of the
--- name: one document type has a form per vehicle category and a fleet-owner form, each with its
--- own fields, and the name stays short enough for that clear to match it.
-findTranslatedTextsCached :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> [TranslationKey] -> m (TranslationKey -> Text -> TranslatedText, TranslationKey -> Maybe Text -> Maybe TranslatedText)
-findTranslatedTextsCached merchantOpCityId language keys = do
+-- | Reads a whole key set in one query and returns a lookup. No query when there are no keys.
+--
+-- * Row picked per key: the reader's language, else English; a city row before a shared one.
+--   A key that was not in the set has no text.
+-- * Read path: the table directly, by the keys' own names. No config pilot, no legacy names.
+-- * Cost: kept in the pod's memory where in-memory caching is enabled; one query per call where
+--   it is not.
+-- * Cache name: under the driver translations' config-pilot prefix, so a save that clears the
+--   translations' cache (the dashboard translation editor, NammaTag) clears it on every pod. It
+--   carries a digest of the keys: one document type has several forms, and a digest keeps the
+--   name short enough for that clear to match.
+findTextsByKeysInBatch :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> [TranslationKey] -> m (TranslationKey -> KeyText)
+findTextsByKeysInBatch merchantOpCityId language keys = do
   let keysDigest = show $ Hash.hashWith Hash.SHA256 (TE.encodeUtf8 (T.intercalate "," (DL.sort (map keyName keys))))
-  rows <- if null keys then pure [] else IM.withInMemCache ["ConfigPilot", show LYT.TranslationDriver, merchantOpCityId.getId, keysDigest] 3600 $ findAllRowsByKeys keys
-  let wanted r = r.language `elem` [language, ENGLISH] && (isNothing r.merchantOperatingCityId || r.merchantOperatingCityId == Just merchantOpCityId)
+  rows <- if null keys then pure [] else IM.withInMemCache ["ConfigPilot", show LYT.TranslationDriver, merchantOpCityId.getId, keysDigest] 3600 $ QTE.findAllByMessageKeys merchantOpCityId (map keyName keys)
+  let wanted r = r.language `elem` [language, ENGLISH]
       rank r = (if r.language == language then 0 else 1 :: Int, if isJust r.merchantOperatingCityId then 0 else 1 :: Int)
       best = Map.fromListWith (\a b -> if rank a <= rank b then a else b) [(r.messageKey, r) | r <- rows, wanted r]
-      textOf key = (.message) <$> Map.lookup (keyName key) best
-  pure (\key fallback -> textReadByKey (fromMaybe fallback (textOf key)), \key fallback -> textReadByKey <$> (textOf key <|> fallback))
+  pure $ \key -> case Map.lookup (keyName key) best of
+    Just row | row.language == language -> mkKeyText (Just row.message) Nothing
+    mbRow -> mkKeyText Nothing ((.message) <$> mbRow)
 
--- | Every row stored under the keys' names, whatever its city or language; the caller picks.
-findAllRowsByKeys :: (CacheFlow m r, EsqDBFlow m r) => [TranslationKey] -> m [DTranslations.Translations]
-findAllRowsByKeys = QTE.findAllByMessageKeys . map keyName
-
--- | The row of a key that ops typed into a config row (cancellation reasons, call-feedback options,
--- fare sub-items, coin events): the city's row through config pilot, else the shared row in the
--- language, else the shared English row. Text the code owns has a 'TranslationKey' instead.
-findByOpsKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> Text -> m (Maybe DTranslations.Translations)
-findByOpsKey mbCityId language key =
+-- | The row stored under one name.
+--
+-- * Through config pilot: in the language, else in English; the city's row before the shared one.
+-- * When config pilot is unavailable: the shared row in the language, else the shared English row.
+findRowByName :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> Text -> m (Maybe DTranslations.Translations)
+findRowByName mbCityId language name =
   getConfig
-    (TranslationDimensions {merchantOperatingCityId = getId <$> mbCityId, messageKey = key, language = Just language})
-    (Just (QTE.findByErrorAndLanguage key language))
+    (TranslationDimensions {merchantOperatingCityId = getId <$> mbCityId, messageKey = name, language = Just language})
+    (Just (QTE.findByErrorAndLanguage name language))

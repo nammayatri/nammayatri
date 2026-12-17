@@ -29,18 +29,40 @@ types:
     passOrganizationId: Id PassOrganization
     companyName: "Maybe !Text"
     companyDomain: "!Text"
-    pickupLat: Double
-    pickupLon: Double
-    pickupAddress: "!Text"
-    dropLat: Double
-    dropLon: Double
-    dropAddress: "!Text"
+    # where the to-office shuttle picks the rider up, with their home-side stop once set (a GIMS stop they picked, or the
+    # one the planner gave their location on approval)
+    homePickup: ShuttleRiderPlace
+    homeDrop: Maybe ShuttleRiderPlace # where the to-home shuttle drops them and its stop; none: the same as homePickup
+    office: ShuttleRiderPlace
     tripType: ShuttleTripType
     pickupTime: Maybe TimeOfDay
     dropTime: Maybe TimeOfDay
     daysOfWeek: "[DayOfWeek]"
+    # ops' review of the rider's stop request: PENDING_APPROVAL / APPROVED / REJECTED; none when the rider has not raised
+    # a stop request on this form
+    stopStatus: Maybe ShuttleStopStatus
+    # what the rider asked for: a GIMS stop or their own location; none when no request was raised
+    stopRequestType: Maybe ShuttleStopRequestType
+    # the rider's base route stops each way, as GIMS serves them (shuttle_interest); none when not on the base that way
+    morningStopCode: "Maybe !Text"
+    eveningStopCode: "Maybe !Text"
+    # the base stops' human names, resolved from GIMS; none when GIMS has no name for the code (or GIMS was unreachable)
+    morningStopName: "Maybe !Text"
+    eveningStopName: "Maybe !Text"
+    vehiclePreference: "Maybe !Text" # the vehicle the rider prefers (AUTO, SEDAN or SUV), as ops set it; none: no preference
+    # no trips from pausedFrom through pausedUntil (none: until they resume): the rider's own pause, or a leave ops set
+    pausedFrom: Maybe Day
+    pausedUntil: Maybe Day
     createdAt: UTCTime
     updatedAt: UTCTime
+
+  # One of a rider's places, as they chose it, with its stop (home side; none for the office or before one is set)
+  ShuttleRiderPlace:
+    lat: Double
+    lon: Double
+    address: "!Text"
+    stopCode: "Maybe !Text"
+    stopName: "Maybe !Text"
 
   ShuttleInterestListResp:
     interests: "[ShuttleInterestItem]"
@@ -55,12 +77,9 @@ types:
     companyName: "Maybe !Text"
     companyDomain: "!Text"
     tripType: ShuttleTripType
-    pickupLat: Double
-    pickupLon: Double
-    pickupAddress: "!Text"
-    dropLat: Double
-    dropLon: Double
-    dropAddress: "!Text"
+    homePickup: ShuttleRiderPlace
+    homeDrop: Maybe ShuttleRiderPlace # none: the same as homePickup
+    office: ShuttleRiderPlace
 
   ShuttleInterestMapResp:
     points: "[ShuttleInterestMapPoint]"
@@ -74,6 +93,9 @@ types:
     lon: Double
     sequence: Int
     minutesFromStart: Maybe Int # from the route's first stop
+    riders: "Maybe [!Text]" # person ids of the route's riders who board or leave here (none at the office); none for a stop from GIMS
+    riderWalkMeters: "Maybe [Int]" # each of those riders' walk from home to here along the streets, in the same order; none when not known
+    riderDirectMinutes: "Maybe [Maybe Int]" # each of those riders' drive straight between home and the office with the plan's traffic, in the same order; none where not known
 
   # A published trip on the day asked for (or on every day it runs, when no day is asked for).
   ShuttlePublishedTripInfo:
@@ -98,6 +120,7 @@ types:
     passOrganizationId: Id PassOrganization
     fareAmount: HighPrecMoney # seat fare for every forward stop pair
     shape: "[[Double]]" # the route along the roads, [lat, lon] points (the GTFS shape)
+    vehicle: "Maybe !Text" # the vehicle ops chose for the route (AUTO, SEDAN or SUV); none: the planner's
 
   # The city's GTFS feed (corp_<city>), to load into the GIMS editor (new feed from a zip, or reload the feed). Also saves
   # the routes' seat fares.
@@ -141,6 +164,7 @@ types:
 
   ShuttlePublishedRoutesResp:
     feedKey: "Maybe !Text" # corp_<city>, or none when the city has no published corporate feed
+    maxWalkMeters: Maybe Int # the furthest a rider should walk to a stop (planner.maxWalkMeters); a longer walk is one to look at
     routes: "[ShuttlePublishedRoute]"
     unserved: "[ShuttleUnservedRider]" # the base plan's riders it does not serve (in a slot, or at all), with why
 
@@ -301,11 +325,8 @@ types:
     passOrganizationId: Id PassOrganization
     companyName: "Maybe !Text"
     requestType: Maybe ShuttleStopRequestType
-    pickupLat: Double
-    pickupLon: Double
-    pickupAddress: "!Text"
-    stopCode: "Maybe !Text"
-    stopName: "Maybe !Text"
+    homePickup: ShuttleRiderPlace # the pickup and its stop the rider asked for
+    homeDrop: Maybe ShuttleRiderPlace # the drop and its stop they asked for; none: the same as homePickup
     status: Maybe ShuttleStopStatus
     reviewNote: "Maybe !Text"
     reviewedAt: Maybe UTCTime
@@ -320,6 +341,31 @@ types:
     approve: Bool
     note: "Maybe !Text"
     derive: "'HideSecrets"
+
+  # Run GIMS on riders' stop requests before ops review them: the city is planned as if those requests were approved (a
+  # trial plan, kept apart: the routes, the GTFS feed and the base are left as they are)
+  ShuttleStopGimsCheckReq:
+    personIds: "[Id Person]"
+    derive: "'HideSecrets"
+
+  # A route the trial plan puts the rider on, and the stop they board or leave at
+  ShuttleStopGimsRoute:
+    routeCode: "!Text"
+    routeName: "!Text"
+    stopCode: "!Text"
+    stopName: "!Text"
+    slots: "[!Text]" # HH:MM of the trips the rider is on
+
+  # served: the trial plan serves the rider (routes: where); else reason and detail say why not (as the unserved riders')
+  ShuttleStopGimsCheckItem:
+    personId: Id Person
+    served: Bool
+    routes: "[ShuttleStopGimsRoute]"
+    reason: "Maybe !Text"
+    detail: "Maybe !Text"
+
+  ShuttleStopGimsCheckResp:
+    results: "[ShuttleStopGimsCheckItem]"
 
   # A company's stop mode: allowAnyLocation true: employees pick any location; false: one of the company's GIMS stops.
   # cityDefault: the company has no mode of its own and follows the city's corporateShuttleConfig.allowNewStops.
@@ -380,6 +426,122 @@ types:
     tripId: "!Text"
     driverName: "!Text"
     riders: Int
+
+  # Ops' decisions on shuttle requests (control centre, Requests view), applied together. assignments: a rider put on a
+  # route's stop one way, on their base (as saving the base would); rejections: a request turned down (the rider is not
+  # planned until they send a new one; note: why, shown to them); reconsiders: a rejection taken back (the request waits
+  # for ops again); preferences: ops' changes to a rider's form; leaves: no trips between two dates, both included.
+  ShuttleRequestDecisionsReq:
+    assignments: "[ShuttleRouteAssignment]"
+    rejections: "[ShuttleRequestRejection]"
+    reconsiders: "[Id Person]"
+    preferences: "[ShuttlePreferenceEdit]"
+    leaves: "[ShuttleLeave]"
+    derive: "'HideSecrets"
+
+  ShuttleRouteAssignment:
+    personId: Id Person
+    session: ShuttleSession # MORNING: the to-office leg; EVENING: the to-home leg
+    routeCode: Text
+    stopCode: Text
+
+  ShuttleRequestRejection:
+    personId: Id Person
+    note: Text
+
+  # Only the fields given change. vehicle: AUTO, SEDAN or SUV; clearVehicle: no preference any more. Times are HH:MM;
+  # days lower-case day names (monday, ...).
+  ShuttlePreferenceEdit:
+    personId: Id Person
+    vehicle: Maybe Text
+    clearVehicle: Maybe Bool
+    pickupTime: Maybe Text
+    dropTime: Maybe Text
+    daysOfWeek: "Maybe [Text]"
+
+  ShuttleLeave:
+    personId: Id Person
+    fromDate: Day
+    toDate: Day
+    reason: Text
+
+  # Ops' edits to planned routes: each route's pickup stops in the order driven (a stop left out is taken off, its riders
+  # going to the nearest stop kept), a moved stop with its new position, and the vehicle chosen for the route. They are
+  # kept for the city and laid over every plan of it until changed; a route sent with no stops and no vehicle goes back to
+  # the planner's.
+  ShuttleRouteEditsReq:
+    edits: "[ShuttleRouteEdit]"
+    derive: "'HideSecrets"
+
+  ShuttleRouteEdit:
+    routeCode: Text
+    stops: "[ShuttleRouteEditStop]"
+    vehicle: Maybe Text
+
+  ShuttleRouteEditStop:
+    stopCode: Text
+    lat: Maybe Double # with lon: where the stop is moved to
+    lon: Maybe Double
+
+  # Ops' changes to one date and session's rides (control centre, Rides view), applied together under the session's lock.
+  # absent: riders not coming (their trip is cancelled); noShow: riders who did not turn up at their stop; reschedules: a
+  # trip leaving at another time (its first pickup, HH:MM); placements: a rider put on a trip at one of its stops (a guest
+  # by name and mobile number: one with no app account gets one); crew: the driver who drives a trip, by mobile number;
+  # cancellations: a trip not run (its riders' trips are cancelled); offDays: a company's day off ('' = everyone: no trip
+  # runs). A trip is named by its route and trip id (or slot, HH:MM, when it has no trip id). notify: tell the riders whose
+  # trip changed.
+  ShuttleRideChangesReq:
+    serviceDate: Day
+    session: ShuttleSession
+    absent: "[Id Person]"
+    noShow: "[Id Person]"
+    reschedules: "[ShuttleTripReschedule]"
+    placements: "[ShuttleTripPlacement]"
+    crew: "[ShuttleTripCrew]"
+    cancellations: "[ShuttleTripCancellation]"
+    offDays: "[ShuttleOffDay]"
+    notify: Bool
+    derive: "'HideSecrets"
+
+  ShuttleTripReschedule:
+    routeCode: Text
+    tripId: Maybe Text
+    slot: Maybe Text
+    firstPickup: Text
+
+  ShuttleTripPlacement:
+    routeCode: Text
+    tripId: Maybe Text
+    slot: Maybe Text
+    personId: Maybe (Id Person)
+    guestName: Maybe Text
+    guestMobileNumber: Maybe Text
+    stopCode: Text
+
+  ShuttleTripCrew:
+    routeCode: Text
+    tripId: Maybe Text
+    slot: Maybe Text
+    driverName: Text
+    driverMobileNumber: Text
+    vehicleNo: Text
+    reason: Text
+
+  ShuttleTripCancellation:
+    routeCode: Text
+    tripId: Maybe Text
+    slot: Maybe Text
+    reason: Text
+
+  ShuttleOffDay:
+    company: Text # the company's name or one of its email domains; '' = everyone
+    reason: Text
+
+  # What the changes did: the trips re-sent to the driver platform that could not be (and why), and the guests given an
+  # app account.
+  ShuttleRideChangesResp:
+    failures: "[!Text]"
+    newRiders: "[!Text]"
 
 apis:
   - GET:
@@ -542,6 +704,15 @@ apis:
         type: ShuttleStopRequestReviewReq
       response:
         type: APISuccess
+  - POST:
+      endpoint: /stopRequests/gimsCheck
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      request:
+        type: ShuttleStopGimsCheckReq
+      response:
+        type: ShuttleStopGimsCheckResp
   - GET:
       endpoint: /companies/stopMode
       auth: ApiAuthV2
@@ -567,3 +738,30 @@ apis:
         type: ShuttleManualRunsReq
       response:
         type: ShuttleManualRunsResp
+  - POST:
+      endpoint: /requests/decisions
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      request:
+        type: ShuttleRequestDecisionsReq
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /publishedRoutes/withEdits
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      request:
+        type: ShuttleRouteEditsReq
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /session/replan
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      request:
+        type: ShuttleRideChangesReq
+      response:
+        type: ShuttleRideChangesResp

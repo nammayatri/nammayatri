@@ -222,3 +222,20 @@ findSettledByAccountsInRange accountIds from to = do
         ]
     ]
     (Se.Desc Beam.timestamp)
+
+findSettledByAccountAfter ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  UTCTime ->
+  m [Domain.LedgerEntry]
+findSettledByAccountAfter accountId afterTime =
+  findAllWithKV
+    [ Se.And
+        [ Se.Or
+            [ Se.Is Beam.toAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+              Se.Is Beam.fromAccountId $ Se.Eq (Kernel.Types.Id.getId accountId)
+            ],
+          Se.Is Beam.status $ Se.Eq Domain.SETTLED,
+          Se.Is Beam.timestamp $ Se.GreaterThan afterTime
+        ]
+    ]

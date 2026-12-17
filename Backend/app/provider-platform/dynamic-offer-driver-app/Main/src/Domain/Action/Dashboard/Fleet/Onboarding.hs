@@ -38,6 +38,7 @@ import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
 import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.Person
+import Domain.Types.TranslationKey (optionalTranslatedText, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleRegistrationCertificate as Fields
@@ -138,8 +139,8 @@ getOnboardingFleetTypes merchantShortId opCity mbDashboardLanguage = do
   configuredFleetTypes <- map (.fleetType) <$> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Nothing}) Nothing
   let isAvailable fleetType = DFO.AnyFleet `elem` configuredFleetTypes || DFO.Fleet fleetType `elem` configuredFleetTypes
       fleetTypes = filter isAvailable [minBound .. maxBound]
-  (textOf, _) <- CQTranslations.findTranslatedTextsCached merchantOpCityId (fromMaybe ENGLISH mbDashboardLanguage) (concatMap (\fleetType -> [FleetType_Title fleetType, FleetType_Description fleetType]) fleetTypes)
-  pure $ map (mkFleetTypeAPIEntity textOf) fleetTypes
+  texts <- CQTranslations.findTextsByKeysInBatch merchantOpCityId (fromMaybe ENGLISH mbDashboardLanguage) (concatMap (\fleetType -> [FleetType_Title fleetType, FleetType_Description fleetType]) fleetTypes)
+  pure $ map (mkFleetTypeAPIEntity (\key fallback -> translatedTextWithFallback fallback (texts key))) fleetTypes
   where
     mkFleetTypeAPIEntity textOf fleetType =
       let (fleetVehicleType, fleetVehicleOwnership, fleetCompanyOwnership) = DFO.fleetTypeDims fleetType
@@ -226,9 +227,9 @@ castOnboardingStageAPIEntity Onboarding.DocumentOnboardingStageAPIEntity {..} =
 mkFleetOwnerDocumentVerificationConfigAPIEntity :: Language -> [CommonOnboarding.DocumentOnboardingStageAPIEntity] -> Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig -> Environment.Flow CommonOnboarding.DocumentVerificationConfigAPIEntity
 mkFleetOwnerDocumentVerificationConfigAPIEntity language onboardingStages Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig {..} = do
   translatedFields <- traverse (DOnboarding.translateDocumentFields merchantOperatingCityId language documentType) documentFields
-  translatedTitle <- CQTranslations.findTranslatedText (Just merchantOperatingCityId) language (FleetOwnerDocument_Title documentType) title
-  translatedDescription <- CQTranslations.findOptionalTranslatedText (Just merchantOperatingCityId) language (FleetOwnerDocument_Description documentType) description
-  translatedDisableWarning <- forM disableWarning $ CQTranslations.findTranslatedText (Just merchantOperatingCityId) language (FleetOwnerDocument_DisableWarning documentType)
+  translatedTitle <- translatedTextWithFallback title <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (FleetOwnerDocument_Title documentType)
+  translatedDescription <- optionalTranslatedText description <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (FleetOwnerDocument_Description documentType)
+  translatedDisableWarning <- forM disableWarning $ \fallback -> translatedTextWithFallback fallback <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (FleetOwnerDocument_DisableWarning documentType)
   return $
     CommonOnboarding.DocumentVerificationConfigAPIEntity
       { title = translatedTitle,

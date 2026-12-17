@@ -25,8 +25,10 @@ import qualified Domain.Types.DriverGoHomeRequest as DGetHomeRequest
 import qualified Domain.Types.DriverInformation as DDI
 import qualified Domain.Types.DriverQuote as Fields
 import qualified Domain.Types.DriverRidePayoutBankAccount as DDPBA
+import qualified Domain.Types.FareParameters as DFP
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DTMM
+import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.Person
 import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.Ride as DRide
@@ -36,7 +38,9 @@ import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchRequestForDriver as SReqD
 import Domain.Types.SearchTry
 import qualified Domain.Types.ServiceTierType as DST
+import Domain.Types.TranslationKey (translatedTextWithFallback)
 import Domain.Types.TranslationKeys (DriverPushKey (..))
+import qualified Domain.Types.TranslationKeys as TK
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
@@ -49,6 +53,7 @@ import Kernel.External.Maps (LatLong (..))
 import qualified Kernel.External.Maps.Types as Maps
 import qualified Kernel.External.Notification as Notification
 import Kernel.External.Types (ServiceFlow)
+import qualified Kernel.External.Types as KET
 import Kernel.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -91,6 +96,7 @@ import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as CQM
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.RideRelatedNotificationConfig (RideRelatedNotificationConfigDimensions (..))
@@ -340,7 +346,11 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
       Notify.driverScheduledRideAcceptanceAlert booking.merchantOperatingCityId Notification.SCHEDULED_RIDE_NOTIFICATION content driver driver.deviceToken
     else do
       content <- Notify.buildMerchantPNContentWithFallback booking.merchantOperatingCityId driver.language DriverPush_Ride_Assigned (templateParams transporterConfig.timeDiffFromUtc booking) (notificationTitle, message transporterConfig.timeDiffFromUtc booking)
-      Notify.notifyDriverWithProviders booking.merchantOperatingCityId notificationType content driver driver.deviceToken (Just ride.id) (Notify.RideAssignedNotificationData {isAutoAccepted = fromMaybe False booking.isAutoAccepted})
+      offerFareSplit <-
+        try (mkOfferFareSplit driver booking) >>= \case
+          Right split -> pure split
+          Left (err :: SomeException) -> logWarning ("Offer fare split left out of the assignment push: " <> show err) >> pure Nothing
+      Notify.notifyDriverWithProviders booking.merchantOperatingCityId notificationType content driver driver.deviceToken (Just ride.id) (Notify.RideAssignedNotificationData {isAutoAccepted = fromMaybe False booking.isAutoAccepted, offerFareSplit})
 
   fork "DriverScoreEventHandler OnNewRideAssigned" $
     DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnNewRideAssigned {merchantId = merchantId, driverId = ride.driverId, currency = ride.currency, distanceUnit = booking.distanceUnit}
@@ -396,19 +406,44 @@ recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq mbNewDrop = d
   mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
   newCommission <- FC.calculateCommission newFareParams mbFarePolicy
   let newCancellationDuesCommission = FC.calculateCancellationDuesCommission booking.cancellationDuesCommission newFareParams
+  finalDiscount <- editFinalDiscount booking ride.discountAmount bookingUpdateReq newFareParams mbNewDrop
+  QRide.updateCommissionAndDiscount newCommission newCancellationDuesCommission (FC.calculateCancellationDuesCommissionTax booking.cancellationDuesCommissionTaxBreakup newFareParams) finalDiscount ride.id
+
+-- | With no ride yet, the booking carries the discount the ride will be created with.
+recomputeBookingDiscountForFareUpdate ::
+  DBooking.Booking ->
+  DBUR.BookingUpdateRequest ->
+  -- | The drop the booking is moving to.
+  Maybe LatLong ->
+  Flow ()
+recomputeBookingDiscountForFareUpdate booking bookingUpdateReq mbNewDrop = do
+  newFareParams <- QFP.findById bookingUpdateReq.fareParamsId >>= fromMaybeM (FareParametersNotFound bookingUpdateReq.fareParamsId.getId)
+  finalDiscount <- editFinalDiscount booking booking.discountAmount bookingUpdateReq newFareParams mbNewDrop
+  -- Later re-pricing of an offer that is not a fixed price starts from the booking's discount, so it is never cleared.
+  when (isJust finalDiscount || isJust booking.fixedPriceIncludedCharges) $
+    QRB.updateDiscountAmountById finalDiscount booking.id
+
+-- | The offer discount an accepted edit leaves on the trip, given the discount the trip carries now.
+editFinalDiscount ::
+  DBooking.Booking ->
+  Maybe HighPrecMoney ->
+  DBUR.BookingUpdateRequest ->
+  DFP.FareParameters ->
+  Maybe LatLong ->
+  Flow (Maybe HighPrecMoney)
+editFinalDiscount booking tripDiscount bookingUpdateReq newFareParams mbNewDrop = do
   let softStaleAgainstBooking = booking.estimatedFare /= bookingUpdateReq.oldEstimatedFare
       -- A fixed price is priced on the edit's drop: an edit out of its zone carries no discount, and an edit back in prices it again.
       fixedPriceBookedDiscount = booking.discountAmount <* booking.fixedPriceIncludedCharges
       currentDiscount
-        | softStaleAgainstBooking = ride.discountAmount <|> fixedPriceBookedDiscount
+        | softStaleAgainstBooking = tripDiscount <|> fixedPriceBookedDiscount
         | isJust booking.fixedPriceIncludedCharges = bookingUpdateReq.discountAmount
-        | otherwise = bookingUpdateReq.discountAmount <|> ride.discountAmount
+        | otherwise = bookingUpdateReq.discountAmount <|> tripDiscount
   rawDiscountAmount <-
     if softStaleAgainstBooking
       then (.discountAmount) <$> CallBAPInternal.refreshOfferDiscountWithTerms mbNewDrop booking currentDiscount Nothing booking.fareParams newFareParams
       else pure currentDiscount
-  let finalDiscount = FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges newFareParams rawDiscountAmount
-  QRide.updateCommissionAndDiscount newCommission newCancellationDuesCommission (FC.calculateCancellationDuesCommissionTax booking.cancellationDuesCommissionTaxBreakup newFareParams) finalDiscount ride.id
+  pure $ FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges newFareParams rawDiscountAmount
 
 releaseLien ::
   ( Finance.HasActorInfo m r,
@@ -616,6 +651,31 @@ safeApplyVehicleBalanceForPayout pr = do
           let currentBalance = fromMaybe 0 rcAccount.vehicleBalance
               newBalance = currentBalance + fee
           QDRPB.updateByPrimaryKey (rcAccount {DDPBA.vehicleBalance = Just newBalance})
+
+-- | On a cash ride, not settled at a booth, whose fixed-price offer discount the driver is paid by hand: what the
+-- driver collects from the customer (the fare less the discount) and from the booth (the discount), as the
+-- ride-completed screen splits it.
+mkOfferFareSplit :: (CacheFlow m r, EsqDBFlow m r) => DPerson.Person -> DBooking.Booking -> m (Maybe Notify.OfferFareSplit)
+mkOfferFareSplit driver booking = case booking.discountAmount of
+  Just discount
+    | FC.isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod discount,
+      isNothing booking.fareSettlementType,
+      DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument -> do
+      let fareSplitKey = TK.OfferRedemption_FareSplit
+      texts <- CQTranslations.findTextsByKeys (Just booking.merchantOperatingCityId) (fromMaybe KET.ENGLISH driver.language) (map fareSplitKey [minBound .. maxBound])
+      let translated key english = translatedTextWithFallback english (texts key)
+      pure $
+        Just
+          Notify.OfferFareSplit
+            { title = translated (fareSplitKey TK.SplitTitle) "Collect your fare in 2 steps",
+              subtitle = translated (fareSplitKey TK.SplitSubtitle) "This ride includes a customer discount",
+              customerAmount = roundAmountByCurrency booking.currency (max 0 (booking.estimatedFare - discount)),
+              customerLabel = translated (fareSplitKey TK.FromCustomer) "from customer",
+              boothAmount = roundAmountByCurrency booking.currency discount,
+              boothLabel = translated (fareSplitKey TK.FromBooth) "from the airport booth",
+              currency = booking.currency
+            }
+  _ -> pure Nothing
 
 buildRideDetails ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>

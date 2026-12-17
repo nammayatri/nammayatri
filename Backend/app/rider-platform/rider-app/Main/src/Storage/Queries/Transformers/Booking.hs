@@ -256,7 +256,7 @@ toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings d
     -- (never mapped under the seat)
     runStops = do
       runKey <- mbRunKey & fromMaybeM (InternalError $ "run key (fulfillmentId) is null for shared route bookingId:-" <> id)
-      runStopMappings <- QLM.getLatestStopsByEntityId' runKey
+      runStopMappings <- QLM.getLatestStopsByEntityId' ("run:" <> runKey)
       forM runStopMappings $ \mapping -> QL.findById mapping.locationId >>= fromMaybeM (StopsLocationNotFound mapping.locationId.getId)
     buildOneWayMeterRideDetails mbToLocId = do
       mbToLocation <- maybe (pure Nothing) (QL.findById . Id) mbToLocId

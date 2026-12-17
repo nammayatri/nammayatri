@@ -14,8 +14,6 @@ module SharedLogic.IncentiveJourney.CampaignBehaviorBump
     bumpIfCampaignMemberDetailed,
     bumpIfCampaignMemberDetailedFromMemberships,
     bumpCampaignMetricForPerson,
-    bumpOnlineMinutesForClosedSession,
-    OnlineMinuteCredit (..),
     membershipsFromPersonTags,
   )
 where
@@ -45,15 +43,6 @@ import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.IncentiveJourney.CampaignControlsCache (CampaignControls (..), getCampaignControls, mkBehaviorPeriodKey)
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.Queries.Person as QPerson
-
--- | One Redis/stats credit after splitting a closed session by period day + peak window.
-data OnlineMinuteCredit = OnlineMinuteCredit
-  { cjmId :: Text,
-    -- | Local-time sample inside the credited slice (for periodKey + inside/outside).
-    sampleLocalTime :: UTCTime,
-    minutes :: Int
-  }
-  deriving (Eq, Show, Generic)
 
 membershipsFromPersonTags :: [LYT.TagNameValueExpiry] -> [CampaignTag.CampaignMembership]
 membershipsFromPersonTags =
@@ -135,49 +124,6 @@ bumpIfCampaignMemberDetailedFromMemberships driverId memberships metric delta lo
     ok <- bumpCampaignMetricForMembership (cast driverId) m metric delta localTime
     pure $ if ok then Just m.cjmId else Nothing
   pure $ nub $ catMaybes bumped
-
--- | Credit OnlineMinutes for a closed session by splitting [start,end] across local days
--- and peak windows, then bumping each slice with its own sample time. Avoids:
---   * end-outside-window → zero credit for an otherwise in-window session
---   * cross-midnight session → all minutes on the end day/period
--- Inside slices also INCR Redis tb keys; outside slices still emit credits/ticks so
--- StatsSync can fill onlineMinutesOutsideTimebound (Redis tb stays in-window only).
--- Callers pass the credited window (ping-shrunk on OFFLINE, or wall-clock fallback).
--- Closed-period settle overwrites with full-period ping SoT when rewarding.
-bumpOnlineMinutesForClosedSession ::
-  ( BeamFlow m r,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    MonadFlow m,
-    Hedis.HedisFlow m r
-  ) =>
-  Id Person.Person ->
-  UTCTime ->
-  UTCTime ->
-  Seconds ->
-  m [OnlineMinuteCredit]
-bumpOnlineMinutesForClosedSession driverId sessionStartUtc sessionEndUtc timeDiffFromUtc = do
-  let toLocal = addUTCTime (secondsToNominalDiffTime timeDiffFromUtc)
-      startLocal = toLocal sessionStartUtc
-      endLocal = toLocal sessionEndUtc
-  mbPerson <- QPerson.findById driverId
-  case mbPerson >>= (.driverTag) of
-    Nothing -> pure []
-    Just tags -> do
-      now <- getCurrentTime
-      let memberships = membershipsFromPersonTags (YUtils.filterExpiredTags' now tags)
-      creditsNested <- forM memberships $ \m -> do
-        mbControls <- getCampaignControls (Id m.cjmId)
-        case mbControls of
-          Just controls
-            | controls.enabled && controls.trackBehaviorMetrics -> do
-              let segments = Window.onlineMinuteCreditSegments controls.timeBounds startLocal endLocal
-              forM segments $ \(sampleLocal, mins) -> do
-                -- Redis write is best-effort (only succeeds in-window for peak campaigns).
-                void $ bumpCampaignMetricForMembership (cast driverId) m BMRedis.OnlineMinutes mins sampleLocal
-                pure $ OnlineMinuteCredit {cjmId = m.cjmId, sampleLocalTime = sampleLocal, minutes = mins}
-          _ -> pure []
-      pure $ concat creditsNested
 
 bumpCampaignMetricForPerson ::
   ( BeamFlow m r,

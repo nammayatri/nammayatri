@@ -285,7 +285,8 @@ callBPPInternalCreatePerson merchantShortId city req = do
 data SendWelcomeEmailReq = SendWelcomeEmailReq
   { email :: Text,
     roleName :: Text,
-    password :: Text
+    password :: Text,
+    resetPasswordLink :: Maybe Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

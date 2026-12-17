@@ -410,6 +410,13 @@ updateFleetOwnerDisabledReasonFlag disabledReasonFlag fleetOwnerPersonId = do
     [Se.Set Beam.disabledReasonFlag disabledReasonFlag, Se.Set Beam.docsVerificationStatusUpdatedAt (Just _now), Se.Set Beam.updatedAt _now]
     [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
 
+updateFleetOwnerEnabledReasonFlag :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe DI.EnabledReasonFlag -> Kernel.Types.Id.Id DP.Person -> m ()
+updateFleetOwnerEnabledReasonFlag enabledReasonFlag fleetOwnerPersonId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [Se.Set Beam.enabledReasonFlag enabledReasonFlag, Se.Set Beam.updatedAt _now]
+    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
+
 -- | Downgrade-only: set `enabled`/`verified` to False only when the corresponding flag is True,
 --   leaving the other field untouched. (For doc-invalidation; never re-enables/re-verifies.)
 --   Only reached under enableBotFlow, so downgrading either flag also revokes `approved` (re-approval required).

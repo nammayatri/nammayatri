@@ -22,6 +22,8 @@ module SharedLogic.SyncRide
     fetchBookingReallocationInfo,
     DCommon.BookingDetails (..),
     fetchBookingDetails,
+    mkRideCompletedOnStatus,
+    mkBookingCancelledOnStatus,
   )
 where
 
@@ -43,6 +45,7 @@ import EulerHS.Prelude (whenNothing_)
 import Kernel.Beam.Functions
 import Kernel.External.Encryption (decrypt)
 import Kernel.Prelude
+import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import Kernel.Utils.Common
 import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError
 import qualified SharedLogic.Beckn.Common as DCommon
@@ -100,7 +103,15 @@ syncNewRide ride' booking' = do
           CallBAP.sendRideAssignedUpdateToBAP booking ride driver vehicle
   pure $ Common.RideSyncRes Common.RIDE_NEW "Success. Sent ride started update to bap"
 
-fetchBookingDetails :: DRide.Ride -> DB.Booking -> Flow DCommon.BookingDetails
+type RideDetailsFlow m r =
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    EsqDBReplicaFlow m r,
+    EncFlow m r
+  )
+
+fetchBookingDetails :: RideDetailsFlow m r => DRide.Ride -> DB.Booking -> m DCommon.BookingDetails
 fetchBookingDetails ride booking = do
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   bppConfig <- QBC.findByMerchantIdDomainAndVehicle merchant.id "MOBILITY" (Utils.mapServiceTierToCategory booking.vehicleServiceTier) >>= fromMaybeM (InternalError "Beckn Config not found")
@@ -117,7 +128,7 @@ fetchBookingDetails ride booking = do
   riderPhone <- fmap (fmap (.mobileNumber)) (traverse decrypt riderDetails)
   pure DCommon.BookingDetails {..}
 
-fetchVehicleForRide :: DRide.Ride -> DB.Booking -> Flow DVeh.Vehicle
+fetchVehicleForRide :: RideDetailsFlow m r => DRide.Ride -> DB.Booking -> m DVeh.Vehicle
 fetchVehicleForRide ride booking = do
   mbVehicle <- QVeh.findById ride.driverId
   case mbVehicle of
@@ -146,12 +157,12 @@ syncCancelledRide mbCancellationSource mbRide booking merchant = do
     CallBAP.sendBookingCancelledUpdateToBAP booking merchant cancellationSource Nothing Nothing mbRide
   pure $ Common.RideSyncRes Common.RIDE_CANCELLED "Success. Sent booking cancellation update to bap"
 
-fetchBookingCancelledInfo :: Maybe DRide.Ride -> Flow BookingCancelledInfo
+fetchBookingCancelledInfo :: RideDetailsFlow m r => Maybe DRide.Ride -> m BookingCancelledInfo
 fetchBookingCancelledInfo mbRide = do
   (cancellationSource, cancellationReasonCode) <- findCancellationInfo mbRide
   pure BookingCancelledInfo {..}
 
-findCancellationInfo :: Maybe DRide.Ride -> Flow (DBCR.CancellationSource, Maybe Text)
+findCancellationInfo :: RideDetailsFlow m r => Maybe DRide.Ride -> m (DBCR.CancellationSource, Maybe Text)
 findCancellationInfo (Just ride) =
   -- Prefer the per-ride cancellation columns (correct under reallocation); fall back to BCR for old rides.
   case ride.cancelledBy >>= (readMaybe . T.unpack) of
@@ -197,13 +208,33 @@ syncCompletedRide ride booking allowSnapshotVehicleFallback = do
     CallBAP.sendRideCompletedUpdateToBAP booking ride fareParams paymentMethodInfo paymentUrl Nothing allowSnapshotVehicleFallback
   pure $ Common.RideSyncRes Common.RIDE_COMPLETED "Success. Sent ride completed update to bap"
 
-fetchRideCompletedInfo :: DRide.Ride -> DB.Booking -> Flow RideCompletedInfo
+mkRideCompletedOnStatus :: RideDetailsFlow m r => DB.Booking -> DRide.Ride -> Maybe Text -> m OnStatusBuildReq
+mkRideCompletedOnStatus booking ride mbInvoiceDocumentUrl = do
+  bookingDetails <- fetchBookingDetails ride booking
+  RideCompletedInfo {fareParams} <- fetchRideCompletedInfo ride booking
+  let tripEndLocation = bookingDetails.ride.tripEndPos
+      estimateId = booking.estimateId <&> (.getId)
+  pure $ RideCompletedReq DCommon.DRideCompletedReq {..}
+
+mkBookingCancelledOnStatus :: RideDetailsFlow m r => DB.Booking -> Maybe DRide.Ride -> Maybe Text -> m OnStatusBuildReq
+mkBookingCancelledOnStatus booking mbRide mbInvoiceDocumentUrl = do
+  mbBookingDetails <- forM mbRide $ \ride -> fetchBookingDetails ride booking
+  BookingCancelledInfo {..} <- fetchBookingCancelledInfo mbRide
+  let cancellationFee = Nothing
+      estimateId = booking.estimateId <&> (.getId)
+      bookingDetails = mbBookingDetails
+  pure $ BookingCancelledReq DCommon.DBookingCancelledReq {..}
+
+fetchRideCompletedInfo :: RideDetailsFlow m r => DRide.Ride -> DB.Booking -> m RideCompletedInfo
 fetchRideCompletedInfo ride booking = do
   whenNothing_ ride.fareParametersId $ do
     -- only for old rides
     logWarning "No fare params linked to ride. Using fare params linked to booking, they may be not actual"
   let fareParametersId = fromMaybe booking.fareParams.id ride.fareParametersId
-  fareParams <- runInReplica $ QFareParams.findById fareParametersId >>= fromMaybeM (FareParametersNotFound fareParametersId.getId)
+  fareParams <-
+    runInReplica (QFareParams.findById fareParametersId)
+      >>= maybe (QFareParams.findById fareParametersId) (pure . Just)
+      >>= fromMaybeM (FareParametersNotFound fareParametersId.getId)
   mbPaymentMethod <- forM booking.paymentMethodId $ \paymentMethodId -> do
     CQMPM.findByIdAndMerchantOpCityId paymentMethodId ride.merchantOperatingCityId
       >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)

@@ -35,6 +35,7 @@ module Domain.Action.UI.Registration
     logout,
     generateCustomerReferralCode,
     createPersonWithPhoneNumber,
+    mobileNumberAuthReq,
     buildPerson,
     getRegistrationTokenE,
     passwordBasedAuth,
@@ -52,6 +53,10 @@ module Domain.Action.UI.Registration
     resolvePasswordAuthMerchantAndCity,
     resolveSignatureAuthMerchantAndCity,
     resolveAttestKeyMerchantAndCity,
+    findAuthMerchant,
+    findAuthPerson,
+    restorePassesInBackground,
+    blockIfDeviceBlocked,
   )
 where
 
@@ -1192,14 +1197,10 @@ verify tokenId req mbClientId mbXForwardedFor = do
       SSL.linkPendingIdentity unlinkedPerson linkToken
       checkPersonExists entityId
   whenJust req.commsConsent $ \commsConsent -> PersonExtra.updateCommsConsent person.id commsConsent
-  when (isNothing person.clientId && isJust mbClientId) $ Person.updateClientId mbClientId person.id
+  when (isJust mbClientId && person.clientId /= mbClientId) $ Person.updateClientId mbClientId person.id
   let deviceToken = Just req.deviceToken
-  personWithSameDeviceToken <- listToMaybe <$> runInReplica (Person.findBlockedByDeviceToken deviceToken)
-  let isBlockedBySameDeviceToken = maybe False (.blocked) personWithSameDeviceToken
   cleanCachedTokens person.id
-  when isBlockedBySameDeviceToken $ do
-    merchantConfig <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (MerchantServiceUsageConfigNotFound $ "merchantOperatingCityId:- " <> person.merchantOperatingCityId.getId)
-    when merchantConfig.useFraudDetection $ SMC.blockCustomer person.id ((.blockedByRuleId) =<< personWithSameDeviceToken) (Just "Blocked due to fraud detection (blocked device token)") DCBT.Application Nothing
+  blockIfDeviceBlocked person deviceToken
   void $ RegistrationToken.setVerified True tokenId
   fork "Decrement Auth IP Counter" $ do
     mbClientIP <- extractClientIP mbXForwardedFor
@@ -1218,9 +1219,27 @@ verify tokenId req mbClientId mbXForwardedFor = do
     checkIfReferralCodeExists <- Person.findPersonByCustomerReferralCode (Just newCustomerReferralCode)
     when (isNothing checkIfReferralCodeExists) $
       void $ Person.updateCustomerReferralCode person.id newCustomerReferralCode
-  -- Restore purchased passes if this person previously deleted their account
-  -- and re-registered with the same mobile number. Runs in a fork so login
-  -- is never blocked even if the migration encounters an error.
+  restorePassesInBackground person
+  return $ AuthVerifyRes token personAPIEntity
+  where
+    checkForExpiry authExpiry updatedAt =
+      whenM (isExpired (realToFrac (authExpiry * 60)) updatedAt) $
+        throwError TokenExpired
+
+-- | Blocks the rider if a blocked rider has the same device. This also ends the rider's sessions.
+blockIfDeviceBlocked :: (CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r) => SP.Person -> Maybe Text -> m ()
+blockIfDeviceBlocked person deviceToken = do
+  personWithSameDeviceToken <- listToMaybe <$> runInReplica (Person.findBlockedByDeviceToken deviceToken)
+  let isBlockedBySameDeviceToken = maybe False (.blocked) personWithSameDeviceToken
+  when isBlockedBySameDeviceToken $ do
+    merchantConfig <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (MerchantServiceUsageConfigNotFound $ "merchantOperatingCityId:- " <> person.merchantOperatingCityId.getId)
+    when merchantConfig.useFraudDetection $ SMC.blockCustomer person.id ((.blockedByRuleId) =<< personWithSameDeviceToken) (Just "Blocked due to fraud detection (blocked device token)") DCBT.Application Nothing
+
+-- | Restore purchased passes if this person previously deleted their account and re-registered
+-- with the same mobile number. Runs in a fork so login is never blocked even if the migration
+-- encounters an error. Call it only once the number is verified.
+restorePassesInBackground :: (CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r) => SP.Person -> m ()
+restorePassesInBackground person =
   fork "restore_purchased_passes" $ do
     mbPhone <- mapM decrypt person.mobileNumber
     whenJust mbPhone $ \phone ->
@@ -1228,11 +1247,6 @@ verify tokenId req mbClientId mbXForwardedFor = do
         >>= \case
           Left err -> logError $ "PassRestore: migration failed for personId=" <> person.id.getId <> " error=" <> show err
           Right _ -> pure ()
-  return $ AuthVerifyRes token personAPIEntity
-  where
-    checkForExpiry authExpiry updatedAt =
-      whenM (isExpired (realToFrac (authExpiry * 60)) updatedAt) $
-        throwError TokenExpired
 
 callWhatsappOptApi ::
   ( CacheFlow m r,
@@ -1517,6 +1531,36 @@ generateCustomerReferralCode = do
   let referralCode = "C" <> aplhaNumericCode
   pure referralCode
 
+-- | A login or sign-up by phone number, with nothing else known about the rider.
+mobileNumberAuthReq :: ShortId DMerchant.Merchant -> Text -> Text -> AuthReq
+mobileNumberAuthReq merchantShortId countryCode mobileNumber =
+  AuthReq
+    { mobileNumber = Just mobileNumber,
+      mobileCountryCode = Just countryCode,
+      identifierType = Just SP.MOBILENUMBER,
+      merchantId = merchantShortId,
+      deviceToken = Nothing,
+      notificationToken = Nothing,
+      whatsappNotificationEnroll = Nothing,
+      firstName = Nothing,
+      middleName = Nothing,
+      lastName = Nothing,
+      email = Nothing,
+      businessEmail = Nothing,
+      language = Nothing,
+      gender = Nothing,
+      otpChannel = Nothing,
+      registrationLat = Nothing,
+      registrationLon = Nothing,
+      enableOtpLessRide = Nothing,
+      allowBlockedUserLogin = Nothing,
+      isOperatorReq = Nothing,
+      reuseToken = Nothing,
+      operatorBadgeToken = Nothing,
+      deviceSerialNumber = Nothing,
+      vehicleType = Nothing
+    }
+
 createPersonWithPhoneNumber ::
   ( HasFlowEnv m r '["version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
     EncFlow m r,
@@ -1538,36 +1582,9 @@ createPersonWithPhoneNumber merchantId phoneNumber countryCode' = do
   case findPerson of
     Just foundPerson -> return $ foundPerson.id
     Nothing -> do
-      let authReq =
-            AuthReq
-              { mobileNumber = Just phoneNumber,
-                mobileCountryCode = Just countryCode,
-                identifierType = Just SP.MOBILENUMBER,
-                merchantId = merchant.shortId,
-                deviceToken = Nothing,
-                notificationToken = Nothing,
-                whatsappNotificationEnroll = Nothing,
-                firstName = Nothing,
-                middleName = Nothing,
-                lastName = Nothing,
-                email = Nothing,
-                businessEmail = Nothing,
-                language = Nothing,
-                gender = Nothing,
-                otpChannel = Nothing,
-                registrationLat = Nothing,
-                registrationLon = Nothing,
-                enableOtpLessRide = Nothing,
-                allowBlockedUserLogin = Nothing,
-                isOperatorReq = Nothing,
-                reuseToken = Nothing,
-                operatorBadgeToken = Nothing,
-                deviceSerialNumber = Nothing,
-                vehicleType = Nothing
-              }
       cloudType <- asks (.cloudType)
       createdPerson <-
-        createPerson authReq SP.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing cloudType merchant Nothing Nothing
+        createPerson (mobileNumberAuthReq merchant.shortId countryCode phoneNumber) SP.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing cloudType merchant Nothing Nothing
       pure $ createdPerson.id
 
 ---------- Business Email Verification --------

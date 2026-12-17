@@ -18,6 +18,8 @@ module Utils.Common.CrossCloudProxy.LoginRoutes
   ( AuthRoute (..),
     LoginKind (..),
     authRouteOf,
+    forwarderConfigId,
+    parseForwarderEnabled,
     LoginRoutingConfig (..),
     loginRoutingConfigId,
     loginRoutingOff,
@@ -38,6 +40,7 @@ import qualified Data.ByteString.Lazy as LBS
 import qualified Data.List as L
 import qualified Data.Map as Map
 import qualified Data.Text.Encoding as TE
+import qualified Data.Text.Encoding.Error as TE
 import Kernel.Prelude
 import Kernel.Types.CloudTag (cloudCodeOfId)
 import Kernel.Types.Version (CloudType (..), cloudTypeFromCode)
@@ -61,8 +64,9 @@ data LoginKind
     EmailOtpLogin
   | -- | @POST <prefix>/social/login@
     SocialLogin
-  | -- | @POST <prefix>/social/login/v2@
-    SocialLoginV2
+  | -- | @POST <prefix>/social/login/v2@, with its @x-forwarded-for@ and @x-package@: finding a
+    -- Truecaller login's rider calls Truecaller, which is limited per user IP and set up per app
+    SocialLoginV2 (Maybe Text) (Maybe Text)
   | -- | @POST <prefix>/auth/signature@
     SignatureLogin
   | -- | @POST <prefix>/auth/password@
@@ -79,7 +83,7 @@ authRouteOf req
     ["auth"] -> Just (LoginStart OtpLogin)
     ["auth", "email", "v2"] -> Just (LoginStart EmailOtpLogin)
     ["social", "login"] -> Just (LoginStart SocialLogin)
-    ["social", "login", "v2"] -> Just (LoginStart SocialLoginV2)
+    ["social", "login", "v2"] -> Just (LoginStart (SocialLoginV2 (headerText "x-forwarded-for") (headerText "x-package")))
     ["auth", "signature"] -> Just (LoginStart SignatureLogin)
     ["auth", "password"] -> Just (LoginStart PasswordLogin)
     ["auth", "attestation", "ios", "key"] -> Just (LoginStart AttestKeyRegistration)
@@ -88,6 +92,19 @@ authRouteOf req
     ["auth", "otp", authId, "resend"] -> Just (AuthById authId)
     ["auth", "email", authId, "verify", "v2"] -> Just (AuthById authId)
     _ -> Nothing
+  where
+    headerText headerName = TE.decodeUtf8With TE.lenientDecode <$> L.lookup headerName (Wai.requestHeaders req)
+
+forwarderConfigId :: Text
+forwarderConfigId = "cross_cloud_forwarder"
+
+newtype ForwarderConfig = ForwarderConfig Bool
+
+instance FromJSON ForwarderConfig where
+  parseJSON = A.withObject "ForwarderConfig" $ \obj -> ForwarderConfig <$> obj A..: "enabled"
+
+parseForwarderEnabled :: Text -> Either String Bool
+parseForwarderEnabled raw = (\(ForwarderConfig isEnabled) -> isEnabled) <$> A.eitherDecodeStrict (TE.encodeUtf8 raw)
 
 -- | Login routing switch (system config), e.g.
 -- @{"enabled": true, "merchantOperatingCityIds": ["<id>"]}@.

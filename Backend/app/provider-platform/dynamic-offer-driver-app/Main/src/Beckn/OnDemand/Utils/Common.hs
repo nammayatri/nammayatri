@@ -74,7 +74,6 @@ import Kernel.Types.Common hiding (mkPrice)
 import qualified Kernel.Types.Common as Common
 import Kernel.Types.Confidence
 import Kernel.Types.Id
-import qualified Kernel.Types.Price
 import qualified Kernel.Types.Registry as Registry
 import Kernel.Utils.Common hiding (mkPrice)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
@@ -798,6 +797,7 @@ mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccount
       Tags.DRIVER_ACCOUNT_ID ~=? driverAccountId,
       Tags.DRIVER_TRACKING_URL ~= showBaseUrl driverTrackingUrl,
       Tags.DRIVER_ALTERNATE_NUMBER ~=? driverAlternateNumber,
+      Tags.DRIVER_PHONE_COUNTRY_CODE ~=? driver.mobileCountryCode,
       Tags.IS_ALREADY_FAVOURITE ~=| (isAlreadyFav, show isAlreadyFav),
       Tags.FAVOURITE_COUNT ~= show favCount,
       Tags.IS_SAFETY_PLUS ~=| (isSafetyPlus, show isSafetyPlus),
@@ -1025,8 +1025,8 @@ tfItemPrice estimatedFare currency =
   Just
     emptyPrice
       { Spec.priceCurrency = Just $ show currency,
-        Spec.priceOfferedValue = Just $ Kernel.Types.Price.showPriceWithRoundingWithoutCurrency $ Kernel.Types.Price.mkPrice Nothing estimatedFare, -- TODO : Remove this and make non mandatory on BAP side
-        Spec.priceValue = Just $ Kernel.Types.Price.showPriceWithRoundingWithoutCurrency $ Kernel.Types.Price.mkPrice Nothing estimatedFare -- Sending Nothing here becuase priceCurrency in hardcoded to INR, TODO: make this logic dynamic based on country
+        Spec.priceOfferedValue = Just $ highPrecMoneyToText estimatedFare,
+        Spec.priceValue = Just $ highPrecMoneyToText estimatedFare
       }
 
 tfItemDescriptor :: DBooking.Booking -> Maybe Spec.Descriptor
@@ -1495,6 +1495,12 @@ getShouldFavouriteDriver req = do
       tagValue = Utils.getTag Tags.SHOULD_FAVOURITE_DRIVER tagGroups
    in readMaybe . T.unpack =<< tagValue
 
+getShouldBlacklistDriver :: Spec.Rating -> Maybe Bool
+getShouldBlacklistDriver req = do
+  let tagGroups = req.ratingTag
+      tagValue = Utils.getTag Tags.SHOULD_BLACKLIST_DRIVER tagGroups
+   in readMaybe . T.unpack =<< tagValue
+
 getRiderPhoneNumber :: Spec.Rating -> Maybe Text
 getRiderPhoneNumber req = do
   let tagGroups = req.ratingTag
@@ -1547,11 +1553,13 @@ mkDriverReachedDestinationTagGroup isValueAddNP destinationArrivalTime returnOtp
       Tags.RETURN_TRIP_OTP ~=? returnOtp
     ]
 
-mkRideFareUpdatedTagGroup :: UTCTime -> Bool -> Maybe [Spec.TagGroup]
-mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation =
+mkRideFareUpdatedTagGroup :: UTCTime -> Bool -> Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation discountAmount =
   Tags.buildTagGroups
     [ Tags.FARE_COMPUTED_AT ~=? Just (T.pack $ show computedAt),
-      Tags.TOLL_PENDING_CONFIRMATION ~=? Just (T.pack $ show tollPendingConfirmation)
+      Tags.TOLL_PENDING_CONFIRMATION ~=? Just (T.pack $ show tollPendingConfirmation),
+      -- Offer discount on quote.price (goes in the OFFER_INFO group); absent when there is none.
+      Tags.DISCOUNT_AMOUNT ~=? (highPrecMoneyToText <$> discountAmount)
     ]
 
 mkReturnTripStartedTimeTagGroup :: Maybe UTCTime -> Maybe [Spec.TagGroup]

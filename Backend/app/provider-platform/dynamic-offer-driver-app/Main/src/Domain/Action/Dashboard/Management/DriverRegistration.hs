@@ -109,7 +109,7 @@ import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as DPlan
 import qualified Domain.Types.SubscriptionConfig as Fields
-import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKey (storedText, textAsReceived)
 import Domain.Types.TranslationKeys (DriverPushKey (..), TranslationKey (..))
 import qualified Domain.Types.VehicleCategory as DVCat
 import qualified Domain.Types.VehicleFitnessCertificate as DFC
@@ -160,6 +160,7 @@ import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
 import qualified SharedLogic.DriverOnboardingDocumentVersion as SDocVersion
 import qualified SharedLogic.Finance.TdsRate as STds
@@ -765,6 +766,11 @@ mapDocumentType Common.LegalEntityCompanyDetails = DVC.LegalEntityCompanyDetails
 mapDocumentType Common.TermsAndConditions = DVC.TermsAndConditions
 mapDocumentType Common.LedgerAdjustmentProof = DVC.LedgerAdjustmentProof
 mapDocumentType Common.BusinessAgreement = DVC.BusinessAgreement
+mapDocumentType Common.RoadTax = DVC.RoadTax
+mapDocumentType Common.SpeedLimiter = DVC.SpeedLimiter
+mapDocumentType Common.ChallanStatus = DVC.ChallanStatus
+mapDocumentType Common.ApplicantAadhaar = DVC.ApplicantAadhaar
+mapDocumentType Common.DriverAadhaar = DVC.DriverAadhaar
 
 postDriverRegistrationDocumentUpload :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Common.UploadDocumentReq -> Flow Common.UploadDocumentResp
 postDriverRegistrationDocumentUpload merchantShortId opCity driverId_ req = do
@@ -899,6 +905,9 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
     unless (Kernel.Prelude.null intraDuplicateIds) $
       throwError $ InvalidRequest $ "Duplicate TDS invoiceIds in the same request: " <> T.intercalate ", " (nub intraDuplicateIds)
 
+  SUniqueFields.claimUniqueFieldValues True merchant.id merchantOpCityId (Just driverPersonId) mbVehicleRcId (mapDocumentType documentType) documentData
+    >>= SUniqueFields.throwIfUniqueFieldConflicts (mapDocumentType documentType)
+
   let createDocumentEntry = do
         documentId <- generateGUID
         now <- getCurrentTime
@@ -910,6 +919,7 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
                   documentType = mapDocumentType documentType,
                   driverId = Just driverPersonId,
                   rcId = mbVehicleRcId,
+                  entityId = Nothing,
                   documentData = typedDocumentData,
                   rejectReason = Nothing,
                   verificationStatus = Documents.MANUAL_VERIFICATION_REQUIRED,
@@ -2374,13 +2384,14 @@ approveAndUpdateCommonDocument req _mId _mOpCityId = do
   document <- mbDocument & fromMaybeM (DocumentNotFound documentId.getId)
 
   -- Update document with new data if provided, otherwise just update verification status
-  updatedDocument <- case req.updatedDocumentData of
-    Just newData -> do
-      let typedDocumentData = DCommonDocData.parseCommonDocumentDataSafe document.documentType newData
-      pure document {DCommonDoc.documentData = typedDocumentData, DCommonDoc.verificationStatus = VALID}
-    Nothing -> pure document {DCommonDoc.verificationStatus = VALID}
-
+  let updatedDocument = case req.updatedDocumentData of
+        Just newData -> document {DCommonDoc.documentData = DCommonDocData.parseCommonDocumentDataSafe document.documentType newData, DCommonDoc.verificationStatus = VALID}
+        Nothing -> document {DCommonDoc.verificationStatus = VALID}
+      approvedData = DCommonDocData.renderCommonDocumentData updatedDocument.documentData
+  SUniqueFields.claimUniqueFieldValues False document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType approvedData
+    >>= SUniqueFields.throwIfUniqueFieldConflicts document.documentType
   QCommonDriverOnboardingDocuments.updateByPrimaryKey updatedDocument
+  SUniqueFields.releaseUniqueFieldValues False document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType approvedData
   -- Keep image and common-doc statuses in sync for common document approvals.
   whenJust document.documentImageId $ \documentImageId ->
     QImage.updateVerificationStatusOnlyById VALID (Id documentImageId.getId)
@@ -2418,6 +2429,8 @@ rejectAndUpdateCommonDocument req _mOpCityId = do
   let updatedDocument = document {DCommonDoc.verificationStatus = INVALID, DCommonDoc.rejectReason = Just req.reason}
 
   QCommonDriverOnboardingDocuments.updateByPrimaryKey updatedDocument
+  SUniqueFields.releaseUniqueFieldValues True document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType (DCommonDocData.renderCommonDocumentData document.documentData)
+  SUniqueFields.reclaimCurrentApprovedValues document.driverId document.rcId document.documentType
   whenJust document.documentImageId $ \imageId ->
     QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid req.reason) imageId
 
@@ -2985,8 +2998,8 @@ fetchDocumentSmsTemplates merchantOpCityId language messageKey = do
   case mbMerchantMessage of
     Just mm -> pure ("", mm.message)
     Nothing -> do
-      mbTitle <- CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentDecision_Title messageKey)
-      mbBody <- CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentDecision_Body messageKey)
+      mbTitle <- storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentDecision_Title messageKey)
+      mbBody <- storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentDecision_Body messageKey)
       pure $ fromMaybe ("", "") ((,) <$> mbTitle <*> mbBody)
 
 fetchDocumentPushTemplates :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Lang.Language -> Maybe Lang.Language -> DMM.MessageKey -> m (Text, Text)
@@ -3513,8 +3526,7 @@ getDriverRegistrationPayoutOrderStatus merchantShortId opCity driverId orderId =
         customerId = Nothing,
         idAssignedByServiceProvider = Nothing,
         transferStatus = Nothing,
-        transferId = Nothing,
-        merchantTopUpAmount = Nothing
+        transferId = Nothing
       }
 
 mapTxnStatusToPayoutStatus :: Payment.TransactionStatus -> PayoutTypes.PayoutOrderStatus
@@ -3558,7 +3570,7 @@ postDriverRegistrationOnboardingLink merchantShortId opCity driverId requestorId
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   (expiryHours, codeRes) <- SOnbCommon.generateOnboardingCode transporterConfig personId
   merchantMessage <-
-    QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCityId DMM.DRIVER_ONBOARDING_DEEPLINK_MESSAGE Nothing Nothing
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCityId DMM.DRIVER_ONBOARDING_DEEPLINK_MESSAGE Nothing Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId (show DMM.DRIVER_ONBOARDING_DEEPLINK_MESSAGE))
   linkTemplate <- merchantMessage.jsonData.var1 & fromMaybeM (InvalidRequest "Missing json_data.var1 link template for DRIVER_ONBOARDING_DEEPLINK_MESSAGE")
   link <- MessageBuilder.shortenOnboardingLink UrlShortner.DRIVER_ONBOARDING_LINK (expiryHours + 24) (T.replace (MessageBuilder.templateText "code") codeRes.code linkTemplate)

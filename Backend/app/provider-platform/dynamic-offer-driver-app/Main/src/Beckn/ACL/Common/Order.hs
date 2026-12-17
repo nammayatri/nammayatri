@@ -441,7 +441,7 @@ tfReachedDestinationReqToOrder OU.DDriverReachedDestinationReq {..} = do
 tfRideFareUpdatedReqToOrder :: (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r) => OU.DRideFareUpdatedReq -> m Spec.Order
 tfRideFareUpdatedReqToOrder OU.DRideFareUpdatedReq {..} = do
   let BookingDetails {..} = bookingDetails
-      rideFareUpdatedTags = Utils.mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation
+      rideFareUpdatedTags = Utils.mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation discountAmount
   fulfillment <- Utils.mkFulfillmentV2 Nothing Nothing ride booking Nothing Nothing rideFareUpdatedTags Nothing False False Nothing (Just $ show EventEnum.RIDE_FARE_UPDATED) isValueAddNP Nothing False 0
   quote <- UtilsOU.mkRideCompletedQuote isValueAddNP ride fareParams
   pure $

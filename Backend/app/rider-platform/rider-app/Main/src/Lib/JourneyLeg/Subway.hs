@@ -21,7 +21,7 @@ instance JT.JourneyLeg SubwayLegRequest m where
   update (SubwayLegRequestUpdate _) = return ()
   update _ = throwError (InternalError "Not supported")
 
-  cancel (SubwayLegRequestCancel legData) = CFRFS.cancel legData.searchId legData.cancellationType
+  cancel (SubwayLegRequestCancel legData) = CFRFS.cancel legData.searchId legData.cancellationType legData.isDashboard
   cancel _ = throwError (InternalError "Not supported")
 
   getState (SubwayLegRequestGetState req) = CFRFS.getState DTrip.Subway req.searchId req.riderLastPoints False Nothing req.journeyLeg Nothing

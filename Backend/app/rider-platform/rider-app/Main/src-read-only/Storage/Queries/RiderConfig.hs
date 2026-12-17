@@ -49,7 +49,8 @@ findExotelAppletMappingByMOCID merchantOperatingCityId = do findOneWithKV [Se.Is
 updateAppAttestationConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -61,7 +62,9 @@ updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
 updateCallingConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateCallingConfig enableShareNumberWithDriver pushConsentToBpp merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -116,7 +119,6 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.busTrackingNotificationTiers busTrackingNotificationTiers,
       Se.Set Beam.busTransitTypes busTransitTypes,
       Se.Set Beam.busTripTtl busTripTtl,
-      Se.Set Beam.cancellationPaymentDelay ((Just . Kernel.Utils.Common.nominalDiffTimeToSeconds) cancellationPaymentDelay),
       Se.Set Beam.cancellationRateCalculationThreshold cancellationRateCalculationThreshold,
       Se.Set Beam.cancellationRateThresholdDaily cancellationRateThresholdDaily,
       Se.Set Beam.cancellationRateThresholdMonthly cancellationRateThresholdMonthly,
@@ -130,6 +132,7 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.dailyMinRidesForNudging dailyMinRidesForNudging,
       Se.Set Beam.dailyOffenceSuspensionTimeHours dailyOffenceSuspensionTimeHours,
       Se.Set Beam.dashboardMediaFileUrlPattern dashboardMediaFileUrlPattern,
+      Se.Set Beam.defaultOtpLessRide defaultOtpLessRide,
       Se.Set Beam.defaultServiceTierOrderConfig (Just defaultServiceTierOrderConfig),
       Se.Set Beam.distanceToNearestStopThreshold distanceToNearestStopThreshold,
       Se.Set Beam.distanceWeightage distanceWeightage,
@@ -137,7 +140,6 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.domainRouteCalculationEnabledModes domainRouteCalculationEnabledModes,
       Se.Set Beam.driverReferredSearchReqExpiry driverReferredSearchReqExpiry,
       Se.Set Beam.dropSchedulesPastSourceStop dropSchedulesPastSourceStop,
-      Se.Set Beam.duesExcludedPaymentPurposes duesExcludedPaymentPurposes,
       Se.Set Beam.dynamicLinkTagValidityHours dynamicLinkTagValidityHours,
       Se.Set Beam.dynamicLogicUpdatePassword (Just dynamicLogicUpdatePassword),
       Se.Set Beam.earlyRideEndSafetyCheckThreshold earlyRideEndSafetyCheckThreshold,
@@ -160,8 +162,6 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.enableMetroFrfsSearch enableMetroFrfsSearch,
       Se.Set Beam.enableMultiModalForAllUsers enableMultiModalForAllUsers,
       Se.Set Beam.enableOneWayStopEdits enableOneWayStopEdits,
-      Se.Set Beam.enableOnlinePaymentRide enableOnlinePaymentRide,
-      Se.Set Beam.enablePaymentRefunds enablePaymentRefunds,
       Se.Set Beam.enablePersonCallIdentity enablePersonCallIdentity,
       Se.Set Beam.enableRentalStopUpdates enableRentalStopUpdates,
       Se.Set Beam.enableRewardsManagement (Just enableRewardsManagement),
@@ -173,7 +173,6 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.enableSupportForSafety enableSupportForSafety,
       Se.Set Beam.enableXyneSupportBot enableXyneSupportBot,
       Se.Set Beam.excludedVehicleVariants excludedVehicleVariants,
-      Se.Set Beam.executePaymentDelay ((Just . Kernel.Utils.Common.nominalDiffTimeToSeconds) executePaymentDelay),
       Se.Set Beam.exotelAppIdMapping exotelAppIdMapping,
       Se.Set Beam.exotelStatusCheckSchedulerDelay (Just $ Kernel.Types.Common.Seconds exotelStatusCheckSchedulerDelay),
       Se.Set Beam.externalSOSConfig (externalSOSConfig >>= Just . Data.Aeson.toJSON),
@@ -191,8 +190,6 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.frfsKeepJourneyConfirmedUntilDeparture frfsKeepJourneyConfirmedUntilDeparture,
       Se.Set Beam.frfsMetricsApiKey frfsMetricsApiKey,
       Se.Set Beam.hardLimitForSafetyJobs (Just $ Kernel.Types.Common.Seconds hardLimitForSafetyJobs),
-      Se.Set Beam.immediateCaptureDriverCancellationFee immediateCaptureDriverCancellationFee,
-      Se.Set Beam.immediateCaptureRiderCancellationFee immediateCaptureRiderCancellationFee,
       Se.Set Beam.incidentReportSupport (Just incidentReportSupport),
       Se.Set Beam.includeVehiclesWithNoEta includeVehiclesWithNoEta,
       Se.Set Beam.initiateFirstMultimodalJourney (Just initiateFirstMultimodalJourney),
@@ -285,7 +282,6 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.sensitiveWords sensitiveWords,
       Se.Set Beam.sensitiveWordsForExactMatch sensitiveWordsForExactMatch,
       Se.Set Beam.serviceTierRelationshipCfg (serviceTierRelationshipCfg >>= Just . Data.Aeson.toJSON),
-      Se.Set Beam.settleCancellationFeeBeforeNextRide settleCancellationFeeBeforeNextRide,
       Se.Set Beam.silentReallocationWindowSeconds silentReallocationWindowSeconds,
       Se.Set Beam.singleModeWalkSpeed singleModeWalkSpeed,
       Se.Set Beam.smsOtpAllowedCountryCodes smsOtpAllowedCountryCodes,
@@ -314,7 +310,6 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.updateTicketValidityInSecondsPostSetOnboarding updateTicketValidityInSecondsPostSetOnboarding,
       Se.Set Beam.useUserSettingsForSafetyIVR (Just useUserSettingsForSafetyIVR),
       Se.Set Beam.userServiceTierOrderConfig ((Just . Data.Aeson.toJSON) userServiceTierOrderConfig),
-      Se.Set Beam.validCancellationReasonCodesForImmediateCharge validCancellationReasonCodesForImmediateCharge,
       Se.Set Beam.validateSetOnboardingVehicleRequest validateSetOnboardingVehicleRequest,
       Se.Set Beam.variantListForNearByReq (variantListForNearByReq >>= Just . map show),
       Se.Set Beam.videoFileSizeUpperLimit videoFileSizeUpperLimit,
@@ -372,7 +367,6 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             busTrackingNotificationTiers = busTrackingNotificationTiers,
             busTransitTypes = busTransitTypes,
             busTripTtl = busTripTtl,
-            cancellationPaymentDelay = fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> cancellationPaymentDelay),
             cancellationRateCalculationThreshold = cancellationRateCalculationThreshold,
             cancellationRateThresholdDaily = cancellationRateThresholdDaily,
             cancellationRateThresholdMonthly = cancellationRateThresholdMonthly,
@@ -386,6 +380,7 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             dailyMinRidesForNudging = dailyMinRidesForNudging,
             dailyOffenceSuspensionTimeHours = dailyOffenceSuspensionTimeHours,
             dashboardMediaFileUrlPattern = dashboardMediaFileUrlPattern,
+            defaultOtpLessRide = defaultOtpLessRide,
             defaultServiceTierOrderConfig = fromMaybe Domain.Types.ServiceTierType.allServiceTiersTypes defaultServiceTierOrderConfig,
             distanceToNearestStopThreshold = distanceToNearestStopThreshold,
             distanceWeightage = distanceWeightage,
@@ -393,7 +388,6 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             domainRouteCalculationEnabledModes = domainRouteCalculationEnabledModes,
             driverReferredSearchReqExpiry = driverReferredSearchReqExpiry,
             dropSchedulesPastSourceStop = dropSchedulesPastSourceStop,
-            duesExcludedPaymentPurposes = duesExcludedPaymentPurposes,
             dynamicLinkTagValidityHours = dynamicLinkTagValidityHours,
             dynamicLogicUpdatePassword = fromMaybe "dummy-password" dynamicLogicUpdatePassword,
             earlyRideEndSafetyCheckThreshold = earlyRideEndSafetyCheckThreshold,
@@ -416,8 +410,6 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             enableMetroFrfsSearch = enableMetroFrfsSearch,
             enableMultiModalForAllUsers = enableMultiModalForAllUsers,
             enableOneWayStopEdits = enableOneWayStopEdits,
-            enableOnlinePaymentRide = enableOnlinePaymentRide,
-            enablePaymentRefunds = enablePaymentRefunds,
             enablePersonCallIdentity = enablePersonCallIdentity,
             enableRentalStopUpdates = enableRentalStopUpdates,
             enableRewardsManagement = fromMaybe False enableRewardsManagement,
@@ -429,7 +421,6 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             enableSupportForSafety = enableSupportForSafety,
             enableXyneSupportBot = enableXyneSupportBot,
             excludedVehicleVariants = excludedVehicleVariants,
-            executePaymentDelay = fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> executePaymentDelay),
             exotelAppIdMapping = exotelAppIdMapping,
             exotelStatusCheckSchedulerDelay = maybe 120 Kernel.Types.Time.getSeconds exotelStatusCheckSchedulerDelay,
             externalSOSConfig = externalSOSConfig >>= Kernel.Utils.JSON.valueToMaybe,
@@ -447,8 +438,6 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             frfsKeepJourneyConfirmedUntilDeparture = frfsKeepJourneyConfirmedUntilDeparture,
             frfsMetricsApiKey = frfsMetricsApiKey,
             hardLimitForSafetyJobs = fromMaybe 21600 (Kernel.Types.Time.getSeconds <$> hardLimitForSafetyJobs),
-            immediateCaptureDriverCancellationFee = immediateCaptureDriverCancellationFee,
-            immediateCaptureRiderCancellationFee = immediateCaptureRiderCancellationFee,
             incidentReportSupport = fromMaybe False incidentReportSupport,
             includeVehiclesWithNoEta = includeVehiclesWithNoEta,
             initiateFirstMultimodalJourney = fromMaybe False initiateFirstMultimodalJourney,
@@ -542,7 +531,6 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             sensitiveWords = sensitiveWords,
             sensitiveWordsForExactMatch = sensitiveWordsForExactMatch,
             serviceTierRelationshipCfg = serviceTierRelationshipCfg >>= Kernel.Utils.JSON.valueToMaybe,
-            settleCancellationFeeBeforeNextRide = settleCancellationFeeBeforeNextRide,
             silentReallocationWindowSeconds = silentReallocationWindowSeconds,
             singleModeWalkSpeed = singleModeWalkSpeed,
             smsOtpAllowedCountryCodes = smsOtpAllowedCountryCodes,
@@ -571,7 +559,6 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             updateTicketValidityInSecondsPostSetOnboarding = updateTicketValidityInSecondsPostSetOnboarding,
             useUserSettingsForSafetyIVR = fromMaybe False useUserSettingsForSafetyIVR,
             userServiceTierOrderConfig = fromMaybe [] (userServiceTierOrderConfig >>= Kernel.Utils.JSON.valueToMaybe),
-            validCancellationReasonCodesForImmediateCharge = validCancellationReasonCodesForImmediateCharge,
             validateSetOnboardingVehicleRequest = validateSetOnboardingVehicleRequest,
             variantListForNearByReq = variantListForNearByReq >>= traverse (readMaybe . Data.Text.unpack),
             videoFileSizeUpperLimit = videoFileSizeUpperLimit,
@@ -625,7 +612,6 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.busTrackingNotificationTiers = busTrackingNotificationTiers,
         Beam.busTransitTypes = busTransitTypes,
         Beam.busTripTtl = busTripTtl,
-        Beam.cancellationPaymentDelay = (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds) cancellationPaymentDelay,
         Beam.cancellationRateCalculationThreshold = cancellationRateCalculationThreshold,
         Beam.cancellationRateThresholdDaily = cancellationRateThresholdDaily,
         Beam.cancellationRateThresholdMonthly = cancellationRateThresholdMonthly,
@@ -639,6 +625,7 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.dailyMinRidesForNudging = dailyMinRidesForNudging,
         Beam.dailyOffenceSuspensionTimeHours = dailyOffenceSuspensionTimeHours,
         Beam.dashboardMediaFileUrlPattern = dashboardMediaFileUrlPattern,
+        Beam.defaultOtpLessRide = defaultOtpLessRide,
         Beam.defaultServiceTierOrderConfig = Just defaultServiceTierOrderConfig,
         Beam.distanceToNearestStopThreshold = distanceToNearestStopThreshold,
         Beam.distanceWeightage = distanceWeightage,
@@ -646,7 +633,6 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.domainRouteCalculationEnabledModes = domainRouteCalculationEnabledModes,
         Beam.driverReferredSearchReqExpiry = driverReferredSearchReqExpiry,
         Beam.dropSchedulesPastSourceStop = dropSchedulesPastSourceStop,
-        Beam.duesExcludedPaymentPurposes = duesExcludedPaymentPurposes,
         Beam.dynamicLinkTagValidityHours = dynamicLinkTagValidityHours,
         Beam.dynamicLogicUpdatePassword = Just dynamicLogicUpdatePassword,
         Beam.earlyRideEndSafetyCheckThreshold = earlyRideEndSafetyCheckThreshold,
@@ -669,8 +655,6 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.enableMetroFrfsSearch = enableMetroFrfsSearch,
         Beam.enableMultiModalForAllUsers = enableMultiModalForAllUsers,
         Beam.enableOneWayStopEdits = enableOneWayStopEdits,
-        Beam.enableOnlinePaymentRide = enableOnlinePaymentRide,
-        Beam.enablePaymentRefunds = enablePaymentRefunds,
         Beam.enablePersonCallIdentity = enablePersonCallIdentity,
         Beam.enableRentalStopUpdates = enableRentalStopUpdates,
         Beam.enableRewardsManagement = Just enableRewardsManagement,
@@ -682,7 +666,6 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.enableSupportForSafety = enableSupportForSafety,
         Beam.enableXyneSupportBot = enableXyneSupportBot,
         Beam.excludedVehicleVariants = excludedVehicleVariants,
-        Beam.executePaymentDelay = (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds) executePaymentDelay,
         Beam.exotelAppIdMapping = exotelAppIdMapping,
         Beam.exotelStatusCheckSchedulerDelay = Just $ Kernel.Types.Common.Seconds exotelStatusCheckSchedulerDelay,
         Beam.externalSOSConfig = externalSOSConfig >>= Just . Data.Aeson.toJSON,
@@ -700,8 +683,6 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.frfsKeepJourneyConfirmedUntilDeparture = frfsKeepJourneyConfirmedUntilDeparture,
         Beam.frfsMetricsApiKey = frfsMetricsApiKey,
         Beam.hardLimitForSafetyJobs = Just $ Kernel.Types.Common.Seconds hardLimitForSafetyJobs,
-        Beam.immediateCaptureDriverCancellationFee = immediateCaptureDriverCancellationFee,
-        Beam.immediateCaptureRiderCancellationFee = immediateCaptureRiderCancellationFee,
         Beam.incidentReportSupport = Just incidentReportSupport,
         Beam.includeVehiclesWithNoEta = includeVehiclesWithNoEta,
         Beam.initiateFirstMultimodalJourney = Just initiateFirstMultimodalJourney,
@@ -795,7 +776,6 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.sensitiveWords = sensitiveWords,
         Beam.sensitiveWordsForExactMatch = sensitiveWordsForExactMatch,
         Beam.serviceTierRelationshipCfg = serviceTierRelationshipCfg >>= Just . Data.Aeson.toJSON,
-        Beam.settleCancellationFeeBeforeNextRide = settleCancellationFeeBeforeNextRide,
         Beam.silentReallocationWindowSeconds = silentReallocationWindowSeconds,
         Beam.singleModeWalkSpeed = singleModeWalkSpeed,
         Beam.smsOtpAllowedCountryCodes = smsOtpAllowedCountryCodes,
@@ -824,7 +804,6 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.updateTicketValidityInSecondsPostSetOnboarding = updateTicketValidityInSecondsPostSetOnboarding,
         Beam.useUserSettingsForSafetyIVR = Just useUserSettingsForSafetyIVR,
         Beam.userServiceTierOrderConfig = (Just . Data.Aeson.toJSON) userServiceTierOrderConfig,
-        Beam.validCancellationReasonCodesForImmediateCharge = validCancellationReasonCodesForImmediateCharge,
         Beam.validateSetOnboardingVehicleRequest = validateSetOnboardingVehicleRequest,
         Beam.variantListForNearByReq = variantListForNearByReq >>= Just . map show,
         Beam.videoFileSizeUpperLimit = videoFileSizeUpperLimit,

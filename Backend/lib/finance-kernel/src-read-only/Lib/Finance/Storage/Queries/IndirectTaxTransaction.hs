@@ -16,32 +16,34 @@ import qualified Lib.Finance.Storage.Beam.BeamFlow
 import qualified Lib.Finance.Storage.Beam.IndirectTaxTransaction as Beam
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction] -> m ()
 createMany = traverse_ create
 
 findById ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction -> m (Maybe Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction ->
+  m (Maybe Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByInvoiceNumber :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction])
+findByInvoiceNumber :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction]
 findByInvoiceNumber invoiceNumber = do findAllWithKV [Se.Is Beam.invoiceNumber $ Se.Eq invoiceNumber]
 
-findByReferenceId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction])
+findByReferenceId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction]
 findByReferenceId referenceId = do findAllWithKV [Se.Is Beam.referenceId $ Se.Eq referenceId]
 
-findByTransactionDate :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.UTCTime -> m [Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction])
+findByTransactionDate :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.UTCTime -> m [Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction]
 findByTransactionDate transactionDate = do findAllWithKV [Se.Is Beam.transactionDate $ Se.Eq transactionDate]
 
 findByPrimaryKey ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction -> m (Maybe Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction ->
+  m (Maybe Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxTransaction {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -61,6 +63,7 @@ updateByPrimaryKey (Lib.Finance.Domain.Types.IndirectTaxTransaction.IndirectTaxT
       Se.Set Beam.merchantId merchantId,
       Se.Set Beam.merchantOperatingCityId merchantOperatingCityId,
       Se.Set Beam.referenceId referenceId,
+      Se.Set Beam.referenceType referenceType,
       Se.Set Beam.sacCode sacCode,
       Se.Set Beam.saleType saleType,
       Se.Set Beam.sgstAmount sgstAmount,
@@ -100,6 +103,7 @@ instance FromTType' Beam.IndirectTaxTransaction Lib.Finance.Domain.Types.Indirec
             merchantId = merchantId,
             merchantOperatingCityId = merchantOperatingCityId,
             referenceId = referenceId,
+            referenceType = referenceType,
             sacCode = sacCode,
             saleType = saleType,
             sgstAmount = sgstAmount,
@@ -136,6 +140,7 @@ instance ToTType' Beam.IndirectTaxTransaction Lib.Finance.Domain.Types.IndirectT
         Beam.merchantId = merchantId,
         Beam.merchantOperatingCityId = merchantOperatingCityId,
         Beam.referenceId = referenceId,
+        Beam.referenceType = referenceType,
         Beam.sacCode = sacCode,
         Beam.saleType = saleType,
         Beam.sgstAmount = sgstAmount,

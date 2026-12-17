@@ -69,7 +69,8 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKey (storedText)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Utils (mapConcurrently)
 import qualified Environment
 import qualified EulerHS.Prelude as EHS
@@ -154,7 +155,6 @@ import Tools.Metrics.BAPMetrics (HasBAPMetrics)
 import qualified Tools.Metrics.BAPMetrics as Metrics
 import qualified Tools.Payment as TPayment
 import Tools.SMS as Sms hiding (Success)
-import qualified Tools.Wallet as TWallet
 
 getMaxSwitchCount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id.Id DPassType.PassType -> m Int
 getMaxSwitchCount passTypeId = do
@@ -492,8 +492,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
             createOrderCall = TPayment.createOrder merchantId person.merchantOperatingCityId Nothing TPayment.FRFSPassPurchase (Just staticCustomerId) person.clientSdkVersion (Just isMockPayment)
         mbPaymentOrderValidity <- TPayment.getPaymentOrderValidity merchantId person.merchantOperatingCityId Nothing TPayment.FRFSPassPurchase
         isMetroTestTransaction <- asks (.isMetroTestTransaction)
-        let createWalletCall = TWallet.createWallet merchantId person.merchantOperatingCityId
-        DPayment.createOrderService commonMerchantId (Just $ Id.cast person.merchantOperatingCityId) commonPersonId mbPaymentOrderValidity Nothing TPayment.FRFSPassPurchase isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) isMockPayment (Just purchasedPassId.getId) False
+        DPayment.createOrderService commonMerchantId (Just $ Id.cast person.merchantOperatingCityId) commonPersonId mbPaymentOrderValidity Nothing TPayment.FRFSPassPurchase isMetroTestTransaction createOrderReq createOrderCall isMockPayment (Just purchasedPassId.getId) False
       else return Nothing
   QPurchasedPassPayment.create purchasedPassPayment
   Metrics.incrementFRFSPassPaymentCount
@@ -919,7 +918,8 @@ mkRoutePassConfig pricing =
       maximumPurchaseableTripCount = pricing.maximumPurchaseableTripCount,
       variableTripCount = pricing.variableTripCount == Just True,
       tripCountRecommendations = fromMaybe [] pricing.tripCountRecommendations,
-      allowRoundTripPurchase = pricing.allowRoundTripPurchase == Just True
+      allowRoundTripPurchase = pricing.allowRoundTripPurchase == Just True,
+      roundTripRecommendations = fromMaybe [] pricing.roundTripRecommendations
     }
 
 mkFrfsOverrideConfig :: FRFSPassOverride.OverrideBenefit -> PassAPI.FrfsOverrideConfigAPIEntity
@@ -1045,12 +1045,12 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
-  nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "benefitDescription")
-  descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "description")
-  let name = maybe pass.name (Just . (.message)) nameTranslation
-  let benefitDescription = maybe pass.benefitDescription (.message) benefitTranslation
-  let description = maybe pass.description (Just . (.message)) descriptionTranslation
+  nameTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "name"))
+  benefitTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "benefitDescription"))
+  descriptionTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "description"))
+  let name = nameTranslation <|> pass.name
+  let benefitDescription = fromMaybe pass.benefitDescription benefitTranslation
+  let description = descriptionTranslation <|> pass.description
 
   offer <-
     withTryCatch
@@ -1131,13 +1131,13 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let passId = Id.cast purchasedPass.id :: Id.Id DPass.Pass
   let moid = purchasedPass.merchantOperatingCityId
-  nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "benefitDescription")
-  descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "description")
+  nameTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "name"))
+  benefitTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "benefitDescription"))
+  descriptionTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "description"))
 
-  let name = maybe purchasedPass.passName (Just . (.message)) nameTranslation
-  let benefitDescription = maybe purchasedPass.benefitDescription (.message) benefitTranslation
-  let description = maybe purchasedPass.passDescription (Just . (.message)) descriptionTranslation
+  let name = nameTranslation <|> purchasedPass.passName
+  let benefitDescription = fromMaybe purchasedPass.benefitDescription benefitTranslation
+  let description = descriptionTranslation <|> purchasedPass.passDescription
   let routeOriginalAmount = do
         payment <- mbPayment
         farePerTicket <- payment.maximumOverrideableFarePerTicket

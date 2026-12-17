@@ -22,8 +22,8 @@ import BecknV2.OnDemand.FareBreakup.Tax (TaxBreakup)
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Data.List (sortOn)
 import qualified Domain.Types.Booking as SRB
-import qualified Domain.Types.CancellationConsequenceMatrix as DCCM
 import qualified Domain.Types.CancellationDuesDetails as DCDD
+import qualified Domain.Types.ConsequenceCollectionMode as CollectionMode
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderDetails as DRD
 import Kernel.Prelude
@@ -175,7 +175,7 @@ carriedInRiderBalance :: DCDD.CancellationDuesDetails -> Bool
 carriedInRiderBalance cdd = carriedCollectionMode cdd.cancellationCollectionMode
 
 carriedCollectionMode :: Maybe Text -> Bool
-carriedCollectionMode = (`notElem` (Just . show <$> [DCCM.ImmediateCapture, DCCM.PayBeforeNextRide]))
+carriedCollectionMode = (`notElem` (Just . show <$> [CollectionMode.ImmediateCapture, CollectionMode.PayBeforeNextRide]))
 
 -- | Settle exactly one ride's pending dues row (Stripe immediate-capture path):
 -- decrement the balance by that row's amount and mark it PAID.

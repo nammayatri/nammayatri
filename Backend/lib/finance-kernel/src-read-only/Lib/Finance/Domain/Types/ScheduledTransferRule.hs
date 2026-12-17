@@ -33,6 +33,7 @@ data ScheduledTransferRule = ScheduledTransferRule
     minimumAmount :: Kernel.Types.Common.HighPrecMoney,
     name :: Kernel.Prelude.Text,
     orderType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    payoutRetryIntervalMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     remark :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rescheduleBufferMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     subLedger :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -42,7 +43,13 @@ data ScheduledTransferRule = ScheduledTransferRule
   }
   deriving (Generic, Show, ToJSON, FromJSON)
 
-data ScheduledTransferFrequency = DAILY | WEEKLY | MONTHLY | HOURLY | EVERY_N_DAYS deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data ScheduledTransferFrequency
+  = DAILY
+  | WEEKLY
+  | MONTHLY
+  | HOURLY
+  | EVERY_N_DAYS
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ScheduledTransferFrequency)
 

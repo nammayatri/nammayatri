@@ -76,6 +76,7 @@ where
 import Control.Applicative ((<|>))
 import Control.Monad.Except (ExceptT, MonadError, runExceptT, throwError)
 import Control.Monad.State.Strict (MonadState, StateT, gets, modify', runStateT)
+import Data.Map.Strict (Map)
 import Domain.Types.Invoice (InvoiceType, IssuedToType)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -156,6 +157,10 @@ data InvoiceConfig = InvoiceConfig
     referenceId :: Maybe Text,
     lineItems :: [InvoiceLineItem],
     gstBreakdown :: Maybe GstAmountBreakdown,
+    -- Per-tax-entry taxable base, keyed by the ledger entry's referenceType
+    -- (e.g. "RideGST" → BaseRide amount). See 'InvoiceInput.taxableBaseByEntryRef'.
+    -- Leave empty on single-entry invoices (fallback formula is correct there).
+    taxableBaseByEntryRef :: Map Text HighPrecMoney,
     -- VAT integration fields
     isVat :: Bool,
     issuedToTaxNo :: Maybe Text,
@@ -317,7 +322,8 @@ roleToInput ctx = \case
         counterpartyId = Just (fromMaybe ctx.merchantId ctx.buyerCounterpartyId),
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   BuyerExternal ->
     AccountInput
@@ -326,7 +332,8 @@ roleToInput ctx = \case
         counterpartyId = Just (fromMaybe ctx.merchantId ctx.buyerCounterpartyId),
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   BuyerExpense ->
     AccountInput
@@ -335,7 +342,8 @@ roleToInput ctx = \case
         counterpartyId = Just (fromMaybe ctx.merchantId ctx.buyerCounterpartyId),
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   BuyerControl ->
     AccountInput
@@ -344,7 +352,8 @@ roleToInput ctx = \case
         counterpartyId = Just (fromMaybe ctx.merchantId ctx.buyerCounterpartyId),
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   OwnerLiability ->
     AccountInput
@@ -353,7 +362,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   OwnerControl ->
     AccountInput
@@ -362,7 +372,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   OwnerExpense ->
     AccountInput
@@ -371,7 +382,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   GovtIndirect ->
     AccountInput
@@ -380,7 +392,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   GovtDirect ->
     AccountInput
@@ -389,7 +402,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   GovtExpense ->
     AccountInput
@@ -398,7 +412,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   PlatformAsset ->
     AccountInput
@@ -407,7 +422,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   PrepaidOwner ->
     AccountInput
@@ -416,7 +432,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   SellerAsset ->
     AccountInput
@@ -425,7 +442,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   SellerLiability ->
     AccountInput
@@ -434,7 +452,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   OwnerPayoutLiability ->
     AccountInput
@@ -443,7 +462,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   SellerRideCredit ->
     AccountInput
@@ -452,7 +472,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   SellerRevenue ->
     AccountInput
@@ -461,7 +482,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   SellerExpense ->
     AccountInput
@@ -470,7 +492,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   GovtDirectAsset ->
     AccountInput
@@ -479,7 +502,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   GovtDirectExpense ->
     AccountInput
@@ -488,7 +512,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   ParkingFeeRecipient ->
     AccountInput
@@ -497,7 +522,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantOpCityId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   PGPaymentExpense ->
     AccountInput
@@ -506,7 +532,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   PGPaymentLiability ->
     AccountInput
@@ -515,7 +542,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   PGPayoutExpense ->
     AccountInput
@@ -524,7 +552,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   PGPayoutLiability ->
     AccountInput
@@ -533,7 +562,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
   PGGstAsset ->
     AccountInput
@@ -542,7 +572,8 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId
+        merchantId = ctx.merchantId,
+        merchantOperatingCityId = Just ctx.merchantOpCityId
       }
 
 -- | Internal helper: append an entry ID to the collected list.
@@ -876,6 +907,7 @@ invoiceInner ctx config = do
             tanOfDeductee = Nothing,
             lineItems = config.lineItems,
             gstBreakdown = config.gstBreakdown,
+            taxableBaseByEntryRef = config.taxableBaseByEntryRef,
             currency = ctx.currency,
             dueAt = Nothing,
             periodStart = config.periodStart,
@@ -971,7 +1003,8 @@ recordIndirectTax config = do
             isVat = config.isVat,
             issuedToTaxNo = config.issuedToTaxNo,
             issuedByTaxNo = config.issuedByTaxNo,
-            taxRateOverride = Nothing
+            taxRateOverride = Nothing,
+            referenceType = Nothing
           }
   txn <- lift (createIndirectTaxEntry input)
   pure txn.id

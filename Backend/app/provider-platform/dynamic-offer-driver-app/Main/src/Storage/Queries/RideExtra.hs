@@ -4,6 +4,8 @@ module Storage.Queries.RideExtra where
 
 import qualified "this" API.Types.ProviderPlatform.Management.Ride as Common
 import Control.Monad.Extra hiding (fromMaybeM, whenJust)
+import qualified Data.Aeson as Ae
+import Data.Aeson.Types (parseMaybe)
 import Data.Either
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.HashMap.Strict as HashMap
@@ -25,6 +27,7 @@ import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.DriverGoHomeRequest as DDGR
 import Domain.Types.DriverInformation
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
+import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.FleetOwnerInformation as DFOI
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.LocationMapping as DLM
@@ -141,8 +144,15 @@ findCompletedRideByGHRId (Id ghrId) = findAllWithKVAndConditionalDB [Se.And [Se.
 findNewOrInProgressRideByGHRId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DDGR.DriverGoHomeRequest -> m (Maybe Ride)
 findNewOrInProgressRideByGHRId (Id ghrId) = findAllWithKVAndConditionalDB [Se.And [Se.Is BeamR.driverGoHomeRequestId $ Se.Eq (Just ghrId), Se.Is BeamR.status $ Se.In [DRide.NEW, DRide.INPROGRESS]]] (Just (Se.Desc BeamR.createdAt)) <&> listToMaybe
 
+isNudgeRide :: Ride -> Bool
+isNudgeRide ride = fromMaybe False $ do
+  meta <- ride.nudgeRideMetadata
+  parseMaybe (Ae.withObject "nudgeRideMetadata" (Ae..: "isNudgeRide")) meta
+
 findActiveByRBId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> m (Maybe Ride)
-findActiveByRBId (Id rbId) = findOneWithKV [Se.And [Se.Is BeamR.bookingId $ Se.Eq rbId, Se.Is BeamR.status $ Se.Not $ Se.Eq Ride.CANCELLED]]
+findActiveByRBId (Id rbId) =
+  fmap (>>= \r -> if isNudgeRide r then Nothing else Just r) $
+    findOneWithKV [Se.And [Se.Is BeamR.bookingId $ Se.Eq rbId, Se.Is BeamR.status $ Se.Not $ Se.Eq Ride.CANCELLED]]
 
 findAllRidesWithSeConditionsCreatedAtDesc :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Se.Clause Postgres BeamR.RideT] -> m [Ride]
 findAllRidesWithSeConditionsCreatedAtDesc conditions = findAllWithOptionsKV conditions (Se.Desc BeamR.createdAt) Nothing Nothing
@@ -270,11 +280,13 @@ getLatestActiveByDriverId (Id personId) =
 
 getCurrentActiveByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe Ride)
 getCurrentActiveByDriverId (Id personId) =
-  findAllWithKVAndConditionalDB [Se.And [Se.Is BeamR.driverId $ Se.Eq personId, Se.Is BeamR.status $ Se.In [Ride.INPROGRESS, Ride.NEW]]] (Just (Se.Asc BeamR.createdAt)) <&> listToMaybe
+  findAllWithKVAndConditionalDB [Se.And [Se.Is BeamR.driverId $ Se.Eq personId, Se.Is BeamR.status $ Se.In [Ride.INPROGRESS, Ride.NEW]]] (Just (Se.Asc BeamR.createdAt))
+    <&> (listToMaybe . filter (not . isNudgeRide))
 
 getUpcomingOrActiveByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe Ride)
 getUpcomingOrActiveByDriverId (Id personId) =
-  findOneWithKV [Se.And [Se.Is BeamR.driverId $ Se.Eq personId, Se.Is BeamR.status $ Se.In [Ride.UPCOMING, Ride.INPROGRESS, Ride.NEW]]]
+  fmap (>>= \r -> if isNudgeRide r then Nothing else Just r) $
+    findOneWithKV [Se.And [Se.Is BeamR.driverId $ Se.Eq personId, Se.Is BeamR.status $ Se.In [Ride.UPCOMING, Ride.INPROGRESS, Ride.NEW]]]
 
 findAllByDriverIdAndStatuses :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> [Ride.RideStatus] -> m [Ride]
 findAllByDriverIdAndStatuses (Id personId) statuses =
@@ -291,7 +303,7 @@ getActiveBookingAndRideByDriverId (Id personId) = do
     mapMaybeM
       (\ride -> maybeM (pure Nothing) (\booking -> pure $ Just (ride, booking)) (QBooking.findById ride.bookingId))
       =<< mapMaybeM (\status' -> findOneWithKV [Se.And [Se.Is BeamR.driverId $ Se.Eq personId, Se.Is BeamR.status $ Se.Eq status']]) [Ride.INPROGRESS, Ride.NEW]
-  pure $ filter (not . stuckMeterRide now) rideBooking
+  pure $ filter (\rb -> not (stuckMeterRide now rb) && not (isNudgeRide (fst rb))) rideBooking
   where
     stuckMeterRide now (ride, booking) =
       let olderThanADay = diffUTCTime now ride.createdAt >= (secondsToNominalDiffTime $ Seconds 86400)
@@ -1340,23 +1352,39 @@ getRideId rideItem = rideItem.rideDetails.id
 
 -- NOTE : This query shouldn't be modified with status as parameter as it has partial index
 notOnRide :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m Bool
-notOnRide (Id driverId) = do
+notOnRide (Id driverId) =
   findAllWithKV
     [ Se.And
         [ Se.Is BeamR.driverId $ Se.Eq driverId,
           Se.Is BeamR.status $ Se.In [Ride.INPROGRESS, Ride.NEW]
         ]
     ]
-    <&> null
+    <&> (null . filter (not . isNudgeRide))
+
+notOnNudgeRide :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m Bool
+notOnNudgeRide (Id driverId) =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is BeamR.driverId $ Se.Eq driverId,
+          Se.Is BeamR.status $ Se.In [Ride.INPROGRESS, Ride.NEW]
+        ]
+    ]
+    <&> (null . filter isNudgeRide)
+
+getActiveNudgeRidesByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m [Ride]
+getActiveNudgeRidesByDriverId (Id personId) =
+  findAllWithKVAndConditionalDB [Se.And [Se.Is BeamR.driverId $ Se.Eq personId, Se.Is BeamR.status $ Se.In [Ride.INPROGRESS, Ride.NEW]]] (Just (Se.Asc BeamR.createdAt))
+    <&> filter isNudgeRide
 
 findRidesFromDB :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Ride] -> m [Ride]
 findRidesFromDB rideIds = findAllWithDb [Se.Is BeamR.id $ Se.In (getId <$> rideIds)]
 
-updatePassedThroughDestination :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Bool -> m ()
-updatePassedThroughDestination rideId passedThroughDrop = do
+updatePassedThroughDestinationAndFinalFarePolicyId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Bool -> Id DFP.FarePolicy -> m ()
+updatePassedThroughDestinationAndFinalFarePolicyId rideId passedThroughDrop farePolicyId = do
   now <- getCurrentTime
   updateOneWithKV
     [ Se.Set BeamR.passedThroughDestination $ Just passedThroughDrop,
+      Se.Set BeamR.finalFarePolicyId $ Just (getId farePolicyId),
       Se.Set BeamR.updatedAt now
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]

@@ -14,9 +14,8 @@ import Control.Applicative ((<|>))
 import qualified Dashboard.Common as Common
 import qualified Domain.Action.UI.RidePayment as DRidePayment
 import qualified "this" Domain.Types.Booking as DBooking
-import qualified Domain.Types.BookingPayment as Fields
+import qualified Domain.Types.Extra.RiderCharge as RC
 import qualified Domain.Types.Merchant as DM
-import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified "this" Domain.Types.Person as DP
 import qualified "this" Domain.Types.RefundRequest as DRefundRequest
 import qualified Domain.Types.Ride as DRide
@@ -31,20 +30,17 @@ import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Lib.ConfigPilot.Interface.Types (getConfig)
-import qualified Lib.Payment.Domain.Action as DPayment
-import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified "payment" Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
+import qualified Lib.Payment.Domain.Types.Refunds as Fields
 import Lib.Payment.Domain.Types.SupportReferences (SupportReferences)
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
-import qualified SharedLogic.BookingDeposit as BookingDeposit
-import qualified SharedLogic.Finance.Rails as FinanceRails
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.RiderPayment.Charge as Charge
+import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
+import qualified SharedLogic.RiderPayment.Refund as Refund
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
-import qualified Storage.Queries.BookingPayment as QBookingPayment
 import qualified Storage.Queries.RefundRequest as QRefundRequest
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
@@ -190,10 +186,8 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
         booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
         -- Per-city kill-switch: approving/retrying is rejected too, so rows predating a
         -- city being switched off can't be pushed through.
-        riderConfig <-
-          getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-            >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
-        unless (fromMaybe False riderConfig.enablePaymentRefunds) $
+        refundsEnabled <- ChargePolicy.refundsEnabledFor booking.merchantOperatingCityId (DRidePayment.chargePurposeOfRefund refundRequest.refundPurpose)
+        unless refundsEnabled $
           throwError (InvalidRequest "Payment refunds are not enabled for this city")
         -- Component-wise ledger cap — same basis as customer create / admin initiate.
         DRidePayment.validateRefundComponents rideId booking (map (\c -> API.Types.UI.RidePayment.RefundComponentReq {component = c.component, amount = PriceAPIEntity c.amount refundRequest.currency}) comps)
@@ -212,8 +206,7 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
                            }
         QRide.updateRefundRequestStatus (Just updRefundRequest.status) rideId
         Notify.notifyRefunds updRefundRequest
-        DRidePayment.processRefundRaised updRefundRequest
-        submitRefundToPaymentService updRefundRequest (fromMaybe False req.retryRefunds)
+        sendRefund booking ride updRefundRequest (fromMaybe False req.retryRefunds)
 
     rejectRefunds refundRequest = do
       logInfo $ "Refund request rejected by admin: orderId: " <> refundRequest.orderId.getId
@@ -224,48 +217,32 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
       Notify.notifyRefunds updRefundRequest
       pure Common.RefundRequestRespondResp {status = updRefundRequest.status, refundStatus = Nothing, errorCode = Nothing}
 
-submitRefundToPaymentService ::
-  DRefundRequest.RefundRequest ->
-  Bool ->
-  Flow Common.RefundRequestRespondResp
-submitRefundToPaymentService refundRequest retryIfFailed = do
-  rideId <- SPayment.getRideIdForOrder refundRequest.orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> refundRequest.orderId.getId)
-  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  driverAccountId <- ride.driverAccountId & fromMaybeM (RideFieldNotPresent "driverAccountId")
-  let commonMerchantOperatingCityId = cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity refundRequest.merchantOperatingCityId
-  let refundReq =
-        DPayment.RefundPaymentServiceReq
-          { orderId = refundRequest.orderId,
-            merchantOpCityId = commonMerchantOperatingCityId,
-            driverAccountId = Just driverAccountId,
-            email = Nothing,
-            amount = refundRequest.refundsAmount,
-            retryIfFailed = retryIfFailed,
-            -- targets THIS refund, so the payment lib's latest-by-order lookup doesn't
-            -- no-op the attempt when a prior sibling on the order already succeeded.
-            refundsId = refundRequest.refundsId
-          }
-  SPayment.makeRefundPayment refundRequest.merchantId refundRequest.merchantOperatingCityId booking.paymentMode refundReq >>= \case
-    Nothing -> do
-      logError $ "Failed to refund: orderId: " <> refundRequest.orderId.getId
-      DRidePayment.processRefundResult refundRequest DRefundRequest.FAILED refundRequest.refundsId
+-- | Send an approved charge refund: the BPP mirrors the approval, then the kernel credits the wallet
+--   and sends the money to the card (SharedLogic.RiderPayment.Charge.refundSettled). The response
+--   reads the request and its gateway attempt as they stand after that, whether the gateway answered
+--   at once or the refund is still in flight.
+sendRefund :: DBooking.Booking -> DRide.Ride -> DRefundRequest.RefundRequest -> Bool -> Flow Common.RefundRequestRespondResp
+sendRefund booking ride refundRequest retry = do
+  (splits, discountRecovery) <- DRidePayment.refundSplitsFor booking ride refundRequest
+  Refund.tellBppRaised refundRequest ride splits
+  res <- Charge.refundSettled booking ride refundRequest splits discountRecovery retry
+  case res of
+    Left err -> do
+      -- nothing reached the gateway and the kernel took back what it credited: the attempt failed
+      logError $ "refund request " <> refundRequest.id.getId <> ": kernel transfer not started: " <> show err
+      QRefundRequest.updateRefundStatus DRefundRequest.FAILED refundRequest.id
+      QRide.updateRefundRequestStatus (Just DRefundRequest.FAILED) ride.id
+      let failed = refundRequest {DRefundRequest.status = DRefundRequest.FAILED}
+      Notify.notifyRefunds failed
       pure Common.RefundRequestRespondResp {status = DRefundRequest.FAILED, refundStatus = Nothing, errorCode = Nothing}
-    Just result -> do
-      -- Canonical money status: one kernel transfer row per gateway attempt (the refund
-      -- LEDGER legs are unchanged — they stay on the createRefundRaisedLedger path).
-      FinanceRails.mintRideRefundTransfer
-        refundRequest.personId.getId
-        refundRequest.merchantId.getId
-        refundRequest.merchantOperatingCityId.getId
-        refundRequest.currency
-        (fromMaybe refundRequest.transactionAmount refundRequest.refundsAmount)
-        result.refundId
-      FinanceRails.updateRideRefundTransferStatus result.refundId (Just (show result.status)) (FinanceRails.refundStatusToTransferStatus result.status)
-      let updStatus = SPayment.refundStatusToRequestStatus result.status
-          refundId = Id result.refundId
-      DRidePayment.processRefundResult refundRequest updStatus (Just refundId)
-      pure Common.RefundRequestRespondResp {status = updStatus, refundStatus = Just result.status, errorCode = result.errorCode}
+    Right _ -> respondWith refundRequest
+
+-- | The request and its latest gateway attempt, as the dashboard shows them.
+respondWith :: DRefundRequest.RefundRequest -> Flow Common.RefundRequestRespondResp
+respondWith refundRequest = do
+  current <- fromMaybe refundRequest <$> QRefundRequest.findById refundRequest.id
+  mbAttempt <- join <$> mapM HQRefunds.findById current.refundsId
+  pure Common.RefundRequestRespondResp {status = current.status, refundStatus = (.status) <$> mbAttempt, errorCode = mbAttempt >>= (.errorCode)}
 
 postPaymentRefundRequestInitiate ::
   ShortId DM.Merchant ->
@@ -313,8 +290,9 @@ postPaymentRefundRequestInitiate merchantShortId opCity rideId mbAutoApprove _mb
               Notify.notifyRefunds refundRequest
               if autoApprove
                 then do
-                  DRidePayment.processRefundRaised refundRequest
-                  submitRefundToPaymentService refundRequest False
+                  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
+                  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+                  sendRefund booking ride refundRequest False
                 else pure Common.RefundRequestRespondResp {status = DRefundRequest.OPEN, refundStatus = Nothing, errorCode = Nothing}
           }
   DRidePayment.createPaymentRefundRequest h rideId
@@ -351,14 +329,14 @@ postPaymentRefundRequestBookingInitiate merchantShortId opCity phantomBookingId 
     throwError (InvalidRequest $ "Booking " <> bookingId.getId <> " is still in status " <> show booking.status <> "; deposit can be refunded only after the booking is terminal")
   when (isNothing booking.bookingDepositAmount) $
     throwError (InvalidRequest $ "Booking " <> bookingId.getId <> " has no booking deposit")
-  let refuseIfCaptured = do
-        depositWasCaptured <- fst <$> BookingDeposit.depositHoldState booking.id
-        when depositWasCaptured $
-          throwError (InvalidRequest $ "Booking deposit for " <> bookingId.getId <> " was forfeited (captured to revenue); nothing to refund")
-  refuseIfCaptured
-  BookingDeposit.refundBookingDeposit booking
-  rows <- QBookingPayment.findAllByBookingIdAndServiceType booking.id DPaymentOrder.BookingDeposit
-  reqs <- concat <$> mapM (QRefundRequest.findAllByOrderId . (.paymentOrderId)) rows
+  mbCharge <- Charge.findForBooking booking RC.BookingDeposit
+  charge <- mbCharge & fromMaybeM (InvalidRequest $ "Booking " <> bookingId.getId <> " has no booking deposit Charge")
+  depositWasCaptured <- (.settled) <$> Charge.holdStateOf charge
+  when depositWasCaptured $
+    throwError (InvalidRequest $ "Booking deposit for " <> bookingId.getId <> " was forfeited (captured to revenue); nothing to refund")
+  Charge.unwind booking
+  orders <- Charge.ordersOf booking charge
+  reqs <- concat <$> mapM (QRefundRequest.findAllByOrderId . (.id)) orders
   let deposits = filter (\r -> r.refundPurpose == DRefundRequest.BOOKING_DEPOSIT) reqs
   -- Prefer a live/actionable row over historical ones; any representative is fine beyond that.
   case find (\r -> r.status `elem` [DRefundRequest.APPROVED, DRefundRequest.FAILED, DRefundRequest.OPEN]) deposits <|> listToMaybe deposits of

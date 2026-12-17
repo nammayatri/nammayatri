@@ -28,126 +28,120 @@ type API =
       :> Get
            '[JSON]
            API.Types.UI.Dispatcher.DispatcherRes
-      :<|> TokenAuth
-      :> "dispatcher"
-      :> "updateFleetSchedule"
-      :> ReqBody '[JSON] API.Types.UI.Dispatcher.DispatcherReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-      :<|> TokenAuth
-      :> "dispatcher"
-      :> "depotNames"
-      :> Get
-           '[JSON]
-           [Kernel.Prelude.Text]
-      :<|> TokenAuth
-      :> "dispatcher"
-      :> "depotIds"
-      :> Get
-           '[JSON]
-           [Kernel.Prelude.Text]
-      :<|> TokenAuth
-      :> "dispatcher"
-      :> "getVehiclesByDepotName"
-      :> Capture
-           "depotName"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           [API.Types.UI.Dispatcher.DepotVehicle]
-      :<|> TokenAuth
-      :> "dispatcher"
-      :> "getVehiclesByDepotId"
-      :> Capture
-           "depotId"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           [API.Types.UI.Dispatcher.DepotVehicle]
-      :<|> TokenAuth
-      :> "dispatcher"
-      :> "getDepotNameById"
-      :> Capture
-           "depotId"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           Kernel.Prelude.Text
-      :<|> TokenAuth
-      :> "dispatcher"
-      :> "history"
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> Get
-           '[JSON]
-           [API.Types.UI.Dispatcher.DispatcherHistoryRes]
   )
+    :<|> TokenAuth
+    :> "dispatcher"
+    :> "updateFleetSchedule"
+    :> ReqBody '[JSON] API.Types.UI.Dispatcher.DispatcherReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
+    :<|> TokenAuth
+    :> "dispatcher"
+    :> "depotNames"
+    :> Get
+         '[JSON]
+         [Kernel.Prelude.Text]
+    :<|> TokenAuth
+    :> "dispatcher"
+    :> "depotIds"
+    :> Get
+         '[JSON]
+         [Kernel.Prelude.Text]
+    :<|> TokenAuth
+    :> "dispatcher"
+    :> "getVehiclesByDepotName"
+    :> Capture
+         "depotName"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         [API.Types.UI.Dispatcher.DepotVehicle]
+    :<|> TokenAuth
+    :> "dispatcher"
+    :> "getVehiclesByDepotId"
+    :> Capture
+         "depotId"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         [API.Types.UI.Dispatcher.DepotVehicle]
+    :<|> TokenAuth
+    :> "dispatcher"
+    :> "getDepotNameById"
+    :> Capture
+         "depotId"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         Kernel.Prelude.Text
+    :<|> TokenAuth
+    :> "dispatcher"
+    :> "history"
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> Get
+         '[JSON]
+         [API.Types.UI.Dispatcher.DispatcherHistoryRes]
 
 handler :: Environment.FlowServer API
 handler = getDispatcherGetFleetInfo :<|> postDispatcherUpdateFleetSchedule :<|> getDispatcherDepotNames :<|> getDispatcherDepotIds :<|> getDispatcherGetVehiclesByDepotName :<|> getDispatcherGetVehiclesByDepotId :<|> getDispatcherGetDepotNameById :<|> getDispatcherHistory
 
 getDispatcherGetFleetInfo ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Prelude.Text ->
-    Environment.FlowHandler API.Types.UI.Dispatcher.DispatcherRes
-  )
-getDispatcherGetFleetInfo a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Dispatcher.getDispatcherGetFleetInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Prelude.Text ->
+  Environment.FlowHandler API.Types.UI.Dispatcher.DispatcherRes
+getDispatcherGetFleetInfo auth fleetId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Dispatcher.getDispatcherGetFleetInfo (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fleetId
 
 postDispatcherUpdateFleetSchedule ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    API.Types.UI.Dispatcher.DispatcherReq ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
-postDispatcherUpdateFleetSchedule a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Dispatcher.postDispatcherUpdateFleetSchedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  API.Types.UI.Dispatcher.DispatcherReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postDispatcherUpdateFleetSchedule auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Dispatcher.postDispatcherUpdateFleetSchedule (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
-getDispatcherDepotNames :: ((Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [Kernel.Prelude.Text])
-getDispatcherDepotNames a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.Dispatcher.getDispatcherDepotNames (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getDispatcherDepotNames :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [Kernel.Prelude.Text]
+getDispatcherDepotNames auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Dispatcher.getDispatcherDepotNames (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
-getDispatcherDepotIds :: ((Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [Kernel.Prelude.Text])
-getDispatcherDepotIds a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.Dispatcher.getDispatcherDepotIds (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+getDispatcherDepotIds :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [Kernel.Prelude.Text]
+getDispatcherDepotIds auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Dispatcher.getDispatcherDepotIds (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 getDispatcherGetVehiclesByDepotName ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Prelude.Text ->
-    Environment.FlowHandler [API.Types.UI.Dispatcher.DepotVehicle]
-  )
-getDispatcherGetVehiclesByDepotName a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Dispatcher.getDispatcherGetVehiclesByDepotName (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Prelude.Text ->
+  Environment.FlowHandler [API.Types.UI.Dispatcher.DepotVehicle]
+getDispatcherGetVehiclesByDepotName auth depotName = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Dispatcher.getDispatcherGetVehiclesByDepotName (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) depotName
 
 getDispatcherGetVehiclesByDepotId ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Prelude.Text ->
-    Environment.FlowHandler [API.Types.UI.Dispatcher.DepotVehicle]
-  )
-getDispatcherGetVehiclesByDepotId a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Dispatcher.getDispatcherGetVehiclesByDepotId (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Prelude.Text ->
+  Environment.FlowHandler [API.Types.UI.Dispatcher.DepotVehicle]
+getDispatcherGetVehiclesByDepotId auth depotId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Dispatcher.getDispatcherGetVehiclesByDepotId (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) depotId
 
 getDispatcherGetDepotNameById ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Prelude.Text ->
-    Environment.FlowHandler Kernel.Prelude.Text
-  )
-getDispatcherGetDepotNameById a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.Dispatcher.getDispatcherGetDepotNameById (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Prelude.Text ->
+  Environment.FlowHandler Kernel.Prelude.Text
+getDispatcherGetDepotNameById auth depotId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Dispatcher.getDispatcherGetDepotNameById (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) depotId
 
 getDispatcherHistory ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-    Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-    Environment.FlowHandler [API.Types.UI.Dispatcher.DispatcherHistoryRes]
-  )
-getDispatcherHistory a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.Dispatcher.getDispatcherHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Environment.FlowHandler [API.Types.UI.Dispatcher.DispatcherHistoryRes]
+getDispatcherHistory auth limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.Dispatcher.getDispatcherHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset

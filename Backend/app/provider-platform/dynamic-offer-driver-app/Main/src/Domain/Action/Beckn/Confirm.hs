@@ -167,13 +167,18 @@ handler merchant req validatedQuote = do
   unless isNewRider $ do
     QRD.updateNightSafetyChecks req.nightSafetyCheck storedRiderDetails.id
     whenJust req.consentToShareMobileNumber $ \consent -> QRD.updateConsentToShareMobileNumber (Just consent) storedRiderDetails.id
+    when (req.customerMobileCountryCode /= storedRiderDetails.mobileCountryCode) $ QRD.updateMobileCountryCode req.customerMobileCountryCode storedRiderDetails.id
   whenJust req.customerCallIdentity $ \callIdentity -> QRB.updateRiderCallIdentity (Just callIdentity) booking.id
-  let riderDetails = storedRiderDetails {DRD.consentToShareMobileNumber = maybe storedRiderDetails.consentToShareMobileNumber Just req.consentToShareMobileNumber}
+  let riderDetails =
+        storedRiderDetails
+          { DRD.consentToShareMobileNumber = maybe storedRiderDetails.consentToShareMobileNumber Just req.consentToShareMobileNumber,
+            DRD.mobileCountryCode = req.customerMobileCountryCode
+          }
 
   case validatedQuote of
     DriverQuote driver driverQuote -> handleDynamicOfferFlow isNewRider driver driverQuote booking riderDetails
     StaticQuote quote -> handleStaticOfferFlow isNewRider quote booking riderDetails
-    SharedRunQuote quote -> handleSharedRunFlow isNewRider quote booking riderDetails
+    SharedRunQuote quote -> handleSharedRunFlowOnce isNewRider quote booking riderDetails
     RideOtpQuote quote -> handleRideOtpFlow isNewRider quote booking riderDetails
     MeterRideQuote driver quote -> handleMeterRideFlow isNewRider driver quote booking riderDetails
   where
@@ -245,6 +250,14 @@ handler merchant req validatedQuote = do
           Redis.setExp otpKey True otpTtl
           return True
         Just _ -> return False
+
+    -- The seats of one run confirm at the same moment, each holding its own copy of the run. One seat at a time decides what
+    -- the run needs, on the run as it stands: else a later seat, still holding the copy from before the first seat gave the
+    -- run its driver, would give it to a second driver too.
+    handleSharedRunFlowOnce isNewRider quote seatBooking riderDetails =
+      Redis.withWaitAndLockRedis ("SharedRun:Handover:" <> seatBooking.id.getId) 60 50000 $ do
+        booking <- QRB.findById seatBooking.id >>= fromMaybeM (BookingNotFound seatBooking.id.getId)
+        handleSharedRunFlow isNewRider quote booking riderDetails
 
     -- A seat on a shared-route run confirms the run's booking (Domain.Action.Beckn.Init bound it to the run). The first
     -- seat gives the run its driver: the driver ops named in manual mode, else the vehicle bound to its route, else the
@@ -349,9 +362,11 @@ handler merchant req validatedQuote = do
     updateBookingDetails isNewRider booking riderDetails = do
       when isNewRider $ QRD.create riderDetails
       QRB.updateRiderIdAndConsentSnapshot booking.id riderDetails.id riderDetails.consentToShareMobileNumber
-      QL.updateAddress booking.fromLocation.id req.fromAddress
-      whenJust booking.toLocation $ \toLocation -> do
-        whenJust req.toAddress $ \toAddress -> QL.updateAddress toLocation.id toAddress
+      -- a shared-route run's locations are its stops, shared by every seat: a seat's own pickup and drop never rename them
+      unless (isSharedRouteTrip booking.tripCategory) $ do
+        QL.updateAddress booking.fromLocation.id req.fromAddress
+        whenJust booking.toLocation $ \toLocation -> do
+          whenJust req.toAddress $ \toAddress -> QL.updateAddress toLocation.id toAddress
       whenJust req.mbRiderName $ QRB.updateRiderName booking.id
       whenJust req.paymentId $ QRB.updatePaymentId booking.id
       whenJust req.paymentStatus $ \status -> QRB.updatePaymentStatus (Just status) booking.id
@@ -387,7 +402,7 @@ handler merchant req validatedQuote = do
           { booking = uBooking,
             rideInfo = mbRideInfo,
             riderDetails,
-            riderMobileCountryCode = req.customerMobileCountryCode,
+            riderMobileCountryCode = riderDetails.mobileCountryCode,
             riderPhoneNumber = req.customerPhoneNumber,
             riderName = req.mbRiderName,
             transporter = merchant,

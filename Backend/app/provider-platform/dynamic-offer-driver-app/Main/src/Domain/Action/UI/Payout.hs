@@ -98,6 +98,7 @@ import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPR
 import qualified Lib.Payment.Payout.Request as PayoutRequest
 import qualified Lib.Payment.Payout.RequestStatus as RequestStatus
+import Lib.Payment.Payout.Retry (parkPayoutForRetry, stripeLedgerTransferMade)
 import Lib.Payment.Payout.StatusCheck (isPayoutOrderFailed, isPayoutOrderSuccess)
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
@@ -618,9 +619,18 @@ settlePayoutEntities hooks merchantId merchantOperatingCityId payoutStatus amoun
         (updPayoutStatus, _) <- callPayoutServiceAction payoutOrder.orderId driverId payoutConfig
         person <- QP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
-        whenJust mbPayoutReq $ \payoutReq ->
-          settleDriverWalletPayoutLedger merchantOperatingCityId payoutOrder person transporterConfig payoutReq amount updPayoutStatus
-        hooks.notifyWalletPayout person payoutOrder updPayoutStatus amount
+        parked <- forM mbPayoutReq $ \payoutReq -> do
+          mbTransfer <-
+            if isPayoutOrderFailed updPayoutStatus
+              then QTransfer.findByReference walletReferencePayout payoutReq.id.getId
+              else pure Nothing
+          case mbTransfer of
+            Just transfer
+              | stripeLedgerTransferMade transfer payoutReq payoutOrder && transfer.status `notElem` [DTransfer.SUCCEEDED, DTransfer.FAILED, DTransfer.REVERSED] ->
+                parkPayoutForRetry payoutReq.id (fromMaybe (show updPayoutStatus) payoutOrder.responseMessage) $> True
+            _ -> settleDriverWalletPayoutLedger merchantOperatingCityId payoutOrder person transporterConfig payoutReq amount updPayoutStatus $> False
+        unless (parked == Just True) $
+          hooks.notifyWalletPayout person payoutOrder updPayoutStatus amount
     _ -> pure ()
   where
     updateDFeeStatusForPayoutRegistrationRefund driverId = do
@@ -649,20 +659,21 @@ settlePayoutEntities hooks merchantId merchantOperatingCityId payoutStatus amoun
 -- | The Stripe payout charge (opt-in via payoutFee.feeBearer), shared by the kernel and
 --   legacy settlement paths. Q = fixed + rate% of the payout amount; posts
 --   SellerExpense -> SellerLiability, plus OwnerLiability -> SellerRevenue when the
---   driver bears it.
+--   driver bears it. A given funder replaces the configured bearer.
 postWalletPayoutFeeLegs ::
   (PayoutSettlementFlow m r) =>
   FinanceCtx ->
   DTC.TransporterConfig ->
+  Maybe StripeChargeFunder ->
   HighPrecMoney ->
   m ()
-postWalletPayoutFeeLegs walletCtx transporterConfig amount =
+postWalletPayoutFeeLegs walletCtx transporterConfig mbChargeFunder amount =
   case transporterConfig.driverWalletConfig.payoutFee >>= \cfg -> (cfg,) <$> cfg.feeBearer of
     Nothing -> pure ()
     Just (payoutFeeCfg, payoutBearer) -> do
       let payoutChargeAmount = computeStripePayoutFee payoutFeeCfg amount
       chargeEntryIds <-
-        postOnceByReference walletReferencePGPayoutCharges walletCtx (recordStripeChargeLedger walletCtx (payoutBearerToFunder payoutBearer) payoutChargeAmount walletReferencePGPayoutCharges)
+        postOnceByReference walletReferencePGPayoutCharges walletCtx (recordStripeChargeLedger walletCtx (fromMaybe (payoutBearerToFunder payoutBearer) mbChargeFunder) payoutChargeAmount walletReferencePGPayoutCharges)
           >>= fromEitherM (\e -> InternalError ("Failed to post PG payout charge: " <> show e))
       markEntriesAsClaimed chargeEntryIds
 
@@ -707,8 +718,10 @@ settleDriverWalletPayoutLedgerFor merchantOperatingCityId merchantId person tran
   void $
     TransferOutcome.applyRailStatus runFinance rail walletPayoutLedgerRefs walletCtx transfer.id (show updPayoutStatus)
       >>= fromEitherM (\err -> InternalError ("Failed to apply payout outcome for transfer " <> transfer.id.getId <> ": " <> show err))
+  -- A payout that waived its fee recorded it as zero: the platform bears its payout charge.
+  let mbChargeFunder = if payoutReq.payoutFee == Just 0 then Just FundByPlatform else Nothing
   when (isPayoutOrderSuccess updPayoutStatus) $
-    postWalletPayoutFeeLegs walletCtx transporterConfig amount
+    postWalletPayoutFeeLegs walletCtx transporterConfig mbChargeFunder amount
   when (isPayoutOrderSuccess updPayoutStatus || isPayoutOrderFailed updPayoutStatus) $
     PayoutRequest.clearPayoutLedgerEntryIds payoutReq.id.getId
 

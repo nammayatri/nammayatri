@@ -7,6 +7,7 @@ imports:
   VehicleVariant: Domain.Types.VehicleVariant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   Country: Kernel.Types.Beckn.Context
+  VehicleType: Domain.Types.FleetOwnership
 
 VehicleDetails:
   tableName: vehicle_details
@@ -20,6 +21,7 @@ VehicleDetails:
     specificCountry: Maybe Country
     specificMerchantOperatingCityId: Maybe (Id MerchantOperatingCity)
     vehicleVariant: VehicleVariant|NoRelation
+    vehicleType: Maybe VehicleType
   constraints:
     id: PrimaryKey
   queries:
@@ -33,7 +35,7 @@ VehicleDetails:
     findByMakeAndModelAndYear:
       kvFunction: findOneWithKV
       where:
-        and: [make, model, year]
+        and: [make, model, year, vehicleType]
 
   excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]
 

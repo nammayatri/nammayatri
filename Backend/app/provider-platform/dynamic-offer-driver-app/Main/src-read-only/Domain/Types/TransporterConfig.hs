@@ -52,7 +52,6 @@ data TransporterConfig = TransporterConfig
     allowDuplicatePan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowDuplicateUdyam :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowFarePolicyUpdateBelowMinBaseFare :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    allowFleetToLinkIndividualDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowGstReupload :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowInvalidRcDeletionOnReplacement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowMultiFleetOperatorLink :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -194,6 +193,7 @@ data TransporterConfig = TransporterConfig
     emailEventSnsTopicArn :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     emailEventWebhookToken :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     emailOtpConfig :: Kernel.Prelude.Maybe Email.Types.EmailOTPConfig,
+    enableBlacklistDriverOnRating :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableBotFlow :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableBppReallocation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableCoinsToDirectPayout :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -360,6 +360,7 @@ data TransporterConfig = TransporterConfig
     sendMembershipIdInProfile :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     sendSmsOnEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     separateDriverVehicleEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    showGrossFares :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     showRoutePerRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     smsOtpAllowedCountryCodes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     snapToRoadConfidenceThreshold :: Kernel.Prelude.Double,
@@ -698,7 +699,8 @@ data ScheduledPickupMonitoringMode
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data ScheduledRideConfig = ScheduledRideConfig
-  { avgSpeedKmph :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+  { activationCheckTripCategories :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    avgSpeedKmph :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     driverActivationWindow :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     enableScheduledRideActivationChecks :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableScheduledRidePenaltyOrReward :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

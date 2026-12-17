@@ -47,7 +47,7 @@ import qualified API.Types.RiderPlatform.Management.Ride as RideAPI
 import qualified Domain.Action.Dashboard.Ride as DRide
 import qualified Domain.Types.Merchant as DM
 import Environment
-import Kernel.Prelude ((.))
+import Kernel.Prelude (($), (.))
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import Kernel.Utils.Common (withDashboardFlowHandlerAPI)
@@ -61,7 +61,11 @@ type API =
 
 type MerchantScopedAPI =
   "ride"
-    :> (RideAPI.GetShareRideInfo :<|> RideAPI.GetShareRideInfoByShortId)
+    :> ( RideAPI.GetShareRideInfo
+           :<|> RideAPI.GetShareRideInfoByShortId
+           :<|> RideAPI.GetRideTripRoute
+           :<|> RideAPI.GetRidePickupRoute
+       )
 
 type CityScopedAPI =
   Capture "city" Context.City
@@ -83,6 +87,8 @@ merchantScopedHandler :: ShortId DM.Merchant -> FlowServer MerchantScopedAPI
 merchantScopedHandler merchantId =
   (withDashboardFlowHandlerAPI . Tools.ActorInfo.withRequestIdActorInfo . DRide.getShareRideInfoForMerchant merchantId)
     :<|> (withDashboardFlowHandlerAPI . Tools.ActorInfo.withRequestIdActorInfo . DRide.getShareRideInfoByShortIdForMerchant merchantId)
+    :<|> (\rideId lat lon -> withDashboardFlowHandlerAPI . Tools.ActorInfo.withRequestIdActorInfo $ DRide.getRideTripRouteForMerchant merchantId rideId lat lon)
+    :<|> (\rideId lat lon -> withDashboardFlowHandlerAPI . Tools.ActorInfo.withRequestIdActorInfo $ DRide.getRidePickupRouteForMerchant merchantId rideId lat lon)
 
 cityScopedHandler :: ShortId DM.Merchant -> FlowServer CityScopedAPI
 cityScopedHandler merchantId city =

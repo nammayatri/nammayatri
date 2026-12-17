@@ -106,6 +106,8 @@
         settings = {
           namma-dsl.libraryProfiling = false;
           location-updates.check = false;
+          # Its tests need a running Redis.
+          lib-dashboard.check = false;
           singletons-th.jailbreak = true;
           singletons-base = {
             jailbreak = true;
