@@ -10,6 +10,9 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 ------- SQL updates -------
 
+-- {"api":"PostTicketPlacePlateOcr","migration":"capability","param":"city-operations.parking_marshal.execute","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_marshal.execute', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_PLATE_OCR' ) ON CONFLICT DO NOTHING;
+
 -- {"api":"PostTicketPlaceViolationMedia","migration":"capability","param":"city-operations.parking_violation.write","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_violation.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_VIOLATION_MEDIA' ) ON CONFLICT DO NOTHING;
 

@@ -68,6 +68,17 @@ data ParkingViolation = ParkingViolation
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ParkingPlateOcrReq = ParkingPlateOcrReq {image :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingPlateOcrReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data ParkingPlateOcrResp = ParkingPlateOcrResp {confidence :: Kernel.Prelude.Maybe Kernel.Prelude.Double, plateNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ParkingViolationReq = ParkingViolationReq
   { location :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
     mediaFileIds :: [Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile],
@@ -377,7 +388,7 @@ data TowingWaiveReq = TowingWaiveReq {reason :: Kernel.Prelude.Text}
 instance Kernel.Types.HideSecrets.HideSecrets TowingWaiveReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = (PostTicketsVerify :<|> (PostTicketsServices :<|> (GetTicketsPlaces :<|> (PostTicketsUpdate :<|> (PostTicketsBookingsCancel :<|> (PostTicketsServiceCancel :<|> (GetTicketsBookingDetails :<|> (PostTicketsTicketdashboardRegister :<|> (PostTicketsTicketdashboardLoginAuth :<|> (PostTicketsTicketdashboardLoginVerify :<|> (GetTicketsTicketdashboardAgreement :<|> (GetTicketsTicketdashboardUserInfo :<|> (GetTicketsTicketdashboardFile :<|> (PostTicketsTicketdashboardSendverifyotp :<|> (GetTicketsTicketdashboardTicketplaceInfo :<|> (PostTicketsTicketdashboardTicketplaceUpdate :<|> (GetTicketsTicketdashboardTicketplaces :<|> (GetTicketsTicketdashboardTicketplaceSubPlaces :<|> (PostTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> (GetTicketFleetVehicles :<|> (GetTicketFleetVehiclesV2 :<|> (PostTicketBookingsVerifyV2 :<|> (PostTicketPlacesBookHelper :<|> (GetTicketPlaces :<|> (GetTicketPlaceServices :<|> (GetTicketBookingDetails :<|> (GetTicketsDashboardBookingStatus :<|> (GetAllTicketBookings :<|> (PostTicketBookingCashCollect :<|> (PostTicketPlacesDirectBookHelper :<|> (GetTicketPlaceBookings :<|> (GetTicketServiceOccupancy :<|> (GetTicketPlaceRevenue :<|> (GetTicketCityRevenue :<|> (PostTicketPlaceViolationMedia :<|> (PostTicketPlaceViolationsHelper :<|> (GetTicketPlaceViolations :<|> (GetTicketPlaceViolation :<|> (PostTicketPlaceViolationRespondHelper :<|> (GetTicketCityViolations :<|> (GetTicketPlaceTowingsHelper :<|> (GetTicketPlaceTowingAgencies :<|> (GetTicketPlaceTowingHelper :<|> (PostTicketPlaceTowingManageHelper :<|> (PostTicketPlaceTowingAgencyHelper :<|> (PostTicketPlaceTowingFieldHelper :<|> PostTicketPlaceTowingWaiveFeeHelper))))))))))))))))))))))))))))))))))))))))))))))
+type API = (PostTicketsVerify :<|> (PostTicketsServices :<|> (GetTicketsPlaces :<|> (PostTicketsUpdate :<|> (PostTicketsBookingsCancel :<|> (PostTicketsServiceCancel :<|> (GetTicketsBookingDetails :<|> (PostTicketsTicketdashboardRegister :<|> (PostTicketsTicketdashboardLoginAuth :<|> (PostTicketsTicketdashboardLoginVerify :<|> (GetTicketsTicketdashboardAgreement :<|> (GetTicketsTicketdashboardUserInfo :<|> (GetTicketsTicketdashboardFile :<|> (PostTicketsTicketdashboardSendverifyotp :<|> (GetTicketsTicketdashboardTicketplaceInfo :<|> (PostTicketsTicketdashboardTicketplaceUpdate :<|> (GetTicketsTicketdashboardTicketplaces :<|> (GetTicketsTicketdashboardTicketplaceSubPlaces :<|> (PostTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> (GetTicketFleetVehicles :<|> (GetTicketFleetVehiclesV2 :<|> (PostTicketBookingsVerifyV2 :<|> (PostTicketPlacesBookHelper :<|> (GetTicketPlaces :<|> (GetTicketPlaceServices :<|> (GetTicketBookingDetails :<|> (GetTicketsDashboardBookingStatus :<|> (GetAllTicketBookings :<|> (PostTicketBookingCashCollect :<|> (PostTicketPlacesDirectBookHelper :<|> (GetTicketPlaceBookings :<|> (GetTicketServiceOccupancy :<|> (GetTicketPlaceRevenue :<|> (GetTicketCityRevenue :<|> (PostTicketPlacePlateOcr :<|> (PostTicketPlaceViolationMedia :<|> (PostTicketPlaceViolationsHelper :<|> (GetTicketPlaceViolations :<|> (GetTicketPlaceViolation :<|> (PostTicketPlaceViolationRespondHelper :<|> (GetTicketCityViolations :<|> (GetTicketPlaceTowingsHelper :<|> (GetTicketPlaceTowingAgencies :<|> (GetTicketPlaceTowingHelper :<|> (PostTicketPlaceTowingManageHelper :<|> (PostTicketPlaceTowingAgencyHelper :<|> (PostTicketPlaceTowingFieldHelper :<|> PostTicketPlaceTowingWaiveFeeHelper)))))))))))))))))))))))))))))))))))))))))))))))
 
 type PostTicketsVerify =
   "tickets"
@@ -850,6 +861,20 @@ type GetTicketCityRevenue =
                                 "to"
                                 Data.Time.Day
                                 :> Get ('[JSON]) [TicketServiceRevenue]
+                            )
+                     )
+              )
+       )
+
+type PostTicketPlacePlateOcr =
+  "ticket"
+    :> ( "places"
+           :> ( Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+                  :> ( "plateOcr"
+                         :> ( ReqBody
+                                ('[JSON])
+                                ParkingPlateOcrReq
+                                :> Post ('[JSON]) ParkingPlateOcrResp
                             )
                      )
               )
@@ -1384,6 +1409,7 @@ data TicketsAPIs = TicketsAPIs
     getTicketServiceOccupancy :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> EulerHS.Types.EulerClient TicketServiceOccupancyResp)),
     getTicketPlaceRevenue :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient [TicketServiceRevenue]))),
     getTicketCityRevenue :: (Kernel.Prelude.Maybe (Domain.Types.TicketPlace.PlaceType) -> (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient [TicketServiceRevenue]))),
+    postTicketPlacePlateOcr :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (ParkingPlateOcrReq -> EulerHS.Types.EulerClient ParkingPlateOcrResp)),
     postTicketPlaceViolationMedia ::
       ( Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
         ( ( Data.ByteString.Lazy.ByteString,
@@ -1409,7 +1435,7 @@ data TicketsAPIs = TicketsAPIs
 mkTicketsAPIs :: Client EulerHS.Types.EulerClient API -> TicketsAPIs
 mkTicketsAPIs ticketsClient = (TicketsAPIs {..})
   where
-    postTicketsVerify :<|> postTicketsServices :<|> getTicketsPlaces :<|> postTicketsUpdate :<|> postTicketsBookingsCancel :<|> postTicketsServiceCancel :<|> getTicketsBookingDetails :<|> postTicketsTicketdashboardRegister :<|> postTicketsTicketdashboardLoginAuth :<|> postTicketsTicketdashboardLoginVerify :<|> getTicketsTicketdashboardAgreement :<|> getTicketsTicketdashboardUserInfo :<|> getTicketsTicketdashboardFile :<|> postTicketsTicketdashboardSendverifyotp :<|> getTicketsTicketdashboardTicketplaceInfo :<|> postTicketsTicketdashboardTicketplaceUpdate :<|> getTicketsTicketdashboardTicketplaces :<|> getTicketsTicketdashboardTicketplaceSubPlaces :<|> postTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> getTicketFleetVehicles :<|> getTicketFleetVehiclesV2 :<|> postTicketBookingsVerifyV2 :<|> postTicketPlacesBook :<|> getTicketPlaces :<|> getTicketPlaceServices :<|> getTicketBookingDetails :<|> getTicketsDashboardBookingStatus :<|> getAllTicketBookings :<|> postTicketBookingCashCollect :<|> postTicketPlacesDirectBook :<|> getTicketPlaceBookings :<|> getTicketServiceOccupancy :<|> getTicketPlaceRevenue :<|> getTicketCityRevenue :<|> postTicketPlaceViolationMedia :<|> postTicketPlaceViolations :<|> getTicketPlaceViolations :<|> getTicketPlaceViolation :<|> postTicketPlaceViolationRespond :<|> getTicketCityViolations :<|> getTicketPlaceTowings :<|> getTicketPlaceTowingAgencies :<|> getTicketPlaceTowing :<|> postTicketPlaceTowingManage :<|> postTicketPlaceTowingAgency :<|> postTicketPlaceTowingField :<|> postTicketPlaceTowingWaiveFee = ticketsClient
+    postTicketsVerify :<|> postTicketsServices :<|> getTicketsPlaces :<|> postTicketsUpdate :<|> postTicketsBookingsCancel :<|> postTicketsServiceCancel :<|> getTicketsBookingDetails :<|> postTicketsTicketdashboardRegister :<|> postTicketsTicketdashboardLoginAuth :<|> postTicketsTicketdashboardLoginVerify :<|> getTicketsTicketdashboardAgreement :<|> getTicketsTicketdashboardUserInfo :<|> getTicketsTicketdashboardFile :<|> postTicketsTicketdashboardSendverifyotp :<|> getTicketsTicketdashboardTicketplaceInfo :<|> postTicketsTicketdashboardTicketplaceUpdate :<|> getTicketsTicketdashboardTicketplaces :<|> getTicketsTicketdashboardTicketplaceSubPlaces :<|> postTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> getTicketFleetVehicles :<|> getTicketFleetVehiclesV2 :<|> postTicketBookingsVerifyV2 :<|> postTicketPlacesBook :<|> getTicketPlaces :<|> getTicketPlaceServices :<|> getTicketBookingDetails :<|> getTicketsDashboardBookingStatus :<|> getAllTicketBookings :<|> postTicketBookingCashCollect :<|> postTicketPlacesDirectBook :<|> getTicketPlaceBookings :<|> getTicketServiceOccupancy :<|> getTicketPlaceRevenue :<|> getTicketCityRevenue :<|> postTicketPlacePlateOcr :<|> postTicketPlaceViolationMedia :<|> postTicketPlaceViolations :<|> getTicketPlaceViolations :<|> getTicketPlaceViolation :<|> postTicketPlaceViolationRespond :<|> getTicketCityViolations :<|> getTicketPlaceTowings :<|> getTicketPlaceTowingAgencies :<|> getTicketPlaceTowing :<|> postTicketPlaceTowingManage :<|> postTicketPlaceTowingAgency :<|> postTicketPlaceTowingField :<|> postTicketPlaceTowingWaiveFee = ticketsClient
 
 data TicketsUserActionType
   = POST_TICKETS_VERIFY
@@ -1446,6 +1472,7 @@ data TicketsUserActionType
   | GET_TICKET_SERVICE_OCCUPANCY
   | GET_TICKET_PLACE_REVENUE
   | GET_TICKET_CITY_REVENUE
+  | POST_TICKET_PLACE_PLATE_OCR
   | POST_TICKET_PLACE_VIOLATION_MEDIA
   | POST_TICKET_PLACE_VIOLATIONS
   | GET_TICKET_PLACE_VIOLATIONS

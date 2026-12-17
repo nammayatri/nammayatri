@@ -24,6 +24,7 @@ import qualified Kernel.External.MultiModal.Interface.Types
 import Kernel.Prelude
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
+import qualified Servant.Client.Core
 import qualified Tools.Beam.UtilsTH
 
 data RiderConfig = RiderConfig
@@ -344,6 +345,7 @@ data ParkingConfig = ParkingConfig
   { advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     citizenReportLimits :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.CitizenReportLimits,
     holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    plateOcrUrl :: Kernel.Prelude.Maybe Servant.Client.Core.BaseUrl,
     storageFeePerDay :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     towingFee :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     violationFines :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ParkingViolationFines

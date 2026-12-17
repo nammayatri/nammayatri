@@ -33,6 +33,7 @@ module Domain.Action.Dashboard.AppManagement.Tickets
     getTicketServiceOccupancy,
     getTicketPlaceRevenue,
     getTicketCityRevenue,
+    postTicketPlacePlateOcr,
     postTicketPlaceViolationMedia,
     postTicketPlaceViolations,
     getTicketPlaceViolations,
@@ -66,6 +67,7 @@ import qualified Domain.Types.Alert.VehicleViolation as DVV
 import qualified Domain.Types.Merchant
 import qualified "this" Domain.Types.MerchantOnboarding
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.ServiceCategory
 import qualified "this" Domain.Types.TicketBooking
 import qualified "this" Domain.Types.TicketBooking as DTTB
@@ -87,11 +89,14 @@ import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getConfig)
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.ParkingViolation as PV
+import qualified SharedLogic.PlateOcr as PlateOcr
 import qualified SharedLogic.Towing as Towing
 import qualified SharedLogic.TowingAgency as TA
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.TicketBooking as QTB
 import qualified Storage.Queries.TicketBookingService as QTBS
 import qualified Storage.Queries.TicketPlace as QTicketPlace
@@ -562,6 +567,15 @@ timeWindowRevenue from to places = do
             cashAmount = total cash,
             totalAmount = total paid
           }
+
+postTicketPlacePlateOcr :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> API.ParkingPlateOcrReq -> Environment.Flow API.ParkingPlateOcrResp
+postTicketPlacePlateOcr merchantShortId opCity placeId req = do
+  city <- operatingCity merchantShortId opCity
+  _ <- placeInCity city placeId
+  config <- getConfig (RiderConfigDimensions {merchantOperatingCityId = city.id.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist city.id.getId)
+  url <- (DRC.parkingConfig config >>= DRC.plateOcrUrl) & fromMaybeM (InvalidRequest "Plate reading is not set up for this city")
+  (plateNumber, confidence) <- PlateOcr.readPlate url req.image
+  pure API.ParkingPlateOcrResp {plateNumber, confidence}
 
 postTicketPlaceViolationMedia :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> IssueManagement.Common.UI.Issue.IssueMediaUploadReq -> Environment.Flow IssueManagement.Common.UI.Issue.IssueMediaUploadRes
 postTicketPlaceViolationMedia merchantShortId opCity placeId req = do

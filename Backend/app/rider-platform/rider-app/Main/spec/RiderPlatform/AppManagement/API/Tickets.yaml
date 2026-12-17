@@ -425,6 +425,21 @@ apis:
       migrate:
         capability: city-operations.parking.read
 
+  # Number plate in a camera frame, read by Internal-OCR (in-cluster only, so the marshal app comes through here)
+  - POST:
+      endpoint: /ticket/places/{placeId}/plateOcr
+      auditRequestBody: false
+      name: PostTicketPlacePlateOcr
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      request:
+        type: ParkingPlateOcrReq
+      response:
+        type: ParkingPlateOcrResp
+      migrate:
+        capability: city-operations.parking_marshal.execute
+
   # Parking violations: approval_request rows (requestType VehicleViolationAlert, requestee = the place)
   - POST:
       endpoint: /ticket/places/{placeId}/violations/media
@@ -651,6 +666,12 @@ apis:
         capability: city-operations.parking_towing.waive
 
 types:
+  ParkingPlateOcrReq:
+    image: Text # base64 JPEG; a data URI is fine
+    derive: "'HideSecrets"
+  ParkingPlateOcrResp:
+    plateNumber: "Maybe !Text" # Nothing = no readable plate in the frame
+    confidence: Maybe Double
   ParkingViolationReq:
     serviceId: Maybe (Id TicketService) # the zone; Nothing = in the place, outside a zone
     vehicleNumber: Text

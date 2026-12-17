@@ -699,6 +699,7 @@ library
       SharedLogic.PersonDefaultEmergencyNumber
       SharedLogic.PersonPTStats
       SharedLogic.PickupETA
+      SharedLogic.PlateOcr
       SharedLogic.PTCircuitBreaker
       SharedLogic.PublicTransport
       SharedLogic.Quote
