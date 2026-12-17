@@ -31,6 +31,7 @@ data SavedReqLocationT f = SavedReqLocationT
     lon :: B.C f Kernel.Prelude.Double,
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    notifyOnce :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     placeId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     preferredServiceTierType :: B.C f (Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType),
     recurrenceRuleDays :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Int]),
