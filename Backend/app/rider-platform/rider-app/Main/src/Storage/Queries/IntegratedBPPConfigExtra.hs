@@ -60,3 +60,22 @@ findAllByPlatformAndVehicleCategory domain vehicleCategory platformType = do
           Se.Is Beam.platformType $ Se.Eq platformType
         ]
     ]
+
+findByFeedKeyAndPlatformAndVehicleCategory ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Text ->
+  BecknV2.OnDemand.Enums.VehicleCategory ->
+  Domain.Types.IntegratedBPPConfig.PlatformType ->
+  m (Maybe Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig)
+-- Newest row: cities can share a feed, and findOne returns Nothing on more than one match.
+findByFeedKeyAndPlatformAndVehicleCategory feedKey domain vehicleCategory platformType =
+  listToMaybe . sortBy (\a b -> compare b.createdAt a.createdAt)
+    <$> findAllWithKV
+      [ Se.And
+          [ Se.Is Beam.feedKey $ Se.Eq feedKey,
+            Se.Is Beam.domain $ Se.Eq domain,
+            Se.Is Beam.vehicleCategory $ Se.Eq vehicleCategory,
+            Se.Is Beam.platformType $ Se.Eq platformType
+          ]
+      ]

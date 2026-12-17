@@ -20,6 +20,7 @@ module API
 where
 
 import qualified API.Action.UI.LegalPublishInternal as LegalPublishInternal
+import qualified API.Action.UI.RoutePolylinesInternal as RoutePolylinesInternal
 import qualified API.Beckn as Beckn
 import qualified API.Beckn.FRFSSeller as BecknFRFSSeller
 import qualified API.Beckn.FRFSSeller.Onboarding as BecknFRFSSellerOnboarding
@@ -97,6 +98,7 @@ type MainAPI =
     :<|> DashboardExotel.API
     :<|> Internal.API
     :<|> LegalPublishInternal.API
+    :<|> RoutePolylinesInternal.API
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
              :> QueryParam "city" Context.City
              :> "v2"
@@ -136,6 +138,7 @@ mainServer =
     :<|> DashboardExotel.handler
     :<|> Internal.handler
     :<|> LegalPublishInternal.handler
+    :<|> RoutePolylinesInternal.handler
     :<|> juspayPayoutWebhookHandlerV2
     :<|> FRFSMetrics.handler
     :<|> MetaWhatsappWebhook.handler

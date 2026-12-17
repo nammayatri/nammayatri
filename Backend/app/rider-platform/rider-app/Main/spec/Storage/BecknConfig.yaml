@@ -187,6 +187,8 @@ IntegratedBPPConfig:
   extraIndexes:
     - columns: [agencyKey]
       unique: false
+    - columns: [feedKey]
+      unique: false
 
   extraOperations:
     - EXTRA_DOMAIN_TYPE_FILE
