@@ -1233,7 +1233,10 @@ resolvePrepaidPlanFee driverId merchantId merchantOpCityId plan subscriptionConf
             membershipStatus = Just (Payment.MembershipStatus (fromMaybe False isMember)),
             udf2Override = Nothing
           }
-  offerListResp <- SPayment.offerListCache merchantId driverId merchantOpCityId plan.serviceName offerListReq
+  offerListResp <-
+    if plan.isOfferApplicable
+      then SPayment.offerListCache merchantId driverId merchantOpCityId plan.serviceName offerListReq
+      else pure Payment.OfferListResp {bestOfferCombination = Nothing, offerResp = []}
   let effectiveFee = case offerListResp.offerResp of
         [] -> plan.registrationAmount
         offers -> (.finalOrderAmount) $ DL.minimumBy (comparing (.finalOrderAmount)) offers
@@ -1457,7 +1460,10 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
     INR -> pure INR
     EUR -> pure EUR
     _ -> throwError $ InvalidRequest "Invalid currency" -- is it correct?
-  offers <- SPayment.offerListCache merchantId driverId merchantOpCityId plan.serviceName =<< makeOfferReq paymentCurrency applicationDate plan.paymentMode transporterConfig_
+  offers <-
+    if plan.isOfferApplicable
+      then SPayment.offerListCache merchantId driverId merchantOpCityId plan.serviceName =<< makeOfferReq paymentCurrency applicationDate plan.paymentMode transporterConfig_
+      else pure Payment.OfferListResp {bestOfferCombination = Nothing, offerResp = []}
   let allPendingAndOverDueDriverfee = dueDriverFees <> pendingRegistrationDfee
   invoicesForDfee <- QINV.findByDriverFeeIds (map (.id) allPendingAndOverDueDriverfee)
   now <- getCurrentTime
