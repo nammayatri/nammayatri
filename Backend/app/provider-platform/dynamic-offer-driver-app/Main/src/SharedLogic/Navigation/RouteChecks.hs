@@ -51,6 +51,7 @@ module SharedLogic.Navigation.RouteChecks
     previousStopOn,
     stopOnRoute,
     quoteFingerprint,
+    routeTraffic,
   )
 where
 
@@ -60,6 +61,9 @@ import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 import qualified Kernel.External.Maps.Google.PolyLinePoints as PolyLine
+import qualified Kernel.External.Maps.Interface.OSRM as OSRMRoutes
+import qualified Kernel.External.Maps.Interface.Types as MapsTypes
+import Kernel.External.Maps.OSRM.Config (OSRMTrafficConfig (minSegmentLengthMeters), roadTierFromClass)
 import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import qualified Kernel.External.Maps.Types as Maps
 import Kernel.Prelude
@@ -676,7 +680,7 @@ cutRouteAt joinAt route
                     modifier = Nothing,
                     exit = Nothing
                   },
-              intersections = OSRM.NavigationIntersection {location = OSRM.Location joinAt.point} NE.:| []
+              intersections = OSRM.NavigationIntersection {location = OSRM.Location joinAt.point, classes = (NE.head step.intersections).classes} NE.:| []
             }
     headingFrom a b = case flattenAround a [a, b] of
       [sa, sb] -> let h = compassHeading sa sb in if h < 0 then h + 360 else h
@@ -785,7 +789,7 @@ endRouteAt stop route = endAt <$> stopOnRoute 0 stop route
                 modifier = Nothing,
                 exit = Nothing
               },
-          intersections = OSRM.NavigationIntersection {location = OSRM.Location stopPoint} NE.:| []
+          intersections = OSRM.NavigationIntersection {location = OSRM.Location stopPoint, classes = Nothing} NE.:| []
         }
     lastHeading kept = case reverse kept of
       b : a : _ -> case flattenAround a [a, b] of
@@ -825,3 +829,37 @@ legOfSteps steps annotation = OSRM.NavigationRouteLeg {distance = sum (map (.dis
 -- replaced when its destination is edited): its point count, length and ends.
 quoteFingerprint :: SearchRoute -> Text
 quoteFingerprint quote = show (length quote.quotedPoints, round quote.quotedMeters :: Int, headMay quote.quotedPoints, lastMay quote.quotedPoints)
+
+-- Traffic
+
+-- | The stretches of a route in slow or jammed traffic, as (metres from the route's start where each begins, where it
+-- ends, 'MapsTypes.TrafficSlow' or 'MapsTypes.TrafficJam'), judged as the rider's route is ('OSRMRoutes.classifySpeed'):
+-- by the speed OSRM gives each piece and the tier of its road, from the classes of the step the piece is on.
+-- Neighbouring pieces in the same traffic make one stretch, and one shorter than the config's 'minSegmentLengthMeters'
+-- is left out. A leg without speeds has none.
+routeTraffic :: OSRMTrafficConfig -> OSRM.NavigationRoute -> [(Double, Double, MapsTypes.TrafficSpeed)]
+routeTraffic cfg route =
+  filter longEnough . mapMaybe stretchOf . groupBy (\a b -> snd a == snd b) . concat $
+    zipWith legPieces (scanl (+) 0 (map (.distance) route.legs)) route.legs
+  where
+    legPieces legStart leg = case (leg.annotation >>= (.speed), leg.annotation >>= (.distance)) of
+      (Just speeds, Just distances)
+        | length speeds == length distances ->
+          let tierAt = stepTierAt leg.steps
+           in zipWith3
+                (\pieceStart pieceMeters pieceSpeed -> ((legStart + pieceStart, legStart + pieceStart + pieceMeters), OSRMRoutes.classifySpeed cfg (tierAt (pieceStart + pieceMeters / 2)) pieceSpeed))
+                (scanl (+) 0 distances)
+                distances
+                speeds
+      _ -> []
+    -- a piece's road tier is that of the step it lies in, found by how far along the leg it is
+    stepTierAt steps alongLeg =
+      case dropWhile ((<= alongLeg) . fst) (zip (drop 1 (scanl (+) 0 (map (.distance) steps))) (map stepTier steps)) of
+        (_, tier) : _ -> tier
+        [] -> stepTier =<< lastMay steps
+    stepTier step = listToMaybe . mapMaybe roadTierFromClass =<< (NE.head step.intersections).classes
+    stretchOf runOfPieces = case (runOfPieces, lastMay runOfPieces) of
+      (((runStart, _), trafficLevel) : _, Just ((_, runEnd), _))
+        | trafficLevel `elem` [MapsTypes.TrafficSlow, MapsTypes.TrafficJam] -> Just (runStart, runEnd, trafficLevel)
+      _ -> Nothing
+    longEnough (runStart, runEnd, _) = runEnd - runStart >= cfg.minSegmentLengthMeters

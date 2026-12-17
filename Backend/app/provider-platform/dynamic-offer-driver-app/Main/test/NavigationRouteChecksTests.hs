@@ -7,9 +7,13 @@ module NavigationRouteChecksTests (tests) where
 import qualified Data.Aeson as A
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.List.NonEmpty as NE
+import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
+import Data.Text (Text)
 import "dynamic-offer-driver-app" Domain.Action.UI.Route (NavigationRouteRes (..))
 import qualified "mobility-core" Kernel.External.Maps.Google.PolyLinePoints as PolyLine
+import "mobility-core" Kernel.External.Maps.Interface.Types (TrafficSpeed (..))
+import qualified "mobility-core" Kernel.External.Maps.OSRM.Config as OSRMConfig
 import qualified "mobility-core" Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import "mobility-core" Kernel.External.Maps.Types (LatLong (..))
 import "mobility-core" Kernel.Types.Common (Meters (..))
@@ -197,13 +201,78 @@ tests =
         assertBool "other points" $ quoteFingerprint quote /= quoteFingerprint SearchRoute {quotedPoints = blockRound, quotedMeters = 3000},
       testCase "the navigation route reads as OSRM's route with the lead-in added" $ do
         let osrm = OSRM.NavigationRouteResp {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True}
-            withLead mbLeadIn = A.toJSON NavigationRouteRes {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True, leadIn = mbLeadIn}
+            withLead mbLeadIn = A.toJSON NavigationRouteRes {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True, leadIn = mbLeadIn, traffic = Nothing, trafficAsOf = Nothing}
         case (A.toJSON osrm, withLead Nothing, withLead (Just [start])) of
           (A.Object old, A.Object none, A.Object some) -> do
-            KM.delete "leadIn" none @?= old
+            foldr KM.delete none ["leadIn", "traffic", "trafficAsOf"] @?= old
             KM.lookup "leadIn" some @?= Just (A.toJSON [start])
-          _ -> assertBool "not JSON objects" False
+          _ -> assertBool "not JSON objects" False,
+      testCase "a route's slow and jammed stretches go by its speeds and the tier of each step's road" $
+        -- 1.5 km of main road at 25 km/h (slow there), then 1 km of residential road: 300 m at 5 km/h (a jam), the
+        -- rest at 30 km/h
+        case routeTraffic trafficConfig (withTraffic [Just "main", Just "residential"] (replicate 150 (kmph 25) <> replicate 30 (kmph 5) <> replicate 70 (kmph 30)) turningRoute) of
+          [(slowFrom, slowTo, TrafficSlow), (jamFrom, jamTo, TrafficJam)] -> do
+            isAbout 0 slowFrom
+            isAbout 1500 slowTo
+            isAbout 1500 jamFrom
+            isAbout 1800 jamTo
+          stretches -> assertBool ("found " <> show stretches) False,
+      testCase "a road of no known tier goes by the default speeds, and a short stretch is left out" $
+        -- 100 m at 10 km/h (slow by default), 50 m at 3 km/h (a jam, but under 80 m), the rest at 40 km/h
+        case routeTraffic trafficConfig (withTraffic [] (replicate 10 (kmph 10) <> replicate 5 (kmph 3) <> replicate 235 (kmph 40)) turningRoute) of
+          [(slowFrom, slowTo, TrafficSlow)] -> isAbout 0 slowFrom >> isAbout 100 slowTo
+          stretches -> assertBool ("found " <> show stretches) False,
+      testCase "a route at normal speed has no traffic" $
+        routeTraffic trafficConfig turningRoute @?= [],
+      testCase "a route joined part-way keeps the road class of the step it is joined on" $ do
+        let route = withTraffic [Just "main"] (replicate 250 10) turningRoute
+        case joinPoints 150 Nothing (move start east 1000) route of
+          [joinPoint] -> case concatMap (.steps) (cutRouteAt joinPoint route).legs of
+            first : _ -> (NE.head first.intersections).classes @?= Just ["main"]
+            [] -> assertBool "no steps" False
+          joins -> assertBool ("found " <> show joins) False
     ]
+
+-- | Speeds below these are slow or a jam: 12 and 8 km/h, and on main and residential roads their own.
+trafficConfig :: OSRMConfig.OSRMTrafficConfig
+trafficConfig =
+  OSRMConfig.OSRMTrafficConfig
+    { jamBelowKmph = 8,
+      slowBelowKmph = 12,
+      minSegmentLengthMeters = 80,
+      tierThresholds =
+        Just $
+          Map.fromList
+            [ (OSRMConfig.Main, OSRMConfig.OSRMTrafficThresholds {jamBelowKmph = 19, slowBelowKmph = 28}),
+              (OSRMConfig.Residential, OSRMConfig.OSRMTrafficThresholds {jamBelowKmph = 7, slowBelowKmph = 10})
+            ]
+    }
+
+kmph :: Double -> Double
+kmph = (/ 3.6)
+
+-- | The route with its steps on roads of these classes, in step order (the rest of no class), and these speeds for
+-- its pieces in metres a second.
+withTraffic :: [Maybe Text] -> [Double] -> OSRM.NavigationRoute -> OSRM.NavigationRoute
+withTraffic stepClasses speeds route =
+  OSRM.NavigationRoute {geometry = route.geometry, distance = route.distance, duration = route.duration, legs = map onLeg route.legs}
+  where
+    onLeg leg =
+      OSRM.NavigationRouteLeg
+        { distance = leg.distance,
+          duration = leg.duration,
+          steps = zipWith onStep (stepClasses <> repeat Nothing) leg.steps,
+          annotation = (\a -> OSRM.NavigationAnnotation {distance = a.distance, duration = a.duration, speed = Just speeds, nodes = a.nodes}) <$> leg.annotation
+        }
+    onStep className step =
+      OSRM.NavigationStep
+        { geometry = step.geometry,
+          distance = step.distance,
+          duration = step.duration,
+          name = step.name,
+          maneuver = step.maneuver,
+          intersections = (\i -> OSRM.NavigationIntersection {location = i.location, classes = (: []) <$> className}) <$> step.intersections
+        }
 
 -- | Within 1 %, and at least 5.
 isAbout :: Double -> Double -> Assertion
@@ -287,7 +356,7 @@ routeOf lines' =
           duration = meters / 10,
           name = Nothing,
           maneuver = OSRM.NavigationManeuver {location = OSRM.Location (firstOf l), bearingBefore = before, bearingAfter = after, maneuverType = kind, modifier = Nothing, exit = Nothing},
-          intersections = OSRM.NavigationIntersection {location = OSRM.Location (firstOf l)} NE.:| []
+          intersections = OSRM.NavigationIntersection {location = OSRM.Location (firstOf l), classes = Nothing} NE.:| []
         }
     firstHeading l = case l of
       a : b : _ -> headingOf a b
