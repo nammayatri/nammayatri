@@ -1411,9 +1411,24 @@ data BulkUpsertPerson = BulkUpsertPerson
     clusterIds :: Maybe [Text],
     -- | Towing agency rows only, and only through staff creation: the name of the entity created for the agency. Left out, it is the
     -- agency's own name. The entity is new, one per agency; the caller never names an existing one.
-    entityName :: Maybe Text
+    entityName :: Maybe Text,
+    -- | Staff creation only: the first password of a NEW person, who then logs in with their email and this password and is made to
+    -- choose their own at the first login. Needs an email. Never shown in a log (see the Show instance).
+    password :: Maybe Text
   }
-  deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+  deriving (Generic, FromJSON, ToJSON, ToSchema)
+
+-- | Written by hand so the password can never reach a log through a shown request.
+instance Show BulkUpsertPerson where
+  show p =
+    "BulkUpsertPerson {roleName = " <> show p.roleName
+      <> ", clusterIds = "
+      <> show p.clusterIds
+      <> ", entityName = "
+      <> show p.entityName
+      <> ", password = "
+      <> maybe "Nothing" (const "<redacted>") p.password
+      <> "}"
 
 data BulkUpsertPersonReq = BulkUpsertPersonReq
   { operatingCity :: City.City,
@@ -1461,7 +1476,9 @@ sanitizeBulkPerson p =
       tokenNo = p.tokenNo >>= nonBlank,
       vpa = p.vpa >>= nonBlank,
       clusterIds = p.clusterIds >>= sanitizeEntityIds,
-      entityName = p.entityName >>= nonBlank
+      entityName = p.entityName >>= nonBlank,
+      -- not stripped: spaces at the ends of a password are part of it
+      password = p.password >>= \pw -> if T.null pw then Nothing else Just pw
     }
 
 -- A row whose depot cell was blank said nothing about depots; only a genuinely empty list revokes.
@@ -1537,10 +1554,16 @@ bulkUpsert tokenInfo merchantShortId req = do
     if not isStaffCreator
       then do
         forM_ (zip [0 :: Int ..] personsRaw) $ \(idx, p) ->
+          when (isJust p.password) $
+            throwError (InvalidRequest ("Row " <> T.pack (show idx) <> ": password is only for staff creation; people uploaded by an admin get their password by email"))
+        forM_ (zip [0 :: Int ..] personsRaw) $ \(idx, p) ->
           when (isJust p.entityName) $
             throwError (InvalidRequest ("Row " <> T.pack (show idx) <> ": entityName is only for a towing agency added through staff creation; create entities with the entity routes"))
         pure personsRaw
-      else restrictStaffCreation merchant.id req.operatingCity actorPersonId (zip personsRaw rowRoles)
+      else do
+        rows <- restrictStaffCreation merchant.id req.operatingCity actorPersonId (zip personsRaw rowRoles)
+        forM_ rows $ \row -> forM_ row.password validateStrongPassword
+        pure rows
   -- HashSet dedup: O(N) vs Data.List.nub's O(N^2).
   let phoneKeys = mapMaybe (\p -> (,) <$> p.mobileCountryCode <*> p.mobileNumber) persons
       emails = mapMaybe (.email) persons
@@ -1753,6 +1776,11 @@ staffRow actorEntities actorClusterScope p role = do
         [] -> Left "a tow agent must belong to an agency entity, and your account holds none"
         _ -> Left "your account holds more than one entity, so the agent's entity is ambiguous; ask an admin"
       else Right requested
+  -- A person must be able to log in: with an email and the password given here, or with the token number.
+  when (isJust p.password && isNothing p.email) $
+    Left "a password needs an email: the person logs in with their email and password"
+  when (isNothing p.password && isNothing p.tokenNo) $
+    Left "give the person a way to log in: an email with a password, or a token number"
   when isClusterRole $
     checkClusters actorClusterScope clusters
   unless (isClusterRole || null clusters) $
@@ -1881,6 +1909,7 @@ resolvePersonOp tokenInfo actorIsSuperAdmin createOnly merchant role conflicts e
       personId <- generateGUID
       encryptedMobileNumber <- encrypt mobileNumber
       encryptedEmail <- forM p.email encrypt
+      mbPasswordHash <- forM p.password getDbHash
       let fresh =
             DPT.Person
               { id = personId,
@@ -1890,7 +1919,7 @@ resolvePersonOp tokenInfo actorIsSuperAdmin createOnly merchant role conflicts e
                 email = encryptedEmail,
                 mobileNumber = encryptedMobileNumber,
                 mobileCountryCode = mobileCountryCode,
-                passwordHash = Nothing,
+                passwordHash = mbPasswordHash,
                 dashboardAccessType = Just role.dashboardAccessType,
                 dashboardType = DPT.DEFAULT_DASHBOARD,
                 receiveNotification = Nothing,
@@ -1899,8 +1928,9 @@ resolvePersonOp tokenInfo actorIsSuperAdmin createOnly merchant role conflicts e
                 verified = Just True,
                 rejectionReason = Nothing,
                 rejectedAt = Nothing,
-                passwordUpdatedAt = Nothing,
-                forcePasswordChange = Nothing,
+                passwordUpdatedAt = now <$ mbPasswordHash,
+                -- an assigned password is temporary: the person is made to choose their own at the first login
+                forcePasswordChange = True <$ mbPasswordHash,
                 forcePasswordResetViaEmail = Nothing,
                 merchantId = Just merchant.id,
                 approvedBy = Nothing,
