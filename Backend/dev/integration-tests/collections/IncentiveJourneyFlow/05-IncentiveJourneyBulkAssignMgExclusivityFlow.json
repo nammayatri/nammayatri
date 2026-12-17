@@ -1,0 +1,1704 @@
+{
+  "info": {
+    "_postman_id": "8c3e5b1a-2d4f-4a6b-9e7c-1f0a3b5d7e05",
+    "name": "Incentive Journey Bulk Assign MG Exclusivity Flow",
+    "description": "Bulk assign must not put a driver into a second live MG (controlFeatures) campaign. No rides. See IncentiveJourneyFlow/Rules.md (suite 05).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Auto-skip mock-server requests when envType is not Local.",
+          "(function () {",
+          "  var envType = pm.environment.get('envType') || 'Local';",
+          "  if (envType === 'Local') return;",
+          "  var raw = (pm.request && pm.request.url && pm.request.url.toString()) || '';",
+          "  if (raw.indexOf('mockServerUrl') !== -1) {",
+          "    if (pm.execution && typeof pm.execution.skipRequest === 'function') { pm.execution.skipRequest(); }",
+          "  }",
+          "})();",
+          "",
+          "if (!pm.collectionVariables.get('_test_driver_number')) {",
+          "  var suffix = String(Math.floor(100000 + Math.random() * 899999));",
+          "  pm.collectionVariables.set('_test_mgx_suffix', suffix);",
+          "  pm.collectionVariables.set('_test_driver_number', '9' + Math.floor(100000000 + Math.random() * 899999999));",
+          "  pm.collectionVariables.set('_test_driver2_number', '8' + Math.floor(100000000 + Math.random() * 899999999));",
+          "  pm.collectionVariables.set('_test_mgx_cohort_name', 'INT_TEST_IJ_MGX_COHORT_' + suffix);",
+          "  pm.collectionVariables.set('_test_mgx_journey_a', 'INT_TEST_IJ_MGX_A_' + suffix);",
+          "  pm.collectionVariables.set('_test_mgx_journey_b', 'INT_TEST_IJ_MGX_B_' + suffix);",
+          "  pm.collectionVariables.set('_test_mgx_journey_n', 'INT_TEST_IJ_MGX_N_' + suffix);",
+          "  var now = new Date();",
+          "  // Campaign window: starts yesterday (IST), streakRange 3 -> still running tomorrow too, so a run that crosses midnight keeps the campaigns live.",
+          "  var ist = new Date(now.getTime() + (5 * 60 + 30) * 60 * 1000);",
+          "  var start = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - 1));",
+          "  pm.collectionVariables.set('_test_start_date', start.toISOString());",
+          "  pm.collectionVariables.set('_test_valid_till', new Date(now.getTime() + 10 * 24 * 60 * 60 * 1000).toISOString());",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Driver 1 Auth",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_driver_number}}\",\n  \"mobileCountryCode\": \"+91\",\n  \"merchantId\": \"{{driver_merchant_id}}\",\n  \"merchantOperatingCity\": \"{{city}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_authId', d.authId);",
+              "pm.test('Auth 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Driver 1 OTP",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth/{{driver_authId}}/verify"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"otp\": \"{{login_otp}}\",\n  \"deviceToken\": \"test-device\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_driver1_id', d.person.id);",
+              "pm.test('OTP 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Driver 2 Auth",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_driver2_number}}\",\n  \"mobileCountryCode\": \"+91\",\n  \"merchantId\": \"{{driver_merchant_id}}\",\n  \"merchantOperatingCity\": \"{{city}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('driver2_authId', d.authId);",
+              "pm.test('Auth 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Driver 2 OTP",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth/{{driver2_authId}}/verify"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"otp\": \"{{login_otp}}\",\n  \"deviceToken\": \"test-device\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_driver2_id', d.person.id);",
+              "pm.test('OTP 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create Cohort (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohort/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{_test_mgx_cohort_name}}\",\n  \"category\": \"integration-test-mgx\",\n  \"description\": \"MG exclusivity bulk assign cohort\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_cohort_id', d.cohortId);",
+              "pm.test('Create cohort 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create Journey MG_A (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{_test_mgx_journey_a}}\",\n  \"description\": \"MG exclusivity bulk test\",\n  \"journeyType\": \"Daily\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_journey_a_id', d.journeyId);",
+              "pm.test('Create journey 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create Milestone MG_A (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"journeyId\": \"{{ij_mgx_journey_a_id}}\",\n  \"name\": \"Complete 1 ride\",\n  \"description\": \"MG exclusivity milestone\",\n  \"order\": 1,\n  \"conditionType\": \"RideCompleted\",\n  \"conditionOperator\": \"GTE\",\n  \"conditionValue\": 1,\n  \"areaType\": \"Default\",\n  \"rewardType\": \"Coins\",\n  \"rewardValue\": 10,\n  \"timeBounds\": null\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Create milestone 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create Journey MG_B (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{_test_mgx_journey_b}}\",\n  \"description\": \"MG exclusivity bulk test\",\n  \"journeyType\": \"Daily\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_journey_b_id', d.journeyId);",
+              "pm.test('Create journey 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create Milestone MG_B (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"journeyId\": \"{{ij_mgx_journey_b_id}}\",\n  \"name\": \"Complete 1 ride\",\n  \"description\": \"MG exclusivity milestone\",\n  \"order\": 1,\n  \"conditionType\": \"RideCompleted\",\n  \"conditionOperator\": \"GTE\",\n  \"conditionValue\": 1,\n  \"areaType\": \"Default\",\n  \"rewardType\": \"Coins\",\n  \"rewardValue\": 10,\n  \"timeBounds\": null\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Create milestone 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create Journey NON_MG (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{_test_mgx_journey_n}}\",\n  \"description\": \"MG exclusivity bulk test\",\n  \"journeyType\": \"Daily\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_journey_n_id', d.journeyId);",
+              "pm.test('Create journey 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create Milestone NON_MG (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"journeyId\": \"{{ij_mgx_journey_n_id}}\",\n  \"name\": \"Complete 1 ride\",\n  \"description\": \"MG exclusivity milestone\",\n  \"order\": 1,\n  \"conditionType\": \"RideCompleted\",\n  \"conditionOperator\": \"GTE\",\n  \"conditionValue\": 1,\n  \"areaType\": \"Default\",\n  \"rewardType\": \"Coins\",\n  \"rewardValue\": 10,\n  \"timeBounds\": null\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Create milestone 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create CJM MG_A (controlFeatures)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{ij_mgx_cohort_id}}\",\n  \"journeyId\": \"{{ij_mgx_journey_a_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 3,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"campaignUserLinkType\": \"Assigned\",\n  \"controlFeatures\": [\n    {\n      \"feature\": \"CanDxCancelBooking\",\n      \"config\": false,\n      \"enableIn\": \"AllDay\"\n    }\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_cjm_a_id', d.cohortJourneyMappingId);",
+              "pm.test('Create CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create CJM MG_B (controlFeatures)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{ij_mgx_cohort_id}}\",\n  \"journeyId\": \"{{ij_mgx_journey_b_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 3,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"campaignUserLinkType\": \"Assigned\",\n  \"controlFeatures\": [\n    {\n      \"feature\": \"CanDxCancelBooking\",\n      \"config\": false,\n      \"enableIn\": \"AllDay\"\n    }\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_cjm_b_id', d.cohortJourneyMappingId);",
+              "pm.test('Create CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "Create CJM NON_MG (no controlFeatures)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{ij_mgx_cohort_id}}\",\n  \"journeyId\": \"{{ij_mgx_journey_n_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 3,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"campaignUserLinkType\": \"Assigned\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_cjm_n_id', d.cohortJourneyMappingId);",
+              "pm.test('Create CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Setup"
+    },
+    {
+      "name": "S1 d1->MG_A - Write CSV (Mock S3)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/s3/put-text"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"key\": \"{{ij_mgx_bulk_s3_key}}\",\n  \"content\": \"{{ij_mgx_bulk_csv}}\",\n  \"fixture\": \"bulk-assign-mg-exclusivity.csv\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var validTill = String(pm.collectionVariables.get('_test_valid_till') || '').replace(/Z$/, '');",
+              "var suffix = pm.collectionVariables.get('_test_mgx_suffix');",
+              "pm.environment.set('ij_mgx_bulk_s3_key', 'incentive-journey/mgx-s1-' + suffix + '.csv');",
+              "var nl = '\\\\n';",
+              "var csv = 'userId,cohortMappingId,validTill,enabled' + nl;",
+              "csv += pm.environment.get('ij_mgx_driver1_id') + ',' + pm.environment.get('ij_mgx_cjm_a_id') + ',' + validTill + ',true' + nl;",
+              "pm.environment.set('ij_mgx_bulk_csv', csv);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Mock S3 put 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "1 - Bulk: first MG campaign is accepted"
+    },
+    {
+      "name": "S1 d1->MG_A - Schedule Bulk Assign (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign/bulkFromS3"
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "s3FilePath",
+              "type": "text",
+              "value": "{{ij_mgx_bulk_s3_key}}"
+            },
+            {
+              "key": "scheduledAt",
+              "type": "text",
+              "value": "{{ij_mgx_bulk_scheduled_at}}"
+            },
+            {
+              "key": "batchSize",
+              "type": "text",
+              "value": "10"
+            },
+            {
+              "key": "rescheduleDelaySeconds",
+              "type": "text",
+              "value": "2"
+            },
+            {
+              "key": "file",
+              "type": "file",
+              "src": "collections/IncentiveJourneyFlow/fixtures/bulk-assign-mg-exclusivity.csv",
+              "value": "{{ij_mgx_bulk_csv}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('ij_mgx_bulk_scheduled_at', new Date(Date.now() + 10000).toISOString());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_bulk_run_id', d.runId);",
+              "pm.test('Bulk schedule 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('runId returned', function () { pm.expect(d.runId).to.be.a('string').and.not.empty; });"
+            ]
+          }
+        }
+      ],
+      "_group": "1 - Bulk: first MG campaign is accepted"
+    },
+    {
+      "name": "S1 d1->MG_A - Poll Run (inserted=1 skipped=0)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign/bulkFromS3/list?limit=20"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Bulk list 200', function () { pm.response.to.have.status(200); });",
+              "var MAX_ATTEMPTS = 30;",
+              "var POLL_MS = 2000;",
+              "var attempt = 0;",
+              "var token = pm.environment.get('dashboard_token');",
+              "var base = pm.environment.get('dashboard_base_url');",
+              "var merchant = pm.environment.get('dashboard_merchant_id');",
+              "var city = pm.environment.get('city');",
+              "var runId = pm.environment.get('ij_mgx_bulk_run_id');",
+              "var url = base + '/bpp/driver-offer/' + merchant + '/' + city + '/incentiveJourney/assign/bulkFromS3/list?limit=20';",
+              "var WANT_INSERTED = 1;",
+              "var WANT_SKIPPED = 0;",
+              "function busy(ms) { var start = Date.now(); while (Date.now() - start < ms) {} }",
+              "function finish(ok, detail) {",
+              "  pm.test('bulk run Succeeded with inserted=' + WANT_INSERTED + ' skipped=' + WANT_SKIPPED, function () {",
+              "    pm.expect(ok, detail).to.eql(true);",
+              "  });",
+              "}",
+              "function poll() {",
+              "  pm.sendRequest({ url: url, method: 'GET', header: { token: token } }, function (err, res) {",
+              "    attempt++;",
+              "    if (err || !res || res.code !== 200) {",
+              "      if (attempt >= MAX_ATTEMPTS) { finish(false, 'list failed after ' + attempt + ' polls'); return; }",
+              "      busy(POLL_MS); poll(); return;",
+              "    }",
+              "    var runs = (res.json().runs || []);",
+              "    var run = null;",
+              "    for (var i = 0; i < runs.length; i++) { if (runs[i].runId === runId) { run = runs[i]; break; } }",
+              "    if (run && run.status === 'Succeeded') {",
+              "      finish(run.rowsInserted === WANT_INSERTED && run.rowsSkipped === WANT_SKIPPED,",
+              "        'runId=' + runId + ' rowsInserted=' + run.rowsInserted + ' rowsSkipped=' + run.rowsSkipped);",
+              "      return;",
+              "    }",
+              "    if (run && (run.status === 'Failed' || run.status === 'Cancelled')) {",
+              "      finish(false, 'run ' + run.status + ' error=' + (run.errorMessage || '')); return;",
+              "    }",
+              "    if (attempt >= MAX_ATTEMPTS) { finish(false, 'run ' + runId + ' not succeeded. last=' + JSON.stringify(run)); return; }",
+              "    busy(POLL_MS); poll();",
+              "  });",
+              "}",
+              "poll();"
+            ]
+          }
+        }
+      ],
+      "_group": "1 - Bulk: first MG campaign is accepted"
+    },
+    {
+      "name": "S1 Driver 1 assignments",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/driver/{{ij_mgx_driver1_id}}/assignments"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Assignments 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var ids = (d.assignments || []).map(function (a) { return a.cohortJourneyMappingId; });",
+              "pm.test('driver is in MG_A', function () { pm.expect(ids).to.include(pm.environment.get('ij_mgx_cjm_a_id')); });"
+            ]
+          }
+        }
+      ],
+      "_group": "1 - Bulk: first MG campaign is accepted"
+    },
+    {
+      "name": "S2 d1->MG_B,NON_MG - Write CSV (Mock S3)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/s3/put-text"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"key\": \"{{ij_mgx_bulk_s3_key}}\",\n  \"content\": \"{{ij_mgx_bulk_csv}}\",\n  \"fixture\": \"bulk-assign-mg-exclusivity.csv\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var validTill = String(pm.collectionVariables.get('_test_valid_till') || '').replace(/Z$/, '');",
+              "var suffix = pm.collectionVariables.get('_test_mgx_suffix');",
+              "pm.environment.set('ij_mgx_bulk_s3_key', 'incentive-journey/mgx-s2-' + suffix + '.csv');",
+              "var nl = '\\\\n';",
+              "var csv = 'userId,cohortMappingId,validTill,enabled' + nl;",
+              "csv += pm.environment.get('ij_mgx_driver1_id') + ',' + pm.environment.get('ij_mgx_cjm_b_id') + ',' + validTill + ',true' + nl;",
+              "csv += pm.environment.get('ij_mgx_driver1_id') + ',' + pm.environment.get('ij_mgx_cjm_n_id') + ',' + validTill + ',true' + nl;",
+              "pm.environment.set('ij_mgx_bulk_csv', csv);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Mock S3 put 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "2 - Bulk: second MG skipped, non-MG still added (same chunk)"
+    },
+    {
+      "name": "S2 d1->MG_B,NON_MG - Schedule Bulk Assign (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign/bulkFromS3"
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "s3FilePath",
+              "type": "text",
+              "value": "{{ij_mgx_bulk_s3_key}}"
+            },
+            {
+              "key": "scheduledAt",
+              "type": "text",
+              "value": "{{ij_mgx_bulk_scheduled_at}}"
+            },
+            {
+              "key": "batchSize",
+              "type": "text",
+              "value": "10"
+            },
+            {
+              "key": "rescheduleDelaySeconds",
+              "type": "text",
+              "value": "2"
+            },
+            {
+              "key": "file",
+              "type": "file",
+              "src": "collections/IncentiveJourneyFlow/fixtures/bulk-assign-mg-exclusivity.csv",
+              "value": "{{ij_mgx_bulk_csv}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('ij_mgx_bulk_scheduled_at', new Date(Date.now() + 10000).toISOString());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_bulk_run_id', d.runId);",
+              "pm.test('Bulk schedule 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('runId returned', function () { pm.expect(d.runId).to.be.a('string').and.not.empty; });"
+            ]
+          }
+        }
+      ],
+      "_group": "2 - Bulk: second MG skipped, non-MG still added (same chunk)"
+    },
+    {
+      "name": "S2 d1->MG_B,NON_MG - Poll Run (inserted=1 skipped=1)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign/bulkFromS3/list?limit=20"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Bulk list 200', function () { pm.response.to.have.status(200); });",
+              "var MAX_ATTEMPTS = 30;",
+              "var POLL_MS = 2000;",
+              "var attempt = 0;",
+              "var token = pm.environment.get('dashboard_token');",
+              "var base = pm.environment.get('dashboard_base_url');",
+              "var merchant = pm.environment.get('dashboard_merchant_id');",
+              "var city = pm.environment.get('city');",
+              "var runId = pm.environment.get('ij_mgx_bulk_run_id');",
+              "var url = base + '/bpp/driver-offer/' + merchant + '/' + city + '/incentiveJourney/assign/bulkFromS3/list?limit=20';",
+              "var WANT_INSERTED = 1;",
+              "var WANT_SKIPPED = 1;",
+              "function busy(ms) { var start = Date.now(); while (Date.now() - start < ms) {} }",
+              "function finish(ok, detail) {",
+              "  pm.test('bulk run Succeeded with inserted=' + WANT_INSERTED + ' skipped=' + WANT_SKIPPED, function () {",
+              "    pm.expect(ok, detail).to.eql(true);",
+              "  });",
+              "}",
+              "function poll() {",
+              "  pm.sendRequest({ url: url, method: 'GET', header: { token: token } }, function (err, res) {",
+              "    attempt++;",
+              "    if (err || !res || res.code !== 200) {",
+              "      if (attempt >= MAX_ATTEMPTS) { finish(false, 'list failed after ' + attempt + ' polls'); return; }",
+              "      busy(POLL_MS); poll(); return;",
+              "    }",
+              "    var runs = (res.json().runs || []);",
+              "    var run = null;",
+              "    for (var i = 0; i < runs.length; i++) { if (runs[i].runId === runId) { run = runs[i]; break; } }",
+              "    if (run && run.status === 'Succeeded') {",
+              "      finish(run.rowsInserted === WANT_INSERTED && run.rowsSkipped === WANT_SKIPPED,",
+              "        'runId=' + runId + ' rowsInserted=' + run.rowsInserted + ' rowsSkipped=' + run.rowsSkipped);",
+              "      return;",
+              "    }",
+              "    if (run && (run.status === 'Failed' || run.status === 'Cancelled')) {",
+              "      finish(false, 'run ' + run.status + ' error=' + (run.errorMessage || '')); return;",
+              "    }",
+              "    if (attempt >= MAX_ATTEMPTS) { finish(false, 'run ' + runId + ' not succeeded. last=' + JSON.stringify(run)); return; }",
+              "    busy(POLL_MS); poll();",
+              "  });",
+              "}",
+              "poll();"
+            ]
+          }
+        }
+      ],
+      "_group": "2 - Bulk: second MG skipped, non-MG still added (same chunk)"
+    },
+    {
+      "name": "S2 Driver 1 assignments",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/driver/{{ij_mgx_driver1_id}}/assignments"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Assignments 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var ids = (d.assignments || []).map(function (a) { return a.cohortJourneyMappingId; });",
+              "pm.test('driver is in MG_A', function () { pm.expect(ids).to.include(pm.environment.get('ij_mgx_cjm_a_id')); });",
+              "pm.test('driver is in NON_MG', function () { pm.expect(ids).to.include(pm.environment.get('ij_mgx_cjm_n_id')); });",
+              "pm.test('driver is NOT in MG_B', function () { pm.expect(ids).to.not.include(pm.environment.get('ij_mgx_cjm_b_id')); });"
+            ]
+          }
+        }
+      ],
+      "_group": "2 - Bulk: second MG skipped, non-MG still added (same chunk)"
+    },
+    {
+      "name": "S3 d2->MG_A,MG_B - Write CSV (Mock S3)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/s3/put-text"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"key\": \"{{ij_mgx_bulk_s3_key}}\",\n  \"content\": \"{{ij_mgx_bulk_csv}}\",\n  \"fixture\": \"bulk-assign-mg-exclusivity.csv\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var validTill = String(pm.collectionVariables.get('_test_valid_till') || '').replace(/Z$/, '');",
+              "var suffix = pm.collectionVariables.get('_test_mgx_suffix');",
+              "pm.environment.set('ij_mgx_bulk_s3_key', 'incentive-journey/mgx-s3-' + suffix + '.csv');",
+              "var nl = '\\\\n';",
+              "var csv = 'userId,cohortMappingId,validTill,enabled' + nl;",
+              "csv += pm.environment.get('ij_mgx_driver2_id') + ',' + pm.environment.get('ij_mgx_cjm_a_id') + ',' + validTill + ',true' + nl;",
+              "csv += pm.environment.get('ij_mgx_driver2_id') + ',' + pm.environment.get('ij_mgx_cjm_b_id') + ',' + validTill + ',true' + nl;",
+              "pm.environment.set('ij_mgx_bulk_csv', csv);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Mock S3 put 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "3 - Bulk: same driver under two MG campaigns in one CSV keeps only the first row"
+    },
+    {
+      "name": "S3 d2->MG_A,MG_B - Schedule Bulk Assign (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign/bulkFromS3"
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "s3FilePath",
+              "type": "text",
+              "value": "{{ij_mgx_bulk_s3_key}}"
+            },
+            {
+              "key": "scheduledAt",
+              "type": "text",
+              "value": "{{ij_mgx_bulk_scheduled_at}}"
+            },
+            {
+              "key": "batchSize",
+              "type": "text",
+              "value": "10"
+            },
+            {
+              "key": "rescheduleDelaySeconds",
+              "type": "text",
+              "value": "2"
+            },
+            {
+              "key": "file",
+              "type": "file",
+              "src": "collections/IncentiveJourneyFlow/fixtures/bulk-assign-mg-exclusivity.csv",
+              "value": "{{ij_mgx_bulk_csv}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('ij_mgx_bulk_scheduled_at', new Date(Date.now() + 10000).toISOString());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_bulk_run_id', d.runId);",
+              "pm.test('Bulk schedule 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('runId returned', function () { pm.expect(d.runId).to.be.a('string').and.not.empty; });"
+            ]
+          }
+        }
+      ],
+      "_group": "3 - Bulk: same driver under two MG campaigns in one CSV keeps only the first row"
+    },
+    {
+      "name": "S3 d2->MG_A,MG_B - Poll Run (inserted=1 skipped=1)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign/bulkFromS3/list?limit=20"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Bulk list 200', function () { pm.response.to.have.status(200); });",
+              "var MAX_ATTEMPTS = 30;",
+              "var POLL_MS = 2000;",
+              "var attempt = 0;",
+              "var token = pm.environment.get('dashboard_token');",
+              "var base = pm.environment.get('dashboard_base_url');",
+              "var merchant = pm.environment.get('dashboard_merchant_id');",
+              "var city = pm.environment.get('city');",
+              "var runId = pm.environment.get('ij_mgx_bulk_run_id');",
+              "var url = base + '/bpp/driver-offer/' + merchant + '/' + city + '/incentiveJourney/assign/bulkFromS3/list?limit=20';",
+              "var WANT_INSERTED = 1;",
+              "var WANT_SKIPPED = 1;",
+              "function busy(ms) { var start = Date.now(); while (Date.now() - start < ms) {} }",
+              "function finish(ok, detail) {",
+              "  pm.test('bulk run Succeeded with inserted=' + WANT_INSERTED + ' skipped=' + WANT_SKIPPED, function () {",
+              "    pm.expect(ok, detail).to.eql(true);",
+              "  });",
+              "}",
+              "function poll() {",
+              "  pm.sendRequest({ url: url, method: 'GET', header: { token: token } }, function (err, res) {",
+              "    attempt++;",
+              "    if (err || !res || res.code !== 200) {",
+              "      if (attempt >= MAX_ATTEMPTS) { finish(false, 'list failed after ' + attempt + ' polls'); return; }",
+              "      busy(POLL_MS); poll(); return;",
+              "    }",
+              "    var runs = (res.json().runs || []);",
+              "    var run = null;",
+              "    for (var i = 0; i < runs.length; i++) { if (runs[i].runId === runId) { run = runs[i]; break; } }",
+              "    if (run && run.status === 'Succeeded') {",
+              "      finish(run.rowsInserted === WANT_INSERTED && run.rowsSkipped === WANT_SKIPPED,",
+              "        'runId=' + runId + ' rowsInserted=' + run.rowsInserted + ' rowsSkipped=' + run.rowsSkipped);",
+              "      return;",
+              "    }",
+              "    if (run && (run.status === 'Failed' || run.status === 'Cancelled')) {",
+              "      finish(false, 'run ' + run.status + ' error=' + (run.errorMessage || '')); return;",
+              "    }",
+              "    if (attempt >= MAX_ATTEMPTS) { finish(false, 'run ' + runId + ' not succeeded. last=' + JSON.stringify(run)); return; }",
+              "    busy(POLL_MS); poll();",
+              "  });",
+              "}",
+              "poll();"
+            ]
+          }
+        }
+      ],
+      "_group": "3 - Bulk: same driver under two MG campaigns in one CSV keeps only the first row"
+    },
+    {
+      "name": "S3 Driver 2 assignments",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/driver/{{ij_mgx_driver2_id}}/assignments"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Assignments 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var ids = (d.assignments || []).map(function (a) { return a.cohortJourneyMappingId; });",
+              "pm.test('driver is in MG_A', function () { pm.expect(ids).to.include(pm.environment.get('ij_mgx_cjm_a_id')); });",
+              "pm.test('driver is NOT in MG_B', function () { pm.expect(ids).to.not.include(pm.environment.get('ij_mgx_cjm_b_id')); });"
+            ]
+          }
+        }
+      ],
+      "_group": "3 - Bulk: same driver under two MG campaigns in one CSV keeps only the first row"
+    },
+    {
+      "name": "S4 Single assign d1->MG_B is rejected (MG_A live)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{ij_mgx_driver1_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_mgx_cjm_b_id}}\",\n  \"enabled\": true,\n  \"validTill\": \"{{_test_valid_till}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('single assign status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('rejected for the control-features conflict with MG_A', function () { const msg = pm.response.text(); pm.expect(msg).to.include('control features'); pm.expect(msg).to.include(pm.environment.get('ij_mgx_cjm_a_id')); });"
+            ]
+          }
+        }
+      ],
+      "_group": "4 - Single assign uses the same rule"
+    },
+    {
+      "name": "S5 Unassign d1 from MG_A",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{ij_mgx_driver1_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_mgx_cjm_a_id}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unassign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "5 - Once the first MG campaign is unassigned, the driver can join another"
+    },
+    {
+      "name": "S5 d1->MG_B - Write CSV (Mock S3)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/s3/put-text"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"key\": \"{{ij_mgx_bulk_s3_key}}\",\n  \"content\": \"{{ij_mgx_bulk_csv}}\",\n  \"fixture\": \"bulk-assign-mg-exclusivity.csv\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var validTill = String(pm.collectionVariables.get('_test_valid_till') || '').replace(/Z$/, '');",
+              "var suffix = pm.collectionVariables.get('_test_mgx_suffix');",
+              "pm.environment.set('ij_mgx_bulk_s3_key', 'incentive-journey/mgx-s5-' + suffix + '.csv');",
+              "var nl = '\\\\n';",
+              "var csv = 'userId,cohortMappingId,validTill,enabled' + nl;",
+              "csv += pm.environment.get('ij_mgx_driver1_id') + ',' + pm.environment.get('ij_mgx_cjm_b_id') + ',' + validTill + ',true' + nl;",
+              "pm.environment.set('ij_mgx_bulk_csv', csv);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Mock S3 put 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "5 - Once the first MG campaign is unassigned, the driver can join another"
+    },
+    {
+      "name": "S5 d1->MG_B - Schedule Bulk Assign (Dashboard)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign/bulkFromS3"
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "s3FilePath",
+              "type": "text",
+              "value": "{{ij_mgx_bulk_s3_key}}"
+            },
+            {
+              "key": "scheduledAt",
+              "type": "text",
+              "value": "{{ij_mgx_bulk_scheduled_at}}"
+            },
+            {
+              "key": "batchSize",
+              "type": "text",
+              "value": "10"
+            },
+            {
+              "key": "rescheduleDelaySeconds",
+              "type": "text",
+              "value": "2"
+            },
+            {
+              "key": "file",
+              "type": "file",
+              "src": "collections/IncentiveJourneyFlow/fixtures/bulk-assign-mg-exclusivity.csv",
+              "value": "{{ij_mgx_bulk_csv}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('ij_mgx_bulk_scheduled_at', new Date(Date.now() + 10000).toISOString());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('ij_mgx_bulk_run_id', d.runId);",
+              "pm.test('Bulk schedule 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('runId returned', function () { pm.expect(d.runId).to.be.a('string').and.not.empty; });"
+            ]
+          }
+        }
+      ],
+      "_group": "5 - Once the first MG campaign is unassigned, the driver can join another"
+    },
+    {
+      "name": "S5 d1->MG_B - Poll Run (inserted=1 skipped=0)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign/bulkFromS3/list?limit=20"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Bulk list 200', function () { pm.response.to.have.status(200); });",
+              "var MAX_ATTEMPTS = 30;",
+              "var POLL_MS = 2000;",
+              "var attempt = 0;",
+              "var token = pm.environment.get('dashboard_token');",
+              "var base = pm.environment.get('dashboard_base_url');",
+              "var merchant = pm.environment.get('dashboard_merchant_id');",
+              "var city = pm.environment.get('city');",
+              "var runId = pm.environment.get('ij_mgx_bulk_run_id');",
+              "var url = base + '/bpp/driver-offer/' + merchant + '/' + city + '/incentiveJourney/assign/bulkFromS3/list?limit=20';",
+              "var WANT_INSERTED = 1;",
+              "var WANT_SKIPPED = 0;",
+              "function busy(ms) { var start = Date.now(); while (Date.now() - start < ms) {} }",
+              "function finish(ok, detail) {",
+              "  pm.test('bulk run Succeeded with inserted=' + WANT_INSERTED + ' skipped=' + WANT_SKIPPED, function () {",
+              "    pm.expect(ok, detail).to.eql(true);",
+              "  });",
+              "}",
+              "function poll() {",
+              "  pm.sendRequest({ url: url, method: 'GET', header: { token: token } }, function (err, res) {",
+              "    attempt++;",
+              "    if (err || !res || res.code !== 200) {",
+              "      if (attempt >= MAX_ATTEMPTS) { finish(false, 'list failed after ' + attempt + ' polls'); return; }",
+              "      busy(POLL_MS); poll(); return;",
+              "    }",
+              "    var runs = (res.json().runs || []);",
+              "    var run = null;",
+              "    for (var i = 0; i < runs.length; i++) { if (runs[i].runId === runId) { run = runs[i]; break; } }",
+              "    if (run && run.status === 'Succeeded') {",
+              "      finish(run.rowsInserted === WANT_INSERTED && run.rowsSkipped === WANT_SKIPPED,",
+              "        'runId=' + runId + ' rowsInserted=' + run.rowsInserted + ' rowsSkipped=' + run.rowsSkipped);",
+              "      return;",
+              "    }",
+              "    if (run && (run.status === 'Failed' || run.status === 'Cancelled')) {",
+              "      finish(false, 'run ' + run.status + ' error=' + (run.errorMessage || '')); return;",
+              "    }",
+              "    if (attempt >= MAX_ATTEMPTS) { finish(false, 'run ' + runId + ' not succeeded. last=' + JSON.stringify(run)); return; }",
+              "    busy(POLL_MS); poll();",
+              "  });",
+              "}",
+              "poll();"
+            ]
+          }
+        }
+      ],
+      "_group": "5 - Once the first MG campaign is unassigned, the driver can join another"
+    },
+    {
+      "name": "S5 Driver 1 assignments",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/driver/{{ij_mgx_driver1_id}}/assignments"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Assignments 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var ids = (d.assignments || []).map(function (a) { return a.cohortJourneyMappingId; });",
+              "pm.test('driver is in MG_B', function () { pm.expect(ids).to.include(pm.environment.get('ij_mgx_cjm_b_id')); });",
+              "pm.test('driver is in NON_MG', function () { pm.expect(ids).to.include(pm.environment.get('ij_mgx_cjm_n_id')); });",
+              "pm.test('driver is NOT in MG_A', function () { pm.expect(ids).to.not.include(pm.environment.get('ij_mgx_cjm_a_id')); });"
+            ]
+          }
+        }
+      ],
+      "_group": "5 - Once the first MG campaign is unassigned, the driver can join another"
+    },
+    {
+      "name": "Unassign d1 from MG_B",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{ij_mgx_driver1_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_mgx_cjm_b_id}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unassign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Cleanup"
+    },
+    {
+      "name": "Unassign d1 from NON_MG",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{ij_mgx_driver1_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_mgx_cjm_n_id}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unassign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Cleanup"
+    },
+    {
+      "name": "Unassign d2 from MG_A",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{ij_mgx_driver2_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_mgx_cjm_a_id}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unassign 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Cleanup"
+    },
+    {
+      "name": "Disable CJM MG_A",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{ij_mgx_cjm_a_id}}\",\n  \"enabled\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Disable CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Cleanup"
+    },
+    {
+      "name": "Disable CJM MG_B",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{ij_mgx_cjm_b_id}}\",\n  \"enabled\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Disable CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Cleanup"
+    },
+    {
+      "name": "Disable CJM NON_MG",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{ij_mgx_cjm_n_id}}\",\n  \"enabled\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Disable CJM 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "_group": "Cleanup"
+    }
+  ],
+  "variable": [
+    {
+      "key": "_test_driver_number",
+      "value": ""
+    }
+  ]
+}

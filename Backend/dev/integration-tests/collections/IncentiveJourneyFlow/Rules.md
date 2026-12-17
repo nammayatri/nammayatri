@@ -84,6 +84,7 @@ cd Backend/dev/integration-tests
 ./run-tests.sh incentive-journey NY_Bangalore 01-IncentiveJourneyRideProgressFlow
 ./run-tests.sh incentive-journey NY_Bangalore 02-IncentiveJourneyBulkAssignRideProgressFlow
 ./run-tests.sh incentive-journey NY_Bangalore 03-IncentiveJourneyMgCampaignOptInFlow
+./run-tests.sh incentive-journey NY_Bangalore 05-IncentiveJourneyBulkAssignMgExclusivityFlow
 ```
 
 Skip automatic SQL seed: `NY_TEST_SKIP_INCENTIVE_SEED=1 ./run-tests.sh incentive-journey`
@@ -102,6 +103,13 @@ newman run collections/IncentiveJourneyFlow/01-IncentiveJourneyRideProgressFlow.
 | `02-IncentiveJourneyBulkAssignRideProgressFlow.json` | Same ride progress as `01`, except both user mappings are inserted by `POST .../assign/bulkFromS3` and cleaned up by `POST .../unassign/bulkFromS3` (`batchSize` 1). CSVs upload as multipart; driver-app stores them at the given S3 keys. Roll API is covered in `01` only |
 | `03-IncentiveJourneyMgCampaignOptInFlow.json` | **MG OptIn + NetOff**. One journey / one `NetOffEarnings` milestone with full `rewardMetadata` slabs. CJM `OptIn` + `controlFeatures`, `streakRange=2`, `startDate=yesterday`. Invite → opt-in → ONLINE → OFFLINE (assert `ij:bm:onlineMinutes` untouched) → ONLINE again → Saarthi `onlineTime/refresh` (`lastUpdatedAt`) → Accept/ride **stats-sync only** (`InProgress`) → Redis-seed closed `Day:` ij:bm → list settle **NetOff Cash** → unassign → re-invite → dashboard opt-in → cleanup |
 | `04-IncentiveJourneyCampaignAreaPreferenceFlow.json` | **Campaign driver areas**. `Assigned` CJM with `controlFeatures` `[{"feature":"AreaPreference","enableIn":"AllDay","config":{"cells":["<geohash>",...]}}]` (cells come from driver `areaPreference/list`; the city needs ≥ 8 configured `geohash_area` cells). Create with too few cells (1 < min cells) or unconfigured cells → **400**; update with too few cells (one configured cell) → **400**. Single assign → driver `areaPreference/getInfo` shows the campaign cells, enabled, not locked. Then an `OptIn` CJM (4 other cells): assign is only an invite (getInfo unchanged), driver UI opt-in writes the area. AreaPreference is not a perk (does not take the perks slot). `hideFromDriver: true` on the Assigned CJM → getInfo `lockedByFleet=true` (cells kept) and updateInfo **400** `DRIVER_PREFERENCE_LOCKED` ("Your campaign manages this setting"); on the OptIn CJM it hides only after opt-in. |
+| `05-IncentiveJourneyBulkAssignMgExclusivityFlow.json` | **Bulk assign MG exclusivity, no rides.** Two drivers (auth only, no vehicle), one cohort, three journeys / CJMs: `MG_A` and `MG_B` (Assigned, `controlFeatures` = `CanDxCancelBooking`) and `NON_MG` (no controlFeatures). Bulk assign `d1->MG_A` → inserted 1. Bulk `d1->MG_B, d1->NON_MG` → inserted 1, skipped 1 (MG_B skipped, NON_MG added). Bulk `d2->MG_A, d2->MG_B` in one CSV → inserted 1, skipped 1 (first row wins). Single assign `d1->MG_B` → 400. Single unassign `d1` from `MG_A`, then bulk `d1->MG_B` → inserted 1 (a campaign that is no longer live does not block). Asserts each step via `GET .../driver/{id}/assignments`. Needs only the bulk-job stack (`producer-exe`, `driver-offer-allocator`, mock-server), no Kafka consumers |
+
+## Bulk assign MG exclusivity suite (`05`)
+
+Rule under test (`CampaignSync.findMgSlotConflict`, used by single assign, opt-in and the bulk job): a driver can be in one live controlFeatures campaign, and one live NetOff campaign. Live = campaign enabled and in window, UCM enabled and `validTill` not passed. Non-MG targets are never restricted. Bulk counts skipped rows in `rowsSkipped`; the suite polls `assign/bulkFromS3/list` and asserts both `rowsInserted` and `rowsSkipped`.
+
+Not covered here: NetOff conflicts, OptIn pending invites, city auto-apply campaigns.
 
 ## OptIn + controlFeatures suite (`03`)
 

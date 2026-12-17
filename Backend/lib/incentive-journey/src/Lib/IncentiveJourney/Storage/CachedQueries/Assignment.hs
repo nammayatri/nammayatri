@@ -5,6 +5,8 @@ module Lib.IncentiveJourney.Storage.CachedQueries.Assignment
     findMembershipsByUserId,
     findAssignmentsForDriver,
     findMembershipsForDriver,
+    findCohortJourneyMappingById,
+    filterOptInActive,
     clearCacheByPersonId,
     clearCacheByCohortMappingId,
   )

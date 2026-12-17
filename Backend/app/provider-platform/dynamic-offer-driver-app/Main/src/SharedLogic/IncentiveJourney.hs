@@ -8,6 +8,7 @@
 module SharedLogic.IncentiveJourney
   ( hasAssignedJourneys,
     findAssignmentsByUserId,
+    localNowForPersonCity,
     cohortJourneyMappingIdsFromTags,
     findDashboardAssignmentsByUserId,
     selectPreferredJourney,

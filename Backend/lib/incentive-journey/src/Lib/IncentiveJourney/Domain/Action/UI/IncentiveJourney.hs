@@ -19,6 +19,7 @@ import qualified Lib.IncentiveJourney as IJ
 import qualified Lib.IncentiveJourney.CampaignSync as CampaignSync
 import qualified Lib.IncentiveJourney.Common as IJC
 import qualified Lib.IncentiveJourney.Common.UI.IncentiveJourney as API
+import qualified Lib.IncentiveJourney.Domain.Action.Dashboard.Core as Core
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.Common as DIJC
@@ -26,7 +27,6 @@ import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as DIJ
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone as DIJM
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats as DIJS
 import qualified Lib.IncentiveJourney.Domain.Types.UserCohortMapping as DUCM
-import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.RewardMetadata as RM
 import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
@@ -91,16 +91,7 @@ postIncentiveJourneyOptIn handle (mbPersonId, merchantId, merchantOpCityId) req 
     throwError (InvalidRequest "Cohort journey mapping has expired")
   when (validTill <= localTime) $
     throwError (InvalidRequest "validTill must be in the future")
-  when (Mg.cjmHasControlFeatures cjm) $ do
-    assignments <- handle.findAssignmentsByUserId personId
-    rows <- forM assignments $ \a -> do
-      mbJourney <- handle.getOneJourney a.cohortJourneyMapping.journeyId
-      let journeyType = maybe DIJ.Daily (.journeyType) mbJourney
-      pure (a.cohortJourneyMapping, a.userCohortMapping, journeyType)
-    whenJust (CampaignSync.findControlFeaturesSlotConflict localTime cjm.id.getId rows) $ \otherCjmId ->
-      throwError $
-        InvalidRequest $
-          "Driver already has an active campaign with control features: " <> otherCjmId
+  Core.assertControlFeaturesSlotAvailable handle False personId cjm
   -- Driver self-opt-in only: reject unassigned / disabled invites (dashboard may re-enable).
   inviteUcm <-
     QUCM.findByUserIdAndCohortMappingId personId cjm.id
