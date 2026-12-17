@@ -239,8 +239,6 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   let newFlowStatus = DDriverMode.getDriverFlowStatus oldDriverInfo.mode oldDriverInfo.active
   DDriverMode.updateDriverModeAndFlowStatus driverId thresholdConfig oldDriverInfo.active Nothing newFlowStatus oldDriverInfo (Just False) Nothing
   let driverInfo = oldDriverInfo {DI.driverFlowStatus = Just newFlowStatus}
-  whenJust mbRiderDetailsId $ \riderDetailsId -> do
-    QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
   whenJust mbFareParams QFare.create
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
@@ -250,10 +248,6 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   QRB.updateStatus booking.id SRB.COMPLETED
   QRide.updateAll ride.id ride
   let safetyPlusCharges = maybe Nothing (\a -> find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) a) $ (mbFareParams <&> (.conditionalCharges)) <|> (Just newFareParams.conditionalCharges)
-  -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
-  -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
-  void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance)
-  when (isJust safetyPlusCharges) $ QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) (fromMaybe 0.0 $ safetyPlusCharges <&> (.charge))
   Hedis.del $ multipleRouteKey booking.transactionId
   Hedis.del $ searchRequestKey booking.transactionId
   clearCachedFarePolicyByEstOrQuoteId booking.quoteId
@@ -322,8 +316,20 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   -- here never affect ride completion.
   -- Referral FCM and driver-to-driver referral reward moved to kafka-consumers
   -- RIDE_EVENTS_CONSUMER (handleReferral). See SharedLogic.RideEvents.Handlers.
-  RideEventsPublisher.publishRideEnded booking ride mbRiderDetailsId validRide fareBeforePaymentCharge
-  DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnRideCompletion {merchantId = booking.providerId, driverId = cast driverId, ride = ride, fareParameter = Just newFareParams, ..}
+  --
+  -- The end-ride response reads neither the driver's totals nor the rider's ride count, so the
+  -- driver does not wait for them. Keep this one fork, in this order: the event consumer and
+  -- driverScoreEventHandler read the totals, and it must start after the cancellation dues above,
+  -- which update the same rider_details row (a KV update rewrites the whole row).
+  fork "endRide->updateRideCounts" $ do
+    whenJust mbRiderDetailsId $ \riderDetailsId ->
+      QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
+    -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
+    -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
+    void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance)
+    when (isJust safetyPlusCharges) $ QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) (fromMaybe 0.0 $ safetyPlusCharges <&> (.charge))
+    RideEventsPublisher.publishRideEnded booking ride mbRiderDetailsId validRide fareBeforePaymentCharge
+    DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnRideCompletion {merchantId = booking.providerId, driverId = cast driverId, ride = ride, fareParameter = Just newFareParams, ..}
 
 processEndRideFinance ::
   ( CacheFlow m r,
