@@ -458,7 +458,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
               Nothing -> return Nothing
       else return Nothing
 
-  finalUpdatedRide <- whenWithLocationUpdatesLock driverId $ do
+  driverRideResFork <- whenWithLocationUpdatesLock driverId $ do
     now <- getCurrentTime
     thresholdConfig <- findConfig >>= fromMaybeM (InternalError "TransportConfigNotFound")
     let estimatedDistance = fromMaybe 0 booking.estimatedDistance -- TODO: Fix later with rentals
@@ -592,6 +592,38 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
       whenJust advanceRide $ \advanceRide' -> do
         QRide.updatePreviousRideTripEndPosAndTime (Just tripEndPoint) (Just now) advanceRide'.id
 
+    -- The reply is built while the ride is saved, so it must not read what endRideTransaction writes:
+    -- the fare params come from memory, and no fare policy is passed because the save clears its cache.
+    let storedFareParams = Just $ fromMaybe baseFareParams mbFareParamsToPersist
+    driverRideResFork <- awaitableFork "endRide->buildDriverRideRes" $
+      withTimeAPI "endRide" "buildDriverRideRes" $ do
+        mbRideDetail <- QRD.findById updRide.id
+        case mbRideDetail of
+          Nothing -> return Nothing
+          Just rideDetail -> do
+            driverNumber <- getDriverNumberFromRequest req updRide.driverId
+            let rideRating = Nothing
+                mbExophone = Nothing
+                bapMetadata = Nothing
+            isValueAddNP <- CQVAN.isValueAddNP booking.bapId
+            stopsInfo <- if fromMaybe False updRide.hasStops then QSI.findAllByRideId updRide.id else return []
+            let goHomeReqId = updRide.driverGoHomeRequestId
+            mbDriverPerson <- QP.findById updRide.driverId
+            let endRideLanguage = fromMaybe KET.ENGLISH (mbDriverPerson >>= (.language))
+            endRideLabels <- DUIRideCommon.fetchEarningsLabels updRide.merchantOperatingCityId endRideLanguage
+            mbEndRideTransporterConfig <- findConfig
+            let endRideCalling =
+                  DUIRideCommon.ResolvedCalling
+                    { riderMobileNumber = Nothing,
+                      callingNumber =
+                        DUIRideCommon.CallingNumberAPIEntity
+                          { number = DUIRideCommon.mkExoPhone mbExophone booking,
+                            countryCode = Nothing,
+                            numberType = DUIRideCommon.ANONYMOUS
+                          }
+                    }
+            Just <$> DUIRideCommon.mkDriverRideResWith storedFareParams Nothing endRideLanguage (Just endRideLabels) rideDetail driverNumber rideRating mbExophone (updRide, booking) bapMetadata goHomeReqId Nothing isValueAddNP stopsInfo endRideCalling (mbEndRideTransporterConfig >>= (.showRoutePerRequest)) (mbEndRideTransporterConfig >>= (.enableManualArrival)) Nothing
+
     -- we need to store fareParams only when they changed
     endRideTransactionFork <- awaitableFork "endRide->endRideTransaction" $ withTimeAPI "endRide" "endRideTransaction" $ endRideTransaction (cast @DP.Person @DP.Driver driverId) booking updRide mbFareParamsToPersist booking.riderId rideFareParams thresholdConfig finalFare
     clearInterpolatedPointsFork <- awaitableFork "endRide->clearInterpolatedPoints" $ withTimeAPI "endRide" "clearInterpolatedPoints" $ clearInterpolatedPoints driverId
@@ -614,34 +646,8 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
 
     fork "Push End Ride Metric" $ incrementRideEndCounter "endRide"
 
-    return updRide
-  driverRideRes <- withTimeAPI "endRide" "buildDriverRideRes" $ do
-    mbRideDetail <- QRD.findById finalUpdatedRide.id
-    case mbRideDetail of
-      Nothing -> return Nothing
-      Just rideDetail -> do
-        driverNumber <- getDriverNumberFromRequest req finalUpdatedRide.driverId
-        let rideRating = Nothing
-            mbExophone = Nothing
-            bapMetadata = Nothing
-        isValueAddNP <- CQVAN.isValueAddNP booking.bapId
-        stopsInfo <- if fromMaybe False finalUpdatedRide.hasStops then QSI.findAllByRideId finalUpdatedRide.id else return []
-        let goHomeReqId = finalUpdatedRide.driverGoHomeRequestId
-        mbDriverPerson <- QP.findById finalUpdatedRide.driverId
-        let endRideLanguage = fromMaybe KET.ENGLISH (mbDriverPerson >>= (.language))
-        endRideLabels <- DUIRideCommon.fetchEarningsLabels finalUpdatedRide.merchantOperatingCityId endRideLanguage
-        mbEndRideTransporterConfig <- findConfig
-        let endRideCalling =
-              DUIRideCommon.ResolvedCalling
-                { riderMobileNumber = Nothing,
-                  callingNumber =
-                    DUIRideCommon.CallingNumberAPIEntity
-                      { number = DUIRideCommon.mkExoPhone mbExophone booking,
-                        countryCode = Nothing,
-                        numberType = DUIRideCommon.ANONYMOUS
-                      }
-                }
-        Just <$> DUIRideCommon.mkDriverRideRes endRideLanguage (Just endRideLabels) rideDetail driverNumber rideRating mbExophone (finalUpdatedRide, booking) bapMetadata goHomeReqId Nothing isValueAddNP stopsInfo endRideCalling (mbEndRideTransporterConfig >>= (.showRoutePerRequest)) (mbEndRideTransporterConfig >>= (.enableManualArrival)) Nothing
+    return driverRideResFork
+  driverRideRes <- L.await Nothing driverRideResFork >>= either (throwError . InternalError . ("Building the end ride response failed: " <>) . show) pure
 
   return $
     EndRideResp
