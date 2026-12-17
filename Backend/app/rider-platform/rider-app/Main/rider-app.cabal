@@ -769,6 +769,8 @@ library
       SharedLogic.TimeWindowBooking
       SharedLogic.TollDashboard
       SharedLogic.TollUpsert
+      SharedLogic.Towing
+      SharedLogic.TowingAgency
       SharedLogic.Type
       SharedLogic.Utils
       Storage.Beam.AppAttestation
@@ -787,6 +789,7 @@ library
       Storage.Beam.SpecialZone
       Storage.Beam.SystemConfigs
       Storage.Beam.Toll
+      Storage.Beam.VehicleRecovery
       Storage.Beam.Yudhishthira
       Storage.CachedQueries.AssetReleaseExtra
       Storage.CachedQueries.BecknConfig
@@ -997,6 +1000,7 @@ library
       Storage.Queries.Transformers.WhiteListOrg
       Storage.Queries.TranslationsExtra
       Storage.Queries.UiRiderConfigExtra
+      Storage.Queries.VehicleRecoveryExtra
       Storage.Queries.VehicleRouteMappingExtra
       Storage.Queries.WhiteListOrgExtra
       Tools.AadhaarVerification
