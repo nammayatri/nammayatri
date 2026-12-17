@@ -763,6 +763,7 @@ library
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
+      SharedLogic.SpecialRide
       SharedLogic.SyncSearchDispatch
       SharedLogic.TicketRule.Apply
       SharedLogic.TicketRule.Core
@@ -2293,6 +2294,7 @@ test-suite rider-app-test
       OpenMeter.TransitionsSpec
       PartnerOfferEnrollmentConfigTests
       RiderPaymentTests
+      SpecialRideTests
       StopDistanceTests
       TimeWindowBookingTests
       Paths_rider_app
