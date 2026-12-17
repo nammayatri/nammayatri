@@ -134,6 +134,63 @@ tests =
         case joinPoints 150 Nothing start turningRoute of
           joinPoint : _ -> cutRouteAt joinPoint turningRoute @?= turningRoute
           [] -> assertBool "no join" False,
+      testCase "a route to a stop part-way along it ends at the stop, with an arrival there" $ do
+        let stopAt = move (move start east 1500) north 500
+        case endRouteAt stopAt turningRoute of
+          Just ended -> do
+            isAbout 2000 ended.distance
+            case (concatMap (.steps) ended.legs, concatMap (.steps) turningRoute.legs, reverse (routeLine ended)) of
+              ([first, second, arrival], original : _, lastPoint : _) -> do
+                first @?= original
+                isAbout 500 second.distance
+                arrival.maneuver.maneuverType @?= "arrive"
+                isAbout 0 (metersBetween stopAt lastPoint)
+              (steps, _, _) -> assertBool ("got " <> show (length steps) <> " steps") False
+            map (maybe 0 sum . (.distance)) (mapMaybe (.annotation) ended.legs) `isAboutAll` [2000]
+            isAbout 2000 (lineMeters (routeLine ended))
+          Nothing -> assertBool "the stop is on the route" False,
+      testCase "a route that never passes within 50 m of the stop is not ended there" $
+        endRouteAt (move (move start east 700) north 60) turningRoute @?= Nothing,
+      testCase "a route that passes a stop twice ends at the first pass" $
+        case endRouteAt (move (move start east 500) north 20) backAlongRoute of
+          Just ended -> isAbout 500 ended.distance
+          Nothing -> assertBool "the stop is on the route" False,
+      testCase "a stop across a divided road is reached after the U-turn, on its side, not on the far side first" $
+        case endRouteAt pharmacy dividerRoute of
+          Just ended -> do
+            -- far side passes 20 m from it at 500 m; the way back passes 5 m from it at 1115 m
+            isAbout 1115 ended.distance
+            case reverse (routeLine ended) of
+              lastPoint : _ -> isAbout 5 (metersBetween pharmacy lastPoint)
+              [] -> assertBool "no line" False
+          Nothing -> assertBool "the stop is on the route" False,
+      testCase "the leg after a stop across a divided road starts on the stop's side" $
+        case previousStopOn [pharmacy, move start north 15] (move start north 15) dividerRoute of
+          Just (Just stopBefore) -> isAbout 1115 stopBefore.alongMeters
+          found -> assertBool ("found " <> show found) False,
+      testCase "a closer pass of a stop much later along the route, on another leg, is not where it is reached" $
+        -- 8 m from it at 100 m; 2 m from it at 3910 m, beyond 1.5 km on
+        fmap (.alongMeters) (stopOnRoute 0 (move (move start east 100) north 8) longBackRoute) `isAboutMaybe` 100,
+      testCase "a ride's first leg starts at the route's start: nothing is cut" $
+        fmap (fmap (.alongMeters)) (previousStopOn [stopB, stopC] stopB backAlongRoute) @?= Just Nothing,
+      testCase "a later leg starts where the route reaches the stop before it" $
+        case previousStopOn [stopB, stopC] stopC backAlongRoute of
+          Just (Just stopBefore) -> do
+            isAbout 1020 stopBefore.alongMeters
+            assertBool "at B" $ metersBetween stopB stopBefore.point < 1
+          found -> assertBool ("found " <> show found) False,
+      testCase "a driver with no heading, on a road the route takes to B and back, joins the leg to C on the way back" $ do
+        let driver = move (move start east 500) north 20
+        map (.alongMeters) (joinPoints 150 Nothing driver backAlongRoute) `isAboutAll` [500, 1540]
+        case previousStopOn [stopB, stopC] stopC backAlongRoute of
+          Just (Just stopBefore) -> do
+            let leg = cutRouteAt stopBefore backAlongRoute
+            isAbout 1020 leg.distance
+            -- one pass left, the way back: 520 m on from B
+            map (.alongMeters) (joinPoints 150 Nothing driver leg) `isAboutAll` [520]
+          found -> assertBool ("found " <> show found) False,
+      testCase "a stop that is none of the ride's has no leg" $
+        fmap (fmap (.alongMeters)) (previousStopOn [stopB, stopC] (move start east 3000) backAlongRoute) @?= Nothing,
       testCase "a quote is told from another by its points and length" $ do
         quoteFingerprint quote @?= quoteFingerprint (quoteOf 3000)
         assertBool "another length" $ quoteFingerprint quote /= quoteFingerprint (quoteOf 3100)
@@ -190,6 +247,27 @@ turningRoute = routeOf [walk start [(east, 1500)], walk (move start east 1500) [
 -- | 1 km east from 'start', 200 m north, and 1 km back west.
 uTurnRoute :: OSRM.NavigationRoute
 uTurnRoute = routeOf [walk start [(east, 1000)], walk (move start east 1000) [(north, 200)], walk (move (move start east 1000) north 200) [(west, 1000)]]
+
+-- | 1 km east from 'start', 40 m north, and 1 km back west, close beside the way out.
+backAlongRoute :: OSRM.NavigationRoute
+backAlongRoute = routeOf [walk start [(east, 1000)], walk (move start east 1000) [(north, 40)], walk (move (move start east 1000) north 40) [(west, 1000)]]
+
+-- | A ride A → B → C on 'backAlongRoute': B where it turns back, C at its end, beside where it started.
+stopB, stopC :: LatLong
+stopB = move (move start east 1000) north 20
+stopC = move start north 40
+
+-- | 800 m east on the far side of a divided road, across its 15 m at a gap, and 800 m back west on the near side.
+dividerRoute :: OSRM.NavigationRoute
+dividerRoute = routeOf [walk start [(east, 800)], walk (move start east 800) [(north, 15)], walk (move (move start east 800) north 15) [(west, 800)]]
+
+-- | A stop on the near side of 'dividerRoute', 5 m from it and 20 m from the far side.
+pharmacy :: LatLong
+pharmacy = move (move start east 500) north 20
+
+-- | 2 km east, 10 m north, and 2 km back west.
+longBackRoute :: OSRM.NavigationRoute
+longBackRoute = routeOf [walk start [(east, 2000)], walk (move start east 2000) [(north, 10)], walk (move (move start east 2000) north 10) [(west, 2000)]]
 
 -- | A one-leg route with a step along each line, driven at 10 m/s, and an arrival.
 routeOf :: [[LatLong]] -> OSRM.NavigationRoute
