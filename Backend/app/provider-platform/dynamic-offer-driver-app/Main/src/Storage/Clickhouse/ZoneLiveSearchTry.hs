@@ -13,6 +13,7 @@ import Kernel.Prelude
 import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
 import Kernel.Types.Id
+import qualified Storage.Clickhouse.ZoneLiveBooking as CHZoneBooking
 
 data SearchTryT f = SearchTryT
   { requestId :: C f (Maybe Text),
@@ -64,7 +65,7 @@ findRecentByRequestIds ::
   m ([ZoneSearchTry], Bool)
 findRecentByRequestIds _ [] _ = pure ([], False)
 findRecentByRequestIds since requestIds limit =
-  fmap (\rows -> (mapMaybe toZoneSearchTry rows, length rows >= limit)) . CH.findAll $
+  fmap (\rows -> (mapMaybe toZoneSearchTry rows, length rows >= limit)) . (CHZoneBooking.orThrow "search tries" =<<) . CH.findAllEither $
     CH.select $
       CH.orderBy_ (\searchTry _ -> CH.desc searchTry.createdAt) $
         CH.limit_ limit $
