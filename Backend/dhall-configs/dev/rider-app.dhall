@@ -580,6 +580,7 @@ in  { esqDBCfg
     , dashboardToken = sec.dashboardToken
     , driverDashboardToken = Some sec.driverDashboardToken
     , issueLookupToken = Some sec.issueLookupToken
+    , routePolylinesAPIKey = Some sec.routePolylinesAPIKey
     , cacheConfig
     , cacheTranslationConfig
     , cacheFeedbackFormConfig

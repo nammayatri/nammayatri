@@ -1,0 +1,24 @@
+imports:
+  VehicleCategory: BecknV2.OnDemand.Enums
+
+importPackageOverrides:
+  BecknV2.OnDemand.Enums: "beckn-spec"
+
+module: RoutePolylinesInternal
+
+types:
+  RoutePolyline:
+    routeCode: "!Text"
+    polyline: "!Text"
+
+apis:
+  - GET:
+      endpoint: /internal/routePolylines
+      auth: NoAuth
+      headers:
+        x-internal-api-key: Text
+      mandatoryQuery:
+        gtfsId: Text
+        vehicleCategory: VehicleCategory
+      response:
+        type: "[RoutePolyline]"
