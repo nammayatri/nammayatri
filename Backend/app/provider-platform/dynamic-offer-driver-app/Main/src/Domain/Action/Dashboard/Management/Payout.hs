@@ -823,11 +823,10 @@ getPayoutPayoutOfferPayouts merchantShortId opCity mbLimit mbOffset mbPhoneNumbe
   (merchant, merchantOpCity, _) <- resolveMerchantOpCityAndTz merchantShortId opCity
   let limit = max 0 (min 100 (fromMaybe 20 mbLimit))
       offset = max 0 (fromMaybe 0 mbOffset)
-  mbPayee <- forM (mfilter (not . T.null) (T.strip <$> mbPhoneNumber)) (findPayeeByPhone merchant)
-  requests <- case mbPayee of
-    Just Nothing -> pure []
-    Just (Just payeeId) -> QPayoutRequestExtra.findOfferPayoutsByStatusInCity merchantOpCity.id.getId statuses (Just payeeId) limit offset
-    Nothing -> QPayoutRequestExtra.findOfferPayoutsByStatusInCity merchantOpCity.id.getId statuses Nothing limit offset
+  mbPayeeIds <- forM (mfilter (not . T.null) (T.strip <$> mbPhoneNumber)) (findPayeesByPhone merchant)
+  requests <- case mbPayeeIds of
+    Just [] -> pure []
+    _ -> QPayoutRequestExtra.findOfferPayoutsByStatusInCity merchantOpCity.id.getId statuses mbPayeeIds limit offset
   let bookingIds = mapMaybe (.entityRefId) requests
   rides <- if null bookingIds then pure [] else QR.findRidesByBookingId (map Id.Id bookingIds)
   beneficiaries <- if null requests then pure [] else QPerson.getDriversByIdIn (map (Id.Id . (.beneficiaryId)) requests)
@@ -847,16 +846,16 @@ getPayoutPayoutOfferPayouts merchantShortId opCity mbLimit mbOffset mbPhoneNumbe
               }
   pure ApiPayout.OfferPayoutListRes {items = map toItem requests}
 
--- | The person with this phone number, with or without +91 or 91; Nothing when it is not a phone number or no one has it.
-findPayeeByPhone :: Domain.Types.Merchant.Merchant -> Text -> Environment.Flow (Maybe Text)
-findPayeeByPhone merchant phoneNumber = do
+-- | Everyone with this phone number, with or without +91 or 91: a driver and a fleet owner can share one. None when it is not a phone number.
+findPayeesByPhone :: Domain.Types.Merchant.Merchant -> Text -> Environment.Flow [Text]
+findPayeesByPhone merchant phoneNumber = do
   let digits = T.dropWhile (== '+') (T.filter (`notElem` [' ', '-']) phoneNumber)
       phone = if T.length digits == 12 && "91" `T.isPrefixOf` digits then T.drop 2 digits else digits
   if T.length phone == 10 && T.all isDigit phone
     then do
       phoneHash <- getDbHash phone
-      fmap (.id.getId) <$> QPerson.findByMobileNumberAndMerchant phoneHash merchant.id
-    else pure Nothing
+      map (.id.getId) <$> QPerson.findAllByMobileNumberAndMerchant phoneHash merchant.id
+    else pure []
 
 -- | Sends a payout waiting for approval: exactly its ledger entry, fee waived, to the wallet owner.
 postPayoutPayoutApprove ::
