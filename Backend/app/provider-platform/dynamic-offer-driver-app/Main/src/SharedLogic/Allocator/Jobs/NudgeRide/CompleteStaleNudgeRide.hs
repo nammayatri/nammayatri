@@ -44,11 +44,11 @@ completeStaleNudgeRideJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) 
       case (ride.status, mbBooking) of
         (_, Nothing) ->
           logWarning $ "Booking not found for stale NudgeRide: " <> ride.bookingId.getId
-        (DRide.NEW, Just booking) | booking.bookingType == DBooking.NudgeRide -> do
+        (DRide.NEW, Just booking) | booking.bookingType == Just DBooking.NudgeRide -> do
           logInfo $ "NudgeRide unanswered, cancelling: " <> rideId.getId
           QRide.updateStatus rideId DRide.CANCELLED
           QBooking.updateStatus booking.id DBooking.CANCELLED
-        (DRide.INPROGRESS, Just booking) | booking.bookingType == DBooking.NudgeRide -> do
+        (DRide.INPROGRESS, Just booking) | booking.bookingType == Just DBooking.NudgeRide -> do
           endNudgeRide rideId booking ride
         _ -> pure ()
       pure Complete
