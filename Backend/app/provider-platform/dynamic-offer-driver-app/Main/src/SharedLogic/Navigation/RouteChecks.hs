@@ -46,6 +46,10 @@ module SharedLogic.Navigation.RouteChecks
     JoinPoint (..),
     joinPoints,
     cutRouteAt,
+    endRouteAt,
+    stopWithinMeters,
+    previousStopOn,
+    stopOnRoute,
     quoteFingerprint,
   )
 where
@@ -692,6 +696,117 @@ cutRouteAt joinAt route
             }
     shortenFirst = \case
       x : rest -> x * (1 - joinAt.partAlong) : rest
+      [] -> []
+
+-- | Further than this from a ride's stop, a route does not pass it.
+stopWithinMeters :: Double
+stopWithinMeters = 50
+
+-- | Passes of a route near a stop that start within this along the route of the first are weighed against it
+-- ('stopOnRoute'): enough for a U-turn at the next gap of a divided road, too little to reach a later leg.
+stopPassesWithinMeters :: Double
+stopPassesWithinMeters = 1500
+
+-- | A later pass of a route near a stop is taken over an earlier one only when it comes closer by more than this.
+clearlyCloserMeters :: Double
+clearlyCloserMeters = 5
+
+-- | Where a route reaches @stop@, from @afterMeters@ along it on: of its passes within 'stopWithinMeters', the one that
+-- comes closest, among the first and those within 'stopPassesWithinMeters' after it; an earlier pass wins unless a
+-- later one is closer by more than 'clearlyCloserMeters'. A route that arrives on the far side of a divided road,
+-- U-turns at the next gap and comes back to the stop reaches it on the way back, on the stop's side. Each pass is at
+-- its point nearest the stop. Nothing when the route does not pass within 'stopWithinMeters' after @afterMeters@.
+stopOnRoute :: Double -> Maps.LatLong -> OSRM.NavigationRoute -> Maybe JoinPoint
+stopOnRoute afterMeters stop route =
+  case filter ((>= afterMeters) . (.alongMeters)) (joinPoints stopWithinMeters Nothing stop route) of
+    [] -> Nothing
+    firstPass : laterPasses -> Just (foldl' closer firstPass (takeWhile (withinOf firstPass) laterPasses))
+  where
+    withinOf firstPass pass = pass.alongMeters - firstPass.alongMeters <= stopPassesWithinMeters
+    closer best pass = if pass.metersOff < best.metersOff - clearlyCloserMeters then pass else best
+
+-- | Where a route reaches the stop before @stop@, for a ride whose legs end at @legEnds@ (its stops in order, then its
+-- drop): the route is cut there ('cutRouteAt') for the leg to @stop@, as the app asks for a stop only once the driver
+-- has left the ones before it. Each stop is found as 'endRouteAt' finds one ('stopOnRoute'), after the stop before, so
+-- a route that comes back over a road it took to an earlier stop is not taken for this leg. @Just Nothing@ for the first leg (nothing to cut); Nothing when @stop@ is none of the leg ends,
+-- or the route does not pass a stop before it.
+previousStopOn :: [Maps.LatLong] -> Maps.LatLong -> OSRM.NavigationRoute -> Maybe (Maybe JoinPoint)
+previousStopOn legEnds stop route = go Nothing legEnds
+  where
+    go _ [] = Nothing
+    go reachedBefore (legEnd : later)
+      | metersBetween legEnd stop <= stopWithinMeters = Just reachedBefore
+      | otherwise = do
+        reached <- stopOnRoute (maybe 0 (.alongMeters) reachedBefore) legEnd route
+        go (Just reached) later
+
+-- | The route up to where it reaches @stop@ ('stopOnRoute'), for a leg of a ride with stops: the
+-- steps after that point are dropped and the step it is on ends there, followed by an arrival, with lengths, times, the
+-- line and the per-piece annotation cut to match (the mirror of 'cutRouteAt'). Nothing when the route never passes that
+-- close to the stop.
+endRouteAt :: Maps.LatLong -> OSRM.NavigationRoute -> Maybe OSRM.NavigationRoute
+endRouteAt stop route = endAt <$> stopOnRoute 0 stop route
+  where
+    endAt endPoint = case splitAt endPoint.legIndex route.legs of
+      (earlier, leg : _) -> routeOfLegs (earlier <> [legUpTo endPoint leg])
+      _ -> route
+    legUpTo endPoint leg = case splitAt endPoint.stepIndex leg.steps of
+      (before, step : _) ->
+        let points = fromPolyline6 step.geometry
+            kept = take (endPoint.pieceIndex + 1) points <> [endPoint.point]
+            keptPieces = sum (map piecesIn before) + endPoint.pieceIndex + 1
+         in legOfSteps
+              (before <> [stepUpTo points kept step, arrivalAt endPoint.point (lastHeading kept) step.name])
+              (leg.annotation >>= annotationUpTo (sum (map piecesIn leg.steps)) keptPieces endPoint.partAlong)
+      _ -> leg
+    piecesIn step = max 0 (length (fromPolyline6 step.geometry) - 1)
+    stepUpTo points kept step =
+      let share = if lineMeters points > 0 then lineMeters kept / lineMeters points else 1
+       in OSRM.NavigationStep
+            { geometry = toPolyline6 kept,
+              distance = step.distance * share,
+              duration = step.duration * share,
+              name = step.name,
+              maneuver = step.maneuver,
+              intersections = step.intersections
+            }
+    arrivalAt stopPoint before stepName =
+      OSRM.NavigationStep
+        { geometry = toPolyline6 [stopPoint, stopPoint],
+          distance = 0,
+          duration = 0,
+          name = stepName,
+          maneuver =
+            OSRM.NavigationManeuver
+              { location = OSRM.Location stopPoint,
+                bearingBefore = before,
+                bearingAfter = 0,
+                maneuverType = "arrive",
+                modifier = Nothing,
+                exit = Nothing
+              },
+          intersections = OSRM.NavigationIntersection {location = OSRM.Location stopPoint} NE.:| []
+        }
+    lastHeading kept = case reverse kept of
+      b : a : _ -> case flattenAround a [a, b] of
+        [sa, sb] -> let h = compassHeading sa sb in if h < 0 then h + 360 else h
+        _ -> 0
+      _ -> 0
+    -- the piece the stop is on keeps the part before the stop; an annotation that doesn't fit the steps is left out
+    annotationUpTo :: Int -> Int -> Double -> OSRM.NavigationAnnotation -> Maybe OSRM.NavigationAnnotation
+    annotationUpTo pieceCount keptPieces lastPart annotation
+      | any (maybe False ((/= pieceCount) . length)) [annotation.distance, annotation.duration, annotation.speed] = Nothing
+      | maybe False ((/= pieceCount + 1) . length) annotation.nodes = Nothing
+      | otherwise =
+        Just
+          OSRM.NavigationAnnotation
+            { distance = shortenLast lastPart . take keptPieces <$> annotation.distance,
+              duration = shortenLast lastPart . take keptPieces <$> annotation.duration,
+              speed = take keptPieces <$> annotation.speed,
+              nodes = take (keptPieces + 1) <$> annotation.nodes
+            }
+    shortenLast lastPart values = case reverse values of
+      x : rest -> reverse (x * lastPart : rest)
       [] -> []
 
 routeOfLegs :: [OSRM.NavigationRouteLeg] -> OSRM.NavigationRoute
