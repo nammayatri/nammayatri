@@ -142,7 +142,7 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
     hasJourneys <- SLJourney.hasAssignedJourneys driverId
     if hasJourneys
       then
-        if booking.bookingType == SRB.NudgeRide
+        if booking.bookingType == Just SRB.NudgeRide
           then logInfo $ "Skipping incentive journey for nudge ride " <> ride.id.getId
           else do
             parkingCharge <-

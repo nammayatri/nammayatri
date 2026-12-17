@@ -511,7 +511,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         tripId = Nothing,
         routeCode = Nothing,
         integratedBppConfigId = Nothing,
-        bookingType = TBooking.getBookingTypeFromTripCategory tripCategory,
+        bookingType = Just (TBooking.getBookingTypeFromTripCategory tripCategory),
         ..
       }
 
