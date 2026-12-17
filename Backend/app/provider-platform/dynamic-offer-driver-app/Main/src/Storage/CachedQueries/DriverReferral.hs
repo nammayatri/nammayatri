@@ -17,13 +17,14 @@ import qualified Storage.Queries.DriverReferral as Queries
 
 getNextRefferalCode :: (CacheFlow m r, EsqDBFlow m r) => m Integer
 getNextRefferalCode =
-  Hedis.safeGet makeLastRefferalCodeKey >>= \case
-    Just (_ :: Integer) -> do
-      Hedis.incr makeLastRefferalCodeKey
-    Nothing -> do
-      lastReferralCode <- Queries.getLastRefferalCode
-      cacheLastRefferalCode lastReferralCode
-      Hedis.incr makeLastRefferalCodeKey
+  Hedis.withUniqueCounterSync makeLastRefferalCodeKey $
+    Hedis.safeGet makeLastRefferalCodeKey >>= \case
+      Just (_ :: Integer) -> do
+        Hedis.incr makeLastRefferalCodeKey
+      Nothing -> do
+        lastReferralCode <- Queries.getLastRefferalCode
+        cacheLastRefferalCode lastReferralCode
+        Hedis.incr makeLastRefferalCodeKey
 
 -- this can assign duplicate referralCodes to drivers, but after the first 1000 drivers....then it will start rolling.
 -- so ideally this should be used with a filterring criteria of limiting to few drivers somehow (maybe vicinity or something)

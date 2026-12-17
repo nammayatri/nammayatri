@@ -814,7 +814,7 @@ executeMgetBatch batchSize slotGroupedKeys = do
       -- Execute GET for each key in the batch using raw Redis commands
       forM batchKeys $ \key -> do
         -- Use Hedis.runHedis with Database.Redis.get to get raw ByteString
-        Hedis.withCrossAppRedis $ Hedis.runHedis $ Redis.get (TE.encodeUtf8 key)
+        Hedis.withCrossAppRedis . Hedis.readWithFallback "kaalChakraGet" isNothing $ Hedis.runHedis $ Redis.get (TE.encodeUtf8 key)
     -- batchResultsList is [[Maybe BS.ByteString]], concat to [Maybe BS.ByteString] for this slot
     pure $ concat batchResultsList
 
@@ -827,7 +827,7 @@ executeGetSingle ::
   [Text] ->
   m [Maybe BS.ByteString]
 executeGetSingle keys =
-  forM keys $ \key -> Hedis.withCrossAppRedis $ Hedis.runHedis $ Redis.get (TE.encodeUtf8 key)
+  forM keys $ \key -> Hedis.withCrossAppRedis . Hedis.readWithFallback "kaalChakraGet" isNothing $ Hedis.runHedis $ Redis.get (TE.encodeUtf8 key)
 
 -- Execute HGET
 executeHget ::
@@ -836,7 +836,7 @@ executeHget ::
   Text ->
   m (Maybe BS.ByteString)
 executeHget hashKey fieldName =
-  Hedis.withCrossAppRedis $ Hedis.runHedis $ Redis.hget (TE.encodeUtf8 hashKey) (TE.encodeUtf8 fieldName)
+  Hedis.withCrossAppRedis . Hedis.readWithFallback "kaalChakraHget" isNothing $ Hedis.runHedis $ Redis.hget (TE.encodeUtf8 hashKey) (TE.encodeUtf8 fieldName)
 
 -- Execute HGETALL
 executeHgetall ::
@@ -846,7 +846,7 @@ executeHgetall ::
 executeHgetall keys =
   forM keys $ \key -> do
     -- Use raw Redis hgetall command, Hedis.runHedis unwraps Either Reply
-    result <- Hedis.withCrossAppRedis $ Hedis.runHedis $ Redis.hgetall (TE.encodeUtf8 key)
+    result <- Hedis.withCrossAppRedis . Hedis.readWithFallback "kaalChakraHgetall" null $ Hedis.runHedis $ Redis.hgetall (TE.encodeUtf8 key)
     -- Convert [(BS.ByteString, BS.ByteString)] to [(Text, BS.ByteString)]
     pure $ map (\(k, v) -> (TE.decodeUtf8 k, v)) result
 
@@ -856,7 +856,7 @@ executeSmembers ::
   [Text] ->
   m [[BS.ByteString]]
 executeSmembers keys =
-  forM keys $ \key -> Hedis.withCrossAppRedis $ Hedis.runHedis $ Redis.smembers (TE.encodeUtf8 key)
+  forM keys $ \key -> Hedis.withCrossAppRedis . Hedis.readWithFallback "kaalChakraSmembers" null $ Hedis.runHedis $ Redis.smembers (TE.encodeUtf8 key)
 
 -- Execute ZRANGE
 executeZrange ::
@@ -866,7 +866,7 @@ executeZrange ::
   Int ->
   m [[BS.ByteString]]
 executeZrange keys start stop =
-  forM keys $ \key -> Hedis.withCrossAppRedis $ Hedis.runHedis $ Redis.zrange (TE.encodeUtf8 key) (fromIntegral start) (fromIntegral stop)
+  forM keys $ \key -> Hedis.withCrossAppRedis . Hedis.readWithFallback "kaalChakraZrange" null $ Hedis.runHedis $ Redis.zrange (TE.encodeUtf8 key) (fromIntegral start) (fromIntegral stop)
 
 -- Parse window period type from config text (for SLIDING_WINDOW_COUNT).
 -- TODO: TEMPORARY – remove with Chakra cancellation-rate SWC query. See docs/backend/chakra-cancellation-rate-plan.md

@@ -35,7 +35,7 @@ import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Clickhouse.Config
 import Kernel.Storage.Esqueleto.Config
-import Kernel.Storage.Hedis (HedisEnv, connectHedis, connectHedisCluster, connectHedisClusterClouds, connectHedisStandaloneClouds, disconnectHedis)
+import Kernel.Storage.Hedis (HedisEnv, connectHedis, connectHedisCluster, connectHedisClusterClouds, connectHedisMigrationSecondary, connectHedisStandaloneClouds, disconnectHedis)
 import qualified Kernel.Storage.InMem as IM
 import Kernel.Streaming.Kafka.Commons
 import Kernel.Streaming.Kafka.Producer.Types
@@ -184,7 +184,7 @@ buildHandlerEnv HandlerCfg {..} = do
   esqDBReplicaEnv <- prepareEsqDBEnv appCfg.esqDBReplicaCfg loggerEnv
   kafkaProducerTools <- buildKafkaProducerTools appCfg.kafkaProducerCfg appCfg.secondaryKafkaProducerCfg
   passettoContext <- uncurry mkPassettoContextAuto encTools.service
-  hedisEnv <- connectHedis appCfg.hedisCfg ("dynamic-offer-driver-app:" <>)
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage appCfg.hedisCfg ("dynamic-offer-driver-app:" <>)
   (ltsHedisEnv, peerLTSHedisEnvs) <- connectHedisStandaloneClouds appCfg.ltsRedisCfgs ("dynamic-offer-driver-app-lts:" <>)
   ltsReplicaHedisEnv <- case appCfg.ltsReplicaRedisCfg of
     Nothing -> pure Nothing
@@ -194,7 +194,7 @@ buildHandlerEnv HandlerCfg {..} = do
           putStrLn $ "ERROR: Failed to connect to LTS replica hedis: " ++ show e
           pure Nothing
         Right env -> pure (Just env)
-  hedisNonCriticalEnv <- connectHedis appCfg.hedisNonCriticalCfg ("doa:n_c:" <>)
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage appCfg.hedisNonCriticalCfg ("doa:n_c:" <>)
   serviceClickhouseEnv <- createConn driverClickhouseCfg
   let internalEndPointHashMap = HMS.fromList $ MS.toList internalEndPointMap
   let requestId = Nothing

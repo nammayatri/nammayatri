@@ -233,7 +233,7 @@ xGroupDelConsumer ::
   m Integer
 xGroupDelConsumer key groupName consumerName = do
   eRes <-
-    Hedis.runWithPrefixEither key $ \prefKey ->
+    Hedis.dualWrite "xGroupDelConsumer" . Hedis.runWithPrefixEither key $ \prefKey ->
       R.xgroupDelConsumer prefKey (DT.encodeUtf8 groupName) (DT.encodeUtf8 consumerName)
   case eRes of
     Left err -> do

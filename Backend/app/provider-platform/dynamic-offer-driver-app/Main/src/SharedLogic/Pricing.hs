@@ -160,14 +160,12 @@ batchGeoSearchCounts ::
   m [Int]
 batchGeoSearchCounts [] _ _ = pure []
 batchGeoSearchCounts keys location radius = withQARPrimaryRedis $ do
-  migrating <- asks (.hedisMigrationStage)
   prefKeys <- mapM Hedis.buildKey keys
   let from = Hedis.FromLonLat location.lon location.lat
       by = Hedis.ByRadius radius "km"
       -- All commands run in one Redis action → hedis pipelines them.
       pipeline = Right <$> forM prefKeys (\pk -> Redis.geosearch pk from by)
-      runner = if migrating then Hedis.runHedisEither' else Hedis.runHedisEither
-  eRes <- withTryCatch "batchGeoSearchCounts" (runner pipeline)
+  eRes <- withTryCatch "batchGeoSearchCounts" (Hedis.runHedisEither pipeline)
   let zeros = map (const 0) keys
   case eRes of
     Left ex -> logWarning ("batchGeoSearchCounts pipeline threw, defaulting to zeros: " <> show ex) $> zeros

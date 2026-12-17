@@ -726,7 +726,7 @@ updateSerialOrderForInvoicesInWindow driverFeeId merchantOpCityId startTime endT
     when (isNothing counter) $ do
       count <- listToMaybe <$> QDF.findMaxBillNumberInRangeForServiceName merchantOpCityId startTime endTime serviceName
       void $ Hedis.incrby billNumberKey (maybe 0 toInteger (count >>= (.billNumber)))
-    billNumber' <- Hedis.incr billNumberKey
+    billNumber' <- Hedis.withUniqueCounterSync billNumberKey $ Hedis.incr billNumberKey
     Hedis.expire billNumberKey (24 * 3600)
     QDF.updateBillNumberById (Just (fromInteger billNumber')) driverFeeId
 
