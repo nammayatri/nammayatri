@@ -260,6 +260,7 @@ data RiderPushKey
   | RiderPush_FavBus_Live
   | RiderPush_FavBus_Scheduled
   | RiderPush_FavBus_NoBus
+  | RiderPush_FavBus_Arriving
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
   deriving stock (Eq, Generic)
@@ -357,7 +358,8 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Pass_ExpiryReminder,
            RiderPush_FavBus_Live,
            RiderPush_FavBus_Scheduled,
-           RiderPush_FavBus_NoBus
+           RiderPush_FavBus_NoBus,
+           RiderPush_FavBus_Arriving
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
       <> [ RiderPush_Payment serviceType category
@@ -459,6 +461,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_FavBus_Live -> Just "FAV_BUS_REMINDER_LIVE"
     RiderPush_FavBus_Scheduled -> Just "FAV_BUS_REMINDER_SCHEDULED"
     RiderPush_FavBus_NoBus -> Just "FAV_BUS_REMINDER_NO_BUS"
+    RiderPush_FavBus_Arriving -> Just "FAV_BUS_REMINDER_ARRIVING"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
@@ -488,6 +491,7 @@ pushNotificationType = \case
   RiderPush_FavBus_Live -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
+  RiderPush_FavBus_Arriving -> Just Notification.BUS_REMINDER
   RiderPush_Payment _ category -> Just category
   RiderPush_Shuttle_TripPlanned -> Just Notification.PASS_RELATED
   RiderPush_Shuttle_StopApproved -> Just Notification.PASS_RELATED
