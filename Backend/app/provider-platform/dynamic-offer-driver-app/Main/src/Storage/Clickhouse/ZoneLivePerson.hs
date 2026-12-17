@@ -10,6 +10,7 @@ import Kernel.Prelude
 import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
 import Kernel.Types.Id
+import qualified Storage.Clickhouse.ZoneLiveBooking as CHZoneBooking
 
 data PersonT f = PersonT
   { id :: C f (Id DP.Person),
@@ -39,7 +40,7 @@ findNamesByIds ::
   m [(Id DP.Person, Text)]
 findNamesByIds [] = pure []
 findNamesByIds personIds =
-  fmap (map toName) . CH.findAll $
+  fmap (map toName) . (CHZoneBooking.orThrow "driver names" =<<) . CH.findAllEither $
     CH.select $
       CH.filter_
         (\person -> person.id `CH.in_` personIds)
