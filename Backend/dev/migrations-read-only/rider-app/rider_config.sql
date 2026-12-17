@@ -1085,3 +1085,8 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN drop_schedules_past_source_stop bo
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN default_otp_less_ride boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN onride_eta_refresh_interval_seconds integer ;

@@ -180,6 +180,7 @@ RiderConfig:
     routeCacheMaxDurationDeviation: Maybe Seconds
     enableDynamicPickupEta: Maybe Bool
     pickupEtaRefreshIntervalSeconds: Maybe Seconds
+    onrideEtaRefreshIntervalSeconds: Maybe Seconds # Throttle for the destination ETA during the ride; falls back to pickupEtaRefreshIntervalSeconds
     autoUnblockSafetyCenterAfterDays: Int
     placeNameCacheExpiryDays: Maybe Int
     enableAdjacentGeoHashPlaceNameLookup: Maybe Bool
