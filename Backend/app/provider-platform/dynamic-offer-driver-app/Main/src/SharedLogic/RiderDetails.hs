@@ -14,7 +14,7 @@
 
 module SharedLogic.RiderDetails where
 
-import Control.Monad.Trans.Maybe
+import Control.Applicative ((<|>))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.RiderDetails as DRD
@@ -37,9 +37,9 @@ getRiderDetails currency merchantId mbMerchantOperatingCityId customerMobileCoun
     Just riderDetails
       | riderDetails.bapId == Just bapId -> return (riderDetails, False)
       | otherwise -> do
-          let updatedRiderDetails = riderDetails{DRD.bapId = Just bapId}
-          QRD.updateByPrimaryKey updatedRiderDetails
-          return (updatedRiderDetails, False)
+        let updatedRiderDetails = riderDetails{DRD.bapId = Just bapId}
+        QRD.updateByPrimaryKey updatedRiderDetails
+        return (updatedRiderDetails, False)
   where
     buildRiderDetails now = do
       id <- generateGUID

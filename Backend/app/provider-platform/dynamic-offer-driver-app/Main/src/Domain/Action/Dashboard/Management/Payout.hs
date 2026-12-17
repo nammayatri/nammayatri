@@ -187,7 +187,12 @@ getPayoutPayoutOrder merchantShortId opCity payoutOrderIdText _mbRequestorId = d
     throwError $ PayoutOrderNotFound payoutOrderIdText
   unless (payoutOrder.city == show opCity) $
     throwError $ PayoutOrderNotFound payoutOrderIdText
-  refreshedOrder <- UIPayout.refreshPayoutOrderWithSettlement payoutOrder
+  refreshedOrder <-
+    withTryCatch "dashboardPayoutOrderRefresh" (UIPayout.refreshPayoutOrderWithSettlement payoutOrder) >>= \case
+      Right order -> pure order
+      Left err -> do
+        logWarning $ "Payout order " <> payoutOrder.orderId <> ": status refresh failed, serving the stored order: " <> show err
+        pure payoutOrder
   buildPayoutOrderResp merchantShortId opCity refreshedOrder
 
 getPayoutPayoutOrderSettledEntries ::
