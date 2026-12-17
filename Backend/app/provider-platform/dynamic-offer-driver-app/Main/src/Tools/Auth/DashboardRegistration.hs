@@ -54,6 +54,7 @@ import qualified Data.Text as T
 import qualified "lib-dashboard" Domain.Action.Dashboard.Person as DDashboardPersonAction
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DRegistration
 import qualified Domain.Types.FleetOwnership as DFO
+import qualified "lib-dashboard" Domain.Types.LoginDevice as DLD
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified Domain.Types.MerchantPair as Fields
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
@@ -116,7 +117,8 @@ issueFleetOwnerAuthToken merchantShortId opCity mobileNumber mobileCountryCode =
     throwError (InvalidRequest "Invalid request city is not supported by Merchant")
   -- Persons flagged allowMultiSession keep concurrent logins from multiple places; everyone
   -- else stays single-session (the new token wipes any existing ones).
-  token <- DRegistration.generateToken (fromMaybe False person.allowMultiSession) person.id
+  -- The generated route cannot pass request headers, so the browser is not known here.
+  (token, _) <- DRegistration.startSession (DRegistration.NewLogin DLD.FLEET_OTP) DLD.unknownDevice person merchant
   when
     ( person.verified /= Just True
         && merchant.verifyFleetWhileLogin == Just True
