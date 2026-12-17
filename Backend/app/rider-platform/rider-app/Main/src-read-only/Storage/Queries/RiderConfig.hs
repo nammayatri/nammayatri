@@ -49,8 +49,7 @@ findExotelAppletMappingByMOCID merchantOperatingCityId = do findOneWithKV [Se.Is
 updateAppAttestationConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig ->
-  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  m ()
+  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
 updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -62,9 +61,7 @@ updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
 updateCallingConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  m ()
+  (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ()))
 updateCallingConfig enableShareNumberWithDriver pushConsentToBpp merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -245,6 +242,7 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.nyRegularMinGapSeconds (Just nyRegularMinGapSeconds),
       Se.Set Beam.nyRegularSubscriptionBatchSize nyRegularSubscriptionBatchSize,
       Se.Set Beam.offerListCacheVersion offerListCacheVersion,
+      Se.Set Beam.onrideEtaRefreshIntervalSeconds onrideEtaRefreshIntervalSeconds,
       Se.Set Beam.openMeterMaxIdleHours (Just openMeterMaxIdleHours),
       Se.Set Beam.parkingConfig (parkingConfig >>= Just . Data.Aeson.toJSON),
       Se.Set Beam.passExpiryReminderBatchSize passExpiryReminderBatchSize,
@@ -494,6 +492,7 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             nyRegularMinGapSeconds = fromMaybe 900 nyRegularMinGapSeconds,
             nyRegularSubscriptionBatchSize = nyRegularSubscriptionBatchSize,
             offerListCacheVersion = offerListCacheVersion,
+            onrideEtaRefreshIntervalSeconds = onrideEtaRefreshIntervalSeconds,
             openMeterMaxIdleHours = fromMaybe 12 openMeterMaxIdleHours,
             parkingConfig = parkingConfig >>= Kernel.Utils.JSON.valueToMaybe,
             passExpiryReminderBatchSize = passExpiryReminderBatchSize,
@@ -739,6 +738,7 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.nyRegularMinGapSeconds = Just nyRegularMinGapSeconds,
         Beam.nyRegularSubscriptionBatchSize = nyRegularSubscriptionBatchSize,
         Beam.offerListCacheVersion = offerListCacheVersion,
+        Beam.onrideEtaRefreshIntervalSeconds = onrideEtaRefreshIntervalSeconds,
         Beam.openMeterMaxIdleHours = Just openMeterMaxIdleHours,
         Beam.parkingConfig = parkingConfig >>= Just . Data.Aeson.toJSON,
         Beam.passExpiryReminderBatchSize = passExpiryReminderBatchSize,

@@ -222,8 +222,12 @@ calculateETA ::
 calculateETA ride booking driverLocation = do
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   if fromMaybe False (mbRiderConfig >>= (.enableDynamicPickupEta))
-    then calculateDynamicETA ride booking driverLocation (mbRiderConfig >>= (.pickupEtaRefreshIntervalSeconds))
+    then calculateDynamicETA ride booking driverLocation (etaRefreshInterval =<< mbRiderConfig)
     else calculateFlatSpeedPickupETA ride booking driverLocation
+  where
+    etaRefreshInterval riderConfig
+      | ride.status == INPROGRESS = riderConfig.onrideEtaRefreshIntervalSeconds <|> riderConfig.pickupEtaRefreshIntervalSeconds
+      | otherwise = riderConfig.pickupEtaRefreshIntervalSeconds
 
 -- Old func as is, save for the status guard hoisted to the top.
 calculateFlatSpeedPickupETA ::
