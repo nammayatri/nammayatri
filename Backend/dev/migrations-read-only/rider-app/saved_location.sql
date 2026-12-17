@@ -62,3 +62,8 @@ ALTER TABLE atlas_app.saved_location ADD COLUMN reminder_schedule_version intege
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.saved_location ADD COLUMN reminder_window_mins integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.saved_location ADD COLUMN notify_once boolean ;

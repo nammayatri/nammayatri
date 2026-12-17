@@ -87,7 +87,7 @@ favouriteBusCardStartJob Job {jobInfo} = do
             queued <-
               if oneOff == Just True
                 then pure (Right ())
-                else withTryCatch "FavouriteBusCardStart:queueNext" (scheduleStartJob person row.id reminderTime days stopCode (fromMaybe 0 row.reminderScheduleVersion))
+                else withTryCatch "FavouriteBusCardStart:queueNext" (scheduleStartJob person row.id (row.notifyOnce == Just True) reminderTime days stopCode (fromMaybe 0 row.reminderScheduleVersion))
             case queued of
               Left err -> do
                 logError $ "FAV_BUS_NEXT_START_FAILED retrying favourite=" <> savedLocationId.getId <> " err=" <> show err
