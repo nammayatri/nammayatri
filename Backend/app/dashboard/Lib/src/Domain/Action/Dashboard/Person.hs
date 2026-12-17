@@ -75,6 +75,7 @@ import qualified Storage.Queries.RegistrationToken as QReg
 import qualified Storage.Queries.Role as QRole
 import qualified Storage.Queries.S2sClient as QS2SClient
 import qualified Storage.Queries.Transaction as QT
+import qualified Text.Show (show)
 -- isSuperAdmin lives here rather than in Domain.Action.Dashboard.Capability: that module has no
 -- export list, so it re-exports only what it defines, not what it imports.
 
