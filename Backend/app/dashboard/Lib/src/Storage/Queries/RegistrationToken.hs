@@ -15,6 +15,7 @@
 
 module Storage.Queries.RegistrationToken where
 
+import qualified Data.UUID as UUID
 import Domain.Types.Person
 import Domain.Types.RegistrationToken
 import Kernel.Beam.Functions
@@ -73,6 +74,8 @@ instance FromTType' BeamRT.RegistrationToken RegistrationToken where
         RegistrationToken
           { id = Id id,
             personId = Id personId,
+            -- Only ever written by toTType' below, so a value that doesn't parse can't occur.
+            deviceId = deviceId >>= UUID.fromText,
             ..
           }
 
@@ -84,6 +87,10 @@ instance ToTType' BeamRT.RegistrationToken RegistrationToken where
         personId = getId personId,
         createdAt = createdAt,
         enabled = enabled,
+        -- Lowercase, so the same browser matches across logins.
+        deviceId = UUID.toText <$> deviceId,
+        deviceName = deviceName,
+        userAgent = userAgent,
         -- Backward-compat sentinels so pre-refactor pods can still deserialize
         -- these columns (they expect NOT NULL) while both binaries coexist
         -- during a rolling deploy. Always @Just@ -- never Nothing/NULL -- or the

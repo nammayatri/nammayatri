@@ -36,6 +36,10 @@ pureSpec = do
       clientIpFromXff 3 [] "1.1.1.1, 2.2.2.2, 3.3.3.3, 4.4.4.4" `shouldBe` Just "2.2.2.2"
     it "strips a port" $
       clientIpFromXff 1 [] "1.1.1.1:5555" `shouldBe` Just "1.1.1.1"
+    it "keeps IPv6 whole and strips its brackets and port" $ do
+      clientIpFromXff 1 [] "2001:db8::1" `shouldBe` Just "2001:db8::1"
+      clientIpFromXff 1 [] "[2001:db8::1]" `shouldBe` Just "2001:db8::1"
+      clientIpFromXff 1 [] "[2001:db8::1]:443" `shouldBe` Just "2001:db8::1"
     it "returns Nothing when the header has too few entries" $
       clientIpFromXff 3 [] "1.1.1.1, 2.2.2.2" `shouldBe` Nothing
     it "ignores empty entries" $

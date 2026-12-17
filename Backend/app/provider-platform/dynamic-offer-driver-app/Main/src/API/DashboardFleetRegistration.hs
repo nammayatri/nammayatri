@@ -34,6 +34,7 @@ import qualified API.Dashboard.Fleet.Registration as DReg
 import qualified Domain.Action.Dashboard.Fleet.Registration as DP
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DashboardReg
 import qualified Domain.Types.FleetOwnership as FOI
+import qualified "lib-dashboard" Domain.Types.LoginDevice as DLD
 import qualified "lib-dashboard" Domain.Types.Merchant as DM
 import qualified Domain.Types.Person.Type as Fields
 import Environment
@@ -49,6 +50,7 @@ import qualified "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified "lib-dashboard" Storage.Queries.Merchant as QMerchant
 import qualified "lib-dashboard" Storage.Queries.Person as QP
 import qualified Tools.Auth.DashboardRegistration as DashboardRegistration
+import "lib-dashboard" Tools.Servant.DeviceHeaders (DeviceHandler, WithDeviceHeaders, withLoginDevice)
 
 type API =
   "fleet"
@@ -59,14 +61,18 @@ type API =
 
 type FleetOwnerRegisterAPI =
   "register"
-    :> ReqBody '[JSON] DP.FleetOwnerRegisterReq
-    :> Post '[JSON] FleetOwnerRegisterResp
+    :> WithDeviceHeaders
+         ( ReqBody '[JSON] DP.FleetOwnerRegisterReq
+             :> Post '[JSON] FleetOwnerRegisterResp
+         )
 
 type FleetOwnerVerifyAPI =
   "verify"
     :> "otp"
-    :> ReqBody '[JSON] DP.FleetOwnerLoginReq
-    :> Post '[JSON] DP.FleetOwnerVerifyRes
+    :> WithDeviceHeaders
+         ( ReqBody '[JSON] DP.FleetOwnerLoginReq
+             :> Post '[JSON] DP.FleetOwnerVerifyRes
+         )
 
 data FleetOwnerRegisterResp = FleetOwnerRegisterResp
   { result :: Text,
@@ -98,8 +104,9 @@ fleetOwnerLogin req = withFlowHandlerAPI' $ do
   void $ resolveDashboardMerchant req.merchantId req.city
   DP.fleetOwnerLogin req
 
-fleetOwnerVerify :: DP.FleetOwnerLoginReq -> FlowHandler DP.FleetOwnerVerifyRes
-fleetOwnerVerify req = withFlowHandlerAPI' $ do
+fleetOwnerVerify :: DeviceHandler (DP.FleetOwnerLoginReq -> FlowHandler DP.FleetOwnerVerifyRes)
+fleetOwnerVerify = withLoginDevice $ \getDevice req -> withFlowHandlerAPI' $ do
+  device <- getDevice
   person <-
     runInDashboardDb $
       QP.findByMobileNumber req.mobileNumber req.mobileCountryCode
@@ -107,15 +114,15 @@ fleetOwnerVerify req = withFlowHandlerAPI' $ do
   runInDashboardDb $ DashboardRegistration.assertFleetLoginRole person
   merchant <- resolveDashboardMerchant req.merchantId req.city
   void $ DP.fleetOwnerVerify req
-  let allowMultiSession = fromMaybe False person.allowMultiSession
-  token <- runInDashboardDb $ DashboardReg.generateToken allowMultiSession person.id
+  (token, _) <- runInDashboardDb $ DashboardReg.startSession (DashboardReg.NewLogin DLD.FLEET_OTP) device person merchant
   when (person.verified /= Just True && (merchant.verifyFleetWhileLogin == Just True) && not (fromMaybe False merchant.requireAdminApprovalForFleetOnboarding)) $
     runInDashboardDb $
       QP.updatePersonVerifiedStatus person.id True
   pure $ DP.FleetOwnerVerifyRes {authToken = token}
 
-fleetOwnerRegister :: DP.FleetOwnerRegisterReq -> FlowHandler FleetOwnerRegisterResp
-fleetOwnerRegister req = withFlowHandlerAPI' $ do
+fleetOwnerRegister :: DeviceHandler (DP.FleetOwnerRegisterReq -> FlowHandler FleetOwnerRegisterResp)
+fleetOwnerRegister = withLoginDevice $ \getDevice req -> withFlowHandlerAPI' $ do
+  device <- getDevice
   merchant <- resolveDashboardMerchant req.merchantId req.city
   let req' = buildFleetOwnerRegisterReq req
       enabled = not $ fromMaybe False merchant.requireAdminApprovalForFleetOnboarding
@@ -125,9 +132,9 @@ fleetOwnerRegister req = withFlowHandlerAPI' $ do
   res <- DP.fleetOwnerRegister req (Just enabled)
   -- Mint the session token honouring the created fleet owner's allowMultiSession flag, same as
   -- login. Using the row returned by the create avoids a read-after-write round-trip.
-  token <- runInDashboardDb $ do
+  (token, _) <- runInDashboardDb $ do
     fleetOwner <- DashboardReg.createFleetOwnerDashboardOnly fleetOwnerRole dashboardMerchant req' (Id res.personId)
-    DashboardReg.generateToken (fromMaybe False fleetOwner.allowMultiSession) fleetOwner.id
+    DashboardReg.startSession (DashboardReg.NewLogin DLD.FLEET_REGISTRATION) device fleetOwner dashboardMerchant
   pure $ FleetOwnerRegisterResp "Success" (Just token)
 
 buildFleetOwnerRegisterReq :: DP.FleetOwnerRegisterReq -> DashboardReg.FleetRegisterReq

@@ -14,6 +14,7 @@
 
 module Domain.Types.RegistrationToken where
 
+import Data.UUID (UUID)
 import qualified Domain.Types.Person.Type as DP
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -27,6 +28,10 @@ data RegistrationToken = RegistrationToken
     token :: Text,
     personId :: Id DP.Person,
     createdAt :: UTCTime,
-    enabled :: Bool
+    enabled :: Bool,
+    -- | Browser the session was opened from; see "Domain.Types.LoginDevice".
+    deviceId :: Maybe UUID,
+    deviceName :: Maybe Text,
+    userAgent :: Maybe Text
   }
   deriving (Generic, Show)
