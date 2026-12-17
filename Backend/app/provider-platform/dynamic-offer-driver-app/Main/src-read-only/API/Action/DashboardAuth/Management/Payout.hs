@@ -203,12 +203,12 @@ getPayoutPayoutScheduledPayoutConfig merchantShortId opCity dashboardUser batchS
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.Payout.getPayoutPayoutScheduledPayoutConfig merchantShortId opCity batchSize bufferCheckEnabled command dayOfMonth dayOfWeek frequency intervalDays intervalHours isEnabled minimumPayoutAmount payoutCategory rescheduleBufferMinutes timeOfDay (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser))
     )
 
-getPayoutPayoutOfferPayouts :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> [Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus] -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Payout.OfferPayoutListRes
-getPayoutPayoutOfferPayouts merchantShortId opCity dashboardUser limit offset phoneNumber status =
+getPayoutPayoutOfferPayouts :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> [Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus] -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Payout.OfferPayoutListRes
+getPayoutPayoutOfferPayouts merchantShortId opCity dashboardUser limit offset phoneNumber rideShortId status =
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.Payout.getPayoutPayoutOfferPayouts merchantShortId opCity limit offset phoneNumber (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) status
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.Payout.getPayoutPayoutOfferPayouts merchantShortId opCity limit offset phoneNumber rideShortId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) status
     )
 
 getPayoutPayout :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> Environment.FlowHandler Lib.Payment.API.Payout.Types.PayoutRequestResp

@@ -706,23 +706,24 @@ selectDriversAndMatchFarePolicies merchant merchantOpCityId fromLocation searchR
 
 -- | Whether at least minDriverCount nearby drivers have their own preferences fully met by this ride, read and
 -- scored the way auto-assign does; a driver with no pool data doesn't count. The pool data is read in one batch,
--- then lock-refreshed and scored 5 * minDriverCount drivers at a time, stopping once enough match.
+-- then lock-refreshed and scored 5 * minDriverCount drivers at a time, stopping once enough match or after 10 rounds.
 -- If the read fails the tier is hidden.
 hasMinDriversWithMetPreferences :: DM.Merchant -> DSR.SearchRequest -> Int -> [Id DP.Person] -> Flow Bool
 hasMinDriversWithMetPreferences merchant searchReq requiredDrivers driverIds
   | requiredDrivers <= 0 = pure True
-  | length driverIds < requiredDrivers = pure False
+  | length (take requiredDrivers driverIds) < requiredDrivers = pure False
   | otherwise = do
     now <- getCurrentTime
     result <-
       withTryCatch "getDriverPoolDataBatch:estimatePreferenceCheck" $
-        DPD.getDriverPoolDataBatch (map cast driverIds) >>= countMatches now 0
+        DPD.getDriverPoolDataBatch (map cast (take (maxProcessingChunks * processingChunkSize) driverIds)) >>= countMatches now 0
     case result of
       Left err -> do
         logError $ "Estimate preference check failed, hiding the tier: " <> show err
         pure False
       Right hasEnough -> pure hasEnough
   where
+    maxProcessingChunks = 10
     processingChunkSize = 5 * requiredDrivers
     countMatches _ _ [] = pure False
     countMatches now matchedCount remainingDrivers = do
