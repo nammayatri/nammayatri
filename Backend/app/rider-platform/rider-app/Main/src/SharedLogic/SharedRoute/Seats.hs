@@ -45,6 +45,7 @@ module SharedLogic.SharedRoute.Seats
     boardSeat,
     dropSeat,
     cancelSeat,
+    cancelSeatAs,
     supersedeSeat,
     forSeatsOn,
     Concern (..),
@@ -235,8 +236,13 @@ dropSeat seat ride = do
 -- | The seat is cancelled as any booking is (Common.cancellationTransaction): by the rider who gave up their trip, by the
 -- driver who gave up on them at the stop, or by the run ending without them.
 cancelSeat :: DRB.Booking -> Maybe DRide.Ride -> DBCR.CancellationSource -> Flow ()
-cancelSeat seat mbRide source =
-  Common.cancellationTransaction seat mbRide source Nothing Nothing Nothing Nothing Nothing False False (Settlement.settlementFromTags Nothing)
+cancelSeat seat mbRide source = cancelSeatAs seat mbRide source Nothing Nothing
+
+-- | cancelSeat naming who is at fault and the reason code kept on the cancellation (only a customer's fault keeps it), as
+-- a no-show marked by ops is.
+cancelSeatAs :: DRB.Booking -> Maybe DRide.Ride -> DBCR.CancellationSource -> Maybe DBCR.FaultParty -> Maybe Text -> Flow ()
+cancelSeatAs seat mbRide source faultParty reasonCode =
+  Common.cancellationTransaction seat mbRide source faultParty reasonCode Nothing Nothing Nothing False False (Settlement.settlementFromTags Nothing)
 
 -- | The seat is replaced by another (the plan moved the rider to another run): cancelled as a booking swapped out for
 -- another is, naming its replacement, which keeps the rider's cancel push away (the replacement is what they hear of).

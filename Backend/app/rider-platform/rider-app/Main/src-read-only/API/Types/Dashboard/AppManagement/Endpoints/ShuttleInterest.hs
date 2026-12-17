@@ -10,13 +10,13 @@ import qualified Data.Time.Calendar
 import qualified Data.Time.LocalTime
 import qualified "this" Domain.Types.PassOrganization
 import qualified "this" Domain.Types.Person
+import qualified Domain.Types.ServiceTierType
 import qualified "this" Domain.Types.ShuttleInterest
 import qualified "this" Domain.Types.ShuttleTrip
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
-import qualified Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -151,7 +151,7 @@ data ShuttleInterestItem = ShuttleInterestItem
     stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
     updatedAt :: Data.Time.UTCTime,
-    vehiclePreference :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    vehiclePreference :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -186,7 +186,14 @@ data ShuttleManualRider = ShuttleManualRider {mobileNumber :: Kernel.Prelude.Tex
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleManualRoute = ShuttleManualRoute {driverMobileNumber :: Kernel.Prelude.Text, driverName :: Kernel.Prelude.Text, officeTime :: Kernel.Prelude.Text, routeCode :: Kernel.Prelude.Text, stops :: [ShuttleManualStop]}
+data ShuttleManualRoute = ShuttleManualRoute
+  { driverMobileNumber :: Kernel.Prelude.Text,
+    driverName :: Kernel.Prelude.Text,
+    officeTime :: Kernel.Prelude.Text,
+    routeCode :: Kernel.Prelude.Text,
+    stops :: [ShuttleManualStop],
+    vehicle :: Domain.Types.ServiceTierType.ServiceTierType
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -274,7 +281,7 @@ data ShuttlePreferenceEdit = ShuttlePreferenceEdit
     dropTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     pickupTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    vehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    vehicle :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -282,7 +289,6 @@ data ShuttlePreferenceEdit = ShuttlePreferenceEdit
 data ShuttlePublishedRoute = ShuttlePublishedRoute
   { distanceMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     durationMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    fareAmount :: Kernel.Types.Common.HighPrecMoney,
     firstDeparture :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     name :: Kernel.Prelude.Text,
     passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
@@ -293,7 +299,7 @@ data ShuttlePublishedRoute = ShuttlePublishedRoute
     stops :: [ShuttlePublishedStop],
     tripCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     trips :: [ShuttlePublishedTripInfo],
-    vehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    vehicle :: Domain.Types.ServiceTierType.ServiceTierType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -390,21 +396,6 @@ data ShuttleRouteAssignment = ShuttleRouteAssignment
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleRouteEdit = ShuttleRouteEdit {routeCode :: Kernel.Prelude.Text, stops :: [ShuttleRouteEditStop], vehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data ShuttleRouteEditStop = ShuttleRouteEditStop {lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double, lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double, stopCode :: Kernel.Prelude.Text}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data ShuttleRouteEditsReq = ShuttleRouteEditsReq {edits :: [ShuttleRouteEdit]}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets ShuttleRouteEditsReq where
-  hideSecrets = Kernel.Prelude.identity
-
 data ShuttleRoutesPublishResp = ShuttleRoutesPublishResp {fileName :: Kernel.Prelude.Text, gtfsZipBase64 :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -419,6 +410,7 @@ data ShuttleSessionStatusResp = ShuttleSessionStatusResp
     droppedStops :: [Kernel.Prelude.Text],
     finalised :: Kernel.Prelude.Bool,
     routes :: [Kernel.Prelude.Text],
+    runsPending :: Kernel.Prelude.Int,
     scheduled :: Kernel.Prelude.Int,
     serviceDate :: Data.Time.Day,
     session :: Domain.Types.ShuttleTrip.ShuttleSession
@@ -566,7 +558,7 @@ type GetShuttleInterestList =
     :> QueryParam "limit" Kernel.Prelude.Int
     :> QueryParam "offset" Kernel.Prelude.Int
     :> Get
-         ('[JSON])
+         '[JSON]
          ShuttleInterestListResp
 
 type GetShuttleInterestMapPoints =
@@ -574,7 +566,7 @@ type GetShuttleInterestMapPoints =
     :> QueryParam
          "companyDomain"
          Kernel.Prelude.Text
-    :> Get ('[JSON]) ShuttleInterestMapResp
+    :> Get '[JSON] ShuttleInterestMapResp
 
 type GetShuttleInterestPublishedRoutes =
   "publishedRoutes" :> QueryParam "day" Kernel.Prelude.Text :> QueryParam "subscribedOnly" Kernel.Prelude.Bool
@@ -582,24 +574,24 @@ type GetShuttleInterestPublishedRoutes =
          "serviceDate"
          Data.Time.Day
     :> QueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession
-    :> Get ('[JSON]) ShuttlePublishedRoutesResp
+    :> Get '[JSON] ShuttlePublishedRoutesResp
 
 type PostShuttleInterestShuttleRoutesPublish =
   "shuttleRoutes" :> "publish" :> QueryParam "subscribedOnly" Kernel.Prelude.Bool :> QueryParam "serviceDate" Data.Time.Day
     :> Post
-         ('[JSON])
+         '[JSON]
          ShuttleRoutesPublishResp
 
 type GetShuttleInterestSubscriptions =
   "subscriptions" :> QueryParam "serviceDate" Data.Time.Day :> QueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession
     :> Get
-         ('[JSON])
+         '[JSON]
          ShuttleSubscriptionListResp
 
 type GetShuttleInterestSessionStatus =
   "sessionStatus" :> MandatoryQueryParam "serviceDate" Data.Time.Day :> MandatoryQueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession
     :> Get
-         ('[JSON])
+         '[JSON]
          ShuttleSessionStatusResp
 
 type GetShuttleInterestAnalysis =
@@ -607,7 +599,7 @@ type GetShuttleInterestAnalysis =
     :> MandatoryQueryParam
          "session"
          Domain.Types.ShuttleTrip.ShuttleSession
-    :> Get ('[JSON]) ShuttleAnalysisResp
+    :> Get '[JSON] ShuttleAnalysisResp
 
 type PostShuttleInterestAnalysisCancel =
   "analysis" :> "cancel" :> MandatoryQueryParam "personId" (Kernel.Types.Id.Id Domain.Types.Person.Person)
@@ -619,7 +611,7 @@ type PostShuttleInterestAnalysisCancel =
          "cancel"
          Kernel.Prelude.Bool
     :> Post
-         ('[JSON])
+         '[JSON]
          Kernel.Types.APISuccess.APISuccess
 
 type PostShuttleInterestSessionSelect =
@@ -628,14 +620,14 @@ type PostShuttleInterestSessionSelect =
          "session"
          Domain.Types.ShuttleTrip.ShuttleSession
     :> MandatoryQueryParam "plan" Kernel.Prelude.Text
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostShuttleInterestSessionReset =
   "session" :> "reset" :> MandatoryQueryParam "serviceDate" Data.Time.Day
     :> MandatoryQueryParam
          "session"
          Domain.Types.ShuttleTrip.ShuttleSession
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostShuttleInterestSessionInGims =
   "session" :> "inGims" :> MandatoryQueryParam "serviceDate" Data.Time.Day
@@ -643,40 +635,30 @@ type PostShuttleInterestSessionInGims =
          "session"
          Domain.Types.ShuttleTrip.ShuttleSession
     :> MandatoryQueryParam "what" Kernel.Prelude.Text
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type GetShuttleInterestHistory = "history" :> MandatoryQueryParam "from" Data.Time.Day :> MandatoryQueryParam "to" Data.Time.Day :> Get ('[JSON]) ShuttleHistoryResp
-
-type PostShuttleInterestSessionWindow =
-  "session" :> "window" :> MandatoryQueryParam "serviceDate" Data.Time.Day
-    :> MandatoryQueryParam
-         "session"
-         Domain.Types.ShuttleTrip.ShuttleSession
-    :> MandatoryQueryParam "minutes" Kernel.Prelude.Int
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type GetShuttleInterestHistory = "history" :> MandatoryQueryParam "from" Data.Time.Day :> MandatoryQueryParam "to" Data.Time.Day :> Get '[JSON] ShuttleHistoryResp
 
 type GetShuttleInterestStopRequests =
   "stopRequests" :> QueryParam "status" Domain.Types.ShuttleInterest.ShuttleStopStatus
     :> QueryParam
          "passOrganizationId"
          (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization)
-    :> Get ('[JSON]) ShuttleStopRequestListResp
+    :> Get '[JSON] ShuttleStopRequestListResp
 
-type PostShuttleInterestStopRequestsReview = "stopRequests" :> "review" :> ReqBody ('[JSON]) ShuttleStopRequestReviewReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type PostShuttleInterestStopRequestsReview = "stopRequests" :> "review" :> ReqBody '[JSON] ShuttleStopRequestReviewReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostShuttleInterestStopRequestsGimsCheck = "stopRequests" :> "gimsCheck" :> ReqBody ('[JSON]) ShuttleStopGimsCheckReq :> Post ('[JSON]) ShuttleStopGimsCheckResp
+type PostShuttleInterestStopRequestsGimsCheck = "stopRequests" :> "gimsCheck" :> ReqBody '[JSON] ShuttleStopGimsCheckReq :> Post '[JSON] ShuttleStopGimsCheckResp
 
-type GetShuttleInterestCompaniesStopMode = "companies" :> "stopMode" :> Get ('[JSON]) ShuttleCompanyStopModeListResp
+type GetShuttleInterestCompaniesStopMode = "companies" :> "stopMode" :> Get '[JSON] ShuttleCompanyStopModeListResp
 
-type PostShuttleInterestCompaniesStopMode = "companies" :> "stopMode" :> ReqBody ('[JSON]) ShuttleCompanyStopModeReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type PostShuttleInterestCompaniesStopMode = "companies" :> "stopMode" :> ReqBody '[JSON] ShuttleCompanyStopModeReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostShuttleInterestManualRuns = "manual" :> "runs" :> ReqBody ('[JSON]) ShuttleManualRunsReq :> Post ('[JSON]) ShuttleManualRunsResp
+type PostShuttleInterestManualRuns = "manual" :> "runs" :> ReqBody '[JSON] ShuttleManualRunsReq :> Post '[JSON] ShuttleManualRunsResp
 
-type PostShuttleInterestRequestsDecisions = "requests" :> "decisions" :> ReqBody ('[JSON]) ShuttleRequestDecisionsReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type PostShuttleInterestRequestsDecisions = "requests" :> "decisions" :> ReqBody '[JSON] ShuttleRequestDecisionsReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostShuttleInterestPublishedRoutesWithEdits = "publishedRoutes" :> "withEdits" :> ReqBody ('[JSON]) ShuttleRouteEditsReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
-
-type PostShuttleInterestSessionReplan = "session" :> "replan" :> ReqBody ('[JSON]) ShuttleRideChangesReq :> Post ('[JSON]) ShuttleRideChangesResp
+type PostShuttleInterestSessionReplan = "session" :> "replan" :> ReqBody '[JSON] ShuttleRideChangesReq :> Post '[JSON] ShuttleRideChangesResp
 
 data ShuttleInterestUserActionType
   = GET_SHUTTLE_INTEREST_LIST
@@ -691,7 +673,6 @@ data ShuttleInterestUserActionType
   | POST_SHUTTLE_INTEREST_SESSION_RESET
   | POST_SHUTTLE_INTEREST_SESSION_IN_GIMS
   | GET_SHUTTLE_INTEREST_HISTORY
-  | POST_SHUTTLE_INTEREST_SESSION_WINDOW
   | GET_SHUTTLE_INTEREST_STOP_REQUESTS
   | POST_SHUTTLE_INTEREST_STOP_REQUESTS_REVIEW
   | POST_SHUTTLE_INTEREST_STOP_REQUESTS_GIMS_CHECK
@@ -699,9 +680,8 @@ data ShuttleInterestUserActionType
   | POST_SHUTTLE_INTEREST_COMPANIES_STOP_MODE
   | POST_SHUTTLE_INTEREST_MANUAL_RUNS
   | POST_SHUTTLE_INTEREST_REQUESTS_DECISIONS
-  | POST_SHUTTLE_INTEREST_PUBLISHED_ROUTES_WITH_EDITS
   | POST_SHUTTLE_INTEREST_SESSION_REPLAN
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [(''ShuttleInterestUserActionType)])
+$(Data.Singletons.TH.genSingletons [''ShuttleInterestUserActionType])

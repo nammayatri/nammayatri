@@ -36,6 +36,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderConfig as DRC
+import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.ShuttleInterest as DShuttleInterest
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import Domain.Types.TranslationKey (textAsReceived)
@@ -111,11 +112,8 @@ postShuttleInterest (mbPersonId, _) req = do
               -- editing the form keeps a pause; it ends only by resuming
               DShuttleInterest.pausedFrom = mbExisting >>= (.pausedFrom),
               DShuttleInterest.pausedUntil = mbExisting >>= (.pausedUntil),
-              -- the vehicle they prefer (ANY: none); an older app sends none, and the one saved (theirs or ops') is kept
-              DShuttleInterest.vehiclePreference = case req.vehiclePreference of
-                Nothing -> mbExisting >>= (.vehiclePreference)
-                Just API.ANY -> Nothing
-                Just vehicle -> Just (show vehicle),
+              -- the vehicle they prefer (anyVehicle: none); an older app sends neither, and the one saved (theirs or ops') is kept
+              DShuttleInterest.vehiclePreference = if req.anyVehicle == Just True then Nothing else req.vehiclePreference <|> (mbExisting >>= (.vehiclePreference)),
               -- set below: subscribing sets it once, and editing the form keeps it
               DShuttleInterest.startDate = mbExisting >>= (.startDate),
               DShuttleInterest.stopCode = Nothing,
@@ -134,6 +132,10 @@ postShuttleInterest (mbPersonId, _) req = do
               DShuttleInterest.eveningRouteId = onBase >>= (.eveningRouteId) . fst,
               DShuttleInterest.eveningTripId = onBase >>= (.eveningTripId) . fst,
               DShuttleInterest.eveningStopCode = onBase >>= (.eveningStopCode) . fst,
+              DShuttleInterest.morningOpsRouteId = onBase >>= (.morningOpsRouteId) . fst,
+              DShuttleInterest.morningOpsStopCode = onBase >>= (.morningOpsStopCode) . fst,
+              DShuttleInterest.eveningOpsRouteId = onBase >>= (.eveningOpsRouteId) . fst,
+              DShuttleInterest.eveningOpsStopCode = onBase >>= (.eveningOpsStopCode) . fst,
               DShuttleInterest.previousForm = mbOld >>= previousFormOf,
               DShuttleInterest.merchantId = person.merchantId,
               DShuttleInterest.merchantOperatingCityId = person.merchantOperatingCityId,
@@ -223,7 +225,7 @@ approvedSnapshot i places = case A.toJSON (mkInterestDetails i places) of
         o
   other -> other
 
-type FormKey = (((Double, Double), (Double, Double)), (Double, Double), DShuttleInterest.ShuttleTripType, (Maybe TimeOfDay, Maybe TimeOfDay), [Int], (Maybe Text, Maybe Text, Maybe DShuttleInterest.ShuttleStopRequestType), Maybe Text)
+type FormKey = (((Double, Double), (Double, Double)), (Double, Double), DShuttleInterest.ShuttleTripType, (Maybe TimeOfDay, Maybe TimeOfDay), [Int], (Maybe Text, Maybe Text, Maybe DShuttleInterest.ShuttleStopRequestType), Maybe DVST.ServiceTierType)
 
 -- | What ops review on a form: the rider's places and stops each way and office, their commute, what they asked for and
 -- the vehicle they prefer. Not the start date: subscribing never sends the form to ops.

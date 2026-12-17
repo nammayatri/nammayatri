@@ -48,6 +48,7 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SearchRequest as DSR
+import qualified Domain.Types.ServiceTierType as DVST
 import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), sharedRunKey)
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleRouteMapping as DVRM
@@ -97,13 +98,20 @@ data RunOrigin = RunOrigin
     bapUri :: BaseUrl
   }
 
--- | The city's run fare product: the one enabled SharedRoute row, which names the service tier of a run and the fare
--- policy that prices it and its seats (Domain.Types.FarePolicy.FPSharedRouteDetails).
-runFareProduct :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> m DFareProduct.FareProduct
-runFareProduct cityId = do
-  products <- QFareProduct.findAllFareProductByMerchantOpCityId cityId True
-  find (DTrip.isSharedRouteTrip . (.tripCategory)) products
-    & fromMaybeM (InvalidRequest $ "No enabled SharedRoute fare_product in city " <> cityId.getId <> "; it names the service tier and fare policy of a run")
+-- | The city's run fare product for the vehicle the route runs with: the enabled SharedRoute row of that service tier,
+-- which names the fare policy that prices the run and its seats (Domain.Types.FarePolicy.FPSharedRouteDetails). One
+-- row per vehicle a route may run with (an auto, a sedan, an SUV); a spec naming no vehicle (an older rider platform)
+-- takes the city's one SharedRoute row.
+runFareProduct :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Maybe DVST.ServiceTierType -> m DFareProduct.FareProduct
+runFareProduct cityId mbTier = do
+  products <- filter (DTrip.isSharedRouteTrip . (.tripCategory)) <$> QFareProduct.findAllFareProductByMerchantOpCityId cityId True
+  case mbTier of
+    Just tier ->
+      find ((== tier) . (.vehicleServiceTier)) products
+        & fromMaybeM (InvalidRequest $ "No enabled SharedRoute fare_product for " <> show tier <> " in city " <> cityId.getId <> "; it names the fare policy of a run of that vehicle")
+    Nothing ->
+      listToMaybe products
+        & fromMaybeM (InvalidRequest $ "No enabled SharedRoute fare_product in city " <> cityId.getId <> "; it names the service tier and fare policy of a run")
 
 -- | A leg's road distance from the maps, as any ride's; the crow's flight when the maps cannot say, so a run is still made.
 legDistance :: RunFlow m r c => Id DM.Merchant -> DMOC.MerchantOperatingCity -> Text -> LatLong -> LatLong -> m Meters
@@ -119,7 +127,7 @@ legDistance merchantId moc entityId from to =
 -- never does, as for any booking.
 ensureRunFromInit :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> RunOrigin -> SharedRunSpec -> m DRB.Booking
 ensureRunFromInit merchant moc origin spec = do
-  fareProduct <- runFareProduct moc.id
+  fareProduct <- runFareProduct moc.id spec.vehicleServiceTier
   -- manual mode: the driver ops named is the run's dedicated driver, on its search as a referred ride's is
   -- (driverIdForSearch); the first seat's confirm hands them the run (Domain.Action.Beckn.Confirm)
   mbManualDriver <- forM spec.driverMobileNumber $ \mobileNumber -> do
@@ -136,7 +144,12 @@ ensureRun merchant moc fareProduct origin spec mbDedicatedDriver = do
   -- set of the run's stops to its booking (the driver's card then lists every stop as many times)
   Redis.withWaitAndLockRedis ("SharedRun:Ensure:" <> key) 60 50000 $
     QRB.findById (Id key) >>= \case
-      Just booking -> pure (booking, False)
+      Just booking -> do
+        -- a run is made with one vehicle: a seat naming another cannot join it (the rider platform drops and resends the run)
+        whenJust spec.vehicleServiceTier $ \tier ->
+          unless (booking.vehicleServiceTier == tier) $
+            throwError (InvalidRequest $ "run " <> key <> " of " <> spec.routeCode <> " was made with " <> show booking.vehicleServiceTier <> "; a seat of " <> show tier <> " cannot join it")
+        pure (booking, False)
       Nothing -> (,True) <$> createRun merchant moc fareProduct origin spec mbDedicatedDriver key
 
 createRun :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DFareProduct.FareProduct -> RunOrigin -> SharedRunSpec -> Maybe (Id DP.Person) -> Text -> m DRB.Booking

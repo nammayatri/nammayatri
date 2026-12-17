@@ -45,15 +45,11 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
       Left err -> do
         logError $ "FinaliseShuttleSessions: could not work out the sessions' windows: " <> show err
         pure []
-  -- the test windows: one date and session each, closing at its own time, which the city's config never moves or closes
-  testWindow <- DShuttleSession.currentTestWindow cityId
+  -- the job's own target: one date and session closing at the time its config says, which the city's config never moves
   let jobTarget = (,,) <$> cfg.targetDate <*> cfg.targetSession <*> cfg.targetCutoff
-      targets = catMaybes [testWindow, jobTarget]
+      targets = maybeToList jobTarget
       daily = [(d, s, closesAt) | (d, s, closesAt, _) <- windows, (d, s) `notElem` [(td, ts) | (td, ts, _) <- targets]]
-  -- when each window closes, for the control centre's countdown and for cancelling
-  forM_ (maybeToList jobTarget <> daily) $ \(d, s, c) -> DShuttleSession.saveCutoff cityId d s c
-  forM_ windows $ \(d, s, _, confirmBy) -> DShuttleSession.saveConfirmBy cityId d s confirmBy
-  let allWindows = targets <> daily
+      allWindows = targets <> daily
       open = nubOrd [(d, s) | (d, s, c) <- allWindows, now < c]
       closed = nubOrd [(d, s) | (d, s, c) <- allWindows, now >= c]
   -- one session failing (e.g. the city's plan still being worked out) must not stop the others or the chain

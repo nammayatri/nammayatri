@@ -68,7 +68,6 @@ import Data.List (partition, sortOn)
 import qualified Data.Map.Strict as Map
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
-import Kernel.Types.Common (HighPrecMoney)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 
 -- Pickup points -------------------------------------------------------------------------------------------------------
@@ -499,8 +498,6 @@ data PlannerConfig = PlannerConfig
     -- | an auto's seats, and the fewest riders one runs with
     autoSeats :: Int,
     autoMinSeats :: Int,
-    -- | the seat fare of every route
-    fare :: HighPrecMoney,
     rules :: PlannerRules
   }
   deriving (Show, Eq)
@@ -573,7 +570,6 @@ defaultPlannerConfig =
       stopSecs = 60,
       autoSeats = 3,
       autoMinSeats = 2,
-      fare = 40,
       rules = defaultPlannerRules
     }
 

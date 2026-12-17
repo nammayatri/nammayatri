@@ -25,7 +25,7 @@
 -- config's agency key, route code CORP-<org>-<n>, trip id <route>-<HHMM>, calendar = service days.
 
 -- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
--- 1. Feed config: integrated_bpp_config rows for the corporate feed (rider MULTIMODAL + APPLICATION, driver APPLICATION),
+-- 1. Feed config: integrated_bpp_config rows for the corporate feed (rider APPLICATION, driver APPLICATION),
 --    with the demand knobs on the rider rows' DIRECT provider config.
 -- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
 -- Module C: the city's OTP and GIMS endpoints point at the local servers that serve the corp_chennai feed (OTP on 8089, GIMS on
@@ -35,16 +35,12 @@ UPDATE atlas_app.merchant_service_config SET config_json = jsonb_set(config_json
 UPDATE atlas_app.merchant_service_config SET config_json = jsonb_set(config_json::jsonb,'{baseUrl}','"http://localhost:8090"')::json
  WHERE service_name='MultiModalStaticData_OTPTransit' AND merchant_operating_city_id='c7e3c3eb-cc15-46d4-ba04-5af55ac87874';
 
--- rider MULTIMODAL row, cloned from the imported Chennai bus DIRECT row so the OTP/GTFS endpoints and cipher key carry over
+-- rider APPLICATION row (routeServiceability and the driver-side lookups read this platform type), cloned from the imported
+-- Chennai bus DIRECT row so the OTP/GTFS endpoints and cipher key carry over. The shuttle planner itself reads GIMS by the
+-- feed key corp_<city> and needs no row here.
 INSERT INTO atlas_app.integrated_bpp_config (id, agency_key, domain, feed_key, merchant_id, merchant_operating_city_id, platform_type, config_json, vehicle_category, created_at, updated_at)
-SELECT md5('e2e-corp-shuttle-ibc')::uuid::text, 'corp_chennai', 'FRFS', 'corp_chennai', '4b17bd06-ae7e-48e9-85bf-282fb310209c', 'c7e3c3eb-cc15-46d4-ba04-5af55ac87874', 'MULTIMODAL', config_json, 'BUS', now(), now()
+SELECT md5('e2e-corp-shuttle-ibc-app')::uuid::text, 'corp_chennai', 'FRFS', 'corp_chennai', '4b17bd06-ae7e-48e9-85bf-282fb310209c', 'c7e3c3eb-cc15-46d4-ba04-5af55ac87874', 'APPLICATION', config_json, 'BUS', now(), now()
 FROM atlas_app.integrated_bpp_config WHERE agency_key = 'chennai_data_bus' AND merchant_operating_city_id = 'c7e3c3eb-cc15-46d4-ba04-5af55ac87874' LIMIT 1
-ON CONFLICT DO NOTHING;
-
--- rider APPLICATION row (routeServiceability and the driver-side lookups read this platform type)
-INSERT INTO atlas_app.integrated_bpp_config (id, agency_key, domain, feed_key, merchant_id, merchant_operating_city_id, platform_type, config_json, vehicle_category, created_at, updated_at)
-SELECT md5('e2e-corp-shuttle-ibc-app')::uuid::text, agency_key, domain, feed_key, merchant_id, merchant_operating_city_id, 'APPLICATION', config_json, vehicle_category, now(), now()
-FROM atlas_app.integrated_bpp_config WHERE id = md5('e2e-corp-shuttle-ibc')::uuid::text
 ON CONFLICT DO NOTHING;
 
 -- driver side: same id and agency key (they must match across the two DBs), BUS category
@@ -54,27 +50,11 @@ FROM atlas_driver_offer_bpp.integrated_bpp_config WHERE agency_key = 'chennai_bu
 ON CONFLICT DO NOTHING;
 
 -- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
--- 3. Ticket fares (rider side): the SHUTTLE service tier on the corporate feed, one MatrixBased fare policy, the route fare
---    product for CORP-ACME-1 and a flat 40 INR for every ordered stop pair of its five stops (S1 to S5 for the morning trip,
---    S5 to S1 for the evening return).
--- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
-INSERT INTO atlas_app.frfs_vehicle_service_tier (type,description,id,integrated_bpp_config_id,long_name,merchant_id,merchant_operating_city_id,provider_code,short_name,created_at,updated_at,is_air_conditioned,pay_on_board)
-VALUES ('SHUTTLE','Corporate shuttle',md5('e2e-corp-tier')::uuid::text,md5('e2e-corp-shuttle-ibc')::uuid::text,'Corporate Shuttle','4b17bd06-ae7e-48e9-85bf-282fb310209c','c7e3c3eb-cc15-46d4-ba04-5af55ac87874','SHUTTLE','Shuttle',now(),now(),true,false) ON CONFLICT DO NOTHING;
-DELETE FROM atlas_app.route_stop_fare WHERE fare_policy_id = md5('e2e-corp-fp-CORP-ACME-1')::uuid::text;
-INSERT INTO atlas_app.frfs_fare_policy (id,type,description,merchant_id,merchant_operating_city_id,created_at,updated_at)
-VALUES (md5('e2e-corp-fp-CORP-ACME-1')::uuid::text,'MatrixBased','corporate shuttle seat fare CORP-ACME-1','4b17bd06-ae7e-48e9-85bf-282fb310209c','c7e3c3eb-cc15-46d4-ba04-5af55ac87874',now(),now()) ON CONFLICT DO NOTHING;
-INSERT INTO atlas_app.frfs_route_fare_product (fare_policy_id,id,integrated_bpp_config_id,merchant_id,merchant_operating_city_id,route_code,time_bounds,vehicle_service_tier_id,vehicle_type,created_at,updated_at)
-VALUES (md5('e2e-corp-fp-CORP-ACME-1')::uuid::text,md5('e2e-corp-rfp-CORP-ACME-1')::uuid::text,md5('e2e-corp-shuttle-ibc')::uuid::text,'4b17bd06-ae7e-48e9-85bf-282fb310209c','c7e3c3eb-cc15-46d4-ba04-5af55ac87874','CORP-ACME-1','Unbounded',md5('e2e-corp-tier')::uuid::text,'BUS',now(),now()) ON CONFLICT DO NOTHING;
--- every ordered pair (i <> j) of S1..S5 at 40 INR: i < j serves the 08:30 trip, i > j the 18:00 return
-INSERT INTO atlas_app.route_stop_fare (amount,currency,end_stop_code,fare_policy_id,integrated_bpp_config_id,merchant_id,merchant_operating_city_id,start_stop_code,category,created_at,updated_at)
-SELECT 40,'INR','CORP_ACME_S'||j,md5('e2e-corp-fp-CORP-ACME-1')::uuid::text,md5('e2e-corp-shuttle-ibc')::uuid::text,'4b17bd06-ae7e-48e9-85bf-282fb310209c','c7e3c3eb-cc15-46d4-ba04-5af55ac87874','CORP_ACME_S'||i,'ADULT',now(),now()
-FROM generate_series(1,5) AS i, generate_series(1,5) AS j WHERE i <> j;
-
--- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
 -- 4. Run fare policy and product (driver side): one SharedRoute fare policy prices the run (the driver's fare: a base, per km,
 --    and 25 INR per seat sold with 4 seats paid for at least) and every seat (20 INR plus 4 INR per km of the rider's own
 --    leg, 10% off once the run sold 4 seats and 20% once 8, never above 60 INR). Everything else on the policy (commission,
---    taxes, waiting) is cloned from the city's on-demand policy. The SharedRoute fare product names it.
+--    taxes, waiting) is cloned from the city's on-demand policy. A SharedRoute fare product per vehicle (auto, sedan, SUV)
+--    names it: the run is made with the product of the vehicle the route runs with.
 -- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
 DO $$
 DECLARE src_policy text;
@@ -94,11 +74,14 @@ INSERT INTO atlas_driver_offer_bpp.fare_policy_shared_route_details
 VALUES
   (md5('e2e-corp-run-fare-policy')::uuid::text, 300, 18, NULL, 25, 4, 20, 4, NULL, 60, '[{"minSeatsSold":4,"discountPercentage":10},{"minSeatsSold":8,"discountPercentage":20}]', 'INR')
 ON CONFLICT DO NOTHING;
+-- one SharedRoute fare product per vehicle a route may run with (the rider platform's route decides it and the run is made
+-- with that tier's product), all on the one policy
 INSERT INTO atlas_driver_offer_bpp.fare_product (id, area, enabled, fare_policy_id, merchant_id, merchant_operating_city_id, time_bounds, trip_category, vehicle_variant, search_source)
-SELECT md5('e2e-corp-run-fare-product')::uuid::text, area, true, md5('e2e-corp-run-fare-policy')::uuid::text, merchant_id, merchant_operating_city_id, 'Unbounded', 'SharedRoute_OnDemandStaticOffer', 'BUS_NON_AC', search_source
-FROM atlas_driver_offer_bpp.fare_product
-WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da' AND trip_category = 'OneWay_OneWayOnDemandDynamicOffer' AND enabled
-ORDER BY id LIMIT 1
+SELECT md5('e2e-corp-run-fare-product-' || tier)::uuid::text, fp.area, true, md5('e2e-corp-run-fare-policy')::uuid::text, fp.merchant_id, fp.merchant_operating_city_id, 'Unbounded', 'SharedRoute_OnDemandStaticOffer', tier, fp.search_source
+FROM (SELECT * FROM atlas_driver_offer_bpp.fare_product
+      WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da' AND trip_category = 'OneWay_OneWayOnDemandDynamicOffer' AND enabled
+      ORDER BY id LIMIT 1) fp,
+     unnest(ARRAY['AUTO_RICKSHAW', 'SEDAN', 'SUV']) AS tier
 ON CONFLICT DO NOTHING;
 
 -- ════════════════════════════════════════════════════════════════════════════════════════════════════════════

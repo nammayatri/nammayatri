@@ -13,6 +13,7 @@ import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.PassOrganization
 import qualified Domain.Types.Person
+import qualified Domain.Types.ServiceTierType
 import qualified Kernel.Beam.Lib.UtilsTH
 import Kernel.Prelude
 import qualified Kernel.Types.Id
@@ -29,11 +30,15 @@ data ShuttleInterest = ShuttleInterest
     dropLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
     dropLon :: Kernel.Prelude.Double,
     dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    eveningOpsRouteId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    eveningOpsStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     eveningRouteId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     eveningStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     eveningTripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
+    morningOpsRouteId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    morningOpsStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     morningRouteId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     morningStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     morningTripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -59,38 +64,38 @@ data ShuttleInterest = ShuttleInterest
     stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
     updatedAt :: Data.Time.UTCTime,
-    vehiclePreference :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    vehiclePreference :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
 data ShuttleLocationSource
   = GPS
   | MANUAL
-  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data ShuttleStopRequestType
   = GIMS_STOP
   | CUSTOM_LOCATION
-  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data ShuttleStopStatus
   = PENDING_APPROVAL
   | APPROVED
   | REJECTED
-  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data ShuttleTripType
   = TO_OFFICE
   | TO_HOME
   | ROUND_TRIP
-  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleTripType))
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum ''ShuttleTripType)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleLocationSource))
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum ''ShuttleLocationSource)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleStopStatus))
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum ''ShuttleStopStatus)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleStopRequestType))
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum ''ShuttleStopRequestType)
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum (''ShuttleStopStatus))
+$(Kernel.Utils.TH.mkHttpInstancesForEnum ''ShuttleStopStatus)

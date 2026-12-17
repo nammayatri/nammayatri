@@ -1,5 +1,6 @@
 imports:
   Merchant: Domain.Types.Merchant
+  ServiceTierType: Domain.Types.ServiceTierType
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   Person: Domain.Types.Person
   PassOrganization: Domain.Types.PassOrganization
@@ -57,9 +58,9 @@ ShuttleInterest:
     # what the rider asked for: one of the company's GIMS stops, or their own location (the company's stop mode decides
     # which the form takes); ops approve or reject either
     stopRequestType: Maybe ShuttleStopRequestType
-    # the vehicle the rider prefers (AUTO, SEDAN or SUV): the rider's choice on the form (ops review it like the rest of
-    # the form), or what ops set from the control centre; none: no preference
-    vehiclePreference: Maybe Text
+    # the vehicle the rider prefers, a service tier: the rider's choice on the form (ops review it like the rest of the
+    # form), or what ops set from the control centre; none: no preference. A hint for ops: the route they ride decides
+    vehiclePreference: Maybe ServiceTierType
     # ops' note on the review (the reason for a rejection), shown to the rider as typed, and when ops reviewed it
     stopReviewNote: Maybe Text
     stopReviewedAt: Maybe UTCTime
@@ -70,6 +71,12 @@ ShuttleInterest:
     eveningRouteId: Maybe Text
     eveningTripId: Maybe Text
     eveningStopCode: Maybe Text
+    # the route and stop ops put the rider on by hand each way (the control centre's Requests view), laid over every plan
+    # of the city until ops change it; none: the planner places them
+    morningOpsRouteId: Maybe Text
+    morningOpsStopCode: Maybe Text
+    eveningOpsRouteId: Maybe Text
+    eveningOpsStopCode: Maybe Text
     # the form as it stood before the rider's latest request (the API's ShuttleInterestDetails, as JSON), so the app can
     # show what they changed; edits made while a request waits for ops keep the first one. None: their first form
     previousForm: Maybe Data.Aeson.Value
@@ -141,6 +148,11 @@ ShuttleInterest:
       params: [morningRouteId, morningTripId, morningStopCode, eveningRouteId, eveningTripId, eveningStopCode]
       where: personId
 
+    updateOpsPlaceByPersonId:
+      kvFunction: updateOneWithKV
+      params: [morningOpsRouteId, morningOpsStopCode, eveningOpsRouteId, eveningOpsStopCode]
+      where: personId
+
     findAllByMerchantOperatingCityId:
       kvFunction: findAllWithOptionsKV
       where: merchantOperatingCityId
@@ -160,3 +172,4 @@ ShuttleInterest:
 
   extraOperations:
     - EXTRA_DOMAIN_TYPE_FILE # brings the ToSchema DayOfWeek orphan into scope for the API types
+

@@ -15,6 +15,7 @@ module SharedLogic.CorporateShuttle.TripStops
 where
 
 import qualified Data.Map.Strict as Map
+import qualified Domain.Types.ServiceTierType as DVST
 import Kernel.Prelude
 
 -- | A trip's call at a stop, minutes after the service day's midnight.
@@ -22,7 +23,9 @@ data TripStop = TripStop {code :: Text, name :: Text, lat :: Double, lon :: Doub
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
 -- | A trip and its stops in driving order. slot: minutes after midnight it is due at the office (toOffice) or leaves it.
-data ShuttleTripStops = ShuttleTripStops {tripId :: Text, routeCode :: Text, company :: Text, toOffice :: Bool, slot :: Int, calls :: [TripStop]}
+-- vehicleServiceTier: the vehicle its route runs with (the route decides it); Nothing in a plan kept before routes had
+-- one, or as GIMS serves it (the planner fills it in from the route).
+data ShuttleTripStops = ShuttleTripStops {tripId :: Text, routeCode :: Text, company :: Text, toOffice :: Bool, slot :: Int, calls :: [TripStop], vehicleServiceTier :: Maybe DVST.ServiceTierType}
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
 -- | Where the plan has a rider: their fixed stop and the trip they were planned on.

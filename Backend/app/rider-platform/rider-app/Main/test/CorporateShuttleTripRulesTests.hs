@@ -7,6 +7,7 @@ module CorporateShuttleTripRulesTests (tests) where
 
 import qualified Data.Time as DT
 import qualified "rider-app" Domain.Types.RiderConfig as DRC
+import qualified "beckn-spec" Domain.Types.ServiceTierType as DVST
 import qualified "rider-app" Domain.Types.ShuttleInterest as DSI
 import "mobility-core" Kernel.Prelude
 import "mobility-core" Kernel.Types.Id (Id (..))
@@ -23,7 +24,6 @@ cfg =
     { showRideBeforeSec = 3 * 3600,
       changeWindowSec = 3600,
       driverDetailsBeforeSec = 1800,
-      seatsPerShuttle = 6,
       requireSubscription = False,
       bannerEnabled = True,
       bannerForUnverifiedRiders = False,
@@ -32,6 +32,8 @@ cfg =
       stopSnapMeters = 150,
       nearestStopsCount = 3,
       confirmBeforeSec = Nothing,
+      -- the planner's defaults: a 6-seat shuttle that runs with 4, a 3-seat auto that runs with 2
+      vehicles = Just [DRC.ShuttleVehicle {serviceTier = DVST.AUTO_RICKSHAW, seats = 3, minRiders = 2}, DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 6, minRiders = 4}],
       planner = Nothing
     }
 
@@ -40,13 +42,8 @@ noSettings :: DRC.ShuttlePlannerConfig
 noSettings =
   DRC.ShuttlePlannerConfig
     { maxWalkMeters = Nothing,
-      isolatedMeters = Nothing,
       maxRideMinutes = Nothing,
       stopWaitSec = Nothing,
-      minRidersPerShuttle = Nothing,
-      autoSeats = Nothing,
-      minRidersPerAuto = Nothing,
-      seatFare = Nothing,
       defaultPlan = Nothing,
       minRidersToRun = Nothing,
       maxPickupShiftMinutes = Nothing,
@@ -88,6 +85,10 @@ form from until' =
       eveningRouteId = Nothing,
       eveningTripId = Nothing,
       eveningStopCode = Nothing,
+      morningOpsRouteId = Nothing,
+      morningOpsStopCode = Nothing,
+      eveningOpsRouteId = Nothing,
+      eveningOpsStopCode = Nothing,
       stopStatus = Nothing,
       personId = Id "p",
       pickupAccuracyMeters = Nothing,
@@ -136,16 +137,16 @@ tests =
         R.confirmBy cfg {DRC.showRideBeforeSec = 3600} boarding @?= minutesBefore 60
         R.configProblems cfg {DRC.confirmBeforeSec = Just (4 * 3600)} @?= ["confirmBeforeSec must be from 0 to showRideBeforeSec"],
       testCase "free seats never go below zero" $ do
-        R.freeSeats cfg 4 @?= 2
-        R.freeSeats cfg 6 @?= 0
-        R.freeSeats cfg 7 @?= 0,
+        R.freeSeats 6 4 @?= 2
+        R.freeSeats 6 6 @?= 0
+        R.freeSeats 6 7 @?= 0,
       testCase "a sound config has no problems" $
         R.configProblems cfg @?= [],
       testCase "the change window may not outlast the ride card" $
         R.configProblems cfg {DRC.changeWindowSec = 4 * 3600} @?= ["changeWindowSec must not be more than showRideBeforeSec"],
       testCase "zero seats and a non-positive X are refused" $
-        R.configProblems cfg {DRC.seatsPerShuttle = 0, DRC.showRideBeforeSec = 0, DRC.changeWindowSec = 0}
-          @?= ["showRideBeforeSec must be positive", "seatsPerShuttle must be at least 1"],
+        R.configProblems cfg {DRC.vehicles = Just [DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 0, minRiders = 1}], DRC.showRideBeforeSec = 0, DRC.changeWindowSec = 0}
+          @?= ["showRideBeforeSec must be positive", "vehicles: every vehicle seats at least 1", "vehicles: every vehicle runs with at least 1 rider and no more than its seats"],
       testCase "no planner block, or an empty one, plans by the defaults" $ do
         P.plannerConfigOf cfg @?= P.defaultPlannerConfig
         P.plannerConfigOf cfg {DRC.planner = Just noSettings} @?= P.defaultPlannerConfig,
@@ -154,8 +155,8 @@ tests =
         P.plannerConfigOf cfg {DRC.planner = Just noSettings {DRC.maxRideMinutes = Just 50}} @?= P.defaultPlannerConfig {P.maxRideSecs = 3000}
         P.plannerConfigOf cfg {DRC.planner = Just noSettings {DRC.stopWaitSec = Just 30}} @?= P.defaultPlannerConfig {P.stopSecs = 30},
       testCase "planner settings nobody could ride by are refused" $
-        R.configProblems cfg {DRC.planner = Just noSettings {DRC.maxWalkMeters = Just 0, DRC.autoSeats = Just 1}}
-          @?= ["planner.maxWalkMeters must be from 50 to 2000", "planner.minRidersPerAuto must be from 1 to planner.autoSeats"],
+        R.configProblems cfg {DRC.planner = Just noSettings {DRC.maxWalkMeters = Just 0}}
+          @?= ["planner.maxWalkMeters must be from 50 to 2000"],
       testCase "a form with no pause is never paused" $
         R.pausedOn (day 3) (form Nothing Nothing) @?= False,
       testCase "a pause covers its first and last dates only" $ do

@@ -74,6 +74,25 @@ updateBaseByPersonId morningRouteId morningTripId morningStopCode eveningRouteId
     ]
     [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]
 
+updateOpsPlaceByPersonId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
+updateOpsPlaceByPersonId morningOpsRouteId morningOpsStopCode eveningOpsRouteId eveningOpsStopCode personId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.morningOpsRouteId morningOpsRouteId,
+      Se.Set Beam.morningOpsStopCode morningOpsStopCode,
+      Se.Set Beam.eveningOpsRouteId eveningOpsRouteId,
+      Se.Set Beam.eveningOpsStopCode eveningOpsStopCode,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]
+
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.ShuttleInterest.ShuttleInterest)
 findByPrimaryKey personId = do findOneWithKV [Se.And [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]]
 
@@ -89,11 +108,15 @@ updateByPrimaryKey (Domain.Types.ShuttleInterest.ShuttleInterest {..}) = do
       Se.Set Beam.dropLocationSource dropLocationSource,
       Se.Set Beam.dropLon dropLon,
       Se.Set Beam.dropTime dropTime,
+      Se.Set Beam.eveningOpsRouteId eveningOpsRouteId,
+      Se.Set Beam.eveningOpsStopCode eveningOpsStopCode,
       Se.Set Beam.eveningRouteId eveningRouteId,
       Se.Set Beam.eveningStopCode eveningStopCode,
       Se.Set Beam.eveningTripId eveningTripId,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId merchantOperatingCityId),
+      Se.Set Beam.morningOpsRouteId morningOpsRouteId,
+      Se.Set Beam.morningOpsStopCode morningOpsStopCode,
       Se.Set Beam.morningRouteId morningRouteId,
       Se.Set Beam.morningStopCode morningStopCode,
       Se.Set Beam.morningTripId morningTripId,
@@ -129,18 +152,22 @@ instance FromTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInt
         Domain.Types.ShuttleInterest.ShuttleInterest
           { companyDomain = companyDomain,
             createdAt = createdAt,
-            daysOfWeek = ((read . Data.Text.unpack) <$> daysOfWeek),
+            daysOfWeek = read . Data.Text.unpack <$> daysOfWeek,
             dropAccuracyMeters = dropAccuracyMeters,
             dropAddress = dropAddress,
             dropLat = dropLat,
             dropLocationSource = dropLocationSource,
             dropLon = dropLon,
             dropTime = dropTime,
+            eveningOpsRouteId = eveningOpsRouteId,
+            eveningOpsStopCode = eveningOpsStopCode,
             eveningRouteId = eveningRouteId,
             eveningStopCode = eveningStopCode,
             eveningTripId = eveningTripId,
             merchantId = Kernel.Types.Id.Id merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id merchantOperatingCityId,
+            morningOpsRouteId = morningOpsRouteId,
+            morningOpsStopCode = morningOpsStopCode,
             morningRouteId = morningRouteId,
             morningStopCode = morningStopCode,
             morningTripId = morningTripId,
@@ -181,11 +208,15 @@ instance ToTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInter
         Beam.dropLocationSource = dropLocationSource,
         Beam.dropLon = dropLon,
         Beam.dropTime = dropTime,
+        Beam.eveningOpsRouteId = eveningOpsRouteId,
+        Beam.eveningOpsStopCode = eveningOpsStopCode,
         Beam.eveningRouteId = eveningRouteId,
         Beam.eveningStopCode = eveningStopCode,
         Beam.eveningTripId = eveningTripId,
         Beam.merchantId = Kernel.Types.Id.getId merchantId,
         Beam.merchantOperatingCityId = Kernel.Types.Id.getId merchantOperatingCityId,
+        Beam.morningOpsRouteId = morningOpsRouteId,
+        Beam.morningOpsStopCode = morningOpsStopCode,
         Beam.morningRouteId = morningRouteId,
         Beam.morningStopCode = morningStopCode,
         Beam.morningTripId = morningTripId,

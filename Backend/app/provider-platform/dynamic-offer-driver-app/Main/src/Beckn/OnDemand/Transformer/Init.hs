@@ -161,7 +161,8 @@ getIsInsured tagGroups =
         _ -> (Nothing, Nothing)
 
 -- | The shared-route run a seat's init names (tag group SHARED_RUN_INFO), when the item carries one: the route, the
--- trip, the service day and the run's stops (JSON), plus in manual mode the driver ops chose for it.
+-- trip, the service day, the run's stops (JSON) and the vehicle the route runs with, plus in manual mode the driver ops
+-- chose for it.
 getSharedRunSpec :: Maybe [Spec.TagGroup] -> Maybe SharedRunSpec
 getSharedRunSpec tagGroups = do
   routeCode <- Utils.getTag Tag.SHARED_RUN_ROUTE_CODE tagGroups
@@ -174,6 +175,7 @@ getSharedRunSpec tagGroups = do
         tripId,
         serviceDate,
         stops,
+        vehicleServiceTier = readMaybe . T.unpack =<< Utils.getTag Tag.SHARED_RUN_SERVICE_TIER tagGroups,
         driverMobileNumber = Utils.getTag Tag.SHARED_RUN_DRIVER_MOBILE tagGroups,
         driverMobileCountryCode = Utils.getTag Tag.SHARED_RUN_DRIVER_COUNTRY_CODE tagGroups
       }

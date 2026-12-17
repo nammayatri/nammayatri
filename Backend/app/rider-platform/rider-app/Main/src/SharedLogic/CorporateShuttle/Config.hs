@@ -3,6 +3,14 @@
 module SharedLogic.CorporateShuttle.Config
   ( getShuttleConfig,
     findShuttleConfig,
+    corpFeedKey,
+    Vehicles,
+    vehiclesOf,
+    getVehicles,
+    vehicleFor,
+    seatsOf,
+    vehicleSeats,
+    smallestVehicle,
     allowsAnyLocation,
     isPlannable,
     cityTimeDiff,
@@ -16,10 +24,12 @@ where
 import qualified Data.Aeson as A
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Aeson.Types as AT
+import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.PassOrganization as DPassOrganization
 import qualified Domain.Types.RiderConfig as DRC
+import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.ShuttleInterest as DShuttleInterest
 import qualified Environment
 import Kernel.Prelude
@@ -44,6 +54,39 @@ findShuttleConfig cityId = do
   forM (riderConfig >>= (.corporateShuttleConfig)) $ \cfg -> case Rules.configProblems cfg of
     [] -> pure cfg
     problems -> throwError (InvalidRequest ("rider_config.corporate_shuttle_config: " <> T.intercalate "; " problems))
+
+-- | The city's corporate shuttle GTFS feed in GIMS, corp_<city> (corp_chennai): its routes, stops and trips live there and
+-- nowhere else in the backend.
+corpFeedKey :: DMOC.MerchantOperatingCity -> Text
+corpFeedKey merchantOperatingCity = "corp_" <> T.toLower (show merchantOperatingCity.city)
+
+-- | The vehicles the city's routes run with (corporate_shuttle_config.vehicles), smallest first: each a ride-hailing
+-- service tier and its seats. A route runs with the smallest that seats its fullest trip unless ops chose another for it;
+-- its seats are sold and its run made with that tier. The config check wants at least one ('TripRules.configProblems').
+type Vehicles = NE.NonEmpty DRC.ShuttleVehicle
+
+vehiclesOf :: DRC.CorporateShuttleConfig -> Maybe Vehicles
+vehiclesOf cfg = NE.sortWith (.seats) <$> NE.nonEmpty (fromMaybe [] cfg.vehicles)
+
+getVehicles :: Id DMOC.MerchantOperatingCity -> Environment.Flow Vehicles
+getVehicles cityId = do
+  cfg <- getShuttleConfig cityId
+  vehiclesOf cfg & fromMaybeM (InvalidRequest "rider_config.corporate_shuttle_config.vehicles must name at least one vehicle")
+
+-- | The smallest vehicle that seats this many riders, else the largest.
+vehicleFor :: Vehicles -> Int -> DVST.ServiceTierType
+vehicleFor vehicles riders = (.serviceTier) (fromMaybe (NE.last vehicles) (find ((>= riders) . (.seats)) vehicles))
+
+-- | The seats of a vehicle the city runs with; Nothing for a tier it does not.
+seatsOf :: Vehicles -> DVST.ServiceTierType -> Maybe Int
+seatsOf vehicles tier = (.seats) <$> find ((== tier) . (.serviceTier)) vehicles
+
+-- | The seats of a trip's vehicle; the largest vehicle's for a trip with none yet, or one the city no longer lists.
+vehicleSeats :: Vehicles -> Maybe DVST.ServiceTierType -> Int
+vehicleSeats vehicles mbTier = fromMaybe (NE.last vehicles).seats (mbTier >>= seatsOf vehicles)
+
+smallestVehicle :: Vehicles -> DVST.ServiceTierType
+smallestVehicle = (.serviceTier) . NE.head
 
 -- | The company's stop mode, set by ops: True: its employees pick any location; False: one of its GIMS stops. A company
 -- without its own mode follows the city's allowNewStops (no city config: GIMS stops).

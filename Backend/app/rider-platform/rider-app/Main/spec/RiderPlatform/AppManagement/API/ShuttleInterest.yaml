@@ -1,5 +1,6 @@
 imports:
   UTCTime: Data.Time
+  ServiceTierType: Domain.Types.ServiceTierType
   DayOfWeek: Data.Time.Calendar
   TimeOfDay: Data.Time.LocalTime
   Person: Domain.Types.Person
@@ -49,7 +50,7 @@ types:
     # the base stops' human names, resolved from GIMS; none when GIMS has no name for the code (or GIMS was unreachable)
     morningStopName: "Maybe !Text"
     eveningStopName: "Maybe !Text"
-    vehiclePreference: "Maybe !Text" # the vehicle the rider prefers (AUTO, SEDAN or SUV), as ops set it; none: no preference
+    vehiclePreference: Maybe ServiceTierType # the vehicle the rider prefers, as they or ops set it; none: no preference. A hint for ops: the route decides
     # no trips from pausedFrom through pausedUntil (none: until they resume): the rider's own pause, or a leave ops set
     pausedFrom: Maybe Day
     pausedUntil: Maybe Day
@@ -118,12 +119,10 @@ types:
     stops: "[ShuttlePublishedStop]"
     trips: "[ShuttlePublishedTripInfo]" # its trips (on the asked day), from the published timetable
     passOrganizationId: Id PassOrganization
-    fareAmount: HighPrecMoney # seat fare for every forward stop pair
     shape: "[[Double]]" # the route along the roads, [lat, lon] points (the GTFS shape)
-    vehicle: "Maybe !Text" # the vehicle ops chose for the route (AUTO, SEDAN or SUV); none: the planner's
+    vehicle: ServiceTierType # the vehicle the route runs with: the one ops set on the route in GIMS (its route tag, a service tier), else the planner's (the smallest of the city's shuttle vehicles that seats its fullest trip). Its seats are sold and its run made with that service tier
 
-  # The city's GTFS feed (corp_<city>), to load into the GIMS editor (new feed from a zip, or reload the feed). Also saves
-  # the routes' seat fares.
+  # The city's GTFS feed (corp_<city>), to load into the GIMS editor (new feed from a zip, or reload the feed).
   ShuttleRoutesPublishResp:
     fileName: "!Text" # <city>.corp_shuttle.gtfs.zip
     gtfsZipBase64: "!Text"
@@ -163,7 +162,7 @@ types:
     finalised: Bool # the session's cancellation window closed and its plan is fixed
 
   ShuttlePublishedRoutesResp:
-    feedKey: "Maybe !Text" # corp_<city>, or none when the city has no published corporate feed
+    feedKey: "Maybe !Text" # corp_<city>: the city's corporate feed in GIMS
     maxWalkMeters: Maybe Int # the furthest a rider should walk to a stop (planner.maxWalkMeters); a longer walk is one to look at
     routes: "[ShuttlePublishedRoute]"
     unserved: "[ShuttleUnservedRider]" # the base plan's riders it does not serve (in a slot, or at all), with why
@@ -180,11 +179,12 @@ types:
     reason: "!Text"
     detail: "!Text"
 
-  # One date and session's cancellation window and what the job did after it (the control centre's demo panel polls it).
+  # One date and session's cancellation window and what the job did after it (the control centre's session panel polls it).
+  # Nothing is kept for it: the window comes from the config and the base plan, the rest from the session's trips and plans.
   ShuttleSessionStatusResp:
     serviceDate: Day
     session: ShuttleSession
-    cutoff: Maybe UTCTime # when the session's cancellation window closes, from the job's current config
+    cutoff: Maybe UTCTime # when the session's cancellation window closes: showRideBeforeSec before its first departure; none while the base has no trip that day
     finalised: Bool # the window closed: FR and DR are made, waiting to be confirmed or confirmed
     confirmedPlan: "Maybe !Text" # FR or DR, once confirmed: the riders' routes are final
     confirmBy: Maybe UTCTime # when the default plan is confirmed by itself if ops have not confirmed one
@@ -194,6 +194,7 @@ types:
     cancelled: Int
     scheduled: Int # still on their base route
     confirmed: Int # on the session's final route and trip
+    runsPending: Int # confirmed trips whose run the driver platform has not acknowledged (0 once every run is made; the job retries, and a run it refuses stays here)
 
   # Recompute analysis (control centre): one date and session's subscribed riders, the interest forms' plan and the
   # plan recomputed for the riders still coming (the same recompute the finalise job runs), and each rider's time.
@@ -401,6 +402,7 @@ types:
     driverName: "!Text"
     driverMobileNumber: "!Text"
     officeTime: "!Text" # HH:MM at the office: arrival (morning) or departure (evening)
+    vehicle: ServiceTierType # the vehicle the run is made with (one the city's shuttles run with)
     stops: "[ShuttleManualStop]"
 
   ShuttleManualStop:
@@ -449,11 +451,11 @@ types:
     personId: Id Person
     note: Text
 
-  # Only the fields given change. vehicle: AUTO, SEDAN or SUV; clearVehicle: no preference any more. Times are HH:MM;
-  # days lower-case day names (monday, ...).
+  # Only the fields given change. vehicle: the rider's preferred vehicle, a service tier (a hint for ops: the route they
+  # ride decides the vehicle); clearVehicle: no preference any more. Times are HH:MM; days lower-case day names (monday, ...).
   ShuttlePreferenceEdit:
     personId: Id Person
-    vehicle: Maybe Text
+    vehicle: Maybe ServiceTierType
     clearVehicle: Maybe Bool
     pickupTime: Maybe Text
     dropTime: Maybe Text
@@ -464,24 +466,6 @@ types:
     fromDate: Day
     toDate: Day
     reason: Text
-
-  # Ops' edits to planned routes: each route's pickup stops in the order driven (a stop left out is taken off, its riders
-  # going to the nearest stop kept), a moved stop with its new position, and the vehicle chosen for the route. They are
-  # kept for the city and laid over every plan of it until changed; a route sent with no stops and no vehicle goes back to
-  # the planner's.
-  ShuttleRouteEditsReq:
-    edits: "[ShuttleRouteEdit]"
-    derive: "'HideSecrets"
-
-  ShuttleRouteEdit:
-    routeCode: Text
-    stops: "[ShuttleRouteEditStop]"
-    vehicle: Maybe Text
-
-  ShuttleRouteEditStop:
-    stopCode: Text
-    lat: Maybe Double # with lon: where the stop is moved to
-    lon: Maybe Double
 
   # Ops' changes to one date and session's rides (control centre, Rides view), applied together under the session's lock.
   # absent: riders not coming (their trip is cancelled); noShow: riders who did not turn up at their stop; reschedules: a
@@ -674,17 +658,6 @@ apis:
         - to: Day
       response:
         type: ShuttleHistoryResp
-  - POST:
-      endpoint: /session/window
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.routes.write
-      mandatoryQuery:
-        - serviceDate: Day
-        - session: ShuttleSession
-        - minutes: Int # the session's cancellation window closes this many minutes from now (it opens at once)
-      response:
-        type: APISuccess
   - GET:
       endpoint: /stopRequests
       auth: ApiAuthV2
@@ -745,15 +718,6 @@ apis:
         capability: corporate-shuttle.routes.write
       request:
         type: ShuttleRequestDecisionsReq
-      response:
-        type: APISuccess
-  - POST:
-      endpoint: /publishedRoutes/withEdits
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.routes.write
-      request:
-        type: ShuttleRouteEditsReq
       response:
         type: APISuccess
   - POST:

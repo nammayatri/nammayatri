@@ -304,9 +304,9 @@ data CorporateShuttleConfig = CorporateShuttleConfig
     nearestStopsCount :: Kernel.Prelude.Int,
     planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
     requireSubscription :: Kernel.Prelude.Bool,
-    seatsPerShuttle :: Kernel.Prelude.Int,
     showRideBeforeSec :: Kernel.Prelude.Int,
-    stopSnapMeters :: Kernel.Prelude.Int
+    stopSnapMeters :: Kernel.Prelude.Int,
+    vehicles :: Kernel.Prelude.Maybe [Domain.Types.RiderConfig.ShuttleVehicle]
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
@@ -358,24 +358,22 @@ data ServiceTierSource
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data ShuttlePlannerConfig = ShuttlePlannerConfig
-  { autoSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    bufferMaxMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+  { bufferMaxMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     bufferWarnMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     defaultPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     endStopDetourSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    isolatedMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxPickupShiftMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxRideMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     mergeStopsMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    minRidersPerAuto :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    minRidersPerShuttle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersToRun :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     slotGapMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     testMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+
+data ShuttleVehicle = ShuttleVehicle {minRiders :: Kernel.Prelude.Int, seats :: Kernel.Prelude.Int, serviceTier :: Domain.Types.ServiceTierType.ServiceTierType}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data SpecialVehicleNotificationConfig = SpecialVehicleNotificationConfig {notificationMessage :: Kernel.Prelude.Text, notificationTitle :: Kernel.Prelude.Text, vehicleNo :: Kernel.Prelude.Text}

@@ -6,6 +6,7 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Time
 import qualified Data.Time.Calendar
 import qualified Data.Time.LocalTime
+import qualified Domain.Types.ServiceTierType
 import qualified Domain.Types.ShuttleInterest
 import qualified Domain.Types.ShuttleTrip
 import qualified Domain.Types.TranslationKey
@@ -62,13 +63,14 @@ data ShuttleInterestDetails = ShuttleInterestDetails
     submittedAt :: Kernel.Prelude.UTCTime,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
     updatedAt :: Kernel.Prelude.UTCTime,
-    vehiclePreference :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    vehiclePreference :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleInterestReq = ShuttleInterestReq
-  { daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
+  { anyVehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
     dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
     homeDrop :: Kernel.Prelude.Maybe ShuttlePlaceReq,
     homePickup :: ShuttlePlaceReq,
@@ -76,7 +78,7 @@ data ShuttleInterestReq = ShuttleInterestReq
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
     startDate :: Kernel.Prelude.Maybe Data.Time.Day,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
-    vehiclePreference :: Kernel.Prelude.Maybe ShuttleVehicleChoice
+    vehiclePreference :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -224,12 +226,4 @@ data ShuttleTripResp = ShuttleTripResp
 
 data ShuttleUpcomingTripsResp = ShuttleUpcomingTripsResp {trips :: [ShuttleTripResp]}
   deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data ShuttleVehicleChoice
-  = ANY
-  | AUTO
-  | SEDAN
-  | SUV
-  deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

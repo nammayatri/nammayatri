@@ -1,7 +1,7 @@
 -- | Corporate shuttle planning: what the route planner (the shuttle-route-planner library,
 -- Lib.ShuttleRoutePlanner.RoutePlanner, where every algorithm is) needs from outside, for any city:
 --
---   config       the city's rider_config.corporateShuttleConfig, the only config the planner goes by (seatsPerShuttle and
+--   config       the city's rider_config.corporateShuttleConfig, the only config the planner goes by (its vehicles and
 --                its planner block: the base routes and each session's FR and DR)
 --   maps         Google's routes, with the traffic, and walks for the base plan (getRouteAtDeparture); the city's OSRM for the
 --                roads themselves and whenever Google cannot answer. Nothing is known about a city in code
@@ -68,19 +68,19 @@ import qualified Tools.Maps as Maps
 
 -- Config ---------------------------------------------------------------------------------------------------------------
 
--- | What the planner goes by, from the city's corporateShuttleConfig: its seats, and its optional planner block (a value
--- the block leaves out is the library's default).
+-- | What the planner goes by, from the city's corporateShuttleConfig: its vehicles (the largest is the shuttle the planner
+-- fills, the smallest the auto it fills with who is left), and its optional planner block (a value the block leaves out
+-- is the library's default).
 plannerConfigOf :: DRC.CorporateShuttleConfig -> RP.PlannerConfig
 plannerConfigOf cfg =
   RP.PlannerConfig
-    { seats = cfg.seatsPerShuttle,
-      minSeats = from (.minRidersPerShuttle) d.minSeats,
+    { seats = maybe d.seats (.seats) largest,
+      minSeats = maybe d.minSeats (.minRiders) largest,
       walkMeters = maybe d.walkMeters fromIntegral (cfg.planner >>= (.maxWalkMeters)),
       maxRideSecs = maybe d.maxRideSecs ((* 60) . fromIntegral) (cfg.planner >>= (.maxRideMinutes)),
       stopSecs = maybe d.stopSecs fromIntegral (cfg.planner >>= (.stopWaitSec)),
-      autoSeats = from (.autoSeats) d.autoSeats,
-      autoMinSeats = from (.minRidersPerAuto) d.autoMinSeats,
-      fare = from (.seatFare) d.fare,
+      autoSeats = maybe d.autoSeats (.seats) smallest,
+      autoMinSeats = maybe d.autoMinSeats (.minRiders) smallest,
       rules =
         d.rules
           { RP.slotGapMinutes = from (.slotGapMinutes) d.rules.slotGapMinutes,
@@ -90,6 +90,9 @@ plannerConfigOf cfg =
     }
   where
     d = RP.defaultPlannerConfig
+    vehicles = sortOn (.seats) (fromMaybe [] cfg.vehicles)
+    smallest = listToMaybe vehicles
+    largest = listToMaybe (reverse vehicles)
     from :: (DRC.ShuttlePlannerConfig -> Maybe a) -> a -> a
     from field whenLeftOut = fromMaybe whenLeftOut (cfg.planner >>= field)
 
@@ -120,9 +123,6 @@ plannerProblems cfg =
   ["planner.maxWalkMeters must be from 50 to 2000" | p.walkMeters < 50 || p.walkMeters > 2000]
     <> ["planner.maxRideMinutes must be positive" | p.maxRideSecs <= 0]
     <> ["planner.stopWaitSec must be from 0 to 600" | p.stopSecs < 0 || p.stopSecs > 600]
-    <> ["planner.minRidersPerShuttle must be at least 1" | p.minSeats < 1]
-    <> ["planner.minRidersPerAuto must be from 1 to planner.autoSeats" | p.autoMinSeats < 1 || p.autoMinSeats > p.autoSeats]
-    <> ["planner.seatFare must be positive" | p.fare <= 0]
     <> ["planner.slotGapMinutes must be at least 30" | p.rules.slotGapMinutes < 30]
     <> ["planner.mergeStopsMeters must not be negative" | p.rules.mergeMeters < 0]
     <> ["planner.endStopDetourSec must not be negative" | p.rules.endDetourSecs < 0]

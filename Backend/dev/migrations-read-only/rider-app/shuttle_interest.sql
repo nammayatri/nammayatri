@@ -75,3 +75,11 @@ ALTER TABLE atlas_app.shuttle_interest ADD COLUMN vehicle_preference text ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN start_date date ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN morning_ops_stop_code text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN morning_ops_route_id text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN evening_ops_stop_code text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN evening_ops_route_id text ;

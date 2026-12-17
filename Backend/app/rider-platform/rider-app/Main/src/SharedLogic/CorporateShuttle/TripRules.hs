@@ -25,6 +25,7 @@ module SharedLogic.CorporateShuttle.TripRules
   )
 where
 
+import Data.Containers.ListUtils (nubOrd)
 import Data.Time (Day, addUTCTime)
 import qualified Data.Time as DT
 import qualified Domain.Types.RiderConfig as DRC
@@ -40,10 +41,15 @@ configProblems cfg =
   ["showRideBeforeSec must be positive" | cfg.showRideBeforeSec <= 0]
     <> ["changeWindowSec must not be negative" | cfg.changeWindowSec < 0]
     <> ["driverDetailsBeforeSec must not be negative" | cfg.driverDetailsBeforeSec < 0]
-    <> ["seatsPerShuttle must be at least 1" | cfg.seatsPerShuttle < 1]
     <> ["changeWindowSec must not be more than showRideBeforeSec" | cfg.changeWindowSec > cfg.showRideBeforeSec]
     <> ["confirmBeforeSec must be from 0 to showRideBeforeSec" | Just secs <- [cfg.confirmBeforeSec], secs < 0 || secs > cfg.showRideBeforeSec]
+    <> ["vehicles must name at least one vehicle (a service tier and its seats)" | null vehicles]
+    <> ["vehicles: every vehicle seats at least 1" | any ((< 1) . (.seats)) vehicles]
+    <> ["vehicles: a service tier is named twice" | length (nubOrd (map (.serviceTier) vehicles)) /= length vehicles]
+    <> ["vehicles: every vehicle runs with at least 1 rider and no more than its seats" | any (\v -> v.minRiders < 1 || v.minRiders > v.seats) vehicles]
     <> plannerProblems cfg
+  where
+    vehicles = fromMaybe [] cfg.vehicles
 
 before :: Int -> UTCTime -> UTCTime
 before secs = addUTCTime (negate (fromIntegral secs))
@@ -77,9 +83,9 @@ changeOpen cfg now boarding = now < changeWindowClosesAt cfg boarding
 driverDetailsDue :: DRC.CorporateShuttleConfig -> UTCTime -> UTCTime -> Bool
 driverDetailsDue cfg now boarding = driverDetailsFrom cfg boarding <= now
 
--- | Seats left on a trip with this many riders.
-freeSeats :: DRC.CorporateShuttleConfig -> Int -> Int
-freeSeats cfg riders = max 0 (cfg.seatsPerShuttle - riders)
+-- | Seats left on a trip of a vehicle with this many seats and this many riders.
+freeSeats :: Int -> Int -> Int
+freeSeats seats riders = max 0 (seats - riders)
 
 -- | Whether the rider paused the shuttle on this (local) date: from pausedFrom through pausedUntil, or from pausedFrom on
 -- when no end was given.

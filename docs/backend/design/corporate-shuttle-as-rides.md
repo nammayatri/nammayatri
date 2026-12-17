@@ -73,6 +73,34 @@ read from the run key, never mapped under the seat. Stop progress
 is kept once under the run's BPP ride (`stop_information.rideId = cast bppRideId`), which the booking
 status API reads for a seat.
 
+## The route's vehicle
+
+A route runs with one vehicle, and the route decides it: the one ops set on the route in GIMS (its route tag, a
+service tier, read back with the base), else the planner's, the smallest of the city's shuttle vehicles that seats its fullest
+trip (`routeTier`). The vehicles a city's routes may run with are `corporate_shuttle_config.vehicles`, each a
+ride-hailing service tier and its seats; nothing in code names a tier. A rider's own vehicle preference on the
+interest form is a hint for ops, nothing more. The vehicle
+is a ride-hailing service tier and travels with the trip: every trip row of the route carries it (the seat's quote
+and booking are made with it), the first seat's init names it on the run spec (tag `SHARED_RUN_SERVICE_TIER`),
+and the BPP makes the run with the city's SharedRoute fare product of that tier, so the run's tier, capacity and
+fare follow the route. A city has one SharedRoute fare product per vehicle its routes may run with; a run named
+for a vehicle the city has no product for is refused. Nothing FRFS is involved: routes, stops and trips live in
+GIMS under the feed `corp_<city>`, fares in the fare products.
+
+## Where the shuttle's state lives
+
+Facts live in rows, Redis holds locks and caches. A rider's trip for a date and session is their search request, quote
+and booking (`SharedLogic/CorporateShuttle/Trips.hs`): its route, trip, stop, times and vehicle, its status, the plan it
+was confirmed on (in the trip id), a no-show (a cancellation with reason `NO_SHOW`, the customer at fault). While a
+session is open the rows are where its riders ride: a rider's reschedule and ops moving someone for the day are written
+on the row, and the planner keeps each rider there while a trip serves it; a form change resets the rider's open rows so
+the plan places them afresh. Ops' hand placement of a rider is on their interest row (`morningOpsRouteId` and the like),
+ops' route edits in GIMS itself: stops in its editor, the vehicle as the route's tag. The fixed plan of a session is its confirmed rows, with Redis keeping the plan
+object (shapes, metrics) while the session lives and rebuilding it from the rows otherwise. A session's window and
+confirm-by time are computed from the config and the base plan, never stored. What remains in Redis: the planner's
+caches (plans, trial plans, road lines, maps results), the GIMS base copy with its road lines, the draft the feed was
+published from, the crew ops named per trip, and locks.
+
 ## Fares
 
 One fare policy, the `SharedRoute` fare product's, with a `SharedRouteDetails` detail beside the progressive,

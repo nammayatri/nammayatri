@@ -83,7 +83,6 @@ RiderConfig:
       showRideBeforeSec: Int # X: the ride card shows from this long before boarding; the session's plan is fixed this long before its first departure
       driverDetailsBeforeSec: Int # K: the driver and vehicle from the ticket booking show from this long before boarding
       changeWindowSec: Int # Y: cancel and reschedule close this long before boarding (at most showRideBeforeSec); tickets are issued after it
-      seatsPerShuttle: Int # riders one shuttle carries: the planner fills to it, and reschedule offers a trip only below it
       requireSubscription: Bool # true: only riders with a subscription covering the date are planned; false: the interest form alone confirms the rider
       bannerEnabled: Bool # show the corporate shuttle banner on the home screen (GET /shuttle/banner)
       bannerForUnverifiedRiders: Bool # also show it to riders without a verified work email, inviting them to verify it
@@ -92,19 +91,26 @@ RiderConfig:
       stopSnapMeters: Int # a location this close to a GIMS stop counts as at that stop
       nearestStopsCount: Int # how many nearby stops a rider away from every stop is offered
       confirmBeforeSec: Maybe Int # 7200: a session ops have not confirmed on FR or DR by this long before its first departure is confirmed on planner.defaultPlan (at most showRideBeforeSec)
+      # the vehicles its routes run with (at least one): the planner fills the largest as its shuttle and the smallest as
+      # the auto for who is left, gives a route the smallest that seats its fullest trip unless ops chose another, and
+      # reschedule offers a trip while its vehicle has a seat free; a route's seats are sold and its run made with its
+      # vehicle's service tier (the driver platform has a SharedRoute fare product per tier)
+      vehicles: "Maybe [ShuttleVehicle]"
       planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
+    # Corporate shuttle: a vehicle its routes run with: a ride-hailing service tier, the riders it seats and the fewest it
+    # runs with.
+    ShuttleVehicle:
+      derive: "Eq"
+      serviceTier: ServiceTierType
+      seats: Int
+      minRiders: Int
     # Corporate shuttle: what the route planner goes by, for the base routes (the next time they are planned and saved) and
     # for each session's fixed (FR) and dynamic (DR) routes once its cancellation window closes.
     ShuttlePlannerConfig:
       derive: "Eq"
       maxWalkMeters: Maybe Int # 500: the furthest anyone walks to their pickup point
-      isolatedMeters: Maybe Int # not used any more (everyone gets a route); kept for the configs that have it
       maxRideMinutes: Maybe Int # 40: the longest a route takes from its first stop to the office, or from it to the last
       stopWaitSec: Maybe Int # 60: how long the shuttle waits at each stop
-      minRidersPerShuttle: Maybe Int # 4: the fewest riders a shuttle runs with
-      autoSeats: Maybe Int # 3: riders one auto carries
-      minRidersPerAuto: Maybe Int # 2: the fewest riders an auto runs with
-      seatFare: Maybe HighPrecMoney # 40: the seat fare of every route
       defaultPlan: Maybe Text # FR: the plan (FR or DR) a session is confirmed on when ops have not chosen one by confirmBeforeSec
       minRidersToRun: Maybe Int # 1: FR: a route left with fewer riders than this is not run that session
       maxPickupShiftMinutes: Maybe Int # 15: DR: how far a rider's pickup time may move from the base plan's

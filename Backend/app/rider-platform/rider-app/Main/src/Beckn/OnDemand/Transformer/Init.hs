@@ -180,6 +180,7 @@ mkSharedRunTagGroup spec =
         Tags.mkTag Tags.SHARED_RUN_SERVICE_DATE (Just (show spec.serviceDate)),
         Tags.mkTag Tags.SHARED_RUN_STOPS (Just (Data.Text.Encoding.decodeUtf8 (Data.ByteString.Lazy.toStrict (Data.Aeson.encode spec.stops))))
       ]
+        <> maybeToList (Tags.mkOptionalTag Tags.SHARED_RUN_SERVICE_TIER (show <$> spec.vehicleServiceTier))
         <> maybeToList (Tags.mkOptionalTag Tags.SHARED_RUN_DRIVER_MOBILE spec.driverMobileNumber)
         <> maybeToList (Tags.mkOptionalTag Tags.SHARED_RUN_DRIVER_COUNTRY_CODE spec.driverMobileCountryCode)
     )
