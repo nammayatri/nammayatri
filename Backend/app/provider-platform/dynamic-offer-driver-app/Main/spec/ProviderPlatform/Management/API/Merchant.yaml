@@ -38,6 +38,7 @@ imports:
   TollAPIEntity: Dashboard.Common.Merchant
   Toll: Toll.Domain.Types.Toll
   ServiceNames: Dashboard.Common.Merchant
+  Currency: Kernel.Types.Common
   Vector: Data.Vector
   ConfigFailoverReq: Dashboard.Common.Merchant
   ConfigNames: Dashboard.Common.Merchant
@@ -849,6 +850,7 @@ types:
     - driverCoolOffPeriod: Maybe Seconds
     - rideEvidenceConfig: Maybe RideEvidenceConfigItem
     - manualTollChargeConfig: Maybe ManualTollChargeConfigItem
+    - currency: Maybe Currency
     - createdAt: UTCTime
     - updatedAt: UTCTime
   MerchantCommonConfigUpdateReq:

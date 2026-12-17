@@ -627,6 +627,7 @@ data MerchantCommonConfigRes = MerchantCommonConfigRes
     driverCoolOffPeriod :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     rideEvidenceConfig :: Kernel.Prelude.Maybe RideEvidenceConfigItem,
     manualTollChargeConfig :: Kernel.Prelude.Maybe ManualTollChargeConfigItem,
+    currency :: Kernel.Prelude.Maybe Kernel.Types.Common.Currency,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }
