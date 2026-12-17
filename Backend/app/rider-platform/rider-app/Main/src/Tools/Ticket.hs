@@ -17,6 +17,7 @@ module Tools.Ticket
     updateSosTicket,
     createSosTicket,
     getRideEndFeedbackChannelId,
+    findXyneSpacesCfg,
     updateTicket,
     updateTicketOnService,
     updateTicketStatus,
@@ -38,7 +39,7 @@ import qualified Kernel.External.Ticket.Interface as TI
 import qualified Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Ticket.Interface.Types as UpdateTicketReq (UpdateTicketReq (..))
 import qualified Kernel.External.Ticket.Types as TicketTypes
-import qualified Kernel.External.Ticket.XyneSpaces.Config as Fields
+import qualified Kernel.External.Ticket.XyneSpaces.Config as XyneSpaces
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -183,18 +184,23 @@ resolveXyneSosTarget merchantId mocId = do
 -- one. 'Nothing' (no Xyne config, no such channel, or a failed lookup) leaves
 -- the ticket in the city's usual channel, so this never fails the caller.
 getRideEndFeedbackChannelId :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> m (Maybe Text)
-getRideEndFeedbackChannelId merchantId mocId = do
+getRideEndFeedbackChannelId merchantId mocId = (>>= (.rideEndFeedbackChannelId)) <$> findXyneSpacesCfg merchantId mocId
+
+-- | The city's Xyne config, for optional ticket routing. A failed lookup is
+-- logged and read as no config, so it never fails the ticket.
+findXyneSpacesCfg :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> m (Maybe XyneSpaces.XyneSpacesCfg)
+findXyneSpacesCfg merchantId mocId = do
   result <-
-    withTryCatch "getRideEndFeedbackChannelId" $
+    withTryCatch "findXyneSpacesCfg" $
       getOneConfig
         (MerchantServiceConfigDimensions {merchantOperatingCityId = mocId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.IssueTicketService TicketTypes.XyneSpaces)})
         Nothing
   case result of
     Right mbXyneServiceConfig -> pure $ case mbXyneServiceConfig <&> (.serviceConfig) of
-      Just (DMSC.IssueTicketServiceConfig (Ticket.XyneSpacesConfig cfg)) -> cfg.rideEndFeedbackChannelId
+      Just (DMSC.IssueTicketServiceConfig (Ticket.XyneSpacesConfig cfg)) -> Just cfg
       _ -> Nothing
     Left err -> do
-      logError $ "getRideEndFeedbackChannelId failed mocId=" <> mocId.getId <> " err=" <> show err
+      logError $ "findXyneSpacesCfg failed mocId=" <> mocId.getId <> " err=" <> show err
       pure Nothing
 
 -- | Update a ticket on a specific configured provider, bypassing the
