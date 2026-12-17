@@ -31,6 +31,7 @@ import Kernel.Prelude hiding (try)
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified SharedLogic.Offer as SOffer
 import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -184,7 +185,7 @@ generatePDFFromHTML htmlPath pdfPath = do
       return False
 
 -- | Calculate total amount from bookings
--- | Calculate total amount from actual ride computed prices
+-- | Calculate total amount from what the rider paid for each ride: the price after its offer, else its computed price
 calculateTotalAmount :: [DBAPI.BookingAPIEntity] -> Maybe HighPrecMoney
 calculateTotalAmount bookings =
   -- The booking deposit is refunded when the ride completes, so it is not part of what the rider paid.
@@ -196,7 +197,11 @@ calculateTotalAmount bookings =
       let completedRide = filter (\ride -> ride.status == DRide.COMPLETED) booking.rideList
       ride <- listToMaybe completedRide
       computedPrice <- ride.computedPrice
-      return $ fromIntegral computedPrice
+      return $ maybe (fromIntegral computedPrice) getHighPrecMoney (ridePostOfferAmount ride)
+
+-- | The price of a ride with an offer after the offer, as the ride's receipt in the app shows it.
+ridePostOfferAmount :: Fields.RideAPIEntity -> Maybe HighPrecMoney
+ridePostOfferAmount ride = (.totalPostOfferAmountV2.amount) <$> ride.selectedOffers
 
 -- | Convert UTC time to IST (UTC+5:30) by adding 5 hours 30 minutes
 -- This follows the same pattern as showTimeIst in GWLink.hs
@@ -304,7 +309,7 @@ generateRideCard booking =
 
       -- Ride details - use actual computedPrice from ride (not estimated fare)
       price = fromMaybe booking.estimatedTotalFareWithCurrency (mbRide >>= (.computedPriceWithCurrency))
-      amount = highPrecMoneyToText (roundAmountByCurrency price.currency price.amount)
+      amount = highPrecMoneyToText (roundAmountByCurrency price.currency (fromMaybe price.amount (mbRide >>= ridePostOfferAmount)))
       driverName = maybe "N/A" (.driverName) mbRide
       vehicleNumber = maybe "N/A" (.vehicleNumber) mbRide
       rideId = maybe (T.take 10 $ getId booking.id) (.shortRideId.getShortId) mbRide
