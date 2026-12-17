@@ -32,6 +32,7 @@ data SavedReqLocation = SavedReqLocation
     lon :: Kernel.Prelude.Double,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
+    notifyOnce :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     placeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     preferredServiceTierType :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
     recurrenceRuleDays :: Kernel.Prelude.Maybe [Kernel.Prelude.Int],

@@ -35,10 +35,10 @@ countBusRouteByRiderId perId = findAllWithKV [Se.And [Se.Is BeamSRL.riderId $ Se
 deleteBusRouteByRiderIdAndTag :: (MonadFlow m, EsqDBFlow m r) => Id Person -> Text -> m ()
 deleteBusRouteByRiderIdAndTag perId favTag = deleteWithKV [Se.And [Se.Is BeamSRL.riderId (Se.Eq (getId perId)), Se.Is BeamSRL.tag (Se.Eq favTag), busRouteOnly]]
 
-updateFavouriteBusDetails :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> Text -> Double -> Double -> Text -> [Int] -> Maybe Int -> Int -> UTCTime -> m ()
-updateFavouriteBusDetails locId stopCode stopLat stopLon reminderTime days windowMins version now =
+updateFavouriteBusDetails :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> Text -> Double -> Double -> Text -> [Int] -> Maybe Int -> Bool -> Int -> UTCTime -> m ()
+updateFavouriteBusDetails locId stopCode stopLat stopLon reminderTime days windowMins once version now =
   updateWithKV
-    [Se.Set BeamSRL.fromStopCode (Just stopCode), Se.Set BeamSRL.lat stopLat, Se.Set BeamSRL.lon stopLon, Se.Set BeamSRL.reminderTime (Just reminderTime), Se.Set BeamSRL.recurrenceRuleDays (Just days), Se.Set BeamSRL.reminderWindowMins windowMins, Se.Set BeamSRL.reminderScheduleVersion (Just version), Se.Set BeamSRL.updatedAt now]
+    [Se.Set BeamSRL.fromStopCode (Just stopCode), Se.Set BeamSRL.lat stopLat, Se.Set BeamSRL.lon stopLon, Se.Set BeamSRL.reminderTime (Just reminderTime), Se.Set BeamSRL.recurrenceRuleDays (Just days), Se.Set BeamSRL.reminderWindowMins windowMins, Se.Set BeamSRL.notifyOnce (Just once), Se.Set BeamSRL.reminderScheduleVersion (Just version), Se.Set BeamSRL.updatedAt now]
     [Se.Is BeamSRL.id $ Se.Eq (getId locId)]
 
 updateRiderGeoHash :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> Text -> UTCTime -> m ()
