@@ -126,6 +126,41 @@ findActiveByUserId userId now =
         ]
     ]
 
+-- | Active UCMs (enabled and validTill >= now) for many users in one query.
+-- Used by bulk assign to check campaign slots for a whole chunk without per-driver reads.
+findActiveByUserIds ::
+  (BeamFlow m r) =>
+  [Id Common.Person] ->
+  UTCTime ->
+  m [DUCM.UserCohortMapping]
+findActiveByUserIds userIds now
+  | null userIds = pure []
+  | otherwise =
+    findAllWithKV
+      [ Se.And
+          [ Se.Is Beam.userId $ Se.In (map getId userIds),
+            Se.Is Beam.enabled $ Se.Eq True,
+            Se.Is Beam.validTill $ Se.GreaterThanOrEq now
+          ]
+      ]
+
+-- | Every UCM row (any state) for these drivers and campaigns, in one query. Bulk assign uses it to know
+-- which (driver, campaign) pairs already exist, since a duplicate insert is a no-op.
+findByUserIdsAndCohortMappingIds ::
+  (BeamFlow m r) =>
+  [Id Common.Person] ->
+  [Id DCJM.CohortJourneyMapping] ->
+  m [DUCM.UserCohortMapping]
+findByUserIdsAndCohortMappingIds userIds cohortMappingIds
+  | null userIds || null cohortMappingIds = pure []
+  | otherwise =
+    findAllWithKV
+      [ Se.And
+          [ Se.Is Beam.userId $ Se.In (map getId userIds),
+            Se.Is Beam.cohortMappingId $ Se.In (map getId cohortMappingIds)
+          ]
+      ]
+
 findActiveUserIdsByCohortMappingIdAfter ::
   (BeamFlow m r) =>
   Id DCJM.CohortJourneyMapping ->

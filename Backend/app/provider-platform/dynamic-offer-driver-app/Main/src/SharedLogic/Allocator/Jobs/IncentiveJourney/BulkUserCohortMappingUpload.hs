@@ -24,6 +24,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Time (defaultTimeLocale, parseTimeM)
 import qualified Data.Vector as V
 import qualified Domain.Action.UI.DriverAreaPreference as DAreaPref
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -31,12 +32,21 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.IncentiveJourney as IJ
+import qualified Lib.IncentiveJourney.CampaignSync as CampaignSync
+import qualified Lib.IncentiveJourney.Domain.Types.AutoApplyCohortMapping as DAuto
 import qualified Lib.IncentiveJourney.Domain.Types.BulkUserCohortMappingRun as DBulkRun
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.Common as Common
+import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as DIJ
+import qualified Lib.IncentiveJourney.Domain.Types.UserCohortMapping as DUCM
+import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
+import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
+import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as CQJourney
+import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourneyMilestone as CQMilestone
 import qualified Lib.IncentiveJourney.Storage.Queries.BulkUserCohortMappingRunExtra as QBulkRunExtra
+import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMappingExtra as QUCMExtra
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
@@ -227,7 +237,7 @@ processChunk jobId jobData = do
         when (null chunk) $
           logInfo $ "BulkUserCohortMappingUpload: no rows left at offset=" <> show offset <> " total=" <> show total
         safeUpdateProgress runId DBulkRun.Running offset (Just total) 0 0 (Just jobId.getId) Nothing
-        (processedCount, skipped, distinctUserIds) <- processAssignRows chunk
+        (processedCount, skipped, distinctUserIds) <- processAssignRows (cast jobData.merchantId) jobData.merchantOperatingCityId chunk
         pure (total, processedCount, skipped, distinctUserIds)
       OpUnassign -> do
         rows <- parseUnassignCsvOrThrow csvText
@@ -283,36 +293,239 @@ processChunk jobId jobData = do
           <> show skipped
       pure Complete
 
+-- | A well-formed assign CSV row.
+data ParsedAssign = ParsedAssign
+  { pUser :: Id Common.Person,
+    pCjmId :: Id DCJM.CohortJourneyMapping,
+    pEnabled :: Bool,
+    pValidTill :: UTCTime
+  }
+
+parseAssignRow :: AssignCSVRow -> Maybe ParsedAssign
+parseAssignRow row = do
+  userIdText <- parseId row.userId
+  cohortMappingIdText <- parseId row.cohortMappingId
+  validTill <- parseValidTill row.validTill
+  enabled <- parseBool row.enabled
+  pure
+    ParsedAssign
+      { pUser = Id userIdText,
+        pCjmId = Id cohortMappingIdText,
+        pEnabled = enabled,
+        pValidTill = validTill
+      }
+
+-- | A target campaign that needs the one-live-MG-campaign check (controlFeatures and/or NetOff).
+data MgTarget = MgTarget
+  { cjm :: DCJM.CohortJourneyMapping,
+    netOff :: Bool
+  }
+
 processAssignRows ::
   (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  Id Common.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
   [AssignCSVRow] ->
   m (Int, Int, [Id Common.Person])
-processAssignRows chunk = do
-  rowResults <- forM chunk $ \row ->
-    case ( parseId row.userId,
-           parseId row.cohortMappingId,
-           parseValidTill row.validTill,
-           parseBool row.enabled
-         ) of
-      (Just userIdText, Just cohortMappingIdText, Just validTill, Just enabled) -> do
-        let cjmId = Id cohortMappingIdText :: Id DCJM.CohortJourneyMapping
-        insertedUserId <-
-          QUCMExtra.insertUserCohortMappingIgnoringConflict
-            (Id userIdText)
-            cjmId
-            enabled
-            validTill
-        pure (Just (Id userIdText), (cjmId,enabled,) <$> insertedUserId)
-      _ -> pure (Nothing, Nothing)
-  let parsedUserIds = mapMaybe fst rowResults
-      inserted = mapMaybe snd rowResults
+processAssignRows merchantId merchantOpCityId chunk = do
+  let parsedRows = mapMaybe parseAssignRow chunk
+  -- Read once, before any insert of this chunk (Nothing when no row needs the MG check).
+  mbCheck <- prepareMgSlotCheck merchantId merchantOpCityId parsedRows
+  let insertAll acc [] = pure acc
+      insertAll (insertedAcc, droppedAcc, occupants) (row : rest) = do
+        let mbChecked = do
+              check <- mbCheck
+              target <- checkedTarget check row
+              pure (check, target)
+            mbConflict = do
+              (check, target) <- mbChecked
+              CampaignSync.findMgSlotConflict check.mscLocalNow target.cjm target.netOff (M.findWithDefault [] row.pUser occupants)
+        case mbConflict of
+          Just conflict -> insertAll (insertedAcc, (row, conflict) : droppedAcc, occupants) rest
+          Nothing -> do
+            mbInsertedUser <-
+              QUCMExtra.insertUserCohortMappingIgnoringConflict
+                row.pUser
+                row.pCjmId
+                row.pEnabled
+                row.pValidTill
+            -- A row takes the driver's MG slot only when it really creates a new (driver, campaign) row. With KV
+            -- the insert call returns normally even for a duplicate, so the pairs that already exist (read
+            -- before the inserts) are checked here: an existing, e.g. disabled, row makes the insert a no-op
+            -- and must not block the driver's later rows.
+            let occupants' = case (mbInsertedUser, mbChecked) of
+                  (Just _, Just (check, target))
+                    | not (M.member (row.pUser, row.pCjmId) check.mscExistingPairs) ->
+                      M.insertWith (<>) row.pUser [mgSlotOccupantFor check target] occupants
+                  _ -> occupants
+                insertedAcc' = maybe insertedAcc (\u -> (row.pCjmId, row.pEnabled, u) : insertedAcc) mbInsertedUser
+            insertAll (insertedAcc', droppedAcc, occupants') rest
+  (insertedRev, droppedRev, _) <- insertAll ([], [], maybe M.empty (.mscOccupants) mbCheck) parsedRows
+  let inserted = reverse insertedRev
+      dropped = reverse droppedRev
+      parsedUserIds = map (.pUser) parsedRows
       insertedCount = length inserted
       skipped = length chunk - insertedCount
       distinctUserIds = List.nub parsedUserIds
       -- A CSV can mix campaigns: each campaign is loaded once for its newly joined drivers.
       joinedByCampaign = M.fromListWith (<>) [(cjmId, [cast userId]) | (cjmId, True, userId) <- inserted]
+  unless (null dropped) $
+    logWarning $
+      "BulkUserCohortMappingUpload: skipped "
+        <> show (length dropped)
+        <> " row(s) already in a live MG campaign; first: "
+        <> T.intercalate
+          "; "
+          [ row.pUser.getId <> " -> " <> row.pCjmId.getId <> " (" <> CampaignSync.slotConflictMessage conflict <> ")"
+            | (row, conflict) <- take 20 dropped
+          ]
   forM_ (M.toList joinedByCampaign) $ uncurry (DAreaPref.applyCampaignAreaPreference DCJM.Assigned)
   pure (insertedCount, skipped, distinctUserIds)
+
+-- | Everything the one-live-MG-campaign check needs for a chunk, read once before the chunk's inserts.
+data MgSlotCheck = MgSlotCheck
+  { mscLocalNow :: UTCTime,
+    mscTargets :: M.Map (Id DCJM.CohortJourneyMapping) MgTarget,
+    mscJourneyTypeOf :: DCJM.CohortJourneyMapping -> DIJ.IncentiveJourneyType,
+    -- | Campaigns each driver is already in (active UCMs, plus city-wide auto-apply campaigns).
+    mscOccupants :: M.Map (Id Common.Person) [CampaignSync.SlotOccupant],
+    -- | (driver, campaign) pairs that already have a UCM row in any state. Inserting such a pair is a no-op.
+    mscExistingPairs :: M.Map (Id Common.Person, Id DCJM.CohortJourneyMapping) ()
+  }
+
+-- | The MG target of a row that has to be checked: an enabled, unexpired row for a controlFeatures / NetOff
+-- campaign. Other rows (not MG, disabled, already expired) are never restricted.
+checkedTarget :: MgSlotCheck -> ParsedAssign -> Maybe MgTarget
+checkedTarget check row =
+  case M.lookup row.pCjmId check.mscTargets of
+    Just target | row.pEnabled && row.pValidTill >= check.mscLocalNow -> Just target
+    _ -> Nothing
+
+-- | A row that was inserted for this target occupies the driver's slot for the rest of the chunk.
+-- The row is not read back; it is enabled and unexpired (see 'checkedTarget'), so it is live.
+mgSlotOccupantFor :: MgSlotCheck -> MgTarget -> CampaignSync.SlotOccupant
+mgSlotOccupantFor check target =
+  CampaignSync.SlotOccupant
+    { cohortJourneyMapping = target.cjm,
+      userCohortMapping = Nothing,
+      journeyType = check.mscJourneyTypeOf target.cjm,
+      netOff = target.netOff
+    }
+
+-- | Same rule as single assign (CampaignSync.findMgSlotConflict): a driver can be in only one live
+-- controlFeatures campaign and one live NetOff campaign. Rows that would break it are skipped. Non-MG
+-- campaigns are never restricted.
+--
+-- Set-based so bulk stays cheap: campaigns are resolved once per distinct id (cached), and for the whole
+-- chunk there is one UCM `IN` query and one CJM `IN` query (plus cached journey / milestone / auto-apply
+-- reads) — only when the chunk actually targets an MG campaign. Occupants are read here, before any insert.
+-- City-wide auto-apply campaigns (no vehicle category) count as occupants like single assign counts them;
+-- category-specific auto-apply rows would need each driver's vehicle, so they are not covered.
+prepareMgSlotCheck ::
+  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m) =>
+  Id Common.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  [ParsedAssign] ->
+  m (Maybe MgSlotCheck)
+prepareMgSlotCheck merchantId merchantOpCityId rows = do
+  targetEntries <- forM (List.nub (map (.pCjmId) rows)) $ \cjmId ->
+    CQAssignment.findCohortJourneyMappingById IJ.DriverActor cjmId >>= \case
+      Nothing -> pure Nothing
+      Just cjm -> do
+        milestones <- CQMilestone.findByJourneyId IJ.DriverActor cjm.journeyId
+        let netOff = CampaignSync.isNetOffCampaign cjm milestones
+        pure $
+          if Mg.cjmHasControlFeatures cjm || netOff
+            then Just (cjmId, MgTarget {cjm = cjm, netOff = netOff})
+            else Nothing
+  let targets = M.fromList (catMaybes targetEntries)
+      wantsCheck row = row.pEnabled && M.member row.pCjmId targets
+  if not (any wantsCheck rows)
+    then pure Nothing
+    else do
+      localNow <- SLJourney.localNowForPersonCity merchantOpCityId
+      let candidates = filter (\row -> wantsCheck row && row.pValidTill >= localNow) rows
+          candidateUsers = List.nub (map (.pUser) candidates)
+      if null candidates
+        then pure Nothing
+        else do
+          (ucms :: [DUCM.UserCohortMapping]) <- QUCMExtra.findActiveByUserIds candidateUsers localNow
+          otherCjms <- QCJMExtra.findByIds (List.nub (map (.cohortMappingId) ucms))
+          (existingRows :: [DUCM.UserCohortMapping]) <-
+            QUCMExtra.findByUserIdsAndCohortMappingIds candidateUsers (List.nub (map (.pCjmId) candidates))
+          (autoRows :: [DAuto.AutoApplyCohortMapping]) <-
+            CQAuto.findApplicableByMerchantAndCity IJ.DriverActor merchantId (cast merchantOpCityId) Nothing
+          -- (allowIfNoMapping, campaign, isNetOff) of the live city-wide Assigned auto-apply MG campaigns.
+          autoEntries <-
+            fmap catMaybes . forM autoRows $ \autoRow ->
+              CQAssignment.findCohortJourneyMappingById IJ.DriverActor autoRow.cohortJourneyMappingId >>= \case
+                Just autoCjm
+                  | autoCjm.enabled
+                      && autoCjm.merchantId == merchantId
+                      && autoCjm.merchantOperatingCityId == cast merchantOpCityId
+                      && fromMaybe DCJM.Assigned autoCjm.campaignUserLinkType /= DCJM.OptIn -> do
+                    autoMilestones <- CQMilestone.findByJourneyId IJ.DriverActor autoCjm.journeyId
+                    let autoNetOff = CampaignSync.isNetOffCampaign autoCjm autoMilestones
+                    pure $
+                      if Mg.cjmHasControlFeatures autoCjm || autoNetOff
+                        then Just (autoRow.allowIfNoMapping, autoCjm, autoNetOff)
+                        else Nothing
+                _ -> pure Nothing
+          journeys <-
+            CQJourney.findByIds IJ.DriverActor $
+              List.nub (map (.journeyId) (otherCjms <> map (.cjm) (M.elems targets) <> [c | (_, c, _) <- autoEntries]))
+          let journeyTypeById = M.fromList [(j.id, j.journeyType) | j <- journeys]
+              journeyTypeOf cjm = fromMaybe DIJ.Daily (M.lookup cjm.journeyId journeyTypeById)
+              anyNetOffTarget = any (\row -> maybe False (.netOff) (M.lookup row.pCjmId targets)) candidates
+          -- Occupant NetOff-ness is only read when a NetOff campaign is being assigned.
+          occupantNetOff <-
+            if anyNetOffTarget
+              then fmap M.fromList . forM otherCjms $ \cjm ->
+                (cjm.id,) . CampaignSync.isNetOffCampaign cjm <$> CQMilestone.findByJourneyId IJ.DriverActor cjm.journeyId
+              else pure M.empty
+          let otherCjmById = M.fromList [(cjm.id, cjm) | cjm <- otherCjms]
+              ucmOccupants =
+                M.fromListWith
+                  (<>)
+                  [ ( ucm.userId,
+                      [ CampaignSync.SlotOccupant
+                          { cohortJourneyMapping = cjm,
+                            userCohortMapping = Just ucm,
+                            journeyType = journeyTypeOf cjm,
+                            netOff = M.findWithDefault False cjm.id occupantNetOff
+                          }
+                      ]
+                    )
+                    | ucm <- ucms,
+                      Just cjm <- [M.lookup ucm.cohortMappingId otherCjmById]
+                  ]
+              -- allowIfNoMapping auto rows apply only while the driver has no active UCM (same as the membership read).
+              ucmCjmPairs = [(ucm, cjm) | ucm <- ucms, Just cjm <- [M.lookup ucm.cohortMappingId otherCjmById]]
+              driversWithActiveUcm =
+                M.fromList [(activeUcm.userId, ()) | (activeUcm, _) <- CQAssignment.filterOptInActive localNow ucmCjmPairs]
+              autoOccupantsFor user =
+                [ CampaignSync.SlotOccupant
+                    { cohortJourneyMapping = autoCjm,
+                      userCohortMapping = Nothing,
+                      journeyType = journeyTypeOf autoCjm,
+                      netOff = autoNetOff
+                    }
+                  | (allowIfNoMapping, autoCjm, autoNetOff) <- autoEntries,
+                    not allowIfNoMapping || not (M.member user driversWithActiveUcm)
+                ]
+              occupants =
+                if null autoEntries
+                  then ucmOccupants
+                  else List.foldl' (\m user -> M.insertWith (<>) user (autoOccupantsFor user) m) ucmOccupants candidateUsers
+          pure $
+            Just
+              MgSlotCheck
+                { mscLocalNow = localNow,
+                  mscTargets = targets,
+                  mscJourneyTypeOf = journeyTypeOf,
+                  mscOccupants = occupants,
+                  mscExistingPairs = M.fromList [((existing.userId, existing.cohortMappingId), ()) | existing <- existingRows]
+                }
 
 processUnassignRows ::
   ( BeamFlow m r,

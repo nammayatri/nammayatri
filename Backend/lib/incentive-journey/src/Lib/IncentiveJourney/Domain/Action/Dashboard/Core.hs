@@ -528,7 +528,11 @@ assignUser handle merchantShortId opCity personId cjmId enabled validTill notFou
       cappedValidTill = if linkType == DCJM.OptIn then min validTill endDate else validTill
   when (localTime >= endDate) $
     throwError (InvalidRequest "Cohort journey mapping has expired")
-  assertControlFeaturesSlotAvailable handle personId cjm
+  -- A disabled write never becomes an occupant, so it is not blocked by another campaign. An enabled
+  -- write is always checked, even when validTill is already past: the dashboard still applies the
+  -- campaign's area preference for it, which must not replace a live campaign's selection.
+  when enabled $
+    assertControlFeaturesSlotAvailable handle True personId cjm
   ucm <- QUCMExtra.upsertUserCohortMapping personId cjmId enabled cappedValidTill
   handle.clearAssignmentCacheByPersonId personId
   -- Disabled UCM: clear tag. Unassign also clears optedInAt — re-invite starts Pending.
@@ -589,7 +593,7 @@ optInUser handle merchantShortId opCity personId cjmId mbReqOptInPeriod validTil
     throwError (InvalidRequest "Cohort journey mapping has expired")
   when (cappedValidTill <= localTime) $
     throwError (InvalidRequest "validTill must be in the future")
-  assertControlFeaturesSlotAvailable handle personId cjm
+  assertControlFeaturesSlotAvailable handle False personId cjm
   ucm <- QUCMExtra.markUserCohortMappingOptedIn personId cjmId optInPeriod cappedValidTill localTime optedInBy
   handle.clearAssignmentCacheByPersonId personId
   -- Tag: min(campaign end, period end, stored UCM.validTill). Mark keeps max(existing, req).
@@ -618,27 +622,50 @@ unassignUser handle merchantShortId opCity personId cjmId notFoundMessage cityMe
   handle.clearAssignmentCacheByPersonId personId
   whenJust handle.clearCampaignMembership $ \clear -> clear personId cjmId
 
--- | Reject second controlFeatures campaign (Assigned occupant or opted-in OptIn).
--- Not-started and ended campaigns are ignored even when UCM.validTill is still open.
+-- | Reject a second controlFeatures campaign, or a second NetOff earnings campaign
+-- (Assigned or OptIn, opted in or not). Not-started and ended campaigns, disabled
+-- campaigns and disabled / expired UCMs are ignored.
+--
+-- 'includePendingInvites': True on assign (an enabled OptIn invite holds the slot even before
+-- opt-in, read through the membership listing); False on opt-in, which keeps the same
+-- assignment read as before (OptIn rows only once opted in).
 assertControlFeaturesSlotAvailable ::
   BeamFlow m r =>
   ServiceHandle m ->
+  Bool ->
   ID.Id DIJC.Person ->
   DCJM.CohortJourneyMapping ->
   m ()
-assertControlFeaturesSlotAvailable handle personId cjm =
-  when (Mg.cjmHasControlFeatures cjm) $ do
+assertControlFeaturesSlotAvailable handle includePendingInvites personId cjm = do
+  newIsNetOff <- CampaignSync.isNetOffCampaign cjm <$> handle.getMilestonesByJourneyId cjm.journeyId
+  when (Mg.cjmHasControlFeatures cjm || newIsNetOff) $ do
     timeDiffFromUtc <- handle.getTimeDiffFromUtc (ID.cast cjm.merchantOperatingCityId)
     localTime <- getLocalCurrentTime timeDiffFromUtc
-    assignments <- handle.findAssignmentsByUserId personId
-    rows <- forM assignments $ \a -> do
+    assignments <-
+      if includePendingInvites
+        then handle.findDashboardAssignmentsByUserId personId
+        else handle.findAssignmentsByUserId personId
+    -- Only assignments that can conflict need their journey / milestones read.
+    let canConflict a =
+          a.cohortJourneyMapping.id /= cjm.id
+            && ( newIsNetOff
+                   || (Mg.cjmHasControlFeatures cjm && Mg.cjmHasControlFeatures a.cohortJourneyMapping)
+               )
+    occupants <- forM (filter canConflict assignments) $ \a -> do
       mbJourney <- handle.getOneJourney a.cohortJourneyMapping.journeyId
-      let journeyType = maybe DIJ.Daily (.journeyType) mbJourney
-      pure (a.cohortJourneyMapping, a.userCohortMapping, journeyType)
-    whenJust (CampaignSync.findControlFeaturesSlotConflict localTime cjm.id.getId rows) $ \otherCjmId ->
-      throwError $
-        InvalidRequest $
-          "Driver already has an active campaign with control features: " <> otherCjmId
+      occupantNetOff <-
+        if newIsNetOff
+          then CampaignSync.isNetOffCampaign a.cohortJourneyMapping <$> handle.getMilestonesByJourneyId a.cohortJourneyMapping.journeyId
+          else pure False
+      pure
+        CampaignSync.SlotOccupant
+          { cohortJourneyMapping = a.cohortJourneyMapping,
+            userCohortMapping = a.userCohortMapping,
+            journeyType = maybe DIJ.Daily (.journeyType) mbJourney,
+            netOff = occupantNetOff
+          }
+    whenJust (CampaignSync.findMgSlotConflict localTime cjm newIsNetOff occupants) $ \conflict ->
+      throwError $ InvalidRequest $ CampaignSync.slotConflictMessage conflict
 
 -- | Write / clear IJCampaign person tag (and AA reconcile via driver-app callback).
 -- OptIn: tag only after optedIn. Assigned: never on assign/bulk — list fork ensures tags.
