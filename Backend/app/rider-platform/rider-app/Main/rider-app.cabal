@@ -421,6 +421,7 @@ library
       Domain.Action.UI.RiderLocation
       Domain.Action.UI.RiderPreferences
       Domain.Action.UI.Route
+      Domain.Action.UI.RoutePolylinesInternal
       Domain.Action.UI.SavedReqLocation
       Domain.Action.UI.Search
       Domain.Action.UI.Select
@@ -1161,6 +1162,7 @@ library
       API.Action.UI.RidePayment
       API.Action.UI.RiderLocation
       API.Action.UI.RiderPreferences
+      API.Action.UI.RoutePolylinesInternal
       API.Action.UI.SharedCabInternal
       API.Action.UI.ShuttleInterest
       API.Action.UI.SocialLogin
@@ -1330,6 +1332,7 @@ library
       API.Types.UI.RidePayment
       API.Types.UI.RiderLocation
       API.Types.UI.RiderPreferences
+      API.Types.UI.RoutePolylinesInternal
       API.Types.UI.SharedCabInternal
       API.Types.UI.ShuttleInterest
       API.Types.UI.SocialLogin
