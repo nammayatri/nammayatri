@@ -79,8 +79,8 @@ import Tools.Error
 readCap :: Int
 readCap = 500
 
--- | Most rows one ClickHouse read takes for the whole city, before the zone is
--- picked out; a window holding more answers isPartial.
+-- | Most rows one ClickHouse read takes: the city's rows picked up at the zone (matched on area in
+-- ClickHouse), before the gate and trip category filters; a window holding more answers isPartial.
 cityReadCap :: Int
 cityReadCap = 20000
 
@@ -236,21 +236,21 @@ keepZoneRows cityReadCut cap atZone cityRows =
 -- | Bookings picked up at the zone with pickup time in [from, to], newest pickup first.
 zoneBookingsByStartTime :: ZoneCtx -> Maybe [SRB.BookingStatus] -> UTCTime -> UTCTime -> Int -> Flow ([QBookingLite.BookingLite], Bool)
 zoneBookingsByStartTime ctx mbStatuses fromTime toTime cap = do
-  (cityRows, cityReadCut) <- CHZoneBooking.findAllByCityAndStartTime (addSeconds (negate maxBookingAgeSeconds) fromTime) ctx.merchantOpCity.id mbStatuses fromTime toTime cityReadCap
+  (cityRows, cityReadCut) <- CHZoneBooking.findAllByCityAndStartTime (addSeconds (negate maxBookingAgeSeconds) fromTime) ctx.merchantOpCity.id ctx.zone.id.getId mbStatuses fromTime toTime cityReadCap
   let (bookings, isPartial) = keepZoneRows cityReadCut cap (pickupAtZone ctx . (.area)) cityRows
   pure (sortOn (Down . (.startTime)) bookings, isPartial)
 
 -- | Bookings picked up at the zone, in these statuses, whose row last changed in [from, to], most recent first.
 zoneBookingsByUpdatedAt :: ZoneCtx -> [SRB.BookingStatus] -> UTCTime -> UTCTime -> Int -> Flow ([QBookingLite.BookingLite], Bool)
 zoneBookingsByUpdatedAt ctx statuses fromTime toTime cap = do
-  (cityRows, cityReadCut) <- CHZoneBooking.findAllByCityStatusesAndUpdatedAt (addSeconds (negate maxBookingAgeSeconds) fromTime) ctx.merchantOpCity.id statuses fromTime toTime cityReadCap
+  (cityRows, cityReadCut) <- CHZoneBooking.findAllByCityStatusesAndUpdatedAt (addSeconds (negate maxBookingAgeSeconds) fromTime) ctx.merchantOpCity.id ctx.zone.id.getId statuses fromTime toTime cityReadCap
   let (bookings, isPartial) = keepZoneRows cityReadCut cap (pickupAtZone ctx . (.area)) cityRows
   pure (sortOn (Down . (.updatedAt)) bookings, isPartial)
 
 -- | Searches picked up at the zone (pickup area, else area) created since @since@, newest first.
 zoneSearchRequestsSince :: ZoneCtx -> UTCTime -> Int -> Flow ([QSRLite.SearchRequestLite], Bool)
 zoneSearchRequestsSince ctx since cap = do
-  (cityRows, cityReadCut) <- CHSearchRequest.findAllByCitySince ctx.merchantOpCity.id since cityReadCap
+  (cityRows, cityReadCut) <- CHSearchRequest.findAllByCitySince ctx.merchantOpCity.id ctx.zone.id.getId since cityReadCap
   let (searchRequests, isPartial) =
         keepZoneRows cityReadCut cap (\(sr :: QSRLite.SearchRequestLite) -> pickupAtZone ctx (sr.pickupArea <|> sr.area)) cityRows
   pure (sortOn (Down . (.createdAt)) searchRequests, isPartial)
