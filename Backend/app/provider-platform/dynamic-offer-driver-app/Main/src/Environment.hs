@@ -232,6 +232,8 @@ data AppCfg = AppCfg
     ltsCfg :: LocationTrackingeServiceConfig,
     modelNamesMap :: M.Map Text Text,
     incomingAPIResponseTimeout :: Int,
+    idfyDLPollIntervalSeconds :: Int,
+    idfyDLPollTimeoutSeconds :: Int,
     internalEndPointMap :: M.Map BaseUrl BaseUrl,
     _version :: Text,
     maxStraightLineRectificationThreshold :: HighPrecMeters,
@@ -395,6 +397,8 @@ data AppEnv = AppEnv
     ltsCfg :: LocationTrackingeServiceConfig,
     modelNamesHashMap :: HMS.HashMap Text Text,
     incomingAPIResponseTimeout :: Int,
+    idfyDLPollIntervalSeconds :: Int,
+    idfyDLPollTimeoutSeconds :: Int,
     internalEndPointHashMap :: HMS.HashMap BaseUrl BaseUrl,
     _version :: Text,
     requestId :: Maybe Text,
@@ -468,6 +472,10 @@ toConnectInfo config =
 
 buildAppEnv :: AppCfg -> IO AppEnv
 buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpirationSeconds, driverQuoteExpirationSeconds = _driverQuoteExpirationSeconds, searchRequestExpirationSecondsForMultimodal = _searchRequestExpirationSecondsForMultimodal, ..} = do
+  when (idfyDLPollIntervalSeconds <= 0 || idfyDLPollIntervalSeconds > maxBound `div` 1000000) $
+    fail "idfyDLPollIntervalSeconds must be positive and representable in microseconds"
+  when (idfyDLPollTimeoutSeconds <= idfyDLPollIntervalSeconds) $
+    fail "idfyDLPollTimeoutSeconds must exceed idfyDLPollIntervalSeconds"
   hostname <- map T.pack <$> lookupEnv "POD_NAME"
   psqlConn <- PG.connect (toConnectInfo esqDBCfg)
   version <- lookupDeploymentVersion

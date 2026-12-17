@@ -755,6 +755,8 @@ in  { esqDBCfg
     , ltsCfg = LocationTrackingeServiceConfig
     , modelNamesMap
     , incomingAPIResponseTimeout = +15
+    , idfyDLPollIntervalSeconds = +2
+    , idfyDLPollTimeoutSeconds = +8
     , internalEndPointMap = common.internalEndPointMap
     , _version = "2.1.0"
     , tsServiceConfig
