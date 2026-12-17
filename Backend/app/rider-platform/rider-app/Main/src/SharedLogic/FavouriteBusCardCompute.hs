@@ -21,8 +21,10 @@ module SharedLogic.FavouriteBusCardCompute
   )
 where
 
+import BecknV2.FRFS.Enums (ServiceTierType)
 import Data.List (sortOn)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import Domain.Types.FRFSVehicleServiceTier (FRFSVehicleServiceTier (..))
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.Route as DRoute
@@ -38,6 +40,7 @@ import qualified Lib.JourneyModule.Utils as JMU
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import SharedLogic.FavouriteBusCard
 import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow)
+import qualified Storage.CachedQueries.FRFSVehicleServiceTier as CQFRFSVehicleServiceTier
 import qualified Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 
@@ -74,15 +77,16 @@ computeCardState integratedBPPConfig riderConfig routeCode stopCode = do
   mbStation <- OTPRest.getStationByGtfsIdAndStopCode stopCode integratedBPPConfig
   let stopPosition = mbStation >>= \station -> LatLong <$> station.lat <*> station.lon
       distanceToStop b = (`distanceBetweenInMeters` LatLong b.busData.latitude b.busData.longitude) <$> stopPosition
-      toCandidate b = CandidateBus {vehicleNumber = b.vehicleNumber, isActiveTrip = False, stopEtas = map toStopEta (fromMaybe [] b.busData.eta_data)}
-  knownLive <- onlyWithMetadata integratedBPPConfig (\(_, candidate) -> candidate.vehicleNumber) [(distanceToStop b, toCandidate b) | b <- liveBuses]
+      toCandidate b = CandidateBus {vehicleNumber = b.vehicleNumber, isActiveTrip = False, stopEtas = map toStopEta (fromMaybe [] b.busData.eta_data), serviceTierType = Nothing, serviceTierName = Nothing}
+  tierNames <- map (\t -> (t._type, t.shortName)) <$> CQFRFSVehicleServiceTier.findAllByMerchantOperatingCityIdAndIntegratedBPPConfigId riderConfig.merchantOperatingCityId integratedBPPConfig.id
+  knownLive <- withServiceTier integratedBPPConfig tierNames snd (\candidate (distance, _) -> (distance, candidate)) [(distanceToStop b, toCandidate b) | b <- liveBuses]
   let live = pickLiveBuses nowUnix stopCode liveThreshold routeStops $ nearestFirst riderConfig.maxLiveVehiclesPerRoute knownLive
   scheduled <-
     if null live
       then do
         trips <- OTPRest.getRouteBusSchedule routeCode Nothing integratedBPPConfig
         scheduleCandidates <-
-          onlyWithMetadata integratedBPPConfig (.vehicleNumber) $
+          withServiceTier integratedBPPConfig tierNames identity const $
             map fromScheduledTrip trips
         pure $ pickScheduledBuses nowUnix stopCode scheduleThreshold routeStops scheduleCandidates
       else pure []
@@ -92,17 +96,36 @@ stopCodesInOrder :: [DRouteStopMapping.RouteStopMapping] -> [Text]
 stopCodesInOrder = map (.stopCode) . sortOn (.sequenceNum)
 
 fromScheduledTrip :: NandiTypes.BusScheduleDetail -> CandidateBus
-fromScheduledTrip t = CandidateBus {vehicleNumber = t.vehicle_no, isActiveTrip = fromMaybe False t.is_active_trip, stopEtas = map toStopEta t.eta}
+fromScheduledTrip t = CandidateBus {vehicleNumber = t.vehicle_no, isActiveTrip = fromMaybe False t.is_active_trip, stopEtas = map toStopEta t.eta, serviceTierType = Nothing, serviceTierName = Nothing}
 
 toStopEta :: CQMMB.BusStopETA -> StopEta
 toStopEta e = StopEta {stopCode = e.stopCode, etaSeconds = e.etaSeconds, arrivalUnix = e.arrivalTimeUnix}
 
-onlyWithMetadata :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> (a -> Text) -> [a] -> m [a]
-onlyWithMetadata integratedBPPConfig vehicleNumberOf buses =
+-- | Drops a bus with no vehicle metadata, as routeServiceability does, and fills in its service tier.
+withServiceTier ::
+  FavouriteBusCardFlow m r =>
+  DIBC.IntegratedBPPConfig ->
+  [(ServiceTierType, Text)] ->
+  (a -> CandidateBus) ->
+  (CandidateBus -> a -> a) ->
+  [a] ->
+  m [a]
+withServiceTier integratedBPPConfig tierNames busOf setBus items =
   catMaybes
     <$> mapM
-      ( \bus -> do
-          metadata <- JMU.getVehicleMetadataFromInMem [integratedBPPConfig] (vehicleNumberOf bus)
-          pure $ bus <$ metadata
+      ( \item -> do
+          let bus = busOf item
+          metadata <- JMU.getVehicleMetadataFromInMem [integratedBPPConfig] bus.vehicleNumber
+          pure $
+            metadata <&> \(_, vehicle) ->
+              setBus
+                CandidateBus
+                  { vehicleNumber = bus.vehicleNumber,
+                    isActiveTrip = bus.isActiveTrip,
+                    stopEtas = bus.stopEtas,
+                    serviceTierType = Just vehicle.serviceType,
+                    serviceTierName = lookup vehicle.serviceType tierNames
+                  }
+                item
       )
-      buses
+      items

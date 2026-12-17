@@ -30,9 +30,12 @@ module SharedLogic.FavouriteBusCard
     pickScheduledBuses,
     PushKind (..),
     pushContent,
+    arrivingBus,
+    arrivingPushParams,
   )
 where
 
+import BecknV2.FRFS.Enums (ServiceTierType)
 import Data.Aeson (Options (..), defaultOptions)
 import Data.List (elemIndex, nubBy, sortOn)
 import qualified Data.Text as T
@@ -51,14 +54,18 @@ data StopEta = StopEta
 data CandidateBus = CandidateBus
   { vehicleNumber :: Text,
     isActiveTrip :: Bool,
-    stopEtas :: [StopEta]
+    stopEtas :: [StopEta],
+    serviceTierType :: Maybe ServiceTierType,
+    serviceTierName :: Maybe Text
   }
   deriving (Show, Eq)
 
 data CardBus = CardBus
   { vehicleNumber :: Text,
     etaSeconds :: Maybe Integer,
-    arrivalUnix :: Maybe Integer
+    arrivalUnix :: Maybe Integer,
+    serviceTierType :: Maybe ServiceTierType,
+    serviceTierName :: Maybe Text
   }
   deriving (Show, Eq, Generic, FromJSON)
 
@@ -132,7 +139,8 @@ pickLiveBuses nowUnix stop thresholdSecs routeStops buses =
       (stopsToGo, stopEta) <- findStop stop bus.stopEtas
       let eta = liveEtaSeconds nowUnix stopEta
       guard (eta < thresholdSecs)
-      pure ((stopsToGo, eta, bus.vehicleNumber), CardBus {vehicleNumber = bus.vehicleNumber, etaSeconds = Just eta, arrivalUnix = Nothing})
+      -- (sort key: fewest stops away, then soonest, then vehicle number; the card row)
+      pure ((stopsToGo, eta, bus.vehicleNumber), toCardBus bus (Just eta) Nothing)
     -- Only judged when both stops are on the route's list, as on the screen.
     crossed :: CandidateBus -> Bool
     crossed bus = fromMaybe False $ do
@@ -151,13 +159,25 @@ pickScheduledBuses nowUnix stop thresholdSecs routeStops buses =
       (_, stopEta) <- findStop stop bus.stopEtas
       let wait = stopEta.arrivalUnix - nowUnix
       guard (wait > 0 && wait < thresholdSecs)
-      pure ((stopEta.arrivalUnix, bus.vehicleNumber), CardBus {vehicleNumber = bus.vehicleNumber, etaSeconds = Nothing, arrivalUnix = Just stopEta.arrivalUnix})
+      -- (sort key: earliest arrival, then vehicle number; the card row)
+      pure ((stopEta.arrivalUnix, bus.vehicleNumber), toCardBus bus Nothing (Just stopEta.arrivalUnix))
     -- A stop missing from the route's list counts as before every stop, as on the screen.
     startsBeyondStop :: CandidateBus -> Bool
     startsBeyondStop bus =
       positionOf stop < maybe (-1) (positionOf . (.stopCode)) (listToMaybe bus.stopEtas)
     positionOf :: Text -> Int
     positionOf code = fromMaybe (-1) (elemIndex code routeStops)
+
+-- | A live bus has an ETA, a scheduled one an arrival time.
+toCardBus :: CandidateBus -> Maybe Integer -> Maybe Integer -> CardBus
+toCardBus bus etaSeconds arrivalUnix =
+  CardBus
+    { vehicleNumber = bus.vehicleNumber,
+      etaSeconds,
+      arrivalUnix,
+      serviceTierType = bus.serviceTierType,
+      serviceTierName = bus.serviceTierName
+    }
 
 findStop :: Text -> [StopEta] -> Maybe (Int, StopEta)
 findStop stop stopEtas = listToMaybe [(i, e) | (i, e) <- zip [0 ..] stopEtas, e.stopCode == stop]
@@ -185,3 +205,20 @@ pushContent timeDiffFromUtc attributes state = case state.mode of
     timeText unix =
       T.pack . formatTime defaultTimeLocale "%-I:%M %p" . addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) $
         posixSecondsToUTCTime (fromInteger unix)
+
+-- | The nearest live bus once it is within @alertSecs@ of the stop, unless already closer than @minSecs@. 0 turns it off.
+arrivingBus :: Integer -> Integer -> CardState -> Maybe CardBus
+arrivingBus alertSecs minSecs state
+  | state.mode /= LIVE || alertSecs <= 0 = Nothing
+  | otherwise = case state.buses of
+    bus : _ | Just eta <- bus.etaSeconds, eta <= alertSecs && eta >= minSecs -> Just bus
+    _ -> Nothing
+
+arrivingPushParams :: CardAttributes -> CardBus -> [(Text, Text)]
+arrivingPushParams attributes bus =
+  [ ("routeName", attributes.routeShortName),
+    ("stopName", attributes.stopName),
+    ("vehicleNumber", bus.vehicleNumber),
+    ("serviceTierName", fromMaybe "" bus.serviceTierName),
+    ("etaMinutes", maybe "" (\secs -> show (max 1 ((secs + 59) `div` 60))) bus.etaSeconds)
+  ]

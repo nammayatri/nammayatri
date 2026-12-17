@@ -1085,3 +1085,10 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN drop_schedules_past_source_stop bo
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN default_otp_less_ride boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_max_window_mins integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_arrival_alert_secs integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_arrival_alert_min_secs integer ;

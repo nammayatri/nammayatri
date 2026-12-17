@@ -29,6 +29,7 @@ module Domain.Action.UI.FavouriteBus
     isValidReminderTime,
     isValidGeoHash,
     defaultMaxFavouriteBusRoutes,
+    defaultMaxWindowMins,
   )
 where
 
@@ -45,14 +46,13 @@ import Domain.Types.Station (Station (..))
 import Environment
 import Kernel.Beam.Functions
 import Kernel.Prelude
-import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Types.APISuccess as APISuccess
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn, createJobInWithCheck)
-import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, cardWindowSeconds, endCard)
+import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, cardWindowSeconds, defaultWindowMins, endCard)
 import SharedLogic.FavouriteBusSchedule (isDayChosen, mkScheduleKey, nextStartTime)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.JobScheduler (FavouriteBusCardStartJobData (..), RiderJobType (FavouriteBusCardStart))
@@ -72,7 +72,9 @@ data CreateFavouriteBusReq = CreateFavouriteBusReq
     weekDays :: [Int],
     -- | Geohash of where the rider was when they set the reminder. The app sends it at length 8 and compares it at a
     -- coarser length to show the reminder on the home screen only near that place. Nothing when the location was off.
-    riderGeoHash :: Maybe Text
+    riderGeoHash :: Maybe Text,
+    -- | Minutes of live updates from reminderTime. Older apps leave it out and get the default hour.
+    reminderWindowMins :: Maybe Int
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -81,12 +83,15 @@ data FavouriteBusAPIEntity = FavouriteBusAPIEntity
     fromStopCode :: Text,
     reminderTime :: Text,
     weekDays :: [Int],
-    riderGeoHash :: Maybe Text
+    riderGeoHash :: Maybe Text,
+    reminderWindowMins :: Int
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
-newtype FavouriteBusListRes = FavouriteBusListRes
-  { list :: [FavouriteBusAPIEntity]
+data FavouriteBusListRes = FavouriteBusListRes
+  { list :: [FavouriteBusAPIEntity],
+    -- | The longest window a reminder may have, for the app's time picker.
+    maxWindowMins :: Int
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -97,6 +102,12 @@ newtype RegisterActivityTokenReq = RegisterActivityTokenReq
 
 defaultMaxFavouriteBusRoutes :: Int
 defaultMaxFavouriteBusRoutes = 5
+
+defaultMaxWindowMins :: Int
+defaultMaxWindowMins = 60
+
+maxWindowMinsOf :: DRC.RiderConfig -> Int
+maxWindowMinsOf cfg = fromMaybe defaultMaxWindowMins cfg.favouriteBusMaxWindowMins
 
 -- | One row per rider and route: saving the same route again updates it.
 favouriteBusTag :: Text -> Text
@@ -160,6 +171,9 @@ createFavouriteBus riderId req = do
   riderConfig <- getConfig (SCRC.RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
   unless (fromMaybe False riderConfig.favouriteBusCardEnabled) $
     throwError $ InvalidRequest "Favourite bus reminders are not available in this city"
+  whenJust req.reminderWindowMins $ \windowMins ->
+    when (windowMins > maxWindowMinsOf riderConfig) $
+      throwError $ InvalidRequest $ "reminderWindowMins must be at most " <> show (maxWindowMinsOf riderConfig)
   let tag = favouriteBusTag req.routeCode
   now <- getCurrentTime
   integratedBPPConfig <- findBusConfig person.merchantOperatingCityId
@@ -174,14 +188,14 @@ createFavouriteBus riderId req = do
           oldKey = mkScheduleKey <$> row.reminderTime <*> row.recurrenceRuleDays <*> row.fromStopCode
           stopChanged = row.fromStopCode /= Just req.fromStopCode
           -- Restart only a card still inside its hour, so nothing pops up outside the rider's window.
-          restartCard = stopChanged && maybe False (\startedAt -> diffUTCTime now startedAt < fromIntegral cardWindowSeconds) row.activityStartedAt
+          restartCard = stopChanged && maybe False (\startedAt -> diffUTCTime now startedAt < fromIntegral (cardWindowSeconds row)) row.activityStartedAt
       -- Queue the jobs BEFORE changing the row: an unused job drops itself, but a changed row with no job never starts.
       let scheduleChanged = oldKey /= Just (mkScheduleKey req.reminderTime days req.fromStopCode)
           version = fromMaybe 0 row.reminderScheduleVersion + (if scheduleChanged then 1 else 0)
       when scheduleChanged $
         scheduleStartJob person row.id req.reminderTime days req.fromStopCode version
       when restartCard $ scheduleStartNowJob person row.id req.reminderTime days req.fromStopCode version
-      QSavedReqLocation.updateFavouriteBusDetails row.id req.fromStopCode lat lon req.reminderTime days version now
+      QSavedReqLocation.updateFavouriteBusDetails row.id req.fromStopCode lat lon req.reminderTime days req.reminderWindowMins version now
       whenJust (if isNothing row.riderGeoHash then req.riderGeoHash else Nothing) $ \geoHash ->
         QSavedReqLocation.updateRiderGeoHash row.id geoHash now
       -- End the old stop's card last, so a failed update above leaves it alone.
@@ -226,24 +240,27 @@ createFavouriteBus riderId req = do
             merchantOperatingCityId = Just person.merchantOperatingCityId,
             activityPushToken = Nothing,
             activityStartedAt = Nothing,
-            reminderScheduleVersion = Just 0
+            reminderScheduleVersion = Just 0,
+            reminderWindowMins = req.reminderWindowMins
           }
   return APISuccess.Success
   where
     maxAllowed :: DRC.RiderConfig -> Int
     maxAllowed cfg = fromMaybe defaultMaxFavouriteBusRoutes cfg.maxFavouriteBusRoutes
 
-getFavouriteBuses :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r) => Id Person.Person -> m FavouriteBusListRes
+getFavouriteBuses :: Id Person.Person -> Flow FavouriteBusListRes
 getFavouriteBuses riderId = do
+  person <- QPerson.findById riderId >>= fromMaybeM (PersonNotFound riderId.getId)
+  riderConfig <- getConfig (SCRC.RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
   rows <- runInReplica $ QSavedReqLocation.findAllBusRouteByRiderId riderId
-  return $ FavouriteBusListRes (mapMaybe toEntity rows)
+  return $ FavouriteBusListRes {list = mapMaybe toEntity rows, maxWindowMins = maxWindowMinsOf riderConfig}
   where
     toEntity :: SavedReqLocation.SavedReqLocation -> Maybe FavouriteBusAPIEntity
     toEntity row = do
       rc <- row.routeCode
       sc <- row.fromStopCode
       rt <- row.reminderTime
-      pure FavouriteBusAPIEntity {routeCode = rc, fromStopCode = sc, reminderTime = rt, weekDays = fromMaybe [] row.recurrenceRuleDays, riderGeoHash = row.riderGeoHash}
+      pure FavouriteBusAPIEntity {routeCode = rc, fromStopCode = sc, reminderTime = rt, weekDays = fromMaybe [] row.recurrenceRuleDays, riderGeoHash = row.riderGeoHash, reminderWindowMins = fromMaybe defaultWindowMins row.reminderWindowMins}
 
 validateToken :: MonadFlow m => Text -> m ()
 validateToken token =
