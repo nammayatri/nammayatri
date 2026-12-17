@@ -235,7 +235,11 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
               _ -> return ()
             logInfo $ "initiateDriverSearchBatch: " <> show (totalBatchTime `addUTCTime` now)
           else do
-            mbScheduleTime <- getNextScheduleTime driverPoolConfig searchReq now
+            -- a shared run is not searched for once it has departed: it goes to the cancel below, which tells its riders
+            mbScheduleTime <-
+              if DTC.isSharedRouteTrip searchTry.tripCategory && searchReq.startTime <= now
+                then pure Nothing
+                else getNextScheduleTime driverPoolConfig searchReq now
             case mbScheduleTime of
               Just scheduleTime -> do
                 scheduleBatching searchTry scheduleTime
@@ -253,9 +257,10 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
                 booking <- QRB.findByQuoteId searchTry.estimateId >>= fromMaybeM (BookingDoesNotExist searchTry.estimateId)
                 QST.updateStatus DST.CANCELLED searchTry.id
                 mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-                if not (maybe True (scheduledRideActivationChecksEnabled booking.tripCategory . (.scheduledRideConfig)) mbTransporterConfig)
+                -- a shared run nobody took keeps waiting for a driver until it departs: only then are its riders told it is cancelled
+                if DTC.isSharedRouteTrip booking.tripCategory || not (maybe True (scheduledRideActivationChecksEnabled booking.tripCategory . (.scheduledRideConfig)) mbTransporterConfig)
                   then do
-                    let cancelIn = max 2 (diffUTCTime (addUTCTime unassignedScheduledBookingCancelAfterPickup searchReq.startTime) now)
+                    let cancelIn = max 2 (diffUTCTime (addUTCTime (if DTC.isSharedRouteTrip booking.tripCategory then 0 else unassignedScheduledBookingCancelAfterPickup) searchReq.startTime) now)
                     JC.createJobIn @_ @'CancelUnassignedScheduledBooking (Just merchant.id) (Just booking.merchantOperatingCityId) cancelIn $
                       CancelUnassignedScheduledBookingJobData {bookingId = booking.id}
                     logInfo $ "initiateDriverSearchBatch: dispatch ended unassigned for booking " <> booking.id.getId <> "; cancel job queued in " <> show cancelIn

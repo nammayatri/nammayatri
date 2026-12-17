@@ -85,6 +85,7 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RiderDetails as QRD
 import Storage.Queries.RiderDriverCorrelation as SQR
 import qualified Storage.Queries.SearchRequest as QSR
+import qualified Storage.Queries.SearchTry as QST
 import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
@@ -283,6 +284,15 @@ handler merchant req validatedQuote = do
             driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
             pure [(driver, DRide.AssignedByOps)]
           Nothing -> maybe (pure []) (fmap (map (\d -> (d, DRide.AssignedByFleetOwner))) . Run.boundVehicleDrivers booking) booking.routeCode
+        -- The run is handed to its driver without a broadcast, yet it keeps a search try as any accepted ride does: the accept
+        -- below completes it (and the analytics read it), and a later drop of the run finds it to re-offer the run from
+        unless (null candidates) $ do
+          runSearchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+          runPaymentMethodInfo <- resolveBookingPaymentMethodInfo booking
+          runSearchTry <-
+            buildSearchTry merchant.id runSearchReq [quote.id.getId] quote.id.getId booking.estimatedFare 0 Fields.INITIAL booking.tripCategory booking.billingCategory Nothing Nothing booking.fareParams.petCharges booking.id.getId (maybeToList quote.vehicleServiceTierName) booking.vehicleServiceTier booking.emailDomain booking.businessEmailDomain Nothing ((.paymentInstrument) <$> runPaymentMethodInfo) transporterConfig Nothing booking.addOnData booking.paymentChargeDetails [EstimateOfferDiscount quote.id.getId discount booking.fixedPriceIncludedCharges (show <$> booking.fixedPriceRedemptionMethod) | Just discount <- [booking.discountAmount]] Nothing
+          void $ QST.create runSearchTry
+          QRB.updateSearchTryId booking.id runSearchTry.id
         handed <- handTo transporterConfig candidates
         if handed
           then do
