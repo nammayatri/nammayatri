@@ -126,7 +126,10 @@ sendSwitchPlanNudge transporterConfig driverInfo mbCurrPlan mbDriverPlan numRide
               _ -> currentTotal
       let mbMandateSetupDate = mbDriverPlan >>= (.mandateSetupDate)
       let mandateSetupDate = maybe now (\date -> if driverInfo.autoPayStatus == Just DI.ACTIVE then date else now) mbMandateSetupDate
-      offersResp <- SPayment.offerListCache transporterConfig.merchantId driverInfo.driverId driver.merchantOperatingCityId plan.serviceName =<< makeOfferReq mandateSetupDate plan.paymentMode plan driver
+      offersResp <-
+        if plan.isOfferApplicable
+          then SPayment.offerListCache transporterConfig.merchantId driverInfo.driverId driver.merchantOperatingCityId plan.serviceName =<< makeOfferReq mandateSetupDate plan.paymentMode plan driver
+          else pure Payment.OfferListResp {bestOfferCombination = Nothing, offerResp = []}
       if null offersResp.offerResp
         then return (mkOfferedAmountsEntity amount plan.id)
         else do
