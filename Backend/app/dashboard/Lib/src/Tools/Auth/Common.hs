@@ -12,7 +12,7 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Tools.Auth.Common (verifyPerson, cacheVerifiedToken, cleanCachedTokens, cleanCachedToken, clearTokenCache, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
+module Tools.Auth.Common (verifyPerson, cacheVerifiedToken, cacheSeconds, cleanCachedTokens, cleanCachedToken, clearTokenCache, filterActiveTokens, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
 
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RegistrationToken as DR
@@ -75,12 +75,19 @@ verifyPerson token = do
           )
       let personId = sr.personId
       checkTokenActivityInRedis token currentTime
+      registrationTokenExpiry <- asks (.registrationTokenExpiry)
+      let tokenExpiresAt = addUTCTime (realToFrac $ daysToSeconds registrationTokenExpiry) sr.createdAt
       -- Add token back to Redis with fresh expiry
-      cacheVerifiedToken token personId authTokenCacheExpiry
+      cacheVerifiedToken token personId $ cacheSeconds authTokenCacheExpiry (diffUTCTime tokenExpiresAt currentTime)
       return personId
   where
     getKeyRedis :: Redis.HedisFlow m r => Text -> m (Maybe (Id DP.Person))
     getKeyRedis = Redis.get
+
+-- | How long a verified token stays cached: never past the token's own expiry, so the cache cannot
+-- accept a token the DB would reject.
+cacheSeconds :: Int -> NominalDiffTime -> Int
+cacheSeconds authTokenCacheExpiry untilTokenExpires = max 1 $ min authTokenCacheExpiry (floor untilTokenExpires)
 
 -- | Cache a token that was just verified against the DB, unless it was revoked meanwhile.
 -- The marker is read after the write: a revocation either marks the token before this read, and
@@ -201,6 +208,25 @@ validateToken sr = do
   -- merchant_access (handler entry for direct-dashboard; verifyDashboard and the
   -- management handlers for the legacy tree).
   return sr
+
+-- | The sessions that would still be accepted on their next request. Expired rows stay in the table
+-- until their token is used again, so a row alone does not mean the person is logged in.
+filterActiveTokens ::
+  (AuthFlow m r, Redis.HedisFlow m r) =>
+  [DR.RegistrationToken] ->
+  m [DR.RegistrationToken]
+filterActiveTokens regTokens = do
+  now <- getCurrentTime
+  registrationTokenExpiry <- asks (.registrationTokenExpiry)
+  mbInactivityTimeout <- asks (.registrationTokenInactivityTimeout)
+  flip filterM regTokens $ \regToken -> do
+    expired <- Utils.isExpired (realToFrac $ daysToSeconds registrationTokenExpiry) regToken.createdAt
+    inactive <- case mbInactivityTimeout of
+      Nothing -> pure False
+      Just inactivityTimeout -> do
+        mbLastActivity <- Redis.get =<< tokenActivityCacheKey regToken.token
+        pure $ maybe False (\lastActivity -> diffUTCTime now lastActivity > fromIntegral (getSeconds inactivityTimeout)) mbLastActivity
+    pure $ regToken.enabled && not expired && not inactive
 
 cleanCachedTokens ::
   ( BeamFlow m r,

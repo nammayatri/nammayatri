@@ -77,6 +77,7 @@ library
       Domain.Types.DeletedUser
       Domain.Types.Entity
       Domain.Types.EntityAccess
+      Domain.Types.LoginDevice
       Domain.Types.Merchant
       Domain.Types.MerchantAccess
       Domain.Types.MerchantCityList
@@ -150,6 +151,7 @@ library
       Tools.InternalClient
       Tools.Metrics
       Tools.PasswordEmailContent
+      Tools.Servant.DeviceHeaders
       Tools.Servant.HeaderAuth
       Tools.Streaming.Kafka.Environment
       Tools.Utils
@@ -216,6 +218,7 @@ library
     , hashable
     , hourglass
     , http-types
+    , iproute
     , lens
     , memory
     , mobility-core
@@ -238,6 +241,8 @@ library
     , text
     , time
     , unordered-containers
+    , utils
+    , uuid
     , validation
     , vector
     , wai
@@ -315,6 +320,7 @@ test-suite lib-dashboard-tests
     , hourglass
     , hspec
     , http-types
+    , iproute
     , lens
     , lib-dashboard
     , memory
@@ -337,6 +343,8 @@ test-suite lib-dashboard-tests
     , text
     , time
     , unordered-containers
+    , utils
+    , uuid
     , validation
     , vector
     , wai

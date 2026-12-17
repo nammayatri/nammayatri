@@ -16,13 +16,16 @@
 module Domain.Action.Dashboard.Registration where
 
 import qualified Data.HashMap.Strict as HM
-import Data.List (groupBy, sortOn)
+import Data.List (groupBy, nubBy, sortOn)
 import qualified Data.Map.Strict as Map
+import Data.Ord (Down (..))
 import qualified Data.Text as T
+import Data.UUID (UUID)
 import qualified Domain.Action.Dashboard.Person as DP
 import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.Entity as Entity
 import qualified Domain.Types.EntityAccess as Fields
+import qualified Domain.Types.LoginDevice as DLD
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantAccess as DAccess
 import Domain.Types.Person as DP
@@ -137,9 +140,32 @@ data LoginRes = LoginRes
     firstName :: Maybe Text,
     lastName :: Maybe Text,
     entityName :: Maybe Text,
-    entityShortIds :: [ShortId Entity.Entity]
+    entityShortIds :: [ShortId Entity.Entity],
+    -- | The person's active sessions on other browsers when this login succeeded. Empty until both
+    -- the password and the second factor have passed, and on a merchant switch.
+    otherSessions :: [OtherSession],
+    -- | True when this login ended 'otherSessions'; False when they are still running.
+    otherSessionsLoggedOut :: Bool
   }
   deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+
+data OtherSession = OtherSession
+  { -- | The device's latest session, which 'logoutOtherSessions' takes to sign the device out.
+    registrationTokenId :: Id DR.RegistrationToken,
+    -- | The name the person gave the device, if any.
+    deviceName :: Maybe Text,
+    -- | The browser's User-Agent as sent, for the frontend to describe. Nothing for sessions older
+    -- than this field.
+    userAgent :: Maybe Text,
+    loggedInAt :: UTCTime
+  }
+  deriving (Show, Eq, Generic, FromJSON, ToJSON, ToSchema)
+
+-- | Why a session token is being minted.
+data SessionReason
+  = NewLogin DLD.LoginMethod
+  | -- | An already logged-in person changing scope: not a login, so neither listed nor audited.
+    MerchantSwitch
 
 data TwoFaStatusRes = TwoFaStatusRes
   { twoFaMode :: DRole.TwoFaMode,
@@ -183,7 +209,7 @@ login ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
     HasRequestId r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     HasFlowEnv m r '["loginRateLimitOptions" ::: APIRateLimitOptions],
     HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int],
@@ -195,11 +221,12 @@ login ::
     HasFlowEnv m r '["is2faMandatory" ::: Bool],
     EncFlow m r
   ) =>
+  DLD.LoginDevice ->
   LoginReq ->
   m LoginRes
-login rawReq = do
+login device rawReq = do
   let LoginReq {..} = sanitizeLoginReq rawReq
-  person <-
+  (person, loginMethod) <-
     case (mobileNumber, mobileCountryCode, tokenNo, email, password) of
       -- tokenNo branch keeps the error generic so callers can't tell
       -- "phone not registered" from "wrong token".
@@ -214,7 +241,7 @@ login rawReq = do
           Just p
             | (p.tokenNo <&> (.hash)) == Just tokenDbHash,
               p.dashboardAccessType == Just DRole.DASHBOARD_USER ->
-              pure p
+              pure (p, DLD.TOKEN_NO)
           _ -> throwError (InvalidRequest "Invalid mobile number or token")
       (_, _, _, Just em, Just pwd) -> do
         loginRateLimitOptions <- asks (.loginRateLimitOptions)
@@ -222,15 +249,12 @@ login rawReq = do
         p <- QP.findByEmailAndPassword em pwd >>= fromMaybeM (PersonDoesNotExist em)
         Auth.checkForcedPasswordChange p
         Auth.checkPasswordExpiry p
-        pure p
+        pure (p, DLD.PASSWORD)
       _ ->
         throwError $
           InvalidRequest "Provide email+password, or mobileNumber+mobileCountryCode+tokenNo"
   (merchant', city') <- resolvePrimaryMerchantCity person
-  loginRes <- generateLoginRes person merchant' otp city'
-  when (not $ T.null loginRes.authToken) $ do
-    buildAndCreateAuthTransaction DT.DashboardUserLogin person merchant'
-  pure loginRes
+  generateLoginRes loginMethod device person merchant' otp city'
 
 makeMobileHitsCountKey :: Text -> Text -> Text
 makeMobileHitsCountKey cc mobile = "MobileTokenLogin:" <> cc <> ":" <> mobile <> ":hitsCount"
@@ -257,34 +281,36 @@ sanitizeLoginReq r =
 switchMerchant ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     EncFlow m r
   ) =>
+  DLD.LoginDevice ->
   TokenInfo ->
   SwitchMerchantReq ->
   m LoginRes
-switchMerchant authToken req = do
+switchMerchant device authToken req = do
   merchant <- QMerchant.findByShortId req.merchantId >>= fromMaybeM (MerchantDoesNotExist req.merchantId.getShortId)
   merchantServerAccessCheck merchant
   person <- QP.findById authToken.personId >>= fromMaybeM (PersonDoesNotExist authToken.personId.getId)
-  generateLoginResWithoutOtp person merchant merchant.defaultOperatingCity
+  generateLoginResWithoutOtp MerchantSwitch device person merchant merchant.defaultOperatingCity
 
 switchMerchantAndCity ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     EncFlow m r
   ) =>
+  DLD.LoginDevice ->
   TokenInfo ->
   SwitchMerchantAndCityReq ->
   m LoginRes
-switchMerchantAndCity authToken req = do
+switchMerchantAndCity device authToken req = do
   merchant <- QMerchant.findByShortId req.merchantId >>= fromMaybeM (MerchantDoesNotExist req.merchantId.getShortId)
   merchantServerAccessCheck merchant
   person <- QP.findById authToken.personId >>= fromMaybeM (PersonDoesNotExist authToken.personId.getId)
-  generateLoginResWithoutOtp person merchant req.city
+  generateLoginResWithoutOtp MerchantSwitch device person merchant req.city
 
 -- | A person's primary merchant + operating city for a fresh session: their first enabled
 -- merchant (by shortId order) and that merchant's default city if granted, else the first granted
@@ -313,7 +339,7 @@ generateLoginRes ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
     HasRequestId r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["totpStepSize" ::: Maybe Int],
@@ -323,12 +349,14 @@ generateLoginRes ::
     HasFlowEnv m r '["is2faMandatory" ::: Bool],
     EncFlow m r
   ) =>
+  DLD.LoginMethod ->
+  DLD.LoginDevice ->
   DP.Person ->
   DMerchant.Merchant ->
   Maybe Text ->
   City.City ->
   m LoginRes
-generateLoginRes person merchant otp city = do
+generateLoginRes loginMethod device person merchant otp city = do
   _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
   mode <- resolve2FAMode person
   -- Master switch: when 2FA is not mandatory, skip the second factor and mint the token
@@ -338,10 +366,10 @@ generateLoginRes person merchant otp city = do
     if is2faMandatory
       then check2FA person mode otp merchant city
       else pure (Authorized, "Logged in successfully")
-  token <-
+  (token, otherSessions) <-
     if outcome == Authorized
-      then generateToken (fromMaybe False person.allowMultiSession) person.id
-      else pure ""
+      then startSession (NewLogin loginMethod) device person merchant
+      else pure ("", [])
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
   pure
     LoginRes
@@ -356,22 +384,26 @@ generateLoginRes person merchant otp city = do
         firstName = Just person.firstName,
         lastName = Just person.lastName,
         entityName = listToMaybe personEntities <&> (.entityName),
-        entityShortIds = personEntities <&> (.entityShortId)
+        entityShortIds = personEntities <&> (.entityShortId),
+        otherSessions = otherSessions,
+        otherSessionsLoggedOut = not (null otherSessions) && not (allowsMultiSession person)
       }
 
 generateLoginResWithoutOtp ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     EncFlow m r
   ) =>
+  SessionReason ->
+  DLD.LoginDevice ->
   DP.Person ->
   DMerchant.Merchant ->
   City.City ->
   m LoginRes
-generateLoginResWithoutOtp person merchant city = do
+generateLoginResWithoutOtp reason device person merchant city = do
   _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
-  token <- generateToken (fromMaybe False person.allowMultiSession) person.id
+  (token, otherSessions) <- startSession reason device person merchant
   mode <- resolve2FAMode person
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
   pure
@@ -387,8 +419,85 @@ generateLoginResWithoutOtp person merchant city = do
         firstName = Just person.firstName,
         lastName = Just person.lastName,
         entityName = listToMaybe personEntities <&> (.entityName),
-        entityShortIds = personEntities <&> (.entityShortId)
+        entityShortIds = personEntities <&> (.entityShortId),
+        otherSessions = otherSessions,
+        otherSessionsLoggedOut = not (null otherSessions) && not (allowsMultiSession person)
       }
+
+allowsMultiSession :: DP.Person -> Bool
+allowsMultiSession person = fromMaybe False person.allowMultiSession
+
+-- | Mint the session token. For a login, also audit it and return the person's sessions on other
+-- browsers, read before minting because that ends them for a single-session person. Call only once
+-- the person is fully authenticated: the list must not reach anyone else.
+startSession ::
+  ( Auth.AuthFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  SessionReason ->
+  DLD.LoginDevice ->
+  DP.Person ->
+  DMerchant.Merchant ->
+  m (Text, [OtherSession])
+startSession reason device person merchant =
+  case reason of
+    MerchantSwitch -> do
+      session <- mintSession
+      pure (session.token, [])
+    NewLogin loginMethod -> do
+      otherSessions <- mkOtherSessions device.deviceId <$> (Auth.filterActiveTokens =<< QR.findAllByPersonId person.id)
+      session <- mintSession
+      auditLogin loginMethod device person.id merchant.id session.id
+      pure (session.token, otherSessions)
+  where
+    mintSession = generateToken (allowsMultiSession person) device person.id
+
+-- | Newest first, one entry per browser. Grouped by device id and never by name, since two
+-- computers can both be "Chrome on Windows"; sessions without an id cannot be matched and are
+-- listed separately.
+mkOtherSessions :: Maybe UUID -> [DR.RegistrationToken] -> [OtherSession]
+mkOtherSessions currentDeviceId sessions =
+  toOtherSession <$> dedupe (sortOn (Down . (.createdAt)) $ filter (not . isCurrentDevice) sessions)
+  where
+    isCurrentDevice session = isJust session.deviceId && session.deviceId == currentDeviceId
+    dedupe = nubBy (\a b -> isJust a.deviceId && a.deviceId == b.deviceId)
+    toOtherSession session = OtherSession {registrationTokenId = session.id, deviceName = session.deviceName, userAgent = session.userAgent, loggedInAt = session.createdAt}
+
+auditLogin ::
+  BeamFlow m r =>
+  DLD.LoginMethod ->
+  DLD.LoginDevice ->
+  Id DP.Person ->
+  Id DMerchant.Merchant ->
+  Id DR.RegistrationToken ->
+  m ()
+auditLogin loginMethod device personId merchantId registrationTokenId =
+  auditAuthEvent DT.DashboardUserLogin personId (Just merchantId) . Just . encodeToText $
+    DLD.LoginAudit
+      { loginMethod = loginMethod,
+        registrationTokenId = registrationTokenId.getId,
+        deviceId = device.deviceId,
+        deviceName = device.deviceName,
+        userAgent = device.userAgent,
+        ipAddress = show <$> device.ipAddress
+      }
+
+-- | Writes a login or logout to the transaction log. Every one is written, whatever the merchant's
+-- trackLoginLogoutForRoles says: the log is the only lasting record of which browser a session
+-- came from and how it ended. Best-effort: it runs after the sessions have changed, so a failed
+-- write must not fail the request.
+auditAuthEvent ::
+  BeamFlow m r =>
+  DT.Endpoint DashAuth.DashboardActionType ->
+  Id DP.Person ->
+  Maybe (Id DMerchant.Merchant) ->
+  Maybe Text ->
+  m ()
+auditAuthEvent endpoint personId mbMerchantId request = do
+  result <- withTryCatch "auditAuthEvent" $ do
+    transaction <- STransaction.buildDashboardAuthTransaction endpoint personId mbMerchantId
+    QT.createDashboardTransaction transaction {DT.request = request}
+  either (\err -> logError $ "Could not write " <> show endpoint <> " for person " <> personId.getId <> ": " <> show err) pure result
 
 -- Best-effort: a missing Role or Entity does not fail the login.
 -- Merchant-scoped: a person may hold depots under several merchants, and a session for one
@@ -807,15 +916,16 @@ generateToken ::
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
   Bool ->
+  DLD.LoginDevice ->
   Id DP.Person ->
-  m Text
-generateToken allowMultiSession personId = do
-  regToken <- buildRegistrationToken personId
+  m DR.RegistrationToken
+generateToken allowMultiSession device personId = do
+  regToken <- buildRegistrationToken device personId
   unless allowMultiSession $ do
     Auth.cleanCachedTokens personId
     QR.deleteAllByPersonId personId
   QR.create regToken
-  pure $ regToken.token
+  pure regToken
 
 logout ::
   ( BeamFlow m r,
@@ -842,9 +952,8 @@ logout tokenInfo mbLogoutFromAllDevices = do
     else do
       Auth.cleanCachedTokens personId
       QR.deleteAllByPersonId personId
-  -- The token no longer names a merchant; audit the logout against the person's
-  -- home merchant when it is set and configured to track login/logout.
-  auditPersonHomeMerchant DT.DashboardUserLogout person
+  -- The token no longer names a merchant; audit the logout against the person's home merchant.
+  auditAuthEvent DT.DashboardUserLogout person.id person.merchantId Nothing
   pure $ LogoutRes "Logged out successfully"
 
 logoutAllMerchants ::
@@ -860,26 +969,74 @@ logoutAllMerchants tokenInfo = do
   -- this function uses tokens from db, so should be called before transaction
   Auth.cleanCachedTokens personId
   QR.deleteAllByPersonId person.id
-  auditPersonHomeMerchant DT.DashboardUserLogout person
+  auditAuthEvent DT.DashboardUserLogout person.id person.merchantId Nothing
   pure $ LogoutRes "Logged out successfully from all servers"
 
--- | Write a login/logout audit transaction against the person's home merchant,
--- when it is set. One token per person means there is no session merchant to
--- attribute to; the home merchant (person.merchantId) is the stable stand-in,
--- and the per-merchant trackLoginLogoutForRoles gate still applies via
--- 'buildAndCreateAuthTransaction'.
-auditPersonHomeMerchant ::
-  BeamFlow m r =>
-  DT.Endpoint DashAuth.DashboardActionType ->
-  DP.Person ->
-  m ()
-auditPersonHomeMerchant endpoint person =
-  whenJust person.merchantId $ \mId -> do
-    mbMerchant <- QMerchant.findById mId
-    whenJust mbMerchant $ \merchant -> buildAndCreateAuthTransaction endpoint person merchant
+newtype OtherSessionsRes = OtherSessionsRes {otherSessions :: [OtherSession]}
+  deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
 
-buildRegistrationToken :: MonadFlow m => Id DP.Person -> m DR.RegistrationToken
-buildRegistrationToken personId = do
+-- | The person's other active sessions, for the profile's "Manage devices".
+listOtherSessions ::
+  ( BeamFlow m r,
+    Auth.AuthFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  TokenInfo ->
+  m OtherSessionsRes
+listOtherSessions tokenInfo = do
+  sessions <- Auth.filterActiveTokens =<< QR.findAllByPersonId tokenInfo.personId
+  pure . OtherSessionsRes $ otherSessionsOf tokenInfo.token sessions
+
+-- | Every session but this one and any other from this browser, one entry per device.
+otherSessionsOf :: Text -> [DR.RegistrationToken] -> [OtherSession]
+otherSessionsOf currentToken sessions =
+  mkOtherSessions (find ((== currentToken) . (.token)) sessions >>= (.deviceId)) $
+    filter ((/= currentToken) . (.token)) sessions
+
+-- | Nothing signs out every other session; an id signs out that device, as the login dialog lists it.
+newtype LogoutOtherSessionsReq = LogoutOtherSessionsReq {registrationTokenId :: Maybe (Id DR.RegistrationToken)}
+  deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+
+newtype LogoutSessionsRes = LogoutSessionsRes {loggedOutSessions :: Int}
+  deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+
+-- | Signs out the person's other sessions, or every session of one other device. Never the
+-- session making the request.
+logoutOtherSessions ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  TokenInfo ->
+  LogoutOtherSessionsReq ->
+  m LogoutSessionsRes
+logoutOtherSessions tokenInfo req = do
+  sessions <- QR.findAllByPersonId tokenInfo.personId
+  target <- forM req.registrationTokenId $ \tokenId ->
+    find ((== tokenId) . (.id)) sessions & fromMaybeM (InvalidRequest "Session not found")
+  let ended = sessionsToEnd tokenInfo.token target sessions
+  forM_ ended $ \session -> do
+    Auth.cleanCachedToken session.token
+    QR.deleteByToken session.token
+  unless (null ended) $ do
+    mbPerson <- QP.findById tokenInfo.personId
+    auditAuthEvent DT.DashboardUserLogout tokenInfo.personId (mbPerson >>= (.merchantId)) . Just . encodeToText $
+      DLD.SessionLogoutAudit
+        { registrationTokenId = (.id.getId) <$> find ((== tokenInfo.token) . (.token)) sessions,
+          endedRegistrationTokenIds = (.id.getId) <$> ended
+        }
+  pure $ LogoutSessionsRes (length ended)
+
+-- | The sessions a sign-out ends: every session of the target's device, or the target alone when
+-- its browser is unknown; every session when there is no target. Never the session making the
+-- request, which signs itself out through 'logout'.
+sessionsToEnd :: Text -> Maybe DR.RegistrationToken -> [DR.RegistrationToken] -> [DR.RegistrationToken]
+sessionsToEnd currentToken target = filter $ \session -> session.token /= currentToken && maybe True (onSameDevice session) target
+  where
+    onSameDevice session t = session.id == t.id || (isJust t.deviceId && session.deviceId == t.deviceId)
+
+buildRegistrationToken :: MonadFlow m => DLD.LoginDevice -> Id DP.Person -> m DR.RegistrationToken
+buildRegistrationToken device personId = do
   rtid <- generateGUID
   token <- generateGUID
   now <- getCurrentTime
@@ -889,20 +1046,11 @@ buildRegistrationToken personId = do
         token = token,
         personId = personId,
         createdAt = now,
-        enabled = True
+        enabled = True,
+        deviceId = device.deviceId,
+        deviceName = device.deviceName,
+        userAgent = device.userAgent
       }
-
-buildAndCreateAuthTransaction ::
-  BeamFlow m r =>
-  DT.Endpoint DashAuth.DashboardActionType ->
-  DP.Person ->
-  DMerchant.Merchant ->
-  m ()
-buildAndCreateAuthTransaction endpoint person merchant =
-  whenJust person.dashboardAccessType $ \dashboardAccessType ->
-    when (dashboardAccessType `elem` merchant.trackLoginLogoutForRoles) $ do
-      transaction <- STransaction.buildDashboardAuthTransaction endpoint person.id (Just merchant.id)
-      QT.createDashboardTransaction transaction
 
 registerFleetOwner ::
   ( BeamFlow m r,

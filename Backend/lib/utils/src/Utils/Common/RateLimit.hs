@@ -126,8 +126,9 @@ xffHost :: Text -> Maybe Text
 xffHost raw =
   let entry = T.strip raw
       host
+        | Just bracketed <- T.stripPrefix "[" entry = T.takeWhile (/= ']') bracketed
         | T.count ":" entry == 1 = T.takeWhile (/= ':') entry
-        | otherwise = T.dropAround (`elem` ['[', ']']) entry
+        | otherwise = entry
    in if T.null host then Nothing else Just host
 
 clientIpFromXff :: Int -> [Text] -> Text -> Maybe Text
