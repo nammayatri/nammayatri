@@ -2264,14 +2264,23 @@ getShuttleInterestAnalysis merchantShortId opCity mbRecompute serviceDate sessio
   companies <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum cityId DPassType.RegularPass
   -- each rider at their place that way
   interests <- filter (ridesOn serviceDate session) . map (Places.sessionView session) . concat <$> forM (filter (\c -> not (null c.emailDomains)) companies) (allForms merchantOperatingCity)
-  cancelled <- Set.fromList . map (.personId) . filter ((== DShuttleTrip.CANCELLED) . (.status)) <$> Trips.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId serviceDate session
+  tripRows <- Trips.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId serviceDate session
+  let cancelled = Set.fromList [t.personId | t <- tripRows, t.status == DShuttleTrip.CANCELLED]
+  runs <- runsOfTrips tripRows
   shuttleCfg <- SShuttleConfig.getShuttleConfig cityId
   let planner = plannerConfigOf shuttleCfg
   subscribed <- enrolledOn shuttleCfg serviceDate interests
   names <- getEmployeeNames (map fst subscribed)
   finalised <- isFinalised cityId serviceDate session
   chosenPlan <- Redis.safeGet (chosenPlanKey cityId serviceDate session)
-  stored <- Redis.safeGet (sessionPlansKey cityId serviceDate session)
+  fixedNow <- finalisedPlan cityId serviceDate session
+  stored0 <- Redis.safeGet (sessionPlansKey cityId serviceDate session)
+  -- once confirmed, the chosen plan is the session's as it runs now: ops' ride changes (riders moved, trips retimed or
+  -- given another driver, under a new run id) change it in place, not the FR and DR kept from the window's close
+  let stored = case (stored0, fixedNow, chosenPlan >>= parsePlan) of
+        (Just ps, Just now', Just FR) -> Just ps {fixedPlan = now'}
+        (Just ps, Just now', Just DR) -> Just ps {dynamicPlan = now'}
+        _ -> stored0
   savedBase <- loadBase config merchantOperatingCity
   -- FR and DR are shown only once the base is read from GIMS (they are planned from it)
   plans <- case (savedBase, stored) of
@@ -2342,9 +2351,9 @@ getShuttleInterestAnalysis merchantShortId opCity mbRecompute serviceDate sessio
         _ -> [l | (i, _, _, Just l, _, _) <- riderRows, Set.notMember i.personId cancelled]
       sources = maybe Map.empty (.dynamicSources) plans
       views =
-        planView planner cfg "BASE" base base Map.empty (legsIn "BASE") :
-        [planView planner cfg "FR" base fixedP Map.empty (legsIn "FR") | isJust plans]
-          <> [planView planner cfg "DR" base dynamicP sources (legsIn "DR") | isJust plans]
+        planView planner cfg runs "BASE" base base Map.empty (legsIn "BASE") :
+        [planView planner cfg runs "FR" base fixedP Map.empty (legsIn "FR") | isJust plans]
+          <> [planView planner cfg runs "DR" base dynamicP sources (legsIn "DR") | isJust plans]
       selected = selectedPlanOf cfg
       current = fromMaybe selected (chosenPlan >>= parsePlan)
   pure
@@ -2405,10 +2414,22 @@ tripDeparture r tid =
         Just (slot, _) | Just t <- parseHHMM slot -> t
         _ -> 0
 
+-- | The run a driver took for a trip of the session (by trip id): its driver, vehicle and ride status, from the ride of a
+-- rider's seat on it (every seat on a run has a ride on the run's ride once a driver takes it).
+data TripRun = TripRun {runDriver :: Text, runVehicle :: Text, runStatus :: Text}
+
+runsOfTrips :: [DShuttleTrip.ShuttleTrip] -> Environment.Flow (Map.Map Text TripRun)
+runsOfTrips trips = do
+  -- one rider's ride per trip is enough: a live seat's when there is one
+  let byTrip = Map.fromListWith (\_ kept -> kept) [(tid, rideId) | t <- sortOn ((== DShuttleTrip.CANCELLED) . (.status)) trips, Just tid <- [t.tripId], Just rideId <- [t.bppRideId]]
+  found <- forM (Map.toList byTrip) $ \(tid, rideId) ->
+    fmap (\ride -> (tid, TripRun {runDriver = ride.driverName, runVehicle = ride.vehicleNumber, runStatus = show ride.status})) <$> QRide.findByBPPRideId (Id.Id rideId)
+  pure (Map.fromList (catMaybes found))
+
 -- | One plan for the control centre: its routes (map), one row per trip with what changed against the base routes
 -- (route table), and its metrics. legs: the riders' legs on this plan (with their buffers and shifts).
-planView :: RP.PlannerConfig -> SessionReplanConfig -> Text -> Plan -> Plan -> Map.Map Text [Text] -> [ShuttleInterestAPI.ShuttleAnalysisLeg] -> ShuttleInterestAPI.ShuttlePlanView
-planView planner cfg planName base plan sources legs =
+planView :: RP.PlannerConfig -> SessionReplanConfig -> Map.Map Text TripRun -> Text -> Plan -> Plan -> Map.Map Text [Text] -> [ShuttleInterestAPI.ShuttleAnalysisLeg] -> ShuttleInterestAPI.ShuttlePlanView
+planView planner cfg runs planName base plan sources legs =
   ShuttleInterestAPI.ShuttlePlanView
     { ShuttleInterestAPI.plan = planName,
       ShuttleInterestAPI.routes = [mkPublishedRoute Nothing (\_ _ -> Nothing) (\_ _ -> Nothing) r ts | (r, ts) <- plan],
@@ -2459,9 +2480,9 @@ planView planner cfg planName base plan sources legs =
             ShuttleInterestAPI.skippedStops = [st.name | c <- fromOf r, Just b <- [Map.lookup c baseByCode], st <- b.stops, not st.isOffice, st.stopCode `notElem` stopCodes r, length (fromOf r) == 1],
             ShuttleInterestAPI.avgBufferMinutes = average (bufferOf r.routeCode tid),
             ShuttleInterestAPI.maxBufferMinutes = maxOf (bufferOf r.routeCode tid),
-            ShuttleInterestAPI.driverName = Nothing,
-            ShuttleInterestAPI.vehicleNo = Nothing,
-            ShuttleInterestAPI.runStatus = Nothing
+            ShuttleInterestAPI.driverName = (.runDriver) <$> Map.lookup tid runs,
+            ShuttleInterestAPI.vehicleNo = (.runVehicle) <$> Map.lookup tid runs,
+            ShuttleInterestAPI.runStatus = (.runStatus) <$> Map.lookup tid runs
           }
         | (r, _) <- plan,
           (tid, (slot, direction)) <- Map.toList r.tripSlots,
