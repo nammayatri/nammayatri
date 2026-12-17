@@ -88,10 +88,10 @@ ledgerGroupPrefix = "ledger:"
 ledgerGroupReferenceType :: Maybe Text -> Maybe Text
 ledgerGroupReferenceType mbGroupId = mbGroupId >>= T.stripPrefix ledgerGroupPrefix
 
--- | Signed amount of an entry on the invoice: + for a deduction, - for a credit that undoes one.
+-- | Signed amount of a SETTLED entry on the invoice: + for a deduction, - for a credit that undoes one.
 deductionAmount :: DeductionAccounts -> LE.LedgerEntry -> Maybe HighPrecMoney
 deductionAmount accounts entry
-  | entry.status == LE.VOIDED || isJust entry.reversalOf || isJust entry.reversedBy = Nothing
+  | entry.status /= LE.SETTLED || isJust entry.reversalOf || isJust entry.reversedBy = Nothing
   | fromWallet && entry.toAccountId `elem` accounts.platformAccounts && ref `notElem` invoicedElsewhere accounts = Just entry.amount
   | fromWallet && ref `elem` subscriptionFeeTaxes && WalletSubscription.walletReferenceSubscriptionFee `notElem` invoicedElsewhere accounts = Just entry.amount
   | entry.toAccountId == accounts.ownerWallet && isJust (creditCharge ref) = Just (negate entry.amount)

@@ -564,12 +564,21 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
 
   -- the deduction types of the invoices the list covers (all pages, not only this one), for the dashboard's
   -- type filter; read alongside the page. Without both dates it would read every invoice, so it's skipped.
+  -- Cached for an hour by city, days and recipient filters: new types only come with the monthly invoices.
   deductionTypesFork <-
     awaitableFork "invoiceList->deductionTypes" $
       case (mbInvoiceType, mbFrom, mbTo) of
-        (Just AggregatedCommission, Just _, Just _) -> do
-          inRange <- QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange merchantOpCityId.getId mbFrom mbTo mbInvoiceType Nothing mbFleetOwnerOrDriverId Nothing (fromMaybe [] mbIssuedToTypes) [] Nothing Nothing
-          let referenceIds = nub (mapMaybe (.referenceId) inRange)
+        (Just AggregatedCommission, Just from, Just to) -> do
+          let issuedToTypes = fromMaybe [] mbIssuedToTypes
+              typesKey = T.intercalate ":" ["FinanceInvoice:DeductionTypes", merchantOpCityId.getId, show (utctDay from), show (utctDay to), fromMaybe "" mbFleetOwnerOrDriverId, show issuedToTypes]
+          referenceIds <-
+            Redis.safeGet typesKey >>= \case
+              Just cached -> pure cached
+              Nothing -> do
+                inRange <- QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange merchantOpCityId.getId mbFrom mbTo mbInvoiceType Nothing mbFleetOwnerOrDriverId Nothing issuedToTypes [] Nothing Nothing
+                let found = nub (mapMaybe (.referenceId) inRange)
+                Redis.setExp typesKey found 3600
+                pure found
           nameOf <- DDriverWallet.walletItemNamer merchantOpCityId ENGLISH referenceIds
           pure [API.DeductionTypeOption {referenceId, name = nameOf referenceId (DDriverWallet.referenceTypeToItemName (isJust merchant.vatNumber) referenceId)} | referenceId <- referenceIds]
         _ -> pure []

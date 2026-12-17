@@ -370,7 +370,7 @@ fetchLedgerDeductionInvoices isVat postpaidFeeInvoiceOn merchantId recipientId r
       entries <-
         fetchAllInBatches batchSize $ \offset ->
           -- up to the end of the period's last second, so an entry at 23:59:59.4 is not lost between periods
-          QLedgerEntryExtra.findByAccountsWithOptions [wallet.id] [] (Just from) (Just (addUTCTime 0.999999 to)) (Just batchSize) (Just offset)
+          QLedgerEntryExtra.findSettledByAccountsInRange [wallet.id] from (addUTCTime 0.999999 to) (Just batchSize) (Just offset)
       pure [(Just deductionType, lineItems) | (deductionType, lineItems) <- buildDeductionInvoices isVat accounts entries]
 
 -- | Queue the next-period job under the CURRENT config frequency (mode-switches

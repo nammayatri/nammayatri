@@ -199,3 +199,26 @@ findByAccountsWithConcernedIndividual accountIds referenceTypes mbFrom mbTo limi
     (Se.Desc Beam.timestamp)
     limit
     offset
+
+-- | SETTLED entries of the accounts settled in [from, to]: by settledAt, else (created settled) by timestamp.
+findSettledByAccountsInRange ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  [Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account] ->
+  UTCTime -> -- from
+  UTCTime -> -- to
+  Maybe Int -> -- limit
+  Maybe Int -> -- offset
+  m [Domain.LedgerEntry]
+findSettledByAccountsInRange accountIds from to = do
+  let ids = map Kernel.Types.Id.getId accountIds
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Or [Se.Is Beam.toAccountId $ Se.In ids, Se.Is Beam.fromAccountId $ Se.In ids],
+          Se.Is Beam.status $ Se.Eq Domain.SETTLED,
+          Se.Or
+            [ Se.And [Se.Is Beam.settledAt $ Se.GreaterThanOrEq (Just from), Se.Is Beam.settledAt $ Se.LessThanOrEq (Just to)],
+              Se.And [Se.Is Beam.settledAt $ Se.Eq Nothing, Se.Is Beam.timestamp $ Se.GreaterThanOrEq from, Se.Is Beam.timestamp $ Se.LessThanOrEq to]
+            ]
+        ]
+    ]
+    (Se.Desc Beam.timestamp)
