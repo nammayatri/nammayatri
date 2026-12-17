@@ -112,7 +112,8 @@ postSocialLogin req = do
           otpChannel = Nothing,
           registrationLat = req.registrationLat,
           registrationLon = req.registrationLon,
-          enableOtpLessRide = req.enableOtpLessRide,
+          -- The app sends False on every login without asking the rider, so only True is a choice.
+          enableOtpLessRide = if req.enableOtpLessRide == Just True then Just True else Nothing,
           allowBlockedUserLogin = Nothing,
           isOperatorReq = Nothing,
           reuseToken = Nothing,

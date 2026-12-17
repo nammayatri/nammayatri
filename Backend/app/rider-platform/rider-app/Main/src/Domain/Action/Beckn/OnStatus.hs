@@ -52,6 +52,7 @@ import Lib.SessionizerMetrics.Types.Event
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import SharedLogic.Payment as SPayment
+import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QB
@@ -407,10 +408,7 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
       offersFraudCheckFailureReason = booking.offersFraudCheckFailureReason
       driverArrivalStatus = Nothing
   mbSafetySettings <- QSafetySettings.findByPersonId (cast booking.riderId)
-  let isMeterRide = case booking.bookingDetails of
-        DB.MeterRideDetails _ -> True
-        _ -> False
-      enableOtpLessRide = Just $ isMeterRide || fromMaybe False (mbSafetySettings >>= (.enableOtpLessRide))
+  enableOtpLessRide <- Just <$> SLP.isOtpLessRide booking (mbSafetySettings >>= (.enableOtpLessRide))
   pure $ DRide.Ride {driverMobileNumber = Nothing, cloudType = cloudType, isTierUpgrade = Just isTierUpgrade, assignedServiceTierName = assignedServiceTierName, enableOtpLessRide = enableOtpLessRide, rideTags = Nothing, collectedFare = Nothing, collectedFareAt = Nothing, collectedFareTollPendingConfirmation = Nothing, collectedFareDiscount = Nothing, ..}
 
 mkBookingCancellationReason ::
