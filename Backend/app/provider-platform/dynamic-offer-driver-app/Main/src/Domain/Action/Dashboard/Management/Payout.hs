@@ -53,6 +53,7 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderDetails as DR
 import qualified Domain.Types.ScheduledPayoutConfig as DSPC
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Environment
 import Kernel.Beam.Functions (runInReplica)
 import Kernel.External.Encryption (decrypt, getDbHash)
@@ -817,17 +818,19 @@ getPayoutPayoutOfferPayouts ::
   Maybe Int ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   [PayoutRequest.PayoutRequestStatus] ->
   Environment.Flow ApiPayout.OfferPayoutListRes
-getPayoutPayoutOfferPayouts merchantShortId opCity mbLimit mbOffset mbPhoneNumber _mbRequestorId statuses = do
+getPayoutPayoutOfferPayouts merchantShortId opCity mbLimit mbOffset mbPhoneNumber mbRideShortId _mbRequestorId statuses = do
   (merchant, merchantOpCity, _) <- resolveMerchantOpCityAndTz merchantShortId opCity
   let limit = max 0 (min 100 (fromMaybe 20 mbLimit))
       offset = max 0 (fromMaybe 0 mbOffset)
   mbPayee <- forM (mfilter (not . T.null) (T.strip <$> mbPhoneNumber)) (findPayeeByPhone merchant)
-  requests <- case mbPayee of
-    Just Nothing -> pure []
-    Just (Just payeeId) -> QPayoutRequestExtra.findOfferPayoutsByStatusInCity merchantOpCity.id.getId statuses (Just payeeId) limit offset
-    Nothing -> QPayoutRequestExtra.findOfferPayoutsByStatusInCity merchantOpCity.id.getId statuses Nothing limit offset
+  mbRideBookingId <- forM (mfilter (not . T.null) (T.strip <$> mbRideShortId)) (findRideBookingIdInCity merchantOpCity.id)
+  requests <- case (mbPayee, mbRideBookingId) of
+    (Just Nothing, _) -> pure []
+    (_, Just Nothing) -> pure []
+    _ -> QPayoutRequestExtra.findOfferPayoutsByStatusInCity merchantOpCity.id.getId statuses (join mbPayee) (join mbRideBookingId) limit offset
   let bookingIds = mapMaybe (.entityRefId) requests
   rides <- if null bookingIds then pure [] else QR.findRidesByBookingId (map Id.Id bookingIds)
   beneficiaries <- if null requests then pure [] else QPerson.getDriversByIdIn (map (Id.Id . (.beneficiaryId)) requests)
@@ -843,7 +846,8 @@ getPayoutPayoutOfferPayouts merchantShortId opCity mbLimit mbOffset mbPhoneNumbe
                 bookingId = pr.entityRefId,
                 rideId = (.id.getId) <$> mbRide,
                 rideShortId = (.shortId.getShortId) <$> mbRide,
-                createdAt = pr.createdAt
+                createdAt = pr.createdAt,
+                failureReason = textAsReceived <$> pr.failureReason
               }
   pure ApiPayout.OfferPayoutListRes {items = map toItem requests}
 
@@ -857,6 +861,12 @@ findPayeeByPhone merchant phoneNumber = do
       phoneHash <- getDbHash phone
       fmap (.id.getId) <$> QPerson.findByMobileNumberAndMerchant phoneHash merchant.id
     else pure Nothing
+
+-- | The booking of the ride with this short id; Nothing when no ride in this city has it.
+findRideBookingIdInCity :: Id.Id DMOC.MerchantOperatingCity -> Text -> Environment.Flow (Maybe Text)
+findRideBookingIdInCity merchantOpCityId rideShortId = do
+  mbRide <- QR.findByShortId (Id.ShortId rideShortId)
+  pure $ (.bookingId.getId) <$> mfilter ((== merchantOpCityId) . (.merchantOperatingCityId)) mbRide
 
 -- | Sends a payout waiting for approval: exactly its ledger entry, fee waived, to the wallet owner.
 postPayoutPayoutApprove ::

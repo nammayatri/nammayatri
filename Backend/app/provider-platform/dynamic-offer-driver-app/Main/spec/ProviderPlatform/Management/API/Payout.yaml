@@ -120,11 +120,12 @@ apis:
       auth: ApiAuthV2
       mandatoryQuery:
         status: "[PayoutRequestStatus]"
-      # The payee's phone number, with or without +91 or 91.
+      # The payee's phone number, with or without +91 or 91, and the ride's short id.
       query:
         limit: Int
         offset: Int
         phoneNumber: Text
+        rideShortId: Text
       response:
         type: OfferPayoutListRes
       migrate:
@@ -601,6 +602,7 @@ types:
     - rideId: "Maybe !Text"
     - rideShortId: "Maybe !Text"
     - createdAt: UTCTime
+    - failureReason: Maybe TranslatedText
   ParkedPayoutListRes:
     - items: [ParkedPayoutItem]
   ParkedPayoutItem:
