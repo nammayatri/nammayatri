@@ -61,6 +61,7 @@ SavedReqLocation:
     activityPushToken: Maybe Text
     activityStartedAt: Maybe UTCTime
     reminderScheduleVersion: Maybe Int
+    reminderWindowMins: Maybe Int
 
   default:
     kind: "'PLACE'"

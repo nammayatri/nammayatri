@@ -17,7 +17,7 @@
 --
 --   * 'favouriteBusCardStartJob' runs at the reminder time. It starts the card, queues the first tick, and queues
 --     the next day's start itself.
---   * 'favouriteBusCardTickJob' runs every few seconds while the card is up, updates it, and ends it after an hour.
+--   * 'favouriteBusCardTickJob' runs every few seconds while the card is up, updates it, and ends it when the window is over.
 --
 -- A job whose favourite was deleted or edited finds nothing to do and stops, so there is nothing to cancel.
 module SharedLogic.Scheduler.Jobs.FavouriteBusCard
@@ -39,7 +39,7 @@ import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import SharedLogic.FavouriteBusCard (CardAttributes, CardState)
 import SharedLogic.FavouriteBusCardCompute (buildCardAttributes, computeCardStateCached)
-import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, cardWindowSeconds, endCard, remindIfNoCard, startCard, updateCard)
+import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, alertIfBusArriving, cardWindowSeconds, endCard, remindIfNoCard, startCard, updateCard)
 import SharedLogic.FavouriteBusSchedule (mkScheduleKey)
 import SharedLogic.JobScheduler
 import Storage.Beam.SchedulerJob ()
@@ -54,6 +54,10 @@ defaultTickIntervalSecs = 30
 tickInterval :: Maybe RiderConfig -> Time.NominalDiffTime
 tickInterval mbRiderConfig =
   fromIntegral . fromMaybe defaultTickIntervalSecs $ find (> 0) (mbRiderConfig >>= (.busCardTickIntervalSecs))
+
+-- | Only when the favourite cannot be read: past this the tick stops, as no window is longer.
+maxRunSeconds :: Time.NominalDiffTime
+maxRunSeconds = 24 * 3600
 
 -- | A start this late (scheduler was down) is skipped; the next day's is still queued.
 maxLateStartSeconds :: Time.NominalDiffTime
@@ -105,14 +109,14 @@ startTodaysCard :: FavouriteBusCardFlow m r => DP.Person -> DSRL.SavedReqLocatio
 startTodaysCard person row now = case (row.routeCode, row.fromStopCode) of
   (Just routeCode, Just stopCode) -> do
     fresh <-
-      if maybe False (\startedAt -> Time.diffUTCTime now startedAt >= fromIntegral cardWindowSeconds) row.activityStartedAt
+      if maybe False (\startedAt -> Time.diffUTCTime now startedAt >= fromIntegral (cardWindowSeconds row)) row.activityStartedAt
         then do
           endCard person row
           fromMaybe row <$> QSavedReqLocation.findById row.id
         else pure row
     (riderConfig, attributes, state) <- cardFor person routeCode stopCode
     mbStartedAt <- startCard riderConfig person fresh attributes state
-    whenJust mbStartedAt $ \startedAt ->
+    whenJust mbStartedAt $ \startedAt -> do
       withTryCatch
         "FavouriteBusCardStart:queueTick"
         ( createJobIn @_ @'FavouriteBusCardTick (Just person.merchantId) (Just person.merchantOperatingCityId) (tickInterval (Just riderConfig)) $
@@ -125,6 +129,9 @@ startTodaysCard person row now = case (row.routeCode, row.fromStopCode) of
             logError $ "FAV_BUS_TICK_QUEUE_FAILED ending the card favourite=" <> row.id.getId <> " err=" <> show err
             withTryCatch "FavouriteBusCardStart:endUntickedCard" (QSavedReqLocation.findById row.id >>= mapM_ (endCard person))
               >>= either (\endErr -> logError $ "FAV_BUS_UNTICKED_END_FAILED favourite=" <> row.id.getId <> " err=" <> show endErr) pure
+      -- a bus already close when the window opens gets its alert now
+      withTryCatch "FavouriteBusCardStart:arrivingAlert" (alertIfBusArriving riderConfig person fresh startedAt attributes state)
+        >>= either (\err -> logError $ "FAV_BUS_ARRIVING_ALERT_FAILED favourite=" <> row.id.getId <> " err=" <> show err) pure
   _ -> pure ()
 
 favouriteBusCardTickJob :: FavouriteBusCardFlow m r => Job 'FavouriteBusCardTick -> m ExecutionResult
@@ -139,7 +146,7 @@ favouriteBusCardTickJob Job {jobInfo} = do
       logError $ "FAV_BUS_TICK_LOAD_FAILED favourite=" <> savedLocationId.getId <> " err=" <> show err
       now <- getCurrentTime
       pure $
-        if Time.diffUTCTime now startedAt >= fromIntegral cardWindowSeconds
+        if Time.diffUTCTime now startedAt >= maxRunSeconds
           then Complete
           else ReSchedule (Time.addUTCTime (tickInterval Nothing) now)
     Right (Just row, mbPerson)
@@ -150,7 +157,7 @@ favouriteBusCardTickJob Job {jobInfo} = do
           -- a failed lookup counts as on, so a config read failure never kills the tick chain
           mbRiderConfig <- either (const Nothing) Just <$> withTryCatch "FavouriteBusCardTick:riderConfig" (findRiderConfig person)
           let enabled = maybe True isCardEnabled mbRiderConfig
-          if not enabled || Time.diffUTCTime now startedAt >= fromIntegral cardWindowSeconds
+          if not enabled || Time.diffUTCTime now startedAt >= fromIntegral (cardWindowSeconds row)
             then endCard person row >> pure Complete
             else do
               withTryCatch "FavouriteBusCardTick:updateCard" (updateTodaysCard person row)
@@ -167,6 +174,7 @@ updateTodaysCard person row = case (row.routeCode, row.fromStopCode) of
     (riderConfig, attributes, state) <- cardFor person routeCode stopCode
     updateCard person row attributes state
     remindIfNoCard riderConfig person row attributes state
+    whenJust row.activityStartedAt $ \startedAt -> alertIfBusArriving riderConfig person row startedAt attributes state
   _ -> pure ()
 
 -- | Off by default. The start job still queues the next day, so switching on resumes every favourite.

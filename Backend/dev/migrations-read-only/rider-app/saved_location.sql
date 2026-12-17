@@ -57,3 +57,8 @@ ALTER TABLE atlas_app.saved_location ADD COLUMN rider_geo_hash character varying
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.saved_location ADD COLUMN reminder_schedule_version integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.saved_location ADD COLUMN reminder_window_mins integer ;

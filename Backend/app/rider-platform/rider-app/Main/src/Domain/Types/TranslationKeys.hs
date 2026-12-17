@@ -270,6 +270,7 @@ data RiderPushKey
   | RiderPush_FavBus_Live
   | RiderPush_FavBus_Scheduled
   | RiderPush_FavBus_NoBus
+  | RiderPush_FavBus_Arriving
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
   | -- Untyped: a push name held by a config row (a scheduled notification, a feedback rule) or
@@ -375,7 +376,8 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Pass_ExpiryReminder,
            RiderPush_FavBus_Live,
            RiderPush_FavBus_Scheduled,
-           RiderPush_FavBus_NoBus
+           RiderPush_FavBus_NoBus,
+           RiderPush_FavBus_Arriving
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
       <> [ RiderPush_Payment serviceType category
@@ -481,6 +483,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_FavBus_Live -> Just "FAV_BUS_REMINDER_LIVE"
     RiderPush_FavBus_Scheduled -> Just "FAV_BUS_REMINDER_SCHEDULED"
     RiderPush_FavBus_NoBus -> Just "FAV_BUS_REMINDER_NO_BUS"
+    RiderPush_FavBus_Arriving -> Just "FAV_BUS_REMINDER_ARRIVING"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
     RiderPush_Untyped _ -> Nothing
 
@@ -511,6 +514,7 @@ pushNotificationType = \case
   RiderPush_FavBus_Live -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
+  RiderPush_FavBus_Arriving -> Just Notification.BUS_REMINDER
   RiderPush_Frfs_TripCancelledByOperatorOnline -> Just Notification.CANCELLED_PRODUCT
   RiderPush_Frfs_TripCancelledByOperatorPass -> Just Notification.CANCELLED_PRODUCT
   RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just Notification.CANCELLED_PRODUCT

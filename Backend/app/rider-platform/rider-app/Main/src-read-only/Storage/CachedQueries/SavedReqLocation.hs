@@ -15,12 +15,14 @@ import Kernel.Utils.Common
 import Storage.CachedQueries.SavedReqLocationExtra as ReExport
 import qualified Storage.Queries.SavedReqLocation as Queries
 
-deleteSavedLocation :: CacheFlow m r => (Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.External.Maps.LatLong -> m ())
+deleteSavedLocation :: CacheFlow m r => Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.External.Maps.LatLong -> m ()
 deleteSavedLocation riderId latLong = do Hedis.del $ makeIdKey riderId latLong
 
 findByLatLonAndRiderId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.External.Maps.LatLong -> m (Kernel.Prelude.Maybe Domain.Types.SavedReqLocation.SavedReqLocation))
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Kernel.External.Maps.LatLong ->
+  m (Kernel.Prelude.Maybe Domain.Types.SavedReqLocation.SavedReqLocation)
 findByLatLonAndRiderId riderId latLong = do
   (Hedis.safeGet $ makeIdKey riderId latLong)
     >>= ( \case

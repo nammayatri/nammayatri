@@ -205,6 +205,9 @@ RiderConfig:
     busCardSecondPushDelaySecs: Maybe Int
     busCardTickIntervalSecs: Maybe Int
     favouriteBusCardEnabled: Maybe Bool
+    favouriteBusMaxWindowMins: Maybe Int
+    favouriteBusArrivalAlertSecs: Maybe Int
+    favouriteBusArrivalAlertMinSecs: Maybe Int
     emailOtpConfig: Maybe Email.Types.EmailOTPConfig
     emailMagicLinkConfig: Maybe Email.Types.EmailMagicLinkConfig
     emailBusinessVerificationConfig: Maybe Email.Types.EmailBusinessVerificationConfig

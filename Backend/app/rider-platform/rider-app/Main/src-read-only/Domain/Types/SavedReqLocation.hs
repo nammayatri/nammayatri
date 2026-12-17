@@ -37,6 +37,7 @@ data SavedReqLocation = SavedReqLocation
     recurrenceRuleDays :: Kernel.Prelude.Maybe [Kernel.Prelude.Int],
     reminderScheduleVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     reminderTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    reminderWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     riderGeoHash :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     riderId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     routeCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
