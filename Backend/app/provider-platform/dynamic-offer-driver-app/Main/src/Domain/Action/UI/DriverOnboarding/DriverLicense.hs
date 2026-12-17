@@ -460,10 +460,13 @@ data ProviderDL = ProviderDL
     dob :: Maybe Text
   }
 
--- | Check the license with the city's DL provider and wait for the answer. Nothing unless the provider says
---   VALID and gives a license number: MoRTH answers INVALID for a license it has no validity for, still echoing
---   the typed number, so any other answer counts as a failed attempt (a Morth miss is counted when recorded). A
---   provider that only answers later through its webhook is refused: the caller can't wait for it.
+-- | Check the license with the city's DL provider and wait for the answer. Nothing unless the provider says it
+--   found the license and gives its number: MoRTH answers INVALID for a license it has no validity for, still
+--   echoing the typed number, so any other answer counts as a failed attempt (a Morth miss is counted when
+--   recorded). Idfy answers later, so its result is read with its status check API (see 'awaitIdfyDL'), and only
+--   "id_not_found" counts as a failed attempt. No idfy_verification row is saved, so Idfy's webhook for this check
+--   never runs the upload's handler (it fails on the row lookup). No answer in time, Idfy's source being down, or
+--   another provider that only answers later is DLTakeoverVerificationPending, which doesn't count against the driver.
 verifyDLNow ::
   OnboardingFlow m r =>
   Person.Person ->
@@ -479,22 +482,62 @@ verifyDLNow person merchantOpCityId config dlNumber dob dateOfIssue mbVehicleCat
     Verification.verifyDL person.merchantId merchantOpCityId $
       Verification.VerifyDLReq {dlNumber, dateOfBirth = dob, driverId = person.id.getId, returnState = Just True, applicantMobile = Nothing}
   case result.verifyDLResp of
-    VerificationIntTypes.AsyncDLResp _ -> throwError $ DocumentVerificationInProgress "DL"
+    VerificationIntTypes.AsyncDLResp asyncResp
+      | asyncResp.requestor == VT.Idfy -> do
+        output <- awaitIdfyDL merchantOpCityId asyncResp.requestId >>= fromMaybeM DLTakeoverVerificationPending
+        case output.status of
+          Just "id_found" -> pure $ providerDLFrom Nothing output
+          Just "id_not_found" -> Nothing <$ recordDlFailedAttempt config person.id
+          _ -> throwError DLTakeoverVerificationPending
+      | otherwise -> throwError DLTakeoverVerificationPending
     VerificationIntTypes.SyncDLResp resp -> do
       now <- getCurrentTime
       encryptedDL <- encrypt dlNumber
       recordMorthDLResult person config encryptedDL dateOfIssue dob mbVehicleCategory now resp
       let found = resp.response.status == Just "VALID"
       when (isJust resp.response.status && not found) $ recordDlFailedAttempt config person.id
-      pure $
-        (guard found *> resp.response.licenseNumber) <&> \licenseNumber ->
-          ProviderDL
-            { licenseNumber,
-              expiry = resp.response.t_validity_to <|> resp.response.nt_validity_to <|> Just "2099-12-12",
-              covs = resp.response.covs,
-              driverName = resp.response.driverName,
-              dob = resp.response.dob
-            }
+      pure $ guard found *> providerDLFrom (Just "2099-12-12") resp.response
+
+-- | A provider's answer as a license it found; Nothing without a license number. The expiry is the provider's
+--   validity date, else @fallbackExpiry@: MoRTH's answers use a far date, as the DL upload does; Idfy's use none, so
+--   an Idfy answer without a validity date is never VALID (the DL upload saves no license for one either).
+providerDLFrom :: Maybe Text -> VerificationIntTypes.DLVerificationOutputInterface -> Maybe ProviderDL
+providerDLFrom fallbackExpiry output =
+  output.licenseNumber <&> \licenseNumber ->
+    ProviderDL
+      { licenseNumber,
+        expiry = output.t_validity_to <|> output.nt_validity_to <|> fallbackExpiry,
+        covs = output.covs,
+        driverName = output.driverName,
+        dob = output.dob
+      }
+
+-- | Idfy's answer to a DL check, read with its status check API every 'idfyStatusCheckGapMicros' until
+--   'idfyAnswerWait' has passed (usually there within 2-5s); Nothing if it isn't there by then. Until Idfy is done
+--   the read fails (no result yet), so a failed read is tried again. The wait is a deadline, checked before each
+--   read, not a count of tries: it keeps the whole takeover under the server's request timeout
+--   (incomingAPIResponseTimeout, 15s), which would otherwise answer an empty 408. Nothing is written for the check.
+awaitIdfyDL :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> Text -> m (Maybe VerificationIntTypes.DLVerificationOutputInterface)
+awaitIdfyDL merchantOpCityId requestId = do
+  deadline <- addUTCTime idfyAnswerWait <$> getCurrentTime
+  let go = do
+        threadDelay idfyStatusCheckGapMicros
+        now <- getCurrentTime
+        if now >= deadline
+          then Nothing <$ logWarning ("verifyDLNow: no Idfy answer in time for requestId=" <> requestId)
+          else
+            withTryCatch "verifyDLNow:idfyGetTask" (Verification.getTask merchantOpCityId VT.Idfy (VerificationIntTypes.GetTaskReq Nothing requestId) noUpdate) >>= \case
+              Right (VerificationIntTypes.DLResp output) -> pure (Just output)
+              _ -> go
+  go
+  where
+    noUpdate _ _ _ = pure ()
+
+idfyAnswerWait :: NominalDiffTime
+idfyAnswerWait = 8
+
+idfyStatusCheckGapMicros :: Int
+idfyStatusCheckGapMicros = 2000000
 
 -- | Save a license the provider confirmed, as verifyDLFlow does with a provider's answer.
 saveProviderDL :: OnboardingFlow m r => Person.Person -> DocumentVerificationConfig -> ProviderDL -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Text -> Maybe UTCTime -> Maybe VehicleCategory -> m ()
