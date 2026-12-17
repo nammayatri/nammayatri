@@ -144,6 +144,7 @@ postIncentiveJourneyMilestoneCreate handle merchantShortId opCity req = do
             evaluation = req.evaluation,
             areaType = toDomainAreaType <$> req.areaType,
             specialLocationIds = req.specialLocationIds,
+            tripCategory = Nothing,
             vehicleCategory = req.vehicleCategory,
             serviceTierType = req.serviceTierType,
             rewardType = toDomainRewardType req.rewardType,

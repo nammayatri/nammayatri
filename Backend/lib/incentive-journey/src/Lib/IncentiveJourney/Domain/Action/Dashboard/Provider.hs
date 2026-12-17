@@ -35,6 +35,7 @@ import qualified Data.Aeson.Types as A
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
 import Data.Time (Day)
+import qualified Domain.Types.Trip as DTrip
 import qualified Domain.Types.VehicleCategory as DTV
 import EulerHS.Prelude hiding (id, sortOn)
 import Kernel.Types.APISuccess (APISuccess (Success))
@@ -66,6 +67,7 @@ import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra 
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourney as QJourney
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestone as QMilestone
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestoneExtra as QMilestoneExtra
+import qualified Text.Read as Read
 
 resolveMerchant ::
   BeamFlow m r =>
@@ -174,6 +176,7 @@ postIncentiveJourneyMilestoneCreate handle merchantShortId opCity req = do
             evaluation = req.evaluation,
             areaType = toDomainAreaType <$> req.areaType,
             specialLocationIds = req.specialLocationIds,
+            tripCategory = req.tripCategory,
             vehicleCategory = req.vehicleCategory,
             serviceTierType = req.serviceTierType,
             rewardType = toDomainRewardType req.rewardType,
@@ -243,6 +246,7 @@ toMilestoneListItem milestone =
       evaluation = milestone.evaluation,
       areaType = toApiAreaType <$> milestone.areaType,
       specialLocationIds = milestone.specialLocationIds,
+      tripCategory = milestone.tripCategory,
       vehicleCategory = milestone.vehicleCategory,
       serviceTierType = milestone.serviceTierType,
       rewardType = toApiRewardType milestone.rewardType,
@@ -279,10 +283,22 @@ validateArea mbAreaType mbSpecialLocationIds =
       when (maybe False (not . null) mbSpecialLocationIds) $
         throwError (InvalidRequest "specialLocationIds must be empty or omitted for Default/Nothing areaType")
 
+isValidTripCategory :: Text -> Bool
+isValidTripCategory category =
+  category == "SpotRide"
+    || any (DTrip.tripCategoryMatches category) categories
+  where
+    categories = DTrip.OneWay DTrip.MeterRide : mapMaybe Read.readMaybe DTrip.generateTripCategoryShowInstances
+
 validateMilestoneCondition ::
   BeamFlow m r => DIJM.IncentiveJourneyMilestone -> m ()
 validateMilestoneCondition milestone = do
   validateArea milestone.areaType milestone.specialLocationIds
+  whenJust milestone.tripCategory $ \category -> do
+    when (IJ.needsBagEval milestone) $
+      throwError (InvalidRequest "tripCategory is only supported for milestones evaluated per ride")
+    unless (isValidTripCategory category) $
+      throwError (InvalidRequest "Unsupported tripCategory")
   when (milestone.conditionType == DIJM.JSONLogic) $
     case Evaluation.evaluationLogic milestone.evaluation of
       Nothing ->

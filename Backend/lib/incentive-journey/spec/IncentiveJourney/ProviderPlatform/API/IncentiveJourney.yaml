@@ -394,6 +394,7 @@ types:
     - evaluation: Maybe Value
     - areaType: Maybe MilestoneAreaType
     - specialLocationIds: Maybe [Text]
+    - tripCategory: Maybe Text
     - vehicleCategory: Maybe VehicleCategory
     - serviceTierType: Maybe ServiceTierType
     - rewardType: MilestoneRewardType
@@ -427,6 +428,7 @@ types:
     - evaluation: Maybe Value
     - areaType: Maybe MilestoneAreaType
     - specialLocationIds: Maybe [Text]
+    - tripCategory: Maybe Text
     - vehicleCategory: Maybe VehicleCategory
     - serviceTierType: Maybe ServiceTierType
     - rewardType: MilestoneRewardType

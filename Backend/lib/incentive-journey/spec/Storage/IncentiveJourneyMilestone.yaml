@@ -45,6 +45,8 @@ IncentiveJourneyMilestone:
     evaluation: Maybe Value
     areaType: Maybe MilestoneAreaType
     specialLocationIds: "Maybe [Text]"
+    # Note: Matches either a tripCategory or a SpotRide
+    tripCategory: Maybe Text
     vehicleCategory: Maybe VehicleCategory
     serviceTierType: Maybe ServiceTierType|NoRelation
     rewardType: MilestoneRewardType
@@ -63,6 +65,7 @@ IncentiveJourneyMilestone:
     evaluation: "NULL"
     areaType: "NULL"
     specialLocationIds: 'NULL'
+    tripCategory: 'NULL'
     rewardMetadata: "NULL"
 
   sqlType:

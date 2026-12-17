@@ -181,6 +181,8 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
                 (Just ride.id.getId)
                 mbPickupSpecialLocationId
                 mbDropSpecialLocationId
+                (fromMaybe False booking.isSpotRide)
+                booking.tripCategory
                 timeBoundReferenceUtc
                 rideDeltas
       else unless shouldBlockCoins $ do

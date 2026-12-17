@@ -10,6 +10,7 @@ module Lib.IncentiveJourney.Domain.Action.Evaluate
     BehaviorEvaluateInput (..),
     IncentiveJourneyHandle (..),
     evaluateIncentiveJourneys,
+    needsBagEval,
     evaluateBehaviorJourneys,
     syncBehaviorMetricAndSettle,
     settleClosedPeriodIfNeeded,
@@ -24,6 +25,7 @@ import qualified Data.HashMap.Strict as HM
 import Data.List (nubBy, partition, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Time (Day, UTCTime (UTCTime), utctDay)
+import qualified Domain.Types.Trip as DTC
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Error (GenericError (InternalError, InvalidRequest))
@@ -65,7 +67,9 @@ data EvaluateInput = EvaluateInput
     mbPickupSpecialLocationId :: Maybe Text,
     mbDropSpecialLocationId :: Maybe Text,
     mbRideVehicleCategory :: Maybe Text,
-    mbRideServiceTierType :: Maybe Text
+    mbRideServiceTierType :: Maybe Text,
+    isSpotRide :: Bool,
+    mbRideTripCategory :: Maybe DTC.TripCategory
   }
 
 -- | Kafka BehaviourMetricTick / any non-ride event: no ride deltas; full bag from handle.
@@ -274,6 +278,8 @@ evaluateSingleJourney ijHandle input localTime journey cjm = do
       input.mbDropSpecialLocationId
       input.mbRideVehicleCategory
       input.mbRideServiceTierType
+      input.isSpotRide
+      input.mbRideTripCategory
       store
       (map Convert.toEvalMilestone legacyMilestones)
   -- Bag eval: evaluation.logic against full Redis + period bag. False → no-op (no disqualify).

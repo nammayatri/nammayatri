@@ -10,9 +10,11 @@ module Lib.IncentiveJourney.Condition
     deltaForCondition,
     rideMatchesLocationFilter,
     rideMatchesVehicleFilter,
+    rideMatchesTripCategoryFilter,
   )
 where
 
+import qualified Domain.Types.Trip as DTC
 import Kernel.Prelude hiding (EQ, GT, LT)
 import Lib.IncentiveJourney.Types
 
@@ -59,3 +61,10 @@ rideMatchesLocationFilter milestone mbPickupSpecialLocationId mbDropSpecialLocat
   where
     matchesRequired Nothing _ = False
     matchesRequired (Just allowedIds) mbActualId = maybe False (`elem` allowedIds) mbActualId
+
+rideMatchesTripCategoryFilter :: EvalMilestone -> Bool -> Maybe DTC.TripCategory -> Bool
+rideMatchesTripCategoryFilter milestone isSpotRide mbRideTripCategory =
+  case milestone.tripCategory of
+    Nothing -> True
+    Just "SpotRide" -> isSpotRide
+    Just tripCategory -> maybe False (DTC.tripCategoryMatches tripCategory) mbRideTripCategory
