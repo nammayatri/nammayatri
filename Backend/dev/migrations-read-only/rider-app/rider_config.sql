@@ -1079,3 +1079,9 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN min_distance_between_stops integer
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN route_serviceability_max_public_transport_legs integer ;
 ALTER TABLE atlas_app.rider_config ADD COLUMN drop_schedules_past_source_stop boolean ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN default_otp_less_ride boolean ;
