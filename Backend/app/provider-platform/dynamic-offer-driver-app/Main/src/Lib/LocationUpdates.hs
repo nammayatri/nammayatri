@@ -486,7 +486,7 @@ performSafetyCheck ride booking isOndcScheduledRideSupportEnabled = do
   let rideId = ride.id
   logInfo $ "Performing safety check for rideId: " <> getId rideId
   when (not ride.safetyAlertTriggered) $
-    unless (booking.bookingType == NudgeRide) $ do
+    unless (booking.bookingType == Just NudgeRide) $ do
       riderId <-
         booking.riderId
           & fromMaybeM (BookingFieldNotPresent "riderId")

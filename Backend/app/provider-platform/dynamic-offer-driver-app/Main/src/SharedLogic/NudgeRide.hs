@@ -319,7 +319,7 @@ createNudgeBookingAndRideInDB merchant driver vehicle merchantOpCityId driverLoc
             estimateId = Nothing,
             paymentId = Nothing,
             isDashboardRequest = False,
-            bookingType = DBooking.NudgeRide,
+            bookingType = Just DBooking.NudgeRide,
             senderDetails = Nothing,
             receiverDetails = Nothing,
             parcelType = Nothing,

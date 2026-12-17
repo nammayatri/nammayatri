@@ -212,7 +212,7 @@ postNudgeRideNudgeRideIdNudgeEvent (mbPersonId, _, _) nudgeRideId completeData =
     ride <- QRide.findById nudgeRideId >>= fromMaybeM (RideDoesNotExist nudgeRideId.getId)
     unless (ride.driverId == driverId) $ throwError NotAnExecutor
     booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-    unless (booking.bookingType == DBooking.NudgeRide) $ throwError $ InvalidRequest "Not a nudge ride"
+    unless (booking.bookingType == Just DBooking.NudgeRide) $ throwError $ InvalidRequest "Not a nudge ride"
     unless (ride.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus ("Nudge ride is not in progress, current status: " <> show ride.status)
     endNudgeRide (nudgeSnapAction booking ride) driverId ride booking (maybe NudgeEndWithoutPoint NudgeEndWithPoint completeData.point)
   return Success
