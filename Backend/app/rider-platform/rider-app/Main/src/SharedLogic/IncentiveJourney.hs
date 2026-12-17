@@ -104,7 +104,9 @@ evaluateRiderJourney personId merchantId merchantOpCityId timeDiffFromUtc mbPick
         mbPickupSpecialLocationId = mbPickupSpecialLocationId,
         mbDropSpecialLocationId = mbDropSpecialLocationId,
         mbRideVehicleCategory = Nothing,
-        mbRideServiceTierType = Nothing
+        mbRideServiceTierType = Nothing,
+        isSpotRide = False,
+        mbRideTripCategory = Nothing
       }
 
 waiveRiderMilestone ::
