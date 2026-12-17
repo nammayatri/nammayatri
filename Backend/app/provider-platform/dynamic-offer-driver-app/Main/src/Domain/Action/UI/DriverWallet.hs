@@ -1597,7 +1597,8 @@ postWalletTopup (mbPersonId, merchantId, mocId) = doWalletTopup mbPersonId merch
                   counterpartyId = Just driverId.getId,
                   subLedger = Nothing,
                   currency = transporterConfig.currency,
-                  merchantId = mId.getId
+                  merchantId = mId.getId,
+                  merchantOperatingCityId = Just mocId0.getId
                 }
               >>= fromEitherM (\e -> InternalError ("Failed to resolve wallet account for topup: " <> show e))
           -- The whole recharge process (reuse/supersede of open intents, order creation,

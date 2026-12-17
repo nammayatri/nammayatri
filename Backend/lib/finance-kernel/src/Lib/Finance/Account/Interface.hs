@@ -23,6 +23,7 @@ data AccountInput = AccountInput
     -- (e.g. vehicle category for per-category wallet isolation).
     subLedger :: Maybe Text,
     currency :: Currency,
-    merchantId :: Text
+    merchantId :: Text,
+    merchantOperatingCityId :: Maybe Text
   }
   deriving (Eq, Show, Generic)
