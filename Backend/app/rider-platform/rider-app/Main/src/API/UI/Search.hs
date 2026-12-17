@@ -200,7 +200,6 @@ type API =
       :> Header "is-dashboard-request" Bool
       :> Header "imei-number" Text
       :> Header "departure-time" UTCTime
-      :> Header "x-client-features" Text
       :> QueryParam "filterServiceAndJrnyType" Bool
       :> QueryParam "newServiceTiers" [Spec.ServiceTierType]
       :> QueryParam "hasPasses" Bool
@@ -364,9 +363,6 @@ maxConcurrentJourneyPricing = 4
 
 journeysFirstOtherPricingWait :: ET.Microseconds
 journeysFirstOtherPricingWait = ET.Microseconds 5000000
-
-hasJourneysFirstClientFeature :: Maybe Text -> Bool
-hasJourneysFirstClientFeature = maybe False (elem "JOURNEYS_FIRST" . map T.strip . T.splitOn ",")
 
 isPTSearchReq :: DSearch.SearchReq -> Bool
 isPTSearchReq = \case
@@ -726,8 +722,8 @@ handleBookingCancellation merchantId _personId stuckRideAutoCancellationBuffer s
         _ -> do
           return True
 
-multimodalSearchHandler :: (Id Person.Person, Id Merchant.Merchant) -> DSearch.SearchReq -> Maybe Bool -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe (Id DC.Client) -> Maybe Text -> Maybe Bool -> Maybe Text -> Maybe UTCTime -> Maybe Text -> Maybe Bool -> Maybe [Spec.ServiceTierType] -> Maybe Bool -> Maybe Bool -> FlowHandler MultimodalSearchResp
-multimodalSearchHandler (personId, merchantId) req mbInitiateJourney mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice mbIsDashboardRequest mbImeiNumber mbDepartureTime mbClientFeatures mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass = withFlowHandlerAPIPersonId personId $
+multimodalSearchHandler :: (Id Person.Person, Id Merchant.Merchant) -> DSearch.SearchReq -> Maybe Bool -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe (Id DC.Client) -> Maybe Text -> Maybe Bool -> Maybe Text -> Maybe UTCTime -> Maybe Bool -> Maybe [Spec.ServiceTierType] -> Maybe Bool -> Maybe Bool -> FlowHandler MultimodalSearchResp
+multimodalSearchHandler (personId, merchantId) req mbInitiateJourney mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbClientId mbDevice mbIsDashboardRequest mbImeiNumber mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass = withFlowHandlerAPIPersonId personId $
   withPersonIdLogTag personId $
     withTimeAPI "multimodalSearch" "total" $ do
       handlerStart <- getCurrentTime
@@ -743,10 +739,9 @@ multimodalSearchHandler (personId, merchantId) req mbInitiateJourney mbBundleVer
                 Right (Right ()) -> pure ()
                 Right (Left err) -> throwM err
                 Left err -> throwError $ InternalError ("updateImeiNumber fork failed: " <> show err)
-      let journeysFirst = hasJourneysFirstClientFeature mbClientFeatures
       transitRoutesPrefetchVar <- L.runIO MVar.newEmptyMVar
       let mbOnCityResolved =
-            if journeysFirst && not (isPTSearchReq req)
+            if not (isPTSearchReq req)
               then Just $ \merchantOperatingCity cityRiderConfig -> do
                 prefetchAwaitable <- awaitableFork "prefetchTransitRoutes" $ JMU.measureLatency (prefetchTransitRoutes personId req mbDepartureTime merchantOperatingCity cityRiderConfig userPreferencesPrefetch) "prefetchTransitRoutes"
                 L.runIO $ MVar.putMVar transitRoutesPrefetchVar prefetchAwaitable
@@ -756,7 +751,7 @@ multimodalSearchHandler (personId, merchantId) req mbInitiateJourney mbBundleVer
       logInfo $ "[MMLatency] preSearchCreated Latency: " <> show (diffUTCTime dSearchRes.searchRequest.createdAt handlerStart) <> " seconds"
       riderConfig <- withTimeAPI "multimodalSearch" "getRiderConfig" $ JMU.measureLatency (getConfig (RiderConfigDimensions {merchantOperatingCityId = dSearchRes.searchRequest.merchantOperatingCityId.getId}) Nothing) "multimodalSearch getRiderConfig" >>= fromMaybeM (RiderConfigNotFound dSearchRes.searchRequest.merchantOperatingCityId.getId)
       let initiateJourney = fromMaybe False mbInitiateJourney
-      searchResp <- withTimeAPI "multimodalSearch" "multiModalSearch" $ JMU.measureLatency (multiModalSearch dSearchRes.searchRequest riderConfig initiateJourney False req personId mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass journeysFirst mbTransitRoutesPrefetch (Just userPreferencesPrefetch) awaitImeiUpdate) "multiModalSearch"
+      searchResp <- withTimeAPI "multimodalSearch" "multiModalSearch" $ JMU.measureLatency (multiModalSearch dSearchRes.searchRequest riderConfig initiateJourney False req personId mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass True mbTransitRoutesPrefetch (Just userPreferencesPrefetch) awaitImeiUpdate) "multiModalSearch"
       JMU.measureLatency finishImeiUpdate "finishImeiUpdate"
       pure searchResp
 
