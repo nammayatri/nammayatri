@@ -68,13 +68,15 @@ data CreateFavouriteBusReq = CreateFavouriteBusReq
     fromStopCode :: Text,
     -- | 24 hour "HH:mm" in IST.
     reminderTime :: Text,
-    -- | ISO weekdays, 1 = Monday ... 7 = Sunday.
+    -- | ISO weekdays, 1 = Monday ... 7 = Sunday. Empty when notifyOnce.
     weekDays :: [Int],
     -- | Geohash of where the rider was when they set the reminder. The app sends it at length 8 and compares it at a
     -- coarser length to show the reminder on the home screen only near that place. Nothing when the location was off.
     riderGeoHash :: Maybe Text,
     -- | Minutes of live updates from reminderTime. Older apps leave it out and get the default hour.
-    reminderWindowMins :: Maybe Int
+    reminderWindowMins :: Maybe Int,
+    -- | A single run at the next reminderTime, with no weekdays. Saving it again books another run.
+    notifyOnce :: Maybe Bool
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -84,7 +86,8 @@ data FavouriteBusAPIEntity = FavouriteBusAPIEntity
     reminderTime :: Text,
     weekDays :: [Int],
     riderGeoHash :: Maybe Text,
-    reminderWindowMins :: Int
+    reminderWindowMins :: Int,
+    notifyOnce :: Bool
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -130,7 +133,9 @@ validateCreateReq req = do
     throwError $ InvalidRequest "routeCode and fromStopCode are required"
   when (T.length req.routeCode > 100 || T.length req.fromStopCode > 100) $
     throwError $ InvalidRequest "routeCode or fromStopCode is too long"
-  when (null req.weekDays) $ throwError $ InvalidRequest "Select at least one weekday"
+  if req.notifyOnce == Just True
+    then unless (null req.weekDays) $ throwError $ InvalidRequest "weekDays must be empty for a one-time reminder"
+    else when (null req.weekDays) $ throwError $ InvalidRequest "Select at least one weekday"
   unless (all (\d -> d >= 1 && d <= 7) req.weekDays) $
     throwError $ InvalidRequest "weekDays must be between 1 (Monday) and 7 (Sunday)"
   unless (isValidReminderTime req.reminderTime) $
@@ -143,24 +148,25 @@ findBusConfig cityId =
   fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe
     =<< SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.MULTIMODAL
 
--- | Queues the next start. The start job queues the following day itself, so call this only on create or schedule change.
-scheduleStartJob :: FavouriteBusCardFlow m r => Person.Person -> Id SavedReqLocation.SavedReqLocation -> Text -> [Int] -> Text -> Int -> m ()
-scheduleStartJob person locId reminderTime days stopCode version = do
+-- | Queues the next start. A repeating start queues the following day itself, so call this only on create or schedule
+-- change; a notifyOnce start (any day, so today if still ahead, else tomorrow) queues nothing after it.
+scheduleStartJob :: FavouriteBusCardFlow m r => Person.Person -> Id SavedReqLocation.SavedReqLocation -> Bool -> Text -> [Int] -> Text -> Int -> m ()
+scheduleStartJob person locId once reminderTime days stopCode version = do
   now <- getCurrentTime
   riderConfig <- getConfig (SCRC.RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
-  case nextStartTime (secondsToNominalDiffTime riderConfig.timeDiffFromUtc) now reminderTime days of
+  case nextStartTime (secondsToNominalDiffTime riderConfig.timeDiffFromUtc) now reminderTime (if once then [1 .. 7] else days) of
     Nothing -> logError $ "FAV_BUS_START_NOT_SCHEDULED no next start for favourite " <> locId.getId
     -- Skip if the same start is already pending, else a retried create would leave two daily chains.
     Just next ->
       createJobInWithCheck @_ @'FavouriteBusCardStart (Just person.merchantId) (Just person.merchantOperatingCityId) (diffUTCTime next now) (addUTCTime (-3600) next) (addUTCTime 3600 next) (show FavouriteBusCardStart) (Just 1) $
-        FavouriteBusCardStartJobData {savedLocationId = locId, scheduleKey = mkScheduleKey reminderTime days stopCode, scheduledFor = next, oneOff = Nothing, reminderScheduleVersion = Just version}
+        FavouriteBusCardStartJobData {savedLocationId = locId, scheduleKey = mkScheduleKey reminderTime days stopCode, scheduledFor = next, oneOff = if once then Just True else Nothing, reminderScheduleVersion = Just version}
 
 -- | One-off start after a stop edit, so today's card shows the new stop. It does not queue tomorrow.
-scheduleStartNowJob :: Person.Person -> Id SavedReqLocation.SavedReqLocation -> Text -> [Int] -> Text -> Int -> Flow ()
-scheduleStartNowJob person locId reminderTime days stopCode version = do
+scheduleStartNowJob :: Person.Person -> Id SavedReqLocation.SavedReqLocation -> Bool -> Text -> [Int] -> Text -> Int -> Flow ()
+scheduleStartNowJob person locId once reminderTime days stopCode version = do
   now <- getCurrentTime
   riderConfig <- getConfig (SCRC.RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
-  when (isDayChosen (secondsToNominalDiffTime riderConfig.timeDiffFromUtc) now days) $
+  when (once || isDayChosen (secondsToNominalDiffTime riderConfig.timeDiffFromUtc) now days) $
     createJobIn @_ @'FavouriteBusCardStart (Just person.merchantId) (Just person.merchantOperatingCityId) 5 $
       FavouriteBusCardStartJobData {savedLocationId = locId, scheduleKey = mkScheduleKey reminderTime days stopCode, scheduledFor = now, oneOff = Just True, reminderScheduleVersion = Just version}
 
@@ -175,6 +181,7 @@ createFavouriteBus riderId req = do
     when (windowMins > maxWindowMinsOf riderConfig) $
       throwError $ InvalidRequest $ "reminderWindowMins must be at most " <> show (maxWindowMinsOf riderConfig)
   let tag = favouriteBusTag req.routeCode
+      once = req.notifyOnce == Just True
   now <- getCurrentTime
   integratedBPPConfig <- findBusConfig person.merchantOperatingCityId
   station <- OTPRest.getStationByGtfsIdAndStopCode req.fromStopCode integratedBPPConfig >>= fromMaybeM (InvalidRequest $ "Stop not found: " <> req.fromStopCode)
@@ -187,15 +194,21 @@ createFavouriteBus riderId req = do
       let days = sort (nub req.weekDays)
           oldKey = mkScheduleKey <$> row.reminderTime <*> row.recurrenceRuleDays <*> row.fromStopCode
           stopChanged = row.fromStopCode /= Just req.fromStopCode
-          -- Restart only a card still inside its hour, so nothing pops up outside the rider's window.
-          restartCard = stopChanged && maybe False (\startedAt -> diffUTCTime now startedAt < fromIntegral (cardWindowSeconds row)) row.activityStartedAt
+          running = maybe False (\startedAt -> diffUTCTime now startedAt < fromIntegral (cardWindowSeconds row)) row.activityStartedAt
+          -- Restart only a card still inside its window, so nothing pops up outside the rider's window.
+          restartCard = stopChanged && running
+          scheduleChanged = oldKey /= Just (mkScheduleKey req.reminderTime days req.fromStopCode)
+          -- A finished one-time reminder is booked again on every save; a running one only when its time or kind changes,
+          -- so a stop edit mid-run restarts today's card without also booking tomorrow.
+          bookRun
+            | once = not running || row.reminderTime /= Just req.reminderTime || row.notifyOnce /= Just True
+            | otherwise = scheduleChanged
+          version = fromMaybe 0 row.reminderScheduleVersion + (if bookRun || scheduleChanged then 1 else 0)
       -- Queue the jobs BEFORE changing the row: an unused job drops itself, but a changed row with no job never starts.
-      let scheduleChanged = oldKey /= Just (mkScheduleKey req.reminderTime days req.fromStopCode)
-          version = fromMaybe 0 row.reminderScheduleVersion + (if scheduleChanged then 1 else 0)
-      when scheduleChanged $
-        scheduleStartJob person row.id req.reminderTime days req.fromStopCode version
-      when restartCard $ scheduleStartNowJob person row.id req.reminderTime days req.fromStopCode version
-      QSavedReqLocation.updateFavouriteBusDetails row.id req.fromStopCode lat lon req.reminderTime days req.reminderWindowMins version now
+      when bookRun $
+        scheduleStartJob person row.id once req.reminderTime days req.fromStopCode version
+      when restartCard $ scheduleStartNowJob person row.id once req.reminderTime days req.fromStopCode version
+      QSavedReqLocation.updateFavouriteBusDetails row.id req.fromStopCode lat lon req.reminderTime days req.reminderWindowMins once version now
       whenJust (if isNothing row.riderGeoHash then req.riderGeoHash else Nothing) $ \geoHash ->
         QSavedReqLocation.updateRiderGeoHash row.id geoHash now
       -- End the old stop's card last, so a failed update above leaves it alone.
@@ -207,7 +220,7 @@ createFavouriteBus riderId req = do
         throwError $ InvalidRequest "Favourite bus limit reached"
       locId <- generateGUID
       -- Queued before the insert: if the insert fails, the job finds no row and drops itself.
-      scheduleStartJob person locId req.reminderTime (sort (nub req.weekDays)) req.fromStopCode 0
+      scheduleStartJob person locId once req.reminderTime (sort (nub req.weekDays)) req.fromStopCode 0
       QSavedReqLocation.create
         SavedReqLocation.SavedReqLocation
           { id = locId,
@@ -241,7 +254,8 @@ createFavouriteBus riderId req = do
             activityPushToken = Nothing,
             activityStartedAt = Nothing,
             reminderScheduleVersion = Just 0,
-            reminderWindowMins = req.reminderWindowMins
+            reminderWindowMins = req.reminderWindowMins,
+            notifyOnce = Just once
           }
   return APISuccess.Success
   where
@@ -260,7 +274,7 @@ getFavouriteBuses riderId = do
       rc <- row.routeCode
       sc <- row.fromStopCode
       rt <- row.reminderTime
-      pure FavouriteBusAPIEntity {routeCode = rc, fromStopCode = sc, reminderTime = rt, weekDays = fromMaybe [] row.recurrenceRuleDays, riderGeoHash = row.riderGeoHash, reminderWindowMins = fromMaybe defaultWindowMins row.reminderWindowMins}
+      pure FavouriteBusAPIEntity {routeCode = rc, fromStopCode = sc, reminderTime = rt, weekDays = fromMaybe [] row.recurrenceRuleDays, riderGeoHash = row.riderGeoHash, reminderWindowMins = fromMaybe defaultWindowMins row.reminderWindowMins, notifyOnce = row.notifyOnce == Just True}
 
 validateToken :: MonadFlow m => Text -> m ()
 validateToken token =

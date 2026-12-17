@@ -62,6 +62,7 @@ SavedReqLocation:
     activityStartedAt: Maybe UTCTime
     reminderScheduleVersion: Maybe Int
     reminderWindowMins: Maybe Int
+    notifyOnce: Maybe Bool
 
   default:
     kind: "'PLACE'"
