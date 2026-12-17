@@ -116,7 +116,7 @@ data WebhookResp = WebhookResp
 postWebhook :: Text -> Maybe Text -> RawByteString -> Flow WebhookResp
 postWebhook vendorId mbForwardedFor (RawByteString rawBody) = withLogTag ("ParkingVendorWebhook:" <> vendorId) $ do
   checkVendorIp vendorId mbForwardedFor
-  event :: VendorEvent <- A.eitherDecode rawBody & fromEitherM (\err -> InvalidRequest $ "Webhook body is not a booking event: " <> T.pack err)
+  event :: VendorEvent <- A.eitherDecode rawBody & fromEitherM (\err -> ParkingVendorRejected BadBody ("Webhook body is not a booking event: " <> T.pack err))
   -- the lock makes a retry racing the first delivery see it as a duplicate
   Redis.withWaitAndLockRedis ("ParkingVendorWebhook:Lock:" <> vendorId <> ":" <> event.booking.bookingId) 10 5000 $ do
     previous <- vendorBookings vendorId event.booking.bookingId
@@ -136,7 +136,7 @@ checkVendorIp vendorId mbForwardedFor = do
       mbCallerIp = clientIpFromXff position [] =<< mbForwardedFor
   unless (any (\ip -> any (ipMatchesEntry ip) allowedIps) mbCallerIp) $ do
     logWarning $ "Webhook call refused, x-forwarded-for: " <> fromMaybe "(none)" mbForwardedFor
-    throwError Unauthorized
+    throwError ParkingVendorIpNotAllowed
 
 -- | Signed into the vendor's extension page by @makeSignature@: only the rider's own paid booking that has not ended.
 extensionContextOf :: Id DP.Person -> Text -> Text -> Flow DRegistration.ExtendContext
@@ -186,48 +186,48 @@ record :: Text -> VendorEvent -> Flow WebhookResp
 record vendorId event =
   resolve vendorId event >>= \case
     Left problem -> do
-      let msg = "Vendor booking " <> event.booking.bookingId <> " not recorded: " <> problem
+      let msg = "Vendor booking " <> event.booking.bookingId <> " not recorded (" <> show (fst problem) <> "): " <> snd problem
       -- a paid one needs a person to look at it, since the rider has already paid the vendor
       if paid then logError msg else logWarning msg
-      throwError $ InvalidRequest problem
+      throwError $ ParkingVendorRejected (fst problem) (snd problem)
     Right target -> do
       ticketShortId <- createBooking vendorId event target
       pure $ WebhookResp "saved" (if paid then Just ticketShortId else Nothing)
   where
     paid = event.payment.status == SUCCESS
 
-resolve :: Text -> VendorEvent -> Flow (Either Text Target)
+resolve :: Text -> VendorEvent -> Flow (Either (ParkingVendorProblem, Text) Target)
 resolve vendorId event = runExceptT $ do
   let b = event.booking
       p = event.payment
-  currency <- maybe (throwE $ "unknown currency " <> p.currency) pure (readMaybe (T.unpack p.currency))
+  currency <- maybe (throwE (BadCurrency, "unknown currency " <> p.currency)) pure (readMaybe (T.unpack p.currency))
   amount <- case readMaybe (T.unpack p.amount) :: Maybe Double of
     Just a | a > 0 && not (isInfinite a) -> pure (realToFrac a)
-    _ -> throwE ("amount " <> p.amount <> " is not a positive number")
-  unless (b.endTime > b.startTime) $ throwE "endTime is not after startTime"
-  vehicleNumber <- maybe (throwE "no vehicle number") (pure . T.toUpper . T.filter (/= ' ')) ((.vehicleNumber) =<< b.vehicle)
-  vehicleType <- maybe (throwE "no vehicle type") pure ((.vehicleType) =<< b.vehicle)
-  (place, zone) <- lift (findZone b.zoneId) >>= maybe (throwE $ "unknown parking zone " <> b.zoneId) pure
-  unless (zone.vendorId == Just vendorId) $ throwE ("zone " <> b.zoneId <> " is not booked through vendor " <> vendorId)
-  city <- lift (QMOC.findById place.merchantOperatingCityId) >>= maybe (throwE "unknown city") pure
+    _ -> throwE (BadAmount, "amount " <> p.amount <> " is not a positive number")
+  unless (b.endTime > b.startTime) $ throwE (BadTime, "endTime is not after startTime")
+  vehicleNumber <- maybe (throwE (NoVehicleNumber, "no vehicle number")) (pure . T.toUpper . T.filter (/= ' ')) ((.vehicleNumber) =<< b.vehicle)
+  vehicleType <- maybe (throwE (NoVehicleType, "no vehicle type")) pure ((.vehicleType) =<< b.vehicle)
+  (place, zone) <- lift (findZone b.zoneId) >>= maybe (throwE (UnknownZone, "unknown parking zone " <> b.zoneId)) pure
+  unless (zone.vendorId == Just vendorId) $ throwE (ZoneNotOfVendor, "zone " <> b.zoneId <> " is not booked through vendor " <> vendorId)
+  city <- lift (QMOC.findById place.merchantOperatingCityId) >>= maybe (throwE (UnknownCity, "unknown city")) pure
   riderConfig <- lift $ getConfig (RiderConfigDimensions {merchantOperatingCityId = city.id.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist city.id.getId)
-  person <- lift (QP.findById (Id event.userId)) >>= maybe (throwE $ "unknown user " <> event.userId) pure
-  unless (person.merchantId == city.merchantId) $ throwE ("user " <> event.userId <> " is not of this city's merchant")
+  person <- lift (QP.findById (Id event.userId)) >>= maybe (throwE (UnknownUser, "unknown user " <> event.userId)) pure
+  unless (person.merchantId == city.merchantId) $ throwE (UserNotOfMerchant, "user " <> event.userId <> " is not of this city's merchant")
   parentRow <- forM b.parentBookingId $ \parentId -> do
     parents <- filter (\pb -> pb.personId == person.id && pb.status == DTTBE.Booked) <$> lift (vendorBookings vendorId parentId)
     services <- lift $ concat <$> mapM (QTBS.findAllByBookingId . (.id)) parents
-    parentRow <- maybe (throwE $ "unknown parent booking " <> parentId) pure (listToMaybe services)
-    unless (parentRow.ticketServiceId == zone.id) $ throwE ("zone " <> b.zoneId <> " is not the zone of parent booking " <> parentId)
+    parentRow <- maybe (throwE (UnknownParentBooking, "unknown parent booking " <> parentId)) pure (listToMaybe services)
+    unless (parentRow.ticketServiceId == zone.id) $ throwE (ParentInOtherZone, "zone " <> b.zoneId <> " is not the zone of parent booking " <> parentId)
     pure parentRow
   -- extensions all hang off the original stay's row, so an extension of an extension points at that root too
   let parentService = (\r -> fromMaybe r.id r.parentBookingServiceId) <$> parentRow
       hold = TWB.parkingHoldSeconds (riderConfig.parkingConfig >>= (.holdSeconds))
-      noVehicleType = "zone " <> b.zoneId <> " has no vehicle type " <> vehicleType
+      noVehicleType = (UnknownVehicleTypeForZone, "zone " <> b.zoneId <> " has no vehicle type " <> vehicleType)
   (businessHour, category) <- case (.serviceCategoryId) =<< parentRow of
     -- an extension stays in its stay's bay
     Just parentCategoryId -> do
       found <- lift (zoneCategories zone) >>= maybe (throwE noVehicleType) pure . DL.find ((== parentCategoryId) . (.id) . snd)
-      unless (DTicketService.categoryVehicleType (snd found) == vehicleType) $ throwE ("vehicle type " <> vehicleType <> " is not the parent booking's")
+      unless (DTicketService.categoryVehicleType (snd found) == vehicleType) $ throwE (VehicleTypeNotOfParent, "vehicle type " <> vehicleType <> " is not the parent booking's")
       pure found
     Nothing -> lift (findCategory zone vehicleType hold b.startTime b.endTime) >>= maybe (throwE noVehicleType) pure
   pure Target {price = mkPrice (Just currency) amount, ..}
