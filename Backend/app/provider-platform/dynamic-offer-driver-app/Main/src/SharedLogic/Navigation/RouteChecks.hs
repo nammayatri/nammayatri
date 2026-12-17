@@ -48,6 +48,8 @@ module SharedLogic.Navigation.RouteChecks
     cutRouteAt,
     endRouteAt,
     stopWithinMeters,
+    previousStopOn,
+    stopOnRoute,
     quoteFingerprint,
   )
 where
@@ -700,12 +702,50 @@ cutRouteAt joinAt route
 stopWithinMeters :: Double
 stopWithinMeters = 50
 
--- | The route up to where it first passes within 'stopWithinMeters' of @stop@, for a leg of a ride with stops: the
+-- | Passes of a route near a stop that start within this along the route of the first are weighed against it
+-- ('stopOnRoute'): enough for a U-turn at the next gap of a divided road, too little to reach a later leg.
+stopPassesWithinMeters :: Double
+stopPassesWithinMeters = 1500
+
+-- | A later pass of a route near a stop is taken over an earlier one only when it comes closer by more than this.
+clearlyCloserMeters :: Double
+clearlyCloserMeters = 5
+
+-- | Where a route reaches @stop@, from @afterMeters@ along it on: of its passes within 'stopWithinMeters', the one that
+-- comes closest, among the first and those within 'stopPassesWithinMeters' after it; an earlier pass wins unless a
+-- later one is closer by more than 'clearlyCloserMeters'. A route that arrives on the far side of a divided road,
+-- U-turns at the next gap and comes back to the stop reaches it on the way back, on the stop's side. Each pass is at
+-- its point nearest the stop. Nothing when the route does not pass within 'stopWithinMeters' after @afterMeters@.
+stopOnRoute :: Double -> Maps.LatLong -> OSRM.NavigationRoute -> Maybe JoinPoint
+stopOnRoute afterMeters stop route =
+  case filter ((>= afterMeters) . (.alongMeters)) (joinPoints stopWithinMeters Nothing stop route) of
+    [] -> Nothing
+    firstPass : laterPasses -> Just (foldl' closer firstPass (takeWhile (withinOf firstPass) laterPasses))
+  where
+    withinOf firstPass pass = pass.alongMeters - firstPass.alongMeters <= stopPassesWithinMeters
+    closer best pass = if pass.metersOff < best.metersOff - clearlyCloserMeters then pass else best
+
+-- | Where a route reaches the stop before @stop@, for a ride whose legs end at @legEnds@ (its stops in order, then its
+-- drop): the route is cut there ('cutRouteAt') for the leg to @stop@, as the app asks for a stop only once the driver
+-- has left the ones before it. Each stop is found as 'endRouteAt' finds one ('stopOnRoute'), after the stop before, so
+-- a route that comes back over a road it took to an earlier stop is not taken for this leg. @Just Nothing@ for the first leg (nothing to cut); Nothing when @stop@ is none of the leg ends,
+-- or the route does not pass a stop before it.
+previousStopOn :: [Maps.LatLong] -> Maps.LatLong -> OSRM.NavigationRoute -> Maybe (Maybe JoinPoint)
+previousStopOn legEnds stop route = go Nothing legEnds
+  where
+    go _ [] = Nothing
+    go reachedBefore (legEnd : later)
+      | metersBetween legEnd stop <= stopWithinMeters = Just reachedBefore
+      | otherwise = do
+        reached <- stopOnRoute (maybe 0 (.alongMeters) reachedBefore) legEnd route
+        go (Just reached) later
+
+-- | The route up to where it reaches @stop@ ('stopOnRoute'), for a leg of a ride with stops: the
 -- steps after that point are dropped and the step it is on ends there, followed by an arrival, with lengths, times, the
 -- line and the per-piece annotation cut to match (the mirror of 'cutRouteAt'). Nothing when the route never passes that
 -- close to the stop.
 endRouteAt :: Maps.LatLong -> OSRM.NavigationRoute -> Maybe OSRM.NavigationRoute
-endRouteAt stop route = endAt <$> headMay (joinPoints stopWithinMeters Nothing stop route)
+endRouteAt stop route = endAt <$> stopOnRoute 0 stop route
   where
     endAt endPoint = case splitAt endPoint.legIndex route.legs of
       (earlier, leg : _) -> routeOfLegs (earlier <> [legUpTo endPoint leg])
