@@ -10,6 +10,9 @@ module Storage.Clickhouse.ZoneLiveBooking
   ( findAllByCityAndStartTime,
     findAllByCityStatusesAndUpdatedAt,
     findAllByTransactionIds,
+    pickupAreaPatterns,
+    readFlag,
+    orThrow,
   )
 where
 
@@ -23,7 +26,9 @@ import Kernel.Prelude
 import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
 import Kernel.Types.Common (Currency (INR), HighPrecMoney)
+import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id
+import Kernel.Utils.Common (Log, logError, throwError)
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.Transformers.Booking as TBooking
 
@@ -44,7 +49,7 @@ data BookingT f = BookingT
     tripCategory :: C f (Maybe Text),
     bookingType :: C f (Maybe Text),
     startTime :: C f UTCTime,
-    isScheduled :: C f (Maybe Bool),
+    isScheduled :: C f (Maybe Text),
     createdAt :: C f UTCTime,
     updatedAt :: C f UTCTime,
     configInExperimentVersions :: C f (Maybe Text),
@@ -93,21 +98,24 @@ $(TH.mkClickhouseInstances ''BookingT 'SELECT_FINAL_MODIFIER)
 withCapFlag :: Int -> [Booking] -> ([QBookingLite.BookingLite], Bool)
 withCapFlag limit rows = (mapMaybe toBookingLite rows, length rows >= limit)
 
--- | The city's bookings with pickup time in [from, to] (in these statuses, if given), newest pickup
--- first, at most @limit@, and whether the read reached @limit@. Only bookings created since
+-- | The city's bookings picked up at this zone, with pickup time in [from, to] (in these statuses,
+-- if given), newest pickup first, at most @limit@, and whether the read reached @limit@. The area match
+-- ('pickupAreaPatterns') runs in ClickHouse, so only the zone's pickups come back rather than the whole
+-- city's bookings (a busy city has tens of thousands a day). Only bookings created since
 -- @createdSince@ are read: neither start_time nor the city leads the table's sort key, so without a
 -- created_at bound the read scans the city's whole booking history.
 findAllByCityAndStartTime ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   UTCTime ->
   Id DMOC.MerchantOperatingCity ->
+  Text ->
   Maybe [DB.BookingStatus] ->
   UTCTime ->
   UTCTime ->
   Int ->
   m ([QBookingLite.BookingLite], Bool)
-findAllByCityAndStartTime createdSince merchantOpCityId mbStatuses from to limit =
-  fmap (withCapFlag limit) . CH.findAll $
+findAllByCityAndStartTime createdSince merchantOpCityId pickupZoneId mbStatuses from to limit =
+  fmap (withCapFlag limit) . (orThrow "bookings by pickup time" =<<) . CH.findAllEither $
     CH.select $
       CH.orderBy_ (\booking _ -> CH.desc booking.startTime) $
         CH.limit_ limit $
@@ -115,26 +123,29 @@ findAllByCityAndStartTime createdSince merchantOpCityId mbStatuses from to limit
             ( \booking ->
                 booking.merchantOperatingCityId CH.==. Just merchantOpCityId
                   CH.&&. booking.createdAt >=. createdSince
+                  CH.&&. foldr1 (CH.||.) [CH.ifNull_ booking.area (CH.valColumn "") `CH.like_` p | p <- pickupAreaPatterns pickupZoneId]
                   CH.&&. booking.startTime >=. from
                   CH.&&. booking.startTime <=. to
                   CH.&&. CH.whenJust_ mbStatuses (\statuses -> booking.status `CH.in_` map (Just . show) statuses)
             )
             (CH.all_ @CH.APP_SERVICE_CLICKHOUSE bookingTTable)
 
--- | The city's bookings in these statuses whose row last changed in [from, to] (a cancellation sets
--- updated_at), most recent first, at most @limit@, and whether the read reached @limit@. Only bookings
--- created since @createdSince@ are read, for the same reason as 'findAllByCityAndStartTime'.
+-- | The city's bookings picked up at this zone, in these statuses, whose row last changed in
+-- [from, to] (a cancellation sets updated_at), most recent first, at most @limit@, and whether the read
+-- reached @limit@. Only bookings created since @createdSince@ are read, for the same reason as
+-- 'findAllByCityAndStartTime'.
 findAllByCityStatusesAndUpdatedAt ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   UTCTime ->
   Id DMOC.MerchantOperatingCity ->
+  Text ->
   [DB.BookingStatus] ->
   UTCTime ->
   UTCTime ->
   Int ->
   m ([QBookingLite.BookingLite], Bool)
-findAllByCityStatusesAndUpdatedAt createdSince merchantOpCityId statuses from to limit =
-  fmap (withCapFlag limit) . CH.findAll $
+findAllByCityStatusesAndUpdatedAt createdSince merchantOpCityId pickupZoneId statuses from to limit =
+  fmap (withCapFlag limit) . (orThrow "bookings by update time" =<<) . CH.findAllEither $
     CH.select $
       CH.orderBy_ (\booking _ -> CH.desc booking.updatedAt) $
         CH.limit_ limit $
@@ -142,6 +153,7 @@ findAllByCityStatusesAndUpdatedAt createdSince merchantOpCityId statuses from to
             ( \booking ->
                 booking.merchantOperatingCityId CH.==. Just merchantOpCityId
                   CH.&&. booking.createdAt >=. createdSince
+                  CH.&&. foldr1 (CH.||.) [CH.ifNull_ booking.area (CH.valColumn "") `CH.like_` p | p <- pickupAreaPatterns pickupZoneId]
                   CH.&&. booking.status `CH.in_` map (Just . show) statuses
                   CH.&&. booking.updatedAt >=. from
                   CH.&&. booking.updatedAt <=. to
@@ -157,7 +169,7 @@ findAllByTransactionIds ::
   m [QBookingLite.BookingLite]
 findAllByTransactionIds _ [] = pure []
 findAllByTransactionIds since transactionIds =
-  fmap (mapMaybe toBookingLite) . CH.findAll $
+  fmap (mapMaybe toBookingLite) . (orThrow "bookings by transaction" =<<) . CH.findAllEither $
     CH.select $
       CH.filter_
         ( \booking ->
@@ -165,6 +177,13 @@ findAllByTransactionIds since transactionIds =
               CH.&&. booking.createdAt >=. since
         )
         (CH.all_ @CH.APP_SERVICE_CLICKHOUSE bookingTTable)
+
+pickupAreaPatterns :: Text -> [Text]
+pickupAreaPatterns pickupZoneId =
+  [ "%[\"" <> pickupZoneId <> "\"%",
+    "Pickup_" <> pickupZoneId <> "%",
+    "PickupDrop_" <> pickupZoneId <> "%"
+  ]
 
 -- | ClickHouse keeps enums as their Show text and JSON columns (area, trip category, experiment
 -- versions) as JSON text. A row missing a column Postgres requires is dropped rather than guessed.
@@ -194,7 +213,7 @@ toBookingLite row = do
         QBookingLite.currency = fromMaybe INR (readText =<< row.currency),
         QBookingLite.tripCategory = TBooking.getTripCategory rowBookingType (decodeJsonText row.tripCategory),
         QBookingLite.startTime = row.startTime,
-        QBookingLite.isScheduled = fromMaybe False row.isScheduled,
+        QBookingLite.isScheduled = fromMaybe False (readFlag =<< row.isScheduled),
         QBookingLite.createdAt = row.createdAt,
         QBookingLite.updatedAt = row.updatedAt,
         QBookingLite.configInExperimentVersions = fromMaybe [] (decodeJsonText row.configInExperimentVersions),
@@ -211,3 +230,24 @@ readText = readMaybe . T.unpack
 
 decodeJsonText :: FromJSON a => Maybe Text -> Maybe a
 decodeJsonText mbText = A.decodeStrict . TE.encodeUtf8 =<< mbText
+
+-- | A flag column as ClickHouse holds it (String: "True", "false", "1", ...). Read as text, not Bool: the
+-- column also holds "" (search_request.auto_assign_enabled holds it when unset), and one value the Bool parser
+-- rejects fails the whole read, which then comes back empty. Anything else means not set.
+readFlag :: Text -> Maybe Bool
+readFlag value = case T.toLower (T.strip value) of
+  "true" -> Just True
+  "1" -> Just True
+  "false" -> Just False
+  "0" -> Just False
+  _ -> Nothing
+
+-- | The rows of a Zone Live Bookings read, or the error raised. 'CH.findAll' turns a failed query or one
+-- undecodable row into an empty list, which the screen would show as "nothing here" (a search_request
+-- read once came back empty this way); these reads fail loudly instead.
+orThrow :: (MonadThrow m, Log m) => Text -> Either Text [a] -> m [a]
+orThrow what = \case
+  Right rows -> pure rows
+  Left err -> do
+    logError $ "Zone live bookings: ClickHouse read of " <> what <> " failed: " <> err
+    throwError . InternalError $ "ClickHouse read of " <> what <> " failed: " <> err
