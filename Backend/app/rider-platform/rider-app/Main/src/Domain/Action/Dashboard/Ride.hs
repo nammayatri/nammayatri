@@ -500,6 +500,7 @@ rideInfo merchantId mbLanguage reqRideId = do
         fareProductType = fareProductType, -- TODO :: For backward compatibility, please do not maintain this in future. `fareProductType` is replaced with `tripCategory`.
         tripCategory = getTripCategory booking.tripCategory fareProductType,
         endOtp = ride.endOtp,
+        returnOtp = ride.returnOtp,
         estimateFareBP = map EstimateBP.transformEstimate' <$> estBreakup,
         merchantOperatingCityId = getId <$> ride.merchantOperatingCityId,
         fareBreakup = transformFareBreakup <$> fareBreakup,

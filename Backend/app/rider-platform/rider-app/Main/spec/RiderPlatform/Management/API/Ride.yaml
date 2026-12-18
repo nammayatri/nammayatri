@@ -214,6 +214,7 @@ types:
     - fareProductType: FareProductType  # TODO: Deprecated  please do not maintain this in future. `fareProductType` is replaced with `tripCategory`.
     - tripCategory: TripCategory
     - endOtp: "Maybe !Text"
+    - returnOtp: "Maybe !Text"
     - estimateFareBP: Maybe [EstimateBreakup]
     - merchantOperatingCityId: "Maybe !Text"
     - estimatedDistance: Maybe HighPrecMeters
