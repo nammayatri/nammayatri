@@ -47,7 +47,7 @@ import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import qualified Kernel.External.Ticket.Interface.Types as TIT
 import qualified Kernel.External.Ticket.Types as TicketTypes
-import qualified Kernel.External.Ticket.XyneSpaces.Config as Fields
+import qualified Kernel.External.Ticket.XyneSpaces.Config as XyneSpaces
 import Kernel.External.Types (Language)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis

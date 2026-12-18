@@ -18,6 +18,7 @@ module Tools.Ticket
     createSosTicket,
     getRideEndFeedbackChannelId,
     findXyneSpacesCfg,
+    lookupXyneSpacesCfg,
     updateTicket,
     updateTicketOnService,
     updateTicketStatus,
@@ -190,18 +191,22 @@ getRideEndFeedbackChannelId merchantId mocId = (>>= (.rideEndFeedbackChannelId))
 -- logged and read as no config, so it never fails the ticket.
 findXyneSpacesCfg :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> m (Maybe XyneSpaces.XyneSpacesCfg)
 findXyneSpacesCfg merchantId mocId = do
-  result <-
-    withTryCatch "findXyneSpacesCfg" $
-      getOneConfig
-        (MerchantServiceConfigDimensions {merchantOperatingCityId = mocId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.IssueTicketService TicketTypes.XyneSpaces)})
-        Nothing
-  case result of
-    Right mbXyneServiceConfig -> pure $ case mbXyneServiceConfig <&> (.serviceConfig) of
-      Just (DMSC.IssueTicketServiceConfig (Ticket.XyneSpacesConfig cfg)) -> Just cfg
-      _ -> Nothing
+  withTryCatch "findXyneSpacesCfg" (lookupXyneSpacesCfg merchantId mocId) >>= \case
+    Right mbCfg -> pure mbCfg
     Left err -> do
       logError $ "findXyneSpacesCfg failed mocId=" <> mocId.getId <> " err=" <> show err
       pure Nothing
+
+-- | The city's Xyne config, if it has one. A failed lookup fails the caller.
+lookupXyneSpacesCfg :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> m (Maybe XyneSpaces.XyneSpacesCfg)
+lookupXyneSpacesCfg merchantId mocId = do
+  mbXyneServiceConfig <-
+    getOneConfig
+      (MerchantServiceConfigDimensions {merchantOperatingCityId = mocId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.IssueTicketService TicketTypes.XyneSpaces)})
+      Nothing
+  pure $ case mbXyneServiceConfig <&> (.serviceConfig) of
+    Just (DMSC.IssueTicketServiceConfig (Ticket.XyneSpacesConfig cfg)) -> Just cfg
+    _ -> Nothing
 
 -- | Update a ticket on a specific configured provider, bypassing the
 -- primary/secondary dispatch. Used by the shared chat-forwarding path to
