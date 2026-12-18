@@ -472,6 +472,7 @@ library
       Domain.Action.UI.Message
       Domain.Action.UI.MeterRide
       Domain.Action.UI.NudgeRide
+      Domain.Action.UI.OnlineHours
       Domain.Action.UI.OnlineTime
       Domain.Action.UI.OnMessage
       Domain.Action.UI.OperationHub
@@ -753,6 +754,7 @@ library
       SharedLogic.DriverOnboarding.VehicleDocs
       SharedLogic.DriverOnboarding.VehicleImageGridVerification
       SharedLogic.DriverOnboardingDocumentVersion
+      SharedLogic.DriverOnlineHours
       SharedLogic.DriverOnlineHoursCache
       SharedLogic.DriverOnlineTime
       SharedLogic.DriverPool
@@ -1475,6 +1477,7 @@ library
       API.Action.UI.MerchantDocument
       API.Action.UI.MeterRide
       API.Action.UI.NudgeRide
+      API.Action.UI.OnlineHours
       API.Action.UI.OnlineTime
       API.Action.UI.OperationHub
       API.Action.UI.Operator
@@ -1690,6 +1693,7 @@ library
       API.Types.UI.MerchantDocument
       API.Types.UI.MeterRide
       API.Types.UI.NudgeRide
+      API.Types.UI.OnlineHours
       API.Types.UI.OnlineTime
       API.Types.UI.OperationHub
       API.Types.UI.PaymentCustomer
@@ -2801,6 +2805,7 @@ test-suite driver-app-test
       MgMetricsTimeWindowTests
       NavigationRouteChecksTests
       NavigationTilesTests
+      OnlineHoursTests
       RideEditChargeTests
       StopChangeTests
       UniqueFieldsTests

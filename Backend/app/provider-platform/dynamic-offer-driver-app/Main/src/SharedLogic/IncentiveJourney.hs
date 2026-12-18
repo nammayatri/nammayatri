@@ -552,7 +552,7 @@ syncDriverBehaviorMetricTick driverId merchantId merchantOpCityId transporterCon
     delta
     (Just (show vehCategory))
 
--- | Saarthi /onlineTime/refresh: write today's ping-credited onlineMinutes into
+-- | Saarthi /onlineTime/refresh (and /onlineHours, from LTS hour buckets): write today's credited onlineMinutes into
 -- campaign ij:bm (+ stats split) for tracking CJMs. Errors swallowed so refresh is never
 -- blocked; on failure the ping watermark stays unmoved so the next refresh replays those pings.
 -- This is the only live writer of campaign onlineMinutes (the ONLINE/OFFLINE toggle does not
@@ -573,10 +573,11 @@ syncTodayPingOnlineMinutesToCampaign ::
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
   DTC.TransporterConfig ->
+  Maybe (Id DCJM.CohortJourneyMapping) -> -- only this campaign; Nothing = every tracking campaign
   [(UTCTime, UTCTime)] -> -- merchant-local credited intervals new since the last refresh
   Maybe UTCTime -> -- watermark to advance only after this sync stores the slice
   m ()
-syncTodayPingOnlineMinutesToCampaign driverId merchantId merchantOpCityId transporterConfig intervals mbWatermark = do
+syncTodayPingOnlineMinutesToCampaign driverId merchantId merchantOpCityId transporterConfig mbOnlyCjmId intervals mbWatermark = do
   result <- try @_ @SomeException $
     Hedis.withWaitAndLockRedis ("IJ:onlineMinutesSyncLock:" <> driverId.getId) 10 5000 $ do
       now <- getCurrentTime
@@ -601,7 +602,8 @@ syncTodayPingOnlineMinutesToCampaign driverId merchantId merchantOpCityId transp
           Nothing -> pure ()
           Just tags -> do
             let memberships =
-                  CampaignBehaviorBump.membershipsFromPersonTags (YUtils.filterExpiredTags' now tags)
+                  filter (\m -> maybe True ((== m.cjmId) . getId) mbOnlyCjmId) $
+                    CampaignBehaviorBump.membershipsFromPersonTags (YUtils.filterExpiredTags' now tags)
             assignments <- findAssignmentsByUserId driverId
             let creditableFromByCjm =
                   Map.fromList [(a.cohortJourneyMapping.id.getId, startLocal) | a <- assignments, Just startLocal <- [creditableFromLocal a]]
