@@ -16,6 +16,7 @@ module Lib.Finance.Error.Types
 where
 
 import Kernel.Prelude
+import Kernel.Types.Error.BaseError.HTTPError
 
 -- | Common finance error types
 data FinanceError
@@ -26,7 +27,7 @@ data FinanceError
   | TaxError TaxErrorCode Text
   | TransferError TransferErrorCode Text
   | DomainError Text Text -- Domain extends
-  deriving (Eq, Show, Generic, ToJSON, FromJSON)
+  deriving (Eq, Show, Generic, ToJSON, FromJSON, IsBecknAPIError)
 
 -- | Every rejection the transfer verbs can hand back, as a closed set — callers match
 --   on constructors, not string codes. SCREAMING_SNAKE so 'show' reproduces the
@@ -94,3 +95,18 @@ data RecoveryAction
   | Manual
   | Custom Text
   deriving (Eq, Show, Generic, ToJSON, FromJSON)
+
+instanceExceptionWithParent 'HTTPException ''FinanceError
+
+instance IsBaseError FinanceError where
+  toMessage = \case
+    StateError code msg -> Just $ "State error (" <> show code <> "): " <> msg
+    _ -> Nothing
+
+instance IsHTTPError FinanceError where
+  toErrorCode = \case
+    StateError code _ -> "STATE_ERROR_" <> show code
+    _ -> "FINANCE_ERROR"
+  toHttpCode _ = E500
+
+instance IsAPIError FinanceError
