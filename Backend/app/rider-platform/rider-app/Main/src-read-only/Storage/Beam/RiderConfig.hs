@@ -185,6 +185,7 @@ data RiderConfigT f = RiderConfigT
     nearbyBusRadiusBucketStep :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),
     nearbyBusSearchRadius :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     nearbyDriverSearchRadius :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
+    nearestWaypointsWaitMs :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     noOfRideRequestsConfig :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     nonAllowedOverrideFleetNoServiceTiers :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     nyRegularExecutionTimeOffsetMinutes :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),

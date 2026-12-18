@@ -349,6 +349,7 @@ RiderConfig:
     enableShareNumberWithDriver: Maybe Bool
     pushConsentToBpp: Maybe Bool
     defaultOtpLessRide: Maybe Bool # true = no ride OTP needed, unless the rider chose to keep it; Nothing = OTP needed
+    nearestWaypointsWaitMs: Maybe Int # Origin serviceability with nearestWaypoints: how long it waits for the nearest road points after its own answer is ready; Nothing = 200 ms
     nearbyBusMaxTimeThreshold: Maybe Int
     specialVehicleNotificationConfigs: "Maybe [SpecialVehicleNotificationConfig]"
     offerListCacheVersion: Maybe Text
