@@ -4,6 +4,11 @@ module Domain.Action.UI.Invoice
     govtChargesTitle,
     rideEditChargeTitle,
     taxBreakupItems,
+    invoiceBreakupItems,
+    resolveInvoiceFareBreakupItems,
+    buildBreakupPairsFromInfo,
+    buildGateFeePairsFromTitles,
+    getInvoiceFareBreakups,
   )
 where
 
@@ -56,42 +61,9 @@ getInvoice (mbPersonId, merchantId) from to = do
         Just ride -> do
           govtChargesLabel <- govtChargesTitle merchant booking
           rideEditChargeLabel <- rideEditChargeTitle mbLanguage booking
-          let breakupItems =
-                [ ("BASE_FARE", "Base Fare"),
-                  ("CUSTOMER_SELECTED_FARE", "Customer Selected Fare"),
-                  ("DEAD_KILOMETER_FARE", "Dead Kilometer Fare"),
-                  ("DISTANCE_FARE", "Distance Fare"),
-                  ("DRIVER_SELECTED_FARE", "Driver Selected Fare"),
-                  ("EXTRA_TIME_FARE", "Extra Time Fare"),
-                  ("FIXED_GOVERNMENT_RATE", govtChargesLabel),
-                  ("NIGHT_SHIFT_CHARGE", "Night Shift Charge"),
-                  ("RIDE_DURATION_FARE", "Ride duration Fare"),
-                  ("PLATFORM_FEE", "Platform Fee"),
-                  ("CGST", "CGST"),
-                  ("SGST", "SGST"),
-                  ("SERVICE_CHARGE", "Service Charge"),
-                  ("TIME_BASED_FARE", "Time Based Fare"),
-                  ("DIST_BASED_FARE", "Distance Based Fare"),
-                  ("SEAT_CHARGE", "Seat Charge"),
-                  ("OCCUPANCY_DISCOUNT", "Shared Ride Discount"),
-                  ("EXTRA_DISTANCE_FARE", "Extra Distance Fare"),
-                  ("WAITING_OR_PICKUP_CHARGES", "Wating Charge"),
-                  ("PARKING_CHARGE", "Parking Charge"),
-                  ("TOLL_CHARGES", "Toll Charge"),
-                  ("RIDE_STOP_CHARGES", "Ride Stop Charges"),
-                  ("PER_STOP_CHARGES", "Per Stop Charges"),
-                  ("LUGGAGE_CHARGE", "Luggage Charge"),
-                  ("DRIVER_ALLOWANCE", "Driver Allowance"),
-                  ("AIRPORT_CONVENIENCE_FEE", "Airport Convenience Fee"),
-                  ("RETURN_FEE", "Return Fee"),
-                  ("BOOTH_CHARGE", "Booth Charge"),
-                  ("SCHEDULING_CHARGE", "Scheduling Charge"),
-                  (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
-                ]
-                  <> taxBreakupItems govtChargesLabel
-          mbInfoItems <- CHFBI.findFareBreakupItemsByEntityIdAndType booking.id.getId DFareBreakup.BOOKING booking.createdAt
-          fareBreakups <- mapM (getFareBreakup booking mbInfoItems) breakupItems
-          gateFeeBreakups <- getGateFeeBreakups booking mbInfoItems
+          let breakupItems = invoiceBreakupItems govtChargesLabel rideEditChargeLabel
+          fareBreakupPairs <- getInvoiceFareBreakups booking ride breakupItems
+          let faresList = [DTInvoice.FareBreakup {price, title} | (title, price) <- fareBreakupPairs]
           mbSource <- case booking.fromLocationId of
             Just fromLocId -> CHL.findLocationById fromLocId booking.createdAt
             Nothing -> return Nothing
@@ -104,7 +76,7 @@ getInvoice (mbPersonId, merchantId) from to = do
                 { date = booking.createdAt,
                   destination = maybe notAvailableText buildAddress mbDestination,
                   driverName = fromMaybe notAvailableText ride.driverName,
-                  faresList = catMaybes fareBreakups <> gateFeeBreakups,
+                  faresList,
                   rideEndTime = fromMaybe ride.updatedAt ride.rideEndTime,
                   rideStartTime = fromMaybe ride.createdAt ride.rideStartTime,
                   shortRideId = ride.shortId.getShortId,
@@ -115,31 +87,6 @@ getInvoice (mbPersonId, merchantId) from to = do
                   chargeableDistanceWithUnit = convertHighPrecMetersToDistance Meter <$> ride.chargeableDistance -- FIXME use proper unit
                 }
         Nothing -> return Nothing
-    getFareBreakup booking mbInfoItems (tag, title) =
-      case mbInfoItems of
-        Just infoItems ->
-          return $ (\item -> DTInvoice.FareBreakup {price = show item.amount, title}) <$> Kernel.Prelude.find ((== tag) . (.description)) infoItems
-        Nothing -> do
-          fareBreakup <- CHFB.findFareBreakupByBookingIdAndDescription booking.id tag booking.createdAt
-          case fareBreakup of
-            Just breakup -> return . Just $ DTInvoice.FareBreakup {price = maybe notAvailableText show breakup.amount, title}
-            Nothing -> return Nothing
-    -- A gate fee item's title carries an operator-configured name, so it cannot be
-    -- in the fixed list above. Pick them out of the stored breakups by their
-    -- GATE_FEE: prefix and show each under its configured name. Matching on the
-    -- prefix rather than "anything unrecognised" keeps the internal summary tags
-    -- (RIDE_FARE_*, PAYMENT_CHARGE_*, ...) off the invoice.
-    getGateFeeBreakups booking mbInfoItems = do
-      titledAmounts <- case mbInfoItems of
-        Just infoItems -> return [(item.description, show item.amount) | item <- infoItems]
-        Nothing -> do
-          breakups <- CHFB.findFareBreakupsByBookingId booking.id booking.createdAt
-          return [(breakup.description, maybe notAvailableText show breakup.amount) | breakup <- breakups]
-      return
-        [ DTInvoice.FareBreakup {price, title}
-          | (description, price) <- titledAmounts,
-            Just title <- [Enums.gateFeeBreakupItemName description]
-        ]
     buildAddress loc =
       case loc.ward of
         Just w -> w
@@ -147,6 +94,106 @@ getInvoice (mbPersonId, merchantId) from to = do
           let parts = catMaybes [loc.area, loc.street, loc.building, loc.city]
            in if Kernel.Prelude.null parts then notAvailableText else T.intercalate ", " parts
     notAvailableText = "N/A"
+
+-- | Prefer final RIDE fare breakups (saved upon ride completion) and fall back
+--   to BOOKING breakups when no non-empty RIDE breakup snapshot exists.
+resolveInvoiceFareBreakupItems ::
+  Maybe [Fields.FareBreakupInfoItem] ->
+  Maybe [Fields.FareBreakupInfoItem] ->
+  Maybe [Fields.FareBreakupInfoItem]
+resolveInvoiceFareBreakupItems mbRideItems mbBookingItems =
+  case mbRideItems of
+    Just items | not (Kernel.Prelude.null items) -> Just items
+    _ -> mbBookingItems
+
+buildBreakupPairsFromInfo :: [(Text, Text)] -> [Fields.FareBreakupInfoItem] -> [(Text, Text)]
+buildBreakupPairsFromInfo breakupSpecs infoItems =
+  [ (title, show item.amount)
+    | (tag, title) <- breakupSpecs,
+      Just item <- [Kernel.Prelude.find ((== tag) . (.description)) infoItems]
+  ]
+
+-- | Pick operator-configured gate fees by their GATE_FEE: prefix so internal
+--   summary tags stay off the invoice.
+buildGateFeePairsFromTitles :: [(Text, Text)] -> [(Text, Text)]
+buildGateFeePairsFromTitles titledAmounts =
+  [ (title, price)
+    | (description, price) <- titledAmounts,
+      Just title <- [Enums.gateFeeBreakupItemName description]
+  ]
+
+getInvoiceFareBreakups :: CHB.Booking -> CHR.Ride -> [(Text, Text)] -> Flow [(Text, Text)]
+getInvoiceFareBreakups booking ride breakupItems = do
+  mbRideInfoItems <- CHFBI.findFareBreakupItemsByEntityIdAndType ride.id.getId DFareBreakup.RIDE ride.createdAt
+  mbBookingInfoItems <-
+    case resolveInvoiceFareBreakupItems mbRideInfoItems Nothing of
+      Just _ -> return Nothing
+      Nothing -> CHFBI.findFareBreakupItemsByEntityIdAndType booking.id.getId DFareBreakup.BOOKING booking.createdAt
+  case resolveInvoiceFareBreakupItems mbRideInfoItems mbBookingInfoItems of
+    Just infoItems -> do
+      let fareBreakups = buildBreakupPairsFromInfo breakupItems infoItems
+          gateFeeBreakups = buildGateFeePairsFromTitles [(item.description, show item.amount) | item <- infoItems]
+      return $ fareBreakups <> gateFeeBreakups
+    Nothing -> do
+      fareBreakups <- fmap catMaybes $ mapM (getLegacyFareBreakup booking) breakupItems
+      breakups <- CHFB.findFareBreakupsByBookingId booking.id booking.createdAt
+      let gateFeeBreakups = buildGateFeePairsFromTitles [(breakup.description, maybe notAvailableText show breakup.amount) | breakup <- breakups]
+      return $ fareBreakups <> gateFeeBreakups
+  where
+    getLegacyFareBreakup bk (tag, title) = do
+      fareBreakup <- CHFB.findFareBreakupByBookingIdAndDescription bk.id tag bk.createdAt
+      return $ (\breakup -> (title, maybe notAvailableText show breakup.amount)) <$> fareBreakup
+    notAvailableText = "N/A"
+
+invoiceBreakupItems :: Text -> Text -> [(Text, Text)]
+invoiceBreakupItems govtChargesLabel rideEditChargeLabel =
+  [ ("BASE_FARE", "Base Fare"),
+    ("CUSTOMER_SELECTED_FARE", "Customer Selected Fare"),
+    ("DEAD_KILOMETER_FARE", "Dead Kilometer Fare"),
+    ("DISTANCE_FARE", "Distance Fare"),
+    ("DRIVER_SELECTED_FARE", "Driver Selected Fare"),
+    ("EXTRA_TIME_FARE", "Extra Time Fare"),
+    ("FIXED_GOVERNMENT_RATE", govtChargesLabel),
+    (show Enums.CONGESTION_CHARGE, "Congestion Charge"),
+    ("NIGHT_SHIFT_CHARGE", "Night Shift Charge"),
+    (show Enums.NIGHT_CHARGES, "Night Shift Charge"),
+    ("RIDE_DURATION_FARE", "Ride duration Fare"),
+    ("PLATFORM_FEE", "Platform Fee"),
+    ("CGST", "CGST"),
+    ("SGST", "SGST"),
+    ("SERVICE_CHARGE", "Service Charge"),
+    ("TIME_BASED_FARE", "Time Based Fare"),
+    ("DIST_BASED_FARE", "Distance Based Fare"),
+    ("SEAT_CHARGE", "Seat Charge"),
+    ("OCCUPANCY_DISCOUNT", "Shared Ride Discount"),
+    ("EXTRA_DISTANCE_FARE", "Extra Distance Fare"),
+    ("WAITING_OR_PICKUP_CHARGES", "Wating Charge"),
+    (show Enums.WAITING_CHARGES, "Waiting Charge"),
+    ("PARKING_CHARGE", "Parking Charge"),
+    (show Enums.PARKING_CHARGES, "Parking Charge"),
+    ("TOLL_CHARGES", "Toll Charge"),
+    ("RIDE_STOP_CHARGES", "Ride Stop Charges"),
+    ("PER_STOP_CHARGES", "Per Stop Charges"),
+    ("LUGGAGE_CHARGE", "Luggage Charge"),
+    ("DRIVER_ALLOWANCE", "Driver Allowance"),
+    ("AIRPORT_CONVENIENCE_FEE", "Airport Convenience Fee"),
+    ("RETURN_FEE", "Return Fee"),
+    ("BOOTH_CHARGE", "Booth Charge"),
+    ("SCHEDULING_CHARGE", "Scheduling Charge"),
+    (show Enums.ADD_ON_CHARGES, "Add On Charges"),
+    (show Enums.NEGOTIATED_FARE_DELTA, "Negotiated Fare Delta"),
+    (show Enums.PRIORITY_CHARGES, "Priority Charges"),
+    (show Enums.PET_CHARGES, "Pet Charges"),
+    (show Enums.INSURANCE_CHARGES, "Insurance Charges"),
+    (show Enums.STATE_ENTRY_PERMIT_CHARGES, "State Entry Permit Charges"),
+    (show Enums.CANCELLATION_CHARGES, "Cancellation Charges"),
+    (show Enums.RIDE_CANCELLATION_CHARGES, "Ride Cancellation Charges"),
+    (show Enums.BUSINESS_DISCOUNT, "Business Discount"),
+    (show Enums.PERSONAL_DISCOUNT, "Personal Discount"),
+    (show Enums.BUYER_ADDITIONAL_AMOUNT, "Tip"),
+    (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
+  ]
+    <> taxBreakupItems govtChargesLabel
 
 getInvoiceList ::
   (Maybe (Id DP.Person), Id DM.Merchant) ->
