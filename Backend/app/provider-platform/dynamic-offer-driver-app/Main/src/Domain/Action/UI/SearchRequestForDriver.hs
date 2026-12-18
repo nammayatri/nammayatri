@@ -23,6 +23,7 @@ import qualified Data.Text as T
 import Domain.Types as DTC
 import qualified Domain.Types as DVST
 import qualified Domain.Types.BapMetadata as DSM
+import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.ConditionalCharges as DAC
 import Domain.Types.DriverGoHomeRequest (DriverGoHomeRequest)
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
@@ -144,6 +145,8 @@ data SearchRequestForDriverAPIEntity = SearchRequestForDriverAPIEntity
     luggageCharges :: Maybe HighPrecMoney,
     numberOfCheckInBags :: Maybe Int,
     numberOfCabinBags :: Maybe Int,
+    -- Only a shared run's request carries it: the seats sold on the run so far.
+    numberOfPassengers :: Maybe Int,
     -- Only present when at least one of the driver's own preferences applied to this request.
     preferenceMatchScore :: Maybe Double,
     -- On a cash request whose fixed-price offer discount is paid by hand: what the driver collects from the customer, and the discount.
@@ -270,6 +273,7 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           customerRating = mbRiderDetails >>= (.customerRating),
           numberOfCheckInBags = searchRequest.numberOfCheckInBags,
           numberOfCabinBags = searchRequest.numberOfCabinBags,
+          numberOfPassengers = Nothing,
           ..
         }
   where
@@ -278,6 +282,13 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
     minNonZero a b = min a b
     deriveIsPaymentOnline :: Maybe DMPM.PaymentInstrument -> Maybe Bool
     deriveIsPaymentOnline = fmap (\case DMPM.Cash -> False; _ -> True)
+
+-- | The seats sold on a shared run, for its request (the run's booking holds the count); Nothing for any other trip.
+-- The caller passes the booking it already has, so nothing is read here.
+runPassengerCount :: DST.SearchTry -> Maybe DBooking.Booking -> Maybe Int
+runPassengerCount searchTry mbBooking
+  | DTC.isSharedRouteTrip searchTry.tripCategory = mbBooking >>= (.numberOfPassengers)
+  | otherwise = Nothing
 
 mkSentEntityKey :: Id SearchRequestForDriver -> Text
 mkSentEntityKey sReqFDId = "SRFD:SentEntity:" <> sReqFDId.getId
