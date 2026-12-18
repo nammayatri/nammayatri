@@ -230,7 +230,14 @@ tests =
           [joinPoint] -> case concatMap (.steps) (cutRouteAt joinPoint route).legs of
             first : _ -> (NE.head first.intersections).classes @?= Just ["main"]
             [] -> assertBool "no steps" False
-          joins -> assertBool ("found " <> show joins) False
+          joins -> assertBool ("found " <> show joins) False,
+      testCase "a road whose class changes at a junction part-way along a step is judged by each class in turn" $
+        -- 9 km/h is a jam on the main road up to 100 m, and slow on the residential road after it
+        routeTraffic junctionTrafficConfig junctionRoute `isAboutStretches` [(0, 100, TrafficJam), (100, 300, TrafficSlow)],
+      testCase "a route joined past that junction is all on the road from the junction" $
+        trafficJoinedAt 150 [(0, 150, TrafficSlow)],
+      testCase "a route joined before that junction keeps it, and the road changes there" $
+        trafficJoinedAt 50 [(0, 50, TrafficJam), (50, 250, TrafficSlow)]
     ]
 
 -- | Speeds below these are slow or a jam: 12 and 8 km/h, and on main and residential roads their own.
@@ -273,6 +280,41 @@ withTraffic stepClasses speeds route =
           maneuver = step.maneuver,
           intersections = (\i -> OSRM.NavigationIntersection {location = i.location, classes = (: []) <$> className}) <$> step.intersections
         }
+
+-- | One 300 m step east from 'start' on a road that is main up to a junction 100 m along it and residential after it,
+-- driven at 9 km/h.
+junctionRoute :: OSRM.NavigationRoute
+junctionRoute = OSRM.NavigationRoute {geometry = route.geometry, distance = route.distance, duration = route.duration, legs = map onLeg route.legs}
+  where
+    route = withTraffic [] (replicate 30 (kmph 9)) (routeOf [walk start [(east, 300)]])
+    onLeg leg = OSRM.NavigationRouteLeg {distance = leg.distance, duration = leg.duration, steps = zipWith onStep [0 :: Int ..] leg.steps, annotation = leg.annotation}
+    onStep stepAt step
+      | stepAt == 0 =
+        OSRM.NavigationStep
+          { geometry = step.geometry,
+            distance = step.distance,
+            duration = step.duration,
+            name = step.name,
+            maneuver = step.maneuver,
+            intersections = junctionAt 0 "main" NE.:| [junctionAt 100 "residential"]
+          }
+      | otherwise = step
+    junctionAt meters roadClass = OSRM.NavigationIntersection {location = OSRM.Location (move start east meters), classes = Just [roadClass]}
+
+-- | 'trafficConfig', keeping even the shortest stretch.
+junctionTrafficConfig :: OSRMConfig.OSRMTrafficConfig
+junctionTrafficConfig = OSRMConfig.OSRMTrafficConfig {jamBelowKmph = 8, slowBelowKmph = 12, minSegmentLengthMeters = 0, tierThresholds = trafficConfig.tierThresholds}
+
+-- | The traffic on 'junctionRoute' for a driver joining it this far along, 5 m beside it.
+trafficJoinedAt :: Double -> [(Double, Double, TrafficSpeed)] -> Assertion
+trafficJoinedAt meters expected = case joinPoints 20 Nothing (move (move start east meters) north 5) junctionRoute of
+  [joinPoint] -> routeTraffic junctionTrafficConfig (cutRouteAt joinPoint junctionRoute) `isAboutStretches` expected
+  joins -> assertBool ("found " <> show joins) False
+
+isAboutStretches :: [(Double, Double, TrafficSpeed)] -> [(Double, Double, TrafficSpeed)] -> Assertion
+isAboutStretches actual expected = do
+  map (\(_, _, level) -> level) actual @?= map (\(_, _, level) -> level) expected
+  sequence_ (zipWith (\(fromA, toA, _) (fromE, toE, _) -> isAbout fromE fromA >> isAbout toE toA) actual expected)
 
 -- | Within 1 %, and at least 5.
 isAbout :: Double -> Double -> Assertion
