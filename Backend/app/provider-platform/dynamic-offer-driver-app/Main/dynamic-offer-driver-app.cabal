@@ -262,7 +262,6 @@ library
       Domain.Action.Dashboard.Management.DriverCoins
       Domain.Action.Dashboard.Management.DriverGoHome
       Domain.Action.Dashboard.Management.DriverLocation
-      Domain.Action.Dashboard.Management.DriverOnlineTime
       Domain.Action.Dashboard.Management.DriverReferral
       Domain.Action.Dashboard.Management.DriverRegistration
       Domain.Action.Dashboard.Management.DriverVehicleQuality
@@ -465,7 +464,6 @@ library
       Domain.Action.UI.Message
       Domain.Action.UI.MeterRide
       Domain.Action.UI.NudgeRide
-      Domain.Action.UI.OnlineTime
       Domain.Action.UI.OnMessage
       Domain.Action.UI.OperationHub
       Domain.Action.UI.Operator
@@ -744,7 +742,6 @@ library
       SharedLogic.DriverOnboarding.VehicleImageGridVerification
       SharedLogic.DriverOnboardingDocumentVersion
       SharedLogic.DriverOnlineHoursCache
-      SharedLogic.DriverOnlineTime
       SharedLogic.DriverPool
       SharedLogic.DriverPool.AreaPreference
       SharedLogic.DriverPool.AvailableForRides
@@ -1374,7 +1371,6 @@ library
       API.Action.DashboardAuth.Management.DriverCoins
       API.Action.DashboardAuth.Management.DriverGoHome
       API.Action.DashboardAuth.Management.DriverLocation
-      API.Action.DashboardAuth.Management.DriverOnlineTime
       API.Action.DashboardAuth.Management.DriverReferral
       API.Action.DashboardAuth.Management.DriverRegistration
       API.Action.DashboardAuth.Management.DriverVehicleQuality
@@ -1461,7 +1457,6 @@ library
       API.Action.UI.MerchantDocument
       API.Action.UI.MeterRide
       API.Action.UI.NudgeRide
-      API.Action.UI.OnlineTime
       API.Action.UI.OperationHub
       API.Action.UI.Operator
       API.Action.UI.PaymentCustomer
@@ -1546,7 +1541,6 @@ library
       API.Types.ProviderPlatform.Management.DriverCoins
       API.Types.ProviderPlatform.Management.DriverGoHome
       API.Types.ProviderPlatform.Management.DriverLocation
-      API.Types.ProviderPlatform.Management.DriverOnlineTime
       API.Types.ProviderPlatform.Management.DriverReferral
       API.Types.ProviderPlatform.Management.DriverRegistration
       API.Types.ProviderPlatform.Management.DriverVehicleQuality
@@ -1561,7 +1555,6 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.DriverCoins
       API.Types.ProviderPlatform.Management.Endpoints.DriverGoHome
       API.Types.ProviderPlatform.Management.Endpoints.DriverLocation
-      API.Types.ProviderPlatform.Management.Endpoints.DriverOnlineTime
       API.Types.ProviderPlatform.Management.Endpoints.DriverReferral
       API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration
       API.Types.ProviderPlatform.Management.Endpoints.DriverVehicleQuality
@@ -1676,7 +1669,6 @@ library
       API.Types.UI.MerchantDocument
       API.Types.UI.MeterRide
       API.Types.UI.NudgeRide
-      API.Types.UI.OnlineTime
       API.Types.UI.OperationHub
       API.Types.UI.PaymentCustomer
       API.Types.UI.Penalty

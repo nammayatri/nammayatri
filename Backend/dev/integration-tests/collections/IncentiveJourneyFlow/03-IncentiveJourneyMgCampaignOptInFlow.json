@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "dea4148f-9bf8-4344-ac20-b991f2638869",
     "name": "Incentive Journey MG Campaign OptIn Flow",
-    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: OFFLINE → assert campaign ij:bm onlineMinutes untouched (toggle writes nothing) → ONLINE again → Saarthi onlineTime refresh (200 + lastUpdatedAt). List fork does not bank open ONLINE. CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
+    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: OFFLINE → assert campaign ij:bm onlineMinutes untouched (toggle writes nothing) → ONLINE again. List fork does not bank open ONLINE. CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -1243,7 +1243,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "// Campaign onlineMinutes come only from POST /driver/onlineTime/refresh (CH pings) and closed-period settle; the ONLINE/OFFLINE toggle writes nothing.",
+              "// TODO(Arnab): campaign onlineMinutes will be written from the ONLINE/OFFLINE toggle (LTS per-driver per-day key). Until then the toggle writes nothing.",
               "pm.test('redis get 200', function () { pm.response.to.have.status(200); });",
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
               "var key = 'ij:bm:onlineMinutes:' + pm.environment.get('driver_id') + ':' + pm.environment.get('ij_mg_cjm_id') + ':' + pm.collectionVariables.get('_test_current_period_key') + ':daily';",
@@ -1303,57 +1303,6 @@
               "key": "mode",
               "value": "%22ONLINE%22"
             }
-          ]
-        }
-      }
-    },
-    {
-      "name": "Saarthi onlineTime refresh (incremental CH, lastUpdatedAt)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('onlineTime refresh 200', function () { pm.response.to.have.status(200); });",
-              "var d = pm.response.json();",
-              "pm.test('refresh returns today totals + lastUpdatedAt', function () {",
-              "  pm.expect(d.date).to.be.a('string').and.not.empty;",
-              "  pm.expect(d.onlineSeconds).to.be.a('number').and.at.least(0);",
-              "  pm.expect(d.pingCount).to.be.a('number').and.at.least(0);",
-              "  pm.expect(d.lastUpdatedAt).to.be.a('string').and.not.empty;",
-              "  pm.expect(Math.abs(Date.now() - Date.parse(d.lastUpdatedAt)), 'lastUpdatedAt ~ now').to.be.below(5 * 60 * 1000);",
-              "});",
-              "console.log('onlineTime refresh', JSON.stringify(d));"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{driver_token}}"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{}"
-        },
-        "url": {
-          "raw": "{{baseURL_namma_P}}/driver/onlineTime/refresh",
-          "host": [
-            "{{baseURL_namma_P}}"
-          ],
-          "path": [
-            "driver",
-            "onlineTime",
-            "refresh"
           ]
         }
       }

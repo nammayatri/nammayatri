@@ -51,7 +51,6 @@ import qualified API.Action.UI.Merchant as Merchant
 import qualified API.Action.UI.MerchantDocument as MerchantDocument
 import qualified API.Action.UI.MeterRide as MeterRide
 import qualified API.Action.UI.NudgeRide as NudgeRide
-import qualified API.Action.UI.OnlineTime as OnlineTime
 import qualified API.Action.UI.OperationHub as OH
 import qualified API.Action.UI.Operator as Operator
 import qualified API.Action.UI.PaymentCustomer as PaymentCustomer
@@ -225,7 +224,6 @@ type API =
            :<|> DriverFyEarnings.API
            :<|> PaymentCustomer.API
            :<|> SearchRoute.API
-           :<|> OnlineTime.API
            :<|> Dispatcher.API
            :<|> PublicTransport.API
            :<|> TicketVerify.API
@@ -325,7 +323,6 @@ handler =
     :<|> DriverFyEarnings.handler
     :<|> PaymentCustomer.handler
     :<|> SearchRoute.handler
-    :<|> OnlineTime.handler
     :<|> Dispatcher.handler
     :<|> PublicTransport.handler
     :<|> TicketVerify.handler

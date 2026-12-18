@@ -63,8 +63,11 @@ processingChangeOnline driverId transporterConfig mbNewMode mbOldMode = do
       -- Resume idle tracking when the driver comes back online.
       DriverIdleTime.resumeIdleOnOnline driverId
 
--- Campaign onlineMinutes are not touched here: the ClickHouse ping stream is the only source
--- (Saarthi /onlineTime/refresh for the live period, closed-period settle for payout).
+-- TODO(Arnab): online hours are calculated from this online/offline toggle. Update the LTS
+-- per-driver per-day online-hours Redis key here (wentOffline: close the session using
+-- mbClosedSession; cameOnline: open it), and update campaign onlineMinutes (inside / outside
+-- timebound) from it, inside or outside the timebound as decided. No ClickHouse call for online hours.
+-- Campaign onlineMinutes are not written here until that integration lands.
 
 -- | Forced OFFLINE bookkeeping. Must run BEFORE the driver's mode is written OFFLINE
 -- (duration update reads mode from DB under the lock).
@@ -76,6 +79,8 @@ processingChangeOffline ::
 processingChangeOffline driverId transporterConfig = do
   mbClosedSession <- DriverOnlineHoursCache.markOfflineToday driverId transporterConfig.timeDiffFromUtc
   emitClosedSessionEvents driverId transporterConfig.merchantId transporterConfig.merchantOperatingCityId transporterConfig.timeDiffFromUtc mbClosedSession
+  -- TODO(Arnab): forced-offline counterpart of the toggle hook in processingChangeOnline: close the
+  -- LTS per-driver per-day online-hours key for mbClosedSession and update campaign onlineMinutes.
   withOnlineDurationLock driverId transporterConfig $ \driverInfo now onlineDurationCalculateFrom ->
     when (driverInfo.mode == Just DriverInfo.ONLINE) $
       updateOnlineDuration driverId transporterConfig driverInfo now onlineDurationCalculateFrom
