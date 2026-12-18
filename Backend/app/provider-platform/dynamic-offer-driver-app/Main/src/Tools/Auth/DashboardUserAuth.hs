@@ -28,6 +28,9 @@
 module Tools.Auth.DashboardUserAuth
   ( DashboardUserAuth,
     VerifyDashboardUser,
+    DashboardUserAuthS2S,
+    VerifyDashboardUserS2S,
+    verifyDashboardUserS2SAction,
     EndpointId,
     verifyDashboardUserAction,
     auditDashboardAction,
@@ -74,7 +77,7 @@ import Kernel.Prelude
 import Kernel.Utils.Monitoring.Prometheus.Servant (SanitizedUrl (..))
 import Kernel.Utils.Servant.HeaderAuth (VerificationMethod (..))
 import Servant
-import Tools.Auth.DashboardUser (DashboardAccountVerification, DashboardAuthFlow, DashboardUser, FleetOwnerRegistration (..), applyDashboardAccountVerification, auditDashboardAction, beginFleetOwnerRegistration, checkFleetOwnerVerification, completeFleetOwnerRegistration, dashboardRequestorEmail, dashboardRequestorId, dashboardRequestorIdForDriver, dashboardRequestorName, enforceMerchantCityAccessForUser, fleetOwnerRoleSwitch, requestorCityAccess, requestorFleetFlag, requestorHasCapability, requestorHasFleetMemberHierarchy, requestorIsFleetOwner, resolveRequestorTopic, setFleetOwnerRole, syncDashboardPersonVerified, updateDashboardPersonRole, updateDashboardPersonVerified, validateDashboardAccountVerification)
+import Tools.Auth.DashboardUser (DashboardAccountVerification, DashboardAuthFlow, DashboardS2SAuthFlow, DashboardUser, FleetOwnerRegistration (..), applyDashboardAccountVerification, auditDashboardAction, beginFleetOwnerRegistration, checkFleetOwnerVerification, completeFleetOwnerRegistration, dashboardRequestorEmail, dashboardRequestorId, dashboardRequestorIdForDriver, dashboardRequestorName, enforceMerchantCityAccessForUser, fleetOwnerRoleSwitch, requestorCityAccess, requestorFleetFlag, requestorHasCapability, requestorHasFleetMemberHierarchy, requestorIsFleetOwner, resolveRequestorTopic, setFleetOwnerRole, syncDashboardPersonVerified, updateDashboardPersonRole, updateDashboardPersonVerified, validateDashboardAccountVerification)
 import qualified Tools.Auth.DashboardUser as DashboardUser
 import "lib-dashboard" Tools.Servant.HeaderAuth
 
@@ -115,3 +118,31 @@ verifyDashboardUserAction ::
 verifyDashboardUserAction =
   VerificationActionWithPayload $ \(serverName, endpointId) pathSegments token ->
     DashboardUser.verifyDashboardUser serverName endpointId pathSegments token
+
+-- | Like 'DashboardUserAuth' (same DashboardUser result) but also accepts a static x-api-key.
+-- The generator emits this for endpoints flagged @s2sAccessible@; others reject keys.
+type DashboardUserAuthS2S (serverName :: DSN.ServerName) (endpointId :: Symbol) =
+  HeaderAuthS2SWithPayload VerifyDashboardUserS2S (EndpointId serverName endpointId)
+
+data VerifyDashboardUserS2S
+
+instance
+  SanitizedUrl (sub :: Type) =>
+  SanitizedUrl (DashboardUserAuthS2S sn eid :> sub)
+  where
+  getSanitizedUrl _ = getSanitizedUrl (Proxy :: Proxy sub)
+
+instance VerificationMethod VerifyDashboardUserS2S where
+  type VerificationResult VerifyDashboardUserS2S = DashboardUser
+  verificationDescription =
+    "Verifies a dashboard S2S static api-key (or an operator session) and the capability for this endpoint."
+
+instance VerificationMethodWithPayload VerifyDashboardUserS2S where
+  type VerificationPayloadType VerifyDashboardUserS2S = (DSN.ServerName, Text)
+
+verifyDashboardUserS2SAction ::
+  DashboardS2SAuthFlow m r =>
+  VerificationActionWithPayloadS2S VerifyDashboardUserS2S m
+verifyDashboardUserS2SAction =
+  VerificationActionWithPayloadS2S $ \(serverName, endpointId) pathSegments mbApiKey mbToken mbXff ->
+    DashboardUser.verifyDashboardUserS2S serverName endpointId pathSegments mbApiKey mbToken mbXff

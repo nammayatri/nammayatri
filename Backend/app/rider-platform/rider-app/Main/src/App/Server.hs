@@ -31,8 +31,8 @@ import qualified Network.HTTP.Client as Http
 import Servant
 import Storage.Beam.IssueManagement ()
 import Tools.Auth
-import Tools.Auth.DashboardUserAuth (verifyDashboardUserAction)
-import "lib-dashboard" Tools.Servant.HeaderAuth (guardVerification)
+import Tools.Auth.DashboardUserAuth (verifyDashboardUserAction, verifyDashboardUserS2SAction)
+import "lib-dashboard" Tools.Servant.HeaderAuth (guardVerification, guardVerificationS2S)
 import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
 run :: Http.Manager -> CCP.ForwardSigning -> Env -> Application
@@ -66,8 +66,15 @@ run proxyManager forwardSigning = withModifiedEnv' riderAPI $ \modifiedEnv ->
       verifyPersonAction @(FlowR AppEnv)
         :. verifyDashboardAction @(FlowR AppEnv)
         :. guardVerification issueLookupCheck (verifyDashboardUserAction @(FlowR AppEnv))
+        :. guardVerificationS2S issueLookupCheckS2S (verifyDashboardUserS2SAction @(FlowR AppEnv))
         :. verifyPartnerOrganizationAction @(FlowR AppEnv)
         :. EmptyContext
     -- Chat lookups (requests carrying the issue lookup token) may only reach
     -- endpoints whitelisted in this app's issue_config for the city.
     issueLookupCheck (_, endpointId) = issueLookupGuard castMOCityByMerchantShortIdAndCity IssueCommon.CUSTOMER endpointId
+    -- Same whitelist for the S2S path: it only applies to the token credential
+    -- (an x-api-key is not a lookup token), so guard only when a token is present.
+    issueLookupCheckS2S payload pathSegments mbApiKey mbToken _mbXff =
+      case (mbApiKey, mbToken) of
+        (Nothing, Just token) -> issueLookupCheck payload pathSegments token
+        _ -> pure ()
