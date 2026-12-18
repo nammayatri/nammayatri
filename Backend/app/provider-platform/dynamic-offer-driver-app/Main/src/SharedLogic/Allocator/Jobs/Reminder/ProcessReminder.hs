@@ -42,11 +42,10 @@ import Domain.Types.TranslationKeys (DocumentRejectReason (..), DriverPushKey (.
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
 import Kernel.Beam.Functions as BF
-import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification as Notification
 import Kernel.External.Notification.FCM.Types as FCM
-import Kernel.External.Types (Language (..), SchedulerFlow, ServiceFlow)
+import Kernel.External.Types (Language (..), ServiceFlow)
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig (..))
 import qualified Kernel.Storage.Clickhouse.Config as CH
@@ -59,10 +58,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Scheduler
-import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
-import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
-import SharedLogic.Allocator (AllocatorJobType (..))
-import qualified SharedLogic.Allocator as Allocator
+import SharedLogic.Allocator (AllocatorJobType (..), ProcessReminderJobData (..))
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.DriverOnboarding as SDO
@@ -74,7 +70,6 @@ import qualified SharedLogic.DriverOnboarding.Status as DriverOnboardingStatus (
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Reminder.Helper as ReminderHelper
-import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant.MerchantMessage as CMM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.CachedQueries.Translations as CQTranslations
@@ -133,30 +128,6 @@ defaultRescheduleIntervalSeconds = 24 * 60 * 60
 defaultOnRideRescheduleIntervalSeconds :: Int
 defaultOnRideRescheduleIntervalSeconds = 2 * 60 * 60
 
-scheduleReminderJob ::
-  ( CoreMetrics m,
-    EsqDBReplicaFlow m r,
-    CacheFlow m r,
-    EsqDBFlow m r,
-    Redis.HedisFlow m r,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
-    SchedulerFlow r,
-    EncFlow m r,
-    HasFlowEnv m r '["smsCfg" ::: SmsConfig, "maxNotificationShards" ::: Int],
-    ServiceFlow m r,
-    HasField "blackListedJobs" r [Text],
-    HasSchemaName SchedulerJobT
-  ) =>
-  Time.NominalDiffTime ->
-  Id DR.Reminder ->
-  Id DM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  m ()
-scheduleReminderJob scheduleAfter reminderId merchantId merchantOpCityId = do
-  let jobData = Allocator.ProcessReminderJobData {reminderId, merchantId, merchantOperatingCityId = merchantOpCityId}
-  void $ createJobIn @_ @'ProcessReminder (Just merchantId) (Just merchantOpCityId) scheduleAfter jobData
-
 -- | Disable driver, set OFFLINE mode and update fleet/operator analytics. Used when a mandatory reminder has expired.
 disableDriverForMandatoryReminder ::
   ( SOnboardingFlags.OnboardingFlow m r,
@@ -200,12 +171,9 @@ processReminder ::
     Redis.HedisLTSFlowEnv r,
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
-    SchedulerFlow r,
     EncFlow m r,
     HasFlowEnv m r '["smsCfg" ::: SmsConfig, "maxNotificationShards" ::: Int],
-    ServiceFlow m r,
-    HasField "blackListedJobs" r [Text],
-    HasSchemaName SchedulerJobT
+    ServiceFlow m r
   ) =>
   Job 'ProcessReminder ->
   m ExecutionResult
@@ -230,10 +198,14 @@ processReminder Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) do
 
       -- Process based on document type
       case mbReminderConfig of
-        Just config -> processReminderByType reminder driver config merchantId merchantOpCityId
-        Nothing -> logError $ "ReminderConfig not found for documentType: " <> show reminder.documentType
-
-      return Complete
+        Just config
+          | config.enabled -> processReminderByType reminder driver config merchantId merchantOpCityId
+          | otherwise -> do
+            logInfo $ "ReminderConfig disabled for documentType: " <> show reminder.documentType <> ", skipping reminder " <> reminderId.getId
+            return Complete
+        Nothing -> do
+          logError $ "ReminderConfig not found for documentType: " <> show reminder.documentType
+          return Complete
 
 -- | Route reminder processing based on document type
 processReminderByType ::
@@ -248,17 +220,14 @@ processReminderByType ::
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
     HasFlowEnv m r '["smsCfg" ::: SmsConfig, "maxNotificationShards" ::: Int],
     ServiceFlow m r,
-    SchedulerFlow r,
-    EncFlow m r,
-    HasField "blackListedJobs" r [Text],
-    HasSchemaName SchedulerJobT
+    EncFlow m r
   ) =>
   DR.Reminder ->
   DP.Person ->
   DRC.ReminderConfig ->
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
-  m ()
+  m ExecutionResult
 processReminderByType reminder driver config merchantId merchantOpCityId =
   if reminder.documentType `elem` documentExpiryTypes
     then processDocumentExpiryReminder reminder driver config merchantId merchantOpCityId
@@ -271,39 +240,34 @@ processReminderByType reminder driver config merchantId merchantOpCityId =
           let isOverdue = reminder.dueDate <= now
               isMandatory = config.isMandatory
               shouldDisable = isOverdue && isMandatory
-          rescheduledForOnRide <-
+          mbActiveRide <-
             if shouldDisable
-              then do
-                isOnRide <- QDIExtra.findByDriverIdActiveRide (cast reminder.driverId)
-                if isJust isOnRide
-                  then do
-                    let scheduleAfter = fromIntegral $ fromMaybe defaultOnRideRescheduleIntervalSeconds config.reminderOnRideRescheduleIntervalSeconds
-                    scheduleReminderJob scheduleAfter reminder.id merchantId merchantOpCityId
-                    logInfo $ "Driver " <> reminder.driverId.getId <> " on ride, rescheduling vehicle inspection reminder in " <> show scheduleAfter <> " seconds"
-                    return True
-                  else return False
-              else return False
-          unless rescheduledForOnRide $
-            processInspectionReminder
-              reminder
-              driver
-              config
-              merchantId
-              merchantOpCityId
-              "Vehicle Inspection"
-              FCM.VEHICLE_INSPECTION
-              DMM.VEHICLE_INSPECTION_SMS
-              $ do
-                let rcId = Id @DVRC.VehicleRegistrationCertificate reminder.entityId
-                SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire (SGuard.TargetVehicleById rcId) $
-                  invalidateRCAndRemoveVehicleForReminder rcId reminder.driverId merchantOpCityId VehicleInspectionExpiredReminder
-                logInfo $ "Invalidated RC " <> reminder.entityId <> " and removed vehicle for driver " <> reminder.driverId.getId <> " due to expired mandatory vehicle inspection reminder"
+              then QDIExtra.findByDriverIdActiveRide (cast reminder.driverId)
+              else pure Nothing
+          if isJust mbActiveRide
+            then do
+              let scheduleAfter = fromIntegral $ fromMaybe defaultOnRideRescheduleIntervalSeconds config.reminderOnRideRescheduleIntervalSeconds
+              logInfo $ "Driver " <> reminder.driverId.getId <> " on ride, rescheduling vehicle inspection reminder in " <> show scheduleAfter <> " seconds"
+              return $ ReSchedule (Time.addUTCTime scheduleAfter now)
+            else
+              processInspectionReminder
+                reminder
+                driver
+                config
+                merchantOpCityId
+                "Vehicle Inspection"
+                FCM.VEHICLE_INSPECTION
+                DMM.VEHICLE_INSPECTION_SMS
+                $ do
+                  let rcId = Id @DVRC.VehicleRegistrationCertificate reminder.entityId
+                  SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire (SGuard.TargetVehicleById rcId) $
+                    invalidateRCAndRemoveVehicleForReminder rcId reminder.driverId merchantOpCityId VehicleInspectionExpiredReminder
+                  logInfo $ "Invalidated RC " <> reminder.entityId <> " and removed vehicle for driver " <> reminder.driverId.getId <> " due to expired mandatory vehicle inspection reminder"
         DVC.DriverInspectionHub ->
           processInspectionReminder
             reminder
             driver
             config
-            merchantId
             merchantOpCityId
             "Driver Inspection"
             FCM.DRIVER_INSPECTION
@@ -334,20 +298,22 @@ processReminderByType reminder driver config merchantId merchantOpCityId =
                   <> ", marked current training reminder as SENT and cancelled "
                   <> show (max 0 (length pendingTrainingReminders - 1))
                   <> " other pending training reminder(s)"
+              return Complete
             _ ->
               -- Not all completed: continue with normal flow (after due date driver will be disabled)
               processInspectionReminder
                 reminder
                 driver
                 config
-                merchantId
                 merchantOpCityId
                 "Training Video"
                 FCM.TRAINING_VIDEO
                 DMM.TRAINING_VIDEO_SMS
                 $ do
                   logInfo $ "Disabled driver " <> reminder.driverId.getId <> " due to expired mandatory training reminder"
-        _ -> logError $ "Unknown documentType: " <> show reminder.documentType
+        _ -> do
+          logError $ "Unknown documentType: " <> show reminder.documentType
+          return Complete
 
 -- | Process inspection reminders (vehicle, driver inspection, or training)
 -- Handles blocking, setting approved flags, sending notifications, and scheduling next reminder
@@ -361,22 +327,18 @@ processInspectionReminder ::
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
     HasFlowEnv m r '["smsCfg" ::: SmsConfig, "maxNotificationShards" ::: Int],
-    ServiceFlow m r,
-    SchedulerFlow r,
-    HasField "blackListedJobs" r [Text],
-    HasSchemaName SchedulerJobT
+    ServiceFlow m r
   ) =>
   DR.Reminder ->
   DP.Person ->
   DRC.ReminderConfig ->
-  Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
   Text ->
   FCM.FCMNotificationType ->
   DMM.MessageKey ->
   m () ->
-  m ()
-processInspectionReminder reminder driver config merchantId merchantOpCityId displayName notificationType messageKey setApprovedAction = do
+  m ExecutionResult
+processInspectionReminder reminder driver config merchantOpCityId displayName notificationType messageKey setApprovedAction = do
   now <- getCurrentTime
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let isOverdue = reminder.dueDate <= now
@@ -396,17 +358,23 @@ processInspectionReminder reminder driver config merchantId merchantOpCityId dis
   case mbCurrentReminder of
     Just currentReminder | currentReminder.status == DR.PENDING -> do
       -- Reminder is still PENDING, send notification
-      sendInspectionOrTrainingNotification currentReminder driver merchantOpCityId notificationType messageKey displayName config
+      -- A failed send must not end a repeating reminder: an exception here would terminate the job.
+      withTryCatch "processInspectionReminder:sendNotification" (sendInspectionOrTrainingNotification currentReminder driver merchantOpCityId notificationType messageKey displayName config) >>= \case
+        Left err -> logError $ "Notification failed for " <> displayName <> " reminder " <> reminder.id.getId <> ": " <> show err
+        Right () -> pure ()
       -- Only reschedule if driver was NOT disabled (i.e., not overdue and mandatory)
       -- If driver was disabled, don't reschedule to avoid unnecessary job execution
-      unless shouldDisableAction $ do
-        let scheduleAfter = fromIntegral $ fromMaybe defaultRescheduleIntervalSeconds config.reminderRescheduleIntervalSeconds
-        scheduleReminderJob scheduleAfter reminder.id merchantId merchantOpCityId
-        logInfo $ "Scheduled next " <> displayName <> " reminder job for driver " <> driver.id.getId <> " in " <> show scheduleAfter <> " seconds"
-      when shouldDisableAction $
-        logInfo $ "Disable action was triggered due to overdue mandatory " <> displayName <> " reminder, skipping reschedule"
+      if shouldDisableAction
+        then do
+          logInfo $ "Disable action was triggered due to overdue mandatory " <> displayName <> " reminder, skipping reschedule"
+          return Complete
+        else do
+          let scheduleAfter = fromIntegral $ fromMaybe defaultRescheduleIntervalSeconds config.reminderRescheduleIntervalSeconds
+          logInfo $ "Scheduling next " <> displayName <> " reminder for driver " <> driver.id.getId <> " in " <> show scheduleAfter <> " seconds"
+          return $ ReSchedule (Time.addUTCTime scheduleAfter now)
     _ -> do
       logInfo $ "Reminder " <> reminder.id.getId <> " is no longer PENDING (status: " <> maybe "not found" (show . (.status)) mbCurrentReminder <> "), skipping notification and reschedule"
+      return Complete
 
 processDocumentExpiryReminder ::
   ( SOnboardingFlags.OnboardingFlow m r,
@@ -419,9 +387,6 @@ processDocumentExpiryReminder ::
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
     HasFlowEnv m r '["smsCfg" ::: SmsConfig, "maxNotificationShards" ::: Int],
     ServiceFlow m r,
-    SchedulerFlow r,
-    HasField "blackListedJobs" r [Text],
-    HasSchemaName SchedulerJobT,
     Redis.HedisLTSFlowEnv r
   ) =>
   DR.Reminder ->
@@ -429,7 +394,7 @@ processDocumentExpiryReminder ::
   DRC.ReminderConfig ->
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
-  m ()
+  m ExecutionResult
 processDocumentExpiryReminder reminder driver reminderConfig merchantId merchantOpCityId = do
   now <- getCurrentTime
   let intervals = reminderConfig.reminderIntervals
@@ -439,17 +404,18 @@ processDocumentExpiryReminder reminder driver reminderConfig merchantId merchant
   case mbCurrentIntervalMinutes of
     Nothing -> do
       logError $ "Invalid currentIntervalIndex " <> show reminder.currentIntervalIndex <> " for reminder " <> reminder.id.getId <> " (intervals length: " <> show (length intervals) <> "). Skipping processing."
+      return Complete
     Just currentIntervalMinutes -> do
       let daysBeforeExpiry = currentIntervalMinutes `div` (24 * 60)
 
-      if reminder.dueDate <= now
+      result <- if reminder.dueDate <= now
         then do
           -- Reminder has expired - check if mandatory before blocking
           logInfo $ "Reminder expired for driver " <> driver.id.getId <> " (documentType: " <> documentTypeName <> ")"
 
           -- Check if reminder is mandatory (from ReminderConfig)
           let isMandatory = reminderConfig.isMandatory
-          if isMandatory
+          result <- if isMandatory
             then do
               transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
               -- Disable driver when: not vehicle-related, OR vehicle-related but separateDriverVehicleEnablement is not true
@@ -472,24 +438,33 @@ processDocumentExpiryReminder reminder driver reminderConfig merchantId merchant
                   SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire target $ do
                     invalidateExpiredDocument reminder.documentType reminder.entityId merchantId reminder.driverId DocumentExpired
                     logInfo $ "Invalidated document " <> reminder.entityId <> " (type: " <> documentTypeName <> ") due to expiry"
+              return Complete
             else do
               let rescheduleSeconds = fromMaybe defaultRescheduleIntervalSeconds reminderConfig.reminderRescheduleIntervalSeconds
                   scheduleAfter = fromIntegral rescheduleSeconds
                   nextReminderDate = Time.addUTCTime scheduleAfter now
               QReminder.updateByPrimaryKey reminder {DR.reminderDate = nextReminderDate}
-              scheduleReminderJob scheduleAfter reminder.id merchantId merchantOpCityId
               logInfo $ "Non-mandatory reminder expired for driver " <> driver.id.getId <> ", rescheduling in " <> show scheduleAfter <> " seconds"
+              return $ ReSchedule nextReminderDate
 
           -- Send expiry notification (for vehicle-related use current RC-associated drivers; if none, use RC fleet owner and fleet operators)
-          if reminder.documentType `elem` vehicleRelatedDocumentTypes
-            then sendVehicleDocumentExpiryNotification reminder driver merchantOpCityId True Nothing
-            else sendDocumentExpiryNotification reminder driver merchantOpCityId True Nothing
+          let sendExpiryNotification =
+                if reminder.documentType `elem` vehicleRelatedDocumentTypes
+                  then sendVehicleDocumentExpiryNotification reminder driver merchantOpCityId True Nothing
+                  else sendDocumentExpiryNotification reminder driver merchantOpCityId True Nothing
+          -- The enforcement above is already done, and a repeating reminder must keep repeating, so a failed
+          -- send is logged instead of terminating the job.
+          withTryCatch "processDocumentExpiryReminder:sendExpiryNotification" sendExpiryNotification >>= \case
+            Left err -> logError $ "Expiry notification failed for reminder " <> reminder.id.getId <> ": " <> show err
+            Right () -> pure ()
+          return result
         else do
           -- Document is expiring - send reminder notification (for vehicle-related use current RC-associated drivers; if none, use RC fleet owner and fleet operators)
           logInfo $ "Sending document expiry reminder (documentType: " <> documentTypeName <> ", " <> show daysBeforeExpiry <> " days before expiry)"
           if reminder.documentType `elem` vehicleRelatedDocumentTypes
             then sendVehicleDocumentExpiryNotification reminder driver merchantOpCityId False (Just daysBeforeExpiry)
             else sendDocumentExpiryNotification reminder driver merchantOpCityId False (Just daysBeforeExpiry)
+          return Complete
 
       -- Mark as SENT when: not yet expired (pre-expiry reminder sent), or expired and mandatory (terminal state, no reschedule).
       -- Non-mandatory expired reminders are rescheduled above and stay PENDING.
@@ -497,6 +472,7 @@ processDocumentExpiryReminder reminder driver reminderConfig merchantId merchant
       when (not hasExpired || reminderConfig.isMandatory) $ do
         QReminder.updateByPrimaryKey reminder {DR.status = DR.SENT}
         logInfo $ "Reminder " <> reminder.id.getId <> " marked as SENT"
+      return result
 
 -- | For the reminder job: invalidate an RC (mark its document INVALID), deactivate the RC
 --   association and remove the vehicle from the driver. Order matters — deactivate and remove
