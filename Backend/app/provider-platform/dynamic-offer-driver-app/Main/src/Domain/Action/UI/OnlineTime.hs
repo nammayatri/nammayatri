@@ -48,6 +48,7 @@ postDriverOnlineTimeRefresh (mbPersonId, merchantId, merchantOpCityId) req = do
           merchantId
           merchantOpCityId
           transporterConfig
+          Nothing
           intervals
           mbWatermark
   pure $ toResp day res
