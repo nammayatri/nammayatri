@@ -1875,7 +1875,7 @@ mkJourneyLeg idx (mbPrev, leg, mbNext) journeyStartLocation journeyEndLocation m
   journeyLegId <- generateGUID
   routeDetails <- mapM (mkRouteDetail merchantId merchantOpCityId journeyLegId fare) leg.routeDetails
   let travelMode = legTripMode straightLineDistance maximumWalkDistance leg
-  gates <- maybe (measureLatency (getGates (mbPrev, leg, mbNext) merchantId merchantOpCityId) "mkJourneyLeg getGates") (pure . Just) mbGates
+  gates <- maybe (getGates (mbPrev, leg, mbNext) merchantId merchantOpCityId) (pure . Just) mbGates
   let (fromStopDetails, toStopDetails) =
         case travelMode of
           DTrip.Walk -> do
@@ -2103,14 +2103,14 @@ getGates (mbPrev, currentLeg, mbNext) merchantId merchantOpCityId = do
         else runMaybeT $ do
           becknVehicleCategory <- hoistMaybe $ generalVehicleTypeToBecknVehicleCategory leg.mode
           let platformType = DTBC.MULTIMODAL
-          integratedBPPConfigs <- lift $ measureLatency (SIBC.findAllIntegratedBPPConfig merchantOpCityId becknVehicleCategory platformType) "getGates findAllIntegratedBPPConfig"
+          integratedBPPConfigs <- lift $ SIBC.findAllIntegratedBPPConfig merchantOpCityId becknVehicleCategory platformType
           stopCode <-
             if isEntrance
               then hoistMaybe (leg.fromStopDetails >>= (.stopCode))
               else hoistMaybe (leg.toStopDetails >>= (.stopCode))
           mbStation <-
             MaybeT $
-              measureLatency (SIBC.fetchFirstIntegratedBPPConfigRightResult integratedBPPConfigs (OTPRest.getStationByGtfsIdAndStopCode stopCode)) "getGates getStationByGtfsIdAndStopCode"
+              SIBC.fetchFirstIntegratedBPPConfigRightResult integratedBPPConfigs (OTPRest.getStationByGtfsIdAndStopCode stopCode)
           station <- hoistMaybe mbStation
           gates <- hoistMaybe station.gates
           lift $ logDebug $ "Station found with gates: " <> show gates <> show stopCode
@@ -2160,7 +2160,7 @@ getNearestGateFromLeg point merchantId merchantOpCityId gates = do
                     sourceDestinationMapping = Nothing,
                     distanceUnit = Meter
                   }
-          distances <- lift $ measureLatency (Maps.getMultimodalJourneyDistances merchantId merchantOpCityId Nothing req) "getNearestGate getMultimodalJourneyDistances"
+          distances <- lift $ Maps.getMultimodalJourneyDistances merchantId merchantOpCityId Nothing req
           nearest <- hoistMaybe $ minimumByMay (\r1 r2 -> compare r1.distance r2.distance) (toList distances)
           pure (nearest.destination)
 

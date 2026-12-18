@@ -94,7 +94,6 @@ import qualified Kernel.Utils.Schema as S
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.JourneyModule.Base as JM
 import qualified Lib.JourneyModule.Types as Fields
-import qualified Lib.JourneyModule.Utils as JMU
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified SharedLogic.BetterRoutePoint as BRP
 import qualified SharedLogic.BetterRoutePointCache as BRPC
@@ -297,27 +296,24 @@ estimateBuildLockKey searchReqid = "Customer:Estimate:Build:" <> searchReqid
 
 getQuotes :: Id SSR.SearchRequest -> Maybe Bool -> Maybe DMPMExtra.PaymentInstrument -> Flow GetQuotesRes
 getQuotes searchRequestId mbAllowMultiple mbPaymentInstrument = do
-  searchRequest <- JMU.measureLatency (runInReplica $ QSR.findById searchRequestId >>= fromMaybeM (SearchRequestDoesNotExist searchRequestId.getId)) "getQuotes findSearchRequest"
+  searchRequest <- runInReplica $ QSR.findById searchRequestId >>= fromMaybeM (SearchRequestDoesNotExist searchRequestId.getId)
   unless (mbAllowMultiple == Just True) $ do
     activeBooking <- runInReplica $ QBooking.findLatestSelfAndPartyBookingByRiderId searchRequest.riderId
     -- A reschedule search prices a replacement for that very booking; it is retired at the new booking's on_confirm.
     whenJust (mfilter (not . SReschedule.isRescheduleOf searchRequest) activeBooking) $ \booking -> processActiveBooking booking searchRequest.isDashboardRequest OnSearch
   logDebug $ "search Request is : " <> show searchRequest
   let lockKey = estimateBuildLockKey searchRequestId.getId
-  JMU.measureLatency
-    ( Redis.withWaitAndLockRedis lockKey 5 50000 $ do
-        riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
-        quoteList <- QQuote.findAllBySRId searchRequest.id
-        estimateList <- QEstimate.findAllBySRId searchRequest.id
-        res <- buildGetQuotesRes "rideSearchResults" searchRequest estimateList quoteList HM.empty riderConfig mbPaymentInstrument
-        -- The sync path already has the suggestion in hand and overrides this field; on the
-        -- polling path the shadow search has been persisting its estimates in the background
-        -- since /rideSearch, so read them here.
-        mbSuggested <- loadSuggestedEstimates riderConfig searchRequest mbPaymentInstrument
-        mbAlternates <- loadAlternateSuggestions searchRequest mbPaymentInstrument
-        pure res {suggestedEstimates = mbSuggested, alternateSuggestions = mbAlternates}
-    )
-    "getQuotes lockBlock"
+  Redis.withWaitAndLockRedis lockKey 5 50000 $ do
+    riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
+    quoteList <- QQuote.findAllBySRId searchRequest.id
+    estimateList <- QEstimate.findAllBySRId searchRequest.id
+    res <- buildGetQuotesRes "rideSearchResults" searchRequest estimateList quoteList HM.empty riderConfig mbPaymentInstrument
+    -- The sync path already has the suggestion in hand and overrides this field; on the
+    -- polling path the shadow search has been persisting its estimates in the background
+    -- since /rideSearch, so read them here.
+    mbSuggested <- loadSuggestedEstimates riderConfig searchRequest mbPaymentInstrument
+    mbAlternates <- loadAlternateSuggestions searchRequest mbPaymentInstrument
+    pure res {suggestedEstimates = mbSuggested, alternateSuggestions = mbAlternates}
 
 -- | Sync-path entry: builds GetQuotesRes from in-memory estimates/quotes
 -- produced by 'Domain.Action.Beckn.OnSearch.onSearch'. Skips the Redis
@@ -351,7 +347,7 @@ buildGetQuotesRes ::
   Flow GetQuotesRes
 buildGetQuotesRes timerLabel searchRequest estimateList quoteList knownFareBreakups mbRiderConfig mbPaymentInstrument = do
   (journeyData, person, providerLookup) <- withTimeAPI timerLabel "quotesLoadContext" $ do
-    journeyData <- JMU.measureLatency (getJourneys searchRequest searchRequest.hasMultimodalSearch) "getQuotes getJourneys"
+    journeyData <- getJourneys searchRequest searchRequest.hasMultimodalSearch
     person <- QP.findById searchRequest.riderId >>= fromMaybeM (PersonDoesNotExist searchRequest.riderId.getId)
     providerLookup <- buildProviderLookup estimateList quoteList
     pure (journeyData, person, providerLookup)
@@ -359,7 +355,7 @@ buildGetQuotesRes timerLabel searchRequest estimateList quoteList knownFareBreak
       isReferredRide = isJust searchRequest.driverIdentifier
       enableRideHailingOffers = maybe False (.enableRideHailingOffers) mbRiderConfig
       language = fromMaybe Lang.ENGLISH person.language
-  mbPaymentCharge <- JMU.measureLatency (Settlement.resolvePaymentChargeDetails searchRequest.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))) "getQuotes paymentCharge"
+  mbPaymentCharge <- Settlement.resolvePaymentChargeDetails searchRequest.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
   (offers, estimates') <- withTimeAPI timerLabel "quotesAndEstimates" $ do
     offers <- getOffers searchRequest enableRideHailingOffers providerLookup quoteList knownFareBreakups language mbPaymentCharge
     estimates' <- getEstimates searchRequest enableRideHailingOffers isReferredRide providerLookup estimateList knownFareBreakups language mbPaymentCharge
@@ -736,8 +732,8 @@ getJourneys searchRequest hasMultimodalSearch = do
         Nothing -> True
     buildJourneyData :: Maybe Fields.JourneyFareState -> DJ.Journey -> Flow JourneyData
     buildJourneyData mbFareState journey = do
-      (legs, legsInfo) <- JMU.measureLatency (JM.getJourneyLegsAndInfoWithoutSearch searchRequest.riderId journey.id) "getJourneys legsInfo"
-      mbLegsRouteInfo <- forM mbFareState $ \_ -> JMU.measureLatency (JM.getJourneyLegsRouteInfo legs) "getJourneys legsRouteInfo"
+      (legs, legsInfo) <- JM.getJourneyLegsAndInfoWithoutSearch searchRequest.riderId journey.id
+      mbLegsRouteInfo <- forM mbFareState $ \_ -> JM.getJourneyLegsRouteInfo legs
       return $ mkJourneyData mbLegsRouteInfo legsInfo journey legs
 
 maxConcurrentJourneyDataBuilds :: Int

@@ -157,25 +157,14 @@ fetchAreaCodeFromMapsApi merchantId merchantOperatingCityId getBy = do
   deploymentVersion <- asks (.version)
   incrementCounter merchantOperatingCityId.getId "location_area_code_google_lookup" deploymentVersion.getDeploymentVersion
   placeNameResp <-
-    mmLatency
-      ( TMaps.getPlaceName merchantId merchantOperatingCityId Nothing $
-          Maps.GetPlaceNameReq
-            { getBy = getBy,
-              sessionToken = Nothing,
-              language = Nothing
-            }
-      )
-      "enrichLocationAddress mapsApi"
+    TMaps.getPlaceName merchantId merchantOperatingCityId Nothing $
+      Maps.GetPlaceNameReq
+        { getBy = getBy,
+          sessionToken = Nothing,
+          language = Nothing
+        }
   cachePlaceNameResp merchantId getBy placeNameResp
   pure $ listToMaybe placeNameResp >>= extractPostalCodeFromPlaceName
-
-mmLatency :: MonadFlow m => m a -> Text -> m a
-mmLatency action label = do
-  startTime <- getCurrentTime
-  result <- action
-  endTime <- getCurrentTime
-  logInfo $ "[MMLatency] " <> label <> " Latency: " <> show (diffUTCTime endTime startTime) <> " seconds"
-  return result
 
 cachePlaceNameResp ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
