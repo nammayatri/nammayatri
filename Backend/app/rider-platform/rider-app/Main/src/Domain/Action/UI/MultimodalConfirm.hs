@@ -269,7 +269,7 @@ initiateJourneyById mbPersonId journeyId mbEnforceFRFSPass filterServiceAndJrnyT
           JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass (isJust mbFareState)) "addAllLegs"
           JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED
           JMU.measureLatency (JM.getAllLegsInfo journey.riderId journey.id) "JM.getAllLegsInfo"
-    JMU.measureLatency (generateJourneyInfoResponse journey (JM.journeysFirstMarkFareNotAvailableLegs mbFareState legs)) "generateJourneyInfoResponse"
+    JMU.measureLatency (generateJourneyInfoResponse journey legs) "generateJourneyInfoResponse"
 
 postMultimodalInitiateSimpl ::
   [DJourneyLeg.JourneyLeg] ->
