@@ -363,6 +363,7 @@ let AllocatorJobType =
       | JudgeBehaviour
       | CancelUnassignedScheduledBooking
       | CompleteStaleNudgeRide
+      | WaybillTripReminder
       | CoinAutoWithdraw
       >
 
@@ -482,6 +483,7 @@ let jobInfoMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.CompleteStaleNudgeRide, mapValue = True }
+      , { mapKey = AllocatorJobType.WaybillTripReminder, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =

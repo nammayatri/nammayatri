@@ -11,6 +11,7 @@ module Domain.Action.UI.FRFSFleetOperator
     postFrfsFleetOperatorSubmitInspection,
     postFrfsFleetOperatorMarkAttendance,
     postFrfsFleetOperatorAttendanceHistory,
+    makeTripIdFromWaybillNoAndTripNo,
   )
 where
 

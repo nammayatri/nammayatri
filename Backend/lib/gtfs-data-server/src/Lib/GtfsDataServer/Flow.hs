@@ -168,3 +168,7 @@ getDepotCrewV2 baseUrl gtfsId depotId serviceDate page pageSize query =
 getDepotOverviewV2 :: (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurationRetryCfg r c, HasRequestId r) => BaseUrl -> Text -> Text -> Day -> m MonitoringOverview
 getDepotOverviewV2 baseUrl gtfsId depotId serviceDate =
   withShortRetry $ callAPI baseUrl (NandiAPI.getNandiDepotOverviewV2 gtfsId depotId serviceDate) "getDepotOverviewV2" NandiAPI.nandiDepotOverviewV2API >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_NANDI_GET_DEPOT_OVERVIEW_V2_API") baseUrl)
+
+getFleetOperatorTrips :: (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurationRetryCfg r c, HasRequestId r) => BaseUrl -> Text -> UTCTime -> UTCTime -> m [GimsStartingTrip]
+getFleetOperatorTrips baseUrl gtfsId from to =
+  withShortRetry $ callAPI baseUrl (NandiAPI.getFleetOperatorTrips gtfsId from to) "getFleetOperatorTrips" NandiAPI.fleetOperatorTripsAPI >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_GIMS_FLEET_OPERATOR_TRIPS_API") baseUrl)
