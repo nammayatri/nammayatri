@@ -356,8 +356,7 @@ data LegInfo = LegInfo
     observingFailures :: Maybe Bool,
     isCancellable :: Maybe Bool,
     isReschedulable :: Maybe Bool,
-    remainingRescheduleCount :: Maybe Int,
-    fareNotAvailable :: Maybe Bool
+    remainingRescheduleCount :: Maybe Int
   }
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -788,8 +787,7 @@ mkLegInfoFromBookingAndRide booking mRide journeyLeg = do
         observingFailures = Nothing,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing,
-        fareNotAvailable = Nothing
+        remainingRescheduleCount = Nothing
       }
   where
     getBookingDetailsConstructor :: DBooking.BookingDetails -> Text
@@ -877,8 +875,7 @@ mkLegInfoFromSearchRequest DSR.SearchRequest {..} journeyLeg = do
         observingFailures = Nothing,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing,
-        fareNotAvailable = Nothing
+        remainingRescheduleCount = Nothing
       }
 
 mkWalkLegInfoFromWalkLegData :: (CacheFlow m r, EncFlow m r, EsqDBFlow m r, MonadFlow m) => Id DP.Person -> DJL.JourneyLeg -> m LegInfo
@@ -929,8 +926,7 @@ mkWalkLegInfoFromWalkLegData personId legData@DJL.JourneyLeg {..} = do
         observingFailures = Nothing,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing,
-        fareNotAvailable = Nothing
+        remainingRescheduleCount = Nothing
       }
   where
     mkLocation now location name =
@@ -1054,8 +1050,7 @@ mkLegInfoFromFrfsBooking booking journeyLeg = do
         observingFailures = Nothing,
         isCancellable = isCancellable,
         isReschedulable = isReschedulable,
-        remainingRescheduleCount = remainingRescheduleCount,
-        fareNotAvailable = Nothing
+        remainingRescheduleCount = remainingRescheduleCount
       }
   where
     mkLegExtraInfo qrDataList qrValidity ticketsCreatedAt journeyRouteDetails journeyLegInfo' ticketNo categories categoryBookingDetails commencingHours fareParameters integratedBPPConfig = do
@@ -1519,8 +1514,7 @@ mkStandaloneFrfsMinimalLegInfo frfsSearch mbFare mbSelectedServiceTier = do
         observingFailures = Nothing,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing,
-        fareNotAvailable = Nothing
+        remainingRescheduleCount = Nothing
       }
 
 mkLegInfoFromFrfsSearchRequest :: (CacheFlow m r, EncFlow m r, EsqDBFlow m r, MonadFlow m, HasShortDurationRetryCfg r c) => FRFSSR.FRFSSearch -> DJourneyLeg.JourneyLeg -> [DJourneyLeg.JourneyLeg] -> Maybe [FRFSPassOverride.PassCandidate] -> m LegInfo
@@ -1671,8 +1665,7 @@ mkLegInfoFromFrfsSearchRequest frfsSearch@FRFSSR.FRFSSearch {..} journeyLeg jour
         observingFailures = Just observingFailures,
         isCancellable = Nothing,
         isReschedulable = Nothing,
-        remainingRescheduleCount = Nothing,
-        fareNotAvailable = Nothing
+        remainingRescheduleCount = Nothing
       }
   where
     shouldMatchDeviceId :: DPurchasedPass.PurchasedPass -> Maybe Text -> Bool
