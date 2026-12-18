@@ -707,6 +707,9 @@ type GetDriverList =
          "mbNameSearchString"
          Kernel.Prelude.Text
     :> QueryParam
+         "emailSearchString"
+         Kernel.Prelude.Text
+    :> QueryParam
          "approvalStatus"
          Dashboard.Common.Driver.ApprovalStatusFilter
     :> QueryParam
