@@ -104,6 +104,7 @@ import SharedLogic.Allocator.Jobs.Wallet.ChargeWalletPenalty (chargeWalletPenalt
 import SharedLogic.Allocator.Jobs.Wallet.MigratePendingDues (migratePendingDuesToWallet)
 import SharedLogic.Allocator.Jobs.Wallet.ProcessEndRideFinance (processEndRideFinanceJob)
 import SharedLogic.Allocator.Jobs.Wallet.WalletIntegrityCheck (walletIntegrityCheck)
+import SharedLogic.Allocator.Jobs.WaybillTripReminder (runWaybillTripReminder)
 import SharedLogic.Allocator.Jobs.Webhook.Webhook
 import SharedLogic.KaalChakra.Chakras
 import SharedLogic.MediaFileDocument (mediaFileDocumentComplete)
@@ -172,6 +173,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env checkBetterDriverSearchProximity
           & putJobHandlerInListWrapper flowRt env checkExotelCallStatusAndNotifyBAP
           & putJobHandlerInListWrapper flowRt env sendFleetAlert
+          & putJobHandlerInListWrapper flowRt env runWaybillTripReminder
           & putJobHandlerInListWrapper flowRt env runDailyJob
           & putJobHandlerInListWrapper flowRt env runWeeklyJob
           & putJobHandlerInListWrapper flowRt env runMonthlyJob

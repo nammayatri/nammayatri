@@ -407,6 +407,7 @@ data TransporterConfig = TransporterConfig
     volunteerSmsSendingLimit :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.DashboardMediaSendingLimit,
     walletItemGroupsConfig :: Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode],
     walletItemGroupsDashboardConfig :: Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode],
+    waybillTripReminderConfig :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.WaybillTripReminderConfig,
     weeklyConditionCooldownTimeHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     weeklyMinRidesForBlocking :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     weeklyMinRidesForNudging :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -778,6 +779,9 @@ data TaxConfig = TaxConfig
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
 data TripConfig = TripConfig {interCity :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.InterCityConfig} deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
+
+data WaybillTripReminderConfig = WaybillTripReminderConfig {callConcurrency :: Kernel.Prelude.Int, leadTime :: Kernel.Types.Common.Seconds, scanInterval :: Kernel.Types.Common.Seconds}
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''CallingOption)
 

@@ -400,6 +400,7 @@ data TransporterConfigT f = TransporterConfigT
     volunteerSmsSendingLimit :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     walletItemGroupsConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     walletItemGroupsDashboardConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    waybillTripReminderConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     weeklyConditionCooldownTimeHours :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     weeklyMinRidesForBlocking :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     weeklyMinRidesForNudging :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),

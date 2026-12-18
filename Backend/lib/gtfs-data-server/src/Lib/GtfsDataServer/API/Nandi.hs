@@ -48,6 +48,12 @@ type OperatorEmployeeLoginAPI =
     :> ReqBody '[JSON] GimsEmployeeLoginReq
     :> Post '[JSON] GimsEmployeeLoginResp
 
+type FleetOperatorTripsAPI =
+  "internal" :> "fleet-operator" :> Capture "gtfs_id" Text :> "trips"
+    :> QueryParam' '[Required, Strict] "from" UTCTime
+    :> QueryParam' '[Required, Strict] "to" UTCTime
+    :> Get '[JSON] [GimsStartingTrip]
+
 type StopChildrenAPI = "station-children" :> Capture "gtfs_id" Text :> Capture "stop_code" Text :> Get '[JSON] [Text]
 
 type StopCodeAPI = "stop-code" :> Capture "gtfs_id" Text :> Capture "provider_stop_code" Text :> Get '[JSON] StopCodeResponse
@@ -150,6 +156,9 @@ operatorActiveTripAPI = Proxy
 operatorEmployeeLoginAPI :: Proxy OperatorEmployeeLoginAPI
 operatorEmployeeLoginAPI = Proxy
 
+fleetOperatorTripsAPI :: Proxy FleetOperatorTripsAPI
+fleetOperatorTripsAPI = Proxy
+
 stopChildrenAPI :: Proxy StopChildrenAPI
 stopChildrenAPI = Proxy
 
@@ -224,6 +233,9 @@ postOperatorActiveTrip = ET.client operatorActiveTripAPI
 
 postOperatorEmployeeLogin :: Text -> GimsEmployeeLoginReq -> ET.EulerClient GimsEmployeeLoginResp
 postOperatorEmployeeLogin = ET.client operatorEmployeeLoginAPI
+
+getFleetOperatorTrips :: Text -> UTCTime -> UTCTime -> ET.EulerClient [GimsStartingTrip]
+getFleetOperatorTrips = ET.client fleetOperatorTripsAPI
 
 getNandiStopChildren :: Text -> Text -> ET.EulerClient [Text]
 getNandiStopChildren = ET.client stopChildrenAPI
