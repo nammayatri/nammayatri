@@ -104,6 +104,7 @@ RiderConfig:
       serviceTier: ServiceTierType
       seats: Int
       minRiders: Int
+      count: Maybe Int # how many run at one time (each slot each way); none: as many as needed
     # Corporate shuttle: what the route planner goes by, for the base routes (the next time they are planned and saved) and
     # for each session's fixed (FR) and dynamic (DR) routes once its cancellation window closes.
     ShuttlePlannerConfig:
@@ -119,6 +120,10 @@ RiderConfig:
       slotGapMinutes: Maybe Int # 60: how far apart the two slots each way are at least
       mergeStopsMeters: Maybe Int # 150: pickups this close are one stop, when everyone can walk there
       endStopDetourSec: Maybe Int # 600: how much longer the shuttle may drive to reach the home at the end of its route
+      extraRidePercent: Maybe Int # 30: how much longer than driving straight there anyone rides, in percent of that drive
+      loneRideExtraMinutes: Maybe Int # 15: how much longer anyone may ride so that someone alone can share
+      morningLeadMinutes: Maybe Int # 30: the traffic to the office is the one this long before the first slot
+      farthestPickupMeters: Maybe Int # 1500: how far from someone's home their pickup is looked for
       testMode: Maybe Bool # false: allows short test windows and resetting a session from the control centre; never on in production
     ParkingConfig:
       derive: "Eq"

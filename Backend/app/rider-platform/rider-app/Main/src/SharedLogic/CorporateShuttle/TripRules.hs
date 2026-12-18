@@ -17,6 +17,7 @@ module SharedLogic.CorporateShuttle.TripRules
     changeOpen,
     driverDetailsDue,
     freeSeats,
+    takeVehicle,
     pausedOn,
     startedOn,
     localDay,
@@ -25,10 +26,13 @@ module SharedLogic.CorporateShuttle.TripRules
   )
 where
 
+import Control.Applicative ((<|>))
 import Data.Containers.ListUtils (nubOrd)
+import Data.List (sortOn)
 import Data.Time (Day, addUTCTime)
 import qualified Data.Time as DT
 import qualified Domain.Types.RiderConfig as DRC
+import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.ShuttleInterest as DShuttleInterest
 import Kernel.Prelude
 import Kernel.Types.Common (Seconds (..))
@@ -47,6 +51,8 @@ configProblems cfg =
     <> ["vehicles: every vehicle seats at least 1" | any ((< 1) . (.seats)) vehicles]
     <> ["vehicles: a service tier is named twice" | length (nubOrd (map (.serviceTier) vehicles)) /= length vehicles]
     <> ["vehicles: every vehicle runs with at least 1 rider and no more than its seats" | any (\v -> v.minRiders < 1 || v.minRiders > v.seats) vehicles]
+    <> ["vehicles: how many there are must not be negative" | any (maybe False (< 0) . (.count)) vehicles]
+    <> ["vehicles: at least one must be available" | not (null vehicles), all ((== Just 0) . (.count)) vehicles]
     <> plannerProblems cfg
   where
     vehicles = fromMaybe [] cfg.vehicles
@@ -86,6 +92,15 @@ driverDetailsDue cfg now boarding = driverDetailsFrom cfg boarding <= now
 -- | Seats left on a trip of a vehicle with this many seats and this many riders.
 freeSeats :: Int -> Int -> Int
 freeSeats seats riders = max 0 (seats - riders)
+
+-- | A vehicle for this many riders (from its fewest to its seats) out of those still free, and what is left: the preferred
+-- one when it does, else the smallest. Nothing when none does.
+takeVehicle :: Maybe DVST.ServiceTierType -> Int -> [DRC.ShuttleVehicle] -> Maybe (DVST.ServiceTierType, [DRC.ShuttleVehicle])
+takeVehicle preferred riders free = (\v -> (v.serviceTier, map (without v) free)) <$> (find ((== preferred) . Just . (.serviceTier)) able <|> listToMaybe able)
+  where
+    able = sortOn (.seats) (filter (\v -> maybe True (> 0) v.count && riders >= v.minRiders && riders <= v.seats) free)
+    without :: DRC.ShuttleVehicle -> DRC.ShuttleVehicle -> DRC.ShuttleVehicle
+    without taken v = if v.serviceTier == taken.serviceTier then v {DRC.count = subtract 1 <$> v.count} else v
 
 -- | Whether the rider paused the shuttle on this (local) date: from pausedFrom through pausedUntil, or from pausedFrom on
 -- when no end was given.

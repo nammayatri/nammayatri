@@ -55,7 +55,7 @@ import Data.Char (isAlphaNum, isDigit)
 import Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import Data.Hashable (hash)
 import qualified Data.IntMap.Strict as IntMap
-import Data.List (elemIndex, partition, sort, sortOn)
+import Data.List (elemIndex, nub, partition, sort, sortOn)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
@@ -92,7 +92,7 @@ import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import qualified SharedLogic.CorporateShuttle.Places as Places
 import qualified SharedLogic.CorporateShuttle.PlanTrip as DPlanTrip
-import SharedLogic.CorporateShuttle.Planning (Driving (..), Pickup (..), Rider (..), Sides (..), Traffic (..), Unserved (..), chunksOf, driveThrough, fillInTime, googleRoutes, inParallel, legRiders, matrixChunk, nearestRoad, nextDeparture, onTheWay, osrmDriving, pickupPoints, placeLabel, plannerConfigOf, riderOfLeg, roadDistances, roadMatrix, sessionReplanConfigOf, sideOf, trafficMatrix, unnamedStop, walkDistances)
+import SharedLogic.CorporateShuttle.Planning (Driving (..), Pickup (..), Rider (..), Sides (..), Traffic (..), Unserved (..), chunksOf, driveThrough, fillInTime, fleetLimits, googleRoutes, inParallel, legRiders, matrixChunk, nearestRoad, nextDeparture, onTheWay, osrmDriving, pickupPoints, placeLabel, plannerConfigOf, riderOfLeg, roadDistances, roadMatrix, sessionReplanConfigOf, sideOf, trafficMatrix, unnamedStop, walkDistances)
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import qualified SharedLogic.CorporateShuttle.TripStops as TS
 import qualified SharedLogic.CorporateShuttle.Trips as Trips
@@ -446,7 +446,7 @@ mkTrips slots rows =
 --                  within it, or with nobody else living nearby, is left off
 --   routes         one set for every slot and day, so a route keeps its id whenever it runs: Clarke-Wright savings, moves
 --                  between routes and VND stop order on the road travel times both ways, joining points while it saves
---                  driving and no slot has more riders than a shuttle's 6 seats; a group runs as a loop (office, stops,
+--                  driving and no slot has more riders than its vehicle's seats; a group runs as a loop (office, stops,
 --                  office) or straight (to the office, and from it), whichever its geography suits
 --   shuttles       two slots each way for the whole city, the half-hour pair that best fits everyone's times on the forms;
 --                  everyone rides the slot nearer their time; a route runs one shuttle in each slot it has riders in (more
@@ -454,8 +454,7 @@ mkTrips slots rows =
 --                  morning slot and leaving it at the evening slot
 --   coming         the riders subscribed and coming keep the interest forms' routes, the same route, stop and trip ids
 --                  (a morning route and an evening route have their own ids): only the stops, trips and routes nobody
---                  coming uses are taken off, and a trip left with fewer than 4 riders gives them to other trips at the
---                  same slot (their stop, same code, added there) when they fit (comingPlan)
+--                  coming uses are taken off (comingPlan)
 --   roads          the shuttle never drives into a road and back out the same way: such a stop moves to where that road
 --                  leaves the route, and stops that end up together are one; a stop is named after its transit stop or
 --                  its address
@@ -496,14 +495,13 @@ data PlannedStop = PlannedStop {stopCode :: Text, name :: Text, lat :: Double, l
 planCity :: DMOC.MerchantOperatingCity -> Bool -> Environment.Flow [(PlannedRoute, [DPlanTrip.PlanTrip])]
 planCity merchantOperatingCity True = do
   shuttleCfg <- SShuttleConfig.getShuttleConfig merchantOperatingCity.id
-  let planner = plannerConfigOf shuttleCfg
   full <- planCity merchantOperatingCity False
   companies <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
   interests <- concat <$> forM (filter (\c -> not (null c.emailDomains)) companies) (allInterests merchantOperatingCity)
   coming <- Set.fromList . map (.personId.getId) <$> comingInterests shuttleCfg interests
   let isComing _ _ r = Set.member r coming
       fingerprint = hash (show (Set.toList coming, [(r.routeCode, map (.stopCode) r.stops, Map.keys r.tripSlots) | (r, _) <- full]) :: Text)
-      cacheKey = "CorporateShuttle:Plan:" <> planVersion <> ":coming:" <> merchantOperatingCity.id.getId <> ":" <> plannerKey planner <> ":" <> show fingerprint
+      cacheKey = "CorporateShuttle:Plan:" <> planVersion <> ":coming:" <> merchantOperatingCity.id.getId <> ":" <> settingsKey shuttleCfg <> ":" <> show fingerprint
   Redis.safeGet cacheKey >>= \case
     Just cached -> pure cached
     Nothing -> do
@@ -573,12 +571,84 @@ plannedCity merchantOperatingCity = do
           Left err -> do
             logError ("Corporate shuttle: could not plan " <> c.name <> "'s routes: " <> show err)
             pure ([], [Unserved r.riderId "PLANNING_FAILED" ("Planning " <> c.name <> "'s routes failed") | r <- rs])
-      let planned = concatMap fst results
+      vehicles <- SShuttleConfig.getVehicles merchantOperatingCity.id
+      let (planned, noVehicle) = assignVehicles (mkTripRow merchantOperatingCity now) vehicles (concatMap fst results)
           withTimes = Set.fromList [r.riderId | (_, rs) <- ridersByCompany, r <- rs]
           noTimes = [Unserved i.personId.getId "FORM_INCOMPLETE" "The interest form has no days, or no time to reach or leave the office" | (_, is) <- interestsByCompany, (i, _) <- is, not (Set.member i.personId.getId withTimes)]
       -- kept as long as the base made from it
-      Redis.setExp cacheKey CityPlan {cityRoutes = planned, cityUnserved = noTimes <> concatMap snd results} savedBaseTtl
+      Redis.setExp cacheKey CityPlan {cityRoutes = planned, cityUnserved = noTimes <> concatMap snd results <> noVehicle} savedBaseTtl
       logInfo ("Corporate shuttle: planned " <> show (length planned) <> " routes")
+
+-- | The most riders the route has on one trip.
+fullestTrip :: PlannedRoute -> Int
+fullestTrip route = maximum (0 : map length (Map.elems route.tripRiders))
+
+-- | The route with the smallest vehicle that seats its riders.
+withVehicleFor :: SShuttleConfig.Vehicles -> PlannedRoute -> PlannedRoute
+withVehicleFor vehicles route = route {vehicleServiceTier = Just (SShuttleConfig.vehicleFor vehicles (fullestTrip route)), tripRiders = route.tripRiders}
+
+-- | Every trip with a vehicle the city has free in its slot that takes its riders (from its fewest to its seats), the
+-- fullest trips first: its route's vehicle when that does, else the smallest. A route runs with one vehicle, so trips that
+-- need another are a route of their own. A trip no vehicle is left for is not run; its riders are named, with why.
+assignVehicles :: (Text -> Text -> Text -> Int -> Int -> DPlanTrip.PlanTrip) -> SShuttleConfig.Vehicles -> Plan -> (Plan, [Unserved])
+assignVehicles mkRow vehicles plan = (concat (reverse withVehicles), nubOrdOn (\u -> (u.unservedRider, u.unservedReason)) notRun)
+  where
+    ridersOf' :: PlannedRoute -> Text -> [[Text]]
+    ridersOf' route tid = [ids | ((t, _), ids) <- Map.toList route.tripRiders, t == tid]
+    trips = sortOn (\(load, _, _, _) -> Down load) [(maximum (0 : map length (ridersOf' route tid)), slot, route, tid) | (route, _) <- plan, (tid, slot) <- Map.toList route.tripSlots]
+    (tierOfTrip, _, _) = foldl give (Map.empty, Map.empty, Map.empty) trips
+    give (given, free, routeVehicle) (load, slot, route, tid) =
+      case TripRules.takeVehicle (Map.lookup route.routeCode routeVehicle) load (Map.findWithDefault (NE.toList vehicles) slot free) of
+        Just (tier, rest) -> (Map.insert tid tier given, Map.insert slot rest free, Map.insertWith (\_ first' -> first') route.routeCode tier routeVehicle)
+        Nothing -> (given, free, routeVehicle)
+    notRun =
+      [ Unserved rider "NO_VEHICLE" (slot <> (if dir == "TO_OFFICE" then " to office" else " from office") <> ": no vehicle available for " <> show load <> " riders")
+        | (load, (slot, dir), route, tid) <- trips,
+          Map.notMember tid tierOfTrip,
+          rider <- nubOrd (concat (ridersOf' route tid))
+      ]
+    (withVehicles, _) = foldl byVehicle ([], Set.fromList [route.routeCode | (route, _) <- plan]) plan
+    byVehicle (done, codes) (route, rows) =
+      let tiers = nub (mapMaybe (`Map.lookup` tierOfTrip) (Map.keys route.tripSlots))
+          prefix = T.dropWhileEnd isDigit route.routeCode
+          ownCodes = take (length tiers - 1) (filter (`Set.notMember` codes) [prefix <> show n | n <- [1 :: Int ..]])
+       in ([onVehicle route rows code tier | (code, tier) <- zip (route.routeCode : ownCodes) tiers] : done, Set.union codes (Set.fromList ownCodes))
+    onVehicle :: PlannedRoute -> [DPlanTrip.PlanTrip] -> Text -> DVST.ServiceTierType -> (PlannedRoute, [DPlanTrip.PlanTrip])
+    onVehicle route rows code tier =
+      let its tid = Map.lookup tid tierOfTrip == Just tier
+          -- a trip's id starts with its route's code
+          idOf tid = code <> T.drop (T.length route.routeCode) tid
+          riding = Map.fromList [((idOf tid, day), ids) | ((tid, day), ids) <- Map.toList route.tripRiders, its tid]
+          aboard = Set.fromList (concat (Map.elems riding))
+          route' =
+            PlannedRoute
+              { routeCode = code,
+                routeKind = route.routeKind,
+                passOrganizationId = route.passOrganizationId,
+                name = route.name,
+                vehicleServiceTier = Just tier,
+                stops = [st {stopRiders = filter (`Set.member` aboard) st.stopRiders} | st <- route.stops],
+                shape = route.shape,
+                distanceMeters = route.distanceMeters,
+                tripSlots = Map.fromList [(idOf tid, slot) | (tid, slot) <- Map.toList route.tripSlots, its tid],
+                tripRiders = riding
+              }
+       in (route', recount mkRow route' rows)
+
+-- | One slot's runs within the vehicles there are: when the vehicles of a size run out, the riders of the runs left
+-- without one are put together again (fill) for the sizes still there. A run nothing takes is given as it is.
+withinFleet :: SShuttleConfig.Vehicles -> RP.PlannerLimits -> (RP.PlannerLimits -> [Text] -> Environment.Flow [([Int], [Text])]) -> [([Int], [Text])] -> Environment.Flow [([Int], [Text])]
+withinFleet vehicles lim fill = go (NE.toList vehicles)
+  where
+    go fleet runs = do
+      let (seated, without, rest) = foldl give ([], [], fleet) (sortOn (Down . length . snd) runs)
+          sizes vs = [v.serviceTier | v <- vs, v.count /= Just 0]
+      if null without || null (sizes rest) || sizes rest == sizes fleet
+        then pure (seated <> without)
+        else (seated <>) <$> (go rest =<< fill (fleetLimits rest lim) (concatMap snd without))
+    give (seated, without, free) run = case TripRules.takeVehicle Nothing (length (snd run)) free of
+      Just (_, rest) -> (seated <> [run], without, rest)
+      Nothing -> (seated, without <> [run], free)
 
 -- | The city's plan as kept under its key: its routes, and the riders it does not serve (no times on the form, or
 -- planning their company failed), shown beside the routes.
@@ -588,12 +658,12 @@ data CityPlan = CityPlan {cityRoutes :: Plan, cityUnserved :: [Unserved]}
 -- | The key of the city's plan as its forms, offices and settings are now: another one when any of them changes.
 planKeyNow :: DMOC.MerchantOperatingCity -> Environment.Flow Text
 planKeyNow merchantOperatingCity = do
-  planner <- getPlannerConfig merchantOperatingCity
+  shuttleCfg <- SShuttleConfig.getShuttleConfig merchantOperatingCity.id
   companies <- filter (\c -> not (null c.emailDomains)) <$> QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
   interestsByCompany <- forM companies $ \c -> (c,) <$> allForms merchantOperatingCity c
   let ownEvening = [(i.personId.getId, places) | (_, is) <- interestsByCompany, (i, places) <- is, not (Places.sameWay places)]
       fingerprint = hash (show [(c.id.getId, c.name, c.officeLat, c.officeLon, [formOf i | (i, _) <- is]) | (c, is) <- interestsByCompany] <> (if null ownEvening then "" else show ownEvening) :: Text)
-  pure ("CorporateShuttle:Plan:" <> planVersion <> ":" <> merchantOperatingCity.id.getId <> ":" <> plannerKey planner <> ":" <> show fingerprint)
+  pure ("CorporateShuttle:Plan:" <> planVersion <> ":" <> merchantOperatingCity.id.getId <> ":" <> settingsKey shuttleCfg <> ":" <> show fingerprint)
   where
     -- what the employee filled in: the row also holds their base place, and saving that is not a changed form
     formOf i = (i.personId.getId, (i.pickupLat, i.pickupLon), (i.stopLat, i.stopLon), (i.dropLat, i.dropLon), show i.tripType :: Text, (show i.pickupTime :: Text, show i.dropTime :: Text), map show i.daysOfWeek :: [Text])
@@ -604,7 +674,8 @@ planKeyNow merchantOperatingCity = do
 -- the first time); meanwhile the request says it is still planning and the control centre asks again.
 planTrial :: DMOC.MerchantOperatingCity -> Set.Set Text -> Environment.Flow ([(PlannedRoute, [DPlanTrip.PlanTrip])], [Unserved])
 planTrial merchantOperatingCity trial = do
-  planner <- getPlannerConfig merchantOperatingCity
+  shuttleCfg <- SShuttleConfig.getShuttleConfig merchantOperatingCity.id
+  let planner = plannerConfigOf shuttleCfg
   companies <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
   let corporate = filter (\c -> not (null c.emailDomains)) companies
   forM_ corporate $ \c ->
@@ -615,7 +686,7 @@ planTrial merchantOperatingCity trial = do
   interestsByCompany <- forM corporate $ \c -> (c,) . map SShuttleConfig.inEffect <$> (Places.loadAll . map approved =<< allInterestForms merchantOperatingCity c)
   -- kept until a form, an office or the trial riders change
   let fingerprint = hash (show [(c.id.getId, c.name, c.officeLat, c.officeLon, map formOf is) | (c, is) <- interestsByCompany] :: Text)
-      cacheKey = "CorporateShuttle:Trial:" <> planVersion <> ":" <> merchantOperatingCity.id.getId <> ":" <> plannerKey planner <> ":" <> show fingerprint
+      cacheKey = "CorporateShuttle:Trial:" <> planVersion <> ":" <> merchantOperatingCity.id.getId <> ":" <> settingsKey shuttleCfg <> ":" <> show fingerprint
   Redis.safeGet cacheKey >>= \case
     Just cached -> pure cached
     Nothing -> do
@@ -654,9 +725,11 @@ planTrial merchantOperatingCity trial = do
           Left err -> do
             logError ("Corporate shuttle: could not trial-plan " <> c.name <> "'s routes: " <> show err)
             pure ([], [Unserved r.riderId "PLANNING_FAILED" ("Planning " <> c.name <> "'s routes failed") | r <- rs])
-      let withTimes = Set.fromList [r.riderId | (_, rs) <- ridersByCompany, r <- rs]
+      vehicles <- SShuttleConfig.getVehicles merchantOperatingCity.id
+      let (planned, noVehicle) = assignVehicles (mkTripRow merchantOperatingCity now) vehicles (concatMap fst results)
+          withTimes = Set.fromList [r.riderId | (_, rs) <- ridersByCompany, r <- rs]
           noTimes = [Unserved i.personId.getId "FORM_INCOMPLETE" "The interest form has no days, or no time to reach or leave the office" | (_, is) <- interestsByCompany, (i, _) <- is, not (Set.member i.personId.getId withTimes)]
-      Redis.setExp cacheKey (concatMap fst results, noTimes <> concatMap snd results) (24 * 3600)
+      Redis.setExp cacheKey (planned, noTimes <> concatMap snd results <> noVehicle) (24 * 3600)
 
 -- | The city's planner settings.
 getPlannerConfig :: DMOC.MerchantOperatingCity -> Environment.Flow RP.PlannerConfig
@@ -669,13 +742,17 @@ plannerKey planner = show (hash (T.replace (", rules = " <> show planner.rules) 
     -- rules the city left as they are by default are not in the key
     ownRules = if planner.rules == RP.defaultPlannerRules then "" else show planner.rules
 
+-- | The settings a plan is made by, the vehicles and how many there are of each with them: a change of any plans again.
+settingsKey :: DRC.CorporateShuttleConfig -> Text
+settingsKey shuttleCfg = plannerKey (plannerConfigOf shuttleCfg) <> "-" <> show (hash (show (fromMaybe [] shuttleCfg.vehicles) :: Text))
+
 -- | What a request says while the routes are still being planned (the control centre matches on it and asks again).
 planningMessage :: Text
 planningMessage = "The shuttle routes are still being planned; they will show in a minute"
 
 -- | Bumped whenever the planner changes, so a plan cached by an older planner is not used.
 planVersion :: Text
-planVersion = "v41"
+planVersion = "v45"
 
 -- | The version of what is kept beside the plans (the sessions and the saved base): a new planner leaves them as they are.
 plannerVersion :: Text
@@ -739,17 +816,23 @@ planEachWay merchantOperatingCity planner vehicles slots trafficFor company ride
                   slotRiders = [(nodeOf Map.! r.riderId, r.riderId) | r <- riders, (slotIndex morning <$> dirOf morning r) == Just wave]
                   inTime limits = fillInTime planner (drivingOf morning) merchantOperatingCity limits (nodeAt morning) kind
                   thoseOf ids = [x | x@(_, rid) <- slotRiders, rid `elem` ids]
-              (shared, alone) <- inTime lim (\l -> RP.fillWithAutos l (matrixOf morning) kind slotRiders)
-              -- nobody is left off: whoever has no one to share with goes in an auto of their own, and from further than the
-              -- longest ride straight to the office
-              (own, tooFar) <- if null alone then pure ([], []) else inTime lim {RP.limitSeats = lim.limitAutoSeats, RP.limitMinSeats = 1} (\l -> RP.fillShuttlesWith l (matrixOf morning) kind (thoseOf alone))
-              let straight = [([p], ids) | (p, rids) <- Map.toList (Map.fromListWith (flip (<>)) [(p, [rid]) | (p, rid) <- thoseOf tooFar]), ids <- chunksOf (max 1 planner.seats) rids]
-              unless (null alone) $ logInfo ("Corporate shuttle: " <> company.name <> ": " <> show (length alone) <> " riders " <> show kind <> " with nobody to share with, in autos of their own")
+                  -- nobody is left off: whoever has no one to share with goes in an auto of their own, and from further than the
+                  -- longest ride straight to the office
+                  fill l these = do
+                    (shared, alone) <- inTime l (\l' -> RP.fillWithAutos l' (matrixOf morning) kind these)
+                    (own, tooFar) <- if null alone then pure ([], []) else inTime l {RP.limitSeats = l.limitAutoSeats, RP.limitMinSeats = 1} (\l' -> RP.fillShuttlesWith l' (matrixOf morning) kind (thoseOf alone))
+                    let straight = [([p], ids) | (p, rids) <- Map.toList (Map.fromListWith (flip (<>)) [(p, [rid]) | (p, rid) <- thoseOf tooFar]), ids <- chunksOf (max 1 l.limitSeats) rids]
+                    unless (null alone) $ logInfo ("Corporate shuttle: " <> company.name <> ": " <> show (length alone) <> " riders " <> show kind <> " with nobody to share with, in autos of their own")
+                    pure (shared <> own <> straight)
+              apartYet <- fill lim slotRiders
               -- a vehicle for one only for whom no other run can take, however much longer the rest ride for it (within
               -- loneRideExtraSecs)
-              let apartYet = shared <> own <> straight
-                  together = RP.shareLoneRides lim {RP.limitExtraSecs = planner.rules.loneRideExtraSecs} (matrixOf morning) kind slotRiders apartYet
-              pure ((morning, wave), kind, together, [ps | (ps, _) <- together, ps `notElem` map fst apartYet])
+              let -- sharing must not make a size no vehicle takes
+                  unsized runs = sum [length ids | (_, ids) <- runs, isNothing (TripRules.takeVehicle Nothing (length ids) (NE.toList vehicles))]
+                  together = if unsized sharing <= unsized apartYet then sharing else apartYet
+                  sharing = RP.shareLoneRides lim {RP.limitExtraSecs = planner.rules.loneRideExtraSecs} (matrixOf morning) kind slotRiders apartYet
+              runs <- withinFleet vehicles lim (\l ids -> fill l (thoseOf ids)) together
+              pure ((morning, wave), kind, runs, [ps | (ps, _) <- together, ps `notElem` map fst apartYet])
             let shuttlesOf = [((kind, ns), (slot, ids)) | (slot, kind, shs, _) <- filled, (ns, ids) <- shs]
                 routes = Map.toList (Map.fromListWith (flip (<>)) [(k, [v]) | (k, v) <- shuttlesOf])
                 -- the routes someone who would be alone shares: their riders may ride loneRideExtraSecs longer
@@ -848,123 +931,34 @@ comingInterests shuttleCfg interests
 
 -- | The interest forms' plan for the riders coming only (isComing: whether a rider of a route's trip, by trip id and day, rides it): every route keeps its route id, its stops (where they are, with
 -- their stop codes) and its trip ids. What nobody coming needs goes: a stop none of them boards or leaves at, a trip
--- none of them is on, a route none of them rides. A trip left with fewer than minSeats riders is not run when its riders
--- all fit elsewhere (refill): each moves to another trip of the company at the same slot the same way, their stop (the
--- same place, the same stop code) added to that route, so their pass (its source and destination stop codes) still
--- matches. A route whose stops changed is driven again through its stops (its stop times, road line and distance); its
--- morning trips leave so as to reach the office at the same slot time.
+-- none of them is on, a route none of them rides. No rider moves to another route: the planner filled each to its
+-- vehicle's seats, within the longest ride. A route whose stops changed is driven again through its stops (its stop
+-- times, road line and distance); its morning trips leave so as to reach the office at the same slot time.
 comingPlan :: DMOC.MerchantOperatingCity -> (PlannedRoute -> (Text, Text) -> Text -> Bool) -> [(PlannedRoute, [DPlanTrip.PlanTrip])] -> Environment.Flow [(PlannedRoute, [DPlanTrip.PlanTrip])]
-comingPlan = comingPlanWith True
-
--- | comingPlan, with refill on or off: off, no rider moves to another route (the session's fixed routes, FR).
-comingPlanWith :: Bool -> DMOC.MerchantOperatingCity -> (PlannedRoute -> (Text, Text) -> Text -> Bool) -> [(PlannedRoute, [DPlanTrip.PlanTrip])] -> Environment.Flow [(PlannedRoute, [DPlanTrip.PlanTrip])]
-comingPlanWith refillOn merchantOperatingCity isComing full = do
+comingPlan merchantOperatingCity isComing full = do
   planner <- getPlannerConfig merchantOperatingCity
   now <- getCurrentTime
-  let drafts0 =
-        [ Draft {draftRoute = route, draftStops = route.stops, draftTrips = trips, draftExtraSecs = 0, draftGrown = False}
+  let drafts =
+        [ (route, trips)
           | (route, _) <- full,
             let trips = Map.filter (not . null) (Map.mapWithKey (filter . isComing route) route.tripRiders),
             not (Map.null trips)
         ]
-      -- the emptiest trips first: the riders of one go to fuller trips, and a trip they fill up is no longer small
-      small = map snd (sortOn fst [(tripLoad d tid, (i, tid)) | (i, d) <- zip [0 :: Int ..] drafts0, tid <- nubOrd (map fst (Map.keys d.draftTrips)), tripLoad d tid < min planner.minSeats planner.seats])
-      drafts = if refillOn then IntMap.elems (foldl (refill planner) (IntMap.fromList (zip [0 ..] drafts0)) small) else drafts0
-  fmap catMaybes . forM drafts $ \d -> do
-    let route = d.draftRoute
-        live = Set.fromList (concat (Map.elems d.draftTrips))
-        kept = [st {stopRiders = filter (`Set.member` live) st.stopRiders} | st <- d.draftStops, st.isOffice || any (`Set.member` live) st.stopRiders]
-    if Map.null d.draftTrips
-      then pure Nothing
-      else do
-        (sts, shape, meters) <-
-          if not d.draftGrown && length kept == length route.stops
-            then pure (kept, route.shape, route.distanceMeters)
-            else retime planner merchantOperatingCity kept
-        let route' =
-              PlannedRoute
-                { routeCode = route.routeCode,
-                  routeKind = route.routeKind,
-                  passOrganizationId = route.passOrganizationId,
-                  name = routeName sts,
-                  vehicleServiceTier = route.vehicleServiceTier,
-                  stops = sts,
-                  shape,
-                  distanceMeters = meters,
-                  tripSlots = Map.filterWithKey (\tid _ -> any ((== tid) . fst) (Map.keys d.draftTrips)) route.tripSlots,
-                  tripRiders = d.draftTrips
-                }
-            atOffice = maybe 0 (.minutesFromStart) (lastMay sts)
-            -- to the office: leave so as to arrive at the slot time on the route as it is now; from it: at the slot time
-            departs tid = case Map.lookup tid route.tripSlots of
-              Just (slot, "TO_OFFICE") | Just t <- parseHHMM slot -> max 0 (t - atOffice)
-              Just (slot, _) | Just t <- parseHHMM slot -> t
-              _ -> 0
-        pure (Just (route', [mkTripRow merchantOperatingCity now route.routeCode tid day (departs tid) (length ids) | ((tid, day), ids) <- Map.toList d.draftTrips]))
-
--- | A route of the plan for the riders coming while it is worked out: its stops, its trips' riders (per trip id and
--- day), the driving its added stops are estimated to add (seconds), and whether a stop was added.
-data Draft = Draft {draftRoute :: PlannedRoute, draftStops :: [PlannedStop], draftTrips :: Map.Map (Text, Text) [Text], draftExtraSecs :: Double, draftGrown :: Bool}
-
--- | The most riders a trip has on any day.
-tripLoad :: Draft -> Text -> Int
-tripLoad d tid = maximum (0 : [length ids | ((t, _), ids) <- Map.toList d.draftTrips, t == tid])
-
--- | A trip with fewer than minSeats riders (still, as the trips are now) is not run when all its riders fit on other
--- trips of the company at the same slot the same way: the riders of each of its stops go to the trip their stop adds
--- the least driving to, with seats for them on every day they ride (the shuttle's seats) and the route
--- still within maxRideSecs.
--- When one stop's riders fit nowhere, the trip runs as it is.
-refill :: RP.PlannerConfig -> IntMap.IntMap Draft -> (Int, Text) -> IntMap.IntMap Draft
-refill planner drafts (i, tid) = fromMaybe drafts $ do
-  d <- IntMap.lookup i drafts
-  slotDir <- Map.lookup tid d.draftRoute.tripSlots
-  let onTrip = [(day, ids) | ((t, day), ids) <- Map.toList d.draftTrips, t == tid]
-      everyone = nubOrd (concatMap snd onTrip)
-      groups = [(st, rs) | st <- d.draftStops, not st.isOffice, let rs = filter (`elem` everyone) st.stopRiders, not (null rs)]
-  guard (not (null everyone) && tripLoad d tid < min planner.minSeats planner.seats)
-  guard (Set.fromList (concatMap snd groups) == Set.fromList everyone)
-  let without = d {draftTrips = Map.filterWithKey (\(t, _) _ -> t /= tid) d.draftTrips}
-  foldM (place d.draftRoute.passOrganizationId slotDir onTrip) (IntMap.insert i without drafts) groups
-  where
-    place company slotDir onTrip ds (st, rs) =
-      let moving day = [r | Just ids <- [lookup day onTrip], r <- ids, r `elem` rs]
-          days = [day | (day, _) <- onTrip, not (null (moving day))]
-          candidates =
-            [ (cost, (j, tid', grow))
-              | (j, d') <- IntMap.toList ds,
-                d'.draftRoute.passOrganizationId == company,
-                (tid', sd) <- Map.toList d'.draftRoute.tripSlots,
-                sd == slotDir,
-                (j, tid') /= (i, tid),
-                any ((== tid') . fst) (Map.keys d'.draftTrips),
-                all (\day -> length (Map.findWithDefault [] (tid', day) d'.draftTrips) + length (moving day) <= planner.seats) days,
-                Just (cost, grow) <- [insertStop planner d' st rs]
-            ]
-       in case sortOn fst candidates of
-            (_, (j, tid', grow)) : _ ->
-              Just (IntMap.adjust (\d' -> let g = grow d' in g {draftTrips = foldr (\day -> Map.insertWith (flip (<>)) (tid', day) (moving day)) g.draftTrips days}) j ds)
-            [] -> Nothing
-
--- | A stop's riders added to a route: at the stop when the route has it already (no more driving), else where the stop
--- adds the least driving (never past the office), when the route stays within the longest ride (the extra driving estimated
--- from the straight line, at the route's own pace, and the wait at the stop). The extra metres, and the change.
-insertStop :: RP.PlannerConfig -> Draft -> PlannedStop -> [Text] -> Maybe (Double, Draft -> Draft)
-insertStop planner d st rs
-  | any ((== st.stopCode) . (.stopCode)) d.draftStops =
-    Just (0, \x -> x {draftStops = [if s.stopCode == st.stopCode then s {stopRiders = nubOrd (s.stopRiders <> rs)} else s | s <- x.draftStops]})
-  | lo > hi || fromIntegral lastMin * 60 + d.draftExtraSecs + extra > planner.maxRideSecs = Nothing
-  | otherwise =
-    Just (best, \x -> x {draftStops = take pos x.draftStops <> [st {stopRiders = rs}] <> drop pos x.draftStops, draftExtraSecs = x.draftExtraSecs + extra, draftGrown = True})
-  where
-    sts = d.draftStops
-    n = length sts
-    lo = if maybe False (.isOffice) (listToMaybe sts) then 1 else 0
-    hi = if maybe False (.isOffice) (lastMay sts) then n - 1 else n
-    (best, pos) = RP.cheapestInsertion [Maps.LatLong s.lat s.lon | s <- sts] lo hi (Maps.LatLong st.lat st.lon)
-    lastMin = maybe 0 (.minutesFromStart) (lastMay d.draftRoute.stops)
-    secsPerMeter = if d.draftRoute.distanceMeters > 0 && lastMin > 0 then fromIntegral lastMin * 60 / fromIntegral d.draftRoute.distanceMeters else 0.18
-    extra = best * 1.3 * secsPerMeter + planner.stopSecs
+  forM drafts $ \(route, trips) -> do
+    let live = Set.fromList (concat (Map.elems trips))
+        kept = [st {stopRiders = filter (`Set.member` live) st.stopRiders} | st <- route.stops, st.isOffice || any (`Set.member` live) st.stopRiders]
+    (sts, shape, meters) <-
+      if length kept == length route.stops
+        then pure (kept, route.shape, route.distanceMeters)
+        else retime planner merchantOperatingCity kept
+    let route' = (routeThrough route sts shape meters trips) {tripSlots = Map.filterWithKey (\tid _ -> any ((== tid) . fst) (Map.keys trips)) route.tripSlots}
+        atOffice = maybe 0 (.minutesFromStart) (lastMay sts)
+        -- to the office: leave so as to arrive at the slot time on the route as it is now; from it: at the slot time
+        departs tid = case Map.lookup tid route.tripSlots of
+          Just (slot, "TO_OFFICE") | Just t <- parseHHMM slot -> max 0 (t - atOffice)
+          Just (slot, _) | Just t <- parseHHMM slot -> t
+          _ -> 0
+    pure (route', [mkTripRow merchantOperatingCity now route.routeCode tid day (departs tid) (length ids) | ((tid, day), ids) <- Map.toList trips])
 
 -- | A route through these stops (where they are), driven again: the stops with their minutes from the first, the road
 -- line and metres.
@@ -2663,7 +2657,7 @@ sessionPlans cfg merchantOperatingCity date session = do
                 tids = Set.fromList (map fst (Map.keys trips)),
             not (Map.null trips)
         ]
-  fixed0 <- comingPlanWith False merchantOperatingCity isComing full
+  fixed0 <- comingPlan merchantOperatingCity isComing full
   let fixedRoutes = [p | p@(r, _) <- fixed0, length (ridersOnRoute r) >= minRidersToRunOf cfg]
   (dynamicRoutes, sources, fallback) <- dynamicRoutePlan cfg merchantOperatingCity day dir full isComing fixedRoutes
   pure
@@ -2741,26 +2735,32 @@ dynamicRoutePlan cfg merchantOperatingCity day dir full isComing fixedRoutes = d
         -- whoever no shuttle or auto took still rides, in an auto of their own: still their own stop and slot
         (shs2, left2) <- inTime lim {RP.limitSeats = lim.limitAutoSeats, RP.limitMinSeats = 1} (\l -> RP.fillShuttlesWith l matrix kind [(p, rider) | (p, rider) <- ridersIn, rider `elem` leftOver])
         -- but only when no other run can take them
-        pure grp {grpShuttles = RP.shareLoneRides lim {RP.limitExtraSecs = planner.rules.loneRideExtraSecs} matrix kind ridersIn (shs <> shs2), grpLeft = left2}
+        let those ids = [x | x@(_, rider) <- ridersIn, rider `elem` ids]
+            fillAgain l ids = (\(runs, off) -> runs <> [([p], [rider]) | (p, rider) <- those off]) <$> inTime l (\l' -> RP.fillWithAutos l' matrix kind (those ids))
+        runs <- withinFleet vehicles lim fillAgain (RP.shareLoneRides lim {RP.limitExtraSecs = planner.rules.loneRideExtraSecs} matrix kind ridersIn (shs <> shs2))
+        pure grp {grpShuttles = runs, grpLeft = left2}
   -- a rider DR could not seat at all keeps their fixed route
   let fallback = nubOrd (concatMap (.grpLeft) solved)
       fallbackSet = Set.fromList fallback
   fallbackRoutes <-
     if null fallback
       then pure []
-      else comingPlanWith False merchantOperatingCity (\route key r -> isComing route key r && Set.member r fallbackSet) full
+      else comingPlan merchantOperatingCity (\route key r -> isComing route key r && Set.member r fallbackSet) full
   let codesOf org = nubOrd [r.routeCode | (r, _) <- fixedRoutes, r.passOrganizationId == org]
       -- the fullest shuttles choose first: the base route most of their riders came from, else another of the company's
       -- base routes this session, else a new code (no vehicle is bound to it yet)
       shuttles = sortOn (\(_, (_, ids)) -> negate (length ids)) [(g, sh) | g <- solved, sh <- g.grpShuttles]
-      assign (used, acc) (g, (ps, ids)) =
+      assign (used, free, acc) (g, (ps, ids)) =
         let votes = map fst (sortOn (\(c, n) -> (negate n, c)) (Map.toList (Map.fromListWith (+) [(c, 1 :: Int) | i <- ids, Just c <- [Map.lookup i g.grpFrom]])))
             c0 = fromMaybe "CORP-DR" (listToMaybe votes)
             fresh = fromMaybe c0 (find (`Set.notMember` used) [c0 <> "-DR" <> show n | n <- [1 :: Int .. 99]])
             code = fromMaybe fresh (find (`Set.notMember` used) (votes <> codesOf g.grpOrg))
-         in (Set.insert code used, acc <> [(code, g, ps, ids, votes)])
-      (_, assigned) = foldl assign (Set.fromList (map ((.routeCode) . fst) fallbackRoutes), []) shuttles
-  built <- fmap catMaybes . forM assigned $ \(code, g, ps, ids, votes) -> case g.grpOffice of
+            -- the base route's vehicle when it takes them, else the smallest free in the slot that does
+            (tier, rest) = fromMaybe (SShuttleConfig.vehicleFor vehicles (length ids), here) (TripRules.takeVehicle g.grpTier (length ids) here)
+            here = Map.findWithDefault (NE.toList vehicles) g.grpSlot free
+         in (Set.insert code used, Map.insert g.grpSlot rest free, acc <> [(code, tier, g, ps, ids, votes)])
+      (_, _, assigned) = foldl assign (Set.fromList (map ((.routeCode) . fst) fallbackRoutes), Map.empty, []) shuttles
+  built <- fmap catMaybes . forM assigned $ \(code, tier, g, ps, ids, votes) -> case g.grpOffice of
     Nothing -> pure Nothing
     Just office -> do
       let idSet = Set.fromList ids
@@ -2777,7 +2777,7 @@ dynamicRoutePlan cfg merchantOperatingCity day dir full isComing fixedRoutes = d
                 routeKind = RP.routeKindText kind,
                 passOrganizationId = g.grpOrg,
                 name = routeName sts,
-                vehicleServiceTier = g.grpTier <|> Just (SShuttleConfig.vehicleFor vehicles (length ids)),
+                vehicleServiceTier = Just tier,
                 stops = sts,
                 shape,
                 distanceMeters = meters,
@@ -3567,19 +3567,23 @@ withHandPlacedFor :: DMOC.MerchantOperatingCity -> [(Text, Bool, HandLeg)] -> Pl
 withHandPlacedFor _ [] plan = pure plan
 withHandPlacedFor merchantOperatingCity placed plan = do
   riders <- ridersOf <$> corporateForms merchantOperatingCity
+  vehicles <- SShuttleConfig.getVehicles merchantOperatingCity.id
   now <- getCurrentTime
   let byId = Map.fromList [(r.riderId, r) | r <- riders]
-  pure (foldl (placeByHand (mkTripRow merchantOperatingCity now) byId) plan placed)
+  pure (foldl (placeByHand vehicles (mkTripRow merchantOperatingCity now) byId) plan placed)
 
 -- | One rider on the route's trip that way nearest the time they asked for, at the stop, on every day they ride; off the
--- other trips that way. Left as it is when the rider does not ride that way, or the route has no such stop or trip.
-placeByHand :: (Text -> Text -> Text -> Int -> Int -> DPlanTrip.PlanTrip) -> Map.Map Text Rider -> Plan -> (Text, Bool, HandLeg) -> Plan
-placeByHand mkRow riders plan (rider, toOffice, leg) = fromMaybe plan $ do
+-- other trips that way. Left as it is when the rider does not ride that way, the route has no such stop or trip, or the
+-- trip is full for the largest vehicle. The route keeps its vehicle (ops may have set it in GIMS) while it seats them.
+placeByHand :: SShuttleConfig.Vehicles -> (Text -> Text -> Text -> Int -> Int -> DPlanTrip.PlanTrip) -> Map.Map Text Rider -> Plan -> (Text, Bool, HandLeg) -> Plan
+placeByHand vehicles mkRow riders plan (rider, toOffice, leg) = fromMaybe plan $ do
   r <- Map.lookup rider riders
   wanted <- if toOffice then r.toOffice else r.fromOffice
   (route, _) <- find ((== leg.handRoute) . (.routeCode) . fst) plan
   guard (any (\st -> not st.isOffice && st.stopCode == leg.handStop) route.stops)
   tid <- nearestTrip dir wanted route
+  let aboard = maximum (0 : [length (filter (/= rider) ids) | ((t, _), ids) <- Map.toList route.tripRiders, t == tid])
+  guard (aboard < SShuttleConfig.vehicleSeats vehicles Nothing)
   pure (map (move tid r.riderDays) plan)
   where
     dir = if toOffice then "TO_OFFICE" else "FROM_OFFICE"
@@ -3593,7 +3597,8 @@ placeByHand mkRow riders plan (rider, toOffice, leg) = fromMaybe plan $ do
             | st.isOffice = st
             | isTarget && st.stopCode == leg.handStop = st {stopRiders = nubOrd (rider : st.stopRiders)}
             | otherwise = st {stopRiders = filter (/= rider) st.stopRiders}
-          x' = routeThrough x (map atStop x.stops) x.shape x.distanceMeters trips
+          moved = routeThrough x (map atStop x.stops) x.shape x.distanceMeters trips
+          x' = if fullestTrip moved <= SShuttleConfig.vehicleSeats vehicles x.vehicleServiceTier then moved else withVehicleFor vehicles moved
        in if rode || isTarget then (x', recount mkRow x' rows) else (x, rows)
 
 -- | The route's trip that way whose slot is nearest the minutes.
@@ -3689,6 +3694,7 @@ preferenceChange p = do
 handLegsOf :: DMOC.MerchantOperatingCity -> Map.Map (Id.Id DPerson.Person) DShuttleInterest.ShuttleInterest -> [ShuttleInterestAPI.ShuttleRouteAssignment] -> Environment.Flow [(Text, Bool, HandLeg, Maybe Text)]
 handLegsOf _ _ [] = pure []
 handLegsOf merchantOperatingCity forms assignments = do
+  vehicles <- SShuttleConfig.getVehicles merchantOperatingCity.id
   copy :: Maybe BaseCopy <- Redis.safeGet (baseCopyKey merchantOperatingCity.id)
   plan <- if isJust copy then pure [] else planCity merchantOperatingCity False
   forM assignments $ \a -> do
@@ -3706,13 +3712,19 @@ handLegsOf merchantOperatingCity forms assignments = do
     unless (SShuttleConfig.isPlannable i) $ bad "their request waits for ops or was rejected"
     case copy of
       Just c -> case nearest [(t.tripId, t.slot) | t <- c.copyTrips, t.routeCode == code, t.toOffice == toOffice, isJust (TS.legAt stop t)] of
-        Just tid -> pure (a.personId.getId, toOffice, HandLeg code stop, Just tid)
+        Just tid -> do
+          let seats = SShuttleConfig.vehicleSeats vehicles (join (listToMaybe [t.vehicleServiceTier | t <- c.copyTrips, t.tripId == tid]))
+              aboard = length [() | (way, p) <- c.copyRiders, way == toOffice, p.plannedTrip == tid, p.rider /= a.personId.getId]
+          unless (aboard < seats) $ bad "its vehicle is full"
+          pure (a.personId.getId, toOffice, HandLeg code stop, Just tid)
         Nothing -> bad "the base has no trip of that route that way stopping there"
       Nothing -> case find ((== code) . (.routeCode) . fst) plan of
         Nothing -> bad "no such route"
         Just (r, _) -> do
           unless (any (\st -> not st.isOffice && st.stopCode == stop) r.stops) $ bad "the route does not stop there"
           unless (dir `elem` map snd (Map.elems r.tripSlots)) $ bad "the route does not run that way"
+          let aboard = maximum (0 : [length (filter (/= a.personId.getId) ids) | ids <- Map.elems r.tripRiders])
+          unless (aboard < SShuttleConfig.vehicleSeats vehicles Nothing) $ bad "no vehicle seats one more on that route"
           pure (a.personId.getId, toOffice, HandLeg code stop, Nothing)
 
 -- | The riders on the routes ops picked (kept beside the plans), and on the saved base at once when there is one: their

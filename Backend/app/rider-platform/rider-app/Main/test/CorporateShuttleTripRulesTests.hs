@@ -33,7 +33,7 @@ cfg =
       nearestStopsCount = 3,
       confirmBeforeSec = Nothing,
       -- the planner's defaults: a 6-seat shuttle that runs with 4, a 3-seat auto that runs with 2
-      vehicles = Just [DRC.ShuttleVehicle {serviceTier = DVST.AUTO_RICKSHAW, seats = 3, minRiders = 2}, DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 6, minRiders = 4}],
+      vehicles = Just [DRC.ShuttleVehicle {serviceTier = DVST.AUTO_RICKSHAW, seats = 3, minRiders = 2, count = Nothing}, DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 6, minRiders = 4, count = Nothing}],
       planner = Nothing
     }
 
@@ -52,6 +52,10 @@ noSettings =
       slotGapMinutes = Nothing,
       mergeStopsMeters = Nothing,
       endStopDetourSec = Nothing,
+      extraRidePercent = Nothing,
+      loneRideExtraMinutes = Nothing,
+      morningLeadMinutes = Nothing,
+      farthestPickupMeters = Nothing,
       testMode = Nothing
     }
 
@@ -145,8 +149,16 @@ tests =
       testCase "the change window may not outlast the ride card" $
         R.configProblems cfg {DRC.changeWindowSec = 4 * 3600} @?= ["changeWindowSec must not be more than showRideBeforeSec"],
       testCase "zero seats and a non-positive X are refused" $
-        R.configProblems cfg {DRC.vehicles = Just [DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 0, minRiders = 1}], DRC.showRideBeforeSec = 0, DRC.changeWindowSec = 0}
+        R.configProblems cfg {DRC.vehicles = Just [DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 0, minRiders = 1, count = Nothing}], DRC.showRideBeforeSec = 0, DRC.changeWindowSec = 0}
           @?= ["showRideBeforeSec must be positive", "vehicles: every vehicle seats at least 1", "vehicles: every vehicle runs with at least 1 rider and no more than its seats"],
+      testCase "at least one vehicle must be available" $
+        R.configProblems cfg {DRC.vehicles = Just [DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 6, minRiders = 4, count = Just 0}]} @?= ["vehicles: at least one must be available"],
+      testCase "a vehicle takes from its fewest riders to its seats, while there is one" $ do
+        let fleet = [DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 6, minRiders = 5, count = Just 1}, DRC.ShuttleVehicle {serviceTier = DVST.SEDAN, seats = 5, minRiders = 3, count = Just 1}, DRC.ShuttleVehicle {serviceTier = DVST.AUTO_RICKSHAW, seats = 2, minRiders = 2, count = Just 0}]
+            tierFor preferred riders = fst <$> R.takeVehicle preferred riders fleet
+        map (tierFor Nothing) [1, 2, 3, 5, 6, 7] @?= [Nothing, Nothing, Just DVST.SEDAN, Just DVST.SEDAN, Just DVST.SUV, Nothing]
+        tierFor (Just DVST.SUV) 5 @?= Just DVST.SUV
+        (R.takeVehicle Nothing 6 fleet >>= R.takeVehicle Nothing 6 . snd) @?= Nothing,
       testCase "no planner block, or an empty one, plans by the defaults" $ do
         P.plannerConfigOf cfg @?= P.defaultPlannerConfig
         P.plannerConfigOf cfg {DRC.planner = Just noSettings} @?= P.defaultPlannerConfig,

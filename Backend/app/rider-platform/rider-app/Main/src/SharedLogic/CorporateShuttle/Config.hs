@@ -73,9 +73,9 @@ getVehicles cityId = do
   cfg <- getShuttleConfig cityId
   vehiclesOf cfg & fromMaybeM (InvalidRequest "rider_config.corporate_shuttle_config.vehicles must name at least one vehicle")
 
--- | The smallest vehicle that seats this many riders, else the largest.
+-- | The smallest vehicle the city has any of that seats this many riders, else the largest.
 vehicleFor :: Vehicles -> Int -> DVST.ServiceTierType
-vehicleFor vehicles riders = (.serviceTier) (fromMaybe (NE.last vehicles) (find ((>= riders) . (.seats)) vehicles))
+vehicleFor vehicles riders = (.serviceTier) (fromMaybe (NE.last vehicles) (find (\v -> v.seats >= riders && v.count /= Just 0) vehicles))
 
 -- | The seats of a vehicle the city runs with; Nothing for a tier it does not.
 seatsOf :: Vehicles -> DVST.ServiceTierType -> Maybe Int
