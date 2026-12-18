@@ -648,6 +648,7 @@ in  { esqDBCfg
       }
     , blackListedJobs = [] : List Text
     , useCachedActiveRidesList = False
+    , parkingVendors = [] : List { vendorId : Text, allowedIps : List Text }
     , emailServiceConfig
     , storageServiceConfig
     , storagePublicServiceConfig

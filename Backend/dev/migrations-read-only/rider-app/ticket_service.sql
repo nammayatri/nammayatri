@@ -65,3 +65,8 @@ ALTER TABLE atlas_app.ticket_service ADD COLUMN lon double precision ;
 ALTER TABLE atlas_app.ticket_service ADD COLUMN lat double precision ;
 ALTER TABLE atlas_app.ticket_service ADD COLUMN geom_geo_json text ;
 ALTER TABLE atlas_app.ticket_service ADD COLUMN booking_mode text  default 'DayVisit';
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.ticket_service ADD COLUMN vendor_id text ;
