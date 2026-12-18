@@ -182,7 +182,7 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
   req <- mkOfferListReq person price
   let customerId = fromMaybe person.id.getId (req.customer <&> (.customerId))
       version = fromMaybe "N/A" riderConfig.offerListCacheVersion
-      rider = Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
+      rider = Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc, offerAlreadyChosen = False}
   useDomainOffers <- TPayment.useDomainOffers merchantId merchantOperatingCityId Nothing paymentServiceType
   autoApplyOfferCodes <- getAutoApplyOfferCodes person.customerNammaTags
   offerListResp <-
@@ -882,7 +882,7 @@ listUsedOffersForPerson person merchantOperatingCityId = do
   statsRows <- QOfferStats.findAllByEntityIdAndEntityType person.id.getId DOfferStats.Person
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
   when (isNothing mbRiderConfig) $ logWarning $ "No rider config for city " <> merchantOperatingCityId.getId <> ": applied offers fall back to lifetime counts"
-  let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = person.id.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
+  let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = person.id.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc, offerAlreadyChosen = False}
       language = fromMaybe ENGLISH person.language
   now <- getCurrentTime
   fmap catMaybes $
@@ -1113,7 +1113,8 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
         (mbRider, staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats) <- timeQuoteOfferStep isQuoteFlow "quotesOfferDomainReads" $ do
           mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
           when (isNothing mbRiderConfig) $ logWarning $ "No rider config for city " <> merchantOperatingCityId.getId <> ": offers with a maxApplyCount are withheld"
-          let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
+          -- a booking means the rider already chose the offer, so a used-up budget does not take it away
+          let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc, offerAlreadyChosen = isJust mbBooking}
           staticPersonOfferStats <- do
             personPhone <- mapM decrypt person.mobileNumber
             case personPhone of
