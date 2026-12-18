@@ -25,7 +25,7 @@ import BecknV2.FRFS.Utils
 import Control.Monad.Extra (mapMaybeM)
 import Data.Aeson as A
 import qualified Data.HashMap.Strict as HM
-import Data.List (groupBy, nub, sort, sortBy, sortOn)
+import Data.List (groupBy, intersect, nub, sort, sortBy, sortOn)
 import qualified Data.Map.Strict as M
 import Data.Ord (Down (..))
 import qualified Data.Text as T
@@ -696,11 +696,12 @@ stationCodeForMatching integratedBPPConfig stopCode =
 passLegStops ::
   (MonadFlow m, Metrics.CoreMetrics m, CacheFlow m r, EsqDBFlow m r, HasShortDurationRetryCfg r c) =>
   IntegratedBPPConfig ->
+  Maybe Text ->
   [FRFSPassOverride.ApplicablePass] ->
   Text ->
   Text ->
   m (Maybe FRFSPassOverride.LegStops, [FRFSPassOverride.ApplicablePass])
-passLegStops integratedBPPConfig applicablePasses fromStopCode toStopCode
+passLegStops integratedBPPConfig mbKnownRouteCode applicablePasses fromStopCode toStopCode
   | not (any FRFSPassOverride.hasPurchasedStops applicablePasses) = pure (Nothing, applicablePasses)
   | otherwise = do
     mbFrom <- stationCodeForMatching integratedBPPConfig fromStopCode
@@ -715,7 +716,74 @@ passLegStops integratedBPPConfig applicablePasses fromStopCode toStopCode
         let payment = applicablePass.purchasedPassPayment
         normalisedSource <- mapM normaliseCode payment.sourceStopCode
         normalisedDestination <- mapM normaliseCode payment.destinationStopCode
-        pure applicablePass {FRFSPassOverride.purchasedPassPayment = payment {DPPP.sourceStopCode = normalisedSource, DPPP.destinationStopCode = normalisedDestination}}
+        withinCorridor <- case (applicablePass.benefit.enforceCorridorForCheaperStopPairs, normalisedSource, normalisedDestination) of
+          (Just True, Just sourceStopCode, Just destinationStopCode) ->
+            withinPurchasedCorridor integratedBPPConfig mbKnownRouteCode fromStopCode toStopCode sourceStopCode destinationStopCode (applicablePass.benefit.allowRoundTrip == Just True)
+          _ -> pure False
+        pure
+          applicablePass
+            { FRFSPassOverride.purchasedPassPayment = payment {DPPP.sourceStopCode = normalisedSource, DPPP.destinationStopCode = normalisedDestination},
+              FRFSPassOverride.legWithinPurchasedCorridor = withinCorridor
+            }
+
+withinPurchasedCorridor ::
+  (MonadFlow m, Metrics.CoreMetrics m, CacheFlow m r, EsqDBFlow m r, HasShortDurationRetryCfg r c) =>
+  IntegratedBPPConfig ->
+  Maybe Text ->
+  Text ->
+  Text ->
+  Text ->
+  Text ->
+  Bool ->
+  m Bool
+withinPurchasedCorridor integratedBPPConfig mbKnownRouteCode legFromStopCode legToStopCode sourceStopCode destinationStopCode allowRoundTrip =
+  case mbKnownRouteCode of
+    Just routeCode -> withinCorridorOnRoute routeCode
+    Nothing -> withinCorridorAcrossSharedRoutes
+  where
+    nested f t s d
+      | s <= d = f >= s && t <= d && f <= t
+      | otherwise = allowRoundTrip && f >= d && t <= s && f <= t
+
+    -- The route is already settled (one OTPRest.getRouteStopMappingByRouteCode call, same as
+    -- FRFSTicketService.hs's oppositeRouteCheck), so every stop's sequence is read off that one
+    -- route's own stop list instead of searching across every route touching these stop codes.
+    withinCorridorOnRoute routeCode = do
+      routeStops <- OTPRest.getRouteStopMappingByRouteCode routeCode integratedBPPConfig
+      fSeqs <- sequencesFor routeStops legFromStopCode
+      tSeqs <- sequencesFor routeStops legToStopCode
+      sSeqs <- sequencesFor routeStops sourceStopCode
+      dSeqs <- sequencesFor routeStops destinationStopCode
+      pure $ or [nested f t s d | f <- fSeqs, t <- tSeqs, s <- sSeqs, d <- dSeqs]
+
+    sequencesFor routeStops stopCode = do
+      stopCodes <- OTPRest.getEquivalentStopCodes stopCode integratedBPPConfig
+      pure [stop.sequenceNum | stop <- routeStops, stop.stopCode `elem` stopCodes]
+
+    withinCorridorAcrossSharedRoutes = do
+      legFromMappings <- mappingsFor legFromStopCode
+      legToMappings <- mappingsFor legToStopCode
+      sourceMappings <- mappingsFor sourceStopCode
+      destinationMappings <- mappingsFor destinationStopCode
+      let sharedRoutes =
+            routeCodesOf legFromMappings `intersect` routeCodesOf legToMappings
+              `intersect` routeCodesOf sourceMappings
+              `intersect` routeCodesOf destinationMappings
+          sequencesOn routeCode mappings = [stop.sequenceNum | stop <- mappings, stop.routeCode == routeCode]
+          coversOnRoute routeCode =
+            or
+              [ nested f t s d
+                | f <- sequencesOn routeCode legFromMappings,
+                  t <- sequencesOn routeCode legToMappings,
+                  s <- sequencesOn routeCode sourceMappings,
+                  d <- sequencesOn routeCode destinationMappings
+              ]
+      pure $ any coversOnRoute sharedRoutes
+
+    routeCodesOf = nub . map (.routeCode)
+    mappingsFor stopCode = do
+      stopCodes <- OTPRest.getEquivalentStopCodes stopCode integratedBPPConfig
+      OTPRest.getRouteStopMappingByStopCodes integratedBPPConfig stopCodes
 
 data RouteStageSpan = RouteStageSpan
   { routeCode :: Text,
@@ -2099,6 +2167,13 @@ getServiceTierTypeFromRouteStationsJson mbJson = do
   firstRoute <- listToMaybe routeStations
   vst <- firstRoute.vehicleServiceTier
   Just vst._type
+
+getRouteCodeFromRouteStationsJson :: Maybe Text -> Maybe Text
+getRouteCodeFromRouteStationsJson mbJson = do
+  rsJson <- mbJson
+  (routeStations :: [APITypes.FRFSRouteStationsAPI]) <- decodeFromText rsJson
+  firstRoute <- listToMaybe routeStations
+  Just firstRoute.code
 
 -- Single place a booking's status is written, so frfs_booking_count cannot drift away from the write
 -- it is meant to count. `reason` is a fixed string per call site (bounded cardinality) naming the

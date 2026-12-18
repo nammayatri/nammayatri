@@ -1534,7 +1534,7 @@ mkLegInfoFromFrfsSearchRequest frfsSearch@FRFSSR.FRFSSearch {..} journeyLeg jour
   let overridePurchasedPassIds = if shouldCheckPass then maybe [] (map (.payment.purchasedPassId)) mbPassCandidates else []
       adultUnitPrice = (mbFareParameters <&> (.priceItems)) >>= find (\priceItem -> priceItem.categoryType == ADULT) <&> (.unitPrice)
       overridePriceItems = maybe [] (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) . (.priceItems)) mbFareParameters
-  (mbPassLegStops, stopMatchedPasses) <- passLegStops integratedBPPConfig overridePasses frfsSearch.fromStationCode frfsSearch.toStationCode
+  (mbPassLegStops, stopMatchedPasses) <- passLegStops integratedBPPConfig frfsSearch.routeCode overridePasses frfsSearch.fromStationCode frfsSearch.toStationCode
   let applicablePasses =
         maybe
           []

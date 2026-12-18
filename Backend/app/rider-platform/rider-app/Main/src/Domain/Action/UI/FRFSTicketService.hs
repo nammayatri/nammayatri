@@ -1091,7 +1091,7 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
           Right mbResp -> pure (fmap (reprQuote.offerSegment,) mbResp)
     _ -> pure Nothing
   applicablePassesForSearch <- enrichQuotesWithPassOverride integratedBppConfig personId search mbHasPasses mbTripTime
-  (mbPassLegStops, stopMatchedPasses) <- FRFSUtils.passLegStops integratedBppConfig applicablePassesForSearch search.fromStationCode search.toStationCode
+  (mbPassLegStops, stopMatchedPasses) <- FRFSUtils.passLegStops integratedBppConfig search.routeCode applicablePassesForSearch search.fromStationCode search.toStationCode
   quotesRes <-
     mapM
       ( \(quote, quoteCategories) -> do
