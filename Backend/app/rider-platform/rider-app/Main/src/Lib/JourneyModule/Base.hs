@@ -436,11 +436,6 @@ waitForJourneysFirstPricing searchId journeyId deadline = do
             waitForJourneysFirstPricing searchId journeyId deadline
     _ -> return mbFareState
 
-journeysFirstMarkFareNotAvailableLegs :: Maybe JL.JourneyFareState -> [JL.LegInfo] -> [JL.LegInfo]
-journeysFirstMarkFareNotAvailableLegs Nothing legs = legs
-journeysFirstMarkFareNotAvailableLegs (Just fareState) legs =
-  map (\leg -> leg {JL.fareNotAvailable = Just (leg.journeyLegId `elem` fareState.fareNotAvailableLegIds)}) legs
-
 journeysFirstStuckJourneyIds :: UTCTime -> [(Text, JL.JourneyFareState)] -> [DJourney.Journey] -> [Id DJourney.Journey]
 journeysFirstStuckJourneyIds now fareStates journeys =
   [ journey.id
@@ -497,7 +492,7 @@ getJourneyLegsAndInfoWithoutSearch personId journeyId =
     if any (isJust . (.legSearchId)) allLegs
       then do
         mbPassCandidates <- loadJourneyPassCandidates personId journeyId allLegs
-        legsInfo <- mapConcurrentlyInChunks (length allLegs) "getJourneyLegsAndInfoWithoutSearch" (\leg -> getLegInfo personId False allLegs mbPassCandidates leg) allLegs
+        legsInfo <- mapConcurrentlyInChunks (length allLegs) "getJourneyLegsAndInfoWithoutSearch" (getLegInfo personId False allLegs mbPassCandidates) allLegs
         pure (allLegs, catMaybes legsInfo)
       else pure (allLegs, [])
 
