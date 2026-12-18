@@ -682,43 +682,39 @@ decrementFleetOwnerAnalyticsActiveDriverCount transporterConfig mbFleetOwnerId d
 
 incrementFleetOwnerAnalyticsActiveVehicleCount ::
   ( MonadFlow m,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    Redis.HedisFlow m r,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+    Redis.HedisFlow m r
   ) =>
-  TC.TransporterConfig ->
   Maybe Text ->
   Id DP.Person ->
   m ()
-incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId driverId = do
+incrementFleetOwnerAnalyticsActiveVehicleCount mbFleetOwnerId driverId = do
   when (isNothing mbFleetOwnerId) $ logTagError "AnalyticsUpdateActiveVehicleCount" $ "No fleet owner found for linked vehicle of driver: " <> show driverId
   whenJust mbFleetOwnerId $ \fleetOwnerId -> incrementActiveVehicleCount fleetOwnerId
   where
     incrementActiveVehicleCount fleetOwnerId = do
       let totalActiveVehicleCountKey = makeFleetAnalyticsKey fleetOwnerId ACTIVE_VEHICLE_COUNT
-      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveVehicleCountKey Redis.incrby 1
+      -- A missing key is left missing: the dashboard read rebuilds it from Postgres, after this write has
+      -- drained. Rebuilding here could not tell whether the rebuild already includes this change.
+      whenM (isJust <$> Redis.get @Int totalActiveVehicleCountKey) $
+        void $ Redis.incrby totalActiveVehicleCountKey 1
 
 decrementFleetOwnerAnalyticsActiveVehicleCount ::
   ( MonadFlow m,
-    EsqDBFlow m r,
-    CacheFlow m r,
-    Redis.HedisFlow m r,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+    Redis.HedisFlow m r
   ) =>
-  TC.TransporterConfig ->
   Maybe Text ->
   Id DP.Person ->
   m ()
-decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId driverId = do
+decrementFleetOwnerAnalyticsActiveVehicleCount mbFleetOwnerId driverId = do
   when (isNothing mbFleetOwnerId) $ logTagError "AnalyticsUpdateActiveVehicleCount" $ "No fleet owner found for linked vehicle of driver: " <> show driverId
   whenJust mbFleetOwnerId $ \fleetOwnerId -> decrementActiveVehicleCount fleetOwnerId
   where
     decrementActiveVehicleCount fleetOwnerId = do
       let totalActiveVehicleCountKey = makeFleetAnalyticsKey fleetOwnerId ACTIVE_VEHICLE_COUNT
-      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveVehicleCountKey Redis.decrby 1
+      -- A missing key is left missing: the dashboard read rebuilds it from Postgres, after this write has
+      -- drained. Rebuilding here could not tell whether the rebuild already includes this change.
+      whenM (isJust <$> Redis.get @Int totalActiveVehicleCountKey) $
+        void $ Redis.decrby totalActiveVehicleCountKey 1
 
 -- | Compute period dashboard analytics via ClickHouse for a given operator and time window
 computePeriodOperatorAnalytics ::

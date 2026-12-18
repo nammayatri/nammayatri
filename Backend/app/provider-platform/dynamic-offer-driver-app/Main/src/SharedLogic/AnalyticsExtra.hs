@@ -23,12 +23,12 @@ import qualified Storage.Clickhouse.DriverOperatorAssociation as CDOA
 import qualified Storage.Clickhouse.FleetDriverAssociation as CFDA
 import qualified Storage.Clickhouse.FleetOperatorStats as CFO
 import qualified Storage.Clickhouse.SubscriptionPurchase as CSubscriptionPurchase
-import qualified Storage.Clickhouse.Vehicle as CVehicle
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverOperatorAssociation as QDOA
 import qualified Storage.Queries.FleetOperatorStats as QFleetOps
 import qualified Storage.Queries.FleetOperatorStatsExtra as QFleetOpsExtra
 import qualified Storage.Queries.SubscriptionPurchaseExtra as QSubscriptionPurchaseExtra
+import qualified Storage.Queries.VehicleRegistrationCertificateExtra as QVRC
 import Tools.Error (GenericError (InternalError, InvalidRequest))
 
 data FleetAllTimeMetric = ACTIVE_DRIVER_COUNT | ACTIVE_VEHICLE_COUNT
@@ -209,7 +209,9 @@ fallbackToClickHouseAndUpdateRedisForAllTimeFleet fleetOwnerId fleetAllTimeKeysD
   logTagInfo "FallbackClickhouseAllTimeFleet" $ "Initiating ClickHouse query to retrieve analytics data for fleetOwnerId: " <> fleetOwnerId
   mbDriverIds <- CFDA.getDriverIdsByFleetOwnerId fleetOwnerId
   let mbActiveDriverCount = length <$> mbDriverIds
-  mbActiveVehicleCount <- maybe (pure Nothing) (CVehicle.countByDriverIds) mbDriverIds
+  -- RCs owned by the fleet that a driver has active, the same thing every +1/-1 on this key counts.
+  -- Not the fleet drivers' vehicles: those include drivers' own RCs and miss fleet RCs driven by others.
+  mbActiveVehicleCount <- fmap (fromMaybe 0 . lookup fleetOwnerId) <$> QVRC.findActiveRCCountsByFleetOwnerIds [fleetOwnerId]
   mbCurrentOnlineDriverCount <- getOnlineDriverCount
   logTagInfo "fallbackClickhouseAllTimeFleet" ("mbActiveDriverCount: " <> show mbActiveDriverCount <> ", mbActiveVehicleCount: " <> show mbActiveVehicleCount <> ", mbCurrentOnlineDriverCount: " <> show mbCurrentOnlineDriverCount)
 

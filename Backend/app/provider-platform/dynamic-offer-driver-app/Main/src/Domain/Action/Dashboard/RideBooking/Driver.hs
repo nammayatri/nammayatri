@@ -1027,7 +1027,7 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
         keyExists <- isJust <$> Redis.get @Int (AnalyticsExtra.makeFleetAnalyticsKey requestor.id.getId AnalyticsExtra.ACTIVE_VEHICLE_COUNT)
         when keyExists $
           QRCAssociation.findActiveAssociationByRC rc.id True >>= mapM_ \activeAssoc ->
-            Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId activeAssoc.driverId
+            Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount mbFleetOwnerId activeAssoc.driverId
     createRCAssociationIfNotExists personId requestor.role rc transporterConfig now
     throwError $ InvalidRequest "RC already exists for this vehicle number, please activate."
 

@@ -993,7 +993,7 @@ deactivateRC isTaxiBoothRequest transporterConfig rc driverId = do
   now <- getCurrentTime
   processingChangeOffline driverId transporterConfig
   DIQuery.updateActivityWithDriverFlowStatus False (Just DCommon.OFFLINE) (Just DDFS.OFFLINE) Nothing (Just now) (cast driverId)
-  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
+  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount rc.fleetOwnerId driverId
   return ()
 
 data RCScope = DriverOwnRC | FleetRC Text | All
@@ -1018,7 +1018,7 @@ endRCAssociationsAndRemoveVehicle transporterConfig rcScope driverId = do
     processingChangeOffline driverId transporterConfig
     DIQuery.updateActivityWithDriverFlowStatus False (Just DCommon.OFFLINE) (Just DDFS.OFFLINE) Nothing (Just now) (cast driverId)
   when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $
-    forM_ activeScopedRcs $ \rc -> Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
+    forM_ activeScopedRcs $ \rc -> Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount rc.fleetOwnerId driverId
 
 removeVehicle :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Bool -> Id Person.Person -> m ()
 removeVehicle isTaxiBoothRequest driverId = do
@@ -1151,7 +1151,7 @@ validateRCActivation source appSupportsTakeoverPhoto driverInfo transporterConfi
       when (transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics && not (null activeAssocs)) $ do
         holderRcs <- RCQuery.findAllById (map (.rcId) activeAssocs)
         forM_ holderRcs $ \holderRc ->
-          Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig holderRc.fleetOwnerId oldDriverId
+          Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount holderRc.fleetOwnerId oldDriverId
       isOnRide <- DIQuery.findByDriverIdActiveRide (cast oldDriverId)
       when (isNothing isOnRide) $ do
         offlineAt <- getCurrentTime
@@ -1174,7 +1174,7 @@ activateRC driverInfo merchantId merchantOpCityId transporterConfig now rc = do
   DAQuery.activateRCForDriver driverInfo.driverId rc.id now
   when (maybe False (\oldVehicle -> oldVehicle.category /= newVehicle.category) mbOldVehicle) $
     forceDriverOffline transporterConfig driverInfo.driverId
-  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverInfo.driverId
+  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount rc.fleetOwnerId driverInfo.driverId
   return ()
   where
     addVehicleToDriver = do

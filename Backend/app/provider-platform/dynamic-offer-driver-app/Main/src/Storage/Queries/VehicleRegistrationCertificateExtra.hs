@@ -468,6 +468,34 @@ countAllActiveRCForFleet fleetOwnerId (Id merchantId') = do
                 pure (rc, driverRcAssociation)
   pure $ either (const 0) (fromMaybe 0 . listToMaybe) res
 
+-- | Per fleet, RCs it owns that a driver has active: what the fleet ACTIVE_VEHICLE_COUNT key counts.
+-- A fleet with none is absent from the list. Nothing on a DB error, so no caller writes a made-up 0.
+findActiveRCCountsByFleetOwnerIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Text] -> m (Maybe [(Text, Int)])
+findActiveRCCountsByFleetOwnerIds [] = pure (Just [])
+findActiveRCCountsByFleetOwnerIds fleetOwnerIds = do
+  now <- getCurrentTime
+  dbConf <- getReplicaBeamConfig
+  res <-
+    L.runDB dbConf $
+      L.findRows $
+        B.select $
+          B.aggregate_ (\(rc, _) -> (B.group_ rc.fleetOwnerId, B.as_ @Int B.countAll_)) $
+            B.filter_'
+              ( \(rc, driverRcAssociation) ->
+                  B.sqlBool_ (rc.fleetOwnerId `B.in_` (B.val_ . Just <$> fleetOwnerIds))
+                    B.&&?. driverRcAssociation.isRcActive B.==?. B.val_ True
+                    B.&&?. B.sqlBool_ (driverRcAssociation.associatedTill B.>=. B.val_ (Just now))
+              )
+              do
+                rc <- B.all_ (BeamCommon.vehicleRegistrationCertificate BeamCommon.atlasDB)
+                driverRcAssociation <- B.join_ (BeamCommon.driverRCAssociation BeamCommon.atlasDB) (\driverRcAssociation -> BeamVRC.id rc B.==. BeamDRA.rcId driverRcAssociation)
+                pure (rc, driverRcAssociation)
+  case res of
+    Right rows -> pure (Just [(fleetOwnerId, n) | (Just fleetOwnerId, n) <- rows])
+    Left err -> do
+      logError $ "findActiveRCCountsByFleetOwnerIds failed for " <> show (length fleetOwnerIds) <> " fleets: " <> show err
+      pure Nothing
+
 countAllRCForFleet :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> Id Merchant.Merchant -> m Int
 countAllRCForFleet fleetOwnerId (Id merchantId') = do
   dbConf <- getReplicaBeamConfig

@@ -1038,7 +1038,6 @@ library
       Storage.Clickhouse.SearchRequest
       Storage.Clickhouse.SearchRequestForDriver
       Storage.Clickhouse.SubscriptionPurchase
-      Storage.Clickhouse.Vehicle
       Storage.Clickhouse.VehicleRegistrationCertificate
       Storage.Clickhouse.ZoneLiveBooking
       Storage.Clickhouse.ZoneLiveCancellationReason
