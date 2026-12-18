@@ -24,6 +24,8 @@
 -- static token and cannot tell one operator from another.
 module Tools.Auth.DashboardUser
   ( verifyDashboardUser,
+    verifyDashboardUserS2S,
+    DashboardS2SAuthFlow,
     auditDashboardAction,
     enforceMerchantCityAccessForUser,
     DashboardUser (..),
@@ -44,6 +46,7 @@ import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "lib-dashboard" Domain.Types.Role as DDashboardRole
 import qualified "lib-dashboard" Domain.Types.ServerName as DSN
 import Kernel.Beam.Functions (runInDashboardDb)
+import Kernel.External.Encryption (EncFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Beckn.City as City
@@ -122,6 +125,35 @@ verifyDashboardUser serverName endpointId pathSegments token = do
   -- The same per-operator limit provider-dashboard applies in
   -- 'Tools.Auth.ApiAuth'. It lives in Redis, so it runs outside the dashboard
   -- database scope. A rejected call never reaches the handler's audit write.
+  rateLimitOptions <- asks (.dashboardApiRateLimitOptions)
+  checkSlidingWindowLimitWithOptions (dashboardApiHitsCountKey verified.personId) rateLimitOptions
+  pure
+    DashboardUser
+      { personId = verified.personId,
+        merchant = verified.merchant,
+        city = verified.city,
+        person = verified.person
+      }
+
+-- | Server-to-server auth adds key hashing on top of 'DashboardAuthFlow'.
+type DashboardS2SAuthFlow m r =
+  ( DashboardAuthFlow m r,
+    EncFlow m r
+  )
+
+-- | Entry point for the S2S combinator. The resolution (key or token) lives in lib-dashboard's
+-- 'Verify.verifyDashboardS2SUser'; this wrapper adds the dashboard-DB scope and rate limit.
+verifyDashboardUserS2S ::
+  DashboardS2SAuthFlow m r =>
+  DSN.ServerName ->
+  Text ->
+  [Text] ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Text ->
+  m DashboardUser
+verifyDashboardUserS2S serverName endpointId pathSegments mbApiKey mbToken mbXff = do
+  verified <- runInDashboardDb $ Verify.verifyDashboardS2SUser serverName endpointId pathSegments mbApiKey mbToken mbXff
   rateLimitOptions <- asks (.dashboardApiRateLimitOptions)
   checkSlidingWindowLimitWithOptions (dashboardApiHitsCountKey verified.personId) rateLimitOptions
   pure

@@ -27,6 +27,8 @@ import Storage.Beam.PersonCapability as BeamPC
 import Storage.Beam.RegistrationToken as BeamRT
 import Storage.Beam.Role as BeamR
 import Storage.Beam.RoleCapability as BeamRC
+import Storage.Beam.S2sApiKey as BeamS2SK
+import Storage.Beam.S2sClient as BeamS2SC
 import Storage.Beam.Transaction as BeamT
 
 atlasDB :: BeamFlow' => B.DatabaseSettings be AtlasDB
@@ -43,6 +45,8 @@ atlasDB =
         registrationToken = registrationTokenTable,
         role = roleTable,
         roleCapability = roleCapabilityTable,
+        s2sClient = s2sClientTable,
+        s2sApiKey = s2sApiKeyTable,
         transaction = transactionTable
       }
 
@@ -57,6 +61,8 @@ data AtlasDB f = AtlasDB
     registrationToken :: f (B.TableEntity BeamRT.RegistrationTokenT),
     role :: f (B.TableEntity BeamR.RoleT),
     roleCapability :: f (B.TableEntity BeamRC.RoleCapabilityT),
+    s2sClient :: f (B.TableEntity BeamS2SC.S2sClientT),
+    s2sApiKey :: f (B.TableEntity BeamS2SK.S2sApiKeyT),
     transaction :: f (B.TableEntity BeamT.TransactionT)
   }
   deriving (Generic, B.Database be)

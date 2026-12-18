@@ -9,6 +9,8 @@
 module Tools.Auth.Verify
   ( VerifiedUser (..),
     verifyDashboardUser,
+    verifyDashboardUserForPersonId,
+    verifyDashboardS2SUser,
     verifyPersonCredentials,
     verifyAccessLevel,
     verifyServerWithPair,
@@ -22,6 +24,7 @@ import qualified Domain.Types.MerchantPair as Fields
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Role as DRole
 import qualified Domain.Types.ServerName as DSN
+import Kernel.External.Encryption (EncFlow, getDbHash)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Beckn.City as City
@@ -34,8 +37,11 @@ import qualified Storage.Queries.Merchant as QM
 import qualified Storage.Queries.MerchantAccess as QAccess
 import qualified Storage.Queries.MerchantPair as QMerchantPair
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.S2sApiKey as QS2SApiKey
+import qualified Storage.Queries.S2sClient as QS2SClient
 import qualified Tools.Auth.Capability as Capability
 import qualified Tools.Auth.Common as Common
+import qualified Utils.Common.RateLimit as RL
 
 -- | What the auth path establishes about the caller, minus anything that names
 -- the dashboard's API action types.
@@ -60,6 +66,21 @@ verifyDashboardUser ::
   m VerifiedUser
 verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
   personId <- Common.verifyPerson token
+  verifyDashboardUserForPersonId requiredServerAccess endpointId pathSegments personId
+
+-- | The authorization core, keyed by an already-resolved personId so the identity step can be
+-- a session token or an S2S api-key. Password gates are no-ops for a MERCHANT_SERVER account.
+verifyDashboardUserForPersonId ::
+  ( Common.AuthFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  DSN.ServerName ->
+  Text ->
+  [Text] ->
+  Id DP.Person ->
+  m VerifiedUser
+verifyDashboardUserForPersonId requiredServerAccess endpointId pathSegments personId = do
   person <- verifyPersonCredentials personId
   -- One token per person: the token is identity-only, so the merchant and city
   -- being acted on come from the URL, not the token. resolveScopeFromUrl reads
@@ -81,6 +102,48 @@ verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
     verified.city
     pathSegments
   pure verified
+
+-- | Server-to-server auth: an x-api-key takes the static-key path (hash + look up + enabled/expiry
+-- + per-key IP allow-list, then the shared core as the client's MERCHANT_SERVER account); else a
+-- token is the usual operator session. Lives here so both app servers share one implementation.
+verifyDashboardS2SUser ::
+  ( Common.AuthFlow m r,
+    Redis.HedisFlow m r,
+    EncFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  DSN.ServerName ->
+  Text ->
+  [Text] ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Text ->
+  m VerifiedUser
+verifyDashboardS2SUser requiredServerAccess endpointId pathSegments mbApiKey mbToken mbXff =
+  case mbApiKey of
+    Just apiKey -> do
+      keyHash <- getDbHash apiKey
+      s2sKey <- QS2SApiKey.findByKeyHash keyHash >>= fromMaybeM (InvalidToken "invalid api key")
+      unless s2sKey.enabled $ throwError (InvalidToken "api key disabled")
+      now <- getCurrentTime
+      whenJust s2sKey.expiresAt $ \expiry -> when (expiry < now) $ throwError (InvalidToken "api key expired")
+      client <- QS2SClient.findById s2sKey.s2sClientId >>= fromMaybeM (InvalidToken "s2s client not found")
+      unless client.enabled $ throwError (InvalidToken "s2s client disabled")
+      -- Per-key IP allow-list; empty means no restriction (the CI case). Otherwise the
+      -- x-forwarded-for client IP must match one of the stored CIDR / exact entries.
+      unless (null client.allowedIps) $ do
+        positionFromRight <- liftIO RL.lookupClientIpPositionFromRight
+        clientIp <- (mbXff >>= RL.clientIpFromXff positionFromRight []) & fromMaybeM AccessDenied
+        unless (any (RL.ipMatchesEntry clientIp) client.allowedIps) $ throwError AccessDenied
+      verified <- verifyDashboardUserForPersonId requiredServerAccess endpointId pathSegments client.personId
+      -- The backing person must still be a MERCHANT_SERVER service account: a key must not inherit a
+      -- human/admin role's permissions if the person is later reassigned (dashboardAccessType is kept
+      -- in sync with the role by updatePersonRole).
+      unless (verified.person.dashboardAccessType == Just DRole.MERCHANT_SERVER) $ throwError AccessDenied
+      pure verified
+    Nothing -> case mbToken of
+      Just token -> verifyDashboardUser requiredServerAccess endpointId pathSegments token
+      Nothing -> throwError $ InvalidToken "missing token / x-api-key"
 
 -- | Resolve the merchant and city a direct-dashboard request acts on from its
 -- URL. Every route reaching here is mounted as

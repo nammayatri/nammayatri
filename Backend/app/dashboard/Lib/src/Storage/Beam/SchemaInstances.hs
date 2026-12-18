@@ -48,6 +48,8 @@ import qualified Storage.Beam.PersonTier as BeamPT
 import qualified Storage.Beam.RegistrationToken as BeamRT
 import qualified Storage.Beam.Role as BeamR
 import qualified Storage.Beam.RoleCapability as BeamRC
+import qualified Storage.Beam.S2sApiKey as BeamS2SK
+import qualified Storage.Beam.S2sClient as BeamS2SC
 import Storage.Beam.SchemaName (resolveSchema)
 import qualified Storage.Beam.Transaction as BeamT
 
@@ -87,6 +89,10 @@ instance HasSchemaName BeamRT.RegistrationTokenT where schemaName _ = dashboardS
 instance HasSchemaName BeamR.RoleT where schemaName _ = dashboardSchema
 
 instance HasSchemaName BeamRC.RoleCapabilityT where schemaName _ = dashboardSchema
+
+instance HasSchemaName BeamS2SC.S2sClientT where schemaName _ = dashboardSchema
+
+instance HasSchemaName BeamS2SK.S2sApiKeyT where schemaName _ = dashboardSchema
 
 instance HasSchemaName BeamT.TransactionT where schemaName _ = dashboardSchema
 
