@@ -333,6 +333,7 @@ import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.Payout.Bulk.Eligibility (mkBankVerificationStatus)
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
+import qualified SharedLogic.ReferralProgram as SRP
 import SharedLogic.Ride
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import SharedLogic.ScheduledRideVisibility (BookingVisibilityFacts (..), DriverVisibilityFacts (..), VisibilityFactNeeds (..), factsNeededBy, isVisibleUnderRules, resolveVisibilityStage)
@@ -493,6 +494,7 @@ data DriverInformationRes = DriverInformationRes
     payoutVpaStatus :: Maybe DriverInfo.PayoutVpaStatus,
     isPayoutEnabled :: Maybe Bool,
     payoutRewardAmount :: Maybe HighPrecMoney,
+    referralConfig :: Maybe SRP.ReferralProgramConfig,
     payoutVpaBankAccount :: Maybe Text,
     cancellationRateInWindow :: Maybe Int,
     cancelledRidesCountInWindow :: Maybe Int,
@@ -2118,6 +2120,7 @@ makeDriverInformationRes merchantOpCityId lockView DriverEntityRes {..} driverIn
           isPayoutEnabled = mbPayoutConfig <&> (.isPayoutEnabled),
           payoutVpaStatus = payoutVpaStatus,
           payoutRewardAmount = mbPayoutConfig <&> (.referralRewardAmountPerRide),
+          referralConfig = Just $ SRP.mkReferralProgramConfig merchantConfig mbPayoutConfig,
           payoutVpaBankAccount = payoutVpaBankAccount,
           cancellationRateInWindow = (.cancellationRate) <$> cancellationRateData,
           cancelledRidesCountInWindow = (.cancelledCount) <$> cancellationRateData,
