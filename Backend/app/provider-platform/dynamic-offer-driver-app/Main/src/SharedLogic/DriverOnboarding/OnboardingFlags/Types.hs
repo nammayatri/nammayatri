@@ -57,8 +57,6 @@ type OnboardingFlow m r =
     HasField "blackListedJobs" r [Text],
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
-    HasField "kafkaClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "kafkaClickhouseEnv" r CH.ClickhouseEnv,
     HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   )

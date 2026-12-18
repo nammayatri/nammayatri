@@ -32,17 +32,13 @@ module SharedLogic.IncentiveJourney
     retryVerifiedVpaJourneyCashPayouts,
     clearDriverCampaignMembership,
     unassignDriverCohortMembership,
-    syncTodayPingOnlineMinutesToCampaign,
     JourneyCashPayoutFlow,
     JourneyRewardDispatchFlow,
   )
 where
 
 import Control.Applicative ((<|>))
-import Data.List (nub)
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
-import Data.Time (UTCTime (..), addDays)
 import qualified Domain.Types.Common as DCommon
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverPlan as DDriverPlan
@@ -62,7 +58,6 @@ import qualified Environment
 import qualified Kernel.External.Payout.Interface as IPayout
 import Kernel.External.Types (Language (..), SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
-import qualified Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import Kernel.Storage.Hedis (HedisLTSFlowEnv)
 import qualified Kernel.Storage.Hedis as Hedis
@@ -89,7 +84,6 @@ import qualified Lib.IncentiveJourney.CampaignSync as CampaignSync
 import qualified Lib.IncentiveJourney.CampaignTag as CampaignTag
 import Lib.IncentiveJourney.Condition (evaluateCondition)
 import qualified Lib.IncentiveJourney.Convert as Convert
-import qualified Lib.IncentiveJourney.Domain.Action.StatsSync as StatsSync
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.Common as IJCommon
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as DIJ
@@ -97,7 +91,6 @@ import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone as 
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats as DIJS
 import Lib.IncentiveJourney.Domain.Types.UserCohortMapping (UserCohortMapping (..))
 import qualified Lib.IncentiveJourney.MgCampaign as Mg
-import qualified Lib.IncentiveJourney.Period as Period
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as CQJourney
@@ -111,14 +104,13 @@ import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Yudhishthira.Tools.Utils as YUtils
 import qualified Lib.Yudhishthira.Types as LYT
-import qualified SharedLogic.DriverOnlineTime as DriverOnlineTime
 import qualified SharedLogic.DriverPool as DriverPool
 import qualified SharedLogic.Finance.PostActions as FinancePostActions
 import qualified SharedLogic.Finance.Wallet as SLFW
 import qualified SharedLogic.FleetDriverSettings as FDS
 import qualified SharedLogic.IncentiveJourney.BehaviorTickPublisher as BehaviorTickPublisher
 import qualified SharedLogic.IncentiveJourney.CampaignBehaviorBump as CampaignBehaviorBump
-import SharedLogic.IncentiveJourney.CampaignControlsCache (CampaignControls (..), getCampaignControls, mkBehaviorPeriodKey)
+import SharedLogic.IncentiveJourney.CampaignControlsCache (CampaignControls (..), getCampaignControls)
 import qualified SharedLogic.IncentiveJourney.MetricBag as MetricBag
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaignSync
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
@@ -174,9 +166,7 @@ type JourneyRewardDispatchFlow m r =
     FinancePostActions.PostActionsEnv r, -- Cash/NetOff may credit wallet via createWalletEntryDelta
     Coins.EventFlow m r,
     SchedulerFlow r,
-    HasField "blackListedJobs" r [Text],
-    -- Closed-period settle ping cap + banking clamp (atlas_kafka driver_eda).
-    CH.HasClickhouseEnv CH.ATLAS_KAFKA m
+    HasField "blackListedJobs" r [Text]
   )
 
 hasAssignedJourneys :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DP.Person -> m Bool
@@ -392,13 +382,9 @@ mkDriverEvaluateHandle driverId merchantId merchantOpCityId transporterConfig ve
                   awarded,
         mbOnMgOptInCleared = Just clearDriverCampaignMembership,
         buildMetricContext = MetricBag.buildMetricContext,
-        mbSettleOnlineMinutesCap =
-          Just $ \personId _cjmId periodKey campaignStartDate ->
-            DriverOnlineTime.pingOnlineIntervalsForPeriodKey
-              (cast personId)
-              campaignStartDate
-              periodKey
-              transporterConfig.timeDiffFromUtc
+        -- TODO(Arnab): closed-period online-minutes cap from the LTS per-driver per-day online-hours
+        -- key once integrated. Nothing = settle keeps the banked bag (no ClickHouse).
+        mbSettleOnlineMinutesCap = Nothing
       }
 
 -- | Drop one CJM from IJCampaign tag (+ AA reconcile when the tag matched).
@@ -552,149 +538,14 @@ syncDriverBehaviorMetricTick driverId merchantId merchantOpCityId transporterCon
     delta
     (Just (show vehCategory))
 
--- | Saarthi /onlineTime/refresh: write today's ping-credited onlineMinutes into
--- campaign ij:bm (+ stats split) for tracking CJMs. Errors swallowed so refresh is never
--- blocked; on failure the ping watermark stays unmoved so the next refresh replays those pings.
--- This is the only live writer of campaign onlineMinutes (the ONLINE/OFFLINE toggle does not
--- write them; Daily settle may overwrite from a one-day CH fetch, Weekly/Monthly keep the bag).
-syncTodayPingOnlineMinutesToCampaign ::
-  ( MonadFlow m,
-    CacheFlow m r,
-    EsqDBFlow m r,
-    HedisFlow m r,
-    HedisLTSFlowEnv r,
-    IJBeamFlow.BeamFlow m r,
-    Metrics.CoreMetrics m,
-    HasKafkaProducer r,
-    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
-    MonadMask m
-  ) =>
-  Id DP.Person ->
-  Id DM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  DTC.TransporterConfig ->
-  [(UTCTime, UTCTime)] -> -- merchant-local credited intervals new since the last refresh
-  Maybe UTCTime -> -- watermark to advance only after this sync stores the slice
-  m ()
-syncTodayPingOnlineMinutesToCampaign driverId merchantId merchantOpCityId transporterConfig intervals mbWatermark = do
-  result <- try @_ @SomeException $
-    Hedis.withWaitAndLockRedis ("IJ:onlineMinutesSyncLock:" <> driverId.getId) 10 5000 $ do
-      now <- getCurrentTime
-      let tz = secondsToNominalDiffTime transporterConfig.timeDiffFromUtc
-          localNow = addUTCTime tz now
-          splitAtMidnight (s, e) =
-            let nextMidnight = UTCTime (addDays 1 (utctDay s)) 0
-             in if e <= nextMidnight then [(s, e)] else (s, nextMidnight) : splitAtMidnight (nextMidnight, e)
-          pieces = concatMap splitAtMidnight intervals
-          -- New intervals (they may reach back into yesterday) grouped by the campaign's period
-          -- key; each period's minutes are recomputed from its cached union (no CH, no re-scan).
-          byPeriod mkKey = Map.toList (Map.fromListWith (<>) [(mkKey s, [(s, e)]) | (s, e) <- pieces])
-          -- The period set is shared by every campaign (keyed per driver + period), so it always
-          -- gets the full slice; only what this campaign credits is clipped to when it is eligible
-          -- (catch-up can reach back before its start / the driver's opt-in period).
-          clipFrom startLocal = mapMaybe (\(s, e) -> let s' = max s startLocal in if s' < e then Just (s', e) else Nothing)
-      -- Grouped by each interval's own period key, so a fork that runs after midnight still
-      -- stores the slice the refresh accepted.
-      unless (null intervals) $ do
-        mbPerson <- QPerson.findById driverId
-        case mbPerson >>= (.driverTag) of
-          Nothing -> pure ()
-          Just tags -> do
-            let memberships =
-                  CampaignBehaviorBump.membershipsFromPersonTags (YUtils.filterExpiredTags' now tags)
-            assignments <- findAssignmentsByUserId driverId
-            let creditableFromByCjm =
-                  Map.fromList [(a.cohortJourneyMapping.id.getId, startLocal) | a <- assignments, Just startLocal <- [creditableFromLocal a]]
-            trackingCjmIds <- fmap catMaybes $
-              forM memberships $ \m -> do
-                mbControls <- getCampaignControls (Id m.cjmId)
-                let mbFrom = case m.linkType of
-                      DCJM.OptIn -> Map.lookup m.cjmId creditableFromByCjm
-                      DCJM.Assigned -> (.campaignStartDate) <$> mbControls
-                case (mbControls, mbFrom) of
-                  (Just controls, Just creditableFrom)
-                    | controls.enabled && controls.trackBehaviorMetrics -> do
-                      let cjmId = Id m.cjmId
-                          tbKeys = nub m.timeBoundKeys
-                      case tbKeys of
-                        [] -> pure Nothing
-                        (primary : rest) -> do
-                          forM_ (byPeriod (mkBehaviorPeriodKey controls)) $ \(periodKey, newIvals) -> do
-                            periodIvals <- clipFrom creditableFrom <$> DriverOnlineTime.unionCampaignPeriodIntervalsStored driverId controls.campaignStartDate periodKey newIvals
-                            unless (null periodIvals) $ do
-                              let (ins, _out) = IJ.onlineMinutesInsideOutsideIntervals controls.timeBounds periodIvals
-                              -- Raise-only: the summed inside floor must never drop below what was shown.
-                              prevTotal <- BMRedis.getCampaignBehaviorMetrics BMRedis.OnlineMinutes (cast driverId) cjmId periodKey tbKeys
-                              BMRedis.setCampaignBehaviorMetric BMRedis.OnlineMinutes (cast driverId) cjmId periodKey primary (max prevTotal (max 0 ins))
-                              forM_ rest $ \tbKey ->
-                                BMRedis.setCampaignBehaviorMetric BMRedis.OnlineMinutes (cast driverId) cjmId periodKey tbKey 0
-                          pure (Just m.cjmId)
-                  _ -> pure Nothing
-            unless (null trackingCjmIds) $ do
-              let tracked =
-                    filter
-                      (\a -> a.cohortJourneyMapping.id.getId `elem` trackingCjmIds)
-                      assignments
-              forM_ tracked $ \assignment -> do
-                let cjm = assignment.cohortJourneyMapping
-                whenJust (if cjm.enabled then creditableFromLocal assignment else Nothing) $ \creditableFrom -> do
-                  journeys <- CQJourney.findByIds IJ.DriverActor [cjm.journeyId]
-                  forM_ journeys $ \journey -> do
-                    milestones <- loadJourneyMilestones journey.id
-                    let mkStatsKey localTime =
-                          Period.mkJourneyPeriodKeyWithStart localTime (Convert.toLibPeriodType journey.journeyType) cjm.startDate
-                    forM_ (byPeriod mkStatsKey) $ \(periodKey, newIvals) -> do
-                      periodIvals <- clipFrom creditableFrom <$> DriverOnlineTime.unionCampaignPeriodIntervalsStored driverId cjm.startDate periodKey newIvals
-                      unless (null periodIvals) $
-                        StatsSync.syncOnlineMinutesSplitToStats
-                          IJ.DriverActor
-                          (cast driverId)
-                          (cast merchantId)
-                          (cast merchantOpCityId)
-                          journey
-                          cjm
-                          milestones
-                          (maybe localNow fst (listToMaybe newIvals)) -- a time inside that period (selects its row)
-                          periodIvals
-      -- Advance only after the period set / metrics write succeeded. A pod kill before this
-      -- leaves the watermark unmoved so the next refresh re-delivers the same pings.
-      whenJust mbWatermark $ DriverOnlineTime.setOnlinePingWatermark driverId
-  case result of
-    Right () -> pure ()
-    Left err ->
-      logError $
-        "IncentiveJourney syncTodayPingOnlineMinutes failed for driver "
-          <> driverId.getId
-          <> ": "
-          <> T.pack (displayException err)
-
--- | Earliest local time an assignment's online minutes may be credited from: the campaign
--- start, and for OptIn the start of the opt-in period the driver opted into (a catch-up refresh
--- must not credit an earlier period). Nothing for an OptIn without an opt-in stamp.
-creditableFromLocal :: IJ.JourneyAssignment -> Maybe UTCTime
-creditableFromLocal assignment =
-  let cjm = assignment.cohortJourneyMapping
-   in case fromMaybe DCJM.Assigned cjm.campaignUserLinkType of
-        DCJM.Assigned -> Just cjm.startDate
-        DCJM.OptIn -> do
-          ucm <- assignment.userCohortMapping
-          optedInLocal <- ucm.optedInAt
-          let cadence = fromMaybe DCJM.Daily ucm.optInPeriod
-              periodEndDay = utctDay (IJ.optInPeriodExclusiveEnd optedInLocal cadence (Just cjm.startDate))
-              periodDays = case cadence of
-                DCJM.Daily -> 1
-                DCJM.Weekly -> 7
-          pure $ max cjm.startDate (UTCTime (addDays (negate periodDays) periodEndDay) 0)
-
 -- | Homescreen list: sole closed-period settle path (fork).
 -- Steady state (already caught up): Redis GET of done-watermark per CJM → no
 -- milestone load / vehicle / evaluate-handle / DB settle. Catch-up only when
 -- watermark lags (incl. final day during post-end grace).
--- Does not bank open ONLINE minutes (live onlineMinutes come only from Saarthi refresh).
+-- Does not bank open ONLINE minutes.
 forkSettleClosedPeriodsForList ::
   ( JourneyRewardDispatchFlow m r,
     Metrics.CoreMetrics m,
-    CH.HasClickhouseEnv CH.ATLAS_KAFKA m,
     HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
@@ -705,9 +556,7 @@ forkSettleClosedPeriodsForList ::
   m ()
 forkSettleClosedPeriodsForList driverId merchantId merchantOpCityId transporterConfig =
   fork "IncentiveJourney:listSettleClosedPeriods" $ do
-    -- No open-session onlineMinutes flush here: kill/relaunch must not bank toggle
-    -- wall-clock. Live onlineMinutes come from Saarthi refresh; Daily settle may refresh
-    -- from a one-day CH fetch, Weekly/Monthly keep the banked bag.
+    -- No open-session onlineMinutes flush here: kill/relaunch must not bank toggle wall-clock.
     localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
     assignments <- findAssignmentsByUserId driverId
     -- Cheap scan: journeys + done-watermark only. Collect CJMs that still need settle.
