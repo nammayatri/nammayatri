@@ -216,11 +216,8 @@ runAction journeyId action = do
   if journeyId.getId == ""
     then action
     else do
-      t0 <- getCurrentTime
       JMU.measureLatency
-        ( Redis.withWaitAndLockRedis lockKey 10 5000 $ do
-            t1 <- getCurrentTime
-            logInfo $ "[MMLatency] runAction lockWait Latency: " <> show (diffUTCTime t1 t0) <> " seconds"
+        ( Redis.withWaitAndLockRedis lockKey 10 5000 $
             action
         )
         ("runAction withWaitAndLockRedis journeyId: " <> journeyId.getId)
@@ -253,9 +250,9 @@ initiateJourneyById mbPersonId journeyId mbEnforceFRFSPass filterServiceAndJrnyT
     if journeyId.getId == ""
       then pure Nothing
       else do
-        journeyToPrice <- JMU.measureLatency (JM.getJourney journeyId) "JM.getJourney initiate fareState"
+        journeyToPrice <- JM.getJourney journeyId
         checkJourneyOwner mbPersonId journeyToPrice
-        JMU.measureLatency (JM.ensureJourneysFirstJourneyPriced journeyToPrice) "ensureJourneysFirstJourneyPriced"
+        JM.ensureJourneysFirstJourneyPriced journeyToPrice
   runAction journeyId $ do
     journeyLegs <- JMU.measureLatency (QJourneyLeg.getJourneyLegs journeyId) "QJourneyLeg.getJourneyLegs postMultimodalInitiate"
     journey <- JMU.measureLatency (JM.getJourney journeyId) "JM.getJourney postMultimodalInitiate"
@@ -282,7 +279,7 @@ postMultimodalInitiateSimpl ::
 postMultimodalInitiateSimpl journeyLegs journey blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass = do
   runAction journey.id $ do
     JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass False) "addAllLegs"
-    JMU.measureLatency (JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED) "initiateSimpl updateJourneyStatus"
+    JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED
     legs <- JMU.measureLatency (JM.getAllLegsInfo journey.riderId journey.id) "JM.getAllLegsInfo"
     JMU.measureLatency (generateJourneyInfoResponse journey legs) "generateJourneyInfoResponse"
 
