@@ -217,7 +217,7 @@ eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
   -- mbDriverStats <- DSQ.findById (cast driverId) -- always be just because stats will be created at OnNewRideAssigned
   updateDailyStats driverId merchantOpCityId ride fareParameter
   fork "track driver ride completed event" $
-    ET.trackEvent merchantOpCityId $ ET.DriverRideCompleted driverId.getId ride.id.getId (show . DVV.castVehicleVariantToVehicleCategory <$> ride.vehicleVariant)
+    ET.trackEvent merchantOpCityId $ ET.DriverRideCompleted driverId.getId (show . DVV.castVehicleVariantToVehicleCategory <$> ride.vehicleVariant) ride
   whenJust mbDriverStats $ \driverStats -> do
     logDebug $ "total rides is :" <> show driverStats.totalRides
     when (driverStats.totalRides == 1) $ do
