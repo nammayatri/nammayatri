@@ -4665,13 +4665,9 @@ postDriverFleetVehicleChangeFleetOwner merchantShortId opCity rcNo req = do
   rc <- RCQuery.findLastVehicleRCWrapper rcNo >>= fromMaybeM (RCNotFound rcNo)
   currentFleetOwnerId <- rc.fleetOwnerId & fromMaybeM VehicleNotPartOfFleet
   SGuard.guardOnboardingAction transporterConfig (SGuard.ActorFleet newFleetOwner.id) SGuard.ChangeFleetOwner (SGuard.TargetVehicle rcNo)
-  -- Read the active link BEFORE the removal. The active vehicle count counts active RC links,
-  -- so a vehicle with no active link was never counted by the old owner and must not move.
   mbActiveAssoc <- DAQuery.findActiveAssociationByRC rc.id True
   void $ postDriverFleetRemoveVehicle merchantShortId opCity currentFleetOwnerId rcNo Nothing
   linkRCToFleet transporterConfig newFleetOwner.id rc
-  -- Neither postDriverFleetRemoveVehicle nor linkRCToFleet touches analytics, so without this
-  -- an actively linked vehicle stays counted under the old owner and never under the new one.
   whenJust mbActiveAssoc $ \activeAssoc ->
     when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ do
       Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig (Just currentFleetOwnerId) activeAssoc.driverId

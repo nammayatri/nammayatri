@@ -1021,12 +1021,8 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
   whenJust mbRC $ \rc -> do
     when (rc.isBlocked == Just True) $ throwError RCBlocked
     when (DCommon.checkFleetOwnerRole requestor.role) $ do
-      -- Check before writing: the RC must not move to this fleet when the request is rejected.
       Driver.checkRCAssociationForFleet personId.getId rc
       RCQuery.updateFleetOwnerId mbFleetOwnerId rc.id
-      -- An RC with no fleet that a driver already has active was never counted by any fleet,
-      -- so it joins this fleet's active vehicle count here. Only when the key exists: a missing key
-      -- is rebuilt from the fleet's vehicles, which already include this one.
       when (isNothing rc.fleetOwnerId && transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics) $ do
         keyExists <- isJust <$> Redis.get @Int (AnalyticsExtra.makeFleetAnalyticsKey requestor.id.getId AnalyticsExtra.ACTIVE_VEHICLE_COUNT)
         when keyExists $
