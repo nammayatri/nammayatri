@@ -195,6 +195,7 @@ types:
     - roundTrip: Maybe Bool
     - returnTime: Maybe UTCTime
     - fromLocation: LocationAPIEntity
+    - stops: [LocationAPIEntity]
     - toLocation: Maybe LocationAPIEntity
     - riderName: Maybe Text
     - riderPhoneNo: Maybe Text

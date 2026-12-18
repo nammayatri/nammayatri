@@ -529,6 +529,8 @@ buildBookingInfo booking = do
         roundTrip = booking.roundTrip,
         returnTime = booking.returnTime,
         fromLocation = mkLocationAPIEntity booking.fromLocation,
+        -- the stops between pickup and drop, in order (a shared-route run has one per rider stop)
+        stops = map mkLocationAPIEntity booking.stops,
         toLocation = mkLocationAPIEntity <$> booking.toLocation,
         riderName = booking.riderName,
         riderPhoneNo = mbRiderPhoneNo,

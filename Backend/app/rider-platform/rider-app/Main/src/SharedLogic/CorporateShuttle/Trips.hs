@@ -59,7 +59,7 @@ module SharedLogic.CorporateShuttle.Trips
     tripsWithRuns,
     manualPlan,
     dayAndSession,
-    seatFareOf,
+    bookingAndFareOf,
   )
 where
 
@@ -191,18 +191,19 @@ currentSeat sr = do
   let live = filter (not . Seats.seatEnded . (.booking.status)) seats
   pure (listToMaybe (sortOn (Down . (.booking.createdAt)) (if null live then seats else live)))
 
--- | The fare of the trip's seat, as the driver platform priced it in its on_init (the seat's own leg at the run's
--- occupancy); none before that (the seat is made at 0) or once the seat ended.
-seatFareOf :: DShuttleTrip.ShuttleTrip -> Flow (Maybe Price)
-seatFareOf trip =
+-- | The trip's current booking, with the seat's fare as the driver platform priced it in its on_init (the seat's own leg
+-- at the run's occupancy); no fare before that (the seat is made at 0) or once the seat ended. A trip moved to another
+-- run can get a new booking, so the id is read again with the trip, never kept.
+bookingAndFareOf :: DShuttleTrip.ShuttleTrip -> Flow (Maybe (Id DRB.Booking, Maybe Price))
+bookingAndFareOf trip =
   QSR.findById (cast trip.id) >>= \case
     Nothing -> pure Nothing
     Just sr -> do
       mbSeat <- currentSeat sr
       pure $ do
         Seat {booking} <- mbSeat
-        guard (not (Seats.seatEnded booking.status) && booking.estimatedFare.amount > 0)
-        pure booking.estimatedFare
+        let priced = not (Seats.seatEnded booking.status) && booking.estimatedFare.amount > 0
+        pure (booking.id, if priced then Just booking.estimatedFare else Nothing)
 
 loadRows :: Seconds -> [DSR.SearchRequest] -> Flow [TripRow]
 loadRows timeDiff searches = do

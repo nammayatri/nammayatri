@@ -152,6 +152,7 @@ data ScheduledBookingInfoRes = ScheduledBookingInfoRes
     roundTrip :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     returnTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     fromLocation :: LocationAPIEntity,
+    stops :: [LocationAPIEntity],
     toLocation :: Kernel.Prelude.Maybe LocationAPIEntity,
     riderName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     riderPhoneNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

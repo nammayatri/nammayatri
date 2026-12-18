@@ -545,6 +545,7 @@ mkTripResp serviceDate session view =
       plan = trip >>= (.chosenPlan),
       driverName = (.driverName) <$> ride,
       fare = mkPriceAPIEntity <$> view.viewFare,
+      bookingId = view.viewBookingId,
       driverMobileNumber = ride >>= (.driverMobileNumber),
       vehicleNumber = (.vehicleNumber) <$> ride,
       vehicleModel = (.vehicleModel) <$> ride

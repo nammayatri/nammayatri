@@ -6,6 +6,7 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Time
 import qualified Data.Time.Calendar
 import qualified Data.Time.LocalTime
+import qualified Domain.Types.Booking
 import qualified Domain.Types.ServiceTierType
 import qualified Domain.Types.ShuttleInterest
 import qualified Domain.Types.ShuttleTrip
@@ -13,6 +14,7 @@ import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
+import qualified Kernel.Types.Id
 import Servant
 import Tools.Auth
 
@@ -198,6 +200,7 @@ data ShuttleTripRescheduleReq = ShuttleTripRescheduleReq {serviceDate :: Data.Ti
 data ShuttleTripResp = ShuttleTripResp
   { arrivalTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     boardingTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    bookingId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Booking.Booking),
     canCancel :: Kernel.Prelude.Bool,
     canReschedule :: Kernel.Prelude.Bool,
     canUndoCancel :: Kernel.Prelude.Bool,

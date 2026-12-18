@@ -13,6 +13,7 @@ imports:
   UTCTime: Kernel.Prelude
   HighPrecMoney: Kernel.Types.Common
   PriceAPIEntity: Kernel.Types.Common
+  Booking: Domain.Types.Booking
 
 module: ShuttleInterest
 
@@ -67,6 +68,8 @@ types:
     vehicleNumber: "Maybe !Text"
     vehicleModel: "Maybe !Text"
     fare: Maybe PriceAPIEntity # the seat's fare as the driver platform priced it (on_init); none until then
+    # the booking the trip is kept as now, for the scheduled ride screen; a moved trip can get a new one, so read it each time
+    bookingId: Maybe (Id Booking)
 
   # The rides to show on the shuttle screen, soonest first: every trip of the caller in the coming week whose cancellation
   # window is open (to cancel it or take the cancellation back), and every confirmed trip until it arrives.
