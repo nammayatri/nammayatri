@@ -248,9 +248,7 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   QRB.updateStatus booking.id SRB.COMPLETED
   QRide.updateAll ride.id ride
   let safetyPlusCharges = maybe Nothing (\a -> find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) a) $ (mbFareParams <&> (.conditionalCharges)) <|> (Just newFareParams.conditionalCharges)
-  Hedis.del $ multipleRouteKey booking.transactionId
-  Hedis.del $ searchRequestKey booking.transactionId
-  clearCachedFarePolicyByEstOrQuoteId booking.quoteId
+  -- Keyed by the driver, so it stays here: a late clear would wipe the next ride's toll state.
   clearTollStartGateBatchCache ride.driverId.getId
   mbRiderDetails <- join <$> QRD.findById `mapM` mbRiderDetailsId
   let currency = booking.currency
@@ -322,6 +320,11 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   -- driverScoreEventHandler read the totals, and it must start after the cancellation dues above,
   -- which update the same rider_details row (a KV update rewrites the whole row).
   fork "endRide->updateRideCounts" $ do
+    -- Keyed by this ride's search transaction and quote, nothing reads them once the ride is completed
+    -- (the response is built without the cached fare policy), so they can go in the background too.
+    Hedis.del $ multipleRouteKey booking.transactionId
+    Hedis.del $ searchRequestKey booking.transactionId
+    clearCachedFarePolicyByEstOrQuoteId booking.quoteId
     whenJust mbRiderDetailsId $ \riderDetailsId ->
       QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
     -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
