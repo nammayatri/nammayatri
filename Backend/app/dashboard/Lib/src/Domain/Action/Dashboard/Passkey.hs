@@ -58,6 +58,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Validation (toEither)
 import qualified Domain.Action.Dashboard.Registration as DReg
+import qualified Domain.Types.LoginDevice as DLD
 import qualified Domain.Types.PasskeyCredential as DPK
 import qualified Domain.Types.Person as DP
 import Kernel.Prelude
@@ -69,6 +70,7 @@ import Kernel.Utils.Common
 import Storage.Beam.BeamFlow (BeamFlow)
 import qualified Storage.Queries.PasskeyCredential as QPK
 import qualified Storage.Queries.Person as QP
+import Tools.Auth.Common (AuthFlow)
 import Tools.Auth.Dashboard (TokenInfo (..))
 
 -- | Opaque JSON passthrough for the webauthn-json wire payloads (creation /
@@ -315,12 +317,13 @@ passkeyLoginOptions = do
 
 passkeyLoginVerify ::
   ( PasskeyEnv m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    AuthFlow m r,
     EncFlow m r
   ) =>
+  DLD.LoginDevice ->
   RawJSON ->
   m DReg.LoginRes
-passkeyLoginVerify (RawJSON body) = do
+passkeyLoginVerify device (RawJSON body) = do
   (rpId, origins) <- passkeyRpConfig
   LoginVerifyBody {requestId, credential = credValue} <- fromJSONOrThrow "Malformed passkey request: " body
   wjCred <- fromJSONOrThrow "Malformed passkey assertion: " credValue
@@ -350,7 +353,7 @@ passkeyLoginVerify (RawJSON body) = do
         WA.SignatureCounterPotentiallyCloned -> throwError $ InvalidRequest "Passkey replay detected"
       person <- QP.findById stored.personId >>= fromMaybeM (PersonDoesNotExist stored.personId.getId)
       (merchant, city) <- DReg.resolvePrimaryMerchantCity person
-      DReg.generateLoginResWithoutOtp person merchant city
+      DReg.generateLoginResWithoutOtp (DReg.NewLogin DLD.PASSKEY) device person merchant city
 
 -- Manage enrolled passkeys --------------------------------------------------
 
