@@ -52,7 +52,14 @@ data Ride = Ride
     createdAt :: UTCTime,
     counterPartyRideId :: Maybe Text,
     merchantId :: Id Merchant,
-    driverId :: Maybe (Id Person)
+    driverId :: Maybe (Id Person),
+    -- | "Airport Pickup", "Airport Drop" or "Airport" when the ride starts or
+    -- ends at an airport; sent as the ticket's "Airport Type" field.
+    airportType :: Maybe Text,
+    isScheduled :: Maybe Bool,
+    -- | Intercity, rental, airport or scheduled ride. The city may keep a
+    -- separate Xyne channel for tickets about these.
+    isSpecialRide :: Bool
   }
 
 data Booking = Booking
