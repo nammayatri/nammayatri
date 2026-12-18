@@ -123,8 +123,7 @@ data XyneFeedbackFields = XyneFeedbackFields
     -- | The city's ride-end feedback channel; 'Nothing' uses its usual channel.
     channelId :: Maybe Text,
     body :: Text,
-    airportType :: Maybe Text,
-    isScheduled :: Bool
+    airportType :: Maybe Text
   }
 
 -- | First message on the Xyne ticket: the rating, the reasons the rider
@@ -215,8 +214,7 @@ feedback request personId = do
               { threadId = ride.id.getId,
                 channelId = rideEndFeedbackChannelId,
                 body = rideEndFeedbackBody ratingValue reasons feedbackDetails,
-                airportType = airportTypeFromSpecialLocationTag booking.specialLocationTag,
-                isScheduled = booking.isScheduled
+                airportType = airportTypeFromSpecialLocationTag booking.specialLocationTag
               }
           ticketReq = mkTicket person phoneNumber rideInfo filePath riderConfig.kaptureConfig.disposition queue xyneFields
       createTicketResp <- withTryCatch "createTicket:feedback" $ Ticket.createTicket merchant.id merchantOperatingCityId ticketReq
@@ -289,9 +287,7 @@ feedback request personId = do
           xyneExternalId = Nothing,
           xyneBotLabel = Just "RIDE_END_FEEDBACK",
           xyneCustomerRating = Just request.rating,
-          xyneAirportType = xyneFields.airportType,
-          xyneIsScheduled = Just xyneFields.isScheduled,
-          xyneAssignedToEmail = Nothing
+          xyneAirportType = xyneFields.airportType
         }
 
     generateSlackMessage :: Person.Person -> DRide.Ride -> Maybe Text -> Text -> Int -> Maybe Text -> Flow Text

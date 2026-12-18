@@ -149,8 +149,7 @@ driverIssueHandle =
       mbKapturePullTicket = Just (\mId moCityId req -> TT.kapturePullTicket (cast mId) (cast moCityId) req),
       mbUseKaptureAsSourceForOngoingIssues = Just getUseKaptureFlag,
       mbSyncChatOnResolved = Just (getKaptureCallbackFlag (.syncChatOnResolved) True),
-      mbDriverPendingAsInProgress = Just (getKaptureCallbackFlag (.driverPendingAsInProgress) False),
-      mbGetXyneTicketRouting = Nothing
+      mbDriverPendingAsInProgress = Just (getKaptureCallbackFlag (.driverPendingAsInProgress) False)
     }
 
 getUseKaptureFlag :: Id Common.MerchantOperatingCity -> Flow Bool
@@ -224,9 +223,7 @@ mkRide merchantId ride = do
       createdAt = ride.createdAt,
       merchantId = maybe merchantId cast ride.merchantId,
       driverId = cast <$> (Just ride.driverId),
-      airportType = Nothing,
-      isScheduled = Nothing,
-      isSpecialRide = False
+      airportType = Nothing
     }
 
 castMOCityById :: Id Common.MerchantOperatingCity -> Flow (Maybe Common.MerchantOperatingCity)
@@ -269,7 +266,10 @@ castBookingById bookingId =
 castRideByBookingId :: Id Common.Booking -> Id Common.Merchant -> Flow (Maybe Common.Ride)
 castRideByBookingId bookingId merchantId = do
   ride <- runInReplica $ QR.findOneByBookingId (cast bookingId)
-  return $ mkRide merchantId <$> ride
+  return $ fmap castRideMapping ride
+  where
+    castRideMapping ride =
+      Common.Ride (cast ride.id) (ShortId ride.shortId.getShortId) (cast ride.merchantOperatingCityId) ride.createdAt Nothing (maybe merchantId cast ride.merchantId) (cast <$> (Just ride.driverId)) Nothing
 
 castMerchantById :: Id Common.Merchant -> Flow (Maybe Common.Merchant)
 castMerchantById merchantId = do
