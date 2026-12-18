@@ -146,9 +146,7 @@ mkTicket person phoneNumber mediaLinks mbInfo flow disposition queue = do
       xyneExternalId = Nothing,
       xyneBotLabel = Nothing,
       xyneCustomerRating = Nothing,
-      xyneAirportType = Nothing,
-      xyneIsScheduled = Nothing,
-      xyneAssignedToEmail = Nothing
+      xyneAirportType = Nothing
     }
   where
     issueDescription = case flow of

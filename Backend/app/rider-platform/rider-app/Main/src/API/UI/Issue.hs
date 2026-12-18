@@ -47,7 +47,6 @@ import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import qualified Kernel.External.Ticket.Interface.Types as TIT
 import qualified Kernel.External.Ticket.Types as TicketTypes
-import qualified Kernel.External.Ticket.XyneSpaces.Config as Fields
 import Kernel.External.Types (Language)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -62,7 +61,6 @@ import qualified SharedLogic.CallIGMBPP as CallBPP
 import SharedLogic.FRFSUtils
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SpecialRide as SpecialRide
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -156,8 +154,7 @@ customerIssueHandle =
       mbKapturePullTicket = Nothing,
       mbUseKaptureAsSourceForOngoingIssues = Nothing,
       mbSyncChatOnResolved = Nothing,
-      mbDriverPendingAsInProgress = Nothing,
-      mbGetXyneTicketRouting = Just getXyneTicketRouting
+      mbDriverPendingAsInProgress = Nothing
     }
 
 -- | Fetch a MediaFile's bytes directly from S3 (returning the base64 payload
@@ -325,7 +322,6 @@ mkRide merchantId ride = do
     Just moCityId -> return moCityId
     Nothing -> (.id) <$> CQM.getDefaultMerchantOperatingCity (fromMaybe (cast merchantId) ride.merchantId)
   mbBooking <- runInReplica $ QB.findById ride.bookingId
-  let mbAirportType = DFeedback.airportTypeFromSpecialLocationTag (mbBooking >>= (.specialLocationTag))
   pure $
     Common.Ride
       { id = cast ride.id,
@@ -335,9 +331,7 @@ mkRide merchantId ride = do
         createdAt = ride.createdAt,
         merchantId = maybe merchantId cast ride.merchantId,
         driverId = Nothing,
-        airportType = mbAirportType,
-        isScheduled = (.isScheduled) <$> mbBooking,
-        isSpecialRide = maybe False (\booking -> SpecialRide.isSpecialRide (SpecialRide.bookingTripCategory booking) mbAirportType booking.isScheduled) mbBooking
+        airportType = DFeedback.airportTypeFromSpecialLocationTag (mbBooking >>= (.specialLocationTag))
       }
 
 castMOCityById :: Id Common.MerchantOperatingCity -> Flow (Maybe Common.MerchantOperatingCity)
@@ -500,18 +494,6 @@ castUpdateTicket merchantId merchantOperatingCityId = TT.updateTicket (cast merc
 
 castUpdateTicketOnService :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TicketTypes.IssueTicketService -> TIT.UpdateTicketReq -> Flow TIT.UpdateTicketResp
 castUpdateTicketOnService merchantId merchantOperatingCityId = TT.updateTicketOnService (cast merchantId) (cast merchantOperatingCityId)
-
-getXyneTicketRouting :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> Flow Common.XyneTicketRouting
-getXyneTicketRouting merchantId merchantOperatingCityId = do
-  mbCfg <- TT.findXyneSpacesCfg (cast merchantId) (cast merchantOperatingCityId)
-  pure
-    Common.XyneTicketRouting
-      { specialRideChannelId = mbCfg >>= (.specialRideChannelId) >>= nonBlank,
-        autoClosedAssigneeEmail = mbCfg >>= (.autoClosedAssigneeEmail) >>= nonBlank
-      }
-  where
-    -- Xyne rejects the whole ticket when a field is sent blank.
-    nonBlank value = let stripped = T.strip value in if T.null stripped then Nothing else Just stripped
 
 castUpdateTicketStatus :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.UpdateTicketStatusReq -> Flow ()
 castUpdateTicketStatus merchantId merchantOperatingCityId = TT.updateTicketStatus (cast merchantId) (cast merchantOperatingCityId)
