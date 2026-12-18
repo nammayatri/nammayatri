@@ -32,6 +32,8 @@ module Domain.Action.UI.DriverWallet
     getWalletPayoutHistory,
     counterpartyFromRole,
     mkDriverWalletFinanceCtx,
+    referenceTypeToItemName,
+    walletItemNamer,
     isVatMerchant,
   )
 where

@@ -1227,6 +1227,7 @@ TransporterConfig:
       commissionAggregationEnabled: Maybe Bool
       commissionAggregationFrequency: Maybe CommissionAggregationFrequency
       commissionAggregationBatchSize: Maybe Int
+      commissionAggregationFromLedger: Maybe Bool
       invoiceSellerName: Maybe Text
       invoiceSellerAddress: Maybe Text
       invoiceSellerTradeName: Maybe Text
