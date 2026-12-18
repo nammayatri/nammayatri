@@ -795,7 +795,7 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
 
         payoutRequest <- QPR.findByEntity (getId ride.id) Nothing
         let item = (mkRideItem fleetOwnerMap fleetOwnerPersonMap vrcMap (ride, rideDetails, riderDetails, booking, fareDiff, fare, estimatedFare, booking.paymentInstrument, mkBookingStatus now ride)) {payoutRequestId = (.id) <$> payoutRequest}
-        pure [item | matchesPaymentMethod booking, matchesSos ride]
+        pure [item | booking.providerId == merchant.id, booking.merchantOperatingCityId == opCity.id, matchesPaymentMethod booking, matchesSos ride]
       Nothing -> do
         zippedRides <- case mbTo of
           Just toDate | roundToMidnightUTCToDate toDate >= now -> do
@@ -992,7 +992,7 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
             ( \ride -> do
                 rideDetail <- ride.id `HMS.lookup` rideDetailsMap
                 booking <- ride.bookingId `HMS.lookup` bookingsMap
-                guard (matchesPaymentMethod booking && matchesSos ride)
+                guard (booking.merchantOperatingCityId == opCity.id && matchesPaymentMethod booking && matchesSos ride)
                 riderDetail <- booking.riderId >>= (`HMS.lookup` riderDetailsMap)
                 let fareDiff = mkPrice (Just ride.currency) <$> ride.fare - Just booking.estimatedFare
                     fare = mkPrice (Just ride.currency) <$> ride.fare
@@ -1099,15 +1099,17 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
         Just did | ride.driverId.getId /= did -> throwError $ InvalidRequest "Ride not found for driver"
         _ -> pure ()
       rideDetails <- findOneWithKV [Se.Is BeamRD.id $ Se.Eq $ getId ride.id] >>= fromMaybeM (RideNotFound $ "for ride id: " <> ride.id.getId)
-      pure $ mkRideItemV2 <$> [(rideShortId, ride.id, ride.createdAt, rideDetails.driverName, rideDetails.driverNumber, ride.status)]
+      pure $ mkRideItemV2 <$> [(rideShortId, ride.id, ride.createdAt, rideDetails.driverName, rideDetails.driverNumber, ride.status) | ride.merchantOperatingCityId == opCity.id]
     Nothing -> do
       zippedRides <-
         case (mbDriverPhoneDBHash, mbCustomerPhoneDBHash) of
+          (Just _driverPhoneDBHash, _) | isNothing mbDriver -> pure []
           (Just _driverPhoneDBHash, _) -> do
             rides <-
               findAllWithOptionsKV
                 [ Se.And
-                    ( [Se.Is BeamR.status $ Se.Eq (fromJust mbRideStatus) | isJust mbRideStatus]
+                    ( [Se.Is BeamR.merchantOperatingCityId $ Se.Eq $ Just opCity.id.getId]
+                        <> [Se.Is BeamR.status $ Se.Eq (fromJust mbRideStatus) | isJust mbRideStatus]
                         <> [Se.Is BeamR.createdAt $ Se.GreaterThanOrEq $ (roundToMidnightUTC $ fromJust mbFrom) | isJust mbFrom]
                         <> [Se.Is BeamR.createdAt $ Se.LessThanOrEq $ (roundToMidnightUTCToDate $ fromJust mbTo) | isJust mbTo]
                         <> [Se.Is BeamR.driverId $ Se.Eq $ fromJust mbDriverId | isJust mbDriverId]
@@ -1225,6 +1227,7 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
             ( \ride -> do
                 rideDetail <- ride.id `HMS.lookup` rideDetailsMap
                 booking <- ride.bookingId `HMS.lookup` bookingsMap
+                guard (ride.merchantOperatingCityId == opCity.id)
                 _riderDetail <- booking.riderId >>= (`HMS.lookup` riderDetailsMap)
                 Just (mkRideItemV2 (ride.shortId, ride.id, ride.createdAt, rideDetail.driverName, rideDetail.driverNumber, ride.status))
             )
