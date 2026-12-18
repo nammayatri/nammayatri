@@ -293,7 +293,6 @@ instance ToTType' BeamIR.IssueReport IssueReport where
         BeamIR.ticketId = ticketId,
         BeamIR.additionalTicketIds = additionalTicketIds,
         BeamIR.ticketDisplayId = ticketDisplayId,
-        BeamIR.xyneChannelId = xyneChannelId,
         BeamIR.createdAt = T.utcToLocalTime T.utc createdAt,
         BeamIR.updatedAt = T.utcToLocalTime T.utc updatedAt,
         BeamIR.chats = chats,

@@ -586,8 +586,8 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
     toXyneInboundReqs issue = do
       mbCategory <- maybe (pure Nothing) (`CQIC.findById` identifier) issue.categoryId
       defaultChannelId <- resolveDefaultChannelId issue
-      let channelId = fromMaybe defaultChannelId (DUI.issueXyneChannelId issue mbCategory)
-          subject = maybe issue.description (.category) mbCategory
+      channelId <- fromMaybe defaultChannelId <$> DUI.resolveXyneChannelId issueHandle issue mbCategory
+      let subject = maybe issue.description (.category) mbCategory
       chatMessages <- QCM.findChatMessagesAfter issue.id Nothing Nothing
       liveReqs <- forM chatMessages $ \chatMessage -> do
         item <- DUI.toChatMessageItem identifier chatMessage

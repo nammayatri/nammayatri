@@ -39,10 +39,6 @@ data IssueReport = IssueReport
     -- | Xyne's human-facing ticket number (\"NY-…\"), whichever of 'ticketId'
     -- or 'additionalTicketIds' holds the Xyne ticket.
     ticketDisplayId :: Maybe Text,
-    -- | Xyne channel picked when the issue was created, when it is not its
-    -- category's (a special ride channel). Chat, status and the issues feed
-    -- reuse it, so a thread stays in the channel it was opened in.
-    xyneChannelId :: Maybe Text,
     chats :: [Chat],
     merchantId :: Maybe (Id Merchant),
     becknIssueId :: Maybe Text,
