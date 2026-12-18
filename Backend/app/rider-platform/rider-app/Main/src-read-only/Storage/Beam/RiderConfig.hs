@@ -167,6 +167,7 @@ data RiderConfigT f = RiderConfigT
     merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
     metricsBlacklistPatterns :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     metroBookingAllowed :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    metroBusinessHoursEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     metroFareCachingAllowed :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     metroTicketAllowed :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     minDistanceBetweenStops :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),

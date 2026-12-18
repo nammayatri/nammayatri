@@ -1213,6 +1213,7 @@ data MultimodalError
   | BusBlocked Text -- vehicleNumber
   | BusBlockNotAllowed Text -- personId
   | BusBlockLimitExceeded Int -- maxLimit
+  | MetroBookingOutsideBusinessHours Text Text -- restrictionStartTime, restrictionEndTime
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''MultimodalError
@@ -1241,6 +1242,7 @@ instance IsBaseError MultimodalError where
     BusBlocked vehicleNumber -> Just $ "Bus " <> vehicleNumber <> " is currently blocked by checker"
     BusBlockNotAllowed personId -> Just $ "Person " <> personId <> " is not allowed to block or unblock buses."
     BusBlockLimitExceeded maxLimit -> Just $ "Bus block limit reached: a person can block at most " <> show maxLimit <> " buses."
+    MetroBookingOutsideBusinessHours startTime endTime -> Just $ "Metro ticket booking is not available between " <> startTime <> " and " <> endTime
 
 instance IsHTTPError MultimodalError where
   toErrorCode = \case
@@ -1266,6 +1268,7 @@ instance IsHTTPError MultimodalError where
     BusBlocked _ -> "BUS_BLOCKED"
     BusBlockNotAllowed _ -> "BUS_BLOCK_NOT_ALLOWED"
     BusBlockLimitExceeded _ -> "BUS_BLOCK_LIMIT_EXCEEDED"
+    MetroBookingOutsideBusinessHours _ _ -> "METRO_BOOKING_OUTSIDE_BUSINESS_HOURS"
 
   toHttpCode = \case
     InvalidStationChange _ _ -> E400
@@ -1290,6 +1293,7 @@ instance IsHTTPError MultimodalError where
     BusBlocked _ -> E403
     BusBlockNotAllowed _ -> E403
     BusBlockLimitExceeded _ -> E403
+    MetroBookingOutsideBusinessHours _ _ -> E400
 
 instance IsAPIError MultimodalError
 

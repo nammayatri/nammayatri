@@ -170,6 +170,7 @@ data RiderConfig = RiderConfig
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
     metricsBlacklistPatterns :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     metroBookingAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    metroBusinessHoursEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     metroFareCachingAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     metroTicketAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     minDistanceBetweenStops :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
