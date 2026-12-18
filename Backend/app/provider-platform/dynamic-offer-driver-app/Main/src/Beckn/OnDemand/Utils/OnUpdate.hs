@@ -53,7 +53,7 @@ showPaymentCollectedBy = show . maybe OnUpdate.BPP (Common.castDPaymentCollector
 mkRideCompletedQuote :: MonadFlow m => Utils.IsValueAddNP -> DRide.Ride -> DFParams.FareParameters -> m Spec.Quotation
 mkRideCompletedQuote isValueAddNP ride fareParams = do
   fare' <- ride.fare & fromMaybeM (InternalError "Ride fare is not present in RideCompletedReq ride.")
-  let fare = moneyToText fare'
+  let fare = highPrecMoneyToText fare'
   let currency = show ride.currency
       price =
         Spec.Price
@@ -78,12 +78,10 @@ mkRideCompletedQuote isValueAddNP ride fareParams = do
         quotationTtl = Nothing
       }
   where
-    moneyToText = highPrecMoneyToText . roundAmountByCurrency ride.currency
-
     mkPrice' currency val =
       Spec.Price
         { priceCurrency = Just currency,
-          priceValue = Just $ moneyToText val,
+          priceValue = Just $ highPrecMoneyToText val,
           priceComputedValue = Nothing,
           priceMaximumValue = Nothing,
           priceMinimumValue = Nothing,
@@ -108,7 +106,7 @@ mkRideCompletedQuote isValueAddNP ride fareParams = do
               Just $
                 Spec.Price
                   { priceCurrency = Just currency,
-                    priceValue = Just $ moneyToText tipAmt,
+                    priceValue = Just $ highPrecMoneyToText tipAmt,
                     priceComputedValue = Nothing,
                     priceMaximumValue = Nothing,
                     priceMinimumValue = Nothing,

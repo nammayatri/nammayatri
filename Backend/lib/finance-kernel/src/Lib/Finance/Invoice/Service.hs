@@ -256,9 +256,9 @@ createInvoiceWithLayout layout input entryIds = do
   -- subtotal: excludes external charges (toll, parking) and tax line items
   -- totalAmount: sum of all line items (what rider pays)
   let lineItemsJson = Aeson.toJSON input.lineItems
-      totalAmount = roundAmountByCurrency input.currency $ sum $ map (.lineTotal) input.lineItems
-      externalTotal = roundAmountByCurrency input.currency $ sum $ map (.lineTotal) $ filter (.isExternalCharge) input.lineItems
-      taxTotal = roundAmountByCurrency input.currency $ sum $ map (.lineTotal) $ filter (\li -> not li.isExternalCharge && li.itemType == Just Tax) input.lineItems
+      totalAmount = sum $ map (.lineTotal) input.lineItems
+      externalTotal = sum $ map (.lineTotal) $ filter (.isExternalCharge) input.lineItems
+      taxTotal = sum $ map (.lineTotal) $ filter (\li -> not li.isExternalCharge && li.itemType == Just Tax) input.lineItems
       subtotal = totalAmount - externalTotal - taxTotal
       issuedToGstin = if input.isVat then Nothing else input.gstinOfParty
       -- Frozen invoice JSON snapshot (system-comms / ONDC / audit), built from the same
