@@ -188,6 +188,7 @@ data RiderConfig = RiderConfig
     nearbyBusRadiusBucketStep :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     nearbyBusSearchRadius :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     nearbyDriverSearchRadius :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    nearestWaypointsWaitMs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     noOfRideRequestsConfig :: Kernel.Prelude.Int,
     nonAllowedOverrideFleetNoServiceTiers :: Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType],
     nyRegularExecutionTimeOffsetMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

@@ -14,6 +14,7 @@
 
 module Domain.Action.UI.Serviceability
   ( checkServiceability,
+    checkServiceabilityWithConfig,
     checkDestinationServiceability,
     getNearestOperatingAndCurrentCity,
     ServiceabilityRes (..),
@@ -25,6 +26,7 @@ module Domain.Action.UI.Serviceability
   )
 where
 
+import API.Types.UI.NearestRoad (NearestRoadWaypoint)
 import API.UI.HotSpot
 import Data.List (sortBy)
 import Data.Ord
@@ -83,7 +85,9 @@ data ServiceabilityRes = ServiceabilityRes
     isMetroServiceable :: Maybe Bool, -- deprecated
     isSubwayServiceable :: Maybe Bool, -- deprecated
     ptRestrictedHours :: Maybe PTRestrictedHours,
-    enforceTollRoute :: Maybe Bool
+    enforceTollRoute :: Maybe Bool,
+    -- | Nearest road points to the location; only when the origin request asks for them.
+    waypoints :: Maybe [NearestRoadWaypoint]
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON, ToSchema)
 
@@ -99,7 +103,24 @@ checkServiceability ::
   Bool ->
   Bool ->
   m ServiceabilityRes
-checkServiceability settingAccessor (personId, merchantId) location shouldUpdatePerson isOrigin = do
+checkServiceability settingAccessor personAndMerchant location shouldUpdatePerson isOrigin =
+  fst <$> checkServiceabilityWithConfig settingAccessor personAndMerchant location shouldUpdatePerson isOrigin
+
+-- | 'checkServiceability', also returning the RiderConfig it read for the person's (updated) city,
+-- when the location is serviceable.
+checkServiceabilityWithConfig ::
+  ( CacheFlow m r,
+    EsqDBReplicaFlow m r,
+    MonadFlow m,
+    EsqDBFlow m r
+  ) =>
+  (GeofencingConfig -> GeoRestriction) ->
+  (Id Person.Person, Id Merchant.Merchant) ->
+  LatLong ->
+  Bool ->
+  Bool ->
+  m (ServiceabilityRes, Maybe Fields.RiderConfig)
+checkServiceabilityWithConfig settingAccessor (personId, merchantId) location shouldUpdatePerson isOrigin = do
   DHotSpot.HotSpotResponse {..} <- getHotspot location merchantId
   mbNearestOpAndCurrentCity <- getNearestOperatingAndCurrentCity' settingAccessor (personId, merchantId) shouldUpdatePerson location
   person <- CQP.findCityInfoById personId >>= fromMaybeM (PersonNotFound personId.getId)
@@ -132,34 +153,40 @@ checkServiceability settingAccessor (personId, merchantId) location shouldUpdate
                     }
               }
       return
-        ServiceabilityRes
-          { serviceable = True,
-            currentCity = Just currentCity.city,
-            state = Just currentCity.state,
-            specialLocation = filteredSpecialLocationBody,
-            geoJson = (.geoJson) =<< filteredSpecialLocationBody,
-            isMetroServiceable = Just (not isOutsideMetroBusinessHours),
-            isSubwayServiceable = Just (not isOutsideSubwayBusinessHours),
-            ptRestrictedHours = Just ptRestrictedHours,
-            enforceTollRoute = if isOrigin then filteredSpecialLocationBody >>= (.enforceTollRoute) else Nothing,
-            ..
-          }
+        ( ServiceabilityRes
+            { serviceable = True,
+              currentCity = Just currentCity.city,
+              state = Just currentCity.state,
+              specialLocation = filteredSpecialLocationBody,
+              geoJson = (.geoJson) =<< filteredSpecialLocationBody,
+              isMetroServiceable = Just (not isOutsideMetroBusinessHours),
+              isSubwayServiceable = Just (not isOutsideSubwayBusinessHours),
+              ptRestrictedHours = Just ptRestrictedHours,
+              enforceTollRoute = if isOrigin then filteredSpecialLocationBody >>= (.enforceTollRoute) else Nothing,
+              waypoints = Nothing,
+              ..
+            },
+          Just riderConfig
+        )
     Nothing ->
       return
-        ServiceabilityRes
-          { city = Nothing,
-            cityName = Nothing,
-            currentCity = Nothing,
-            state = Nothing,
-            serviceable = False,
-            specialLocation = Nothing,
-            geoJson = Nothing,
-            isMetroServiceable = Nothing,
-            isSubwayServiceable = Nothing,
-            ptRestrictedHours = Nothing,
-            enforceTollRoute = Nothing,
-            ..
-          }
+        ( ServiceabilityRes
+            { city = Nothing,
+              cityName = Nothing,
+              currentCity = Nothing,
+              state = Nothing,
+              serviceable = False,
+              specialLocation = Nothing,
+              geoJson = Nothing,
+              isMetroServiceable = Nothing,
+              isSubwayServiceable = Nothing,
+              ptRestrictedHours = Nothing,
+              enforceTollRoute = Nothing,
+              waypoints = Nothing,
+              ..
+            },
+          Nothing
+        )
 
 checkDestinationServiceability ::
   ( CacheFlow m r,
