@@ -537,10 +537,10 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
     FinalisedRideFare {baseFareParams, discountAmount, offerDiscountResp, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
       withTimeAPI "endRide" "finaliseRideFare" $ finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
     let finalCancellationDuesCommission = Fare.calculateCancellationDuesCommission booking.cancellationDuesCommission baseFareParams
-    -- SHADOW MODE: the legacy ladder above did the billing; this evaluates the
-    -- unified decision core on the same inputs, persists its reason on the
-    -- ride, and logs/counts divergence. See RecomputeDecision module header.
-    mbRecomputeDecision <- shadowRecomputeDecision req booking ride mbOdometer pickupDropOutsideOfThreshold distanceCalculationFailed mbShadowApprox chargeableDistance tripEndPoint thresholdConfig mbFarePolicy now
+    -- SHADOW MODE: the legacy ladder above did the billing; the unified decision core is evaluated on the
+    -- same inputs after the ride is saved (see below), so the driver does not wait for it. Only this flag
+    -- is read now, because ending the ride clears it. See RecomputeDecision module header.
+    shadowPassedThroughDrop <- either (const False) id <$> withTryCatch "shadowPassedThroughDrop" (LocUpd.isPassedThroughDrop ride.driverId)
     let finalFareWithPaymentCharge = chargeRes.adjustedFare
         mbPaymentCharge = chargeRes.paymentCharge
         mbPaymentChargeBearer = chargeRes.paymentChargeBearer
@@ -568,8 +568,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                DRide.paymentCharge = mbPaymentCharge,
                DRide.paymentChargeBearer = mbPaymentChargeBearer,
                DRide.discountAmount = discountAmount,
-               DRide.offerDriverMessages = mbOfferDriverMessages,
-               DRide.recomputeReason = (\d -> RD.mkShadowRecordText d chargeableDistance) <$> mbRecomputeDecision
+               DRide.offerDriverMessages = mbOfferDriverMessages
               }
     let mbDriverFromReq = case req of
           DriverReq driverReq -> Just driverReq.requestor
@@ -637,6 +636,11 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
     let mbPaymentMethodInfo = DMPM.mkPaymentMethodInfo <$> mbPaymentMethod
     fork "endRide->notifyCompleteToBAP" $ withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
     awaitAll [clearEditDestinationWayAndSnappedPointsFork, endRideTransactionFork, clearInterpolatedPointsFork, clearReachedStopLocationsFork]
+
+    -- endRideTransaction rewrites the whole ride row, so the shadow result is saved only after it finished.
+    fork "endRide->shadowRecompute" $ do
+      mbRecomputeDecision <- shadowRecomputeDecision req booking ride mbOdometer pickupDropOutsideOfThreshold distanceCalculationFailed mbShadowApprox chargeableDistance tripEndPoint thresholdConfig mbFarePolicy now shadowPassedThroughDrop
+      whenJust mbRecomputeDecision $ \d -> QRide.updateRecomputeReason rideOld.id (RD.mkShadowRecordText d chargeableDistance)
 
     whenJust (booking.area >>= SL.dropSpecialZoneIdFromArea) $ \slIdText ->
       fork "endRide -> airport drop queue priority" $ do
@@ -1043,8 +1047,10 @@ shadowRecomputeDecision ::
   DTConf.TransporterConfig ->
   Maybe DFP.FullFarePolicy ->
   UTCTime ->
+  -- | Whether the driver passed through the drop, read before the ride's Redis keys are cleared.
+  Bool ->
   m (Maybe RD.RecomputeDecision)
-shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistanceCalcFailed mbApproxUsed billedDistance tripEndPoint thresholdConfig mbFarePolicy now = do
+shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistanceCalcFailed mbApproxUsed billedDistance tripEndPoint thresholdConfig mbFarePolicy now passedThroughDrop = do
   res <- withTryCatch "recomputeDecisionShadow" $ do
     let requestSource = case req of
           DriverReq _ -> RD.DriverSource
@@ -1055,7 +1061,6 @@ shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistan
     if requestSource /= RD.CronJobSource && not isOdometerBilled && isNothing mbPickupDropOutside
       then pure Nothing
       else do
-        passedThroughDrop <- LocUpd.isPassedThroughDrop ride.driverId
         dropOutside <- isDropOutsideOfThreshold booking tripEndPoint thresholdConfig
         -- Post-increment budget values, matching what the legacy
         -- checkExtraKmsThreshold compared against; absent daily key means the

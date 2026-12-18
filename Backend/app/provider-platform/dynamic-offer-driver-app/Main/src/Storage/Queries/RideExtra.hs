@@ -346,6 +346,15 @@ updateUiDistanceCalculation rideId dist1 dist2 = do
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
+updateRecomputeReason :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Text -> m ()
+updateRecomputeReason rideId reason = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.recomputeReason (Just reason),
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
 updateDriverDeviatedFromRoute :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Bool -> m ()
 updateDriverDeviatedFromRoute rideId deviation = do
   now <- getCurrentTime
