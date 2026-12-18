@@ -43,7 +43,6 @@ data IssueReportT f = IssueReportT
     -- merchant only writes to a single ticket provider.
     additionalTicketIds :: B.C f (Maybe Text),
     ticketDisplayId :: B.C f (Maybe Text),
-    xyneChannelId :: B.C f (Maybe Text),
     createdAt :: B.C f Time.LocalTime,
     updatedAt :: B.C f Time.LocalTime,
     chats :: B.C f [Domain.Chat],
