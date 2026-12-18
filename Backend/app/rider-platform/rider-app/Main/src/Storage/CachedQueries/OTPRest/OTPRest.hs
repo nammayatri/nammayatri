@@ -304,7 +304,7 @@ getRouteStopMappingByStopCodes ::
   IntegratedBPPConfig ->
   [Text] ->
   m [RouteStopMapping]
-getRouteStopMappingByStopCodes integratedBPPConfig stopCodes = do
+getRouteStopMappingByStopCodes integratedBPPConfig stopCodes = IM.withInMemCache ["RSMByStopCodes", show stopCodes, integratedBPPConfig.id.getId] 3600 $ do
   baseUrl <- MM.getOTPRestServiceReq integratedBPPConfig.merchantId integratedBPPConfig.merchantOperatingCityId
   routeStopMapping' <- Flow.postRouteStopMappingByStopCodes baseUrl integratedBPPConfig.feedKey stopCodes
   logDebug $ "routeStopMapping from rest api: " <> show routeStopMapping'
