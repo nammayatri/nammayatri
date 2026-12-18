@@ -65,9 +65,11 @@ findFareBreakupByBookingIdAndDescription bookingId description createdAt = do
           (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fareBreakupTTable)
   return $ listToMaybe fareBreakup
 
--- | Every breakup row for a booking. Used where the caller cannot enumerate the
---   descriptions up front -- a gate fee item's title carries an operator-configured
---   name, so it can only be recognised by its prefix after the fact.
+-- | Gets all fare rows of a booking in one query. The caller selects the items.
+--   The app now writes fares to fare_breakup_info (SharedLogic.FareBreakupInfo).
+--   Read fare_breakup_info first. Use this table only if fare_breakup_info has no row.
+--   This query has no time limit. A confirmed destination edit writes the fare
+--   rows of the booking again (Domain.Action.Beckn.OnUpdate, OUValidatedEditDestConfirmUpdateReq).
 findFareBreakupsByBookingId ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Id DB.Booking ->
