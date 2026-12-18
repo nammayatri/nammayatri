@@ -45,6 +45,8 @@ import qualified Domain.Types.PlatformFeeSlab as Fields
 import Domain.Types.SubscriptionConfig
 import qualified Domain.Types.SubscriptionConfig as SubsConfig
 import qualified Domain.Types.SubscriptionPurchase as DSP
+import Domain.Types.TranslationKey (TranslatedText, translatedTextWithFallback)
+import Domain.Types.TranslationKeys (TranslationKey (PlanSlab_BandName))
 import Domain.Types.TransporterConfig (TransporterConfig)
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DVC
@@ -88,6 +90,7 @@ import qualified Storage.CachedQueries.PlanExtra as QPDE
 import qualified Storage.CachedQueries.PlanTranslation as CQPTD
 import qualified Storage.CachedQueries.PlatformFeeSlab as CQPlatformFeeSlab
 import qualified Storage.CachedQueries.SubscriptionConfig as CQSC
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.ConditionalCharges as QConditionalCharges
 import Storage.Queries.DriverFee as QDF
@@ -148,8 +151,23 @@ data PlanEntity = PlanEntity
     mahilaShaktiRideSubscription :: Maybe HighPrecMoney,
     remainingPlanCreditLimit :: Maybe HighPrecMoney,
     planBaseAmount :: HighPrecMoney,
+    slabConfig :: Maybe PlanSlabEntity,
     -- | Payments and dues live on the Wallet page (the subscription is collected from the wallet).
     isSubscriptionWalletManaged :: Maybe Bool
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+data PlanSlabEntity = PlanSlabEntity
+  { dimension :: PlanSlabDimension,
+    bands :: [PlanSlabBandEntity]
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+data PlanSlabBandEntity = PlanSlabBandEntity
+  { minValue :: Double,
+    maxValue :: Maybe Double,
+    amount :: HighPrecMoney,
+    bandName :: Maybe TranslatedText
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -1487,6 +1505,11 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
   let driverTierAirportCharges =
         airportRideSubscriptionByTier <&> \tierCharges ->
           maybe tierCharges (\tiers -> filter (\c -> c.serviceTier `elem` tiers) tierCharges) mbDriverServiceTiers
+  slabEntity <- forM plan.slabConfig $ \config -> do
+    bands <- forM config.bands $ \band -> do
+      bandName <- forM band.bandName $ \englishName -> translatedTextWithFallback englishName <$> CQTranslations.findTextByKey (Just plan.merchantOpCityId) (fromMaybe ENGLISH driver.language) (PlanSlab_BandName englishName)
+      pure PlanSlabBandEntity {minValue = band.minValue, maxValue = band.maxValue, amount = band.amount, bandName}
+    pure PlanSlabEntity {dimension = config.dimension, bands}
   return
     PlanEntity
       { id = plan.id.getId,
@@ -1505,6 +1528,7 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
         coinEntity = CoinEntity <$> coinDiscountUpto <*> (PriceAPIEntity <$> coinDiscountUpto <*> pure currency),
         remainingPlanCreditLimit = Nothing,
         planBaseAmount = getPlanAmount plan.planBaseAmount,
+        slabConfig = slabEntity,
         airportRideSubscriptionByTier = driverTierAirportCharges,
         isSubscriptionWalletManaged = Just (serviceNameParam == YATRI_SUBSCRIPTION && walletSubscriptionCity),
         ..

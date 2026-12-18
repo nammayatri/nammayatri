@@ -50,6 +50,7 @@ data Plan = Plan
     registrationAmount :: Kernel.Types.Common.HighPrecMoney,
     serviceName :: Domain.Types.Extra.Plan.ServiceNames,
     sgstPercentage :: Kernel.Types.Common.HighPrecMoney,
+    slabConfig :: Kernel.Prelude.Maybe Domain.Types.Plan.PlanSlabConfig,
     subscribedFlagToggleAllowed :: Kernel.Prelude.Bool,
     validityInDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory,
@@ -58,35 +59,70 @@ data Plan = Plan
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data BasedOnEntity = RIDE | NONE | VEHICLE | VEHICLE_AND_RIDE deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data BasedOnEntity
+  = RIDE
+  | NONE
+  | VEHICLE
+  | VEHICLE_AND_RIDE
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
-data BillingType = PREPAID | POSTPAID deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data BillingType
+  = PREPAID
+  | POSTPAID
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
-data Frequency = DAILY | WEEKLY | MONTHLY | FLEXIBLE deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data Frequency
+  = DAILY
+  | WEEKLY
+  | MONTHLY
+  | FLEXIBLE
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
-data PaymentMode = MANUAL | AUTOPAY deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data PaymentMode
+  = MANUAL
+  | AUTOPAY
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
-data PlanType = DEFAULT | SUBSCRIPTION deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data PlanSlabBand = PlanSlabBand
+  { amount :: Kernel.Types.Common.HighPrecMoney,
+    bandName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    maxValue :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    minValue :: Kernel.Prelude.Double
+  }
+  deriving (Generic, (Eq), (Show), (ToJSON), (FromJSON), (ToSchema))
+
+data PlanSlabConfig = PlanSlabConfig {bands :: [Domain.Types.Plan.PlanSlabBand], dimension :: Domain.Types.Plan.PlanSlabDimension}
+  deriving (Generic, (Eq), (Show), (ToJSON), (FromJSON), (ToSchema))
+
+data PlanSlabDimension
+  = RIDE_DISTANCE
+  | RIDE_DURATION
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
+
+data PlanType
+  = DEFAULT
+  | SUBSCRIPTION
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
 data ServiceTierRideSubscription = ServiceTierRideSubscription {amount :: Kernel.Types.Common.HighPrecMoney, serviceTier :: Domain.Types.Common.ServiceTierType, serviceTierName :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
-  deriving (Generic, Eq, Show, ToJSON, FromJSON, ToSchema)
+  deriving (Generic, (Eq), (Show), (ToJSON), (FromJSON), (ToSchema))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''PaymentMode)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''PaymentMode))
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum ''PaymentMode)
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''PaymentMode))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''Frequency)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''Frequency))
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum ''Frequency)
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''Frequency))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''PlanType)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''PlanType))
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum ''PlanType)
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''PlanType))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''BasedOnEntity)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''BasedOnEntity))
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum ''BasedOnEntity)
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''BasedOnEntity))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''BillingType)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''BillingType))
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum ''BillingType)
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''BillingType))

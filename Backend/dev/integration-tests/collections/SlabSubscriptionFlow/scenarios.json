@@ -1,0 +1,602 @@
+[
+  {
+    "id": "D1",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1000000,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1000000,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 1,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 1.5
+  },
+  {
+    "id": "D2",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 1,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 2.5
+  },
+  {
+    "id": "D3",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 3,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 7.5
+  },
+  {
+    "id": "D4",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 1,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 3,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 5.0
+  },
+  {
+    "id": "D5",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 4,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 3,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 4.0
+  },
+  {
+    "id": "D6",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": null,
+      "fleet": false
+    },
+    "rides_a": 3,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 6.0
+  },
+  {
+    "id": "T1",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DURATION",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 86400,
+            "amount": 1.0,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 86400,
+            "maxValue": null,
+            "amount": 3.0,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 1,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 1.0
+  },
+  {
+    "id": "T2",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DURATION",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.0,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 3.0,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 1,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 3.0
+  },
+  {
+    "id": "T3",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DURATION",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.0,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 3.0,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 2,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 6.0
+  },
+  {
+    "id": "T4",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": null,
+      "fleet": false
+    },
+    "rides_a": 2,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 4.0
+  },
+  {
+    "id": "S1",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": null,
+      "fleet": false
+    },
+    "rides_a": 2,
+    "plan_b": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_b": 1,
+    "expected_fee": 6.5
+  },
+  {
+    "id": "S2",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 2,
+    "plan_b": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": null,
+      "fleet": false
+    },
+    "rides_b": 1,
+    "expected_fee": 6.0
+  },
+  {
+    "id": "S3",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "DAILY_10.0",
+      "max": 50,
+      "free": 0,
+      "slab": null,
+      "fleet": false
+    },
+    "rides_a": 2,
+    "plan_b": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DURATION",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.0,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 3.0,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_b": 1,
+    "expected_fee": 7.0
+  },
+  {
+    "id": "S4",
+    "collection": "02-SlabRideScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DURATION",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.0,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 3.0,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 1,
+    "plan_b": {
+      "base": "DAILY_10.0",
+      "max": 50,
+      "free": 0,
+      "slab": null,
+      "fleet": false
+    },
+    "rides_b": 1,
+    "expected_fee": 10.0
+  },
+  {
+    "id": "F1",
+    "collection": "03-FleetSlabScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": true
+    },
+    "rides_a": 2,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 5.0
+  },
+  {
+    "id": "F4",
+    "collection": "03-FleetSlabScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 4,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.5,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 2.5,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": true
+    },
+    "rides_a": 3,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 4.0
+  },
+  {
+    "id": "F2",
+    "collection": "03-FleetSlabScenario.json",
+    "env": "Local_BF_Helsinki",
+    "plan_a": {
+      "base": "PERRIDE_2.0",
+      "max": 50,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DURATION",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 1.0,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 3.0,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": true
+    },
+    "rides_a": 2,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 6.0
+  },
+  {
+    "id": "B1",
+    "collection": "04-IndiaSlabScenario.json",
+    "env": "Local_NY_Bangalore",
+    "plan_a": {
+      "base": "PERRIDE_20.0",
+      "max": 200,
+      "free": 0,
+      "slab": null,
+      "fleet": false
+    },
+    "rides_a": 3,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 60
+  },
+  {
+    "id": "B2",
+    "collection": "04-IndiaSlabScenario.json",
+    "env": "Local_NY_Bangalore",
+    "plan_a": {
+      "base": "DAILY_25.0",
+      "max": 200,
+      "free": 0,
+      "slab": null,
+      "fleet": false
+    },
+    "rides_a": 3,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 25
+  },
+  {
+    "id": "B3",
+    "collection": "04-IndiaSlabScenario.json",
+    "env": "Local_NY_Bangalore",
+    "plan_a": {
+      "base": "PERRIDE_20.0",
+      "max": 200,
+      "free": 0,
+      "slab": {
+        "dimension": "RIDE_DISTANCE",
+        "bands": [
+          {
+            "minValue": 0,
+            "maxValue": 1,
+            "amount": 10,
+            "bandName": "Standard"
+          },
+          {
+            "minValue": 1,
+            "maxValue": null,
+            "amount": 25,
+            "bandName": "Premium"
+          }
+        ]
+      },
+      "fleet": false
+    },
+    "rides_a": 2,
+    "plan_b": null,
+    "rides_b": 0,
+    "expected_fee": 50
+  }
+]

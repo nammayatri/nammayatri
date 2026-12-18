@@ -127,6 +127,7 @@ import qualified Data.Text.Encoding as TEnc
 import Data.Text.Encoding.Error (lenientDecode)
 import Data.Time (DayOfWeek (..))
 import qualified Data.Vector as V
+import qualified Domain.Action.Dashboard.Management.PlanManagement as DPlanManagement
 import qualified Domain.Action.UI.MerchantServiceConfig as DMSC
 import qualified Domain.Action.UI.Ride as DRideUI
 import Domain.Action.UI.Ride.EndRide.Internal (setDriverFeeCalcJobCache)
@@ -5028,6 +5029,7 @@ postMerchantConfigUpsertPlanAndConfigSubscription merchantShortId city req = do
                 clearSubscriptionConfigCacheForCity resolvedMerchantOpCityId scToCreate.serviceName
             (Common.CREATE_CONFIG, Common.PLAN) -> runWithDecodeToType config tableName False $ \(plan :: Plan.Plan) -> do
               let planToCreate = withResolvedPlanIds plan
+              DPlanManagement.validatePlanSlabConfig planToCreate
               QPlan.create planToCreate
               CQPlan.clearPlanCacheForPlan planToCreate
             (Common.CREATE_CONFIG, Common.PLAN_TRANSLATION) -> runWithDecodeToType config tableName False $ \(val :: [PlanTrans.PlanTranslation]) -> do
@@ -5047,6 +5049,7 @@ postMerchantConfigUpsertPlanAndConfigSubscription merchantShortId city req = do
                     clearSubscriptionConfigCacheForCity resolvedMerchantOpCityId scToUpdate.serviceName
             (Common.UPDATE_CONFIG, Common.PLAN) -> runWithDecodeToType config tableName False $ \(plan :: Plan.Plan) -> do
               let planToUpdate = withResolvedPlanIds plan
+              DPlanManagement.validatePlanSlabConfig planToUpdate
               mbOldPlan <- QPlan.findByPrimaryKey planToUpdate.id
               QPlanE.updateByPrimaryKeyP planToUpdate
               whenJust mbOldPlan CQPlan.clearPlanCacheForPlan

@@ -1,0 +1,1219 @@
+{
+  "info": {
+    "name": "Slab Subscription - Plan Validation",
+    "description": "Plan create (planManagement/create) and edit (upsertPlanAndConfig) with valid and invalid slab configs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "exec": [
+          "(function () {",
+          "  var envType = pm.environment.get('envType') || 'Local';",
+          "  if (envType === 'Local') return;",
+          "  var raw = (pm.request && pm.request.url && pm.request.url.toString()) || '';",
+          "  if (raw.indexOf('mockServerUrl') !== -1) { pm.execution.skipRequest(); }",
+          "})();",
+          "if (!pm.collectionVariables.get('_run_id')) {",
+          "  var prefix = pm.environment.get('phone_prefix') || '9';",
+          "  var digits = function (n) { var s = ''; for (var i = 0; i < n; i++) { s += Math.floor(Math.random() * 10); } return s; };",
+          "  var letters = function (n) { var s = ''; for (var i = 0; i < n; i++) { s += String.fromCharCode(65 + Math.floor(Math.random() * 26)); } return s; };",
+          "  var len = Number(pm.environment.get('phone_length') || 10);",
+          "  pm.collectionVariables.set('_run_id', String(Date.now()));",
+          "  pm.collectionVariables.set('_test_driver_number', prefix + digits(len - prefix.length));",
+          "  pm.collectionVariables.set('_test_rider_number', prefix + digits(len - prefix.length));",
+          "  pm.collectionVariables.set('_test_reg_no', (pm.environment.get('reg_prefix') || '') + letters(3) + digits(3));",
+          "  pm.collectionVariables.set('_acc', JSON.stringify({ perRide: 0, perRideCount: 0, dailyRides: 0, total: 0 }));",
+          "}"
+        ],
+        "type": "text/javascript"
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "V1 Create Plan With Distance Slab",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('_v1_id', pm.response.json().planId);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V1 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": \"Standard_{{_run_id}}\"}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": \"Premium_{{_run_id}}\"}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V3 Create Plan Without Slab",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('_v3_id', pm.response.json().planId);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V3 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V2 List Plans",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var plans = pm.response.json().plans || [];",
+              "var v1 = plans.find(function (p) { return p.id === pm.collectionVariables.get('_v1_id'); });",
+              "var v3 = plans.find(function (p) { return p.id === pm.collectionVariables.get('_v3_id'); });",
+              "pm.test('V2: slab config is returned as sent', function () {",
+              "  var run = pm.collectionVariables.get('_run_id');",
+              "  pm.expect(v1.slabConfig).to.eql({ dimension: 'RIDE_DISTANCE', bands: [{ minValue: 0, maxValue: 5000, amount: 1.5, bandName: 'Standard_' + run }, { minValue: 5000, maxValue: null, amount: 2.5, bandName: 'Premium_' + run }] });",
+              "});",
+              "pm.test('V3: plan without slabs lists slabConfig null', function () { pm.expect(v3.slabConfig).to.eql(null); });",
+              "pm.test('V2: every listed plan has a null or well-formed slabConfig', function () {",
+              "  plans.forEach(function (p) { if (p.slabConfig !== null) { pm.expect(p.slabConfig.bands).to.be.an('array'); } });",
+              "});",
+              "var toDomain = function (p) {",
+              "  var parts = p.planBaseAmount.split('_');",
+              "  var tags = { PERRIDE: 'PERRIDE_BASE', DAILY: 'DAILY_BASE', WEEKLY: 'WEEKLY_BASE', MONTHLY: 'MONTHLY_BASE', RECHARGE: 'RECHARGE_BASE' };",
+              "  var d = JSON.parse(JSON.stringify(p));",
+              "  d.planBaseAmount = { tag: tags[parts[0]], contents: Number(parts[1]) };",
+              "  d.waivesSpecialRideCharges = false;",
+              "  return d;",
+              "};",
+              "pm.collectionVariables.set('_v3_domain', JSON.stringify(toDomain(v3)));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/list?serviceName=YATRI_SUBSCRIPTION"
+      },
+      "response": []
+    },
+    {
+      "name": "V23 Band Names In Translation Editor",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var keys = (pm.response.json().entries || []).map(function (e) { return e.key; });",
+              "var run = pm.collectionVariables.get('_run_id');",
+              "pm.test('V23: band names are listed as PlanSlab keys', function () { pm.expect(keys).to.include('PlanSlab.BandName.Standard_' + run); pm.expect(keys).to.include('PlanSlab.BandName.Premium_' + run); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/translation/PlanSlab/keys"
+      },
+      "response": []
+    },
+    {
+      "name": "V24 Translate Band Name",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('V24: Finnish band name saved', function () { pm.expect(pm.response.json().saved).to.eql(1); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/translation/PlanSlab/upsert",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"entries\": [{\"key\": \"PlanSlab.BandName.Premium_{{_run_id}}\", \"language\": \"FINNISH\", \"field\": \"message\", \"text\": \"Premium FI {{_run_id}}\"}]}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V4 Slab On Daily Plan",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('postpaid per-ride YATRI_SUBSCRIPTION'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V4 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"DAILY_10.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": \"Standard_{{_run_id}}\"}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": \"Premium_{{_run_id}}\"}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V5 Slab On Prepaid Plan",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('postpaid per-ride YATRI_SUBSCRIPTION'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V5 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"PREPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": \"Standard_{{_run_id}}\"}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": \"Premium_{{_run_id}}\"}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V6 Slab On Rental Service",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('postpaid per-ride YATRI_SUBSCRIPTION'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V6 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_RENTAL\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": \"Standard_{{_run_id}}\"}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": \"Premium_{{_run_id}}\"}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V7 Empty Bands",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V7 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": []}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V8 First Band Not At Zero",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V8 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 1, \"maxValue\": 10, \"amount\": 1.5, \"bandName\": null}, {\"minValue\": 10, \"maxValue\": null, \"amount\": 2.5, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V9 Gap Between Bands",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V9 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": null}, {\"minValue\": 6000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V10 Overlapping Bands",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V10 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 6000, \"amount\": 1.5, \"bandName\": null}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V11 Last Band Closed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V11 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": null}, {\"minValue\": 5000, \"maxValue\": 9000, \"amount\": 2.5, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V12 Open Band Not Last",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V12 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": null, \"amount\": 1.5, \"bandName\": null}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V13 Band Ends Where It Starts",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V13 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 0, \"amount\": 1.5, \"bandName\": null}, {\"minValue\": 0, \"maxValue\": null, \"amount\": 2.5, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V14 Negative Amount",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V14 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": -1, \"bandName\": null}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V15 Amount Above Max",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V15 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": null}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 51, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V16 Bands Out Of Order",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('_v16_id', pm.response.json().planId);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V16 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": null}, {\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": null}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V16b Duration Slab",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('_v16b_id', pm.response.json().planId);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V16b {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_DURATION\", \"bands\": [{\"minValue\": 0, \"maxValue\": 600, \"amount\": 1}, {\"minValue\": 600, \"maxValue\": null, \"amount\": 3}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V17 Unknown Dimension",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Slab V17 {{_run_id}}\", \"description\": \"Slab subscription validation test\", \"paymentMode\": \"MANUAL\", \"planType\": \"SUBSCRIPTION\", \"billingType\": \"POSTPAID\", \"frequency\": \"DAILY\", \"planBaseAmount\": \"PERRIDE_2.0\", \"maxAmount\": 50, \"registrationAmount\": 0, \"maxCreditLimit\": 1000, \"maxMandateAmount\": 1000, \"productOwnershipAmount\": 0, \"cgstPercentage\": 0, \"sgstPercentage\": 0, \"freeRideCount\": 0, \"isOfferApplicable\": false, \"eligibleForCoinDiscount\": false, \"subscribedFlagToggleAllowed\": true, \"isDeprecated\": false, \"allowStrikeOff\": false, \"basedOnEntity\": \"RIDE\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"vehicleCategory\": \"{{vehicle_category}}\", \"isFleetOwnerPlan\": false, \"slabConfig\": {\"dimension\": \"RIDE_SPEED\", \"bands\": [{\"minValue\": 0, \"maxValue\": null, \"amount\": 1}]}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V18 Upsert Adds Slabs",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "var plan = JSON.parse(pm.collectionVariables.get('_v3_domain'));",
+              "plan.slabConfig = {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": \"Standard_{{_run_id}}\"}, {\"minValue\": 5000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": \"Premium_{{_run_id}}\"}]};",
+              "pm.collectionVariables.set('_upsert_body', JSON.stringify({ action: 'UPDATE_CONFIG', command: 'COMMIT', tableName: 'PLAN', config: plan }));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/merchant/config/upsertPlanAndConfig/subscription",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_upsert_body}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V18 Check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var plans = pm.response.json().plans || [];",
+              "var p = plans.find(function (x) { return x.id === pm.collectionVariables.get('_v3_id'); });",
+              "pm.test('V18: slabs saved through upsert', function () { pm.expect(p.slabConfig.dimension).to.eql('RIDE_DISTANCE'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/list?serviceName=YATRI_SUBSCRIPTION"
+      },
+      "response": []
+    },
+    {
+      "name": "V19 Upsert Invalid Bands",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "var plan = JSON.parse(pm.collectionVariables.get('_v3_domain'));",
+              "plan.slabConfig = {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 0, \"maxValue\": 5000, \"amount\": 1.5, \"bandName\": null}, {\"minValue\": 6000, \"maxValue\": null, \"amount\": 2.5, \"bandName\": null}]};",
+              "pm.collectionVariables.set('_upsert_body', JSON.stringify({ action: 'UPDATE_CONFIG', command: 'COMMIT', tableName: 'PLAN', config: plan }));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/merchant/config/upsertPlanAndConfig/subscription",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_upsert_body}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V19 Check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var plans = pm.response.json().plans || [];",
+              "var p = plans.find(function (x) { return x.id === pm.collectionVariables.get('_v3_id'); });",
+              "pm.test('V19: plan unchanged after rejected upsert', function () { pm.expect(p.slabConfig.bands[1].minValue).to.eql(5000); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/list?serviceName=YATRI_SUBSCRIPTION"
+      },
+      "response": []
+    },
+    {
+      "name": "V20 Upsert Removes Slabs",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "var plan = JSON.parse(pm.collectionVariables.get('_v3_domain'));",
+              "plan.slabConfig = null;",
+              "pm.collectionVariables.set('_upsert_body', JSON.stringify({ action: 'UPDATE_CONFIG', command: 'COMMIT', tableName: 'PLAN', config: plan }));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/merchant/config/upsertPlanAndConfig/subscription",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_upsert_body}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V20 Check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var plans = pm.response.json().plans || [];",
+              "var p = plans.find(function (x) { return x.id === pm.collectionVariables.get('_v3_id'); });",
+              "pm.test('V20: slabs removed', function () { pm.expect(p.slabConfig).to.eql(null); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/list?serviceName=YATRI_SUBSCRIPTION"
+      },
+      "response": []
+    },
+    {
+      "name": "V21 Upsert Create With Invalid Slabs",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "var plan = JSON.parse(pm.collectionVariables.get('_v3_domain'));",
+              "plan.id = pm.collectionVariables.get('_run_id') + '-v21'; pm.collectionVariables.set('_v21_id', plan.id); plan.slabConfig = {\"dimension\": \"RIDE_DISTANCE\", \"bands\": [{\"minValue\": 1, \"maxValue\": null, \"amount\": 1.5, \"bandName\": null}]};",
+              "pm.collectionVariables.set('_upsert_body', JSON.stringify({ action: 'CREATE_CONFIG', command: 'COMMIT', tableName: 'PLAN', config: plan }));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejected (400)', function () { pm.response.to.have.status(400); });",
+              "pm.test('Message mentions the rule', function () { pm.expect(pm.response.text()).to.include('Slab bands must run from 0'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/merchant/config/upsertPlanAndConfig/subscription",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_upsert_body}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "V21 Check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var plans = pm.response.json().plans || [];",
+              "pm.test('V21: rejected plan was not created', function () { pm.expect(plans.some(function (x) { return x.id === pm.collectionVariables.get('_v21_id'); })).to.eql(false); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/list?serviceName=YATRI_SUBSCRIPTION"
+      },
+      "response": []
+    },
+    {
+      "name": "V22 Clear Plan Cache",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/merchant/config/clearCache/subscription",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"tableName\": \"PLAN\", \"serviceName\": \"YATRI_SUBSCRIPTION\"}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Cleanup Deprecate _v1_id",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_v1_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/{{_v1_id}}/delete"
+      },
+      "response": []
+    },
+    {
+      "name": "Cleanup Deprecate _v3_id",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_v3_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/{{_v3_id}}/delete"
+      },
+      "response": []
+    },
+    {
+      "name": "Cleanup Deprecate _v16_id",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_v16_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/{{_v16_id}}/delete"
+      },
+      "response": []
+    },
+    {
+      "name": "Cleanup Deprecate _v16b_id",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_v16b_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/{{_v16b_id}}/delete"
+      },
+      "response": []
+    }
+  ],
+  "variable": []
+}
