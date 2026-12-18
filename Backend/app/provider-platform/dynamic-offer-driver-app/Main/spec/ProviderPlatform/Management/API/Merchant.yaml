@@ -850,7 +850,6 @@ types:
     - driverCoolOffPeriod: Maybe Seconds
     - rideEvidenceConfig: Maybe RideEvidenceConfigItem
     - manualTollChargeConfig: Maybe ManualTollChargeConfigItem
-    - currency: Maybe Currency
     - createdAt: UTCTime
     - updatedAt: UTCTime
   MerchantCommonConfigUpdateReq:
@@ -1566,6 +1565,10 @@ types:
     - derive: "'HideSecrets"
   CityListResp:
     - supportedCities: [City]
+    - cityCurrencies: [CityCurrency]
+  CityCurrency:
+    - city: City
+    - currency: Currency
   DriverWalletConfigRes:
     - enableDriverWallet: Bool
     - enableWalletTopup: Bool

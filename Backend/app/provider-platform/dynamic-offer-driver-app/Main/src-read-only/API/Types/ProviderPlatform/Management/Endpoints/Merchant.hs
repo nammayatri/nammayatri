@@ -67,7 +67,11 @@ data CallingMode
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data CityListResp = CityListResp {supportedCities :: [Kernel.Types.Beckn.Context.City]}
+data CityCurrency = CityCurrency {city :: Kernel.Types.Beckn.Context.City, currency :: Kernel.Types.Common.Currency}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data CityListResp = CityListResp {supportedCities :: [Kernel.Types.Beckn.Context.City], cityCurrencies :: [CityCurrency]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -627,7 +631,6 @@ data MerchantCommonConfigRes = MerchantCommonConfigRes
     driverCoolOffPeriod :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     rideEvidenceConfig :: Kernel.Prelude.Maybe RideEvidenceConfigItem,
     manualTollChargeConfig :: Kernel.Prelude.Maybe ManualTollChargeConfigItem,
-    currency :: Kernel.Prelude.Maybe Kernel.Types.Common.Currency,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }

@@ -400,14 +400,12 @@ castMerchantStatus = \case
 getMerchantConfigCommon :: ShortId DM.Merchant -> Context.City -> Flow Common.MerchantCommonConfigRes
 getMerchantConfigCommon merchantShortId opCity = do
   merchant <- findMerchantByShortId merchantShortId
-  merchantOpCity <- CQMOC.getMerchantOpCity merchant (Just opCity)
-  let merchantOpCityId = merchantOpCity.id
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   config <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  pure $ mkMerchantCommonConfigRes merchantOpCity.currency config
+  pure $ mkMerchantCommonConfigRes config
 
--- Currency comes from the city (not TransporterConfig, which defaults to INR) so it matches the backend's currency checks.
-mkMerchantCommonConfigRes :: Currency -> DTC.TransporterConfig -> Common.MerchantCommonConfigRes
-mkMerchantCommonConfigRes cityCurrency tc@DTC.TransporterConfig {..} = do
+mkMerchantCommonConfigRes :: DTC.TransporterConfig -> Common.MerchantCommonConfigRes
+mkMerchantCommonConfigRes tc@DTC.TransporterConfig {..} = do
   -- Recompute levers are reported at their EFFECTIVE values: resolved from
   -- the unified fareRecomputePolicy (code defaults for absent fields),
   -- exactly as end-ride billing resolves them. Legacy columns are not read.
@@ -429,7 +427,6 @@ mkMerchantCommonConfigRes cityCurrency tc@DTC.TransporterConfig {..} = do
       upwardsRecomputeBufferWithUnit = convertHighPrecMetersToDistance distanceUnit rcfg.cfgUpwardsRecomputeBuffer,
       manualTollChargeConfig = mkManualTollChargeConfigItem <$> manualTollChargeConfig,
       rideEvidenceConfig = mkRideEvidenceConfigItem <$> rideEvidenceConfig,
-      currency = Just cityCurrency,
       ..
     }
 
@@ -5959,7 +5956,11 @@ getMerchantCityListByMerchant ::
 getMerchantCityListByMerchant merchantShortId = do
   merchant <- findMerchantByShortId merchantShortId
   operatingCities <- CQMOC.findAllByMerchantId merchant.id
-  pure $ Common.CityListResp {Common.supportedCities = map (.city) operatingCities}
+  pure $
+    Common.CityListResp
+      { supportedCities = map (.city) operatingCities,
+        cityCurrencies = map (\moc -> Common.CityCurrency {city = moc.city, currency = moc.currency}) operatingCities
+      }
 
 -- | Move a merchant to another cloud.
 postMerchantCloudUpdate ::
