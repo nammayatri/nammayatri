@@ -31,7 +31,9 @@ import qualified Lib.Payment.Storage.Queries.PersonOfferFrequencyStats as QStats
 data OfferRiderContext = OfferRiderContext
   { personId :: Text,
     deviceId :: Maybe Text,
-    timeDiffFromUtc :: Seconds
+    timeDiffFromUtc :: Seconds,
+    -- | The rider already chose the offer (the call is for a booking), so a used-up campaign budget does not take it away.
+    offerAlreadyChosen :: Bool
   }
   deriving (Show)
 

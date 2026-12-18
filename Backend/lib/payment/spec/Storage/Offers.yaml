@@ -41,6 +41,7 @@ Offer:
     driverRedemptionMethod: Maybe DriverRedemptionMethod
     driverMessages: Maybe Value
     minAppVersions: Maybe MinAppVersions
+    budgetAmount: Maybe HighPrecMoney
     merchantId: Text
     merchantOperatingCityId: Text
     createdAt: UTCTime
@@ -163,6 +164,12 @@ OfferStats:
       kvFunction: findAllWithKV
       where:
         and: [entityId, entityType]
+    findAllByEntityIdsAndEntityType:
+      kvFunction: findAllWithKV
+      where:
+        and:
+          - in: [entityId]
+          - eq: [entityType]
 
   defaultQueryTypeConstraint: "(Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r)"
   beamInstance: MakeTableInstancesGenericSchema
