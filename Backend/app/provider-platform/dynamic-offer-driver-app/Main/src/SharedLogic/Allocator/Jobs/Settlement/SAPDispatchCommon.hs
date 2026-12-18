@@ -465,13 +465,14 @@ sapBatchIdCounterKey :: Text
 sapBatchIdCounterKey = "SAPReportDispatch:BatchIdCounter"
 
 getNextBatchId :: (BeamFlow m r, CacheFlow m r) => m Text
-getNextBatchId = do
+getNextBatchId = Hedis.withUniqueCounterSync sapBatchIdCounterKey $ do
   prefKey <- Hedis.buildKey sapBatchIdCounterKey
   mbVal <-
-    Hedis.runHedis
-      ( RawRedis.eval Lua.incrIfExistsScript [prefKey] [] ::
-          RawRedis.Redis (Either RawRedis.Reply (Maybe Integer))
-      )
+    Hedis.dualWriteOnKey "getNextBatchId" sapBatchIdCounterKey $
+      Hedis.runHedis
+        ( RawRedis.eval Lua.incrIfExistsScript [prefKey] [] ::
+            RawRedis.Redis (Either RawRedis.Reply (Maybe Integer))
+        )
   case mbVal of
     Just n -> pure $ show n
     Nothing -> do

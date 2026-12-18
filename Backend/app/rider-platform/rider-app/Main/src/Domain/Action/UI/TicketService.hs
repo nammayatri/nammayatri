@@ -2536,7 +2536,7 @@ tryChangeMaxCapacity categoryId newMaxCapacity visitDate = do
         then do
           throwError $ InvalidRequest "Cannot decrease max capacity as there might be more blocked + booked seats than the new max capacity"
         else do
-          res <- Redis.decrby (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) (abs change)
+          res <- Redis.withUniqueCounterSync (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) $ Redis.decrby (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) (abs change)
           -- fallback if booked + block > newMaxCapacity
           mbNewBookedSeats <- Redis.get (mkTicketServiceCategoryBookedCountKey categoryId visitDate)
           let newBookedSeats = fromMaybe seatM.booked mbNewBookedSeats
@@ -2574,7 +2574,7 @@ tryChangeBookedSeats categoryId newBookedSeats visitDate = do
           throwError $ InvalidRequest "Cannot change max capacity as there might be more blocked + booked seats than the new max capacity"
         else do
           -- update and fallback
-          res <- Redis.incrby (mkTicketServiceCategoryBookedCountKey categoryId visitDate) change
+          res <- Redis.withUniqueCounterSync (mkTicketServiceCategoryBookedCountKey categoryId visitDate) $ Redis.incrby (mkTicketServiceCategoryBookedCountKey categoryId visitDate) change
           if res > (fromIntegral maxCapacity)
             then do
               _ <- Redis.decrby (mkTicketServiceCategoryBookedCountKey categoryId visitDate) change
@@ -2612,14 +2612,14 @@ tryBlockSeat personId visitDate (categoryId, numberOfUnits) = withActiveRequestC
 
     withActiveRequestCounter :: (Int -> Environment.Flow a) -> Environment.Flow a
     withActiveRequestCounter action = do
-      requestCount <- Redis.incrby (mkTicketServiceCategoryActiveBlockRequestKey categoryId visitDate) (fromIntegral numberOfUnits)
+      requestCount <- Redis.withUniqueCounterSync (mkTicketServiceCategoryActiveBlockRequestKey categoryId visitDate) $ Redis.incrby (mkTicketServiceCategoryActiveBlockRequestKey categoryId visitDate) (fromIntegral numberOfUnits)
       res <- action (fromIntegral requestCount)
       _ <- Redis.decrby (mkTicketServiceCategoryActiveBlockRequestKey categoryId visitDate) (fromIntegral numberOfUnits)
       return res
 
     withConflictResolverCounter :: (Int -> Environment.Flow a) -> Environment.Flow a
     withConflictResolverCounter action = do
-      conflictResolverCount <- Redis.incrby (mkTicketServiceCategoryConflictResolverKey categoryId visitDate) (fromIntegral numberOfUnits)
+      conflictResolverCount <- Redis.withUniqueCounterSync (mkTicketServiceCategoryConflictResolverKey categoryId visitDate) $ Redis.incrby (mkTicketServiceCategoryConflictResolverKey categoryId visitDate) (fromIntegral numberOfUnits)
       res <- action (fromIntegral conflictResolverCount)
       _ <- Redis.decrby (mkTicketServiceCategoryConflictResolverKey categoryId visitDate) (fromIntegral numberOfUnits)
       return res
@@ -2655,7 +2655,7 @@ bookAndReleaseBlock personId tbsc = withLogTag "Redis" $ do
       mbAllowedMaxCapacity :: Maybe Integer <- Redis.get (mkTicketServiceAllowedMaxCapacityKey scId date)
       case mbAllowedMaxCapacity of
         Just allowedMaxCapacity -> do
-          res <- Redis.incrby (mkTicketServiceCategoryBookedCountKey scId date) (fromIntegral tbsc.bookedSeats)
+          res <- Redis.withUniqueCounterSync (mkTicketServiceCategoryBookedCountKey scId date) $ Redis.incrby (mkTicketServiceCategoryBookedCountKey scId date) (fromIntegral tbsc.bookedSeats)
           releaseBlock personId date [(scId, tbsc.bookedSeats)]
           if res > allowedMaxCapacity
             then do

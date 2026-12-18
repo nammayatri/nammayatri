@@ -121,7 +121,7 @@ runWindowScript ::
   m a
 runWindowScript script key args =
   Redis.runInMultiCloudRedisWrite $
-    Redis.withCrossAppRedis $ do
+    Redis.withCrossAppRedis . Redis.dualWriteOnKey "runWindowScript" key $ do
       wKey <- Redis.buildKey key
       Redis.runHedis (RawRedis.eval (encodeUtf8 script) [wKey] (map encodeUtf8 args))
 
@@ -186,7 +186,7 @@ getWindow ::
   m Text
 getWindow entityType actionType entityId = do
   mbWindow <-
-    Redis.withCrossAppRedis $ do
+    Redis.withCrossAppRedis . Redis.readWithFallback "getWindow" isNothing $ do
       wKey <- Redis.buildKey (windowKey entityType actionType entityId)
       Redis.runHedis (RawRedis.get wKey)
   pure $ maybe "" decodeUtf8 mbWindow

@@ -203,7 +203,7 @@ accountsToLock accountIds = do
 releaseOwnedLock :: (CacheFlow m r, MonadFlow m) => Text -> Text -> m Bool
 releaseOwnedLock resource token =
   (== (1 :: Integer))
-    <$> Redis.withMasterRedis (Redis.runWithPrefix resource $ \key -> Hedis.eval releaseScript [key] [BSL.toStrict (A.encode token)])
+    <$> Redis.withMasterRedis (Redis.dualWrite "releaseOwnedLock" . Redis.runWithPrefix resource $ \key -> Hedis.eval releaseScript [key] [BSL.toStrict (A.encode token)])
   where
     -- The token is stored JSON-encoded, as 'Redis.setNxExpire' writes it.
     releaseScript = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end"
