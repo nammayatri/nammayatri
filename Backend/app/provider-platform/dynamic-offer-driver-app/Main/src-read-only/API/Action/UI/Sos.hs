@@ -16,6 +16,7 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.Ride
 import qualified Environment
 import EulerHS.Prelude
+import qualified Kernel.External.Maps
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Id
@@ -59,9 +60,23 @@ type API =
     :> Get
          '[JSON]
          API.Types.UI.Sos.RideDetailsForDriverRes
+    :<|> "sos"
+    :> "rideRoute"
+    :> Capture
+         "rideShortId"
+         (Kernel.Types.Id.ShortId Domain.Types.Ride.Ride)
+    :> MandatoryQueryParam
+         "lat"
+         Kernel.Prelude.Double
+    :> MandatoryQueryParam
+         "lon"
+         Kernel.Prelude.Double
+    :> Get
+         '[JSON]
+         Kernel.External.Maps.GetRoutesResp
 
 handler :: Environment.FlowServer API
-handler = getSosGetDetails :<|> postSosCreate :<|> postSosMarkRideAsSafe :<|> getSosRideDetails
+handler = getSosGetDetails :<|> postSosCreate :<|> postSosMarkRideAsSafe :<|> getSosRideDetails :<|> getSosRideRoute
 
 getSosGetDetails ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -93,3 +108,6 @@ postSosMarkRideAsSafe auth sosId req = withFlowHandlerAPI $ Tools.ActorInfo.with
 
 getSosRideDetails :: Kernel.Types.Id.ShortId Domain.Types.Ride.Ride -> Environment.FlowHandler API.Types.UI.Sos.RideDetailsForDriverRes
 getSosRideDetails rideShortId = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosRideDetails rideShortId
+
+getSosRideRoute :: Kernel.Types.Id.ShortId Domain.Types.Ride.Ride -> Kernel.Prelude.Double -> Kernel.Prelude.Double -> Environment.FlowHandler Kernel.External.Maps.GetRoutesResp
+getSosRideRoute rideShortId lat lon = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.Sos.getSosRideRoute rideShortId lat lon

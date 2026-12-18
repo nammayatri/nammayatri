@@ -5,6 +5,8 @@ imports:
   Sos : Safety.Domain.Types.Sos
   LatLong : Kernel.External.Maps.Types
   VehicleVariant : Domain.Types.VehicleVariant
+  RideStatus : Domain.Types.Ride
+  GetRoutesResp : Kernel.External.Maps
 
 module: Sos
 types:
@@ -28,12 +30,22 @@ types:
     contacts: Maybe [Text]
 
   RideDetailsForDriverRes:
-    trackingUrl: Text
-    driverName: Text
+    trackingUrl: "!Text"
+    driverName: "!Text"
     tripStartPos: Maybe LatLong
     tripEndPos: Maybe LatLong
-    vehicleNumber: Text
+    vehicleNumber: "!Text"
     vehicleVariant: Maybe VehicleVariant
+    vehicleModel: "Maybe !Text"
+    vehicleColor: "Maybe !Text"
+    rideStatus: Maybe RideStatus
+    pickupLocation: Maybe SosRideLocation
+    dropLocation: Maybe SosRideLocation
+
+  SosRideLocation:
+    lat: Double
+    lon: Double
+    address: "Maybe !Text"
 
 apis:
   # GET /sos/getDetails
@@ -74,5 +86,14 @@ apis:
       response:
         type: API.Types.UI.Sos.RideDetailsForDriverRes
 
-
-
+  # GET /sos/rideRoute/{rideShortId}?lat=&lon=
+  - GET:
+      endpoint: /sos/rideRoute/{rideShortId}
+      auth: NoAuth
+      params:
+        rideShortId: ShortId Ride
+      mandatoryQuery:
+        lat: Double
+        lon: Double
+      response:
+        type: GetRoutesResp
