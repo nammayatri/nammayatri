@@ -73,9 +73,13 @@ getVehicles cityId = do
   cfg <- getShuttleConfig cityId
   vehiclesOf cfg & fromMaybeM (InvalidRequest "rider_config.corporate_shuttle_config.vehicles must name at least one vehicle")
 
--- | The smallest vehicle the city has any of that seats this many riders, else the largest.
+-- | The smallest vehicle the city has any of that seats this many riders, else the largest it has any of.
 vehicleFor :: Vehicles -> Int -> DVST.ServiceTierType
-vehicleFor vehicles riders = (.serviceTier) (fromMaybe (NE.last vehicles) (find (\v -> v.seats >= riders && v.count /= Just 0) vehicles))
+vehicleFor vehicles riders = (.serviceTier) (fromMaybe (largestVehicle vehicles) (find (\v -> v.seats >= riders && v.count /= Just 0) vehicles))
+
+-- | The largest vehicle the city has any of (the config check wants at least one).
+largestVehicle :: Vehicles -> DRC.ShuttleVehicle
+largestVehicle vehicles = maybe (NE.last vehicles) NE.last (NE.nonEmpty (NE.filter ((/= Just 0) . (.count)) vehicles))
 
 -- | The seats of a vehicle the city runs with; Nothing for a tier it does not.
 seatsOf :: Vehicles -> DVST.ServiceTierType -> Maybe Int
@@ -83,7 +87,7 @@ seatsOf vehicles tier = (.seats) <$> find ((== tier) . (.serviceTier)) vehicles
 
 -- | The seats of a trip's vehicle; the largest vehicle's for a trip with none yet, or one the city no longer lists.
 vehicleSeats :: Vehicles -> Maybe DVST.ServiceTierType -> Int
-vehicleSeats vehicles mbTier = fromMaybe (NE.last vehicles).seats (mbTier >>= seatsOf vehicles)
+vehicleSeats vehicles mbTier = fromMaybe (largestVehicle vehicles).seats (mbTier >>= seatsOf vehicles)
 
 smallestVehicle :: Vehicles -> DVST.ServiceTierType
 smallestVehicle = (.serviceTier) . NE.head
