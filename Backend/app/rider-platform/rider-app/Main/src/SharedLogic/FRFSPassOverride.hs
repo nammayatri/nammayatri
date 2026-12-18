@@ -132,7 +132,8 @@ data ApplicablePass = ApplicablePass
     pass :: DPass.Pass,
     benefit :: OverrideBenefit,
     availableTripCount :: Maybe Int,
-    unlimitedTripCount :: Bool
+    unlimitedTripCount :: Bool,
+    legWithinPurchasedCorridor :: Bool
   }
 
 data LegStops = LegStops
@@ -161,6 +162,7 @@ coversStopPair mbLegStops adultBaseUnitPrice applicablePass
     coveredAsCheaper =
       applicablePass.benefit.allowCheaperStopPairs == Just True
         && isJust payment.maximumOverrideableFarePerTicket
+        && (applicablePass.benefit.enforceCorridorForCheaperStopPairs /= Just True || applicablePass.legWithinPurchasedCorridor)
     onPurchasedPair = case (mbLegStops, payment.sourceStopCode, payment.destinationStopCode) of
       (Just legStops, Just sourceStopCode, Just destinationStopCode) ->
         (legStops.fromStopCode == sourceStopCode && legStops.toStopCode == destinationStopCode)
@@ -333,7 +335,8 @@ filterCandidatesForLeg candidates vehicleType tripDay =
         pass = candidate.pass,
         benefit = candidate.benefit,
         availableTripCount = candidate.availableTripCount,
-        unlimitedTripCount = isUnlimitedBenefit candidate.benefit
+        unlimitedTripCount = isUnlimitedBenefit candidate.benefit,
+        legWithinPurchasedCorridor = False
       }
     | candidate <- candidates,
       candidate.pass.vehicleType == vehicleType,

@@ -422,7 +422,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
               adultBaseUnitPrice
               adultUnitPriceForOverride
               (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems)
-              (\applicablePasses -> FRFSUtils.passLegStops integratedBppConfig applicablePasses passQuote.fromStationCode passQuote.toStationCode)
+              (\applicablePasses -> FRFSUtils.passLegStops integratedBppConfig (FRFSUtils.getRouteCodeFromRouteStationsJson passQuote.routeStationsJson) applicablePasses passQuote.fromStationCode passQuote.toStationCode)
               paymentId
           when (isNothing resolved) $
             throwError (InvalidRequest $ "Selected pass is not applicable to this booking, purchasedPassPaymentId=" <> paymentId.getId)
