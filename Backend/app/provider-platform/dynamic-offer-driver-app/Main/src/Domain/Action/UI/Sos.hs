@@ -4,6 +4,7 @@ module Domain.Action.UI.Sos
     postSosMarkRideAsSafe,
     uploadMedia,
     getSosRideDetails,
+    getSosRideRoute,
     SOSVideoUploadReq (..),
     AddSosVideoRes (..),
   )
@@ -14,9 +15,12 @@ import qualified API.Types.UI.Sos as APISos
 import qualified AWS.S3 as S3
 import qualified Data.ByteString as BS
 import qualified Data.List as List
+import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import Data.Time.Format (defaultTimeLocale, formatTime)
+import qualified Domain.Action.UI.Route as DRoute
 import qualified Domain.Types.Booking as DBooking
+import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person as Person
@@ -32,6 +36,7 @@ import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as MFQuery
 import Kernel.Beam.Functions (runInReplica)
 import Kernel.External.Encryption (decrypt)
+import qualified Kernel.External.Maps as Maps
 import qualified Kernel.External.Notification as Notification
 import Kernel.External.Ticket.Interface.Types as Ticket
 import Kernel.Prelude (ToSchema, showBaseUrl)
@@ -418,5 +423,45 @@ getSosRideDetails rideShortId = do
         tripStartPos = ride.tripStartPos,
         tripEndPos = ride.tripEndPos,
         vehicleNumber = rideDetails.vehicleNumber,
-        vehicleVariant = rideDetails.vehicleVariant
+        vehicleVariant = rideDetails.vehicleVariant,
+        vehicleModel = rideDetails.vehicleModel,
+        vehicleColor = rideDetails.vehicleColor,
+        rideStatus = Just ride.status,
+        pickupLocation = Just $ mkSosRideLocation ride.fromLocation,
+        dropLocation = mkSosRideLocation <$> ride.toLocation
+      }
+
+mkSosRideLocation :: DLoc.Location -> APISos.SosRideLocation
+mkSosRideLocation loc =
+  APISos.SosRideLocation
+    { lat = loc.lat,
+      lon = loc.lon,
+      address = mkReadableAddress loc.address
+    }
+
+mkReadableAddress :: DLoc.LocationAddress -> Maybe Text
+mkReadableAddress addr =
+  nonBlank addr.fullAddress
+    <|> nonBlank (Just . T.intercalate ", " $ mapMaybe nonBlank [addr.door, addr.building, addr.street, addr.area, addr.city, addr.state, addr.country])
+  where
+    nonBlank = \case
+      Just t | not (T.null (T.strip t)) -> Just t
+      _ -> Nothing
+
+getSosRideRoute :: Kernel.Types.Id.ShortId DRide.Ride -> Double -> Double -> Environment.Flow Maps.GetRoutesResp
+getSosRideRoute rideShortId currLat currLon = do
+  checkSlidingWindowLimitWithOptions ("SosRideRoute:rateLimit:" <> rideShortId.getShortId) (APIRateLimitOptions {limit = 30, limitResetTimeInSec = 60})
+  ride <- runInReplica (QRide.findByShortId rideShortId) >>= fromMaybeM (RideDoesNotExist rideShortId.getShortId)
+  (getRoutes, target) <- case ride.status of
+    DRide.NEW -> pure (DRoute.getPickupRoutes, ride.fromLocation)
+    DRide.INPROGRESS -> (DRoute.getTripRoutes,) <$> fromMaybeM (InvalidRequest "Drop location does not exist for this ride") ride.toLocation
+    _ -> throwError (RideInvalidStatus $ show ride.status)
+  merchantId <- case ride.merchantId of
+    Just mId -> pure mId
+    Nothing -> (.providerId) <$> (runInReplica (QBooking.findById ride.bookingId) >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId))
+  getRoutes (ride.driverId, merchantId, ride.merchantOperatingCityId) (Just ride.id.getId) $
+    Maps.GetRoutesReq
+      { waypoints = Maps.LatLong currLat currLon NE.:| [Maps.LatLong target.lat target.lon],
+        mode = Just Maps.CAR,
+        calcPoints = True
       }
