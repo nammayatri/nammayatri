@@ -230,7 +230,7 @@ import qualified MerchantDocuments.Domain.Action.UI.MerchantDocument as SMD
 import qualified MerchantDocuments.Domain.Types.MerchantDocument as DMD
 import qualified Registry.Beckn.Interface as RegistryIF
 import qualified Registry.Beckn.Interface.Types as RegistryT
-import SharedLogic.Allocator (AggregatedCommissionInvoiceCreationJobData, AllocatorJobType (..), BadDebtCalculationJobData, CalculateDriverFeesJobData, CongestionChargeCalculationRequestJobData, DriverReferralPayoutJobData, IffcoTokioInsuranceJobData, MigratePendingDuesToWalletJobData (..), RetryAutopayCollectionJobData, ScheduledBatchPayoutJobData, SendLegalPolicyNotificationJobData (..), SupplyDemandRequestJobData)
+import SharedLogic.Allocator (AggregatedCommissionInvoiceCreationJobData, AllocatorJobType (..), BadDebtCalculationJobData, CalculateDriverFeesJobData, CongestionChargeCalculationRequestJobData, DriverReferralPayoutJobData, IffcoTokioInsuranceJobData, MigratePendingDuesToWalletJobData (..), RetryAutopayCollectionJobData, ScheduledBatchPayoutJobData, SendLegalPolicyNotificationJobData (..), SupplyDemandRequestJobData, WaybillTripReminderJobData (..))
 import qualified SharedLogic.Allocator as Fields
 import SharedLogic.Allocator.Jobs.FarePolicy.DeleteUnreferencedFarePolicies (scheduleDeleteUnreferencedFarePolicies)
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPool.Config as DriverPool
@@ -722,6 +722,19 @@ postMerchantSchedulerTrigger merchantShortId opCity req = do
               createJobIn @_ @'SendLegalPolicyNotification (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) diffTimeS (jobData :: SendLegalPolicyNotificationJobData)
               pure Success
             Nothing -> throwError $ InternalError "invalid job data"
+        Just Common.WaybillTripReminderTrigger -> do
+          merchantOpCity <-
+            CQMOC.findByMerchantShortIdAndCity merchantShortId opCity
+              >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
+          let lockKey = waybillTripReminderTriggerLockKey merchantOpCity.id.getId
+          claimed <- Hedis.tryLockRedis lockKey 10
+          unless claimed $ throwError $ InvalidRequest "WaybillTripReminder trigger already in progress for this city"
+          flip finally (Hedis.unlockRedis lockKey) $ do
+            pendingJobs :: [AnyJob AllocatorJobType] <- QDBJ.findPendingByTypesAndCity [show WaybillTripReminder] merchantOpCity.id.getId (Just 1)
+            case pendingJobs of
+              AnyJob pendingJob : _ -> throwError $ InvalidRequest $ "WaybillTripReminder job already pending for this city, jobId: " <> pendingJob.id.getId
+              [] -> createJobIn @_ @'WaybillTripReminder (Just merchantOpCity.merchantId) (Just merchantOpCity.id) diffTimeS WaybillTripReminderJobData {merchantId = merchantOpCity.merchantId, merchantOperatingCityId = merchantOpCity.id}
+          pure Success
         _ -> throwError $ InternalError "invalid job name"
 
 postMerchantSchedulerRevive :: ShortId DM.Merchant -> Context.City -> Common.ReviveSchedulerJobsReq -> Flow Common.ReviveSchedulerJobsRes
@@ -2336,6 +2349,9 @@ merchantCityLockKey id = "Driver:MerchantOperating:CityId-" <> id
 
 ambulanceSlabsCreateLockKey :: Text -> Text
 ambulanceSlabsCreateLockKey cityId = "Driver:FarePolicy:AmbulanceSlabs:CreateLock:" <> cityId
+
+waybillTripReminderTriggerLockKey :: Text -> Text
+waybillTripReminderTriggerLockKey cityId = "Driver:WaybillTripReminder:TriggerLock:" <> cityId
 
 -- | Export all enabled fare policies for a merchant operating city as CSV
 getMerchantConfigFarePolicyDetails :: ShortId DM.Merchant -> Context.City -> Id Common.FarePolicy -> Flow Common.FarePolicyDetailsResp

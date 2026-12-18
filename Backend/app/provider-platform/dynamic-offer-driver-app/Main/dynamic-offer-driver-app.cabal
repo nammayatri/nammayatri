@@ -679,6 +679,7 @@ library
       SharedLogic.Allocator.Jobs.Wallet.MigratePendingDues
       SharedLogic.Allocator.Jobs.Wallet.ProcessEndRideFinance
       SharedLogic.Allocator.Jobs.Wallet.WalletIntegrityCheck
+      SharedLogic.Allocator.Jobs.WaybillTripReminder
       SharedLogic.Allocator.Jobs.Webhook.Webhook
       SharedLogic.Analytics
       SharedLogic.AnalyticsExtra

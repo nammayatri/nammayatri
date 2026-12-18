@@ -137,6 +137,7 @@ data AllocatorJobType
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
   | CompleteStaleNudgeRide
+  | WaybillTripReminder
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -232,6 +233,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
   restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
+  restoreAnyJobInfo SWaybillTripReminder jobData = AnyJobInfo <$> restoreJobInfo SWaybillTripReminder jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1130,3 +1132,13 @@ data CompleteStaleNudgeRideJobData = CompleteStaleNudgeRideJobData
 instance JobInfoProcessor 'CompleteStaleNudgeRide
 
 type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData
+
+data WaybillTripReminderJobData = WaybillTripReminderJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'WaybillTripReminder
+
+type instance JobContent 'WaybillTripReminder = WaybillTripReminderJobData

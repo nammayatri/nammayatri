@@ -1001,6 +1001,11 @@ TransporterConfig:
       scheduledMonitoringMode: Maybe ScheduledPickupMonitoringMode
       runBehaviourEngineForScheduled: Maybe Bool
       derive': Generic, Show, ToJSON, FromJSON, ToSchema,Eq
+    WaybillTripReminderConfig:
+      leadTime: Seconds
+      scanInterval: Seconds
+      callConcurrency: Int
+      derive': Generic, Show, ToJSON, FromJSON, ToSchema, Eq
     # Per-field overrides for bulk-operation caps that were previously
     # hardcoded in the handlers (see call sites for each field's default
     # when unset). Once this release is out and the defaults are confirmed
@@ -1333,6 +1338,7 @@ TransporterConfig:
     defaultPopupDelay: Seconds
     popupDelayToAddAsPenalty: Maybe Seconds
     fleetAlertThreshold: Maybe Seconds
+    waybillTripReminderConfig: Maybe WaybillTripReminderConfig
     thresholdCancellationScore: Maybe Int
     minRidesForCancellationScore: Maybe Int
     thresholdCancellationPercentageToUnlist: Maybe Int
@@ -1781,6 +1787,7 @@ TransporterConfig:
     isMLBasedDynamicPricingEnabled: Maybe Bool
     cancellationRateSlabConfig: Maybe Value
     pickupStallMonitoringConfig: Maybe Value
+    waybillTripReminderConfig: Maybe Value
     limitsConfig: Maybe Value
     feedbackNotificationConfig: Maybe Value
     vehicleCategoryExcludedFromVerification: "Maybe [Text]"
@@ -1895,6 +1902,7 @@ TransporterConfig:
     aaEnabledClientSdkVersion: Just aaEnabledClientSdkVersion| E
     cancellationRateSlabConfig: Data.Aeson.toJSON <$> cancellationRateSlabConfig|E
     pickupStallMonitoringConfig: Data.Aeson.toJSON <$> pickupStallMonitoringConfig|E
+    waybillTripReminderConfig: Data.Aeson.toJSON <$> waybillTripReminderConfig|E
     limitsConfig: Data.Aeson.toJSON <$> limitsConfig|E
     isMLBasedDynamicPricingEnabled: Just isMLBasedDynamicPricingEnabled|E
     analyticsConfig: Just . Data.Aeson.toJSON|I
@@ -2036,6 +2044,9 @@ TransporterConfig:
     pickupStallMonitoringConfig: (\val -> case Data.Aeson.fromJSON val of
       Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<<
       pickupStallMonitoringConfig|E
+    waybillTripReminderConfig: (\val -> case Data.Aeson.fromJSON val of
+      Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<<
+      waybillTripReminderConfig|E
     limitsConfig: (\val -> case Data.Aeson.fromJSON val of
       Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<<
       limitsConfig|E
@@ -2151,6 +2162,7 @@ TransporterConfig:
     allowedReferralEntities: "text[]"
     cancellationRateSlabConfig: json
     pickupStallMonitoringConfig: json
+    waybillTripReminderConfig: json
     limitsConfig: json
     driverCallingOption: text
     missingMappingFallbackVariant: text
