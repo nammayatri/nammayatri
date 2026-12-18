@@ -257,20 +257,8 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
             >>= fromEitherM (\err -> InternalError ("Failed to create prepaid hold: " <> show err))
         whenJust mbSearchTryId $ removePrepaidOfferHold ownerId
   reserveWalletForCashRide transporterConfig driver booking mbFinanceFleetOwnerId mbSearchTryId
-  otpCode <-
-    case mbOtpCode of
-      Just otp -> pure otp
-      -- a shared-route run has no rider to hold an OTP: the driver starts it without one (enableOtpLessRide below)
-      Nothing | isSharedRun -> generateOTPCode
-      Nothing -> do
-        riderId <- booking.riderId & fromMaybeM (BookingFieldNotPresent "riderId")
-        riderDetails <- QRiderD.findById riderId >>= fromMaybeM (RiderDetailsNotFound riderId.getId)
-        case riderDetails.otpCode of
-          Nothing -> do
-            otpCode <- generateOTPCode
-            QRiderD.updateOtpCode (Just otpCode) riderDetails.id
-            pure otpCode
-          Just otp -> pure otp
+   -- every ride gets a fresh OTP unless the caller supplies one (special zone bookings)
+  otpCode <- maybe generateOTPCode pure mbOtpCode
   ghrId <- CQDGR.setDriverGoHomeIsOnRideStatus driver.id booking.merchantOperatingCityId True
   previousRideInprogress <- bool (QDI.findByPrimaryKey driver.id) (pure Nothing) (booking.isScheduled)
   let isDriverOnRide = bool (Just False) (previousRideInprogress >>= Just . isJust <$> (.driverTripEndLocation)) (isJust previousRideInprogress)
