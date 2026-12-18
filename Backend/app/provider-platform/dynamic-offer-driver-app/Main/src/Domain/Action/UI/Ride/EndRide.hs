@@ -445,10 +445,17 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
             case mbDriverGoHomeReq of
               Just driverGoHomeReq -> do
                 let driverHomeLocation = Maps.LatLong {lat = driverGoHomeReq.lat, lon = driverGoHomeReq.lon}
-                routesResp <- DMaps.getTripRoutes (driverId, booking.providerId, booking.merchantOperatingCityId) (Just rideId.getId) (buildRoutesReq tripEndPoint driverHomeLocation)
-                logDebug $ "Routes resp for EndRide API :" <> show routesResp <> "(source, dest) :" <> show (tripEndPoint, driverHomeLocation)
-                let driverHomeDists = mapMaybe (.distance) routesResp
-                if any ((<= goHomeConfig.destRadiusMeters) . getMeters) driverHomeDists
+                    -- A road route is never shorter than the straight line, so a drop outside the radius as the
+                    -- crow flies is outside it by road too, and the route call is not needed to say "not reached".
+                    outsideRadiusAsCrowFlies = distanceBetweenInMeters tripEndPoint driverHomeLocation > fromIntegral goHomeConfig.destRadiusMeters
+                reachedHome <-
+                  if outsideRadiusAsCrowFlies
+                    then pure False
+                    else do
+                      routesResp <- DMaps.getTripRoutes (driverId, booking.providerId, booking.merchantOperatingCityId) (Just rideId.getId) (buildRoutesReq tripEndPoint driverHomeLocation)
+                      logDebug $ "Routes resp for EndRide API :" <> show routesResp <> "(source, dest) :" <> show (tripEndPoint, driverHomeLocation)
+                      pure $ any ((<= goHomeConfig.destRadiusMeters) . getMeters) (mapMaybe (.distance) routesResp)
+                if reachedHome
                   then do
                     CQDGR.deactivateDriverGoHomeRequest booking.merchantOperatingCityId driverId DDGR.SUCCESS ghInfo (Just True)
                     return $ Just True
