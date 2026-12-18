@@ -133,6 +133,7 @@ apis:
         - phone: Text
         - vehicleNumberSearchString: Text
         - mbNameSearchString: Text
+        - emailSearchString: Text
         - approvalStatus: ApprovalStatusFilter
         - onboardingAs: OnboardingAs
         - fleetOwnerId: Text
