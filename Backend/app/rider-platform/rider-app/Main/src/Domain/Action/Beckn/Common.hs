@@ -145,6 +145,7 @@ import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Payment as SPayment
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
+import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.Referral as Referral
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
@@ -427,10 +428,7 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
   cloudType <- asks (.cloudType)
   mbSafetySettings <- QSafetySettings.findByPersonId (cast booking.riderId)
-  let isMeterRide = case booking.bookingDetails of
-        DRB.MeterRideDetails _ -> True
-        _ -> False
-      enableOtpLessRide = Just $ isMeterRide || fromMaybe False (mbSafetySettings >>= (.enableOtpLessRide))
+  enableOtpLessRide <- Just <$> SLP.isOtpLessRide booking (mbSafetySettings >>= (.enableOtpLessRide))
   return
     DRide.Ride
       { id = guid,
@@ -1877,6 +1875,13 @@ validateRideCompletedReq RideCompletedReq {..} = do
       when (paymentStatus /= Just DRB.PAID) $ do
         throwError . InvalidRequest $ "Invalid payment status change:-" <> show paymentStatus <> " for bookingId:-" <> show booking.id.getId <> ", which is already completed."
       return . Right $ ValidatedFarePaidReq {booking, paymentStatus = fromJust paymentStatus} -- fromJust is safe here because of above check.
+
+-- | The booking is already cancelled and has no active ride, so a cancellation has nothing to apply.
+isBookingAlreadyCancelled :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRB.BPPBooking -> m Bool
+isBookingAlreadyCancelled bppBookingId =
+  QRB.findByBPPBookingId bppBookingId >>= \case
+    Just booking | booking.status == DRB.CANCELLED -> isNothing <$> QRide.findActiveByRBId booking.id
+    _ -> pure False
 
 validateBookingCancelledReq ::
   ( CacheFlow m r,

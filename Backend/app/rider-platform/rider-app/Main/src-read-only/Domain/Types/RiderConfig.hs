@@ -79,6 +79,7 @@ data RiderConfig = RiderConfig
     dailyMinRidesForNudging :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     dailyOffenceSuspensionTimeHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     dashboardMediaFileUrlPattern :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    defaultOtpLessRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     defaultServiceTierOrderConfig :: [Domain.Types.ServiceTierType.ServiceTierType],
     distanceToNearestStopThreshold :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     distanceWeightage :: Kernel.Prelude.Int,

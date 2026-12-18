@@ -14,14 +14,17 @@
 
 module SharedLogic.Person where
 
+import Control.Applicative ((<|>))
 import Data.Time hiding (getCurrentTime)
 import Data.Time.Calendar.WeekDate
 import qualified Domain.Action.UI.PersonDefaultEmergencyNumber as DPDEN
+import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingStatus as DB
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PersonStats as DPS
 import qualified Domain.Types.RiderConfig as Fields
+import Domain.Types.Trip (isRideOtpTrip)
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import Kernel.Storage.Esqueleto (EsqDBFlow)
@@ -62,6 +65,16 @@ riderPersonToSafetySettingsPersonDefaults person =
       safetyCenterDisabledOnDate = person.safetyCenterDisabledOnDate,
       shareTripWithEmergencyContactOption = DPDEN.toSafetyRideShare <$> person.shareTripWithEmergencyContactOption
     }
+
+-- | Whether the ride starts without the OTP. Ride OTP booking: never (the OTP assigns the driver).
+-- Meter ride: always. Otherwise the rider's choice, else the city's 'defaultOtpLessRide', else no.
+isOtpLessRide :: (CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> Maybe Bool -> m Bool
+isOtpLessRide booking _ | maybe False isRideOtpTrip booking.tripCategory = pure False
+isOtpLessRide booking riderChoice = case booking.bookingDetails of
+  DRB.MeterRideDetails _ -> pure True
+  _ -> do
+    mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+    pure $ fromMaybe False (riderChoice <|> (mbRiderConfig >>= (.defaultOtpLessRide)))
 
 backfillPersonStats :: (EsqDBFlow m r, EsqDBReplicaFlow m r, CacheFlow m r, CoreMetrics m, ClickhouseFlow m r) => Id DP.Person -> Id DMOC.MerchantOperatingCity -> m ()
 backfillPersonStats personId merchantOpCityid = do

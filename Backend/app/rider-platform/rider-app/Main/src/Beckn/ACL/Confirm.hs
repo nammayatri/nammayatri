@@ -160,6 +160,7 @@ tfCustomer res =
       | otherwise =
         Tags.buildTagGroups
           [ Tags.NIGHT_SAFETY_CHECK Tags.~= show res.nightSafetyCheck,
+            Tags.CUSTOMER_PHONE_COUNTRY_CODE Tags.~= res.riderPhoneCountryCode,
             Tags.CONSENT_TO_SHARE_MOBILE_NUMBER Tags.~=? (show <$> res.consentToShareMobileNumber),
             Tags.CUSTOMER_CALL_IDENTITY Tags.~=? res.riderCallIdentity,
             Tags.ENABLE_FREQUENT_LOCATION_UPDATES Tags.~= show res.enableFrequentLocationUpdates,
