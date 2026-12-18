@@ -461,7 +461,7 @@ postOnePassBook (mbPersonId, merchantId) req = do
     -- confirm are real tickets the rider holds.
     confirmLeg personId term leg searchId quote selections = do
       integratedBPPConfig <- SIBC.findIntegratedBPPConfigFromEntity quote
-      withTryCatch "postOnePassBook:confirm" (postFrfsQuoteV2ConfirmUtil (Just personId, merchantId) quote selections Nothing (Just True) Nothing Nothing integratedBPPConfig leg.tripId Nothing leg.vehicleNumber Nothing (Just req.purchasedPassPaymentId) True) >>= \case
+      withTryCatch "postOnePassBook:confirm" (postFrfsQuoteV2ConfirmUtil (Just personId, merchantId) quote selections leg.crisSdkResponse (Just True) Nothing Nothing integratedBPPConfig leg.tripId Nothing leg.vehicleNumber Nothing (Just req.purchasedPassPaymentId) True) >>= \case
         Left err -> do
           logError $ "postOnePassBook: leg " <> show leg.sequenceNumber <> " failed to confirm, releasing its reservation searchId=" <> searchId.getId <> " err=" <> show err
           void . withTryCatch "postOnePassBook:voidHold" $ PassPoints.voidHold term searchId "FRFS leg could not be confirmed"
