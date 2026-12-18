@@ -10,6 +10,7 @@ module Utils.Common.RateLimit
     isExcepted,
     clientIpFromXff,
     ipMatchesEntry,
+    parseIPv4,
     hashToken,
     windowBucket,
     retryAfterSeconds,

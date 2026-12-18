@@ -37,6 +37,7 @@ library
       API.Dashboard.Registration
       API.Dashboard.ResourceScope
       API.Dashboard.Roles
+      API.Dashboard.S2SKey
       API.Dashboard.TransactionView
       API.DashboardLogin
       Dashboard.Common
@@ -71,6 +72,7 @@ library
       Domain.Action.Dashboard.ResetLink
       Domain.Action.Dashboard.ResourceScope
       Domain.Action.Dashboard.Roles
+      Domain.Action.Dashboard.S2SKey
       Domain.Action.Dashboard.TransactionView
       Domain.Types.Capability
       Domain.Types.DashboardActionType
@@ -88,6 +90,8 @@ library
       Domain.Types.RegistrationToken
       Domain.Types.ResourceScope
       Domain.Types.Role
+      Domain.Types.S2sApiKey
+      Domain.Types.S2sClient
       Domain.Types.ServerName
       Domain.Types.Transaction
       Domain.Types.TransactionView
@@ -112,6 +116,8 @@ library
       Storage.Beam.RegistrationToken
       Storage.Beam.Role
       Storage.Beam.RoleCapability
+      Storage.Beam.S2sApiKey
+      Storage.Beam.S2sClient
       Storage.Beam.SchemaInstances
       Storage.Beam.SchemaName
       Storage.Beam.Transaction
@@ -133,6 +139,8 @@ library
       Storage.Queries.RegistrationToken
       Storage.Queries.Role
       Storage.Queries.RoleCapability
+      Storage.Queries.S2sApiKey
+      Storage.Queries.S2sClient
       Storage.Queries.Transaction
       Storage.Queries.TransactionView
       Tools.Auth.ApiAuth
@@ -238,6 +246,7 @@ library
     , text
     , time
     , unordered-containers
+    , utils
     , validation
     , vector
     , wai

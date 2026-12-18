@@ -117,6 +117,7 @@ dependencies:
   - beam-postgres
   - postgresql-simple
   - sequelize
+  - utils
 ghc-options:
   - -Wall
   - -Wcompat
