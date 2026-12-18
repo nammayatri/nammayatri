@@ -34,7 +34,8 @@ data OnePassAPIEntity = OnePassAPIEntity
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data OnePassLegReq = OnePassLegReq
-  { destinationStopCode :: Data.Text.Text,
+  { crisSdkResponse :: Data.Maybe.Maybe API.Types.UI.FRFSTicketService.CrisSdkResponse,
+    destinationStopCode :: Data.Text.Text,
     quantity :: Data.Maybe.Maybe Kernel.Prelude.Int,
     seatIds :: Data.Maybe.Maybe [Kernel.Types.Id.Id Domain.Types.Seat.Seat],
     sequenceNumber :: Kernel.Prelude.Int,

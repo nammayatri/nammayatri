@@ -17,6 +17,7 @@ imports:
   Seat: Domain.Types.Seat
   PlatformType: Domain.Types.IntegratedBPPConfig
   FRFSTicketBookingStatusAPIRes: API.Types.UI.FRFSTicketService
+  CrisSdkResponse: API.Types.UI.FRFSTicketService
   APISuccess: Kernel.Types.APISuccess
   Day: Data.Time.Calendar
   StatusType: Domain.Types.PurchasedPass
@@ -104,6 +105,9 @@ types:
     serviceTier: Maybe ServiceTierType
     tripId: Maybe Text
     seatIds: Maybe [(Id Seat)]
+    # CRIS (subway) only: the client's own SDK handshake, run before this call. A subway leg with
+    # none cannot get a ticket from CRIS -- its booking confirm requires this on the booking row.
+    crisSdkResponse: Maybe CrisSdkResponse
 
   OnePassMultiLegBookResp:
     bookings: "[FRFSTicketBookingStatusAPIRes]"
