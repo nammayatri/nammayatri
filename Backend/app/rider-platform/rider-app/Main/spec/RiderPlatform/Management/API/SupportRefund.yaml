@@ -1,0 +1,416 @@
+imports:
+  SupportRefundMode: Domain.Types.SupportRefundRequest
+  SupportRefundReason: Domain.Types.SupportRefundRequest
+  SupportRefundCostBearer: Domain.Types.SupportRefundRequest
+  SupportRefundSource: Domain.Types.SupportRefundRequest
+  SupportRefundBand: Domain.Types.SupportRefundRequest
+  SupportRefundStatus: Domain.Types.SupportRefundRequest
+  SupportRefundPool: Domain.Types.SupportRefundRequest
+  SupportRefundEventType: Domain.Types.SupportRefundEvent
+  HighPrecMoney: Kernel.Types.Common
+  Currency: Kernel.Types.Common
+  UTCTime: Kernel.Prelude
+  FileType: AWS.S3
+  APISuccess: Kernel.Types.APISuccess
+
+importPackageOverrides:
+  Domain.Types.SupportRefundRequest: "rider-app"
+  Domain.Types.SupportRefundEvent: "rider-app"
+
+# Support refunds (phase 1): ops raise a refund to a customer for a ride or a ticket booking,
+# approvers act by band, Finance pays by hand and records it. Every handler gets the dashboard
+# user: who may approve a step depends on the caller's city-operations.support_refund.* capabilities, checked
+# in the handler on top of the endpoint's capability.
+module: SupportRefund
+
+types:
+  # How an approval step stands, worked out from the request and its events. WAITING: a later
+  # step, not active until the one before it is approved.
+  SupportRefundStepStatus:
+    - enum: "WAITING, PENDING, APPROVED, REJECTED, ESCALATED, CANCELLED"
+  SupportRefundListView:
+    - enum: "PENDING_FOR_ME, ALL, HELD, TO_PAY, FAILED, MINE"
+    - derive: "Read, HttpInstance"
+  # Why a form can't be submitted as it is.
+  SupportRefundCheck:
+    - enum: "OVER_CAP, NEEDS_OPS_MANAGER, DUPLICATE_OPEN, TICKET_AMOUNT_EXCEEDED, NOT_WHOLE_RUPEES, INVALID_VPA, BLOCKED_EMAIL, VPA_REQUIRED, TICKET_OR_REASON_REQUIRED, PROOF_REQUIRED, PAID_SAME_REASON_NOTE_REQUIRED, REASON_NOT_ALLOWED_FOR_MODE, SOURCE_REQUIRED, ISSUE_TYPE_REQUIRED, COST_BEARER_REQUIRED"
+  RefundForm:
+    - mode: SupportRefundMode
+    - subjectId: Text # ride id (RIDE_REFUND) or ticket booking id (TICKET_REFUND)
+    - reason: SupportRefundReason
+    - source: Maybe SupportRefundSource # required on submit
+    - issueType: Maybe Text # the customer's issue in the agent's words; required on submit
+    - amount: HighPrecMoney # whole rupees
+    - payeeVpa: Maybe Text
+    - payeeEmail: Maybe Text
+    - costBearer: Maybe SupportRefundCostBearer # the agent's pick; required on submit for a ride, ignored for a ticket (always COMPANY)
+    - xyneTicketId: Maybe Text
+    - noTicketReason: Maybe Text # required when there is no ticket
+    - notes: Maybe Text
+    - customerMessage: Maybe Text
+  # RefundForm, SaveDraftReq, SubmitReq and ProofUploadReq have their transaction-log form written in
+  # Dashboard.RiderPlatform.Management.SupportRefund: the UPI id and email masked, the proof file left out.
+  SaveDraftReq:
+    - draftId: Maybe Text # null = new draft
+    - form: RefundForm
+  SubmitReq:
+    - draftId: Maybe Text # the draft the proof was uploaded to; it becomes the request
+    - form: RefundForm
+    - idempotencyKey: Text # a retried submit with the same key returns the request it made
+    - paidSameReasonNote: Maybe Text # required when a refund in the same reason was already paid
+  # A band with the cumulative amounts it covers, so a screen can say what the band means
+  # (for example B2: ₹301 to ₹1,000) without knowing the policy.
+  SupportRefundBandRange:
+    - band: SupportRefundBand
+    - minAmount: HighPrecMoney
+    - maxAmount: HighPrecMoney
+  PrefillRes:
+    - mode: SupportRefundMode
+    - subjectId: "!Text"
+    - rideId: "Maybe !Text"
+    - bookingId: "Maybe !Text"
+    - customerId: "!Text"
+    - customerPhoneMasked: "Maybe !Text"
+    - estimatedFare: Maybe HighPrecMoney
+    - actualFare: Maybe HighPrecMoney
+    - amountCollected: Maybe HighPrecMoney
+    - currency: Currency
+    - alreadyRefunded: HighPrecMoney
+    - openRequests: [SupportRefundItem]
+  SupportRefundItem:
+    - id: "!Text"
+    - mode: SupportRefundMode
+    - subjectId: "!Text"
+    - reason: SupportRefundReason
+    - amount: HighPrecMoney
+    - currency: Currency
+    - status: SupportRefundStatus
+    - band: Maybe SupportRefundBand
+    - approvers: [SupportRefundPool] # the request's approval steps in order; empty for a draft
+    - costBearer: Maybe SupportRefundCostBearer # empty on a draft the agent hasn't picked for
+    - raisedByName: "!Text"
+    - xyneTicketId: "Maybe !Text"
+    - activePool: Maybe SupportRefundPool
+    - activeDeadline: Maybe UTCTime
+    - heldPastMax: Bool
+    - createdAt: UTCTime
+    - updatedAt: UTCTime
+  SupportRefundListRes:
+    - items: [SupportRefundItem]
+  SupportRefundStepItem:
+    - stepNo: Int
+    - pool: SupportRefundPool
+    - status: SupportRefundStepStatus
+    - deadline: Maybe UTCTime
+    - escalatedFromPool: Maybe SupportRefundPool
+    - decidedByName: "Maybe !Text"
+    - decidedAt: Maybe UTCTime
+    - decisionReason: "Maybe !Text"
+  SupportRefundEventItem:
+    - eventType: SupportRefundEventType
+    - actorName: "Maybe !Text"
+    - details: "Maybe !Text"
+    - createdAt: UTCTime
+  SupportRefundProofItem:
+    - id: "!Text"
+    - fileType: "!Text"
+    - createdAt: UTCTime
+  # The ride or ticket and the people on it, read from the ride, booking and customer when the
+  # request is shown (nothing of it is copied onto the request). Phone numbers are masked; the
+  # full numbers come from reveal. A ticket has no driver.
+  SupportRefundSubjectInfo:
+    - rideShortId: "Maybe !Text" # the id agents search rides by in CC; none for a ticket
+    - travelDate: Maybe UTCTime
+    - city: "!Text"
+    - vehicleVariant: "Maybe !Text"
+    - serviceTierName: "Maybe !Text"
+    - customerName: "Maybe !Text"
+    - customerPhoneMasked: "Maybe !Text"
+    - driverName: "Maybe !Text"
+    - driverPhoneMasked: "Maybe !Text"
+    - estimatedFare: Maybe HighPrecMoney
+    - actualFare: Maybe HighPrecMoney
+  SupportRefundDetailRes:
+    - request: SupportRefundItem
+    - source: Maybe SupportRefundSource
+    - issueType: "Maybe !Text"
+    - subjectInfo: SupportRefundSubjectInfo
+    - rideId: "Maybe !Text"
+    - frfsBookingId: "Maybe !Text"
+    - customerId: "!Text"
+    - payeeVpaMasked: "Maybe !Text"
+    - payeeEmailMasked: "Maybe !Text"
+    - cumulativeAtSubmit: Maybe HighPrecMoney
+    - bandRange: Maybe SupportRefundBandRange
+    - policyVersion: "Maybe !Text"
+    - proofRequired: Bool
+    - holdApplies: Bool
+    - holdOverrideReason: "Maybe !Text"
+    - holdReleaseReason: "Maybe !Text"
+    - noTicketReason: "Maybe !Text"
+    - notes: "Maybe !Text"
+    - customerMessage: "Maybe !Text"
+    - paidSameReasonNote: "Maybe !Text"
+    - paidUtr: "Maybe !Text"
+    - paidOn: Maybe UTCTime
+    - paidByName: "Maybe !Text"
+    - failureReason: "Maybe !Text"
+    - reraisedFromId: "Maybe !Text"
+    - steps: [SupportRefundStepItem]
+    - events: [SupportRefundEventItem]
+    - proofs: [SupportRefundProofItem]
+    - subjectHistory: [SupportRefundItem]
+    - canApprove: Bool
+    - canReleaseHold: Bool
+    - canRecordPayout: Bool
+    - canEdit: Bool
+  ProofUploadReq:
+    - content: Text # base64
+    - fileType: FileType
+    - reqContentType: Text
+  # ProofUploadReq without the file, for the dashboard's transaction log.
+  ProofUploadTReq:
+    - fileType: FileType
+    - reqContentType: Text
+  ProofRes:
+    - fileType: "!Text"
+    - content: "!Text" # base64
+  ApproveReq:
+    - holdOverride: Maybe Bool # TL step only: turn the hold on or off; needs holdOverrideReason
+    - holdOverrideReason: Maybe Text
+    - derive: "'HideSecrets"
+  ReasonReq:
+    - reason: Text
+    - derive: "'HideSecrets"
+  MarkPaidReq:
+    - utr: Text
+    - paidOn: UTCTime
+    - amount: HighPrecMoney # must equal the request amount
+    - derive: "'HideSecrets"
+  StatusRes:
+    - requestId: "!Text"
+    - status: SupportRefundStatus
+  # What a submit decided, for the raiser to see at once: the band, who approves in order, and
+  # whether the refund will be held after approval.
+  SubmitRes:
+    - requestId: "!Text"
+    - status: SupportRefundStatus
+    - band: SupportRefundBand
+    - bandRange: SupportRefundBandRange
+    - cumulativeAmount: HighPrecMoney # this request + open and paid refunds on the ride or booking
+    - currency: Currency
+    - steps: [SupportRefundPool]
+    - stepTimerHours: Int
+    - holdApplies: Bool
+  RevealRes:
+    - payeeVpa: "Maybe !Text"
+    - payeeEmail: "Maybe !Text"
+    - customerPhone: "Maybe !Text"
+    - driverPhone: "Maybe !Text"
+
+apis:
+  # ----- Raise -----
+  - GET:
+      endpoint: /ride/{rideId}/prefill
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        rideId: Text
+      response:
+        type: PrefillRes
+      migrate:
+        capability: city-operations.support_refund.raise
+  - GET:
+      endpoint: /ticket/{bookingId}/prefill
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        bookingId: Text
+      response:
+        type: PrefillRes
+      migrate:
+        capability: city-operations.support_refund.raise
+  - POST:
+      endpoint: /draft
+      auth: ApiAuthV2
+      appServerHandler: custom
+      request:
+        type: SaveDraftReq
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.raise
+  - POST:
+      endpoint: /submit
+      auth: ApiAuthV2
+      appServerHandler: custom
+      request:
+        type: SubmitReq
+      response:
+        type: SubmitRes
+      migrate:
+        capability: city-operations.support_refund.raise
+  # Before the first decision only, by the raiser; the request goes back to fresh approval.
+  - POST:
+      endpoint: /{requestId}/edit
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      request:
+        type: RefundForm
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.raise
+  - POST:
+      endpoint: /{requestId}/cancel
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      request:
+        type: ReasonReq
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.raise
+  # Copies a cancelled, rejected or failed request into a new linked draft.
+  - POST:
+      endpoint: /{requestId}/reraise
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.raise
+  - POST:
+      endpoint: /{requestId}/proof
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      request:
+        type: ProofUploadReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.support_refund.raise
+
+  # ----- Read -----
+  - GET:
+      endpoint: /list
+      auth: ApiAuthV2
+      appServerHandler: custom
+      query:
+        - view: SupportRefundListView
+        - status: SupportRefundStatus
+        - subjectId: Text
+        - customerId: Text
+        - limit: Int
+        - offset: Int
+      response:
+        type: SupportRefundListRes
+      migrate:
+        capability: city-operations.support_refund.read
+  - GET:
+      endpoint: /{requestId}/info
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      response:
+        type: SupportRefundDetailRes
+      migrate:
+        capability: city-operations.support_refund.read
+  - GET:
+      endpoint: /{requestId}/proof/{proofId}
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+        proofId: Text
+      response:
+        type: ProofRes
+      migrate:
+        capability: city-operations.support_refund.read
+  # Unmasked UPI id and email; every call is logged on the request.
+  - POST:
+      endpoint: /{requestId}/reveal
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      response:
+        type: RevealRes
+      migrate:
+        capability: city-operations.support_refund.pii_read
+
+  # ----- Approve (the other approver capabilities are linked in the capability seed) -----
+  - POST:
+      endpoint: /{requestId}/approve
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      request:
+        type: ApproveReq
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.approve_tl
+  - POST:
+      endpoint: /{requestId}/reject
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      request:
+        type: ReasonReq
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.approve_tl
+  - POST:
+      endpoint: /{requestId}/hold/release
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      request:
+        type: ReasonReq
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.approve_tl
+
+  # ----- Payout, recorded by Finance after paying by hand -----
+  - POST:
+      endpoint: /{requestId}/markPaid
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      request:
+        type: MarkPaidReq
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.payout_record
+  - POST:
+      endpoint: /{requestId}/markFailed
+      auth: ApiAuthV2
+      appServerHandler: custom
+      params:
+        requestId: Text
+      request:
+        type: ReasonReq
+      response:
+        type: StatusRes
+      migrate:
+        capability: city-operations.support_refund.payout_record
+
+extraOperations:
+  - EXTRA_API_TYPES_FILE
