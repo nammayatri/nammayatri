@@ -164,6 +164,7 @@ getConfigJSON = \case
     EventTrackingInterface.ClevertapConfig cfg -> toJSON cfg
     EventTrackingInterface.FirebaseAnalyticsConfig cfg -> toJSON cfg
     EventTrackingInterface.BreezeConfig cfg -> toJSON cfg
+    EventTrackingInterface.AppMonitorConfig cfg -> toJSON cfg
   Domain.GridServiceConfig cfg -> toJSON cfg
   Domain.JuspayPayoutEncryptionServiceConfig cfg -> toJSON cfg
   Domain.AppAttestationServiceConfig cfg -> toJSON cfg
@@ -268,6 +269,7 @@ getServiceName = \case
     EventTrackingInterface.ClevertapConfig _ -> Domain.EventTrackingService EventTracking.Clevertap
     EventTrackingInterface.FirebaseAnalyticsConfig _ -> Domain.EventTrackingService EventTracking.FirebaseAnalytics
     EventTrackingInterface.BreezeConfig _ -> Domain.EventTrackingService EventTracking.Breeze
+    EventTrackingInterface.AppMonitorConfig _ -> Domain.EventTrackingService EventTracking.AppMonitor
   Domain.GridServiceConfig _ -> Domain.GridService Domain.Grid
   Domain.JuspayPayoutEncryptionServiceConfig _ -> Domain.JuspayPayoutEncryptionService
   Domain.AppAttestationServiceConfig _ -> Domain.AppAttestationService AppAttestation.PlayIntegrity
@@ -386,6 +388,7 @@ mkServiceConfig configJSON serviceName = either (\err -> throwError $ InternalEr
   Domain.EventTrackingService EventTracking.Clevertap -> Domain.EventTrackingServiceConfig . EventTrackingInterface.ClevertapConfig <$> eitherValue configJSON
   Domain.EventTrackingService EventTracking.FirebaseAnalytics -> Domain.EventTrackingServiceConfig . EventTrackingInterface.FirebaseAnalyticsConfig <$> eitherValue configJSON
   Domain.EventTrackingService EventTracking.Breeze -> Domain.EventTrackingServiceConfig . EventTrackingInterface.BreezeConfig <$> eitherValue configJSON
+  Domain.EventTrackingService EventTracking.AppMonitor -> Domain.EventTrackingServiceConfig . EventTrackingInterface.AppMonitorConfig <$> eitherValue configJSON
   Domain.GridService Domain.Grid -> Domain.GridServiceConfig <$> eitherValue configJSON
   Domain.JuspayPayoutEncryptionService -> Domain.JuspayPayoutEncryptionServiceConfig <$> eitherValue configJSON
   Domain.AppAttestationService AppAttestation.PlayIntegrity -> Domain.AppAttestationServiceConfig <$> eitherValue configJSON
