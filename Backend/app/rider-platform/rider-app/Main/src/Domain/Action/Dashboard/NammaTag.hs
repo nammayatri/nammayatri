@@ -77,6 +77,7 @@ import Data.Time (UTCTime (..), fromGregorian)
 import qualified Domain.Action.UI.CancelLogic as CancelLogic
 import qualified Domain.Types.BecknConfig as DTBC
 import qualified Domain.Types.CancellationReason as DCR
+import qualified Domain.Types.DisplayTag as DDT
 import qualified Domain.Types.Exophone as DTE
 import qualified Domain.Types.FRFSConfig as DFRFS
 import qualified Domain.Types.HotSpotConfig as DHSC
@@ -128,6 +129,7 @@ import qualified Lib.Yudhishthira.Storage.Queries.NammaTagTriggerV2 as QNammaTag
 import qualified Lib.Yudhishthira.Storage.Queries.NammaTagV2 as QNammaTagV2
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
 import qualified Lib.Yudhishthira.Types
+import qualified Lib.Yudhishthira.Types as AppDynamicLogicResp (AppDynamicLogicResp (..))
 import qualified Lib.Yudhishthira.Types as LYTU
 import qualified Lib.Yudhishthira.Types.AppDynamicLogicElement as ADLE
 import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as Fields
@@ -136,6 +138,7 @@ import qualified Lib.Yudhishthira.Types.KaalChakraJobRun as DKCJR
 import qualified Lib.Yudhishthira.Types.NammaTagTriggerV2 as Fields
 import qualified Lib.Yudhishthira.Types.NammaTagV2
 import qualified Lib.Yudhishthira.TypesTH as YTH
+import qualified SharedLogic.DisplayTag as SDisplayTag
 import qualified SharedLogic.FeedbackForm as FeedbackFormLogic
 import SharedLogic.JobScheduler (RiderJobType (..))
 import SharedLogic.Merchant
@@ -148,6 +151,7 @@ import qualified SharedLogic.Scheduler.Jobs.Chakras as Chakras
 import Storage.Beam.SchedulerJob ()
 import Storage.Beam.Yudhishthira ()
 import qualified Storage.CachedQueries.BecknConfig as SQBecknConfig
+import qualified Storage.CachedQueries.DisplayTag as CQDT
 import qualified Storage.CachedQueries.Exophone as SQExophone
 import qualified Storage.CachedQueries.FRFSConfig as SQFRFSConfig
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -162,6 +166,7 @@ import qualified Storage.CachedQueries.RideRelatedNotificationConfig as SQRRNC
 import qualified Storage.CachedQueries.UiRiderConfig as UIRC
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
 import Storage.ConfigPilot.Config.CancellationReason ()
+import Storage.ConfigPilot.Config.DisplayTag (DisplayTagDimensions (..))
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.FRFSConfig (FRFSConfigDimensions (..))
 import Storage.ConfigPilot.Config.HotSpotConfig (HotSpotConfigDimensions (..))
@@ -181,6 +186,7 @@ import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
 import qualified Storage.Queries.CancellationReason as SQCR
+import qualified Storage.Queries.DisplayTag as SQDT
 import qualified Storage.Queries.HotSpotConfig as SQHSC
 import qualified Storage.Queries.IntegratedBPPConfig as SQIBC
 import qualified Storage.Queries.MerchantPaymentMethod as SQMPM
@@ -214,6 +220,7 @@ $(YTH.generateGenericDefault ''DTL.Translations)
 $(YTH.generateGenericDefault ''DIC.IssueConfig)
 
 $(YTH.generateGenericDefault ''DPC.PassCategory)
+$(YTH.generateGenericDefault ''DDT.DisplayTag)
 $(YTH.generateGenericDefault ''DSF.StopFare)
 
 $(genToSchema ''DTR.RiderConfig)
@@ -234,6 +241,7 @@ $(genToSchema ''DTL.Translations)
 -- IntegratedBPPConfig is skipped: its ProviderConfig sub-types contain encrypted/secret
 -- fields (EncryptedField) with no ToSchema, so a config schema cannot be derived for it.
 $(genToSchema ''DPC.PassCategory)
+$(genToSchema ''DDT.DisplayTag)
 $(genToSchema ''DSF.StopFare)
 $(genToSchema ''PickupETA.PickupETAInput)
 $(genToSchema ''MerchantServiceConfigDimensions)
@@ -536,6 +544,16 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYTU.Config def' Nothing 1
       logicData :: (LYTU.Config DPC.PassCategory) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DPC.PassCategory)) req logicData
+    LYTU.RIDER_CONFIG LYTU.DisplayTag -> do
+      cityErrors <- displayTagPatchErrors merchantOpCityId req.rules
+      when (fromMaybe False req.shouldUpdateRule && not (null cityErrors)) $
+        throwError $
+          InvalidRequest (Text.intercalate "; " cityErrors)
+      def' <- fromMaybeM (InvalidRequest "DisplayTag not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DDT.DisplayTag))
+      let configWrap = LYTU.Config def' Nothing 1
+      logicData :: (LYTU.Config DDT.DisplayTag) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
+      verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DDT.DisplayTag)) req logicData
+      pure (verified :: LYTU.AppDynamicLogicResp) {AppDynamicLogicResp.errors = verified.errors <> map Text.unpack cityErrors}
     _ -> throwError $ InvalidRequest "Logic Domain not supported"
 
   when resp.isRuleUpdated $ case req.domain of
@@ -847,6 +865,13 @@ getNammaTagAppDynamicLogicGetDomainSchema _mrchntShortId _opCity domain = do
           { LYTU.defaultValue = A.toJSON (LYTU.Config def' Nothing 1),
             LYTU.schema = toInlinedSchemaValue (Proxy @(LYTU.Config DPC.PassCategory))
           }
+    LYTU.RIDER_CONFIG LYTU.DisplayTag -> do
+      def' <- fromMaybeM (InvalidRequest "DisplayTag not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DDT.DisplayTag))
+      return $
+        LYTU.DomainSchemaResp
+          { LYTU.defaultValue = A.toJSON (LYTU.Config def' Nothing 1),
+            LYTU.schema = toInlinedSchemaValue (Proxy @(LYTU.Config DDT.DisplayTag))
+          }
     _ -> throwError $ InvalidRequest "Domain schema not available"
 
 postNammaTagUpdateCustomerTag :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Common.User -> LYTU.UpdateTagReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
@@ -1119,6 +1144,9 @@ postNammaTagConfigPilotGetConfigWithDimensions merchantShortId opCity configType
     LYTU.PassCategory -> do
       cfgs <- getConfig (PassCategoryDimensions {merchantOperatingCityId = mocId, configId = Nothing}) (Just (SQPC.findAllByMerchantOperatingCityId (Id mocId)))
       pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
+    LYTU.DisplayTag -> do
+      cfgs <- getConfig (DisplayTagDimensions {merchantOperatingCityId = mocId, entityType = dimLookup "entityType" dims, configId = Nothing}) Nothing
+      pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
     _ -> throwError $ InvalidRequest $ "Config type " <> show req.configType <> " is not supported for getConfigWithDimensions"
   where
     parseDims :: A.Value -> Maybe A.Object
@@ -1165,6 +1193,8 @@ getNammaTagConfigPilotGetDimensionSchema _merchantShortId _opCity configType = d
       pure $ mkDimSchema (Proxy @IssueConfigDimensions)
     LYTU.PassCategory ->
       pure $ mkDimSchema (Proxy @PassCategoryDimensions)
+    LYTU.DisplayTag ->
+      pure $ mkDimSchema (Proxy @DisplayTagDimensions)
     _ -> throwError $ InvalidRequest $ "Dimension schema not available for " <> show configType
   where
     mkDimSchema :: forall a. (A.ToJSON a, ToSchema a) => Proxy a -> LYTU.DomainSchemaResp
@@ -1263,6 +1293,19 @@ postNammaTagConfigPilotCreateRow merchantShortId opCity configType req = do
       cfg :: DPC.PassCategory <- parseConfigData req.configData
       SQPC.create cfg
       invalidateConfigInMem LYTU.PassCategory
+    LYTU.DisplayTag -> do
+      cfg :: DDT.DisplayTag <- parseConfigData req.configData
+      unless (cfg.merchantId == merchantOperatingCity.merchantId && cfg.merchantOperatingCityId == mocId) $
+        throwError $
+          InvalidRequest "DisplayTag must belong to this merchant and merchantOperatingCityId"
+      cityTags <- SQDT.findAllCurrent mocId
+      when (any (\row -> row.entityType == cfg.entityType && row.tag == cfg.tag) cityTags) $
+        throwError $
+          InvalidRequest ("A DisplayTag " <> cfg.tag <> " already exists for this merchantOperatingCityId and entityType")
+      let errors = SDisplayTag.displayTagErrors cfg
+      unless (null errors) $ throwError $ InvalidRequest (Text.intercalate "; " errors)
+      SQDT.create cfg
+      CQDT.clearCache mocId cfg.entityType
     _ -> throwError $ InvalidRequest $ "Config type " <> show req.configType <> " is not supported for createRow"
   pure Kernel.Types.APISuccess.Success
   where
@@ -1270,6 +1313,19 @@ postNammaTagConfigPilotCreateRow merchantShortId opCity configType req = do
     parseConfigData val = case A.fromJSON val of
       A.Success cfg -> pure cfg
       A.Error err -> throwError $ InvalidRequest $ "Invalid config data: " <> show err
+
+displayTagPatchErrors :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> [A.Value] -> Environment.Flow [Text]
+displayTagPatchErrors merchantOpCityId rules = do
+  rows <- SQDT.findAllCurrent merchantOpCityId
+  let domain = LYTU.RIDER_CONFIG LYTU.DisplayTag
+  mbBase <- CADLR.findBaseRolloutByMerchantOpCityAndDomain (cast merchantOpCityId) domain
+  baseLogics <- maybe (pure []) (\base -> map (\(el :: ADLE.AppDynamicLogicElement) -> el.logic) <$> CADLE.findByDomainAndVersion domain base.version) mbBase
+  fmap concat . forM (zip [0 ..] rows) $ \(identifier, row) -> do
+    resp <- LYTU.runLogics (baseLogics <> rules) (LYTU.Config row Nothing identifier)
+    let rowName = show row.entityType <> " " <> row.tag <> ": "
+    pure $ case A.fromJSON resp.result of
+      A.Success (cfg :: LYTU.Config DDT.DisplayTag) -> map (rowName <>) (SDisplayTag.displayTagChangeErrors row cfg.config)
+      A.Error err -> [rowName <> Text.pack err]
 
 postNammaTagConfigPilotVerify :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> LYTU.ConfigType -> LYTU.ConfigPilotVerifyReq -> Environment.Flow LYTU.AppDynamicLogicResp
 postNammaTagConfigPilotVerify merchantShortId opCity configType req =

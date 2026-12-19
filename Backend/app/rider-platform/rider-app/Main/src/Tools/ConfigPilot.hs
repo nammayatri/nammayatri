@@ -6,6 +6,7 @@ import qualified ConfigPilotFrontend.Types as CPT
 import qualified Data.Aeson as A
 import Data.List (sortOn)
 import Data.String.Conversions (cs)
+import qualified Domain.Types.DisplayTag as DDT
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import qualified Domain.Types.UiRiderConfig as DTU
 import qualified IssueManagement.Storage.Queries.Issue.IssueConfig as SQIC
@@ -24,6 +25,7 @@ import qualified Lib.Yudhishthira.Types as LYTU
 import Storage.Beam.SchedulerJob ()
 import Storage.Beam.Yudhishthira ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
+import qualified Storage.CachedQueries.DisplayTag as CQDT
 import qualified Storage.CachedQueries.Exophone as CQExo
 import qualified Storage.CachedQueries.FRFSConfig as CQFRFS
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CQMPN
@@ -36,6 +38,7 @@ import qualified Storage.CachedQueries.RideRelatedNotificationConfig as CQRRN
 import qualified Storage.CachedQueries.UiRiderConfig as SCU
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
 import Storage.ConfigPilot.Config.CancellationReason (CancellationReasonDimensions (..))
+import Storage.ConfigPilot.Config.DisplayTag (DisplayTagDimensions (..))
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.FRFSConfig (FRFSConfigDimensions (..))
 import Storage.ConfigPilot.Config.HotSpotConfig (HotSpotConfigDimensions (..))
@@ -54,6 +57,7 @@ import qualified Storage.ConfigPilot.Config.RiderChargePolicy as CPRiderChargePo
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
+import qualified Storage.Queries.DisplayTag as SQDT
 import qualified Storage.Queries.HotSpotConfig as SQHSC
 import qualified Storage.Queries.MerchantPaymentMethod as SQMPM
 import qualified Storage.Queries.MerchantServiceConfig as SQMSC
@@ -122,6 +126,9 @@ returnConfigs cfgType merchantOpCityId merchantId opCity = do
     LYTU.RIDER_CONFIG LYTU.PassCategory -> do
       pcCfgs <- getConfigList (PassCategoryDimensions {merchantOperatingCityId = merchantOpCityId.getId, configId = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON pcCfgs}
+    LYTU.RIDER_CONFIG LYTU.DisplayTag -> do
+      dtCfgs <- getConfigList (DisplayTagDimensions {merchantOperatingCityId = merchantOpCityId.getId, entityType = Nothing, configId = Nothing})
+      return LYTU.TableDataResp {configs = map A.toJSON dtCfgs}
     LYTU.UI_RIDER dt pt -> do
       let uiConfigReq = LYTU.UiConfigRequest {os = dt, platform = pt, merchantId = getId merchantId, city = opCity, language = Nothing, bundle = Nothing, toss = Nothing}
       mbUiConfigInfo <- SCU.findUiConfig uiConfigReq (cast merchantOpCityId) True
@@ -188,6 +195,9 @@ returnDBConfigs cfgType merchantOpCityId merchantId opCity = do
     LYTU.RIDER_CONFIG LYTU.PassCategory -> do
       pcCfgs <- getConfigFromDB (PassCategoryDimensions {merchantOperatingCityId = merchantOpCityId.getId, configId = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON pcCfgs}
+    LYTU.RIDER_CONFIG LYTU.DisplayTag -> do
+      dtCfgs <- getConfigFromDB (DisplayTagDimensions {merchantOperatingCityId = merchantOpCityId.getId, entityType = Nothing, configId = Nothing})
+      return LYTU.TableDataResp {configs = map A.toJSON dtCfgs}
     LYTU.UI_RIDER dt pt -> do
       let uiConfigReq = LYTU.UiConfigRequest {os = dt, platform = pt, merchantId = getId merchantId, city = opCity, language = Nothing, bundle = Nothing, toss = Nothing}
       mbUiConfig <- SQU.getUiConfig uiConfigReq (cast merchantOpCityId)
@@ -230,6 +240,8 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
       handleConfigUpdateViaJson (SQIC.findAllByMerchantOperatingCityId . cast) (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.IssueConfig) >> invalidateConfigInMem LYTU.IssueConfigRider) SQIC.updateByPrimaryKey (cast merchantOpCityId)
     LYTU.RIDER_CONFIG LYTU.PassCategory -> do
       handleConfigUpdateViaJson SQPC.findAllByMerchantOperatingCityId (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.PassCategory) >> invalidateConfigInMem LYTU.PassCategory) SQPC.updateByPrimaryKey (cast merchantOpCityId)
+    LYTU.RIDER_CONFIG LYTU.DisplayTag -> do
+      handleConfigUpdateViaJson SQDT.findAllCurrent (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.DisplayTag) >> mapM_ (CQDT.clearCache (cast merchantOpCityId)) [DDT.PassEntity, DDT.RouteEntity]) SQDT.updateByPrimaryKey (cast merchantOpCityId)
     LYTU.UI_RIDER dt pt -> do
       let uiConfigReq = LYTU.UiConfigRequest {os = dt, platform = pt, merchantId = maybe "" getId mbMerchantId, city = opCity, language = Nothing, bundle = Nothing, toss = Nothing}
       handleConfigUpdateWithExtraDimensionsUi SQU.getUiConfig (SCU.clearCache (cast merchantOpCityId) dt pt) SCU.updateByPrimaryKey (cast merchantOpCityId) uiConfigReq
