@@ -4288,7 +4288,7 @@ refundByPayoutDriverFee :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperat
 refundByPayoutDriverFee (personId, _, opCityId) refundByPayoutReq = do
   let serviceName = refundByPayoutReq.serviceName
   when (refundByPayoutReq.refundAmountDeduction < 0.0) $ throwError (InternalError "Repair charge is less than 0")
-  Redis.whenWithLockRedis (mkPayoutLockKeyByDriverAndService personId serviceName) 60 $ do
+  Redis.whenWithMasterCloudLockRedis (mkPayoutLockKeyByDriverAndService personId serviceName) 60 $ do
     let driverFeeType = refundByPayoutReq.driverFeeType
         refundAmountDeduction = refundByPayoutReq.refundAmountDeduction
     (_, mDriverPlan) <- DAPlan.getSubcriptionStatusWithPlan serviceName personId

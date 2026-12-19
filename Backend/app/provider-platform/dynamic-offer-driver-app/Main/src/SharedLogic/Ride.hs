@@ -228,7 +228,7 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
       throwError $
         InvalidRequest "Prepaid ride credits are not available for this vehicle category. Purchase a subscription plan for this category."
     whenJust mbAccount $ \account -> do
-      Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ownerId) 10 10 50000 $ do
+      Redis.withWaitAndMasterCloudLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ownerId) 10 10 50000 $ do
         mbAvailableBalance <- getPrepaidAvailableBalanceByOwner counterpartyType ownerId mbVehicleCategory
         otherPrepaidOfferHolds <- getPrepaidOfferHoldTotalExcluding ownerId mbSearchTryId
         existingBookingHold <- maybe 0 (.amount) <$> findPendingPrepaidHoldByReference account.id prepaidRideDebitReferenceType booking.id.getId
@@ -507,7 +507,7 @@ releaseBookingHolds booking driverId mbFleetOwnerId reason failureLogTag = do
     when (prepaidEnabled || walletEnabled) $ do
       let vehicleCategoryScopedPrepaidEnabled = fromMaybe False $ mbTransporterConfig >>= (.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled)
           mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just (castServiceTierToVehicleCategory booking.vehicleServiceTier) else Nothing
-      Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ownerId) 10 10 50000 $ do
+      Redis.withWaitAndMasterCloudLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ownerId) 10 10 50000 $ do
         voidPrepaidHold
           counterpartyType
           ownerId
