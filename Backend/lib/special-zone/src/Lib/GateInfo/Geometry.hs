@@ -42,6 +42,7 @@ import Kernel.Prelude
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common (MonadFlow)
 import System.FilePath ((</>))
+import System.IO.Error (tryIOError)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (callProcess)
 
@@ -193,8 +194,10 @@ getGeoJsonFromKML kmlFilePath = do
   mbVal <- L.runIO $
     withSystemTempDirectory "gate-geojson" $ \dir -> do
       let geoJsonFilePath = dir </> "gate_output.json"
-      callProcess "ogr2ogr" ["-f", "GeoJSON", geoJsonFilePath, kmlFilePath]
-      A.decodeFileStrict' geoJsonFilePath
+      result <- tryIOError $ callProcess "ogr2ogr" ["-f", "GeoJSON", geoJsonFilePath, kmlFilePath]
+      case result of
+        Left _ -> pure Nothing
+        Right () -> A.decodeFileStrict' geoJsonFilePath
   pure $ mbVal >>= featureCollectionToMultiPolygon
 
 -- | Extract all polygons from an ogr2ogr GeoJSON FeatureCollection and re-encode
