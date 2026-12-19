@@ -24,6 +24,7 @@
 -- atlas_driver_offer_bpp.
 module Tools.Auth.DashboardRegistration
   ( issueFleetOwnerAuthToken,
+    mintFleetLoginSession,
     dashboardPersonIdByMobile,
     fleetLoginDashboardPersonId,
     assertFleetLoginRole,
@@ -51,6 +52,7 @@ import qualified API.Types.ProviderPlatform.Management.Person as CommonPerson
 import qualified Dashboard.Common as CommonDashboard
 import Data.List (groupBy, nub, sortOn)
 import qualified Data.Text as T
+import qualified "lib-dashboard" Domain.Action.Dashboard.AssignmentSync as AssignSync
 import qualified "lib-dashboard" Domain.Action.Dashboard.Person as DDashboardPersonAction
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DRegistration
 import qualified Domain.Types.FleetOwnership as DFO
@@ -104,26 +106,41 @@ merchantByShortId merchantShortId =
 -- provider-dashboard did this in @postRegistrationV2VerifyOtp@ and returned the
 -- token; the application server's own response carries no token, so without
 -- this the fleet owner has nothing to authenticate with afterwards.
-issueFleetOwnerAuthToken :: RegistrationFlow m r => Text -> City.City -> Text -> Text -> m Text
-issueFleetOwnerAuthToken merchantShortId opCity mobileNumber mobileCountryCode = runInDashboardDb $ do
-  person <-
-    QDashboardPerson.findByMobileNumber mobileNumber mobileCountryCode
-      >>= fromMaybeM (PersonDoesNotExist mobileNumber)
-  accessType <- resolveDashboardAccessType person
-  assertFleetLoginAccessType accessType
+--
+-- The session goes to the person the OTP was issued to when that is known, and otherwise to the
+-- person the phone number matches in the dashboard ('mintFleetLoginSession').
+issueFleetOwnerAuthToken :: RegistrationFlow m r => Text -> City.City -> Text -> Text -> Maybe Text -> m Text
+issueFleetOwnerAuthToken merchantShortId opCity mobileNumber mobileCountryCode mbBoundPersonId = runInDashboardDb $ do
   merchant <- merchantByShortId merchantShortId
-  unless (opCity `elem` merchant.supportedOperatingCities) $
-    throwError (InvalidRequest "Invalid request city is not supported by Merchant")
-  -- Persons flagged allowMultiSession keep concurrent logins from multiple places; everyone
-  -- else stays single-session (the new token wipes any existing ones).
-  token <- DRegistration.generateToken (fromMaybe False person.allowMultiSession) person.id
-  when
-    ( person.verified /= Just True
-        && merchant.verifyFleetWhileLogin == Just True
-        && not (fromMaybe False merchant.requireAdminApprovalForFleetOnboarding)
-    )
-    $ QDashboardPerson.updatePersonVerifiedStatus person.id True
-  pure token
+  mintFleetLoginSession merchant opCity mobileNumber mobileCountryCode mbBoundPersonId
+
+-- | The one place a fleet OTP login becomes a session, for every fleet login route. Run inside
+-- 'runInDashboardDb'. The person is the one the OTP was issued to when that is known, and otherwise the one
+-- the phone number matches. A number held by a dashboard user who is neither fleet owner nor operator is
+-- refused ('assertFleetLoginRole'); the lib then refuses a role an OTP may not open, marks the session as an
+-- OTP session, keeps the person's other sessions when they are flagged 'allowMultiSession' and clears the
+-- pending-verification flag ('DRegistration.mintFleetOtpSession').
+mintFleetLoginSession ::
+  ( BeamFlow m r,
+    EncFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  DDashboardMerchant.Merchant ->
+  City.City ->
+  Text ->
+  Text ->
+  Maybe Text ->
+  m Text
+mintFleetLoginSession merchant opCity mobileNumber mobileCountryCode mbBoundPersonId = do
+  mbBoundPerson <- maybe (pure Nothing) (QDashboardPerson.findById . Id) mbBoundPersonId
+  person <-
+    maybe
+      (QDashboardPerson.findByMobileNumber mobileNumber mobileCountryCode >>= fromMaybeM (PersonDoesNotExist mobileNumber))
+      pure
+      mbBoundPerson
+  assertFleetLoginRole person
+  DRegistration.mintFleetOtpSession merchant opCity mobileNumber mobileCountryCode (Just person.id.getId)
 
 -- | The dashboard person id for a mobile number, if one exists.
 --
@@ -254,6 +271,7 @@ deleteDashboardPerson personId = runInDashboardDb $ do
   whenJust mbPerson $ \_ -> do
     QDashboardAccess.deleteAllByPersonId (Id personId)
     QDashboardRegToken.deleteAllByPersonId (Id personId)
+    AssignSync.removePersonAssignments (Id personId)
     QDashboardPerson.deletePerson (Id personId)
     logTagInfo "PermanentlyDelete" $ "removed dashboard person " <> personId
 

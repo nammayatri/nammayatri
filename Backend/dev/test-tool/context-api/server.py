@@ -2614,6 +2614,12 @@ DB_DEPENDENT_DIR = COLLECTIONS_DIR.parent / "DbDependent"
 THRASH_COLLECTIONS_DIR = COLLECTIONS_DIR.parent / "thrash-collections"
 
 
+# Integration-test collections that loop or poll with pm.execution.setNextRequest() (once per document,
+# and until the KV drainer has written a row to Postgres), which postman-runtime.ts does not implement:
+# the dashboard runs them through Newman on test-local-api, the same "backendOnly" path as ny-qa-automation.
+NEWMAN_ONLY_COLLECTIONS = {"InternationalOnboardingFlow"}
+
+
 def scan_collections():
     """Walk collections/ (runnable) plus the parked dirs and return metadata per collection group."""
     groups = {}
@@ -2666,6 +2672,8 @@ def scan_collections():
                     pass
     for g in groups.values():
         g["suites"].sort(key=lambda s: (s["parked"], s["filename"]))  # runnable first
+        if g["directory"] in NEWMAN_ONLY_COLLECTIONS:
+            g["backendOnly"] = True
     result = [g for _, g in sorted(groups.items()) if g["environments"] or g["suites"]]
     result.extend(_scan_qa_collections())
     return result
@@ -3723,6 +3731,10 @@ class ContextHandler(BaseHTTPRequestHandler):
                 return DRIVER_URL, "/direct-dashboard/" + remainder[len("/bpp/driver-offer/"):]
             if remainder.startswith("/bap/"):
                 return RIDER_URL, "/direct-dashboard/" + remainder[len("/bap/"):]
+            # An env URL that already names the app's /direct-dashboard
+            # (http://localhost:8016/direct-dashboard) keeps its path as is.
+            if remainder == "/direct-dashboard" or remainder.startswith("/direct-dashboard/"):
+                return DRIVER_URL, remainder
             return DRIVER_URL, "/direct-dashboard" + remainder
 
         if path.startswith("/proxy/rider-dashboard/"):

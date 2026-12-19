@@ -101,6 +101,11 @@ type API =
                       :> Capture "passkeyId" (Id DPKC.PasskeyCredential)
                       :> Delete '[JSON] APISuccess
                 )
+           -- The fleets this session works on (fleet scope). The session is the token the request came with.
+           :<|> "switchScope"
+             :> DashboardAuth 'DASHBOARD_USER
+             :> ReqBody '[JSON] DReg.SwitchScopeReq
+             :> Post '[JSON] DReg.SwitchScopeRes
        )
 
 handler :: DashboardLoginFlow r => FlowServerR r API
@@ -122,6 +127,7 @@ handler =
              :<|> passkeyList
              :<|> passkeyDelete
          )
+    :<|> switchScope
 
 login :: DashboardLoginFlow r => DReg.LoginReq -> FlowHandlerR r DReg.LoginRes
 login = withDashboardDbFlowHandlerAPI . DReg.login
@@ -152,6 +158,9 @@ switchMerchant token = withDashboardDbFlowHandlerAPI . DReg.switchMerchant token
 
 switchMerchantAndCity :: DashboardLoginFlow r => TokenInfo -> DReg.SwitchMerchantAndCityReq -> FlowHandlerR r DReg.LoginRes
 switchMerchantAndCity token = withDashboardDbFlowHandlerAPI . DReg.switchMerchantAndCity token
+
+switchScope :: DashboardLoginFlow r => TokenInfo -> DReg.SwitchScopeReq -> FlowHandlerR r DReg.SwitchScopeRes
+switchScope token = withDashboardDbFlowHandlerAPI . DReg.switchScope token
 
 forgotPassword :: DashboardLoginFlow r => DForgot.ForgotPasswordReq -> FlowHandlerR r DForgot.ForgotPasswordRes
 forgotPassword = withDashboardDbFlowHandlerAPI . DForgot.forgotPassword

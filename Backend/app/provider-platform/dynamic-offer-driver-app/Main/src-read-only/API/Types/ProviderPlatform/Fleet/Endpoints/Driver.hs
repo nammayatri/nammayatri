@@ -247,6 +247,8 @@ data DriveVehicleAssociationListItemT = DriveVehicleAssociationListItemT
     isDriverActive :: Kernel.Prelude.Bool,
     isRcAssociated :: Kernel.Prelude.Bool,
     verificationDocsStatus :: Kernel.Prelude.Maybe VerificationDocsStatus,
+    cityId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cityName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     upcomingRouteCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     fleetOwnerId :: Kernel.Prelude.Text,
     fleetOwnerName :: Kernel.Prelude.Text,
@@ -748,7 +750,9 @@ data FleetDriversAPIEntityT = FleetDriversAPIEntityT
     mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     isActive :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     fleetOwnerId :: Kernel.Prelude.Text,
-    fleetOwnerName :: Kernel.Prelude.Text
+    fleetOwnerName :: Kernel.Prelude.Text,
+    cityId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cityName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -794,6 +798,9 @@ data FleetOwnerInfoRes = FleetOwnerInfoRes
     mobileNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     email :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    contactMobileNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    contactMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    contactEmail :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     blocked :: Kernel.Prelude.Bool,
     enabled :: Kernel.Prelude.Bool,
     disabledReasonFlag :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DisabledReasonFlag,
@@ -846,6 +853,7 @@ instance Kernel.Types.HideSecrets.HideSecrets FleetOwnerInfoRes where
 data FleetOwnerListAPIEntity = FleetOwnerListAPIEntity
   { fleetOwnerId :: Kernel.Prelude.Text,
     fleetOwnerName :: Kernel.Prelude.Text,
+    fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     fleetGroup :: Kernel.Prelude.Maybe FleetGroup,
     groups :: [FleetGroup],
     order :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -1326,7 +1334,10 @@ data UpdateFleetOwnerInfoReq = UpdateFleetOwnerInfoReq
     stripeIdNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     fleetType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetType,
-    businessLicenseNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    businessLicenseNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    contactMobileNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    contactMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    contactEmail :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -1360,7 +1371,9 @@ data VehicleAPIEntityT = VehicleAPIEntityT
     driverIfscCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     vehicleBalance :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    vehicleBalanceAdjustmentPercentage :: Kernel.Prelude.Maybe Kernel.Types.Common.Centesimal
+    vehicleBalanceAdjustmentPercentage :: Kernel.Prelude.Maybe Kernel.Types.Common.Centesimal,
+    cityId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cityName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -1447,7 +1460,7 @@ data VerifyFleetJoiningOtpReq = VerifyFleetJoiningOtpReq
 instance Kernel.Types.HideSecrets.HideSecrets VerifyFleetJoiningOtpReq where
   hideSecrets = Kernel.Prelude.identity
 
-type GetDriverFleetAccessList = "fleet" :> "access" :> "list" :> QueryParam "fleetMemberId" Kernel.Prelude.Text :> Get '[JSON] FleetOwnerListRes
+type GetDriverFleetAccessList = "fleet" :> "access" :> "list" :> QueryParam "fleetMemberId" Kernel.Prelude.Text :> Get ('[JSON]) FleetOwnerListRes
 
 type GetDriverFleetOwnerList =
   "fleetOwner" :> "list" :> QueryParam "approvalStatus" Dashboard.Common.Driver.ApprovalStatusFilter
@@ -1480,7 +1493,7 @@ type GetDriverFleetOwnerList =
          "verified"
          Kernel.Prelude.Bool
     :> Get
-         '[JSON]
+         ('[JSON])
          [FleetOwnerListItem]
 
 type PostDriverFleetAccessSelect =
@@ -1490,7 +1503,7 @@ type PostDriverFleetAccessSelect =
          Kernel.Prelude.Bool
     :> MandatoryQueryParam "enable" Kernel.Prelude.Bool
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetV2AccessSelect =
@@ -1504,7 +1517,7 @@ type PostDriverFleetV2AccessSelect =
          "enable"
          Kernel.Prelude.Bool
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetV2AccessMultiOwnerIdSelect =
@@ -1514,10 +1527,10 @@ type PostDriverFleetV2AccessMultiOwnerIdSelect =
          Kernel.Prelude.Bool
     :> MandatoryQueryParam "enable" Kernel.Prelude.Bool
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          MultiOwnerSelect
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetAddVehicles =
@@ -1525,9 +1538,9 @@ type PostDriverFleetAddVehicles =
     :> Kernel.ServantMultipart.MultipartForm
          Kernel.ServantMultipart.Tmp
          CreateVehiclesReq
-    :> Post '[JSON] APISuccessWithUnprocessedEntities
+    :> Post ('[JSON]) APISuccessWithUnprocessedEntities
 
-type PostDriverAddRidePayoutAccountNumber = "addRidePayoutAccountNumber" :> ReqBody '[JSON] AddRidePayoutAccountNumberReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverAddRidePayoutAccountNumber = "addRidePayoutAccountNumber" :> ReqBody ('[JSON]) AddRidePayoutAccountNumberReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetAddVehicle =
   Capture "mobileNo" Kernel.Prelude.Text :> "fleet" :> "addVehicle" :> QueryParam "countryCode" Kernel.Prelude.Text
@@ -1535,9 +1548,9 @@ type PostDriverFleetAddVehicle =
          "fleetOwnerId"
          Kernel.Prelude.Text
     :> QueryParam "mbRole" Dashboard.Common.Role
-    :> ReqBody '[JSON] AddVehicleReq
+    :> ReqBody ('[JSON]) AddVehicleReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type GetDriverFleetGetDriverRequests =
@@ -1567,21 +1580,21 @@ type GetDriverFleetGetDriverRequests =
          "mbOffset"
          Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          DriverRequestRespT
 
 type PostDriverFleetRespondDriverRequest =
-  "fleet" :> "respond" :> "driverRequest" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody '[JSON] RequestRespondReq
+  "fleet" :> "respond" :> "driverRequest" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody ('[JSON]) RequestRespondReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetAddRCWithoutDriver =
   "fleet" :> "addRC" :> "withoutDriver" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          Dashboard.ProviderPlatform.Management.DriverRegistration.RegisterRCReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetDriverFleetGetAllVehicle =
   "fleet" :> "getAllVehicle" :> QueryParam "mblimit" Kernel.Prelude.Int :> QueryParam "mboffset" Kernel.Prelude.Int
@@ -1607,8 +1620,11 @@ type GetDriverFleetGetAllVehicle =
     :> QueryParam
          "isRcActive"
          Kernel.Prelude.Bool
+    :> QueryParam
+         "cities"
+         Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          ListVehicleResT
 
 type GetDriverFleetGetAllDriver =
@@ -1647,8 +1663,11 @@ type GetDriverFleetGetAllDriver =
     :> QueryParam
          "fleetDriverAssociationConsent"
          Kernel.Prelude.Bool
+    :> QueryParam
+         "cities"
+         Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetListDriverResT
 
 type GetDriverFleetGetAllBadge =
@@ -1667,7 +1686,7 @@ type GetDriverFleetGetAllBadge =
          "mbMemberPersonId"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetBadgeResT
 
 type PostDriverFleetUnlink =
@@ -1675,26 +1694,26 @@ type PostDriverFleetUnlink =
     :> QueryParam
          "fleetOwnerId"
          Kernel.Prelude.Text
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetRemoveVehicle =
   Capture "vehicleNo" Kernel.Prelude.Text :> "fleet" :> "remove" :> "vehicle" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetCashRideUpdate =
-  "fleet" :> "cashRideUpdate" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody '[JSON] UpdateCashRideReq
+  "fleet" :> "cashRideUpdate" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody ('[JSON]) UpdateCashRideReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
-type GetDriverFleetConfig = "fleet" :> "config" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> Get '[JSON] FleetDriverControlsConfigRes
+type GetDriverFleetConfig = "fleet" :> "config" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> Get ('[JSON]) FleetDriverControlsConfigRes
 
 type PostDriverFleetConfigUpdate =
-  "fleet" :> "config" :> "update" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody '[JSON] UpdateFleetDriverControlsConfigReq
+  "fleet" :> "config" :> "update" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody ('[JSON]) UpdateFleetDriverControlsConfigReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type GetDriverFleetDriverAutoAssign =
@@ -1702,15 +1721,15 @@ type GetDriverFleetDriverAutoAssign =
     :> QueryParam
          "fleetOwnerId"
          Kernel.Prelude.Text
-    :> Get '[JSON] DriverAutoAssignStatusRes
+    :> Get ('[JSON]) DriverAutoAssignStatusRes
 
 type PostDriverFleetDriverAutoAssign =
   "fleet" :> "driver" :> Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "autoAssign"
     :> QueryParam
          "fleetOwnerId"
          Kernel.Prelude.Text
-    :> ReqBody '[JSON] FleetDriverAutoAssignReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> ReqBody ('[JSON]) FleetDriverAutoAssignReq
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetRemoveDriver =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "fleet" :> "remove" :> "driver"
@@ -1718,9 +1737,9 @@ type PostDriverFleetRemoveDriver =
          "fleetOwnerId"
          Kernel.Prelude.Text
     :> QueryParam "operatorCode" Kernel.Prelude.Text
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type GetDriverFleetTotalEarning = "fleet" :> "totalEarning" :> QueryParam "from" Kernel.Prelude.UTCTime :> QueryParam "to" Kernel.Prelude.UTCTime :> Get '[JSON] FleetTotalEarningResponse
+type GetDriverFleetTotalEarning = "fleet" :> "totalEarning" :> QueryParam "from" Kernel.Prelude.UTCTime :> QueryParam "to" Kernel.Prelude.UTCTime :> Get ('[JSON]) FleetTotalEarningResponse
 
 type GetDriverFleetVehicleEarning =
   "fleet" :> "vehicleEarning" :> QueryParam "vehicleNo" Kernel.Prelude.Text :> QueryParam "limit" Kernel.Prelude.Int
@@ -1730,7 +1749,7 @@ type GetDriverFleetVehicleEarning =
     :> QueryParam "from" Kernel.Prelude.UTCTime
     :> QueryParam "to" Kernel.Prelude.UTCTime
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetEarningListRes
 
 type GetDriverFleetDriverEarning =
@@ -1752,7 +1771,7 @@ type GetDriverFleetDriverEarning =
          "sortOn"
          SortOn
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetEarningListRes
 
 type GetDriverFleetBookings =
@@ -1772,7 +1791,7 @@ type GetDriverFleetBookings =
          "searchByTicketPlaceId"
          Kernel.Prelude.Bool
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetBookingsInformationResponse
 
 type GetDriverFleetAssignments =
@@ -1791,7 +1810,7 @@ type GetDriverFleetAssignments =
          "bookingId"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetBookingAssignmentsResponse
 
 type GetDriverFleetDriverVehicleAssociation =
@@ -1813,7 +1832,7 @@ type GetDriverFleetDriverVehicleAssociation =
          "to"
          Kernel.Prelude.UTCTime
     :> Get
-         '[JSON]
+         ('[JSON])
          DrivertoVehicleAssociationRes
 
 type GetDriverFleetDriverListStats =
@@ -1844,7 +1863,7 @@ type GetDriverFleetDriverListStats =
          "responseType"
          FleetDriverStatsResponseType
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetDriverStatsListRes
 
 type GetDriverFleetDriverAssociation =
@@ -1904,8 +1923,11 @@ type GetDriverFleetDriverAssociation =
     :> QueryParam
          "pickLatestDoc"
          Kernel.Prelude.Bool
+    :> QueryParam
+         "cities"
+         Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          DrivertoVehicleAssociationResT
 
 type GetDriverFleetVehicleAssociation =
@@ -1947,8 +1969,11 @@ type GetDriverFleetVehicleAssociation =
     :> QueryParam
          "pickLatestDoc"
          Kernel.Prelude.Bool
+    :> QueryParam
+         "cities"
+         Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          DrivertoVehicleAssociationResT
 
 type PostDriverFleetVehicleEdit =
@@ -1957,9 +1982,9 @@ type PostDriverFleetVehicleEdit =
          "vehicleNo"
          Kernel.Prelude.Text
     :> QueryParam "rcId" Kernel.Prelude.Text
-    :> ReqBody '[JSON] EditVehicleReq
+    :> ReqBody ('[JSON]) EditVehicleReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetVehicleDriverRcStatus =
@@ -1967,17 +1992,17 @@ type PostDriverFleetVehicleDriverRcStatus =
     :> QueryParam
          "fleetOwnerId"
          Kernel.Prelude.Text
-    :> ReqBody '[JSON] RCStatusReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> ReqBody ('[JSON]) RCStatusReq
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverUpdateFleetOwnerInfo =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "updateFleetOwnerInfo" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          UpdateFleetOwnerInfoReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type GetDriverFleetOwnerInfo = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "fleetOwnerInfo" :> Get '[JSON] FleetOwnerInfoRes
+type GetDriverFleetOwnerInfo = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "fleetOwnerInfo" :> Get ('[JSON]) FleetOwnerInfoRes
 
 type GetDriverFleetOperatorInfo =
   "fleetOperatorInfo" :> QueryParam "mobileCountryCode" Kernel.Prelude.Text :> QueryParam "mobileNumber" Kernel.Prelude.Text
@@ -1985,21 +2010,21 @@ type GetDriverFleetOperatorInfo =
          "personId"
          Kernel.Prelude.Text
     :> QueryParam "walletId" Kernel.Prelude.Text
-    :> Get '[JSON] FleetOwnerInfoRes
+    :> Get ('[JSON]) FleetOwnerInfoRes
 
 type PostDriverFleetSendJoiningOtp =
   "fleet" :> "sendJoiningOtp" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq
-    :> Post '[JSON] Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes
+    :> Post ('[JSON]) Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes
 
 type PostDriverFleetVerifyJoiningOtp =
   "fleet" :> "verifyJoiningOtp" :> QueryParam "authId" Kernel.Prelude.Text :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          VerifyFleetJoiningOtpReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetDriverFleetRoutes =
   "fleet" :> "routes" :> QueryParam "mbCurrentLocation" Kernel.External.Maps.Types.LatLong :> QueryParam "mbSearchString" Kernel.Prelude.Text
@@ -2011,19 +2036,19 @@ type GetDriverFleetRoutes =
          "offset"
          Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          RouteAPIResp
 
 type GetDriverFleetPossibleRoutes =
   "fleet" :> "possibleRoutes" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> MandatoryQueryParam "startStopCode" Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          RouteAPIResp
 
 type PostDriverFleetTripPlanner =
-  "fleet" :> "tripPlanner" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody '[JSON] TripPlannerReq
+  "fleet" :> "tripPlanner" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody ('[JSON]) TripPlannerReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type GetDriverFleetTripTransactions =
@@ -2048,7 +2073,7 @@ type GetDriverFleetTripTransactions =
          "offset"
          Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          TripTransactionRespT
 
 type PostDriverFleetAddDrivers =
@@ -2056,7 +2081,7 @@ type PostDriverFleetAddDrivers =
     :> Kernel.ServantMultipart.MultipartForm
          Kernel.ServantMultipart.Tmp
          CreateDriversReq
-    :> Post '[JSON] AddDriversResp
+    :> Post ('[JSON]) AddDriversResp
 
 type PostDriverFleetAddDriverBusRouteMapping =
   "fleet" :> "addDriverBusRouteMapping"
@@ -2064,12 +2089,12 @@ type PostDriverFleetAddDriverBusRouteMapping =
          "fleetOwnerId"
          Kernel.Prelude.Text
     :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp CreateDriverBusRouteMappingReq
-    :> Post '[JSON] APISuccessWithUnprocessedEntities
+    :> Post ('[JSON]) APISuccessWithUnprocessedEntities
 
 type PostDriverFleetLinkRCWithDriver =
-  "fleet" :> "linkRCWithDriver" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody '[JSON] LinkRCWithDriverForFleetReq
+  "fleet" :> "linkRCWithDriver" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody ('[JSON]) LinkRCWithDriverForFleetReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverDashboardFleetWmbTripEnd =
@@ -2081,7 +2106,7 @@ type PostDriverDashboardFleetWmbTripEnd =
     :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> QueryParam "terminationSource" Dashboard.Common.ActionSource
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type GetDriverDashboardFleetTripWaypoints =
@@ -2095,23 +2120,23 @@ type GetDriverDashboardFleetTripWaypoints =
          "memberPersonId"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          TripTransactionWaypointsRes
 
 type GetDriverFleetWmbRouteDetails =
   "fleet" :> "wmb" :> "route" :> Capture "routeCode" Kernel.Prelude.Text :> "details" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          RouteDetails
 
-type PostDriverFleetGetNearbyDrivers = "fleet" :> "getNearbyDrivers" :> ReqBody '[JSON] NearbyDriverReq :> Post '[JSON] NearbyDriverRespT
+type PostDriverFleetGetNearbyDrivers = "fleet" :> "getNearbyDrivers" :> ReqBody ('[JSON]) NearbyDriverReq :> Post ('[JSON]) NearbyDriverRespT
 
 type PostDriverDashboardFleetTrackDriver =
   "dashboard" :> "fleet" :> "track" :> "driver" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          TrackDriverLocationsReq
-    :> Post '[JSON] TrackDriverLocationsRes
+    :> Post ('[JSON]) TrackDriverLocationsRes
 
 type GetDriverDashboardInternalHelperGetFleetOwnerId =
   "dashboard" :> "internal" :> "helper" :> "getFleetOwnerId"
@@ -2119,7 +2144,7 @@ type GetDriverDashboardInternalHelperGetFleetOwnerId =
          "mbFleetOwnerId"
          Kernel.Prelude.Text
     :> MandatoryQueryParam "memberPersonId" Kernel.Prelude.Text
-    :> Get '[JSON] Kernel.Prelude.Text
+    :> Get ('[JSON]) Kernel.Prelude.Text
 
 type GetDriverDashboardInternalHelperGetFleetOwnerIds =
   "dashboard" :> "internal" :> "helper" :> "getFleetOwnerIds"
@@ -2127,17 +2152,17 @@ type GetDriverDashboardInternalHelperGetFleetOwnerIds =
          "mbFleetOwnerId"
          Kernel.Prelude.Text
     :> MandatoryQueryParam "memberPersonId" Kernel.Prelude.Text
-    :> Get '[JSON] [(Kernel.Prelude.Text, Kernel.Prelude.Text)]
+    :> Get ('[JSON]) ([(Kernel.Prelude.Text, Kernel.Prelude.Text)])
 
-type GetDriverFleetStatus = "fleet" :> "status" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> Get '[JSON] DriverStatusRes
+type GetDriverFleetStatus = "fleet" :> "status" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> Get ('[JSON]) DriverStatusRes
 
-type PostDriverFleetLocationList = "fleet" :> "locationList" :> ReqBody '[JSON] DriverLocationListReq :> Post '[JSON] DriverLocationListResp
+type PostDriverFleetLocationList = "fleet" :> "locationList" :> ReqBody ('[JSON]) DriverLocationListReq :> Post ('[JSON]) DriverLocationListResp
 
-type PostDriverFleetGetDriverDetails = "fleet" :> "getDriverDetails" :> ReqBody '[JSON] DriverDetailsReq :> Post '[JSON] DriverDetailsResp
+type PostDriverFleetGetDriverDetails = "fleet" :> "getDriverDetails" :> ReqBody ('[JSON]) DriverDetailsReq :> Post ('[JSON]) DriverDetailsResp
 
-type PostDriverFleetGetNearbyDriversV2 = "fleet" :> "getNearbyDriversV2" :> ReqBody '[JSON] NearbyDriversReqV2 :> Post '[JSON] NearbyDriversRespTV2
+type PostDriverFleetGetNearbyDriversV2 = "fleet" :> "getNearbyDriversV2" :> ReqBody ('[JSON]) NearbyDriversReqV2 :> Post ('[JSON]) NearbyDriversRespTV2
 
-type GetDriverFleetDashboardAnalyticsAllTime = "fleet" :> "dashboard" :> "analytics" :> "allTime" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> Get '[JSON] AllTimeFleetAnalyticsRes
+type GetDriverFleetDashboardAnalyticsAllTime = "fleet" :> "dashboard" :> "analytics" :> "allTime" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> Get ('[JSON]) AllTimeFleetAnalyticsRes
 
 type GetDriverFleetDashboardAnalytics =
   "fleet" :> "dashboard" :> "analytics" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
@@ -2146,49 +2171,49 @@ type GetDriverFleetDashboardAnalytics =
          FleetAnalyticsResponseType
     :> MandatoryQueryParam "from" Data.Time.Day
     :> MandatoryQueryParam "to" Data.Time.Day
-    :> Get '[JSON] FleetAnalyticsRes
+    :> Get ('[JSON]) FleetAnalyticsRes
 
 type PostDriverFleetDashboardAnalyticsCache =
-  "fleet" :> "dashboard" :> "analytics" :> "cache" :> ReqBody '[JSON] FleetDashboardAnalyticsCacheReq
+  "fleet" :> "dashboard" :> "analytics" :> "cache" :> ReqBody ('[JSON]) FleetDashboardAnalyticsCacheReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverDashboardFleetEstimateRoute =
-  "dashboard" :> "fleet" :> "estimateRoute" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody '[JSON] EstimateRouteReq
+  "dashboard" :> "fleet" :> "estimateRoute" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text :> ReqBody ('[JSON]) EstimateRouteReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.External.Maps.GetRoutesResp
 
-type PostDriverFleetApproveDriver = "fleet" :> "approveDriver" :> ReqBody '[JSON] ApproveDriverReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverFleetApproveDriver = "fleet" :> "approveDriver" :> ReqBody ('[JSON]) ApproveDriverReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetOnboardingLinkConsent =
   "fleet" :> "onboardingLink" :> "consent" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          OnboardingLinkConsentReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetDriverUpdate =
-  "fleet" :> "driver" :> Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "update" :> ReqBody '[JSON] UpdateDriverReq
+  "fleet" :> "driver" :> Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "update" :> ReqBody ('[JSON]) UpdateDriverReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetDriverChangeFleetOwner =
   "fleet" :> "driver" :> Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "changeFleetOwner"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          ChangeFleetOwnerReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverFleetVehicleChangeFleetOwner =
-  "fleet" :> "vehicle" :> Capture "rcNo" Kernel.Prelude.Text :> "changeFleetOwner" :> ReqBody '[JSON] ChangeFleetOwnerReq
+  "fleet" :> "vehicle" :> Capture "rcNo" Kernel.Prelude.Text :> "changeFleetOwner" :> ReqBody ('[JSON]) ChangeFleetOwnerReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
-type GetDriverFleetDriverDetails = "fleet" :> "driver" :> "details" :> MandatoryQueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> Get '[JSON] DriverDetailsRes
+type GetDriverFleetDriverDetails = "fleet" :> "driver" :> "details" :> MandatoryQueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> Get ('[JSON]) DriverDetailsRes
 
 type PostDriverFleetTripTransactionsV2 =
   "fleet" :> "trip" :> "transactions" :> "v2" :> QueryParam "mbFrom" Kernel.Prelude.UTCTime
@@ -2218,7 +2243,7 @@ type PostDriverFleetTripTransactionsV2 =
          "offset"
          Kernel.Prelude.Int
     :> Post
-         '[JSON]
+         ('[JSON])
          TripTransactionRespT
 
 type GetDriverFleetVehicleListStats =
@@ -2235,7 +2260,7 @@ type GetDriverFleetVehicleListStats =
          "to"
          Data.Time.Day
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetVehicleStatsRes
 
 type GetDriverFleetDriverOnboardedDriversAndUnlinkedVehicles =
@@ -2245,14 +2270,15 @@ type GetDriverFleetDriverOnboardedDriversAndUnlinkedVehicles =
          Kernel.Prelude.Int
     :> QueryParam "offset" Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          OnboardedDriversAndUnlinkedVehiclesRes
 
 type GetDriverFleetStatusSummary =
   "fleet" :> Capture "entityOperationType" EntityOperationType :> "statusSummary" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
-    :> Get
-         '[JSON]
-         StatusSummaryResponse
+    :> QueryParam
+         "cities"
+         Kernel.Prelude.Text
+    :> Get ('[JSON]) StatusSummaryResponse
 
 type GetDriverFleetScheduledBookingList =
   "fleet" :> "scheduledBooking" :> "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
@@ -2267,16 +2293,16 @@ type GetDriverFleetScheduledBookingList =
          "currentLocation"
          Kernel.External.Maps.Types.LatLong
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetScheduledBookingListRes
 
-type PostDriverFleetScheduledBookingAssign = "fleet" :> "scheduledBooking" :> "assign" :> ReqBody '[JSON] AssignScheduledBookingReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverFleetScheduledBookingAssign = "fleet" :> "scheduledBooking" :> "assign" :> ReqBody ('[JSON]) AssignScheduledBookingReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostDriverFleetScheduledBookingCancel = "fleet" :> "scheduledBooking" :> "cancel" :> ReqBody '[JSON] CancelScheduledBookingReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverFleetScheduledBookingCancel = "fleet" :> "scheduledBooking" :> "cancel" :> ReqBody ('[JSON]) CancelScheduledBookingReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostDriverFleetScheduledBookingReassign = "fleet" :> "scheduledBooking" :> "reassign" :> ReqBody '[JSON] ReassignScheduledBookingReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverFleetScheduledBookingReassign = "fleet" :> "scheduledBooking" :> "reassign" :> ReqBody ('[JSON]) ReassignScheduledBookingReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type GetDriverVehicleInfo = "vehicle" :> "info" :> QueryParam "vehicleNo" Kernel.Prelude.Text :> QueryParam "rcId" Kernel.Prelude.Text :> Get '[JSON] VehicleInfo
+type GetDriverVehicleInfo = "vehicle" :> "info" :> QueryParam "vehicleNo" Kernel.Prelude.Text :> QueryParam "rcId" Kernel.Prelude.Text :> Get ('[JSON]) VehicleInfo
 
 data DriverUserActionType
   = GET_DRIVER_FLEET_ACCESS_LIST
@@ -2357,20 +2383,20 @@ data DriverUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''DriverMode)
+$(mkHttpInstancesForEnum (''DriverMode))
 
-$(mkHttpInstancesForEnum ''EntityOperationType)
+$(mkHttpInstancesForEnum (''EntityOperationType))
 
-$(mkHttpInstancesForEnum ''FleetAnalyticsResponseType)
+$(mkHttpInstancesForEnum (''FleetAnalyticsResponseType))
 
-$(mkHttpInstancesForEnum ''FleetDriverListStatsSortOn)
+$(mkHttpInstancesForEnum (''FleetDriverListStatsSortOn))
 
-$(mkHttpInstancesForEnum ''FleetDriverStatsResponseType)
+$(mkHttpInstancesForEnum (''FleetDriverStatsResponseType))
 
-$(mkHttpInstancesForEnum ''FleetVehicleStatus)
+$(mkHttpInstancesForEnum (''FleetVehicleStatus))
 
-$(mkHttpInstancesForEnum ''SortOn)
+$(mkHttpInstancesForEnum (''SortOn))
 
-$(mkHttpInstancesForEnum ''TripStatus)
+$(mkHttpInstancesForEnum (''TripStatus))
 
-$(Data.Singletons.TH.genSingletons [''DriverUserActionType])
+$(Data.Singletons.TH.genSingletons [(''DriverUserActionType)])

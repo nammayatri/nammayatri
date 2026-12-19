@@ -33,45 +33,45 @@ type API = "onboarding" :> (GetOnboardingDocumentConfigs :<|> GetOnboardingDocum
 
 type GetOnboardingDocumentConfigs =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_FLEET/ONBOARDING/GET_ONBOARDING_DOCUMENT_CONFIGS"
     :> API.Types.ProviderPlatform.Fleet.Onboarding.GetOnboardingDocumentConfigs
 
 type GetOnboardingDocumentFlows =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_FLEET/ONBOARDING/GET_ONBOARDING_DOCUMENT_FLOWS"
     :> API.Types.ProviderPlatform.Fleet.Onboarding.GetOnboardingDocumentFlows
 
 type GetOnboardingFleetTypes =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_FLEET/ONBOARDING/GET_ONBOARDING_FLEET_TYPES"
     :> API.Types.ProviderPlatform.Fleet.Onboarding.GetOnboardingFleetTypes
 
 type GetOnboardingRegisterStatus =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_FLEET/ONBOARDING/GET_ONBOARDING_REGISTER_STATUS"
     :> API.Types.ProviderPlatform.Fleet.Onboarding.GetOnboardingRegisterStatus
 
 type GetOnboardingRegisterVehicleStatus =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_FLEET/ONBOARDING/GET_ONBOARDING_REGISTER_VEHICLE_STATUS"
     :> API.Types.ProviderPlatform.Fleet.Onboarding.GetOnboardingRegisterVehicleStatus
 
-type PostOnboardingVerify = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_FLEET/ONBOARDING/POST_ONBOARDING_VERIFY" :> API.Types.ProviderPlatform.Fleet.Onboarding.PostOnboardingVerify
+type PostOnboardingVerify = DashboardUserAuth ('DRIVER_OFFER_BPP_MANAGEMENT) "PROVIDER_FLEET/ONBOARDING/POST_ONBOARDING_VERIFY" :> API.Types.ProviderPlatform.Fleet.Onboarding.PostOnboardingVerify
 
 type GetOnboardingVehicleDocuments =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_FLEET/ONBOARDING/GET_ONBOARDING_VEHICLE_DOCUMENTS"
     :> API.Types.ProviderPlatform.Fleet.Onboarding.GetOnboardingVehicleDocuments
 
 type GetOnboardingGetReferralDetails =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_FLEET/ONBOARDING/GET_ONBOARDING_GET_REFERRAL_DETAILS"
     :> API.Types.ProviderPlatform.Fleet.Onboarding.GetOnboardingGetReferralDetails
 
@@ -115,7 +115,7 @@ getOnboardingRegisterVehicleStatus merchantShortId opCity dashboardUser registra
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Fleet.Onboarding.getOnboardingRegisterVehicleStatus merchantShortId opCity registrationNo rcId enableDocumentMetadata
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Fleet.Onboarding.getOnboardingRegisterVehicleStatus merchantShortId opCity dashboardUser registrationNo rcId enableDocumentMetadata
     )
 
 postOnboardingVerify :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Fleet.Onboarding.VerifyType -> API.Types.ProviderPlatform.Fleet.Onboarding.VerifyReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
@@ -132,7 +132,7 @@ getOnboardingVehicleDocuments merchantShortId opCity dashboardUser rcNo rcId ena
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Fleet.Onboarding.getOnboardingVehicleDocuments merchantShortId opCity rcNo rcId enableDocumentMetadata
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Fleet.Onboarding.getOnboardingVehicleDocuments merchantShortId opCity dashboardUser rcNo rcId enableDocumentMetadata
     )
 
 getOnboardingGetReferralDetails :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Fleet.Onboarding.ReferralInfoRes

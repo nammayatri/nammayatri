@@ -31,6 +31,7 @@ where
 import qualified API.Dashboard.Capability as Capability
 import qualified API.Dashboard.EmailVerification as EmailVerification
 import qualified API.Dashboard.Entity as Entity
+import qualified API.Dashboard.FleetAssignment as FleetAssignment
 import qualified API.Dashboard.Merchant as Merchant
 import qualified API.Dashboard.Person as Person
 import qualified API.Dashboard.PersonBulk as PersonBulk
@@ -53,6 +54,7 @@ type API =
     :<|> TransactionView.API
     :<|> Entity.API
     :<|> PersonBulk.API
+    :<|> FleetAssignment.API
 
 handler :: DashboardLoginFlow r => FlowServerR r API
 handler =
@@ -66,3 +68,4 @@ handler =
     :<|> TransactionView.handler
     :<|> Entity.handler
     :<|> PersonBulk.handler
+    :<|> FleetAssignment.handler

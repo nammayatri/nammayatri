@@ -30,6 +30,7 @@ import Storage.Beam.BeamFlow
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Role as QRole
 import qualified Tools.Auth.Common as Common
+import qualified Tools.Auth.FleetScope as FleetScope
 import Tools.Error
 import Tools.Servant.HeaderAuth
 
@@ -86,6 +87,9 @@ verifyDashboard requiredAccessType _pathSegments token = do
   logInfo "[Auth.verifyDashboard] START - Servant parsed request, beginning auth"
   personId <- Common.verifyPerson token
   logInfo "[Auth.verifyDashboard] verifyPerson done"
+  -- Fleet scope: a session an OTP opened is refused once its holder holds a role an OTP may not open. The
+  -- token names no merchant, so every merchant the person can reach is checked.
+  FleetScope.assertOtpSessionStillAllowedByIds token personId Nothing
   void $ verifyDashboardAccess requiredAccessType personId
   pure TokenInfo {personId, token}
 

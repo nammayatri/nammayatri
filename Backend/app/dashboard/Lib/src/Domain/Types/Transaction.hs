@@ -63,6 +63,8 @@ data Endpoint uat
   | DashboardUserEmailChangeByAdmin
   | DashboardUserMobileChangeByAdmin
   | DashboardUserRoleAssign
+  | DashboardUserRoleGrant
+  | DashboardUserRoleRevoke
   | DashboardTwoFactorExemptChange
   | DashboardUserForcePasswordReset
   | DashboardUserResetPasswordViaEmail
@@ -91,6 +93,8 @@ instance Show uat => Text.Show.Show (Endpoint uat) where
     DashboardUserEmailChangeByAdmin -> "DASHBOARD_USER/EMAIL_CHANGE_BY_ADMIN"
     DashboardUserMobileChangeByAdmin -> "DASHBOARD_USER/MOBILE_CHANGE_BY_ADMIN"
     DashboardUserRoleAssign -> "DASHBOARD_USER/ROLE_ASSIGN"
+    DashboardUserRoleGrant -> "DASHBOARD_USER/ROLE_GRANT"
+    DashboardUserRoleRevoke -> "DASHBOARD_USER/ROLE_REVOKE"
     DashboardTwoFactorExemptChange -> "DASHBOARD_USER/TWO_FACTOR_EXEMPT_CHANGE"
     DashboardUserForcePasswordReset -> "DASHBOARD_USER/FORCE_PASSWORD_RESET"
     DashboardUserResetPasswordViaEmail -> "DASHBOARD_USER/RESET_PASSWORD_VIA_EMAIL"
