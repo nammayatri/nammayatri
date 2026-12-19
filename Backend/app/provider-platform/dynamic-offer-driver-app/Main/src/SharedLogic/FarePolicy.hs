@@ -322,7 +322,7 @@ getAllFarePoliciesProduct mbPricingTime merchantId merchantOpCityId isDashboard 
             Hedis.withCrossAppRedis $ Hedis.setExp (dynamicPricingInputsKey ownTxnId) inputs dynamicPricingInputsTtl
             pure inputs
           Just (ConsumeDpInputs parentTxnId) ->
-            waitForPublishedDpInputs parentTxnId dynamicPricingInputsWaitAttempts >>= \case
+            withTimeAPI "farePolicy" "waitForPublishedDpInputs" (waitForPublishedDpInputs parentTxnId dynamicPricingInputsWaitAttempts) >>= \case
               Just inputs -> pure inputs
               -- The customer's search never published -- it was slow, failed, or never went
               -- through the path that publishes. Pricing on our own inputs keeps the
@@ -1264,12 +1264,13 @@ dynamicPricingInputsTtl :: Int
 dynamicPricingInputsTtl = 1800
 
 -- The parent and its shadows are dispatched together, so a shadow can arrive while the
--- parent is still computing. Wait briefly rather than racing it.
+-- parent is still computing. Wait briefly rather than racing it: poll every 10 ms, for
+-- at most ~1 s in total, so a shadow resumes soon after the parent publishes.
 dynamicPricingInputsWaitAttempts :: Int
-dynamicPricingInputsWaitAttempts = 10
+dynamicPricingInputsWaitAttempts = 100
 
 dynamicPricingInputsWaitIntervalMicros :: Int
-dynamicPricingInputsWaitIntervalMicros = 100000
+dynamicPricingInputsWaitIntervalMicros = 10000
 
 -- vehicleCategory-independent inputs: congestion (geohash+distanceBin), rain
 -- (geohash) and the per-request random toss. Fetched once per search.
