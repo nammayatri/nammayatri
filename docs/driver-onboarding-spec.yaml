@@ -320,6 +320,7 @@ endpoints:
       phone:                     # Text. EXACT match (hashed). Most selective — drives the query.
       vehicleNumberSearchString: # Text. EXACT match on registration_no, NOT a substring search.
       mbNameSearchString:        # Text. Partial, ORed across first/middle/last name.
+      emailSearchString:         # Text. Partial, case-insensitive match on person.email.
       approvalStatus:            # ApprovalStatusFilter: ApprovedOnly | RejectedOnly | PendingOnly.
                                  # PendingOnly means approved IS NULL.
       onboardingAs:              # OnboardingAs.
