@@ -190,9 +190,16 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
       mbSearchTry <- QST.findLastByRequestId quote.searchRequestId
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
+      -- another driver is looked for only while there is time to find one (the city's scheduled-ride buffer before the
+      -- run leaves); closer to departure the run ends and its riders are told at once
+      let timeToReoffer = transporterConfig.scheduleRideBufferTime `addUTCTime` now < booking.startTime
       case mbSearchTry of
-        -- a run handed to its driver without a search (a vehicle bound to the route, ops' driver) has no try to repeat
-        Just searchTry | booking.startTime > now -> performStaticOfferReallocation' True quote searchReq searchTry transporterConfig now
+        Just searchTry | timeToReoffer -> performStaticOfferReallocation' True quote searchReq (Just searchTry) transporterConfig now
+        -- no search to repeat (the run was handed to its driver: a vehicle bound to the route, ops' driver), and the run
+        -- has not left: its driver dropping it is not a cancel. It is offered to the pool as a run still needing a driver,
+        -- and the rider platform is told it awaits one. Only the driver's own cancel does this; the application's and the
+        -- allocator's cancels end the run as before
+        Nothing | timeToReoffer && bookingCReason.source == SBCR.ByDriver -> performStaticOfferReallocation' True quote searchReq Nothing transporterConfig now
         _ -> cancelRideTransactionForNonReallocation Nothing Nothing
 
     reallocateStaticOffer = do
@@ -270,11 +277,19 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
         Just betterDriverSearchTry -> do
           QST.promoteBetterDriverSearchToReallocation betterDriverSearchTry.id
           return True
-        Nothing -> performStaticOfferReallocation' False quote searchReq searchTry transporterConfig now
+        Nothing -> performStaticOfferReallocation' False quote searchReq (Just searchTry) transporterConfig now
 
     -- forceSingleBooking: the booking is kept whatever the city's reallocation setting (a shared-route run)
-    performStaticOfferReallocation' forceSingleBooking quote searchReq searchTry transporterConfig now = do
+    -- mbSearchTry: none for a run handed to its driver without a search; the search is then made from the booking
+    performStaticOfferReallocation' forceSingleBooking quote searchReq0 mbSearchTry transporterConfig now = do
       let searchBlacklistTtl = fromMaybe 3600 transporterConfig.driverSearchBlacklistDurationSeconds
+      -- the search of a run handed to its driver is dedicated to that driver, who just dropped it: it is open to the pool now
+      searchReq <- case mbSearchTry of
+        Nothing | isJust searchReq0.driverIdForSearch -> do
+          let openSearchReq = searchReq0 {DSR.driverIdForSearch = Nothing}
+          QSR.updateByPrimaryKey openSearchReq
+          pure openSearchReq
+        _ -> pure searchReq0
       DP.addDriverToSearchCancelledList searchBlacklistTtl searchReq.id ride.driverId
       (newBooking, newQuote) <- createNewBookingAndQuote quote transporterConfig now searchReq
       let singleBooking = forceSingleBooking || transporterConfig.enableBppReallocation == Just True
@@ -301,23 +316,23 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
                 merchant,
                 searchReq,
                 tripQuoteDetails = [tripQuoteDetail],
-                customerExtraFee = searchTry.customerExtraFee,
-                negativeFareAdjustment = searchTry.negativeFareAdjustment,
+                customerExtraFee = mbSearchTry >>= (.customerExtraFee),
+                negativeFareAdjustment = mbSearchTry >>= (.negativeFareAdjustment),
                 paymentChargeDetails = booking.paymentChargeDetails,
                 estimateOfferDiscounts = [EstimateOfferDiscount tripQuoteDetail.estimateOrQuoteId discount booking.fixedPriceIncludedCharges (show <$> booking.fixedPriceRedemptionMethod) | Just discount <- [booking.discountAmount]],
                 messageId = booking.id.getId,
                 isRepeatSearch = True,
                 isAllocatorBatch = False,
-                billingCategory = searchTry.billingCategory,
+                billingCategory = maybe booking.billingCategory (.billingCategory) mbSearchTry,
                 paymentMethodInfo = paymentMethodInfo,
                 riderDetails = mbRiderDetails,
-                emailDomain = searchTry.emailDomain,
-                businessEmailDomain = searchTry.businessEmailDomain,
-                driverPreference = searchTry.driverPreference,
-                addOnData = searchTry.addOnData,
+                emailDomain = maybe booking.emailDomain (.emailDomain) mbSearchTry,
+                businessEmailDomain = maybe booking.businessEmailDomain (.businessEmailDomain) mbSearchTry,
+                driverPreference = mbSearchTry >>= (.driverPreference),
+                addOnData = maybe booking.addOnData (.addOnData) mbSearchTry,
                 betterDriverSearchForBookingId = Nothing
               }
-      handleDriverSearchBatch driverSearchBatchInput targetBooking searchTry.estimateId True singleBooking
+      handleDriverSearchBatch driverSearchBatchInput targetBooking (maybe quote.id.getId (.estimateId) mbSearchTry) True singleBooking
 
     handleDriverSearchBatch driverSearchBatchInput newBooking estimateId isStatic singleBooking = do
       -- Reused booking keeps booking.id, so the triggering cancel's marker would block the next driver's accept.

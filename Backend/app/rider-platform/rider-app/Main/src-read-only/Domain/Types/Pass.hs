@@ -7,6 +7,7 @@ import qualified BecknV2.FRFS.Enums
 import Data.Aeson
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.PassOrganization
 import qualified Domain.Types.PassOverrideConfig
 import qualified Domain.Types.PassType
 import qualified Kernel.Beam.Lib.UtilsTH
@@ -44,6 +45,7 @@ data Pass = Pass
     order :: Kernel.Prelude.Int,
     overrideBenefitConfigJson :: Kernel.Prelude.Maybe Domain.Types.PassOverrideConfig.OverrideBenefitConfig,
     passConfig :: Kernel.Prelude.Maybe Domain.Types.Pass.PassConfig,
+    passOrganizationId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization),
     passTypeId :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
     purchaseEligibilityJsonLogic :: [Data.Aeson.Value],

@@ -5,9 +5,7 @@ imports:
   TimeOfDay: Data.Time.LocalTime
   Person: Domain.Types.Person
   PassOrganization: Domain.Types.PassOrganization
-  ShuttleTripType: Domain.Types.ShuttleInterest
-  ShuttleStopStatus: Domain.Types.ShuttleInterest
-  ShuttleStopRequestType: Domain.Types.ShuttleInterest
+  LegDirection: Domain.Types.RecurringTripLeg
   ShuttleSession: Domain.Types.ShuttleTrip
   Day: Data.Time
   APISuccess: Kernel.Types.APISuccess
@@ -15,76 +13,15 @@ imports:
 importPackageOverrides:
   Domain.Types.Person: "rider-app"
   Domain.Types.PassOrganization: "rider-app"
-  Domain.Types.ShuttleInterest: "rider-app"
+  Domain.Types.RecurringTripLeg: "rider-app"
   Domain.Types.ShuttleTrip: "rider-app"
 
-module: ShuttleInterest
+module: CorporateShuttle
 
-# Control centre: corporate shuttle interest forms, as a table and as points for a map. Scoped to the dashboard's city.
-# A company is a corporate pass organisation; pass its passOrganizationId (or one of its email domains as companyDomain,
-# e.g. acme.example) to filter to one company.
+# Control centre: the corporate shuttle around riders' recurring trips (RecurringTrip has the trips themselves): the
+# routes planned from them and published to GIMS, each date and session's finalisation and runs, ops' changes to a
+# day's rides, manual runs, and ops' decisions on requests. Scoped to the dashboard's city.
 types:
-  ShuttleInterestItem:
-    personId: Id Person
-    employeeName: "Maybe !Text"
-    passOrganizationId: Id PassOrganization
-    companyName: "Maybe !Text"
-    companyDomain: "!Text"
-    # where the to-office shuttle picks the rider up, with their home-side stop once set (a GIMS stop they picked, or the
-    # one the planner gave their location on approval)
-    homePickup: ShuttleRiderPlace
-    homeDrop: Maybe ShuttleRiderPlace # where the to-home shuttle drops them and its stop; none: the same as homePickup
-    office: ShuttleRiderPlace
-    tripType: ShuttleTripType
-    pickupTime: Maybe TimeOfDay
-    dropTime: Maybe TimeOfDay
-    daysOfWeek: "[DayOfWeek]"
-    # ops' review of the rider's stop request: PENDING_APPROVAL / APPROVED / REJECTED; none when the rider has not raised
-    # a stop request on this form
-    stopStatus: Maybe ShuttleStopStatus
-    # what the rider asked for: a GIMS stop or their own location; none when no request was raised
-    stopRequestType: Maybe ShuttleStopRequestType
-    # the rider's base route stops each way, as GIMS serves them (shuttle_interest); none when not on the base that way
-    morningStopCode: "Maybe !Text"
-    eveningStopCode: "Maybe !Text"
-    # the base stops' human names, resolved from GIMS; none when GIMS has no name for the code (or GIMS was unreachable)
-    morningStopName: "Maybe !Text"
-    eveningStopName: "Maybe !Text"
-    vehiclePreference: Maybe ServiceTierType # the vehicle the rider prefers, as they or ops set it; none: no preference. A hint for ops: the route decides
-    # no trips from pausedFrom through pausedUntil (none: until they resume): the rider's own pause, or a leave ops set
-    pausedFrom: Maybe Day
-    pausedUntil: Maybe Day
-    createdAt: UTCTime
-    updatedAt: UTCTime
-
-  # One of a rider's places, as they chose it, with its stop (home side; none for the office or before one is set)
-  ShuttleRiderPlace:
-    lat: Double
-    lon: Double
-    address: "!Text"
-    stopCode: "Maybe !Text"
-    stopName: "Maybe !Text"
-
-  ShuttleInterestListResp:
-    interests: "[ShuttleInterestItem]"
-    limit: Int
-    offset: Int
-
-  # one employee's saved pickup and drop, exactly as they chose them, with who they are (for the marker's tooltip)
-  ShuttleInterestMapPoint:
-    personId: Id Person
-    employeeName: "Maybe !Text"
-    passOrganizationId: Id PassOrganization
-    companyName: "Maybe !Text"
-    companyDomain: "!Text"
-    tripType: ShuttleTripType
-    homePickup: ShuttleRiderPlace
-    homeDrop: Maybe ShuttleRiderPlace # none: the same as homePickup
-    office: ShuttleRiderPlace
-
-  ShuttleInterestMapResp:
-    points: "[ShuttleInterestMapPoint]"
-
   # The city's corporate shuttle routes, planned from the interest forms (the same plan the GTFS download gives): every
   # route with its stops in order and its trips.
   ShuttlePublishedStop:
@@ -152,7 +89,7 @@ types:
     sourceStopCode: "Maybe !Text"
     destinationStopCode: "Maybe !Text"
     pickupAddress: "!Text"
-    tripType: ShuttleTripType
+    directions: "[LegDirection]" # the legs they ride: TO_HUB (to the office), FROM_HUB (home)
     pickupTime: Maybe TimeOfDay
     dropTime: Maybe TimeOfDay
     daysOfWeek: "[DayOfWeek]"
@@ -184,16 +121,13 @@ types:
   ShuttleSessionStatusResp:
     serviceDate: Day
     session: ShuttleSession
-    cutoff: Maybe UTCTime # when the session's cancellation window closes: showRideBeforeSec before its first departure; none while the base has no trip that day
-    finalised: Bool # the window closed: FR and DR are made, waiting to be confirmed or confirmed
-    confirmedPlan: "Maybe !Text" # FR or DR, once confirmed: the riders' routes are final
-    confirmBy: Maybe UTCTime # when the default plan is confirmed by itself if ops have not confirmed one
-    routes: "[!Text]" # the confirmed plan's route ids
-    droppedStops: "[!Text]" # stops of the interest forms' plan nobody coming uses: left out of the fixed plan
-    coming: Int # riders with a trip: SCHEDULED or CONFIRMED
+    departsAt: Maybe UTCTime # when the session's first shuttle leaves, from the GIMS routes; none when no trip runs that day
+    finaliseAt: Maybe UTCTime # when the session is finalised by itself: finaliseBeforeSec before its first departure
+    finalised: Bool # the riders' seats are made from the GIMS routes and sent to the driver platform as runs; nothing moves the session's trips after
+    routes: "[!Text]" # the route ids the seats are on
+    coming: Int # riders with a seat
     cancelled: Int
-    scheduled: Int # still on their base route
-    confirmed: Int # on the session's final route and trip
+    confirmed: Int # seats on a trip
     runsPending: Int # confirmed trips whose run the driver platform has not acknowledged (0 once every run is made; the job retries, and a run it refuses stays here)
 
   # Recompute analysis (control centre): one date and session's subscribed riders, the interest forms' plan and the
@@ -317,31 +251,6 @@ types:
 
   ShuttleHistoryResp:
     sessions: "[ShuttleHistorySession]" # newest first; only dates and sessions with a trip
-
-  # A rider's stop request, for ops to approve or reject: the GIMS stop they picked, or their own location (the company's
-  # stop mode decides which they could send).
-  ShuttleStopRequestItem:
-    personId: Id Person
-    employeeName: "Maybe !Text"
-    passOrganizationId: Id PassOrganization
-    companyName: "Maybe !Text"
-    requestType: Maybe ShuttleStopRequestType
-    homePickup: ShuttleRiderPlace # the pickup and its stop the rider asked for
-    homeDrop: Maybe ShuttleRiderPlace # the drop and its stop they asked for; none: the same as homePickup
-    status: Maybe ShuttleStopStatus
-    reviewNote: "Maybe !Text"
-    reviewedAt: Maybe UTCTime
-    submittedAt: UTCTime
-
-  ShuttleStopRequestListResp:
-    requests: "[ShuttleStopRequestItem]"
-
-  # Approve or reject a rider's stop request; note: why (shown to the rider)
-  ShuttleStopRequestReviewReq:
-    personId: Id Person
-    approve: Bool
-    note: "Maybe !Text"
-    derive: "'HideSecrets"
 
   # Run GIMS on riders' stop requests before ops review them: the city is planned as if those requests were approved (a
   # trial plan, kept apart: the routes, the GTFS feed and the base are left as they are)
@@ -529,28 +438,6 @@ types:
 
 apis:
   - GET:
-      endpoint: /list
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.interest.read
-      query:
-        - passOrganizationId: Id PassOrganization
-        - companyDomain: Text
-        - limit: Int
-        - offset: Int
-      response:
-        type: ShuttleInterestListResp
-  - GET:
-      endpoint: /mapPoints
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.interest.read
-      query:
-        - passOrganizationId: Id PassOrganization
-        - companyDomain: Text
-      response:
-        type: ShuttleInterestMapResp
-  - GET:
       endpoint: /publishedRoutes
       auth: ApiAuthV2
       migrate:
@@ -563,7 +450,7 @@ apis:
       response:
         type: ShuttlePublishedRoutesResp
   - POST:
-      endpoint: /shuttleRoutes/publish
+      endpoint: /routes/publish
       auth: ApiAuthV2
       migrate:
         capability: corporate-shuttle.routes.write
@@ -592,39 +479,14 @@ apis:
         - session: ShuttleSession
       response:
         type: ShuttleSessionStatusResp
-  - GET:
-      endpoint: /analysis
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.interest.read
-      mandatoryQuery:
-        - serviceDate: Day
-        - session: ShuttleSession
-      query:
-        - recompute: Bool # also recompute the plan for the riders coming now
-      response:
-        type: ShuttleAnalysisResp
   - POST:
-      endpoint: /analysis/cancel
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.interest.read
-      mandatoryQuery:
-        - personId: Id Person
-        - serviceDate: Day
-        - session: ShuttleSession
-        - cancel: Bool # true: cancel the rider's trip; false: take the cancellation back
-      response:
-        type: APISuccess
-  - POST:
-      endpoint: /session/select
+      endpoint: /session/finalise
       auth: ApiAuthV2
       migrate:
         capability: corporate-shuttle.routes.write
       mandatoryQuery:
         - serviceDate: Day
         - session: ShuttleSession
-        - plan: Text # FR or DR: confirm the closed session on this plan, once and for all (riders' trips are updated to it)
       response:
         type: APISuccess
   - POST:
@@ -658,27 +520,8 @@ apis:
         - to: Day
       response:
         type: ShuttleHistoryResp
-  - GET:
-      endpoint: /stopRequests
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.interest.read
-      query:
-        - status: ShuttleStopStatus # e.g. PENDING_APPROVAL: the requests waiting for ops
-        - passOrganizationId: Id PassOrganization
-      response:
-        type: ShuttleStopRequestListResp
   - POST:
-      endpoint: /stopRequests/review
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.routes.write
-      request:
-        type: ShuttleStopRequestReviewReq
-      response:
-        type: APISuccess
-  - POST:
-      endpoint: /stopRequests/gimsCheck
+      endpoint: /requests/gimsCheck
       auth: ApiAuthV2
       migrate:
         capability: corporate-shuttle.interest.read

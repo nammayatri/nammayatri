@@ -1,0 +1,183 @@
+imports:
+  APISuccess: Kernel.Types.APISuccess
+  ServiceTierType: Domain.Types.ServiceTierType
+  DayOfWeek: Data.Time.Calendar
+  TimeOfDay: Data.Time.LocalTime
+  PassOrganization: Domain.Types.PassOrganization
+  RecurringTrip: Domain.Types.RecurringTrip
+  RecurringTripStatus: Domain.Types.RecurringTrip
+  RecurringTripLeg: Domain.Types.RecurringTripLeg
+  LegDirection: Domain.Types.RecurringTripLeg
+  PlaceSource: Domain.Types.RecurringTripLeg
+  StopSource: Domain.Types.RecurringTripLeg
+  ShuttleSession: Domain.Types.ShuttleTrip
+  Day: Data.Time
+  UTCTime: Kernel.Prelude
+  Booking: Domain.Types.Booking
+
+module: RecurringTrip
+
+# A rider's recurring trip: the standing order (request, offer, commitment, pause) and the one ride action a seat has that a
+# ride-hailing booking has not (reschedule onto another trip). The rides themselves are bookings: listed, shown and
+# cancelled through rideBooking/list, rideBooking/{id} and rideBooking/{id}/cancel, with their seatDetails on the entity.
+# The person comes from the auth token; the programme from their verified work email (SharedLogic.CorporateMembership)
+# when the city runs a programme shuttle.
+types:
+  # A place the rider chose.
+  RecurringPlaceReq:
+    lat: Double
+    lon: Double
+    address: "Maybe !Text" # the formatted address; resolved from the coordinates when not given
+    locationSource: Maybe PlaceSource # GPS (the phone's position) or MANUAL (an address searched for)
+    accuracyMeters: Maybe Double # GPS accuracy; a GPS location must come with it and be accurate enough
+
+  # One direction of the trip. direction: TO_HUB (to the programme's place, e.g. the office) or FROM_HUB; none: point to
+  # point. stopCode: the GIMS stop on the rider's side (/shuttle/stops), required when the programme's stop mode is GIMS
+  # stops; none in any-location mode: the rider's place is the request and the planner gives it a stop once approved.
+  RecurringLegReq:
+    direction: Maybe LegDirection
+    from: RecurringPlaceReq
+    to: RecurringPlaceReq
+    departAt: TimeOfDay # when the rider wants to leave `from`
+    stopCode: "Maybe !Text"
+
+  # The request (creates the rider's recurring trip, or asks to change the one in force: the change waits for ops).
+  RecurringTripReq:
+    legs: "[RecurringLegReq]"
+    daysOfWeek: "[DayOfWeek]"
+    # the vehicle they prefer (a service tier the programme's shuttles run with), a hint for ops. None: the one saved is
+    # kept; anyVehicle true: no preference any more
+    vehiclePreference: Maybe ServiceTierType
+    anyVehicle: Maybe Bool
+
+  RecurringPlace:
+    lat: Double
+    lon: Double
+    address: "!Text"
+    locationSource: Maybe PlaceSource
+    accuracyMeters: Maybe Double
+
+  # The stop the rider rides from on their side: chosen in GIMS, or planned for their own location.
+  RecurringStop:
+    stopCode: "!Text"
+    name: "!Text"
+    source: StopSource
+
+  RecurringLegDetails:
+    id: Id RecurringTripLeg
+    direction: Maybe LegDirection
+    from: RecurringPlace
+    to: RecurringPlace
+    departAt: TimeOfDay
+    stop: Maybe RecurringStop # none: no stop yet (an own location the planner has not given one)
+    routeCode: "Maybe !Text" # the base route the leg rides, once ops saved the base
+    tripId: "Maybe !Text"
+
+  RecurringTripDetails:
+    id: Id RecurringTrip
+    status: RecurringTripStatus
+    legs: "[RecurringLegDetails]"
+    daysOfWeek: "[DayOfWeek]"
+    vehiclePreference: Maybe ServiceTierType
+    committedAt: Maybe UTCTime # the rider accepted their offer; set: committed
+    activeFrom: Maybe Day # the first day they ride
+    pausedFrom: Maybe Day
+    pausedUntil: Maybe Day # through this date; none with pausedFrom: stopped until they resume
+    reviewNote: Maybe TranslatedText # ops' note (why it was rejected), as they typed it
+    reviewedAt: Maybe UTCTime
+    submittedAt: UTCTime
+    updatedAt: UTCTime
+
+  # The rider's recurring trip as it stands: the version in force (approved, planned and ridden) and the request they
+  # last sent when it is not that version (waiting for ops, or rejected). None of either: a new rider.
+  # The programme the rider belongs to, by their verified work email: the hub every leg goes to or from, and the prefix
+  # of its route codes in the city's corporate GTFS feed (its stops: GET /frfs/stations with platformType CORPORATE).
+  RecurringProgram:
+    id: Id PassOrganization
+    name: "!Text"
+    hubAddress: "Maybe !Text"
+    hubLat: Maybe Double
+    hubLon: Maybe Double
+    routeCodePrefix: "!Text"
+
+  RecurringTripResp:
+    program: Maybe RecurringProgram # none: the rider's work email is not verified, or no programme runs for its domain
+    approved: Maybe RecurringTripDetails
+    request: Maybe RecurringTripDetails
+    allowNewStops: Bool # the programme's stop mode: true: a leg takes any place; false: the rider picks a GIMS stop
+    currentStop: Maybe RecurringStop # the stop the rider rides from now (their base stop), to set beside a new request
+
+  # The rider accepts the offer and starts riding from activeFrom: a weekday they ride, from tomorrow on. Fixed once set.
+  RecurringCommitReq:
+    activeFrom: Day
+
+  # Pause the recurring trip (or stop it: no untilDate) from a date. The rider is not planned on those dates; trips already
+  # planned in them are cancelled while their change window is open, the rest are kept. Stopping it also ends the
+  # subscription (clears the start date): subscribing again sets a new one.
+  RecurringPauseReq:
+    fromDate: Day
+    untilDate: Maybe Day
+
+  RecurringPauseResp:
+    tripsCancelled: Int # planned trips in the pause that were cancelled
+    tripsKept: Int # planned trips in the pause past their change window (or ticketed): still booked
+
+  # Move the caller's ride (a seat booking, as rideBooking/list shows it) onto another time of its date and session: one
+  # of the booking's seatDetails.rescheduleOptions. Like a scheduled ride's reschedule, the ride ends RESCHEDULED and a
+  # replacement booking takes its place once the driver platform holds the seat; before that the seat moves in place.
+  RecurringRideRescheduleReq:
+    bookingId: Id Booking
+    tripId: "!Text"
+
+
+apis:
+  # POST /recurringTrip  (creates the rider's recurring trip, or asks for a change to the one in force)
+  - POST:
+      endpoint: /recurringTrip
+      auth: TokenAuth
+      request:
+        type: RecurringTripReq
+      response:
+        type: APISuccess
+
+  # GET /recurringTrip  (the trip in force and the rider's last request; none for a new rider)
+  - GET:
+      endpoint: /recurringTrip
+      auth: TokenAuth
+      response:
+        type: RecurringTripResp
+
+  # POST /recurringTrip/commit  (accept the offer: ride from this date)
+  - POST:
+      endpoint: /recurringTrip/commit
+      auth: TokenAuth
+      request:
+        type: RecurringCommitReq
+      response:
+        type: APISuccess
+
+  # POST /recurringTrip/pause  (pause for some dates, or stop until resumed)
+  - POST:
+      endpoint: /recurringTrip/pause
+      auth: TokenAuth
+      request:
+        type: RecurringPauseReq
+      response:
+        type: RecurringPauseResp
+
+  # POST /recurringTrip/resume  (end the pause: the rider is planned again from the next session not yet fixed)
+  - POST:
+      endpoint: /recurringTrip/resume
+      auth: TokenAuth
+      response:
+        type: APISuccess
+
+  # POST /recurringTrip/ride/reschedule  (move a ride, a booking of rideBooking/list, onto another of its times while the
+  # change window is open; the ride's view, cancel and list go through the rideBooking APIs, a seat being a booking)
+  - POST:
+      endpoint: /recurringTrip/ride/reschedule
+      auth: TokenAuth
+      request:
+        type: RecurringRideRescheduleReq
+      response:
+        type: APISuccess

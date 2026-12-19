@@ -45,11 +45,17 @@ module SharedLogic.CorporateShuttle.Trips
     findAllByMerchantOperatingCityIdAndServiceDateAndSession,
     create,
     updateByPrimaryKey,
+    updateByPrimaryKeyAs,
+    Replacement (..),
+    loadRows,
+    TripRow (..),
     SentRuns (..),
     sendConfirmedTrips,
     sendManualTrips,
     sendTripsByIds,
     dropSessionRuns,
+    cancelSeatOrRun,
+    tellRunSeatLeft,
     markNoShows,
     findAllOpenByPersonId,
     crewKey,
@@ -60,6 +66,7 @@ module SharedLogic.CorporateShuttle.Trips
     manualPlan,
     dayAndSession,
     seatFareOf,
+    seatBookingIdOf,
   )
 where
 
@@ -77,6 +84,7 @@ import Data.Time (Day)
 import qualified Domain.Action.Beckn.OnSearch as OnSearch
 import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Action.UI.Search as DSearch
+import qualified Domain.SharedLogic.Cancel as SharedCancel
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.BookingStatus as DRB
@@ -94,7 +102,7 @@ import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.ServiceTierType as DVST
-import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), sharedRunKey)
+import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), seatLeftCancellationReason, sharedRunKey)
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleCategory as DVC
@@ -109,6 +117,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
+import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError (BecknAPICallError (..))
 import qualified Sequelize as Se
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Confirm as SConfirm
@@ -193,6 +202,18 @@ currentSeat sr = do
 
 -- | The fare of the trip's seat, as the driver platform priced it in its on_init (the seat's own leg at the run's
 -- occupancy); none before that (the seat is made at 0) or once the seat ended.
+-- | The trip's current seat booking, while it has one that has not ended: what the app opens the ride by (rideBooking/{id}).
+seatBookingIdOf :: DShuttleTrip.ShuttleTrip -> Flow (Maybe (Id DRB.Booking))
+seatBookingIdOf trip =
+  QSR.findById (cast trip.id) >>= \case
+    Nothing -> pure Nothing
+    Just sr -> do
+      mbSeat <- currentSeat sr
+      pure $ do
+        Seat {booking} <- mbSeat
+        guard (not (Seats.seatEnded booking.status))
+        pure booking.id
+
 seatFareOf :: DShuttleTrip.ShuttleTrip -> Flow (Maybe Price)
 seatFareOf trip =
   QSR.findById (cast trip.id) >>= \case
@@ -389,8 +410,15 @@ data Ctx = Ctx
   { timeDiff :: Seconds,
     moc :: DMOC.MerchantOperatingCity,
     merchant :: DM.Merchant,
-    vehicles :: SShuttleConfig.Vehicles
+    vehicles :: SShuttleConfig.Vehicles,
+    -- | how a seat the driver platform holds is replaced when the trip moves to another run
+    replacement :: Replacement
   }
+
+-- | Why a held seat is replaced: the plan or ops moved the rider (the old seat is swapped out, cancelled naming its
+-- replacement), or the rider rescheduled (the old seat ends RESCHEDULED, as a rescheduled scheduled ride does).
+data Replacement = Swapped | Rescheduled
+  deriving (Eq, Show)
 
 tripContext :: DShuttleTrip.ShuttleTrip -> Flow Ctx
 tripContext trip = do
@@ -398,7 +426,7 @@ tripContext trip = do
   moc <- CQMOC.findById trip.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound trip.merchantOperatingCityId.getId)
   merchant <- CQM.findById trip.merchantId >>= fromMaybeM (MerchantNotFound trip.merchantId.getId)
   vehicles <- SShuttleConfig.getVehicles trip.merchantOperatingCityId
-  pure Ctx {..}
+  pure Ctx {replacement = Swapped, ..}
 
 -- | A new trip: its search with its pickup and drop, and its quote and booking.
 create :: DShuttleTrip.ShuttleTrip -> Flow ()
@@ -415,11 +443,15 @@ create trip = do
 -- | The trip as it is now: its search's route, codes, slot and locations, and its seat, which is replaced when the
 -- driver platform already holds it on another run (or no longer in the plan).
 updateByPrimaryKey :: DShuttleTrip.ShuttleTrip -> Flow ()
-updateByPrimaryKey trip =
+updateByPrimaryKey = updateByPrimaryKeyAs Swapped
+
+-- | updateByPrimaryKey saying why a seat the driver platform holds is replaced, when it is.
+updateByPrimaryKeyAs :: Replacement -> DShuttleTrip.ShuttleTrip -> Flow ()
+updateByPrimaryKeyAs replacement trip =
   QSR.findById (cast trip.id) >>= \case
     Nothing -> logError $ "corporate shuttle: no search request for trip " <> trip.id.getId <> "; not updated"
     Just sr -> do
-      ctx <- tripContext trip
+      ctx <- (\c -> c {replacement}) <$> tripContext trip
       now <- getCurrentTime
       let (pickupPoint, dropPoint) = tripEnds trip
       refreshLocation now sr.fromLocation pickupPoint
@@ -577,7 +609,17 @@ newSeat Ctx {..} trip sr mbReplaced = do
   QQuote.createQuote' quote
   QRB.createBooking booking
   QBPL.createMany parties
-  whenJust mbReplaced $ \replaced -> Seats.supersedeSeat replaced booking.id
+  whenJust mbReplaced $ \replaced -> case replacement of
+    -- the plan moved the rider while the driver platform held the seat: its run was dropped there already (a session's
+    -- runs go before its rows are written again), so the seat only ends here
+    Swapped -> Seats.supersedeSeat replaced booking.id
+    -- the rider moved: the driver platform still holds the old seat on its run, so it leaves there too (one passenger
+    -- off, or the run cancelled when it was the last). The seat ends here first, so the run's on_cancel, when one
+    -- follows, finds it ended already.
+    Rescheduled -> do
+      mbReplacedRide <- QRide.findActiveByRBId replaced.id
+      Seats.rescheduleSeat replaced booking
+      whenJust replaced.bppBookingId $ \runId -> void $ tellRunSeatLeft moc replaced mbReplacedRide runId
 
 -- | The merchant's own driver platform as Beckn knows it: "<host>/beckn/<driverOfferMerchantId>", the bpp_id its
 -- on_search gives a normal quote and the id value_add_np lists. A seat is made without an on_search, so the id is read
@@ -871,7 +913,57 @@ sendSeatInit moc merchant booking spec = do
   -- the confirm's answer for the seat, as a rider's confirm would build it, naming the run
   let res = SConfirm.mkDConfirmRes merchant person sr quote booking (Seats.runKey booking) moc.city riderPhone (SConfirm.ConfirmPayment {paymentMethodInfo = Nothing, isStripe = False, paymentInstrument = Nothing, paymentChargeDetails}) Nothing Nothing Nothing False (Nothing, Nothing, Nothing) (Just spec)
   initReq <- ACLInit.buildInitReqV2 res
-  void . withShortRetry $ CallBPP.initV2 res.providerUrl initReq merchant.id
+  withTryCatch "corporateShuttle:seatInit" (void . withShortRetry $ CallBPP.initV2 res.providerUrl initReq merchant.id) >>= \case
+    Right () -> pure ()
+    -- the driver platform refuses a seat on a run that has left (its quote is valid until the run's end): the seat is
+    -- cancelled here, and the rider hears their ride is off, instead of waiting for a run that will never come
+    Left err
+      | quoteExpired err -> do
+        logError $ "corporate shuttle: seat " <> booking.id.getId <> " refused by the driver platform as expired (its run " <> Seats.runKey booking <> " has left): cancelled"
+        QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide SBCR.ByApplication
+      | otherwise -> throwM err
+  where
+    quoteExpired err = case fromException err of
+      Just (BecknAPICallError _ e) -> e.code == toErrorCode (QuoteExpired "")
+      _ -> False
+
+-- | The rider leaves their seat: a seat the driver platform holds leaves its run there ('tellRunSeatLeft'), and the seat
+-- is cancelled here unless it was the run's last (the run's on_cancel cancels it then). A seat the driver platform has
+-- not acknowledged is cancelled here alone.
+cancelSeatOrRun :: DMOC.MerchantOperatingCity -> DRB.Booking -> Maybe DRide.Ride -> Flow ()
+cancelSeatOrRun moc booking mbRide = case booking.bppBookingId of
+  Nothing -> Seats.cancelSeat booking mbRide SBCR.ByUser
+  Just runId -> do
+    lastSeat <- tellRunSeatLeft moc booking mbRide runId
+    unless lastSeat $ Seats.cancelSeat booking mbRide SBCR.ByUser
+
+-- | Tells the driver platform a seat it holds leaves its run, through the seat's Beckn cancel as a rider cancels a ride.
+-- With other seats still on the run the cancel carries 'seatLeftCancellationReason': the driver platform takes one
+-- passenger off and goes on, and sends no on_cancel. As the run's last seat it cancels the run, so no driver is sent
+-- for nobody; its on_cancel cancels whatever of the run is still live here. Gives whether the seat was the last.
+tellRunSeatLeft :: DMOC.MerchantOperatingCity -> DRB.Booking -> Maybe DRide.Ride -> Id DRB.BPPBooking -> Flow Bool
+tellRunSeatLeft moc booking mbRide runId = do
+  merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
+  others <- filter ((/= booking.id) . (.id)) <$> Seats.fellowSeats booking
+  let lastSeat = null others
+  cancelRes <- DCancel.cancel booking mbRide (leaveRequest lastSeat) SBCR.ByUser
+  void . withShortRetry $ CallBPP.cancelV2 merchant.id cancelRes.bppUrl =<< ACLCancel.buildCancelReqV2 cancelRes (Just False)
+  if lastSeat
+    then logInfo $ "corporate shuttle: seat " <> booking.id.getId <> " was the last on run " <> runId.getId <> ": the run is cancelled on the driver platform"
+    else -- the cancel took the run's cancellation lock (the seats share the run's transaction) and no on_cancel follows to
+    -- release it: released here, or the next seat to leave the run within 30 s is refused
+      SharedCancel.releaseCancellationLock booking.transactionId
+  pure lastSeat
+  where
+    leaveRequest lastSeat =
+      DCancel.CancelReq
+        { reasonCode = CancellationReasonCode (if lastSeat then "OTHER" else seatLeftCancellationReason),
+          reasonStage = SCR.OnConfirm,
+          additionalInfo = Just (if lastSeat then "corporate shuttle: the last rider left the run" else "corporate shuttle: a rider left the run"),
+          reallocate = Just False,
+          blockOnCancellationRate = Nothing,
+          abortPaytmEdc = Nothing
+        }
 
 -- | The runs of these trips on the date go: each run the driver platform holds a seat of is cancelled through the Beckn
 -- cancel of one of its seats, as a rider cancels a ride; the driver platform cancels the run for everyone on it and its

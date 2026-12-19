@@ -105,23 +105,27 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
         then OSRInit.buildOndcScheduledRideInitReq transactionId reqV2 dInitReq
         else pure dInitReq
 
-    -- a seat on a shared-route run names the run it is on; the run (its search request, quote and booking, all keyed by
-    -- the run) is made on the first seat's init, so the quote every seat's init is validated against exists
-    whenJust dInitReq'.sharedRun $ \runSpec -> do
-      transporter <- QM.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
-      runMoc <- CQMOC.findByMerchantIdAndCity transporterId dInitReq'.bapCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantId: " <> transporterId.getId <> " city: " <> show dInitReq'.bapCity)
-      void $ Run.ensureRunFromInit transporter runMoc (Run.RunOrigin {bapId = dInitReq'.bapId, bapUri = dInitReq'.bapUri}) runSpec
+    -- a seat on a shared-route run names the run it is on (its fulfillment is the run's key); the run (its search request,
+    -- quote and booking, with an id of their own) is made on the first seat's init, and every seat's init is validated
+    -- against the live run's quote
+    dInitReq'' <- case dInitReq'.sharedRun of
+      Nothing -> pure dInitReq'
+      Just runSpec -> do
+        transporter <- QM.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
+        runMoc <- CQMOC.findByMerchantIdAndCity transporterId dInitReq'.bapCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantId: " <> transporterId.getId <> " city: " <> show dInitReq'.bapCity)
+        run <- Run.ensureRunFromInit transporter runMoc (Run.RunOrigin {bapId = dInitReq'.bapId, bapUri = dInitReq'.bapUri}) runSpec
+        pure dInitReq' {DInit.fulfillmentId = DInit.QuoteId (Id run.quoteId)}
     let txnId = Just transactionId
-        initFulfillmentId = DInit.initLockScope dInitReq' transactionId
+        initFulfillmentId = DInit.initLockScope dInitReq'' transactionId
     Redis.whenWithLockRedis (initLockKey initFulfillmentId) 60 $ do
       mbProcessed :: Maybe Text <- Redis.withMasterRedis $ Redis.get (initProcessedKey initFulfillmentId)
       unless (isJust mbProcessed) $ do
-        validatedRes <- DInit.validateRequest transporterId dInitReq' isOndcScheduledRideSupportEnabled
+        validatedRes <- DInit.validateRequest transporterId dInitReq'' isOndcScheduledRideSupportEnabled
         fork "init request processing" $ do
           Redis.whenWithLockRedis (initProcessingLockKey initFulfillmentId) 60 $ do
             dInitRes <-
               callWithErrorHandling validatedRes.searchRequest.transactionId $ do
-                DInit.handler transporterId dInitReq' validatedRes
+                DInit.handler transporterId dInitReq'' validatedRes
             internalEndPointHashMap <- asks (.internalEndPointHashMap)
             let vehicleCategory = Utils.mapServiceTierToCategory dInitRes.booking.vehicleServiceTier
             bppConfig <- QBC.findByMerchantIdDomainAndVehicle dInitRes.transporter.id (show Context.MOBILITY) vehicleCategory >>= fromMaybeM (InternalError "Beckn Config not found")

@@ -299,17 +299,9 @@ data CitizenReportLimits = CitizenReportLimits {perDay :: Kernel.Prelude.Maybe K
 
 data CorporateShuttleConfig = CorporateShuttleConfig
   { allowNewStops :: Kernel.Prelude.Bool,
-    bannerCompanyIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
-    bannerEnabled :: Kernel.Prelude.Bool,
-    bannerForUnverifiedRiders :: Kernel.Prelude.Bool,
-    changeWindowSec :: Kernel.Prelude.Int,
-    confirmBeforeSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    driverDetailsBeforeSec :: Kernel.Prelude.Int,
-    nearestStopsCount :: Kernel.Prelude.Int,
+    finaliseBeforeSec :: Kernel.Prelude.Int,
     planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
     requireSubscription :: Kernel.Prelude.Bool,
-    showRideBeforeSec :: Kernel.Prelude.Int,
-    stopSnapMeters :: Kernel.Prelude.Int,
     vehicles :: Kernel.Prelude.Maybe [Domain.Types.RiderConfig.ShuttleVehicle]
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
@@ -366,18 +358,22 @@ data ShuttlePlannerConfig = ShuttlePlannerConfig
     bufferWarnMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     defaultPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     endStopDetourSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    extraRidePercent :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    farthestPickupMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    loneRideExtraMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxPickupShiftMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxRideMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     mergeStopsMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersToRun :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    morningLeadMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     slotGapMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     testMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
-data ShuttleVehicle = ShuttleVehicle {minRiders :: Kernel.Prelude.Int, seats :: Kernel.Prelude.Int, serviceTier :: Domain.Types.ServiceTierType.ServiceTierType}
+data ShuttleVehicle = ShuttleVehicle {count :: Kernel.Prelude.Maybe Kernel.Prelude.Int, minRiders :: Kernel.Prelude.Int, seats :: Kernel.Prelude.Int, serviceTier :: Domain.Types.ServiceTierType.ServiceTierType}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data SpecialVehicleNotificationConfig = SpecialVehicleNotificationConfig {notificationMessage :: Kernel.Prelude.Text, notificationTitle :: Kernel.Prelude.Text, vehicleNo :: Kernel.Prelude.Text}

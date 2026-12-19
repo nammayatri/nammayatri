@@ -193,6 +193,7 @@ login ::
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
     HasFlowEnv m r '["is2faMandatory" ::: Bool],
+    HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text],
     EncFlow m r
   ) =>
   LoginReq ->
@@ -321,6 +322,7 @@ generateLoginRes ::
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
     HasFlowEnv m r '["is2faMandatory" ::: Bool],
+    HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text],
     EncFlow m r
   ) =>
   DP.Person ->
@@ -449,7 +451,8 @@ check2FA ::
     HasFlowEnv m r '["totpStepSize" ::: Maybe Int],
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
-    HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int]
+    HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
+    HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text]
   ) =>
   DP.Person ->
   DRole.TwoFaMode ->
@@ -457,16 +460,23 @@ check2FA ::
   DMerchant.Merchant ->
   City.City ->
   m (TwoFaOutcome, Text)
-check2FA person mode otp merchant city =
-  case mode of
-    DRole.AUTHENTICATOR_APP ->
+check2FA person mode otp merchant city = do
+  mbFixedCode <- asks (.twoFaFixedCode)
+  case (mbFixedCode, mode) of
+    -- a dev stack: the configured code is the second factor for everyone, whatever their mode; no enrolment, no SMS
+    (Just fixedCode, _) | mode /= DRole.PASSKEY ->
+      pure $ case otp of
+        Nothing -> (TwoFaRejected, "Enter the development code")
+        Just userOtp | userOtp == fixedCode -> (Authorized, "Logged in successfully")
+        Just _ -> (TwoFaRejected, "The development code does not match")
+    (_, DRole.AUTHENTICATOR_APP) ->
       case person.secretKey of
         Just _ -> do
           (ok, msg) <- handle2FA person.id person.secretKey otp
           pure (if ok then Authorized else TwoFaRejected, msg)
         Nothing ->
           pure (SetupRequired, "Two-factor authentication setup required. Please enrol your authenticator app before logging in.")
-    DRole.MOBILE_OTP ->
+    (_, DRole.MOBILE_OTP) ->
       case otp of
         Nothing -> do
           sendMobileLoginOtp person merchant city
@@ -474,7 +484,7 @@ check2FA person mode otp merchant city =
         Just userOtp -> do
           (ok, msg) <- verifyMobileLoginOtp person userOtp
           pure (if ok then Authorized else TwoFaRejected, msg)
-    DRole.PASSKEY ->
+    (_, DRole.PASSKEY) ->
       -- Password step satisfied; the client must complete the WebAuthn assertion through the
       -- dedicated passkey login endpoints (an assertion can't ride the single `otp` string). No
       -- token is minted here; see Domain.Action.Dashboard.Passkey.

@@ -1666,11 +1666,12 @@ validateRideCompletedReq RideCompletedReq {..} = do
         throwError . InvalidRequest $ "Invalid payment status change:-" <> show paymentStatus <> " for bookingId:-" <> show booking.id.getId <> ", which is already completed."
       return . Right $ ValidatedFarePaidReq {booking, paymentStatus = fromJust paymentStatus} -- fromJust is safe here because of above check.
 
--- | The booking is already cancelled and has no active ride, so a cancellation has nothing to apply.
+-- | The booking already ended (cancelled, or replaced by a rescheduled one: a shared-route seat that moved to another run
+-- left its run through a cancel there) and has no active ride, so a cancellation has nothing to apply.
 isBookingAlreadyCancelled :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRB.BPPBooking -> m Bool
 isBookingAlreadyCancelled bppBookingId =
   QRB.findByBPPBookingId bppBookingId >>= \case
-    Just booking | booking.status == DRB.CANCELLED -> isNothing <$> QRide.findActiveByRBId booking.id
+    Just booking | booking.status `elem` [DRB.CANCELLED, DRB.RESCHEDULED, DRB.REALLOCATED] -> isNothing <$> QRide.findActiveByRBId booking.id
     _ -> pure False
 
 validateBookingCancelledReq ::

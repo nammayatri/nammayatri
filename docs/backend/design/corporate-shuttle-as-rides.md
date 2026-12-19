@@ -20,7 +20,7 @@ drop alike, so a seat is matched to a stop by code (`SharedLogic/SharedRoute/Sea
 
 ## Flow
 
-1. The planner (`Domain/Action/Dashboard/AppManagement/ShuttleInterest.hs`) writes trips through
+1. The planner (`SharedLogic/CorporateShuttle/Sessions.hs`, over the riders' recurring trips: `recurring-trips.md`) writes trips through
    `SharedLogic/CorporateShuttle/Trips.hs`. A trip is the rider's search request (slot in `startTime`,
    route and stop codes), quote and booking (`NEW` while scheduled, `CONFIRMED` once the session's plan is
    fixed, `CANCELLED`). Mornings are before noon local time, evenings from noon.
@@ -78,8 +78,8 @@ status API reads for a seat.
 A route runs with one vehicle, and the route decides it: the one ops set on the route in GIMS (its route tag, a
 service tier, read back with the base), else the planner's, the smallest of the city's shuttle vehicles that seats its fullest
 trip (`routeTier`). The vehicles a city's routes may run with are `corporate_shuttle_config.vehicles`, each a
-ride-hailing service tier and its seats; nothing in code names a tier. A rider's own vehicle preference on the
-interest form is a hint for ops, nothing more. The vehicle
+ride-hailing service tier and its seats; nothing in code names a tier. A rider's own vehicle preference on their
+recurring trip is a hint for ops, nothing more. The vehicle
 is a ride-hailing service tier and travels with the trip: every trip row of the route carries it (the seat's quote
 and booking are made with it), the first seat's init names it on the run spec (tag `SHARED_RUN_SERVICE_TIER`),
 and the BPP makes the run with the city's SharedRoute fare product of that tier, so the run's tier, capacity and

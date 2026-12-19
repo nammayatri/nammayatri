@@ -38,10 +38,12 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.Trip as Trip
+import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (decrypt)
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (OwnershipCheckEnabledKey (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.PersonExtra as QPersonExtra
 import qualified Storage.Queries.Ride as QRide
@@ -80,11 +82,17 @@ seatDrop seat = case seat.bookingDetails of
   DRB.OneWayDetails details -> Just details.toLocation
   _ -> Nothing
 
--- | Every ride on the run's BPP ride with its seat: the seats that were given this driver.
+-- | Every ride on the run's BPP ride with its seat: the seats that were given this driver. They are other riders'
+-- bookings, read on the run's behalf (a seat's fellow riders, the driver's passenger list), so a rider's request reads
+-- them with its ownership check off, as Storage.Queries.RideExtra reads a ride's booking.
 ridesOnRun :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRide.BPPRide -> m [(DRide.Ride, DRB.Booking)]
 ridesOnRun bppRideId = do
+  checkWasOn <- L.getOptionLocal OwnershipCheckEnabledKey
+  L.setOptionLocal OwnershipCheckEnabledKey False
   rides <- QRide.findAllByBPPRideId bppRideId
-  catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+  seats <- catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+  L.setOptionLocal OwnershipCheckEnabledKey (fromMaybe True checkWasOn)
+  pure seats
 
 -- | The passengers on this ride of the run, cancelled seats left out: what the driver platform's passenger list and a
 -- seat's fellow riders (Domain.Types.Booking.API) both show.

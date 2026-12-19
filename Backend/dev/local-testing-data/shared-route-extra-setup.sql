@@ -122,3 +122,18 @@ BEGIN
     RAISE WARNING 'corporate runs: rider city c7e3c3eb-… has no driver_offer_merchant_operating_city_id f8e9db0a-… (the seed sets it; check the config sync)';
   END IF;
 END $$;
+
+-- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+-- 7. ACME's plans (docs/backend/design/recurring-trips.md, phase 4): the corporate shuttle pass type and one monthly plan
+--    of ACME's catalogue (pass.pass_organization_id). A rider buys it with POST /shuttle/subscribe like any pass; the
+--    local stack's mock gateway (isMockPayment) activates it.
+-- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+INSERT INTO atlas_app.pass_category (id, name, description, merchant_id, merchant_operating_city_id, created_at, updated_at)
+VALUES (md5('e2e-corp-pass-category')::uuid::text, 'Corporate shuttle', 'Seats on the company shuttle', '4b17bd06-ae7e-48e9-85bf-282fb310209c', 'c7e3c3eb-cc15-46d4-ba04-5af55ac87874', now(), now())
+ON CONFLICT DO NOTHING;
+INSERT INTO atlas_app.pass_type (id, pass_category_id, title, name, "order", pass_enum, enable, merchant_id, merchant_operating_city_id, created_at, updated_at)
+VALUES (md5('e2e-corp-pass-type')::uuid::text, md5('e2e-corp-pass-category')::uuid::text, 'Corporate shuttle', 'Corporate shuttle', 1, 'RegularPass', true, '4b17bd06-ae7e-48e9-85bf-282fb310209c', 'c7e3c3eb-cc15-46d4-ba04-5af55ac87874', now(), now())
+ON CONFLICT DO NOTHING;
+INSERT INTO atlas_app.pass (id, pass_type_id, pass_organization_id, code, name, description, amount, benefit_description, applicable_vehicle_service_tiers, documents_required, purchase_eligibility_json_logic, redeem_eligibility_json_logic, max_valid_days, "order", enable, auto_apply, merchant_id, merchant_operating_city_id, created_at, updated_at)
+VALUES (md5('e2e-corp-plan-monthly')::uuid::text, md5('e2e-corp-pass-type')::uuid::text, md5('e2e-corp-org-acme')::uuid::text, 'ACME_SHUTTLE_MONTHLY', 'Monthly shuttle', 'Every working day for 30 days', 2400, 'Corporate shuttle', '{}', '{}', '{}'::jsonb[], '{}'::jsonb[], 30, 1, true, false, '4b17bd06-ae7e-48e9-85bf-282fb310209c', 'c7e3c3eb-cc15-46d4-ba04-5af55ac87874', now(), now())
+ON CONFLICT DO NOTHING;

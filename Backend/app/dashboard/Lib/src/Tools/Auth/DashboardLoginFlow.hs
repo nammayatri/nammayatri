@@ -56,6 +56,7 @@ type DashboardLoginFlow' m r =
     HasFlowEnv m r '["enforceStrongPasswordPolicy" ::: Bool],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["is2faMandatory" ::: Bool],
+    HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text],
     HasFlowEnv m r '["loginRateLimitOptions" ::: APIRateLimitOptions],
     HasFlowEnv m r '["merchantUserAccountNumber" ::: Int],
     HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int],

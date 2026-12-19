@@ -4,7 +4,7 @@ let sec = ./secrets/rider-app.dhall
 
 let globalCommon = ../generic/common.dhall
 
-let riderAppPort = Natural/show (env:SERVICE_PORT ? 8013)
+let riderAppPort = Natural/show (env:RIDER_APP_PORT ? (env:SERVICE_PORT ? 8013))
 
 let mockServerPort = Natural/show (env:MOCK_SERVER_PORT ? 8080)
 
@@ -509,6 +509,7 @@ in  { esqDBCfg
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , twoFaFixedCode = Some "123456"
     , controlCentreUrl = Some "http://localhost:5173"
     , hedisCfg = hcfg
     , hedisClusterCfgs =

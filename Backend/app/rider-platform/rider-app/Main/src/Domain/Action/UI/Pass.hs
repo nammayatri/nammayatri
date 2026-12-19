@@ -60,6 +60,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Pass as DPass
 import qualified Domain.Types.PassCategory as DPassCategory
 import qualified Domain.Types.PassDetails as DPassDetails
+import qualified Domain.Types.PassOrganization as DPassOrganization
 import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
 import qualified Domain.Types.PassType as DPassType
 import qualified Domain.Types.PassVerifyTransaction as DPassVerifyTransaction
@@ -69,7 +70,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
-import Domain.Types.TranslationKey (storedText)
+import Domain.Types.TranslationKey (storedText, textAsReceived)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Utils (mapConcurrently)
 import qualified Environment
@@ -111,6 +112,7 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import qualified Lib.Payment.Storage.Queries.Refunds as QRefunds
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.CorporateMembership as SCorporate
 import qualified SharedLogic.External.Nandi.Types
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSUtils as FRFSUtils
@@ -185,13 +187,17 @@ getMultimodalPassAvailablePasses (mbPersonId, _merchantId) mbLanguage = do
   (eligibilityLogics, _mbVersion) <-
     TDL.getAppDynamicLogic (Id.cast person.merchantOperatingCityId) LYT.PASS_PURCHASE_ELIGIBILITY localTime Nothing Nothing
 
+  -- a programme's plan (a pass with passOrganizationId) is sold to the programme's members only: the riders whose verified
+  -- work email is the organisation's
+  mbRiderOrgId <- fmap (\(org :: DPassOrganization.PassOrganization, _) -> org.id) <$> SCorporate.findCorporateOrg person
+  let forRider (pass :: DPass.Pass) = maybe True (\orgId -> mbRiderOrgId == Just orgId) pass.passOrganizationId
   forM passCategories $ \category -> do
     passTypes <- filter isEnabledPassType <$> CQPassType.findAllByPassCategoryId category.id
     when (null passTypes) $
       logError $ "getMultimodalPassAvailablePasses: no pass types for categoryId " <> category.id.getId
 
     allPasses <- forM passTypes $ \passType -> do
-      passes <- CQPass.findAllByPassTypeIdAndEnabled passType.id True
+      passes <- filter forRider <$> CQPass.findAllByPassTypeIdAndEnabled passType.id True
       when (null passes) $
         logError $ "getMultimodalPassAvailablePasses: no enabled passes for passTypeId " <> passType.id.getId
       return (passType, passes)
@@ -683,13 +689,13 @@ mkPassCatalogItem passType mbCategoryName passRow =
   DashPass.PassCatalogItem
     { id = passRow.id,
       passTypeId = passRow.passTypeId,
-      passTypeTitle = passType.title,
-      passCategoryName = fromMaybe "" mbCategoryName,
+      passTypeTitle = textAsReceived passType.title,
+      passCategoryName = textAsReceived (fromMaybe "" mbCategoryName),
       code = passRow.code,
-      name = passRow.name,
-      description = passRow.description,
+      name = textAsReceived <$> passRow.name,
+      description = textAsReceived <$> passRow.description,
       amount = passRow.amount,
-      benefitDescription = passRow.benefitDescription,
+      benefitDescription = textAsReceived passRow.benefitDescription,
       benefit = passRow.benefit,
       applicableVehicleServiceTiers = passRow.applicableVehicleServiceTiers,
       vehicleType = passRow.vehicleType,
@@ -712,7 +718,8 @@ mkPassCatalogItem passType mbCategoryName passRow =
       minDaysToSuggestRenewal = passRow.minDaysToSuggestRenewal,
       timeOverlappingFrfsBookingsLimit = passRow.timeOverlappingFrfsBookingsLimit,
       dynamicDayCount = passRow.dynamicDayCount,
-      dayCountRecommendations = passRow.dayCountRecommendations
+      dayCountRecommendations = passRow.dayCountRecommendations,
+      passOrganizationId = passRow.passOrganizationId
     }
 
 getPassCatalog :: Id.ShortId DM.Merchant -> Context.City -> Id.Id DPass.Pass -> Environment.Flow DashPass.PassCatalogItem
@@ -767,6 +774,7 @@ createPassCatalog merchantShortId opCity req = do
             timeOverlappingFrfsBookingsLimit = req.timeOverlappingFrfsBookingsLimit,
             dynamicDayCount = req.dynamicDayCount,
             dayCountRecommendations = req.dayCountRecommendations,
+            passOrganizationId = req.passOrganizationId,
             purchaseEligibilityJsonLogic = [],
             redeemEligibilityJsonLogic = [],
             frfsCancelLimit = req.frfsCancelLimit,
@@ -835,6 +843,7 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
             DPass.timeOverlappingFrfsBookingsLimit = req.timeOverlappingFrfsBookingsLimit <|> passRow.timeOverlappingFrfsBookingsLimit,
             DPass.dynamicDayCount = req.dynamicDayCount <|> passRow.dynamicDayCount,
             DPass.dayCountRecommendations = req.dayCountRecommendations <|> passRow.dayCountRecommendations,
+            DPass.passOrganizationId = req.passOrganizationId <|> passRow.passOrganizationId,
             DPass.updatedAt = now
           }
   validateValidityDays updatedPass

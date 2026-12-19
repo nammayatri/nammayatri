@@ -1,0 +1,131 @@
+imports:
+  UTCTime: Data.Time
+  ServiceTierType: Domain.Types.ServiceTierType
+  DayOfWeek: Data.Time.Calendar
+  TimeOfDay: Data.Time.LocalTime
+  Person: Domain.Types.Person
+  PassOrganization: Domain.Types.PassOrganization
+  RecurringTrip: Domain.Types.RecurringTrip
+  RecurringTripStatus: Domain.Types.RecurringTrip
+  RecurringTripLeg: Domain.Types.RecurringTripLeg
+  LegDirection: Domain.Types.RecurringTripLeg
+  StopSource: Domain.Types.RecurringTripLeg
+  Day: Data.Time
+  APISuccess: Kernel.Types.APISuccess
+
+importPackageOverrides:
+  Domain.Types.Person: "rider-app"
+  Domain.Types.PassOrganization: "rider-app"
+  Domain.Types.RecurringTrip: "rider-app"
+  Domain.Types.RecurringTripLeg: "rider-app"
+
+module: RecurringTrip
+
+# Control centre: riders' recurring trips (the standing orders behind the corporate shuttle and any programme shuttle),
+# as a table, as points for a map, and as requests to review. Scoped to the dashboard's city; programId filters to one
+# programme (a corporate pass organisation).
+types:
+  RiderPlace:
+    lat: Double
+    lon: Double
+    address: "!Text"
+
+  RecurringLegItem:
+    id: Id RecurringTripLeg
+    direction: "Maybe !Text" # TO_HUB or FROM_HUB; none: point to point
+    from: RiderPlace
+    to: RiderPlace
+    departAt: TimeOfDay
+    # the stop the rider rides from on their side (chosen in GIMS, or planned for their own location), with its name
+    stopCode: "Maybe !Text"
+    stopName: "Maybe !Text"
+    stopSource: Maybe StopSource
+    # the leg on the saved base, as GIMS serves it; none: not on the base
+    baseRouteCode: "Maybe !Text"
+    baseTripId: "Maybe !Text"
+    baseStopCode: "Maybe !Text"
+    baseStopName: "Maybe !Text" # resolved from GIMS; none when GIMS has no name (or was unreachable)
+    # where ops put the leg by hand
+    opsRouteCode: "Maybe !Text"
+    opsStopCode: "Maybe !Text"
+
+  RecurringTripItem:
+    id: Id RecurringTrip
+    riderId: Id Person
+    riderName: "Maybe !Text"
+    programId: Maybe (Id PassOrganization)
+    programName: "Maybe !Text"
+    status: RecurringTripStatus
+    replaces: Maybe (Id RecurringTrip) # the approved version this request changes
+    legs: "[RecurringLegItem]"
+    daysOfWeek: "[DayOfWeek]"
+    vehiclePreference: Maybe ServiceTierType # a hint for ops: the route decides
+    committedAt: Maybe UTCTime
+    activeFrom: Maybe Day
+    pausedFrom: Maybe Day # no trips from pausedFrom through pausedUntil (none: until they resume): the rider's pause, or a leave ops set
+    pausedUntil: Maybe Day
+    reviewNote: "Maybe !Text"
+    reviewedAt: Maybe UTCTime
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  RecurringTripListResp:
+    trips: "[RecurringTripItem]"
+    limit: Int
+    offset: Int
+
+  RecurringTripMapResp:
+    points: "[RecurringTripItem]" # every matching trip with its legs' places, for the map
+
+  RecurringRequestListResp:
+    requests: "[RecurringTripItem]"
+
+  # Approve or reject a request (a rider's first trip, or a change to the one in force); note: why (shown to the rider)
+  RecurringRequestReviewReq:
+    id: Id RecurringTrip
+    approve: Bool
+    note: "Maybe !Text"
+    derive: "'HideSecrets"
+
+apis:
+  - GET:
+      endpoint: /list
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      query:
+        - programId: Id PassOrganization
+        - status: RecurringTripStatus
+        - limit: Int
+        - offset: Int
+      response:
+        type: RecurringTripListResp
+  - GET:
+      endpoint: /mapPoints
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      query:
+        - programId: Id PassOrganization
+      response:
+        type: RecurringTripMapResp
+  # the requests to review: the trips in a status (e.g. REQUESTED: waiting for ops), newest first
+  - GET:
+      endpoint: /requests
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      query:
+        - status: RecurringTripStatus
+        - programId: Id PassOrganization
+      response:
+        type: RecurringRequestListResp
+  - POST:
+      endpoint: /requests/review
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      request:
+        type: RecurringRequestReviewReq
+      response:
+        type: APISuccess
