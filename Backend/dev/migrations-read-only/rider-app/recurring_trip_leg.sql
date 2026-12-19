@@ -1,0 +1,25 @@
+CREATE TABLE atlas_app.recurring_trip_leg ();
+
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN base_route_code text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN base_stop_code text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN base_trip_id text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN depart_at time NOT NULL;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN destination_location_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN direction text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN merchant_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN merchant_operating_city_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN ops_route_code text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN ops_stop_code text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN origin_location_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN place_accuracy_meters double precision ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN place_source text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN recurring_trip_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN stop_code text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN stop_lat double precision ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN stop_lon double precision ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN stop_name text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN stop_source text ;
+ALTER TABLE atlas_app.recurring_trip_leg ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
+ALTER TABLE atlas_app.recurring_trip_leg ADD PRIMARY KEY ( id);

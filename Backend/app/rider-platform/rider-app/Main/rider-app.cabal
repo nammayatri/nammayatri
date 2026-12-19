@@ -228,6 +228,7 @@ library
       Domain.Action.Beckn.OnUpdate
       Domain.Action.Dashboard.AlertIncident
       Domain.Action.Dashboard.AppAttestation
+      Domain.Action.Dashboard.AppManagement.CorporateShuttle
       Domain.Action.Dashboard.AppManagement.Customer
       Domain.Action.Dashboard.AppManagement.EDCMachine
       Domain.Action.Dashboard.AppManagement.EventManagement
@@ -240,8 +241,8 @@ library
       Domain.Action.Dashboard.AppManagement.Pass
       Domain.Action.Dashboard.AppManagement.PassOrganization
       Domain.Action.Dashboard.AppManagement.Payment
+      Domain.Action.Dashboard.AppManagement.RecurringTrip
       Domain.Action.Dashboard.AppManagement.SeatLayout
-      Domain.Action.Dashboard.AppManagement.ShuttleInterest
       Domain.Action.Dashboard.AppManagement.StopRouteDetails
       Domain.Action.Dashboard.AppManagement.TicketDashboard
       Domain.Action.Dashboard.AppManagement.Tickets
@@ -410,6 +411,7 @@ library
       Domain.Action.UI.PriceBreakup
       Domain.Action.UI.Profile
       Domain.Action.UI.Quote
+      Domain.Action.UI.RecurringTrip
       Domain.Action.UI.Registration
       Domain.Action.UI.RentalDetails
       Domain.Action.UI.RentalsIntercityCache
@@ -427,7 +429,6 @@ library
       Domain.Action.UI.Select
       Domain.Action.UI.Serviceability
       Domain.Action.UI.SharedCabInternal
-      Domain.Action.UI.ShuttleInterest
       Domain.Action.UI.SocialLogin
       Domain.Action.UI.SocialLogin.Truecaller
       Domain.Action.UI.Sos
@@ -474,13 +475,13 @@ library
       Domain.Types.Extra.PlaceNameCache
       Domain.Types.Extra.PurchasedPass
       Domain.Types.Extra.Quote
+      Domain.Types.Extra.RecurringTrip
       Domain.Types.Extra.RefundRequest
       Domain.Types.Extra.RentalDetails
       Domain.Types.Extra.Ride
       Domain.Types.Extra.RiderCharge
       Domain.Types.Extra.RiderConfig
       Domain.Types.Extra.RiderPreferences
-      Domain.Types.Extra.ShuttleInterest
       Domain.Types.Extra.TicketBooking
       Domain.Types.Extra.VendorSplitDetails
       Domain.Types.FarePolicy.FareProductType
@@ -603,9 +604,10 @@ library
       SharedLogic.Confirm
       SharedLogic.CorporateMembership
       SharedLogic.CorporateShuttle.Config
-      SharedLogic.CorporateShuttle.Places
       SharedLogic.CorporateShuttle.Planning
       SharedLogic.CorporateShuttle.PlanTrip
+      SharedLogic.CorporateShuttle.Riders
+      SharedLogic.CorporateShuttle.Sessions
       SharedLogic.CorporateShuttle.TripRules
       SharedLogic.CorporateShuttle.Trips
       SharedLogic.CorporateShuttle.TripStops
@@ -698,6 +700,7 @@ library
       SharedLogic.PTCircuitBreaker
       SharedLogic.PublicTransport
       SharedLogic.Quote
+      SharedLogic.RecurringTrip.Store
       SharedLogic.Referral
       SharedLogic.RenderInvoiceFromTemplate
       SharedLogic.Reschedule
@@ -948,6 +951,7 @@ library
       Storage.Queries.QueriesExtra.SearchRequestLite
       Storage.Queries.QuoteExtra
       Storage.Queries.RecentLocationExtra
+      Storage.Queries.RecurringTripLegExtra
       Storage.Queries.RefundRequestExtra
       Storage.Queries.RegistrationTokenExtra
       Storage.Queries.RewardCampaignExtra
@@ -1051,6 +1055,7 @@ library
       WhatsappBot.Adapter.Tracker
       WhatsappBot.Adapter.Translations
       API.Action.DashboardAuth.AppManagement
+      API.Action.DashboardAuth.AppManagement.CorporateShuttle
       API.Action.DashboardAuth.AppManagement.Customer
       API.Action.DashboardAuth.AppManagement.EDCMachine
       API.Action.DashboardAuth.AppManagement.EventManagement
@@ -1060,8 +1065,8 @@ library
       API.Action.DashboardAuth.AppManagement.Pass
       API.Action.DashboardAuth.AppManagement.PassOrganization
       API.Action.DashboardAuth.AppManagement.Payment
+      API.Action.DashboardAuth.AppManagement.RecurringTrip
       API.Action.DashboardAuth.AppManagement.SeatLayout
-      API.Action.DashboardAuth.AppManagement.ShuttleInterest
       API.Action.DashboardAuth.AppManagement.StopRouteDetails
       API.Action.DashboardAuth.AppManagement.TicketDashboard
       API.Action.DashboardAuth.AppManagement.Tickets
@@ -1156,6 +1161,7 @@ library
       API.Action.UI.Places
       API.Action.UI.PolicyDocument
       API.Action.UI.PriceBreakup
+      API.Action.UI.RecurringTrip
       API.Action.UI.Rewards
       API.Action.UI.RideEvidence
       API.Action.UI.RideFeedback
@@ -1164,7 +1170,6 @@ library
       API.Action.UI.RiderPreferences
       API.Action.UI.RoutePolylinesInternal
       API.Action.UI.SharedCabInternal
-      API.Action.UI.ShuttleInterest
       API.Action.UI.SocialLogin
       API.Action.UI.Sos
       API.Action.UI.SupportBot
@@ -1176,8 +1181,10 @@ library
       API.Action.UI.ZendeskSdkToken
       API.Action.UI.ZendeskWebhook
       API.Types.Dashboard.AppManagement
+      API.Types.Dashboard.AppManagement.CorporateShuttle
       API.Types.Dashboard.AppManagement.Customer
       API.Types.Dashboard.AppManagement.EDCMachine
+      API.Types.Dashboard.AppManagement.Endpoints.CorporateShuttle
       API.Types.Dashboard.AppManagement.Endpoints.Customer
       API.Types.Dashboard.AppManagement.Endpoints.EDCMachine
       API.Types.Dashboard.AppManagement.Endpoints.EventManagement
@@ -1187,8 +1194,8 @@ library
       API.Types.Dashboard.AppManagement.Endpoints.Pass
       API.Types.Dashboard.AppManagement.Endpoints.PassOrganization
       API.Types.Dashboard.AppManagement.Endpoints.Payment
+      API.Types.Dashboard.AppManagement.Endpoints.RecurringTrip
       API.Types.Dashboard.AppManagement.Endpoints.SeatLayout
-      API.Types.Dashboard.AppManagement.Endpoints.ShuttleInterest
       API.Types.Dashboard.AppManagement.Endpoints.StopRouteDetails
       API.Types.Dashboard.AppManagement.Endpoints.TicketDashboard
       API.Types.Dashboard.AppManagement.Endpoints.Tickets
@@ -1201,8 +1208,8 @@ library
       API.Types.Dashboard.AppManagement.Pass
       API.Types.Dashboard.AppManagement.PassOrganization
       API.Types.Dashboard.AppManagement.Payment
+      API.Types.Dashboard.AppManagement.RecurringTrip
       API.Types.Dashboard.AppManagement.SeatLayout
-      API.Types.Dashboard.AppManagement.ShuttleInterest
       API.Types.Dashboard.AppManagement.StopRouteDetails
       API.Types.Dashboard.AppManagement.TicketDashboard
       API.Types.Dashboard.AppManagement.Tickets
@@ -1326,6 +1333,7 @@ library
       API.Types.UI.Places
       API.Types.UI.PolicyDocument
       API.Types.UI.PriceBreakup
+      API.Types.UI.RecurringTrip
       API.Types.UI.Rewards
       API.Types.UI.RideEvidence
       API.Types.UI.RideFeedback
@@ -1334,7 +1342,6 @@ library
       API.Types.UI.RiderPreferences
       API.Types.UI.RoutePolylinesInternal
       API.Types.UI.SharedCabInternal
-      API.Types.UI.ShuttleInterest
       API.Types.UI.SocialLogin
       API.Types.UI.Sos
       API.Types.UI.SupportBot
@@ -1479,6 +1486,8 @@ library
       Domain.Types.QuoteBreakup
       Domain.Types.Rating
       Domain.Types.RecentLocation
+      Domain.Types.RecurringTrip
+      Domain.Types.RecurringTripLeg
       Domain.Types.RefundRequest
       Domain.Types.RegistrationToken
       Domain.Types.RentalDetails
@@ -1504,7 +1513,6 @@ library
       Domain.Types.SeatManagement
       Domain.Types.ServiceCategory
       Domain.Types.ServicePeopleCategory
-      Domain.Types.ShuttleInterest
       Domain.Types.SpecialOccasion
       Domain.Types.SpecialZoneQuote
       Domain.Types.StationsExtraInformation
@@ -1662,6 +1670,8 @@ library
       Storage.Beam.QuoteBreakup
       Storage.Beam.Rating
       Storage.Beam.RecentLocation
+      Storage.Beam.RecurringTrip
+      Storage.Beam.RecurringTripLeg
       Storage.Beam.RefundRequest
       Storage.Beam.RegistrationToken
       Storage.Beam.RentalDetails
@@ -1687,7 +1697,6 @@ library
       Storage.Beam.SeatManagement
       Storage.Beam.ServiceCategory
       Storage.Beam.ServicePeopleCategory
-      Storage.Beam.ShuttleInterest
       Storage.Beam.SpecialOccasion
       Storage.Beam.SpecialZoneQuote
       Storage.Beam.StationsExtraInformation
@@ -1873,6 +1882,7 @@ library
       Storage.Queries.OrphanInstances.PurchasedPassPayment
       Storage.Queries.OrphanInstances.Quote
       Storage.Queries.OrphanInstances.RecentLocation
+      Storage.Queries.OrphanInstances.RecurringTripLeg
       Storage.Queries.OrphanInstances.RefundRequest
       Storage.Queries.OrphanInstances.RegistrationToken
       Storage.Queries.OrphanInstances.RewardCampaign
@@ -1929,6 +1939,8 @@ library
       Storage.Queries.QuoteBreakup
       Storage.Queries.Rating
       Storage.Queries.RecentLocation
+      Storage.Queries.RecurringTrip
+      Storage.Queries.RecurringTripLeg
       Storage.Queries.RefundRequest
       Storage.Queries.RegistrationToken
       Storage.Queries.RentalDetails
@@ -1954,7 +1966,6 @@ library
       Storage.Queries.SeatManagement
       Storage.Queries.ServiceCategory
       Storage.Queries.ServicePeopleCategory
-      Storage.Queries.ShuttleInterest
       Storage.Queries.SpecialOccasion
       Storage.Queries.SpecialZoneQuote
       Storage.Queries.StationsExtraInformation
@@ -2285,7 +2296,6 @@ test-suite rider-app-test
   other-modules:
       CollectedFarePayableTests
       CorporateShuttleLocalTimeTests
-      CorporateShuttlePlacesTests
       CorporateShuttleTripRulesTests
       FavouriteBusCardTests
       FRFS.DirectQR

@@ -91,6 +91,10 @@ data AppCfg = AppCfg
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text, -- Shown as the account name in Google Authenticator / Authy etc.
+
+    -- | A dev stack's second factor: this code satisfies the authenticator or mobile-OTP step for every user, with no
+    -- enrolment and no SMS. Nothing (every real environment) keeps the real second factor.
+    twoFaFixedCode :: Maybe Text,
     -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
     controlCentreUrl :: Maybe Text
   }
@@ -151,6 +155,7 @@ data AppEnv = AppEnv
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    twoFaFixedCode :: Maybe Text,
     controlCentreUrl :: Maybe Text
   }
   deriving (Generic)

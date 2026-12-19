@@ -12,7 +12,7 @@
 --   NO_SHOW    confirmed, but ops marked that they did not turn up at their stop (the trip and its seat are kept as they were)
 -- A trip's riders are the trips with its tripId and serviceDate, and its stops are theirs in stopTime order with the office.
 -- vehicleServiceTier: the vehicle the trip's route runs with (the route decides it, Domain.Action.Dashboard.AppManagement.
--- ShuttleInterest.routeTier); the seat is sold and the run made with it. None: a sedan.
+-- Sessions.routeTier); the seat is sold and the run made with it. None: a sedan.
 module Domain.Types.ShuttleTrip where
 
 import Data.Aeson

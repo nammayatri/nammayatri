@@ -30,6 +30,7 @@ module SharedLogic.SharedRoute.Seats
     seatsOfRun,
     activeSeats,
     fellowSeats,
+    seatWaiting,
     seatsAtFirstStop,
     seatsBoardingAt,
     seatRide,
@@ -47,6 +48,7 @@ module SharedLogic.SharedRoute.Seats
     cancelSeat,
     cancelSeatAs,
     supersedeSeat,
+    rescheduleSeat,
     forSeatsOn,
     Concern (..),
     audience,
@@ -62,6 +64,7 @@ import qualified BecknV2.OnDemand.Settlement as Settlement
 import qualified Domain.Action.Beckn.Common as Common
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as DBCR
+import qualified Domain.Types.BookingStatus as DBS
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Ride as DRide
@@ -73,9 +76,11 @@ import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
+import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import SharedLogic.SharedRoute.Passengers (ridesOnRun, seatDrop, seatEnded, seatPickup, stopCodeOf)
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
@@ -92,7 +97,8 @@ isSeat booking = Trip.hasSharedRouteTrip booking.tripCategory
 runKey :: DRB.Booking -> Text
 runKey seat = fromMaybe seat.bppEstimateId seat.fulfillmentId
 
--- | The run as the BPP booking the seats name: the acknowledged BPP booking id, else the run key it will be.
+-- | The run as the BPP booking the seats name: the acknowledged BPP booking id (the driver platform's own, learnt from
+-- on_init; a run dropped and made again gets a new one), else the run key, under which nothing is booked yet.
 runBookingId :: DRB.Booking -> Id DRB.BPPBooking
 runBookingId seat = fromMaybe (Id (runKey seat)) seat.bppBookingId
 
@@ -114,6 +120,11 @@ seatsAtFirstStop :: DRB.Booking -> Flow [DRB.Booking]
 seatsAtFirstStop seat = do
   mbFirstStop <- listToMaybe <$> runStops seat
   filter (\s -> maybe False (`seatBoardsAt` s) mbFirstStop) <$> fellowSeats seat
+
+-- | The seat is still waiting for the run at its stop: its ride on the run has not started. A scheduled run's ride is
+-- UPCOMING until the driver activates it at the first stop, NEW after; either way the rider has not boarded.
+seatWaiting :: DRide.Ride -> Bool
+seatWaiting ride = ride.status `elem` [DRide.NEW, DRide.UPCOMING]
 
 -- | The seat's ride on this ride of the run (the run may have had a driver before, each with a ride).
 seatRide :: DRB.Booking -> Id DRide.BPPRide -> Flow (Maybe DRide.Ride)
@@ -252,6 +263,16 @@ supersedeSeat seat replacementId = do
   mbRide <- QRide.findActiveByRBId seat.id
   cancelSeat seat {DRB.supersededByBookingId = Just replacementId.getId} mbRide DBCR.ByApplication
 
+-- | The rider moved their seat to another trip: the seat ends RESCHEDULED, naming its replacement, as a scheduled ride a
+-- rider rescheduled does (SharedLogic.Reschedule.completeRescheduleOnConfirm): what it carries moves to the replacement,
+-- its ride, if any, is cancelled, and the rider gets no cancel push.
+rescheduleSeat :: DRB.Booking -> DRB.Booking -> Flow ()
+rescheduleSeat seat replacement = do
+  QRB.updateSupersededByBookingId seat.id (Just replacement.id)
+  mbRide <- QRide.findActiveByRBId seat.id
+  QBPL.makeAllInactiveByBookingId seat.id
+  BeforeConfirm.retireReplacedBooking BeforeConfirm.MustMove DBS.RESCHEDULED seat replacement mbRide
+
 -- | Who an event about a BPP booking or ride concerns. A plain booking concerns itself. On a shared-route run the event
 -- reaches the seats it is about: the way to, and the arrival and start at, the run's first stop concern the riders
 -- boarding there; the run's end and a safety alert concern the riders on board; a cancel, a message, a driver assignment
@@ -279,7 +300,7 @@ audience concern booking mbRide mbBppRideId
     pure (filter (concerned . snd) pairs)
   where
     concerned mbSeatRide = case concern of
-      Boarding -> maybe False ((`elem` [DRide.NEW, DRide.UPCOMING]) . (.status)) mbSeatRide
+      Boarding -> maybe False seatWaiting mbSeatRide
       OnBoard -> maybe False ((== DRide.INPROGRESS) . (.status)) mbSeatRide
       Everyone -> True
       Unassigned activated -> maybe True (\ride -> activated && ride.status == DRide.UPCOMING) mbSeatRide
@@ -297,7 +318,7 @@ cancelWaitingSeats :: DRB.Booking -> Id DRide.BPPRide -> Flow ()
 cancelWaitingSeats seat bppRideId = do
   seats <- fellowSeats seat
   forSeatsOn "run ended" bppRideId seats $ \s ride ->
-    when (ride.status `elem` [DRide.NEW, DRide.UPCOMING]) $ cancelSeat s (Just ride) DBCR.ByDriver
+    when (seatWaiting ride) $ cancelSeat s (Just ride) DBCR.ByDriver
 
 -- | An action on every seat of these with a ride on the run's ride, one seat's failure never stopping the others (or the
 -- callback or call that triggered it).

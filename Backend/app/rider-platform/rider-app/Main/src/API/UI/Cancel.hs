@@ -26,7 +26,6 @@ import qualified Beckn.ACL.Cancel as ACL
 import qualified Beckn.OnDemand.Utils.Common as BecknUtils
 import qualified BecknV2.OnDemand.Types as Fields
 import qualified Domain.Action.Beckn.OnCancel as DOnCancel
-import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
 import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Action.UI.CancellationReasons as DCancellationReasons
 import qualified Domain.Types.Booking as SRB
@@ -44,6 +43,7 @@ import Kernel.Utils.Common
 import Servant hiding (throwError)
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Cancel as SharedCancel
+import qualified SharedLogic.CorporateShuttle.Sessions as DShuttleSession
 import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc

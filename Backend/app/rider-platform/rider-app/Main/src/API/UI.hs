@@ -41,13 +41,13 @@ import qualified API.Action.UI.PickupInstructions as PickupInstructions
 import qualified API.Action.UI.Places as Places
 import qualified API.Action.UI.PolicyDocument as PolicyDocument
 import qualified API.Action.UI.PriceBreakup as PriceBreakup
+import qualified API.Action.UI.RecurringTrip as RecurringTrip
 import qualified API.Action.UI.Rewards as Rewards
 import qualified API.Action.UI.RideEvidence as RideEvidence
 import qualified API.Action.UI.RideFeedback as RideFeedback
 import qualified API.Action.UI.RidePayment as RidePayment
 import qualified API.Action.UI.RiderLocation as RiderLocation
 import qualified API.Action.UI.RiderPreferences as RiderPreferences
-import qualified API.Action.UI.ShuttleInterest as ShuttleInterest
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.Sos as SosApi
 import qualified API.Action.UI.SupportBot as SupportBot
@@ -216,7 +216,7 @@ type API =
            :<|> Dispatcher.API
            :<|> PartnerBookingStatement.API
            :<|> PassDetails.API
-           :<|> ShuttleInterest.API
+           :<|> RecurringTrip.API
            :<|> ChangeServiceTier.API
            :<|> AddBaggage.API
            :<|> ZendeskSdkToken.API
@@ -362,7 +362,7 @@ handler =
     :<|> Dispatcher.handler
     :<|> PartnerBookingStatement.handler
     :<|> PassDetails.handler
-    :<|> ShuttleInterest.handler
+    :<|> RecurringTrip.handler
     :<|> ChangeServiceTier.handler
     :<|> AddBaggage.handler
     :<|> ZendeskSdkToken.handler

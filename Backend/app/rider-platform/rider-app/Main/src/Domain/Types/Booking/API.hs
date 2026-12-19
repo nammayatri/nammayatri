@@ -28,6 +28,7 @@ import Data.Aeson (eitherDecode, encode)
 import qualified Data.HashMap.Strict as HM
 import Data.OpenApi (ToSchema (..), genericDeclareNamedSchema)
 import qualified Data.Text as T
+import Data.Time.Calendar (Day)
 import qualified Domain.Action.UI.FareBreakup as DAFareBreakup
 import qualified Domain.Action.UI.Location as SLoc
 import Domain.Action.UI.TollChargeApproval (TollChargeApprovalRequestRes, acknowledgeSurfacedTollChargeApproval, getPendingTollChargeApproval)
@@ -56,6 +57,7 @@ import qualified Domain.Types.Person as Person
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.ServiceTierType as DVST
+import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import qualified Domain.Types.StopInformation as DSI
 import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
@@ -98,7 +100,6 @@ import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
 import qualified SharedLogic.Settlement as Settlement
-import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.Sos ()
 import qualified Storage.CachedQueries.BppDetails as CQBPP
@@ -224,11 +225,52 @@ data BookingAPIEntity = BookingAPIEntity
     maxPendingRentalStops :: Maybe Int,
     stopsVersion :: Maybe Int,
     fareUpdateInfo :: Maybe FareUpdate.FareUpdateInfo,
-    -- | A seat on a shared-route run that has its ride: the other riders on the run (every seat ride on the run's BPP
-    -- ride but this one). Nothing for any other booking.
-    sharedRunPassengers :: Maybe [SharedCabAPI.SharedRunPassenger],
     -- | The booked offer while the booking has no active ride; once a ride is assigned the ride carries it.
-    selectedOffers :: Maybe SOffer.OffersRespAPIEntity
+    selectedOffers :: Maybe SOffer.OffersRespAPIEntity,
+    -- | A seat on a shared-route run (a rider's recurring trip on one date): its stop, trip and times, what the rider may
+    -- still do with it, and the other riders on the run once it has a ride. Filled by the booking status and list
+    -- actions (Domain.Action.UI.Booking.withSharedRun); Nothing for any other booking.
+    sharedRun :: Maybe SharedRunAPIEntity
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | A seat's run as the rider sees it. Before its session's plan is fixed: the base trip and stop, or nothing yet
+-- (routeId and tripId empty); once fixed: the final trip and times, and the plan it was confirmed on. The driver, vehicle,
+-- fare and status come with the booking as for any ride. Cancel is rideBooking/{id}/cancel while the change window is
+-- open; reschedule is recurringTrip/ride/reschedule onto one of rescheduleOptions.
+data SharedRunAPIEntity = SharedRunAPIEntity
+  { serviceDate :: Day,
+    session :: DShuttleTrip.ShuttleSession,
+    -- | the session's plan is fixed: trip and times are final
+    finalised :: Bool,
+    -- | the rider's own stop: their pickup (morning) or drop (evening)
+    stopCode :: Maybe Text,
+    stopName :: Maybe Text,
+    stopLat :: Maybe Double,
+    stopLon :: Maybe Double,
+    routeId :: Maybe Text,
+    tripId :: Maybe Text,
+    -- | when the shuttle is at the stop the rider boards at, and when it reaches the stop they leave at
+    boardingTime :: Maybe UTCTime,
+    arrivalTime :: Maybe UTCTime,
+    canCancel :: Bool,
+    canReschedule :: Bool,
+    -- | the other departures of the date and session that stop at the rider's stop with a free seat
+    rescheduleOptions :: [SeatRescheduleOption],
+    officeName :: Maybe Text,
+    -- | FR or DR: the plan the session was confirmed on
+    plan :: Maybe Text,
+    -- | once the run has its ride (a driver): the other riders on it, every seat ride on the run's BPP ride but this one
+    passengers :: Maybe [SharedCabAPI.SharedRunPassenger]
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+data SeatRescheduleOption = SeatRescheduleOption
+  { routeId :: Text,
+    tripId :: Text,
+    boardingTime :: UTCTime,
+    arrivalTime :: UTCTime,
+    freeSeats :: Int
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -474,7 +516,13 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
     person <- QP.findById requesterId >>= fromMaybeM (PersonNotFound requesterId.getId)
     riderMobile <- mapM decrypt person.mobileNumber
     let language = fromMaybe Lang.ENGLISH person.language
-    serviceTierName <- traverse (\text -> fromMaybe text . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) text) booking.serviceTierName
+    -- a shuttle seat is made here, with no provider name for its tier: its tier's own name, else its type
+    serviceTierName <- case booking.serviceTierName of
+      Just text -> Just . fromMaybe text . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) text
+      Nothing
+        | hasSharedRouteTrip booking.tripCategory ->
+          Just . fromMaybe (show booking.vehicleServiceTierType) . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) (show booking.vehicleServiceTierType)
+        | otherwise -> pure Nothing
     serviceTierShortDesc <- traverse (\text -> fromMaybe text . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_ShortDescription booking.vehicleServiceTierType) text) booking.serviceTierShortDesc
     let riderName =
           let names = catMaybes [person.firstName, person.middleName, person.lastName]
@@ -485,12 +533,6 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
     mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
     mbRentalStops <- mkRentalStopsAPIEntity booking activeRide isValueAddNP
     mbStopsVersion <- bookingStopsVersion booking
-    -- only a seat with its ride (the run has a driver) looks up its run, so booking lists pay nothing for other bookings
-    sharedRunPassengers <- case activeRide of
-      Just ride
-        | hasSharedRouteTrip booking.tripCategory ->
-          Just . filter ((/= booking.id.getId) . (.ticketBookingId)) <$> Passengers.runPassengers ride.bppRideId
-      _ -> pure Nothing
     bookingSelectedOffers <-
       if isNothing activeRide && isJust booking.selectedOfferId && booking.status `notElem` [CANCELLED, COMPLETED, RESCHEDULED]
         then do
@@ -597,7 +639,7 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
             maxPendingRentalStops = snd <$> mbRentalStops,
             stopsVersion = mbStopsVersion,
             fareUpdateInfo = Nothing,
-            sharedRunPassengers,
+            sharedRun = Nothing,
             selectedOffers = bookingSelectedOffers
           }
 

@@ -1636,9 +1636,13 @@ sendBusinessEmailVerification personId merchantId merchantOperatingCityId = do
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist $ "merchantOperatingCityId:- " <> merchantOperatingCityId.getId)
   emailBusinessVerificationConfig <- riderConfig.emailBusinessVerificationConfig & fromMaybeM (RiderConfigNotFound $ "emailBusinessVerificationConfig not found for merchantOperatingCityId:- " <> merchantOperatingCityId.getId)
   emailServiceConfig <- asks (.emailServiceConfig)
+  -- a dev stack (useFakeSms) and a static-OTP test account (useFakeOtp) take the fixed code and send no email, as every
+  -- other OTP of the app does
+  smsCfg <- asks (.smsCfg)
+  let useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
 
   -- Generate BOTH OTP and magic link token
-  otp <- generateOTPCode
+  otp <- maybe generateOTPCode pure useFakeOtpM
   verificationToken <- L.generateGUID
   rtid <- L.generateGUID
   now <- getCurrentTime
@@ -1670,11 +1674,14 @@ sendBusinessEmailVerification personId merchantId merchantOperatingCityId = do
   void $ RegistrationToken.create regToken
 
   -- Send email with BOTH OTP and magic link
-  withLogTag ("personId_" <> getId personId) $ do
-    result <- withTryCatch "sendBusinessEmailVerification" $ L.runIO $ Email.sendBusinessVerificationEmail emailServiceConfig emailBusinessVerificationConfig [decryptedBusinessEmail] otp verificationToken
-    case result of
-      Left err -> throwError $ mapEmailError err
-      Right _ -> return ()
+  withLogTag ("personId_" <> getId personId) $
+    if isJust useFakeOtpM
+      then logInfo $ "business email verification: fixed OTP for " <> decryptedBusinessEmail <> ", no email sent"
+      else do
+        result <- withTryCatch "sendBusinessEmailVerification" $ L.runIO $ Email.sendBusinessVerificationEmail emailServiceConfig emailBusinessVerificationConfig [decryptedBusinessEmail] otp verificationToken
+        case result of
+          Left err -> throwError $ mapEmailError err
+          Right _ -> return ()
 
   return AP.Success
 
@@ -1794,8 +1801,10 @@ resendBusinessEmailVerification personId _merchantId merchantOperatingCityId = d
   whenM (isExpired (realToFrac (regToken.authExpiry * 60)) regToken.updatedAt) $
     throwError $ InvalidRequest "Verification token expired. Please request a new verification."
 
-  -- Generate new OTP and magic link token
-  newOtp <- generateOTPCode
+  -- Generate new OTP and magic link token (the fixed code on a dev stack or a static-OTP test account, with no email)
+  smsCfg <- asks (.smsCfg)
+  let useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
+  newOtp <- maybe generateOTPCode pure useFakeOtpM
   newVerificationToken <- L.generateGUID
   now <- getCurrentTime
 
@@ -1803,10 +1812,13 @@ resendBusinessEmailVerification personId _merchantId merchantOperatingCityId = d
   void $ RegistrationToken.updateOtpAndToken regToken.id newOtp newVerificationToken (regToken.attempts - 1) now
 
   -- Send email with new OTP and magic link
-  withLogTag ("personId_" <> getId personId) $ do
-    result <- withTryCatch "resendBusinessEmailVerification" $ L.runIO $ Email.sendBusinessVerificationEmail emailServiceConfig emailBusinessVerificationConfig [decryptedBusinessEmail] newOtp newVerificationToken
-    case result of
-      Left err -> throwError $ mapEmailError err
-      Right _ -> return ()
+  withLogTag ("personId_" <> getId personId) $
+    if isJust useFakeOtpM
+      then logInfo $ "business email verification: fixed OTP for " <> decryptedBusinessEmail <> ", no email sent"
+      else do
+        result <- withTryCatch "resendBusinessEmailVerification" $ L.runIO $ Email.sendBusinessVerificationEmail emailServiceConfig emailBusinessVerificationConfig [decryptedBusinessEmail] newOtp newVerificationToken
+        case result of
+          Left err -> throwError $ mapEmailError err
+          Right _ -> return ()
 
   return AP.Success

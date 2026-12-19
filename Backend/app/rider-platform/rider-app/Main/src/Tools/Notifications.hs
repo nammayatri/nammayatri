@@ -2864,12 +2864,14 @@ data ShuttleTripPlannedData = ShuttleTripPlannedData
     session :: Text,
     tripId :: Text,
     stopName :: Text,
-    boardingTime :: UTCTime
+    boardingTime :: UTCTime,
+    -- | the ride's booking: the app opens it as any scheduled ride (rideBooking/{id})
+    bookingId :: Maybe (Id SRB.Booking)
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
--- | The corporate shuttle's daily trip details: sent to each rider once their session's plan is fixed
--- (showRideBeforeSec before its first departure), with the stop they board at and when.
+-- | The corporate shuttle's daily trip details: sent to each rider once their session is finalised
+-- (finaliseBeforeSec before its first departure, or earlier by ops), with the stop they board at and when.
 notifyShuttleTripPlanned ::
   (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
   Person ->
@@ -2878,12 +2880,13 @@ notifyShuttleTripPlanned ::
   Text ->
   Text ->
   UTCTime ->
+  Maybe (Id SRB.Booking) ->
   m ()
-notifyShuttleTripPlanned person serviceDate session tripId stopName boardingAt = do
+notifyShuttleTripPlanned person serviceDate session tripId stopName boardingAt bookingId = do
   let merchantOperatingCityId = person.merchantOperatingCityId
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOperatingCityId.getId)
   let boardingTime = showLocalTime riderConfig.timeDiffFromUtc boardingAt
-      payload = ShuttleTripPlannedData {notificationKey = "SHUTTLE_TRIP_PLANNED", serviceDate, session, tripId, stopName, boardingTime = boardingAt}
+      payload = ShuttleTripPlannedData {notificationKey = "SHUTTLE_TRIP_PLANNED", serviceDate, session, tripId, stopName, boardingTime = boardingAt, bookingId}
   (title, body) <-
     buildMerchantPNContentWithFallback
       merchantOperatingCityId

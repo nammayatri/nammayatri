@@ -77,6 +77,12 @@ data SharedRunSpec = SharedRunSpec
 perSeatKey :: Bool -> Text -> Text -> Text
 perSeatKey isSharedRun key transactionId = if isSharedRun then key <> ":" <> transactionId else key
 
+-- | The cancellation reason a rider platform gives on the Beckn cancel of a seat whose run still carries other riders:
+-- the driver platform takes one passenger off the run and goes on with it, instead of cancelling the run; any other
+-- cancel of a run (its last seat, ops dropping it) cancels the run for everyone.
+seatLeftCancellationReason :: Text
+seatLeftCancellationReason = "SHARED_RUN_SEAT_LEFT"
+
 sharedRunKey :: Text -> Text -> Day -> Text
 sharedRunKey routeCode tripId day =
   UUID.toText . UUIDV5.generateNamed UUID.nil . BS.unpack . TE.encodeUtf8 $

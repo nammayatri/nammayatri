@@ -50,6 +50,7 @@ import Domain.Action.UI.Ride.CancelRide.Internal (cancelRideImpl)
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as DBCReason
 import qualified Domain.Types.CancellationReason as DCR
+import qualified Domain.Types.Common as DTC
 import qualified Domain.Types.DriverLocation as DDL
 import qualified Domain.Types.DriverStats as DDS
 import qualified Domain.Types.Location as DLoc
@@ -61,6 +62,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRideStatus
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.RiderDriverCorrelation as Fields
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Domain.Types.VehicleServiceTier as Fields
 import Environment
 import qualified IssueManagement.Common as Issue
@@ -474,7 +476,7 @@ buildListItem ctx booking =
           vehicleServiceTierName = booking.vehicleServiceTierName,
           cancellationSource = castCancellationSource . (.source) <$> mbCancellation,
           cancellationReasonCode = (.reasonCode) =<< mbCancellation,
-          cancellationAdditionalInfo = (.additionalInfo) =<< mbCancellation,
+          cancellationAdditionalInfo = textAsReceived <$> ((.additionalInfo) =<< mbCancellation),
           pickupArea = SL.areaToText <$> pickupAreaOf booking,
           dropArea = SL.areaToText <$> dropAreaOf booking,
           numberOfPassengers = booking.numberOfPassengers,
@@ -529,6 +531,8 @@ buildBookingInfo booking = do
         roundTrip = booking.roundTrip,
         returnTime = booking.returnTime,
         fromLocation = mkLocationAPIEntity booking.fromLocation,
+        -- the stops between pickup and drop, in order (a shared-route run has one per rider stop)
+        stops = map mkLocationAPIEntity booking.stops,
         toLocation = mkLocationAPIEntity <$> booking.toLocation,
         riderName = booking.riderName,
         riderPhoneNo = mbRiderPhoneNo,
@@ -578,7 +582,7 @@ buildReallocationHistory transactionId = do
           cancelledAt = if b.status == SRB.CANCELLED then Just b.updatedAt else Nothing,
           cancellationSource = castCancellationSource <$> maybe (mbBCReason <&> (.source)) Just (mbRide >>= (.cancelledBy) >>= (readMaybe . T.unpack)),
           cancellationReasonCode = cancellationReasonCodeText =<< mbBCReason,
-          cancellationAdditionalInfo = (.additionalInfo) =<< mbBCReason,
+          cancellationAdditionalInfo = textAsReceived <$> ((.additionalInfo) =<< mbBCReason),
           driverDistToPickupAtCancel = mbBCReason >>= (.driverDistToPickup)
         }
 
@@ -786,6 +790,12 @@ postScheduledBookingAssign merchantShortId opCity transactionId _mbRequestorId r
     CQMOC.findByMerchantIdAndCity merchant.id opCity
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   booking <- findScheduledTransactionBooking merchant merchantOpCity transactionId
+  -- a cancelled run (an earlier assignment's failure undid it, ops dropped it) says so, before anything else
+  when (booking.status == SRB.CANCELLED) $ throwError (BookingInvalidStatus ("Booking " <> booking.id.getId <> " is cancelled"))
+  -- a shared-route run is assigned once the rider platform has confirmed a seat on it: the assignment is told to the
+  -- seats, and a run no seat knows cannot be (the rider platform sends the seats when it finalises the session)
+  when (DTC.isSharedRouteTrip booking.tripCategory && fromMaybe 0 booking.numberOfPassengers == 0) $
+    throwError (InvalidRequest "No rider has a confirmed seat on this run yet: assign a driver once the rider platform has sent its seats")
   let driverPersonId = cast req.driverId :: Id DP.Person
   -- driver's vehicle must be able to serve the booking's service tier (same check the fleet-assign uses)
   vehicle <- QVehicle.findById driverPersonId >>= fromMaybeM (VehicleNotFound driverPersonId.getId)
@@ -869,7 +879,7 @@ getScheduledBookingOpsNotes merchantOperatingCityId transactionId = do
         { id = comment.id.getId,
           authorId = comment.authorId.getId,
           authorName = Nothing,
-          content = comment.comment,
+          content = textAsReceived comment.comment,
           createdAt = comment.createdAt
         }
 

@@ -47,6 +47,7 @@ data PlatformType
   = MULTIMODAL
   | PARTNERORG
   | APPLICATION
+  | CORPORATE
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data ProviderConfig

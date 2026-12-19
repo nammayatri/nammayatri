@@ -11,6 +11,7 @@
 module SharedLogic.CorporateShuttle.Planning
   ( -- * Config
     plannerConfigOf,
+    fleetLimits,
     plannerProblems,
     sessionReplanConfigOf,
 
@@ -75,7 +76,7 @@ plannerConfigOf :: DRC.CorporateShuttleConfig -> RP.PlannerConfig
 plannerConfigOf cfg =
   RP.PlannerConfig
     { seats = maybe d.seats (.seats) largest,
-      minSeats = maybe d.minSeats (.minRiders) largest,
+      minSeats = maybe d.minSeats snd sizes,
       walkMeters = maybe d.walkMeters fromIntegral (cfg.planner >>= (.maxWalkMeters)),
       maxRideSecs = maybe d.maxRideSecs ((* 60) . fromIntegral) (cfg.planner >>= (.maxRideMinutes)),
       stopSecs = maybe d.stopSecs fromIntegral (cfg.planner >>= (.stopWaitSec)),
@@ -83,18 +84,36 @@ plannerConfigOf cfg =
       autoMinSeats = maybe d.autoMinSeats (.minRiders) smallest,
       rules =
         d.rules
-          { RP.slotGapMinutes = from (.slotGapMinutes) d.rules.slotGapMinutes,
+          { RP.extraRideShare = maybe d.rules.extraRideShare ((/ 100) . fromIntegral) (cfg.planner >>= (.extraRidePercent)),
+            RP.loneRideExtraSecs = maybe d.rules.loneRideExtraSecs ((* 60) . fromIntegral) (cfg.planner >>= (.loneRideExtraMinutes)),
+            RP.morningLeadMinutes = from (.morningLeadMinutes) d.rules.morningLeadMinutes,
+            RP.farthestPickupMeters = maybe d.rules.farthestPickupMeters fromIntegral (cfg.planner >>= (.farthestPickupMeters)),
+            RP.slotGapMinutes = from (.slotGapMinutes) d.rules.slotGapMinutes,
             RP.mergeMeters = maybe d.rules.mergeMeters fromIntegral (cfg.planner >>= (.mergeStopsMeters)),
             RP.endDetourSecs = maybe d.rules.endDetourSecs fromIntegral (cfg.planner >>= (.endStopDetourSec))
           }
     }
   where
     d = RP.defaultPlannerConfig
-    vehicles = sortOn (.seats) (fromMaybe [] cfg.vehicles)
-    smallest = listToMaybe vehicles
-    largest = listToMaybe (reverse vehicles)
+    (smallest, largest, sizes) = fleetSizes (fromMaybe [] cfg.vehicles)
     from :: (DRC.ShuttlePlannerConfig -> Maybe a) -> a -> a
     from field whenLeftOut = fromMaybe whenLeftOut (cfg.planner >>= field)
+
+-- | The smallest and the largest vehicle there are any of, and the seats of a shuttle and the fewest riders it may run
+-- with: as few as the vehicles between the two take (a sedan), as long as no size in between is left without a vehicle.
+fleetSizes :: [DRC.ShuttleVehicle] -> (Maybe DRC.ShuttleVehicle, Maybe DRC.ShuttleVehicle, Maybe (Int, Int))
+fleetSizes fleet = (listToMaybe vehicles, largest, (\top -> (top.seats, fewest top)) <$> largest)
+  where
+    vehicles = sortOn (.seats) (filter ((/= Just 0) . (.count)) fleet)
+    largest = listToMaybe (reverse vehicles)
+    fewest :: DRC.ShuttleVehicle -> Int
+    fewest top = foldl (\low v -> if v.seats + 1 >= low then min low v.minRiders else low) top.minRiders (drop 1 (reverse (drop 1 vehicles)))
+
+-- | The limits to fill by with only these vehicles.
+fleetLimits :: [DRC.ShuttleVehicle] -> RP.PlannerLimits -> RP.PlannerLimits
+fleetLimits fleet lim = case fleetSizes fleet of
+  (Just smallest, _, Just (most, fewest)) -> lim {RP.limitSeats = most, RP.limitMinSeats = fewest, RP.limitAutoSeats = smallest.seats, RP.limitAutoMinSeats = smallest.minRiders}
+  _ -> lim
 
 -- | How the city's sessions are re-planned once their cancellation window closes, from the same config: DR fills shuttles
 -- by the planner's own seats, fewest riders and longest ride; the planner block's defaultPlan, minRidersToRun,
@@ -126,6 +145,10 @@ plannerProblems cfg =
     <> ["planner.slotGapMinutes must be at least 30" | p.rules.slotGapMinutes < 30]
     <> ["planner.mergeStopsMeters must not be negative" | p.rules.mergeMeters < 0]
     <> ["planner.endStopDetourSec must not be negative" | p.rules.endDetourSecs < 0]
+    <> ["planner.extraRidePercent must not be negative" | p.rules.extraRideShare < 0]
+    <> ["planner.loneRideExtraMinutes must not be negative" | p.rules.loneRideExtraSecs < 0]
+    <> ["planner.morningLeadMinutes must not be negative" | p.rules.morningLeadMinutes < 0]
+    <> ["planner.farthestPickupMeters must be positive" | p.rules.farthestPickupMeters <= 0]
     <> ["planner.defaultPlan must be FR or DR" | Just plan <- [cfg.planner >>= (.defaultPlan)], isNothing (RP.parsePlan plan)]
     <> ["planner.minRidersToRun must be at least 1" | r.fixed.minRidersToRun < 1]
     <> ["planner.maxPickupShiftMinutes must not be negative" | r.dynamic.maxPickupShiftMinutes < 0]

@@ -2555,7 +2555,7 @@ assignReusedBookingForDynamicReallocation merchant searchTry sReqFD driver trans
   -- Past the assignment claim every failure must release the marker, else Booking:Assigned survives its
   -- full 120s TTL and whenBookingCancellable rejects the rider's cancel on a booking that has no ride.
   result <- withTryCatch "assignReusedBookingForDynamicReallocation" $ do
-    unless (reusedBooking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
+    ensureBookingUnassigned reusedBooking
     mbFarePolicyForCommission <- getFarePolicyByEstOrQuoteIdWithoutFallback driverQuote'.id.getId
     commission <- FC.calculateCommission driverQuote'.fareParams mbFarePolicyForCommission
     let cancellationDuesCommission = FC.calculateCancellationDuesCommission reusedBooking.cancellationDuesCommission driverQuote'.fareParams
@@ -2634,6 +2634,14 @@ ensurePassengerLuggageFits driver booking =
     unless (SPL.fitsStoredPassengerLuggage (mbVehicle >>= (.luggageCapacity)) mbServiceTier booking.numberOfPassengers booking.numberOfCheckInBags booking.numberOfCabinBags) $
       throwError (InvalidRequest "Your vehicle cannot take this booking's passengers and luggage.")
 
+-- | The booking is still to be assigned (NEW). A cancelled one says so, instead of "already accepted": an ops retry on a
+-- run whose first assignment failed and was undone reads the truth. Any other status is a booking taken already.
+ensureBookingUnassigned :: DRB.Booking -> Flow ()
+ensureBookingUnassigned booking = case booking.status of
+  DRB.NEW -> pure ()
+  DRB.CANCELLED -> throwError (BookingInvalidStatus ("Booking " <> booking.id.getId <> " is cancelled"))
+  _ -> throwError RideRequestAlreadyAccepted
+
 acceptStaticOfferDriverRequest :: Maybe DST.SearchTry -> Maybe SearchRequestForDriver -> SP.Person -> Text -> Maybe HighPrecMoney -> DM.Merchant -> Maybe Text -> TransporterConfig -> Maybe DRB.Booking -> Maybe DRide.ScheduledAcceptanceMode -> Flow ([SearchRequestForDriver], Maybe RideCommon.DriverRideRes)
 acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOfferedValue merchant clientId transporterConfig mbBooking mbForcedAcceptanceMode = do
   whenJust reqOfferedValue $ \_ -> throwError (InvalidRequest "Driver can't offer fare in static trips")
@@ -2659,7 +2667,7 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
     -- the caller's booking may be older than the claim: a seat of a shared run that read the run before another seat's
     -- accept finished would otherwise assign it again, to a second driver
     currentBooking <- QBooking.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
-    unless (currentBooking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
+    ensureBookingUnassigned currentBooking
     -- This accept's only cash-ride wallet check, before the booking leaves the board:
     -- initializeRide finds the hold it places and does not check again.
     reserveCashRideWalletForBooking transporterConfig driver booking mFleetOwnerId

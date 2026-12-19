@@ -992,6 +992,8 @@ runDispatch booking = \case
   OUValidatedBookingReallocationReq _ -> toSeats Seats.Everyone
   OUValidatedDriverArrivedReq _ -> toSeats Seats.Boarding
   OUValidatedDriverNearPickupReq _ -> toSeats Seats.Boarding
+  -- the run is at the office: the riders on board are told, as on any ride
+  OUValidatedDestinationReachedReq _ -> toSeats Seats.OnBoard
   OUValidatedNewMessageReq _ -> toSeats Seats.Everyone
   OUValidatedSafetyAlertReq _ -> toSeats Seats.OnBoard
   _ -> NotForSeats "callback not applied to seats (the run's stops are followed through its stop events)"
@@ -1009,6 +1011,7 @@ validatedRide = \case
   OUValidatedBookingReallocationReq req -> (Just req.ride, Just req.bppRideId)
   OUValidatedDriverArrivedReq req -> (Just req.ride, Just req.bookingDetails.bppRideId)
   OUValidatedDriverNearPickupReq req -> (Just req.ride, Just req.ride.bppRideId)
+  OUValidatedDestinationReachedReq req -> (Just req.ride, Just req.ride.bppRideId)
   OUValidatedNewMessageReq req -> (Just req.ride, Just req.bppRideId)
   OUValidatedSafetyAlertReq req -> (Just req.ride, Just req.bppRideId)
   _ -> (Nothing, Nothing)
@@ -1029,6 +1032,7 @@ retarget seat mbSeatRide = \case
   OUValidatedBookingReallocationReq ValidatedBookingReallocationReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedBookingReallocationReq ValidatedBookingReallocationReq {booking = seat, ride = seatRide, ..}
   OUValidatedDriverArrivedReq Common.ValidatedDriverArrivedReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedDriverArrivedReq Common.ValidatedDriverArrivedReq {booking = seat, ride = seatRide, ..}
   OUValidatedDriverNearPickupReq ValidatedDriverNearPickupReq {} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedDriverNearPickupReq ValidatedDriverNearPickupReq {booking = seat, ride = seatRide}
+  OUValidatedDestinationReachedReq ValidatedDestinationReachedReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedDestinationReachedReq ValidatedDestinationReachedReq {booking = seat, ride = seatRide, ..}
   OUValidatedNewMessageReq ValidatedNewMessageReq {..} -> pure . Just $ OUValidatedNewMessageReq ValidatedNewMessageReq {booking = seat, ride = fromMaybe ride mbSeatRide, ..}
   OUValidatedSafetyAlertReq ValidatedSafetyAlertReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedSafetyAlertReq ValidatedSafetyAlertReq {booking = seat, ride = seatRide, ..}
   other -> pure (Just other)

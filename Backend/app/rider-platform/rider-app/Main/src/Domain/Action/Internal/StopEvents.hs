@@ -98,12 +98,12 @@ stopEvents apiKey StopEventsReq {..} = do
             if seatRide.status == DRide.INPROGRESS && Seats.seatAlightsAt stop s
               then Seats.dropSeat s seatRide
               else
-                when (seatRide.status == DRide.NEW && Seats.seatBoardsAt stop s) $
+                when (Seats.seatWaiting seatRide && Seats.seatBoardsAt stop s) $
                   if getId (DRB.id s) `elem` noShows then Seats.cancelSeat s (Just seatRide) DBCR.ByDriver else Seats.boardSeat s seatRide
           -- the run is on its way to the next stop: its riders see the driver coming, as on any ride
           whenJust (Seats.runStopOfOrder (stopOrder + 1) stops) $ \nextStop ->
             Seats.forSeatsOn "next stop on the way" rideId (filter (Seats.seatBoardsAt nextStop) seats) $ \s seatRide ->
-              when (seatRide.status == DRide.NEW) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_ON_THE_WAY
+              when (Seats.seatWaiting seatRide) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_ON_THE_WAY
           pure (stopEventsDone Nothing Nothing)
         Arrive -> do
           id <- generateGUID
@@ -124,10 +124,10 @@ stopEvents apiKey StopEventsReq {..} = do
           -- who is at this stop: the seats boarding (waiting for the run) and alighting (on board), told to the driver
           -- platform so a stop nobody uses is left at once
           seatRides <- catMaybes <$> forM seats (\s -> fmap (s,) <$> Seats.seatRide s rideId)
-          let boarding = [s | (s, seatRide) <- seatRides, seatRide.status == DRide.NEW, Seats.seatBoardsAt stop s]
+          let boarding = [s | (s, seatRide) <- seatRides, Seats.seatWaiting seatRide, Seats.seatBoardsAt stop s]
               alighting = [s | (s, seatRide) <- seatRides, seatRide.status == DRide.INPROGRESS, Seats.seatAlightsAt stop s]
           Seats.forSeatsOn "stop arrived" rideId seats $ \s seatRide -> do
-            when (seatRide.status == DRide.NEW && Seats.seatBoardsAt stop s) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_REACHED
+            when (Seats.seatWaiting seatRide && Seats.seatBoardsAt stop s) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_REACHED
             when (seatRide.status == DRide.INPROGRESS && Seats.seatAlightsAt stop s) $ Notify.notifyOnStopReached s seatRide
           pure (stopEventsDone (Just (length boarding)) (Just (length alighting)))
 
