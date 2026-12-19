@@ -95,6 +95,11 @@ types:
     isSubscriptionWalletManaged: Maybe Bool
     withdrawableBalance: Maybe HighPrecMoney # only when wallet payouts are enabled for the city
     autopay: Maybe WalletAutopayInfo
+    pendingPayouts: Maybe [PendingPayoutInfo] # money owed to the driver that isn't sent yet, one item per kind; unset when the driver wallet is off
+  PendingPayoutInfo:
+    kind: "!Text" # OFFER_AMOUNT: offer amounts waiting for ops approval
+    count: Int
+    amount: HighPrecMoney
   WalletAutopayInfo:
     status: Maybe DriverAutoPayStatus
     mandateMaxAmount: Maybe HighPrecMoney # each Autopay recharge adds this amount
@@ -128,6 +133,8 @@ types:
     payment: Maybe WalletPaymentInfo
     date: UTCTime
     reason: "Maybe !Text"
+    rideShortId: "Maybe !Text" # the ride the entry belongs to, when it was posted for a booking
+    rideId: "Maybe !Text" # that ride's id, to open its details
   WalletTransactionHistoryResponse:
     items: "[WalletTransactionHistoryItem]"
 

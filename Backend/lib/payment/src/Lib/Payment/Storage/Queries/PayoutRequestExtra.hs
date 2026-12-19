@@ -112,6 +112,6 @@ findOfferPayoutsByStatusInCity merchantOperatingCityId statuses mbBeneficiaryId 
             <> [Se.Is Beam.beneficiaryId $ Se.Eq beneficiaryId | Just beneficiaryId <- [mbBeneficiaryId]]
         )
     ]
-    (Se.Asc Beam.createdAt)
+    (Se.Desc Beam.createdAt)
     (Just limit)
     (Just offset)

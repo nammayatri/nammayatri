@@ -67,6 +67,10 @@ data PayoutHistoryResponse = PayoutHistoryResponse
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PendingPayoutInfo = PendingPayoutInfo {amount :: Kernel.Types.Common.HighPrecMoney, count :: Kernel.Prelude.Int, kind :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data TopUpRequest = TopUpRequest {amount :: Kernel.Types.Common.HighPrecMoney, purpose :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -97,6 +101,7 @@ data WalletBalanceResponse = WalletBalanceResponse
     currentBalance :: Kernel.Types.Common.HighPrecMoney,
     isSubscriptionWalletManaged :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     minimumBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    pendingPayouts :: Kernel.Prelude.Maybe [PendingPayoutInfo],
     walletStage :: Kernel.Prelude.Maybe WalletStage,
     withdrawableBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
@@ -262,6 +267,8 @@ data WalletTransactionHistoryItem = WalletTransactionHistoryItem
     payment :: Kernel.Prelude.Maybe WalletPaymentInfo,
     paymentOrder :: Kernel.Prelude.Maybe PaymentOrderInfo,
     reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    rideId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    rideShortId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     status :: Lib.Finance.Domain.Types.LedgerEntry.EntryStatus
   }
   deriving stock (Generic)
@@ -271,4 +278,4 @@ data WalletTransactionHistoryResponse = WalletTransactionHistoryResponse {items 
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''AggregationLevel)
+$(mkHttpInstancesForEnum (''AggregationLevel))
