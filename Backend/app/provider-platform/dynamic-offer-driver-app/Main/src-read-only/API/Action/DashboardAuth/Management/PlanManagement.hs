@@ -13,7 +13,7 @@ import qualified Domain.Action.Dashboard.Management.PlanManagement
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortBy, sortOn)
+import EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
@@ -28,31 +28,31 @@ type API = "planManagement" :> (PostPlanManagementCreate :<|> PostPlanManagement
 
 type PostPlanManagementCreate =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/PLAN_MANAGEMENT/POST_PLAN_MANAGEMENT_CREATE"
     :> API.Types.ProviderPlatform.Management.PlanManagement.PostPlanManagementCreate
 
 type PostPlanManagementDeletePlan =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/PLAN_MANAGEMENT/POST_PLAN_MANAGEMENT_DELETE_PLAN"
     :> API.Types.ProviderPlatform.Management.PlanManagement.PostPlanManagementDeletePlan
 
 type PostPlanManagementActivatePlan =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/PLAN_MANAGEMENT/POST_PLAN_MANAGEMENT_ACTIVATE_PLAN"
     :> API.Types.ProviderPlatform.Management.PlanManagement.PostPlanManagementActivatePlan
 
 type GetPlanManagementListPlans =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/PLAN_MANAGEMENT/GET_PLAN_MANAGEMENT_LIST_PLANS"
     :> API.Types.ProviderPlatform.Management.PlanManagement.GetPlanManagementListPlans
 
 type GetPlanManagementPlanTranslations =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/PLAN_MANAGEMENT/GET_PLAN_MANAGEMENT_PLAN_TRANSLATIONS"
     :> API.Types.ProviderPlatform.Management.PlanManagement.GetPlanManagementPlanTranslations
 

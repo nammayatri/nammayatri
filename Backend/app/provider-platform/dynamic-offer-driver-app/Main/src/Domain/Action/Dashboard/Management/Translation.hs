@@ -39,6 +39,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPushNotification as DMPN
+import qualified Domain.Types.Plan as DPlan
 import Domain.Types.TranslationKey
 import Domain.Types.TranslationKeys
 import qualified Domain.Types.Translations as DT
@@ -65,6 +66,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CQMPN
 import qualified Storage.Queries.MerchantMessage as QMM
 import qualified Storage.Queries.MerchantPushNotification as QMPN
+import qualified Storage.Queries.PlanExtra as QPlanExtra
 import qualified Storage.Queries.Translations as QT
 import qualified Storage.Queries.TranslationsExtra as QTE
 import Text.Read (readMaybe)
@@ -127,7 +129,7 @@ domains =
   map translationsDomain ["Document", "FleetOwnerDocument"]
     <> [onboardingStageDomain, onboardingFlowDomain]
     <> map translationsDomain ["Verification", "ServiceTier", "OnboardingAs", "FleetType", "DocumentDecision", "RcRule", "DocumentReason", "AcUsage", "PreferenceLock", "DummyRide", "Coins", "Earnings", "PushValue", "OfferRedemption", "IncentiveJourney"]
-    <> [walletDomain, documentFieldDomain, pushDomain, smsDomain]
+    <> [walletDomain, documentFieldDomain, planSlabDomain, pushDomain, smsDomain]
 
 -- | Finds a domain by name: one of 'domains', or one of the two untyped groups.
 findDomain :: Text -> Flow Domain
@@ -391,6 +393,15 @@ documentFieldDomain = (translationsDomain "DocumentField") {domainKeys = fieldKe
       pure . map keyRef . List.nub $
         [k | config <- driverConfigs, k <- SDO.documentFieldKeys config.documentType (fromMaybe [] config.documentFields)]
           <> [k | config <- fleetConfigs, k <- SDO.documentFieldKeys config.documentType (fromMaybe [] config.documentFields)]
+
+-- | Plan slab band names: the keys are read off the city's plans.
+planSlabDomain :: Domain
+planSlabDomain = (translationsDomain "PlanSlab") {domainKeys = bandNameKeys}
+  where
+    bandNameKeys cityId = do
+      plans <- QPlanExtra.fetchAllPlanByMerchantOperatingCityMbServiceName cityId Nothing
+      pure . map (keyRef . PlanSlab_BandName) . List.nub $
+        [name | (plan :: DPlan.Plan) <- plans, config <- maybeToList plan.slabConfig, band <- config.bands, name <- maybeToList band.bandName]
 
 -- | Onboarding stages: the stage keys, plus the Do's/Don'ts and media items read off the city's
 -- stage configs.

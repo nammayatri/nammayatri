@@ -416,7 +416,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
         -- Read from the master: the previous run's marker may not be on a replica yet.
         alreadyAccrued <- fromMaybe False <$> Redis.withMasterRedis (Redis.get accrualKey)
         unless alreadyAccrued $
-          createDriverFee booking.providerId booking.merchantOperatingCityId driverId ride.fare ride.currency newFareParams rideTaxOnFee driverInfo booking serviceName mbFinanceFleetOwnerId (Redis.setExp accrualKey True (3 * 24 * 3600))
+          createDriverFee booking.providerId booking.merchantOperatingCityId driverId ride.fare ride.currency newFareParams rideTaxOnFee driverInfo booking serviceName mbFinanceFleetOwnerId ride (Redis.setExp accrualKey True (3 * 24 * 3600))
     _ -> pure ()
 
   -- 2. Wallet Flow
@@ -1199,9 +1199,10 @@ createDriverFee ::
   SRB.Booking ->
   ServiceNames ->
   Maybe (Id DP.Person) -> -- the ride's finance fleet owner (Nothing for a driver-owned fleet, 'resolveFinanceFleetOwner')
+  Ride.Ride ->
   m () -> -- marks the ride accrued; run right after the fee and vendor-fee writes
   m ()
-createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams govtCharges driverInfo booking serviceName mbRideFleetOwnerId markAccrued = do
+createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams govtCharges driverInfo booking serviceName mbRideFleetOwnerId ride markAccrued = do
   unless (newFareParams.platformFeeChargesBy == DFP.None) $ do
     transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
     fleetOwnerInfo <- maybe (pure Nothing) QFOI.findByPrimaryKey mbRideFleetOwnerId
@@ -1248,7 +1249,7 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
       let isPlanMandatoryForVariant = maybe False (\vcList -> isJust $ DL.find (\enabledVc -> maybe False (enabledVc ==) currentVehicleCategory) vcList) (subscriptionConfig >>= (.executionEnabledForVehicleCategories))
       (mbDriverPlan, isOnFreeTrial) <- getPlanAndPushToDefualtIfEligible transporterConfig subscriptionConfig freeTrialDaysLeft' isSpecialZoneCharge isPlanMandatoryForVariant currentVehicleCategory mbPayingFleetOwnerId
       let enableCityBasedFeeSwitch = fromMaybe False $ subscriptionConfig <&> (.enableCityBasedFeeSwitch)
-      driverFee <- mkDriverFee serviceName now Nothing Nothing merchantId driverId mbPayingFleetOwnerId rideFare govtCharges platformFee cgst sgst currency transporterConfig (Just booking) isSpecialZoneCharge currentVehicleCategory subscriptionConfig
+      driverFee <- mkDriverFee serviceName now Nothing Nothing merchantId driverId mbPayingFleetOwnerId rideFare govtCharges platformFee cgst sgst currency transporterConfig (Just booking) isSpecialZoneCharge currentVehicleCategory subscriptionConfig (Just ride)
       lastElderSiblingDriverFee <- QDF.findLatestFeeByDriverIdAndServiceName driverId serviceName merchantOpCityId driverFee.startTime driverFee.endTime enableCityBasedFeeSwitch
       restSiblingDriverFee <- do
         case lastElderSiblingDriverFee of
@@ -1268,7 +1269,7 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
               then do
                 planForAccrual <- getPlan mbDriverPlan serviceName merchantOpCityId Nothing currentVehicleCategory
                 let perRideCountSoFar = max 0 (calcNumRides ldFee transporterConfig - ldFee.dailyBaseCount)
-                    baseAccrual = basePlanAccrual planForAccrual (isNothing mbPayingFleetOwnerId) isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges perRideCountSoFar (fromMaybe 0 ldFee.perRideBaseAmount) ldFee.dailyBaseCount (fromMaybe 0 ldFee.dailyBaseAmount)
+                    baseAccrual = basePlanAccrual planForAccrual (Just ride) (isNothing mbPayingFleetOwnerId) isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges perRideCountSoFar (fromMaybe 0 ldFee.perRideBaseAmount) ldFee.dailyBaseCount (fromMaybe 0 ldFee.dailyBaseAmount)
                 QDF.updateFee ldFee.id rideFare govtCharges platformFee cgst sgst True booking isSpecialZoneCharge baseAccrual
                 return (ldFee.numRides + 1)
               else do
@@ -1415,8 +1416,9 @@ mkDriverFee ::
   Bool ->
   Maybe DVC.VehicleCategory ->
   Maybe DSC.SubscriptionConfig ->
+  Maybe Ride.Ride ->
   m DF.DriverFee
-mkDriverFee serviceName now startTime' endTime' merchantId driverId fleetOwnerId rideFare govtCharges platformFee cgst sgst currency transporterConfig _mbBooking isSpecialZoneCharge currentVehicleCategory subsConfig = do
+mkDriverFee serviceName now startTime' endTime' merchantId driverId fleetOwnerId rideFare govtCharges platformFee cgst sgst currency transporterConfig _mbBooking isSpecialZoneCharge currentVehicleCategory subsConfig mbRide = do
   id <- generateGUID
   nowUtc <- getCurrentTime
   let potentialStart = addUTCTime transporterConfig.driverPaymentCycleStartTime (UTCTime (utctDay now) (secondsToDiffTime 0))
@@ -1433,7 +1435,7 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId fleetOwnerId
   -- Wrapped in Just, not left bare: this is a brand-new row that basePlanAccrual has genuinely
   -- run for (even if the result is 0, e.g. still within free rides), so it must be distinguishable
   -- from a legacy/non-ride DriverFee's NULL -- see calcFinalOrderAmounts in DriverFeeUpdates.
-  let (perRideBaseAmountAccrued, dailyBaseCount, dailyBaseAmountAccrued) = basePlanAccrual plan (isNothing fleetOwnerId) isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges 0 0 0 0
+  let (perRideBaseAmountAccrued, dailyBaseCount, dailyBaseAmountAccrued) = basePlanAccrual plan mbRide (isNothing fleetOwnerId) isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges 0 0 0 0
       perRideBaseAmount = Just perRideBaseAmountAccrued
       dailyBaseAmount = Just dailyBaseAmountAccrued
   return $
@@ -1513,12 +1515,12 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId fleetOwnerId
 -- accrue toward the base plan charge mirrors calcNumRides's own considerSpecialZoneRidesForPlanCharges
 -- gate: when that config is on, calcNumRides counts them into the ride total, so accrual must count
 -- them too, or the two would disagree about whether a special ride counts.
-basePlanAccrual :: Maybe Plan -> Bool -> Bool -> Bool -> Int -> HighPrecMoney -> Int -> HighPrecMoney -> (HighPrecMoney, Int, HighPrecMoney)
-basePlanAccrual mbPlan applyDailyCap isSpecialZoneCharge considerSpecialZoneRidesForPlanCharges perRideCountSoFar perRideAmountSoFar dailyCountSoFar dailyAmountSoFar =
+basePlanAccrual :: Maybe Plan -> Maybe Ride.Ride -> Bool -> Bool -> Bool -> Int -> HighPrecMoney -> Int -> HighPrecMoney -> (HighPrecMoney, Int, HighPrecMoney)
+basePlanAccrual mbPlan mbRide applyDailyCap isSpecialZoneCharge considerSpecialZoneRidesForPlanCharges perRideCountSoFar perRideAmountSoFar dailyCountSoFar dailyAmountSoFar =
   case mbPlan of
     Just plan | not isSpecialZoneCharge || considerSpecialZoneRidesForPlanCharges -> case plan.planBaseAmount of
       PERRIDE_BASE baseAmount ->
-        let chargeable = if perRideCountSoFar + 1 <= plan.freeRideCount then 0 else baseAmount
+        let chargeable = if perRideCountSoFar + 1 <= plan.freeRideCount then 0 else applyPlanSlab plan baseAmount mbRide
             uncapped = perRideAmountSoFar + chargeable
             newTotal = if applyDailyCap then min plan.maxAmount uncapped else uncapped
          in (newTotal - perRideAmountSoFar, 0, 0)
@@ -1528,6 +1530,16 @@ basePlanAccrual mbPlan applyDailyCap isSpecialZoneCharge considerSpecialZoneRide
          in (0, 1, max 0 (newTotal - dailyAmountSoFar))
       _ -> (0, 0, 0)
     _ -> (0, 0, 0)
+
+applyPlanSlab :: Plan -> HighPrecMoney -> Maybe Ride.Ride -> HighPrecMoney
+applyPlanSlab plan baseAmount mbRide = fromMaybe baseAmount $ do
+  config <- plan.slabConfig
+  ride <- mbRide
+  value <- case config.dimension of
+    RIDE_DISTANCE -> Just (realToFrac ride.traveledDistance)
+    RIDE_DURATION -> realToFrac <$> (diffUTCTime <$> ride.tripEndTime <*> ride.tripStartTime)
+  band <- find (\band -> value >= band.minValue && maybe True (value <) band.maxValue) config.bands
+  pure band.amount
 
 getPlan ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>

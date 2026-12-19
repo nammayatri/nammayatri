@@ -6,6 +6,7 @@ module API.Types.ProviderPlatform.Management.Endpoints.PlanManagement where
 import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
+import qualified Domain.Types.Plan
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
@@ -47,7 +48,8 @@ data CreatePlanReq = CreatePlanReq
     vehicleCategory :: Kernel.Prelude.Text,
     listingPriority :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     validityInDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    isFleetOwnerPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+    isFleetOwnerPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    slabConfig :: Kernel.Prelude.Maybe Domain.Types.Plan.PlanSlabConfig
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -97,7 +99,8 @@ data PlanAPIEntity = PlanAPIEntity
     vehicleCategory :: Kernel.Prelude.Text,
     listingPriority :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     validityInDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    isFleetOwnerPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+    isFleetOwnerPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    slabConfig :: Kernel.Prelude.Maybe Domain.Types.Plan.PlanSlabConfig
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -144,15 +147,15 @@ data ServiceTierRideSubscriptionAPIEntity = ServiceTierRideSubscriptionAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type PostPlanManagementCreate = "create" :> ReqBody '[JSON] CreatePlanReq :> Post '[JSON] CreatePlanResp
+type PostPlanManagementCreate = "create" :> ReqBody ('[JSON]) CreatePlanReq :> Post ('[JSON]) CreatePlanResp
 
-type PostPlanManagementDeletePlan = Capture "planId" Kernel.Prelude.Text :> "delete" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostPlanManagementDeletePlan = Capture "planId" Kernel.Prelude.Text :> "delete" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostPlanManagementActivatePlan = Capture "planId" Kernel.Prelude.Text :> "activate" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostPlanManagementActivatePlan = Capture "planId" Kernel.Prelude.Text :> "activate" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type GetPlanManagementListPlans = "list" :> QueryParam "serviceName" Kernel.Prelude.Text :> Get '[JSON] ListPlansResp
+type GetPlanManagementListPlans = "list" :> QueryParam "serviceName" Kernel.Prelude.Text :> Get ('[JSON]) ListPlansResp
 
-type GetPlanManagementPlanTranslations = Capture "planId" Kernel.Prelude.Text :> "translations" :> Get '[JSON] [PlanTranslationAPIEntity]
+type GetPlanManagementPlanTranslations = Capture "planId" Kernel.Prelude.Text :> "translations" :> Get ('[JSON]) [PlanTranslationAPIEntity]
 
 data PlanManagementUserActionType
   = POST_PLAN_MANAGEMENT_CREATE
@@ -163,14 +166,14 @@ data PlanManagementUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''PlanBasedOnEntity)
+$(mkHttpInstancesForEnum (''PlanBasedOnEntity))
 
-$(mkHttpInstancesForEnum ''PlanBillingType)
+$(mkHttpInstancesForEnum (''PlanBillingType))
 
-$(mkHttpInstancesForEnum ''PlanFrequency)
+$(mkHttpInstancesForEnum (''PlanFrequency))
 
-$(mkHttpInstancesForEnum ''PlanPaymentMode)
+$(mkHttpInstancesForEnum (''PlanPaymentMode))
 
-$(mkHttpInstancesForEnum ''PlanType)
+$(mkHttpInstancesForEnum (''PlanType))
 
-$(Data.Singletons.TH.genSingletons [''PlanManagementUserActionType])
+$(Data.Singletons.TH.genSingletons [(''PlanManagementUserActionType)])

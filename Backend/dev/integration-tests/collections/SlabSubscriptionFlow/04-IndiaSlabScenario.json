@@ -1,0 +1,1428 @@
+{
+  "info": {
+    "name": "Slab Subscription - India (NY Bangalore)",
+    "description": "Postpaid manual plan in a non-wallet city: plan from env plan_a, rides, nightly fee, currentPlan dues checked.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "exec": [
+          "(function () {",
+          "  var envType = pm.environment.get('envType') || 'Local';",
+          "  if (envType === 'Local') return;",
+          "  var raw = (pm.request && pm.request.url && pm.request.url.toString()) || '';",
+          "  if (raw.indexOf('mockServerUrl') !== -1) { pm.execution.skipRequest(); }",
+          "})();",
+          "if (!pm.collectionVariables.get('_run_id')) {",
+          "  var prefix = pm.environment.get('phone_prefix') || '9';",
+          "  var digits = function (n) { var s = ''; for (var i = 0; i < n; i++) { s += Math.floor(Math.random() * 10); } return s; };",
+          "  var letters = function (n) { var s = ''; for (var i = 0; i < n; i++) { s += String.fromCharCode(65 + Math.floor(Math.random() * 26)); } return s; };",
+          "  var len = Number(pm.environment.get('phone_length') || 10);",
+          "  pm.collectionVariables.set('_run_id', String(Date.now()));",
+          "  pm.collectionVariables.set('_test_driver_number', prefix + digits(len - prefix.length));",
+          "  pm.collectionVariables.set('_test_rider_number', prefix + digits(len - prefix.length));",
+          "  pm.collectionVariables.set('_test_reg_no', (pm.environment.get('reg_prefix') || '') + letters(3) + digits(3));",
+          "  pm.collectionVariables.set('_acc', JSON.stringify({ perRide: 0, perRideCount: 0, dailyRides: 0, total: 0 }));",
+          "}"
+        ],
+        "type": "text/javascript"
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Create Plan A",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "function slabPlanBody(spec, label) {",
+              "  return {",
+              "    name: 'Slab test ' + pm.collectionVariables.get('_run_id') + ' ' + label,",
+              "    description: 'Slab subscription integration test',",
+              "    paymentMode: 'MANUAL',",
+              "    planType: 'SUBSCRIPTION',",
+              "    billingType: 'POSTPAID',",
+              "    frequency: 'DAILY',",
+              "    planBaseAmount: spec.base,",
+              "    maxAmount: spec.max,",
+              "    registrationAmount: 0,",
+              "    maxCreditLimit: 100000,",
+              "    maxMandateAmount: 100000,",
+              "    productOwnershipAmount: 0,",
+              "    cgstPercentage: 0,",
+              "    sgstPercentage: 0,",
+              "    freeRideCount: spec.free || 0,",
+              "    isOfferApplicable: false,",
+              "    eligibleForCoinDiscount: false,",
+              "    subscribedFlagToggleAllowed: true,",
+              "    isDeprecated: false,",
+              "    allowStrikeOff: false,",
+              "    basedOnEntity: 'RIDE',",
+              "    serviceName: 'YATRI_SUBSCRIPTION',",
+              "    vehicleCategory: pm.environment.get('plan_vehicle_category') || pm.environment.get('vehicle_category'),",
+              "    isFleetOwnerPlan: !!spec.fleet,",
+              "    slabConfig: spec.slab || null",
+              "  };",
+              "}",
+              "",
+              "var raw = pm.environment.get('plan_a');",
+              "if (!raw) { pm.execution.skipRequest(); }",
+              "else { pm.collectionVariables.set('_plan_a_body', JSON.stringify(slabPlanBody(JSON.parse(raw), 'a'))); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('_plan_a_id', d.planId);",
+              "console.log('Plan a:', d.planId, pm.collectionVariables.get('_plan_a_body'));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_plan_a_body}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Create Plan B",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "function slabPlanBody(spec, label) {",
+              "  return {",
+              "    name: 'Slab test ' + pm.collectionVariables.get('_run_id') + ' ' + label,",
+              "    description: 'Slab subscription integration test',",
+              "    paymentMode: 'MANUAL',",
+              "    planType: 'SUBSCRIPTION',",
+              "    billingType: 'POSTPAID',",
+              "    frequency: 'DAILY',",
+              "    planBaseAmount: spec.base,",
+              "    maxAmount: spec.max,",
+              "    registrationAmount: 0,",
+              "    maxCreditLimit: 100000,",
+              "    maxMandateAmount: 100000,",
+              "    productOwnershipAmount: 0,",
+              "    cgstPercentage: 0,",
+              "    sgstPercentage: 0,",
+              "    freeRideCount: spec.free || 0,",
+              "    isOfferApplicable: false,",
+              "    eligibleForCoinDiscount: false,",
+              "    subscribedFlagToggleAllowed: true,",
+              "    isDeprecated: false,",
+              "    allowStrikeOff: false,",
+              "    basedOnEntity: 'RIDE',",
+              "    serviceName: 'YATRI_SUBSCRIPTION',",
+              "    vehicleCategory: pm.environment.get('plan_vehicle_category') || pm.environment.get('vehicle_category'),",
+              "    isFleetOwnerPlan: !!spec.fleet,",
+              "    slabConfig: spec.slab || null",
+              "  };",
+              "}",
+              "",
+              "var raw = pm.environment.get('plan_b');",
+              "if (!raw) { pm.execution.skipRequest(); }",
+              "else { pm.collectionVariables.set('_plan_b_body', JSON.stringify(slabPlanBody(JSON.parse(raw), 'b'))); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('_plan_b_id', d.planId);",
+              "console.log('Plan b:', d.planId, pm.collectionVariables.get('_plan_b_body'));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_plan_b_body}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "List Plans",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var plans = pm.response.json().plans || [];",
+              "var p = plans.find(function (x) { return x.id === pm.collectionVariables.get('_plan_a_id'); });",
+              "pm.test('Created plan is listed with its slab config', function () {",
+              "  pm.expect(p, 'plan a').to.be.an('object');",
+              "  var spec = JSON.parse(pm.environment.get('plan_a'));",
+              "  pm.expect(p.slabConfig).to.eql(spec.slab || null);",
+              "});",
+              "if (p) {",
+              "  pm.collectionVariables.set('_merchant_uuid', p.merchantId);",
+              "  pm.collectionVariables.set('_moc_id', p.merchantOpCityId);",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/list?serviceName=YATRI_SUBSCRIPTION"
+      },
+      "response": []
+    },
+    {
+      "name": "Clear Plan Cache A",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_plan_a_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/merchant/config/clearCache/subscription",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"tableName\": \"PLAN\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"planId\": \"{{_plan_a_id}}\"}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Clear Plan Cache B",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_plan_b_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/merchant/config/clearCache/subscription",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"tableName\": \"PLAN\", \"serviceName\": \"YATRI_SUBSCRIPTION\", \"planId\": \"{{_plan_b_id}}\"}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Driver Auth",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_authId', d.authId);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"mobileNumber\": \"{{_test_driver_number}}\",\n    \"mobileCountryCode\": \"+91\",\n    \"merchantId\": \"{{driver_merchant_id}}\",\n    \"merchantOperatingCity\": \"{{city}}\"\n}"
+        },
+        "url": "{{baseURL_namma_P}}/auth"
+      }
+    },
+    {
+      "name": "Driver OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_token', d.token);",
+              "pm.environment.set('driver_id', d.person.id);",
+              "console.log('Driver ID:', d.person.id);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"otp\": \"{{login_otp}}\",\n    \"deviceToken\": \"test-device\"\n}"
+        },
+        "url": "{{baseURL_namma_P}}/auth/{{driver_authId}}/verify"
+      }
+    },
+    {
+      "name": "Add Vehicle (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Vehicle added', function () { pm.response.to.have.status(200); });",
+              "console.log('AddVehicle:', pm.response.text());"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"registrationNo\": \"{{_test_reg_no}}\",\n  \"vehicleClass\": \"3w\",\n  \"colour\": \"Green\",\n  \"model\": \"AUTO RICKSHAW\",\n  \"make\": \"Bajaj\",\n  \"vehicleCategory\": \"AUTO_CATEGORY\"\n}"
+        },
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/addVehicle"
+      }
+    },
+    {
+      "name": "Enable Driver (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Driver enabled', function () { pm.response.to.have.status(200); });",
+              "console.log('Enable:', pm.response.text());"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": ""
+        },
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable"
+      }
+    },
+    {
+      "name": "Driver Set Location",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.globals.set('current_time', new Date().toISOString().replace(/\\.\\d{3}/, ''));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "AUTO_RICKSHAW"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "[\n    {\n        \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n        \"ts\": \"{{current_time}}\"\n    }\n]"
+        },
+        "url": "{{baseUrl_lts}}/driver/location"
+      }
+    },
+    {
+      "name": "Select Plan A",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_plan_a_id')) { pm.execution.skipRequest(); }",
+              "pm.collectionVariables.set('_phase', 'a');",
+              "pm.collectionVariables.set('_phase_rides', 0);"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/plan/{{_plan_a_id}}/select?serviceName=%22YATRI_SUBSCRIPTION%22"
+      },
+      "response": []
+    },
+    {
+      "name": "Current Plan Shows Slabs A",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_plan_a_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var p = (pm.response.json() || {}).currentPlanDetails || {};",
+              "var spec = JSON.parse(pm.environment.get('plan_a'));",
+              "pm.test('Driver is on plan A', function () { pm.expect(p.id).to.eql(pm.collectionVariables.get('_plan_a_id')); });",
+              "pm.test('Driver plan shows the slab config', function () { pm.expect(p.slabConfig === undefined ? null : p.slabConfig).to.eql(spec.slab || null); });",
+              "if ('a' === 'b') pm.execution.setNextRequest('Driver Location Update');"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/plan/currentPlan?serviceName=%22YATRI_SUBSCRIPTION%22"
+      },
+      "response": []
+    },
+    {
+      "name": "Driver Set Online",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": ""
+        },
+        "url": "{{baseURL_namma_P}}/driver/setActivity?active=true&mode=%22ONLINE%22"
+      }
+    },
+    {
+      "name": "Rider Auth",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('rider_authId', d.authId);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"mobileNumber\": \"{{_test_rider_number}}\",\n    \"mobileCountryCode\": \"+91\",\n    \"merchantId\": \"NAMMA_YATRI\"\n}"
+        },
+        "url": "{{baseUrl_app}}/auth"
+      }
+    },
+    {
+      "name": "Rider OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('rider_token', d.token);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"otp\": \"{{login_otp}}\",\n    \"deviceToken\": \"test-rider\"\n}"
+        },
+        "url": "{{baseUrl_app}}/auth/{{rider_authId}}/verify"
+      }
+    },
+    {
+      "name": "Driver Location Update",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.globals.set('current_time', new Date().toISOString().replace(/\\.\\d{3}/, ''));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "AUTO_RICKSHAW"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "[\n    {\n        \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n        \"ts\": \"{{current_time}}\"\n    }\n]"
+        },
+        "url": "{{baseUrl_lts}}/driver/location"
+      }
+    },
+    {
+      "name": "Ride Search",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "setTimeout(function(){}, 2000);"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('searchId', d.searchId);",
+              "console.log('Search ID:', d.searchId);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "// Wait for async beckn search processing across services\nconst _delay = 5000; const _start = Date.now(); while (Date.now() - _start < _delay) {}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fareProductType\": \"ONE_WAY\", \"contents\": {\"origin\": {\"address\": {\"area\": \"Test Origin\", \"areaCode\": \"000000\", \"city\": \"{{city}}\", \"country\": \"India\", \"state\": \"{{state}}\"}, \"gps\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}}, \"destination\": {\"address\": {\"area\": \"Test Destination\", \"areaCode\": \"000000\", \"city\": \"{{city}}\", \"country\": \"India\", \"state\": \"{{state}}\"}, \"gps\": {\"lat\": {{dest_lat}}, \"lon\": {{dest_lon}}}}}}"
+        },
+        "url": "{{baseUrl_app}}/rideSearch"
+      }
+    },
+    {
+      "name": "Get Search Results",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "setTimeout(function(){}, 5000);"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "var want = pm.environment.get('preferred_tiers') || 'AUTO_RICKSHAW';",
+              "var est = (d.estimates || []).find(function (e) { return e.vehicleVariant === want; }) || (d.estimates || []).find(function (e) { return e.vehicleServiceTierType === want; }) || (d.estimates || [])[0];",
+              "if (est) pm.environment.set('estimateId', est.id);",
+              "pm.test('Has estimates', function () { pm.expect(d.estimates).to.be.an('array').that.is.not.empty; });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideSearch/{{searchId}}/results"
+      }
+    },
+    {
+      "name": "Select Estimate (Auto Assign)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"autoAssignEnabled\": true, \"autoAssignEnabledV2\": true}"
+        },
+        "url": "{{baseUrl_app}}/estimate/{{estimateId}}/select2"
+      }
+    },
+    {
+      "name": "Get Nearby Ride Requests (Driver)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "// Wait 25s for Kafka allocator batch cycle (~22s) to distribute search to nearby drivers",
+              "const start = Date.now();",
+              "while (Date.now() - start < 25000) { /* busy wait */ }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "var reqs = (d.searchRequestsForDriver || []).sort(function (a, b) { return new Date(b.startTime) - new Date(a.startTime); });",
+              "if (reqs.length > 0) {",
+              "  pm.environment.set('searchTryId', reqs[0].searchTryId);",
+              "  pm.collectionVariables.set('_nearby_attempt', 0);",
+              "  pm.test('Has search requests', function () { pm.expect(reqs).to.not.be.empty; });",
+              "} else {",
+              "  var attempt = Number(pm.collectionVariables.get('_nearby_attempt') || 0);",
+              "  if (attempt < 8) {",
+              "    var t0 = Date.now(); while (Date.now() - t0 < 5000) {}",
+              "    pm.collectionVariables.set('_nearby_attempt', attempt + 1);",
+              "    pm.execution.setNextRequest(pm.info.requestName);",
+              "  } else {",
+              "    pm.test('Has search requests', function () { pm.expect(reqs).to.not.be.empty; });",
+              "  }",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/nearbyRideRequest"
+      }
+    },
+    {
+      "name": "Driver Accept Ride",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "console.log('Driver accepted ride!');"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"searchTryId\": \"{{searchTryId}}\", \"offeredFare\": null, \"response\": \"Accept\"}"
+        },
+        "url": "{{baseURL_namma_P}}/driver/searchRequest/quote/respond"
+      }
+    },
+    {
+      "name": "Get Booking (Rider)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "// Wait for booking to be created after driver acceptance",
+              "const delay = pm.environment.get('booking_wait_ms') || 5000;",
+              "const start = Date.now();",
+              "while (Date.now() - start < delay) { /* busy wait */ }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "var tries = Number(pm.collectionVariables.get('_booking_tries') || 0);",
+              "var found = d.list && d.list.length > 0 && d.list[0].rideList && d.list[0].rideList.length > 0;",
+              "if (!found && tries < 15) {",
+              "  pm.collectionVariables.set('_booking_tries', tries + 1);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "  pm.collectionVariables.set('_booking_tries', 0);",
+              "  pm.test('Active booking with ride found', function () { pm.expect(found).to.eql(true); });",
+              "  if (found) {",
+              "    pm.environment.set('customer_bookingId', d.list[0].id);",
+              "    pm.environment.set('ride_otp', d.list[0].rideList[0].rideOtp);",
+              "  }",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0"
+      }
+    },
+    {
+      "name": "Get Ride (Driver)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "if (d.list && d.list.length > 0) pm.environment.set('driver_ride_id', d.list[0].id);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/ride/list?limit=1&isActive=true"
+      }
+    },
+    {
+      "name": "Start Ride",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); }); console.log('Ride started!');"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"rideOtp\": \"{{ride_otp}}\", \"point\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}}"
+        },
+        "url": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/start"
+      }
+    },
+    {
+      "name": "End Ride",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); }); console.log('Ride ended!');"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "var t0 = Date.now(); while (Date.now() - t0 < 3000) {}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"point\": {\"lat\": {{dest_lat}}, \"lon\": {{dest_lon}}}}"
+        },
+        "url": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/end"
+      }
+    },
+    {
+      "name": "Ride Details (Driver)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "var t0 = Date.now(); while (Date.now() - t0 < 2000) {}"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var r = pm.response.json();",
+              "pm.test('Ride completed', function () { pm.expect(r.status).to.eql('COMPLETED'); });",
+              "var phase = pm.collectionVariables.get('_phase');",
+              "var spec = JSON.parse(pm.environment.get('plan_' + phase));",
+              "var dimension = spec.slab ? spec.slab.dimension : null;",
+              "var value = dimension === 'RIDE_DURATION'",
+              "  ? (new Date(r.tripEndTime) - new Date(r.tripStartTime)) / 1000",
+              "  : Number(r.actualRideDistance);",
+              "var base = Number(spec.base.split('_')[1]);",
+              "var st = JSON.parse(pm.collectionVariables.get('_acc'));",
+              "st.total += 1;",
+              "if (spec.base.indexOf('PERRIDE_') === 0) {",
+              "  st.perRideCount += 1;",
+              "  var amount = base;",
+              "  if (spec.slab) {",
+              "    var band = spec.slab.bands.find(function (b) { return value >= b.minValue && (b.maxValue === null || value < b.maxValue); });",
+              "    if (band) amount = band.amount;",
+              "  }",
+              "  var charged = st.perRideCount <= (spec.free || 0) ? 0 : amount;",
+              "  st.perRide = spec.fleet ? st.perRide + charged : Math.min(spec.max, st.perRide + charged);",
+              "} else {",
+              "  st.dailyRides += 1;",
+              "}",
+              "pm.collectionVariables.set('_acc', JSON.stringify(st));",
+              "console.log('Ride', st.total, 'plan', phase, dimension || 'flat', 'value', value, 'accrued', JSON.stringify(st));",
+              "var done = Number(pm.collectionVariables.get('_phase_rides')) + 1;",
+              "pm.collectionVariables.set('_phase_rides', done);",
+              "if (done < Number(pm.environment.get('rides_' + phase))) {",
+              "  pm.execution.setNextRequest('Driver Location Update');",
+              "} else if (phase === 'a' && pm.environment.get('plan_b')) {",
+              "  pm.execution.setNextRequest('Select Plan B');",
+              "} else {",
+              "  pm.execution.setNextRequest('Trigger Nightly Fee');",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}"
+      },
+      "response": []
+    },
+    {
+      "name": "Select Plan B",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_plan_b_id')) { pm.execution.skipRequest(); }",
+              "pm.collectionVariables.set('_phase', 'b');",
+              "pm.collectionVariables.set('_phase_rides', 0);"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/plan/{{_plan_b_id}}/select?serviceName=%22YATRI_SUBSCRIPTION%22"
+      },
+      "response": []
+    },
+    {
+      "name": "Current Plan Shows Slabs B",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_plan_b_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "var p = (pm.response.json() || {}).currentPlanDetails || {};",
+              "var spec = JSON.parse(pm.environment.get('plan_b'));",
+              "pm.test('Driver is on plan B', function () { pm.expect(p.id).to.eql(pm.collectionVariables.get('_plan_b_id')); });",
+              "pm.test('Driver plan shows the slab config', function () { pm.expect(p.slabConfig === undefined ? null : p.slabConfig).to.eql(spec.slab || null); });",
+              "if ('b' === 'b') pm.execution.setNextRequest('Driver Location Update');"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/plan/currentPlan?serviceName=%22YATRI_SUBSCRIPTION%22"
+      },
+      "response": []
+    },
+    {
+      "name": "Trigger Nightly Fee",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "function expectedFee() {",
+              "  var st = JSON.parse(pm.collectionVariables.get('_acc'));",
+              "  var spec = JSON.parse(pm.environment.get(pm.environment.get('plan_b') ? 'plan_b' : 'plan_a'));",
+              "  var base = Number(spec.base.split('_')[1]);",
+              "  var free = spec.free || 0;",
+              "  if (spec.base.indexOf('DAILY_') === 0) return st.total - free > 0 ? base : 0;",
+              "  if (spec.slab) return Math.min(spec.max, st.perRide + base * st.dailyRides);",
+              "  return Math.min(spec.max, Math.max(0, (st.total - free) * base));",
+              "}",
+              "var now = Date.now();",
+              "var jobData = {",
+              "  merchantId: pm.collectionVariables.get('_merchant_uuid'),",
+              "  merchantOperatingCityId: pm.collectionVariables.get('_moc_id'),",
+              "  startTime: new Date(now - 2 * 86400000).toISOString(),",
+              "  endTime: new Date(now + 2 * 86400000).toISOString(),",
+              "  serviceName: 'YATRI_SUBSCRIPTION',",
+              "  scheduleNotification: false,",
+              "  scheduleOverlay: false,",
+              "  scheduleManualPaymentLink: false,",
+              "  scheduleDriverFeeCalc: false,",
+              "  createChildJobs: false,",
+              "  recalculateManualReview: false,",
+              "  shardNum: null",
+              "};",
+              "pm.collectionVariables.set('_trigger_body', JSON.stringify({",
+              "  jobName: 'DriverFeeCalculationTrigger',",
+              "  scheduledAt: new Date(now + 60000).toISOString(),",
+              "  jobData: JSON.stringify(jobData)",
+              "}));",
+              "var expected = Math.round(expectedFee() * 100) / 100;",
+              "pm.collectionVariables.set('_expected_fee', expected);",
+              "pm.collectionVariables.set('_fee_poll', 0);",
+              "console.log('Expected fee:', expected, 'matrix value:', pm.environment.get('expected_fee'));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.environment.get('expected_fee')) {",
+              "  pm.test('Scenario expected fee matches the per-ride computation', function () {",
+              "    pm.expect(Number(pm.collectionVariables.get('_expected_fee'))).to.be.closeTo(Number(pm.environment.get('expected_fee')), 0.01);",
+              "  });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/merchant/scheduler/trigger",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_trigger_body}}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Fee Check (Current Plan Dues)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "var t0 = Date.now(); while (Date.now() - t0 < 5000) {}"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var p = (pm.response.json() || {}).currentPlanDetails || {};",
+              "var dues = Number(p.currentDues || 0);",
+              "var expected = Number(pm.collectionVariables.get('_expected_fee'));",
+              "var tries = Number(pm.collectionVariables.get('_fee_poll'));",
+              "if (Math.abs(dues - expected) > 0.5 && tries < 36) {",
+              "  pm.collectionVariables.set('_fee_poll', tries + 1);",
+              "  console.log('Waiting for the nightly fee, dues', dues, 'expected', expected);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "  pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+              "  pm.test('Current dues equal the plan fee (' + expected + ')', function () { pm.expect(dues).to.be.closeTo(expected, 0.5); });",
+              "  pm.execution.setNextRequest('Deprecate Plan A');",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/plan/currentPlan?serviceName=%22YATRI_SUBSCRIPTION%22"
+      },
+      "response": []
+    },
+    {
+      "name": "Deprecate Plan A",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_plan_a_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/{{_plan_a_id}}/delete"
+      },
+      "response": []
+    },
+    {
+      "name": "Deprecate Plan B",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (!pm.collectionVariables.get('_plan_b_id')) { pm.execution.skipRequest(); }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/planManagement/{{_plan_b_id}}/delete"
+      },
+      "response": []
+    }
+  ],
+  "variable": []
+}

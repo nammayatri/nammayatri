@@ -21,15 +21,19 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.Plan as Beam
 import Storage.Queries.PlanExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.Plan.Plan -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.Plan.Plan -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.Plan.Plan] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.Plan.Plan] -> m ()
 createMany = traverse_ create
 
 findByCityServiceAndVehicle ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Domain.Types.Extra.Plan.ServiceNames -> Domain.Types.VehicleCategory.VehicleCategory -> Kernel.Prelude.Bool -> m [Domain.Types.Plan.Plan])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Domain.Types.Extra.Plan.ServiceNames ->
+  Domain.Types.VehicleCategory.VehicleCategory ->
+  Kernel.Prelude.Bool ->
+  m [Domain.Types.Plan.Plan]
 findByCityServiceAndVehicle merchantOpCityId serviceName vehicleCategory isDeprecated = do
   findAllWithKV
     [ Se.And
@@ -42,7 +46,10 @@ findByCityServiceAndVehicle merchantOpCityId serviceName vehicleCategory isDepre
 
 findByIdAndPaymentModeWithServiceName ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Plan.Plan -> Domain.Types.Plan.PaymentMode -> Domain.Types.Extra.Plan.ServiceNames -> m (Maybe Domain.Types.Plan.Plan))
+  Kernel.Types.Id.Id Domain.Types.Plan.Plan ->
+  Domain.Types.Plan.PaymentMode ->
+  Domain.Types.Extra.Plan.ServiceNames ->
+  m (Maybe Domain.Types.Plan.Plan)
 findByIdAndPaymentModeWithServiceName id paymentMode serviceName = do
   findOneWithKV
     [ Se.And
@@ -54,7 +61,10 @@ findByIdAndPaymentModeWithServiceName id paymentMode serviceName = do
 
 findByMerchantOpCityAndServiceAndFleetOwnerPlan ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Domain.Types.Extra.Plan.ServiceNames -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> m [Domain.Types.Plan.Plan])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Domain.Types.Extra.Plan.ServiceNames ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  m [Domain.Types.Plan.Plan]
 findByMerchantOpCityAndServiceAndFleetOwnerPlan merchantOpCityId serviceName isFleetOwnerPlan = do
   findAllWithKV
     [ Se.And
@@ -66,7 +76,12 @@ findByMerchantOpCityAndServiceAndFleetOwnerPlan merchantOpCityId serviceName isF
 
 findByMerchantOpCityIdAndTypeWithServiceName ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Domain.Types.Plan.PlanType -> Domain.Types.Extra.Plan.ServiceNames -> Domain.Types.VehicleCategory.VehicleCategory -> Kernel.Prelude.Bool -> m [Domain.Types.Plan.Plan])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Domain.Types.Plan.PlanType ->
+  Domain.Types.Extra.Plan.ServiceNames ->
+  Domain.Types.VehicleCategory.VehicleCategory ->
+  Kernel.Prelude.Bool ->
+  m [Domain.Types.Plan.Plan]
 findByMerchantOpCityIdAndTypeWithServiceName merchantOpCityId planType serviceName vehicleCategory isDeprecated = do
   findAllWithKV
     [ Se.And
@@ -80,7 +95,11 @@ findByMerchantOpCityIdAndTypeWithServiceName merchantOpCityId planType serviceNa
 
 findByMerchantOpCityIdAndTypeWithServiceNameAndVariant ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Domain.Types.Plan.PaymentMode -> Domain.Types.Extra.Plan.ServiceNames -> Kernel.Prelude.Maybe Domain.Types.VehicleVariant.VehicleVariant -> m [Domain.Types.Plan.Plan])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Domain.Types.Plan.PaymentMode ->
+  Domain.Types.Extra.Plan.ServiceNames ->
+  Kernel.Prelude.Maybe Domain.Types.VehicleVariant.VehicleVariant ->
+  m [Domain.Types.Plan.Plan]
 findByMerchantOpCityIdAndTypeWithServiceNameAndVariant merchantOpCityId paymentMode serviceName vehicleVariant = do
   findAllWithKV
     [ Se.And
@@ -93,7 +112,12 @@ findByMerchantOpCityIdAndTypeWithServiceNameAndVariant merchantOpCityId paymentM
 
 findByMerchantOpCityIdTypeServiceNameVehicle ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Domain.Types.Plan.PaymentMode -> Domain.Types.Extra.Plan.ServiceNames -> Domain.Types.VehicleCategory.VehicleCategory -> Kernel.Prelude.Bool -> m [Domain.Types.Plan.Plan])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Domain.Types.Plan.PaymentMode ->
+  Domain.Types.Extra.Plan.ServiceNames ->
+  Domain.Types.VehicleCategory.VehicleCategory ->
+  Kernel.Prelude.Bool ->
+  m [Domain.Types.Plan.Plan]
 findByMerchantOpCityIdTypeServiceNameVehicle merchantOpCityId paymentMode serviceName vehicleCategory isDeprecated = do
   findAllWithKV
     [ Se.And
@@ -107,7 +131,9 @@ findByMerchantOpCityIdTypeServiceNameVehicle merchantOpCityId paymentMode servic
 
 findByMerchantOpCityIdWithServiceName ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Domain.Types.Extra.Plan.ServiceNames -> m [Domain.Types.Plan.Plan])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Domain.Types.Extra.Plan.ServiceNames ->
+  m [Domain.Types.Plan.Plan]
 findByMerchantOpCityIdWithServiceName merchantOpCityId serviceName = do
   findAllWithKV
     [ Se.And
@@ -116,10 +142,10 @@ findByMerchantOpCityIdWithServiceName merchantOpCityId serviceName = do
         ]
     ]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Plan.Plan -> m (Maybe Domain.Types.Plan.Plan))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Plan.Plan -> m (Maybe Domain.Types.Plan.Plan)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.Plan.Plan -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.Plan.Plan -> m ()
 updateByPrimaryKey (Domain.Types.Plan.Plan {..}) = do
   updateWithKV
     [ Se.Set Beam.airportRideSubscription airportRideSubscription,
@@ -151,6 +177,7 @@ updateByPrimaryKey (Domain.Types.Plan.Plan {..}) = do
       Se.Set Beam.registrationAmount registrationAmount,
       Se.Set Beam.serviceName serviceName,
       Se.Set Beam.sgstPercentage sgstPercentage,
+      Se.Set Beam.slabConfig (Data.Aeson.toJSON <$> slabConfig),
       Se.Set Beam.subscribedFlagToggleAllowed subscribedFlagToggleAllowed,
       Se.Set Beam.validityInDays validityInDays,
       Se.Set Beam.vehicleCategory (Kernel.Prelude.Just vehicleCategory),
