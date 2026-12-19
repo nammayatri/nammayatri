@@ -197,8 +197,8 @@ data ServiceHandle m = ServiceHandle
     getMerchant :: Id DM.Merchant -> m (Maybe DM.Merchant),
     endRideTransaction :: Id DP.Driver -> SRB.Booking -> DRide.Ride -> Maybe FareParameters -> Maybe (Id RD.RiderDetails) -> FareParameters -> DTConf.TransporterConfig -> HighPrecMoney -> m (),
     notifyCompleteToBAP :: SRB.Booking -> DRide.Ride -> Fare.FareParameters -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe LatLong -> m (),
-    getFarePolicyByEstOrQuoteId :: Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m DFP.FullFarePolicy,
-    getFarePolicyOnEndRide :: Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> LatLong -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m DFP.FullFarePolicy,
+    getFarePolicyByEstOrQuoteId :: Text -> FarePolicy.FarePolicyRequest -> m DFP.FullFarePolicy,
+    getFarePolicyOnEndRide :: LatLong -> Text -> FarePolicy.FarePolicyRequest -> m DFP.FullFarePolicy,
     calculateFareParameters :: Fare.CalculateFareParametersParams -> m Fare.FareParameters,
     putDiffMetric :: Id DM.Merchant -> HighPrecMoney -> Meters -> m (),
     isDistanceCalculationFailed :: Id DP.Person -> m Bool,
@@ -1160,10 +1160,27 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
       else pure Nothing
   -- A scheduled booking prices against its requested pickup, not when it was created, so the fare product timeBounds window matches the estimate
   let pricingTime = Just $ if booking.isScheduled then booking.startTime else booking.createdAt
+  let farePolicyRequest =
+        (FarePolicy.farePolicyRequest booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier)
+          { FarePolicy.fprArea = booking.area,
+            FarePolicy.fprPricingTime = pricingTime,
+            FarePolicy.fprFromLocation = Just $ getCoordinates booking.fromLocation,
+            FarePolicy.fprToLocation = getCoordinates <$> booking.toLocation,
+            FarePolicy.fprFromGeohash = booking.fromLocGeohash,
+            FarePolicy.fprToGeohash = booking.toLocGeohash,
+            FarePolicy.fprDistance = Just recalcDistance,
+            FarePolicy.fprDuration = finalDuration,
+            FarePolicy.fprBookingStartTime = Just booking.startTime,
+            FarePolicy.fprIsDashboardRequest = booking.isDashboardRequest,
+            FarePolicy.fprDynamicLogicVersion = booking.dynamicPricingLogicVersion,
+            FarePolicy.fprTransactionId = Just booking.transactionId,
+            FarePolicy.fprConfigsInExperimentVersions = booking.configInExperimentVersions,
+            FarePolicy.fprSpecialLocationName = booking.specialLocationName
+          }
   farePolicy <-
     if recomputeWithLatestPricing
-      then getFarePolicyOnEndRide pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration (getCoordinates tripEndPoint) booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
-      else getFarePolicyByEstOrQuoteId pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
+      then getFarePolicyOnEndRide (getCoordinates tripEndPoint) booking.quoteId farePolicyRequest
+      else getFarePolicyByEstOrQuoteId booking.quoteId farePolicyRequest
   -- The fare policy the ride was finally billed with is recorded only when it is actually billed (end ride).
   -- Preview only reads the drop flag; both are stamped once, at end ride, in a single write.
   whenEndRideMode mode $ QRide.updatePassedThroughDestinationAndFinalFarePolicyId ride.id passedThroughDrop farePolicy.id

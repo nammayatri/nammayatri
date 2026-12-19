@@ -175,7 +175,7 @@ createRun merchant moc fareProduct origin spec mbDedicatedDriver key = do
   -- the run's rows are the rows a Beckn search, its static quote and its init make, built by their builders; only the
   -- ids are the run's key (the rider platform's seats name it), and the run's quote is priced off the run fare product:
   -- this is the driver's fare, settled at run end as any static-offer ride's; each seat has a fare of its own (priceSeat)
-  fullFarePolicy <- SFP.getFarePolicy Nothing (Just fromPoint) (Just toPoint) Nothing Nothing (Just distance) (Just duration) moc.id False tripCategory fareProduct.vehicleServiceTier Nothing (Just startTime) Nothing Nothing [] Nothing
+  fullFarePolicy <- SFP.getFarePolicy (SFP.farePolicyRequest moc.id tripCategory fareProduct.vehicleServiceTier) {SFP.fprFromLocation = Just fromPoint, SFP.fprToLocation = Just toPoint, SFP.fprDistance = Just distance, SFP.fprDuration = Just duration, SFP.fprBookingStartTime = Just startTime}
   vehicleServiceTierItem <- CQVST.findByServiceTierTypeAndCityId fareProduct.vehicleServiceTier moc.id Nothing >>= fromMaybeM (VehicleServiceTierNotFound (show fareProduct.vehicleServiceTier))
   searchRequest0 <- DSearch.buildSearchRequest (runSearchReq fromPoint toPoint distance duration startTime) moc.city Nothing Nothing Nothing startTime True merchant.id moc.id Nothing fromLocation (Just toLocation) (Just distance) (Just duration) (Just duration) Nothing Nothing SL.Default Nothing Nothing Nothing Nothing Nothing Nothing Nothing moc.currency moc.distanceUnit Nothing Nothing Nothing between mbDedicatedDriver []
   let searchRequest = searchRequest0 {DSR.validTill = endTime, DSR.tripCategory = Just tripCategory}
