@@ -4,6 +4,7 @@ import qualified Data.Map as Map
 import qualified Data.Set as Set
 import qualified Domain.Types.DriverFlowStatus as DDF
 import qualified Domain.Types.DriverOperatorAssociation as Fields
+import qualified Domain.Types.FleetOperatorAssociation as DFOA
 import qualified Domain.Types.FleetOperatorStats as DFS
 import Domain.Types.Person as DP
 import qualified Domain.Types.SubscriptionPurchase as DSP
@@ -26,6 +27,7 @@ import qualified Storage.Clickhouse.SubscriptionPurchase as CSubscriptionPurchas
 import qualified Storage.Clickhouse.Vehicle as CVehicle
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverOperatorAssociation as QDOA
+import qualified Storage.Queries.FleetOperatorAssociationExtra as QFOA
 import qualified Storage.Queries.FleetOperatorStats as QFleetOps
 import qualified Storage.Queries.FleetOperatorStatsExtra as QFleetOpsExtra
 import qualified Storage.Queries.SubscriptionPurchaseExtra as QSubscriptionPurchaseExtra
@@ -91,6 +93,56 @@ makeFleetAnalyticsKey fleetOperatorId metric = makeFleetKeyPrefix fleetOperatorI
 
 fleetAllTimeKeys :: Text -> [Text]
 fleetAllTimeKeys fleetOperatorId = map (makeFleetAnalyticsKey fleetOperatorId) fleetAllTimeMetrics
+
+makeFleetRateKey :: Text -> AllTimeMetric -> Text
+makeFleetRateKey fleetOwnerId metric = makeFleetKeyPrefix fleetOwnerId <> show metric
+
+fleetRateKeys :: Text -> [Text]
+fleetRateKeys fleetOwnerId = map (makeFleetRateKey fleetOwnerId) allTimeMetrics
+
+-- Same miss path as incrOperatorCounter. A missing key forks the ClickHouse rebuild of these
+-- six keys and skips the increment, because that rebuild can already include the event.
+-- once marks each metric after it returns, so a claim retry does not apply it again.
+incrFleetRateCounters ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    Redis.HedisFlow m r,
+    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+  ) =>
+  (Text -> m () -> m ()) ->
+  TC.TransporterConfig ->
+  Text ->
+  [(AllTimeMetric, Integer)] ->
+  m ()
+incrFleetRateCounters once transporterConfig fleetOwnerId deltas =
+  forM_ deltas $ \(metric, amount) ->
+    once (show metric) $
+      unless (amount == 0) $
+        ensureRedisKeysExistForAllTimeCommon True transporterConfig DP.FLEET_OWNER fleetOwnerId (makeFleetRateKey fleetOwnerId metric) Redis.incrby amount
+
+-- Reads the six counters in allTimeMetrics order. A miss uses the fleet ClickHouse rebuild.
+readFleetRateCounters ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    Redis.HedisFlow m r,
+    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+  ) =>
+  TC.TransporterConfig ->
+  Text ->
+  m [Int]
+readFleetRateCounters transporterConfig fleetOwnerId = do
+  let keys = fleetRateKeys fleetOwnerId
+  existing <- mapM (Redis.get @Int) keys
+  if all isJust existing
+    then pure $ map (fromMaybe 0) existing
+    else do
+      void $ handleCacheMissForAnalyticsAllTimeCommon transporterConfig DP.FLEET_OWNER fleetOwnerId (fleetAllTimeKeys fleetOwnerId)
+      refreshed <- mapM (Redis.get @Int) keys
+      pure $ map (fromMaybe 0) refreshed
 
 convertToAllTimeFallbackRes :: [(AllTimeMetric, Int)] -> CommonAllTimeFallbackRes
 convertToAllTimeFallbackRes metricsList =
@@ -214,6 +266,24 @@ fallbackToClickHouseAndUpdateRedisForAllTimeFleet fleetOwnerId fleetAllTimeKeysD
   logTagInfo "fallbackClickhouseAllTimeFleet" ("mbActiveDriverCount: " <> show mbActiveDriverCount <> ", mbActiveVehicleCount: " <> show mbActiveVehicleCount <> ", mbCurrentOnlineDriverCount: " <> show mbCurrentOnlineDriverCount)
 
   mapM_ (uncurry Redis.set) (zipJusts fleetAllTimeKeysData [mbActiveDriverCount, mbActiveVehicleCount])
+  -- The six ride counters use the same ClickHouse sum as the operator keys.
+  -- Only a key that is still missing is written, under the entity lock, so an increment
+  -- that landed after this sum is not replaced by the older value.
+  rateStats <- CFO.sumStatsByFleetOperatorId fleetOwnerId
+  let ratePairs =
+        zipJusts
+          (fleetRateKeys fleetOwnerId)
+          [ rateStats.totalCompletedRidesSum,
+            rateStats.totalRatingScoreSum,
+            rateStats.totalRatingCountSum,
+            rateStats.driverCancellationCountSum,
+            rateStats.acceptationRequestCountSum,
+            rateStats.totalRequestCountSum
+          ]
+  Redis.withWaitAndLockRedis (SFleetOperatorStats.makeFleetOperatorMetricLockKey fleetOwnerId) 10 5000 $
+    forM_ ratePairs $ \(key, value) -> do
+      mbExisting <- Redis.get @Int key
+      when (isNothing mbExisting) $ void $ Redis.set key value
 
   pure $ convertToFleetAllTimeFallbackRes (zipJusts fleetAllTimeMetrics [mbActiveDriverCount, mbActiveVehicleCount]) mbCurrentOnlineDriverCount
   where
@@ -428,6 +498,55 @@ findOperatorIdForDriver driverId = do
   case mbDriverOperatorAssoc of
     Just assoc -> pure [assoc.operatorId]
     Nothing -> pure []
+
+-- | Ride, rating, accept, and request counters for fleet drivers are stored on the fleet
+-- owner row and on the fleet owner's Redis keys. Add those Redis counters onto the operator
+-- totals for this response only. Do not write the sum back to the operator Redis keys: the
+-- next direct-driver increment is a delta, and the following read would add the fleet again.
+-- A failed fleet read does not fail the all-time response. The six totals stay unknown, so
+-- rating, cancellation, and acceptance stay empty instead of looking complete without the fleet.
+addActiveFleetOwnerRateCounters ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    Redis.HedisFlow m r,
+    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+  ) =>
+  TC.TransporterConfig ->
+  Text ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Int ->
+  m (Maybe Int, Maybe Int, Maybe Int, Maybe Int, Maybe Int, Maybe Int)
+addActiveFleetOwnerRateCounters transporterConfig operatorId rides ratingSum ratingCount cancels accepts requests = do
+  result <- withTryCatch "addActiveFleetOwnerRateCounters" $ do
+    assocs <- QFOA.findAllActiveByOperatorId operatorId
+    let ownerIds = Set.toList $ Set.fromList $ map DFOA.fleetOwnerId (assocs :: [DFOA.FleetOperatorAssociation])
+    fleetCounters <- mapM (readFleetRateCounters transporterConfig) ownerIds
+    let addAt index base = foldl' (\acc counts -> addMaybeInt acc (counts !? index)) base fleetCounters
+        (!?) xs i = listToMaybe (drop i xs)
+    pure
+      ( addAt 0 rides,
+        addAt 1 ratingSum,
+        addAt 2 ratingCount,
+        addAt 3 cancels,
+        addAt 4 accepts,
+        addAt 5 requests
+      )
+  case result of
+    Right totals -> pure totals
+    Left err -> do
+      logTagError "addActiveFleetOwnerRateCounters" $
+        "fleet rate counters unavailable for operator=" <> operatorId <> " error=" <> show err
+      pure (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
+
+addMaybeInt :: Maybe Int -> Maybe Int -> Maybe Int
+addMaybeInt Nothing Nothing = Nothing
+addMaybeInt a b = Just (fromMaybe 0 a + fromMaybe 0 b)
 
 decrementOperatorTotalActiveDriversIfDriverHasNoActiveSubscription ::
   ( MonadFlow m,
