@@ -2290,6 +2290,7 @@ test-suite rider-app-test
       FavouriteBusCardTests
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
+      InvoiceBreakupTests
       OpenMeter.TransitionsSpec
       PartnerOfferEnrollmentConfigTests
       RiderPaymentTests

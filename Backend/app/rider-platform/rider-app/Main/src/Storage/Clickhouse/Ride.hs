@@ -23,7 +23,8 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 
 data RideT f = RideT
-  { bookingId :: C f (Id DB.Booking),
+  { id :: C f (Id DRide.Ride),
+    bookingId :: C f (Id DB.Booking),
     shortId :: C f (ShortId DRide.Ride),
     driverName :: C f (Maybe Text),
     vehicleNumber :: C f (Maybe Text),
@@ -44,7 +45,8 @@ deriving instance Show Ride
 rideTTable :: RideT (FieldModification RideT)
 rideTTable =
   RideT
-    { bookingId = "booking_id",
+    { id = "id",
+      bookingId = "booking_id",
       shortId = "short_id",
       driverName = "driver_name",
       vehicleNumber = "vehicle_number",
