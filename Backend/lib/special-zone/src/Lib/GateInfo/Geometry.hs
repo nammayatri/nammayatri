@@ -41,9 +41,9 @@ import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common (MonadFlow)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, getCurrentDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
-import System.Process (callCommand)
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (callProcess)
 
 -- | Cached snapshot of a queueable gate used for the proximity check. Carries the
 --   parsed pickup-zone polygon(s) so the in-memory filter can do point-in-polygon
@@ -190,22 +190,12 @@ isPointInOrNearGate p radius gate
 --   the produced text round-trips through 'parseGatePolygons'.
 getGeoJsonFromKML :: (MonadFlow m) => FilePath -> m (Maybe Text)
 getGeoJsonFromKML kmlFilePath = do
-  currentDir <- L.runIO getCurrentDirectory
-  let tempDirPath = currentDir </> "temp_gate_geojson"
-      geoJsonFilePath = tempDirPath </> "gate_output.json"
-  L.runIO $ do
-    removeDirectoryRecursiveIfExists tempDirPath
-    createDirectoryIfMissing True tempDirPath
-  let kmlToGeoJson = "ogr2ogr -f GeoJSON " ++ geoJsonFilePath ++ " " ++ kmlFilePath
-  _ <- L.runIO $ callCommand kmlToGeoJson
-  mbVal <- L.runIO $ A.decodeFileStrict' geoJsonFilePath
-  L.runIO $ removeDirectoryRecursiveIfExists tempDirPath
+  mbVal <- L.runIO $
+    withSystemTempDirectory "gate-geojson" $ \dir -> do
+      let geoJsonFilePath = dir </> "gate_output.json"
+      callProcess "ogr2ogr" ["-f", "GeoJSON", geoJsonFilePath, kmlFilePath]
+      A.decodeFileStrict' geoJsonFilePath
   pure $ mbVal >>= featureCollectionToMultiPolygon
-  where
-    removeDirectoryRecursiveIfExists :: FilePath -> IO ()
-    removeDirectoryRecursiveIfExists path = do
-      exists <- doesDirectoryExist path
-      when exists $ removeDirectoryRecursive path
 
 -- | Extract all polygons from an ogr2ogr GeoJSON FeatureCollection and re-encode
 --   them as a single GeoJSON MultiPolygon (dropping any altitude / 3rd ordinate).
