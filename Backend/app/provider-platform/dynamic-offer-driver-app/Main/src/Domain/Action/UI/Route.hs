@@ -20,6 +20,7 @@ module Domain.Action.UI.Route
     getTripRoutes,
     NavigationRouteReq (..),
     NavigationRouteRes (..),
+    TrafficStretch (..),
     getNavigationRoute,
     prepareGuidedRoute,
     NavigationTilesResp (..),
@@ -56,7 +57,7 @@ import Environment (NavigationTilesCfg (..))
 import qualified EulerHS.Language as L
 import qualified Kernel.External.Maps.Interface.OSRM as OSRMRoutes
 import qualified Kernel.External.Maps.Interface.Types as MapsTypes
-import Kernel.External.Maps.OSRM.Config (OSRMCfg (..))
+import Kernel.External.Maps.OSRM.Config (OSRMCfg (..), OSRMTrafficConfig)
 import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
@@ -76,7 +77,7 @@ import qualified Network.HTTP.Client.TLS as Http
 import qualified Network.HTTP.Types as HttpTypes
 import SharedLogic.ClientFeatures (ClientFeature (IN_APP_NAVIGATION), supportsClientFeature)
 import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp)
-import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersFromLine, previousStopOn, quoteFingerprint, quoteLength)
+import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, routeTraffic)
 import SharedLogic.Ride (searchRequestKey)
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
@@ -155,7 +156,8 @@ data NavigationRouteReq = NavigationRouteReq
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
 -- | What @/navigation/route@ returns: OSRM's route, with the same fields as 'OSRM.NavigationRouteResp', and on the
--- drop leg, when the driver is a little off the route at the ride's start, the road from the driver onto it.
+-- drop leg, when the driver is a little off the route at the ride's start, the road from the driver onto it; and the
+-- traffic on the route, when the city's routing config has a 'trafficConfig'.
 data NavigationRouteRes = NavigationRouteRes
   { code :: Text,
     routes :: [OSRM.NavigationRoute],
@@ -164,12 +166,40 @@ data NavigationRouteRes = NavigationRouteRes
     -- | The road from the driver to the route's start, driver first, for the app to draw as dots until they are on
     -- the route. It has no turns of its own. Absent when the driver is on the route already, and on every leg but
     -- the drop leg.
-    leadIn :: Maybe [Maps.LatLong]
+    leadIn :: Maybe [Maps.LatLong],
+    -- | The stretches of the route in slow or jammed traffic, in metres from its start. Absent when the city has no
+    -- 'trafficConfig'; empty when the route has no such stretch.
+    traffic :: Maybe [TrafficStretch],
+    -- | When OSRM gave the speeds the traffic is from: a route made at pickup is as old as that.
+    trafficAsOf :: Maybe UTCTime
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
-withLeadIn :: Maybe [Maps.LatLong] -> OSRM.NavigationRouteResp -> NavigationRouteRes
-withLeadIn mbLeadIn resp = NavigationRouteRes {code = resp.code, routes = resp.routes, tollsAvoided = resp.tollsAvoided, followsSearchRoute = resp.followsSearchRoute, leadIn = mbLeadIn}
+-- | A stretch of the route in slow or jammed traffic, in metres from the route's start.
+data TrafficStretch = TrafficStretch
+  { fromMeters :: Double,
+    toMeters :: Double,
+    -- | @TrafficSlow@ or @TrafficJam@, the values the rider's route is coloured by.
+    level :: MapsTypes.TrafficSpeed
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | The response for a route, with its road onto it and, given the city's traffic config and when the route's speeds
+-- are from, its traffic.
+withLeadIn :: Maybe (OSRMTrafficConfig, UTCTime) -> Maybe [Maps.LatLong] -> OSRM.NavigationRouteResp -> NavigationRouteRes
+withLeadIn mbTraffic mbLeadIn resp =
+  NavigationRouteRes
+    { code = resp.code,
+      routes = resp.routes,
+      tollsAvoided = resp.tollsAvoided,
+      followsSearchRoute = resp.followsSearchRoute,
+      leadIn = mbLeadIn,
+      traffic = do
+        (trafficCfg, _) <- mbTraffic
+        route <- listToMaybe resp.routes
+        pure [TrafficStretch {fromMeters = stretchStart, toMeters = stretchEnd, level = trafficLevel} | (stretchStart, stretchEnd, trafficLevel) <- routeTraffic trafficCfg route],
+      trafficAsOf = snd <$> mbTraffic
+    }
 
 -- | Returns this city's OSRM route for the request. On the drop leg it keeps to the route quoted at search: the
 -- quote is matched to OSRM's roads (see 'matchCover'), and OSRM's own route is used only when that finds nothing
@@ -212,11 +242,12 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
             <> " tookMs="
             <> show (millisBetween startedAt now)
             <> foldMap (\(label, amount) -> " " <> label <> "=" <> amount) details
-      usePlain why details = logDecision "PLAIN" why details >> pure (withLeadIn Nothing plain)
+      trafficAt speedsAt = (,speedsAt) <$> osrmCfg.trafficConfig
+      usePlain why details = logDecision "PLAIN" why details >> pure (withLeadIn (trafficAt startedAt) Nothing plain)
   case dropLegOrReason of
     Left skipReason -> usePlain skipReason []
     Right (rideId, mbLegEnds, searchRoute) -> do
-      (cacheState, guidedOrReason) <- guidedRouteFor entityId cityId osrmCfg rideId searchRoute plain
+      (cacheState, mbMadeAt, guidedOrReason) <- guidedRouteFor entityId cityId osrmCfg rideId searchRoute plain
       let quoteDetails = [("quoteMeters", show (roundMeters searchRoute.quotedMeters)), ("cached", cacheState)]
       case guidedOrReason of
         Left reason -> usePlain reason quoteDetails
@@ -230,7 +261,7 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
                 Right (routeResp, stopDetails) -> do
                   logDecision "GUIDED" "matches_quote" $
                     quoteDetails <> guidedDetails <> legDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))] <> stopDetails
-                  pure $ withLeadIn joined.dots routeResp
+                  pure $ withLeadIn (trafficAt (fromMaybe startedAt mbMadeAt)) joined.dots routeResp
 
 -- | For a ride with stops, its guided route from the stop before the one asked for ('previousStopOn'), as Google Maps
 -- would start the leg there: the driver is joined only on that leg, never on a leg already done that the route comes
@@ -310,7 +341,8 @@ cachedQuote ride = do
       _ -> Left "quote_has_no_points"
 
 -- | The quote's route along OSRM's roads, or why there is none: the one made at pickup when it was made from this
--- quote (@cached=hit@), else made now (@miss@, or @stale@ when the quote has changed since, e.g. a new destination).
+-- quote (@cached=hit@, with when it was made), else made now (@miss@, or @stale@ when the quote has changed since,
+-- e.g. a new destination).
 guidedRouteFor ::
   ServiceFlow m r =>
   Maybe Text ->
@@ -319,12 +351,12 @@ guidedRouteFor ::
   Id DRide.Ride ->
   SearchRoute ->
   OSRM.NavigationRouteResp ->
-  m (Text, Either Text (OSRM.NavigationRouteResp, [(Text, Text)]))
+  m (Text, Maybe UTCTime, Either Text (OSRM.NavigationRouteResp, [(Text, Text)]))
 guidedRouteFor entityId cityId osrmCfg rideId searchRoute plain = do
   mbPrepared :: Maybe PreparedGuidedRoute <- Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get (preparedGuidedRouteKey rideId)
   case mbPrepared of
-    Just prepared | prepared.madeFromQuote == quoteFingerprint searchRoute -> pure ("hit", prepared.outcome)
-    _ -> (maybe "miss" (const "stale") mbPrepared,) <$> matchGuided entityId cityId osrmCfg searchRoute plain
+    Just prepared | prepared.madeFromQuote == quoteFingerprint searchRoute -> pure ("hit", prepared.madeAt, prepared.outcome)
+    _ -> (maybe "miss" (const "stale") mbPrepared,Nothing,) <$> matchGuided entityId cityId osrmCfg searchRoute plain
 
 -- | 'matchCover', with what the log shows of the route it finds.
 matchGuided :: ServiceFlow m r => Maybe Text -> Text -> OSRMCfg -> SearchRoute -> OSRM.NavigationRouteResp -> m (Either Text (OSRM.NavigationRouteResp, [(Text, Text)]))
@@ -401,7 +433,9 @@ data PreparedGuidedRoute = PreparedGuidedRoute
   { -- | 'quoteFingerprint' of the quote it was made from.
     madeFromQuote :: Text,
     -- | The route with what the log shows of it, or why the quote has none.
-    outcome :: Either Text (OSRM.NavigationRouteResp, [(Text, Text)])
+    outcome :: Either Text (OSRM.NavigationRouteResp, [(Text, Text)]),
+    -- | When it was made, so its traffic shows its age. Absent on routes stored before it was added.
+    madeAt :: Maybe UTCTime
   }
   deriving (Generic, FromJSON, ToJSON)
 
@@ -423,7 +457,7 @@ prepareGuidedRoute ride = do
           osrmCfg <- Maps.getNavigationRoutingConfig ride.merchantOperatingCityId
           plain <- OSRM.getOsrmNavigationRoute entityId (Just cityId) osrmCfg.osrmUrl Maps.CAR quoteStart [quoteEnd] OSRM.NavigationRouteOptions {originBearing = Nothing, avoidTolls = False, viaPoints = []}
           outcome <- matchGuided entityId cityId osrmCfg searchRoute plain
-          Redis.setExp (preparedGuidedRouteKey ride.id) PreparedGuidedRoute {madeFromQuote = quoteFingerprint searchRoute, outcome} preparedRouteSeconds
+          Redis.setExp (preparedGuidedRouteKey ride.id) PreparedGuidedRoute {madeFromQuote = quoteFingerprint searchRoute, outcome, madeAt = Just startedAt} preparedRouteSeconds
           now <- getCurrentTime
           logInfo $
             "NavigationGuidedRoutePrepared rideId=" <> ride.id.getId
