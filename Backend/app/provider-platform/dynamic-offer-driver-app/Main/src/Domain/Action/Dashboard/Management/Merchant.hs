@@ -3823,8 +3823,7 @@ postMerchantSpecialLocationUpsert :: ShortId DM.Merchant -> Context.City -> Mayb
 postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId request = do
   existingSLWithGeom <- maybe (return Nothing) QSL.findByIdWithGeom mbSpecialLocationId
   let mbExistingSL = fst <$> existingSLWithGeom
-      mbGeom = snd =<< existingSLWithGeom
-  updatedSL <- mkSpecialLocation mbExistingSL mbGeom
+  updatedSL <- mkSpecialLocation mbExistingSL
   -- Overlap checks. The new pricing polygon comes as GeoJSON in 'pricingGeoJson' ('geom' is PostGIS
   -- hex); without one, the stored pricing polygon still applies.
   let ownPricingGeoJson = request.pricingGeoJson <|> (mbExistingSL >>= (.geomGeoJson) >>= parsesAsPolygon)
@@ -3844,10 +3843,8 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
   QSL.clearSpecialZoneInMemCache
   return Success
   where
-    mkSpecialLocation :: Maybe SL.SpecialLocation -> Maybe Text -> Flow SL.SpecialLocation
-    mkSpecialLocation mbExistingSpLoc mbGeometry = do
-      let geom = request.geom <|> mbGeometry
-          geomGeoJson = geom
+    mkSpecialLocation :: Maybe SL.SpecialLocation -> Flow SL.SpecialLocation
+    mkSpecialLocation mbExistingSpLoc = do
       id <- maybe generateGUID (return . (.id)) mbExistingSpLoc
       now <- getCurrentTime
       (merchantOperatingCityId, merchantId) <- case request.city of
@@ -3874,6 +3871,8 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
       return $
         SL.SpecialLocation
           { gates = [],
+            geom = request.geom,
+            geomGeoJson = request.pricingGeoJson,
             enabled = True,
             isOpenMarketEnabled = maybe True (.isOpenMarketEnabled) mbExistingSpLoc,
             createdAt = maybe now (.createdAt) mbExistingSpLoc,
