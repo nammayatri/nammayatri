@@ -177,6 +177,10 @@ bookingSync merchant merchantOpCityId reqBookingId = do
       logTagDebug ("bookingId:-" <> bookingId.getId) $ "bookingSync:-becknStatusReqV2:-" <> show becknStatusReq
       void $ withShortRetry $ CallBPP.callStatusV2 booking.providerUrl becknStatusReq booking.merchantId
     Nothing -> do
+      now <- getCurrentTime
+      let openUntil = addUTCTime 3600 booking.startTime
+      when (booking.isScheduled && booking.status `elem` [DBooking.CONFIRMED, DBooking.AWAITING_REASSIGNMENT] && now < openUntil) $
+        throwError $ ScheduledBookingAwaitingDriver openUntil
       cancellationReason <- mkBookingCancellationReason merchant.id Common.syncBookingCodeWithNoRide Nothing booking.distanceUnit bookingId booking.riderId
       QBooking.updateStatus booking.riderId bookingId DBooking.CANCELLED
       -- Ops unstick with no ride ever created: platform fault, and this write never reaches

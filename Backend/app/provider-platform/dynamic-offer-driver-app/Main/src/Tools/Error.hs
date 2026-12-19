@@ -2646,6 +2646,22 @@ instance IsHTTPError ScheduledRideActivationError where
 
 instance IsAPIError ScheduledRideActivationError
 
+newtype ScheduledBookingSyncError
+  = ScheduledBookingAwaitingDriver UTCTime
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''ScheduledBookingSyncError
+
+instance IsBaseError ScheduledBookingSyncError where
+  toMessage (ScheduledBookingAwaitingDriver openUntil) =
+    Just $ "Scheduled booking is waiting for its driver; it can be synced only after " <> show openUntil <> "."
+
+instance IsHTTPError ScheduledBookingSyncError where
+  toErrorCode (ScheduledBookingAwaitingDriver _) = "SCHEDULED_BOOKING_AWAITING_DRIVER"
+  toHttpCode (ScheduledBookingAwaitingDriver _) = E400
+
+instance IsAPIError ScheduledBookingSyncError
+
 data ManualTollChargeError
   = ManualTollChargeNotAllowed
   | ManualTollChargeAboveLimit HighPrecMoney

@@ -36,6 +36,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Validation (runRequestValidation)
+import qualified SharedLogic.Booking as SBooking
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.SyncRide as SyncRide
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -43,6 +44,7 @@ import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.DriverInformation as QDrInfo
 import qualified Storage.Queries.Ride as QRide
+import Tools.Error (ScheduledBookingSyncError (..))
 
 ---------------------------------------------------------------------
 
@@ -133,6 +135,9 @@ postBookingSyncMultiple merchantShortId opCity req = do
       case mbRideBooking of
         Nothing -> throwError (BookingDoesNotExist bookingId.getId)
         Just (booking, mbRide) -> do
+          let cancelsBooking = maybe True ((== DRide.CANCELLED) . (.status)) mbRide
+          when (cancelsBooking && SBooking.isScheduledBookingAwaitingDriver now booking) $
+            throwError $ ScheduledBookingAwaitingDriver (SBooking.scheduledBookingOpenUntil booking.startTime)
           case mbRide of
             Just ride -> do
               let bookingNewStatus = case ride.status of
