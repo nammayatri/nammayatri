@@ -106,6 +106,7 @@ data SConfigType (cfg :: ConfigType) where
   SCancellationReason :: SConfigType 'CancellationReason
   SMerchantPaymentMethod :: SConfigType 'MerchantPaymentMethod
   SPassCategory :: SConfigType 'PassCategory
+  SDisplayTag :: SConfigType 'DisplayTag
   SIntegratedBPPConfig :: SConfigType 'IntegratedBPPConfig
   SIssueConfigRider :: SConfigType 'IssueConfigRider
   SRiderChargePolicy :: SConfigType 'RiderChargePolicy

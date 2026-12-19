@@ -71,6 +71,7 @@ data ConfigType
   | CancellationReason
   | MerchantPaymentMethod
   | PassCategory
+  | DisplayTag
   | IntegratedBPPConfig
   | IssueConfig
   | RiderChargePolicy
@@ -107,7 +108,7 @@ data Config a = Config
   }
   deriving (Eq, Generic, ToJSON, FromJSON, Show, Ord)
 
-instance ToSchema a => ToSchema (Config a) where
+instance (ToSchema a) => ToSchema (Config a) where
   declareNamedSchema _ = genericDeclareNamedSchema defaultSchemaOptions (Proxy @(Config a))
 
 data Person

@@ -33,6 +33,17 @@ findAllByPassTypeIdAndEnabled passTypeId enabled = do
     Nothing
     Nothing
 
+findAllByMerchantOperatingCityId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
+  m [DPass.Pass]
+findAllByMerchantOperatingCityId merchantOperatingCityId =
+  findAllWithOptionsKV
+    [Se.Is Beam.merchantOperatingCityId $ Se.Eq (getId merchantOperatingCityId)]
+    (Se.Asc Beam.order)
+    Nothing
+    Nothing
+
 -- | Code is the discriminator the PASS_PURCHASE_ELIGIBILITY ruleset falls back to
 -- when a pass type has no passEnum, so duplicates within a city make rules
 -- ambiguous. Used by the dashboard create endpoint to reject collisions.
@@ -87,6 +98,9 @@ updateCatalogFields DPass.Pass {..} = do
       Se.Set Beam.purchaseEligibilityJsonLogic purchaseEligibilityJsonLogic,
       Se.Set Beam.redeemEligibilityJsonLogic redeemEligibilityJsonLogic,
       Se.Set Beam.timeOverlappingFrfsBookingsLimit timeOverlappingFrfsBookingsLimit,
+      Se.Set Beam.tags tags,
+      Se.Set Beam.rules (toJSON <$> rules),
+      Se.Set Beam.termsUrl termsUrl,
       Se.Set Beam.vehicleType (Just vehicleType),
       Se.Set Beam.verificationValidity (Just verificationValidity),
       Se.Set Beam.updatedAt now

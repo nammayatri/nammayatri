@@ -35,7 +35,7 @@ import Tools.Auth
 type API =
   ( TokenAuth :> "multimodal" :> "pass" :> "availablePasses" :> QueryParam "language" Kernel.External.Types.Language
       :> Get
-           '[JSON]
+           ('[JSON])
            [API.Types.UI.Pass.PassInfoAPIEntity]
   )
     :<|> TokenAuth
@@ -64,7 +64,7 @@ type API =
          "startDate"
          Data.Time.Day
     :> Post
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.PassSelectionAPIEntity
     :<|> TokenAuth
     :> "multimodal"
@@ -74,10 +74,10 @@ type API =
          (Kernel.Types.Id.Id Domain.Types.Pass.Pass)
     :> "calculateFare"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.PassCalculateFareReq
     :> Post
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.PassCalculateFareResp
     :<|> TokenAuth
     :> "multimodal"
@@ -91,10 +91,10 @@ type API =
          "isMockPayment"
          Kernel.Prelude.Bool
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.PassSelectReq
     :> Post
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.PassSelectionAPIEntity
     :<|> TokenAuth
     :> "multimodal"
@@ -119,7 +119,7 @@ type API =
          "status"
          Domain.Types.PurchasedPass.StatusType
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.Pass.PurchasedPassAPIEntity]
     :<|> TokenAuth
     :> "multimodal"
@@ -129,20 +129,20 @@ type API =
          (Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass)
     :> "verify"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.PassVerifyReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "multimodal"
     :> "pass"
     :> "switchDeviceId"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.PassSwitchDeviceIdReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "multimodal"
@@ -158,7 +158,7 @@ type API =
          "status"
          Data.Text.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.Pass.PurchasedPassTransactionAPIEntity]
     :<|> TokenAuth
     :> "multimodal"
@@ -168,7 +168,7 @@ type API =
          "purchasedPassPaymentId"
          (Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment)
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.FRFSPassTicketStatisticsResp
     :<|> TokenAuth
     :> "multimodal"
@@ -181,7 +181,7 @@ type API =
          "date"
          Data.Time.Day
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "multimodal"
@@ -200,17 +200,17 @@ type API =
          Kernel.ServantMultipart.Tmp
          IssueManagement.Common.UI.Issue.IssueMediaUploadReq
     :> Post
-         '[JSON]
+         ('[JSON])
          IssueManagement.Common.UI.Issue.IssueMediaUploadRes
     :<|> TokenAuth
     :> "multimodal"
     :> "pass"
     :> "uploadProfilePicture"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.PassUploadProfilePictureReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "multimodal"
@@ -220,7 +220,7 @@ type API =
          "mediaId"
          (Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile)
     :> Get
-         '[JSON]
+         ('[JSON])
          Data.Text.Text
     :<|> TokenAuth
     :> "multimodal"
@@ -231,10 +231,10 @@ type API =
          "purchasedPassId"
          (Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass)
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.Pass.SetPassPrefSrcAndDestReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
