@@ -96,6 +96,7 @@ import qualified Lib.Finance.Domain.Types.Account as FinanceAccount
 import qualified Lib.Finance.Storage.Queries.Account as QFinanceAccount
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified SharedLogic.Analytics as Analytics
+import qualified SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.BehaviourManagement.CancellationRate as SCR
 import qualified SharedLogic.DriverFee as SLDriverFee
 import SharedLogic.DriverOnboarding
@@ -1022,8 +1023,14 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
   mbRC <- RCQuery.findLastVehicleRCWrapper req.registrationNo
   whenJust mbRC $ \rc -> do
     when (rc.isBlocked == Just True) $ throwError RCBlocked
-    when (DCommon.checkFleetOwnerRole requestor.role) $
+    when (DCommon.checkFleetOwnerRole requestor.role) $ do
+      Driver.checkRCAssociationForFleet personId.getId rc
       RCQuery.updateFleetOwnerId mbFleetOwnerId rc.id
+      when (isNothing rc.fleetOwnerId && transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics) $ do
+        keyExists <- isJust <$> Redis.get @Int (AnalyticsExtra.makeFleetAnalyticsKey requestor.id.getId AnalyticsExtra.ACTIVE_VEHICLE_COUNT)
+        when keyExists $
+          QRCAssociation.findActiveAssociationByRC rc.id True >>= mapM_ \activeAssoc ->
+            Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId activeAssoc.driverId
     createRCAssociationIfNotExists personId requestor.role rc transporterConfig now
     throwError $ InvalidRequest "RC already exists for this vehicle number, please activate."
 
