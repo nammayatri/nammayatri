@@ -205,10 +205,10 @@ getGeoJsonFromKML kmlFilePath = do
 --   Returns Nothing if no polygonal geometry is present.
 featureCollectionToMultiPolygon :: A.Value -> Maybe Text
 featureCollectionToMultiPolygon v = do
-  polys <- AT.parseMaybe parseFeatureCollection v
+  polys <- concat <$> AT.parseMaybe parseFeatureCollection v
   if null polys
     then Nothing
-    else Just $ encodeMultiPolygon (concat polys)
+    else Just $ encodeMultiPolygon polys
   where
     parseFeatureCollection :: A.Value -> AT.Parser [[[[LatLong]]]]
     parseFeatureCollection = A.withObject "FeatureCollection" $ \o -> do
