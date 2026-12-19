@@ -27,12 +27,17 @@ updateSpecialLocation :: D.SpecialLocation -> SqlDB ()
 updateSpecialLocation D.SpecialLocation {..} = Esq.update $ \tbl -> do
   let merchantOperatingCityId' = Kernel.Types.Id.getId <$> merchantOperatingCityId
       merchantId' = Kernel.Types.Id.getId <$> merchantId
+  -- The cached location has no PostGIS geometry. Without a new KML, leave both columns untouched.
+  when (isJust geom) $
+    set
+      tbl
+      [ SpecialLocationGeomGeom =. val geom,
+        SpecialLocationGeomGeomGeoJson =. val geomGeoJson
+      ]
   set
     tbl
     [ SpecialLocationGeomLocationName =. val locationName,
       SpecialLocationGeomCategory =. val category,
-      SpecialLocationGeomGeom =. val geom,
-      SpecialLocationGeomGeomGeoJson =. val geomGeoJson,
       SpecialLocationGeomQueueGeomGeoJson =. val queueGeomGeoJson,
       SpecialLocationGeomMerchantOperatingCityId =. val merchantOperatingCityId',
       SpecialLocationGeomMerchantId =. val merchantId',
