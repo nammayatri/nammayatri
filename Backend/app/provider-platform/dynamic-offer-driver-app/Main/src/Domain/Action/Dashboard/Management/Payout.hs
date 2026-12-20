@@ -23,6 +23,7 @@ module Domain.Action.Dashboard.Management.Payout
     getPayoutPayoutParked,
     getPayoutPayoutOfferPayouts,
     postPayoutPayoutApprove,
+    postPayoutPayoutReject,
     postPayoutTransferResolve,
   )
 where
@@ -89,6 +90,7 @@ import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPayoutRequest
 import qualified Lib.Payment.Storage.Queries.PayoutRequestExtra as QPayoutRequestExtra
 import Servant (ServerT, (:<|>) (..))
 import qualified SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout as ScheduledBatchPayout
+import qualified SharedLogic.Finance.OfferPayout as OfferPayout
 import qualified SharedLogic.Finance.Wallet as WalletFinance
 import qualified SharedLogic.Finance.WalletPayout as WalletPayout
 import SharedLogic.Payout.Bulk.Driver (runInstantPayout)
@@ -458,6 +460,9 @@ postPayoutPayoutCash merchantShortId opCity payoutRequestId _mbRequestorId req =
   mbRequest <- QPayoutRequest.findById payoutRequestId
   when ((mbRequest <&> (.status)) == Just PayoutRequest.APPROVAL_PENDING) $
     throwError (InvalidRequest "A payout waiting for approval can't be marked as cash; approve it instead")
+  -- A rejected offer payout is never paid.
+  when (any (\request -> request.status == PayoutRequest.CANCELLED && isJust request.entityRefId && request.entityName == Just DPayment.DRIVER_WALLET_TRANSACTION) mbRequest) $
+    throwError (InvalidRequest "A rejected offer payout can't be marked as cash")
   let (_history :<|> _getById :<|> _retry :<|> _cancel :<|> markCash :<|> _deleteVpa :<|> _updateVpa :<|> _refund) =
         payoutServer merchantShortId opCity
   markCash payoutRequestId req
@@ -891,6 +896,24 @@ postPayoutPayoutApprove merchantShortId opCity payoutRequestId mbRequestorId = d
     throwError (InvalidRequest $ "The payout failed: " <> fromMaybe "no reason given" sent.failureReason)
   when (sent.status == PayoutRequest.APPROVAL_PENDING) $
     throwError (InvalidRequest "The payout was not sent")
+  pure Success
+
+postPayoutPayoutReject ::
+  Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Id.Id PayoutRequest.PayoutRequest ->
+  Maybe Text ->
+  PayoutTypes.PayoutCancelReq ->
+  Environment.Flow APISuccess
+postPayoutPayoutReject merchantShortId opCity payoutRequestId mbRequestorId req = do
+  (_, merchantOpCity, _) <- resolveMerchantOpCityAndTz merchantShortId opCity
+  payoutRequest <- QPayoutRequest.findById payoutRequestId >>= fromMaybeM (InvalidRequest "Payout request not found")
+  unless (payoutRequest.merchantOperatingCityId == merchantOpCity.id.getId) $
+    throwError (InvalidRequest "Payout request belongs to another city")
+  when (T.null (T.strip req.reason)) $
+    throwError (InvalidRequest "A reason is required")
+  logInfo $ "Rejecting payout request " <> payoutRequestId.getId <> " by " <> fromMaybe "unknown" mbRequestorId
+  OfferPayout.rejectOfferPayout payoutRequest req.reason
   pure Success
 
 -- | Only driver wallet payouts can be settled by hand here; inbound topups and refunds are listed for
