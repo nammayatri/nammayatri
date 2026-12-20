@@ -4,7 +4,6 @@
 
 module Storage.Queries.JourneyLeg (module Storage.Queries.JourneyLeg, module ReExport) where
 
-import qualified BecknV2.FRFS.Enums
 import qualified Data.Aeson
 import qualified Domain.Types.Common
 import qualified Domain.Types.FRFSRouteDetails
@@ -37,10 +36,7 @@ findByLegSearchId legSearchId = do findOneWithKV [Se.Is Beam.legId $ Se.Eq legSe
 updateAfterEditLocation ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Common.Seconds ->
-  Kernel.Prelude.Maybe Kernel.Types.Common.Distance ->
-  Kernel.External.Maps.Google.MapsClient.Types.LatLngV2 ->
-  Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg ->
-  m ()
+  (Kernel.Prelude.Maybe Kernel.Types.Common.Distance -> (Kernel.External.Maps.Google.MapsClient.Types.LatLngV2 -> (Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m ())))
 updateAfterEditLocation duration distance endLocation id = do
   _now <- getCurrentTime
   updateWithKV
@@ -56,9 +52,7 @@ updateAfterEditLocation duration distance endLocation id = do
 updateDistanceAndDuration ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Common.Distance ->
-  Kernel.Prelude.Maybe Kernel.Types.Common.Seconds ->
-  Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg ->
-  m ()
+  (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds -> (Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m ()))
 updateDistanceAndDuration distance duration id = do
   _now <- getCurrentTime
   updateWithKV
@@ -69,32 +63,15 @@ updateDistanceAndDuration distance duration id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateEstimatedFaresAndServiceTypes ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
-  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
-  Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType] ->
-  Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg ->
-  m ()
-updateEstimatedFaresAndServiceTypes estimatedMinFare estimatedMaxFare liveVehicleAvailableServiceTypes id = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.estimatedMinFare estimatedMinFare,
-      Se.Set Beam.estimatedMaxFare estimatedMaxFare,
-      Se.Set Beam.serviceTypes liveVehicleAvailableServiceTypes,
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
-
-updateLegPricingIdByLegSearchId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> m ()
+updateLegPricingIdByLegSearchId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m ())
 updateLegPricingIdByLegSearchId legPricingId legSearchId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.legPricingId legPricingId, Se.Set Beam.updatedAt _now] [Se.Is Beam.legId $ Se.Eq legSearchId]
 
-updateLegSearchId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m ()
+updateLegSearchId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m ())
 updateLegSearchId legSearchId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.legId legSearchId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateMode :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.Common.MultimodalTravelMode -> Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m ()
+updateMode :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.Common.MultimodalTravelMode -> (Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m ())
 updateMode mode id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.mode mode, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m (Maybe Domain.Types.JourneyLeg.JourneyLeg)

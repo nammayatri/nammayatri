@@ -30,11 +30,7 @@ findByPersonId personId = do findOneWithKV [Se.Is Beam.personId $ Se.Eq (Kernel.
 updateUserPreferences ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Domain.Types.Common.MultimodalTravelMode] ->
-  Domain.Types.MultimodalPreferences.JourneyOptionsSortingType ->
-  Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType] ->
-  Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType] ->
-  Kernel.Types.Id.Id Domain.Types.Person.Person ->
-  m ()
+  (Domain.Types.MultimodalPreferences.JourneyOptionsSortingType -> (Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType] -> (Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType] -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))))
 updateUserPreferences allowedTransitModes journeyOptionsSortingType busTransitTypes subwayTransitTypes personId = do
   _now <- getCurrentTime
   updateWithKV

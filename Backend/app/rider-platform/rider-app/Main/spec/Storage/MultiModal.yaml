@@ -111,10 +111,6 @@ Journey:
         kvFunction: updateOneWithKV
         params: [status]
         where: id
-    updateHasPreferredServiceTier:
-        kvFunction: updateOneWithKV
-        params: [hasPreferredServiceTier]
-        where: id
     updatePaymentOrderShortId:
         kvFunction: updateOneWithKV
         params: [paymentOrderShortId, isPaymentSuccess]
@@ -345,10 +341,6 @@ JourneyLeg:
     updateAfterEditLocation:
       kvFunction: updateWithKV
       params: [duration, distance, endLocation]
-      where: id
-    updateEstimatedFaresAndServiceTypes:
-      kvFunction: updateOneWithKV
-      params: [estimatedMinFare, estimatedMaxFare, liveVehicleAvailableServiceTypes]
       where: id
 
   intermediateTransformers:

@@ -370,28 +370,8 @@ data OnePassLegCost = OnePassLegCost
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data JourneyFareStatus = FARE_PENDING | FARE_READY | FARE_UNAVAILABLE
-  deriving stock (Show, Eq, Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data JourneyFareState = JourneyFareState
-  { fareStatus :: JourneyFareStatus,
-    keepVisible :: Bool,
-    fareNotAvailableLegIds :: [Id DJL.JourneyLeg]
-  }
-  deriving stock (Show, Generic)
-  deriving anyclass (ToJSON, FromJSON)
-
-data JourneyPricingInput = JourneyPricingInput
-  { journeyInitData :: JourneyInitData,
-    journeyLegIds :: [Id DJL.JourneyLeg],
-    busTransitTypes :: Maybe [Spec.ServiceTierType],
-    subwayTransitTypes :: Maybe [Spec.ServiceTierType],
-    blacklistedServiceTiers :: [Spec.ServiceTierType],
-    blacklistedFareQuoteTypes :: [Fields.FRFSQuoteType]
-  }
-  deriving stock (Show, Generic)
-  deriving anyclass (ToJSON, FromJSON)
+data SearchFareTiming = FareAtSearch | FareAtInitiate
+  deriving stock (Show, Eq)
 
 data AppliedPassInfo = AppliedPassInfo
   { purchasedPassPaymentId :: Id DPPP.PurchasedPassPayment,
