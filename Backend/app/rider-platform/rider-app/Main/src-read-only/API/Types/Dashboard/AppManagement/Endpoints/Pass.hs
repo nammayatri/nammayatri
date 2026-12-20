@@ -9,6 +9,7 @@ import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time
+import qualified "this" Domain.Types.DisplayTag
 import qualified "this" Domain.Types.Pass
 import qualified "this" Domain.Types.PassCategory
 import qualified Domain.Types.PassOrganization
@@ -31,6 +32,40 @@ import qualified Kernel.Types.Id
 import qualified "payment" Lib.Payment.Domain.Action
 import qualified "payment" Lib.Payment.Domain.Types.PaymentOrder
 import Servant
+
+data DisplayTagItem = DisplayTagItem
+  { entityType :: Domain.Types.DisplayTag.DisplayTagEntityType,
+    id :: Kernel.Types.Id.Id Domain.Types.DisplayTag.DisplayTag,
+    label :: Kernel.Prelude.Text,
+    labels :: [DisplayTagLabel],
+    style :: Kernel.Prelude.Maybe Domain.Types.DisplayTag.DisplayTagStyle,
+    tag :: Kernel.Prelude.Text,
+    usedBy :: [DisplayTagUsage]
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data DisplayTagLabel = DisplayTagLabel {label :: Kernel.Prelude.Text, language :: Kernel.External.Types.Language}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data DisplayTagUpsertReq = DisplayTagUpsertReq
+  { entityType :: Domain.Types.DisplayTag.DisplayTagEntityType,
+    isNew :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    label :: Kernel.Prelude.Text,
+    labels :: Kernel.Prelude.Maybe [DisplayTagLabel],
+    style :: Kernel.Prelude.Maybe Domain.Types.DisplayTag.DisplayTagStyle,
+    tag :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets DisplayTagUpsertReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data DisplayTagUsage = DisplayTagUsage {code :: Kernel.Prelude.Maybe Kernel.Prelude.Text, enable :: Kernel.Prelude.Bool, entityId :: Kernel.Prelude.Text, name :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data EntityChangeLogEntry = EntityChangeLogEntry
   { actorId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -78,6 +113,9 @@ data PassCatalogItem = PassCatalogItem
     passTypeId :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
     passTypeTitle :: Domain.Types.TranslationKey.TranslatedText,
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    rules :: Kernel.Prelude.Maybe [API.Types.UI.Pass.PassRuleAPIEntity],
+    tags :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    termsUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
     verificationValidity :: Kernel.Types.Common.Seconds
@@ -146,6 +184,9 @@ data PassCreateReq = PassCreateReq
     passOrganizationId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization),
     passTypeId :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    rules :: Kernel.Prelude.Maybe [Domain.Types.Pass.PassRule],
+    tags :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    termsUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
     verificationValidity :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds
@@ -245,6 +286,9 @@ data PassUpdateReq = PassUpdateReq
     passOrganizationId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization),
     passTypeId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassType.PassType),
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    rules :: Kernel.Prelude.Maybe [Domain.Types.Pass.PassRule],
+    tags :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    termsUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: Kernel.Prelude.Maybe BecknV2.FRFS.Enums.VehicleCategory,
     verificationValidity :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds
@@ -401,6 +445,16 @@ type DeletePass = "catalog" :> Capture "passId" (Kernel.Types.Id.Id Domain.Types
 
 type GetPassCatalog = "catalog" :> Capture "passId" (Kernel.Types.Id.Id Domain.Types.Pass.Pass) :> "info" :> Get '[JSON] PassCatalogItem
 
+type ListDisplayTag = "catalog" :> "displayTag" :> "list" :> MandatoryQueryParam "entityType" Domain.Types.DisplayTag.DisplayTagEntityType :> Get '[JSON] [DisplayTagItem]
+
+type UpsertDisplayTag = "catalog" :> "displayTag" :> "upsert" :> ReqBody '[JSON] DisplayTagUpsertReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
+type DeleteDisplayTag =
+  "catalog" :> "displayTag" :> Capture "displayTagId" (Kernel.Types.Id.Id Domain.Types.DisplayTag.DisplayTag) :> "delete"
+    :> Delete
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
+
 type ListPassType =
   "catalog" :> "passType" :> "list" :> QueryParam "enable" Kernel.Prelude.Bool
     :> QueryParam
@@ -489,6 +543,9 @@ data PassUserActionType
   | UPDATE_PASS
   | DELETE_PASS
   | GET_PASS_CATALOG
+  | LIST_DISPLAY_TAG
+  | UPSERT_DISPLAY_TAG
+  | DELETE_DISPLAY_TAG
   | LIST_PASS_TYPE
   | CREATE_PASS_TYPE
   | UPDATE_PASS_TYPE

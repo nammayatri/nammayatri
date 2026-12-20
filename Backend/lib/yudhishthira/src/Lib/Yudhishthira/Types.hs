@@ -465,6 +465,7 @@ isRiderOnlyConfigType = \case
   CancellationReason -> True
   IntegratedBPPConfig -> True
   PassCategory -> True
+  DisplayTag -> True
   TranslationRider -> True
   IssueConfigRider -> True
   RiderChargePolicy -> True
