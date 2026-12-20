@@ -713,27 +713,17 @@ getJourneys searchRequest hasMultimodalSearch = do
   case hasMultimodalSearch of
     Just True -> do
       allJourneys :: [DJ.Journey] <- QJourney.findBySearchId searchRequest.id.getId
-      fareStates <- JM.getJourneysFirstFareStates searchRequest.id
-      when (not (null fareStates) && searchRequest.allJourneysLoaded /= Just True) $
-        JM.markJourneysFirstAllLoadedIfPriced searchRequest.id
-      pollTime <- getCurrentTime
-      void $
-        forM (JM.journeysFirstStuckJourneyIds pollTime fareStates allJourneys) $ \stuckJourneyId ->
-          fork "journeysFirst stuck pricing" $ JM.priceJourneysFirstJourney searchRequest.id stuckJourneyId
-      let visibleJourneys = filter (isJourneyVisible fareStates) allJourneys
-      journeyData <- mapConcurrentlyInChunks maxConcurrentJourneyDataBuilds "getJourneys:buildJourneyData" (\journey -> buildJourneyData (lookup journey.id.getId fareStates) journey) visibleJourneys
+      journeyData <- mapConcurrentlyInChunks maxConcurrentJourneyDataBuilds "getJourneys:buildJourneyData" buildJourneyData allJourneys
       return . Just $ sortOn (.relevanceScore) journeyData
     _ -> return Nothing
   where
-    isJourneyVisible :: [(Text, Fields.JourneyFareState)] -> DJ.Journey -> Bool
-    isJourneyVisible fareStates journey =
-      case lookup journey.id.getId fareStates of
-        Just fareState -> fareState.fareStatus /= Fields.FARE_UNAVAILABLE || fareState.keepVisible
-        Nothing -> True
-    buildJourneyData :: Maybe Fields.JourneyFareState -> DJ.Journey -> Flow JourneyData
-    buildJourneyData mbFareState journey = do
+    buildJourneyData :: DJ.Journey -> Flow JourneyData
+    buildJourneyData journey = do
       (legs, legsInfo) <- JM.getJourneyLegsAndInfoWithoutSearch searchRequest.riderId journey.id
-      mbLegsRouteInfo <- forM mbFareState $ \_ -> JM.getJourneyLegsRouteInfo legs
+      mbLegsRouteInfo <-
+        if searchRequest.isMultimodalSearch == Just True && journey.isSingleMode /= Just True
+          then Just <$> JM.getJourneyLegsRouteInfo legs
+          else pure Nothing
       return $ mkJourneyData mbLegsRouteInfo legsInfo journey legs
 
 maxConcurrentJourneyDataBuilds :: Int

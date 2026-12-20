@@ -937,7 +937,6 @@ data JourneyError
   | JourneyLegReqDataNotFound Int
   | JourneyLegSearchIdNotFound Text Int
   | JourneyLegNotFound Text
-  | JourneyFarePending Text
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''JourneyError
@@ -948,7 +947,6 @@ instance IsBaseError JourneyError where
     JourneyLegReqDataNotFound sequenceNumber -> Just ("Request data for journey leg number: " <> show sequenceNumber <> " not found!")
     JourneyLegSearchIdNotFound journeyId legNumber -> Just ("SearchId for JourneyLeg with id: " <> journeyId <> " and legNumber: " <> show legNumber <> " not found.")
     JourneyLegNotFound legId -> Just ("JourneyLeg with id: " <> legId <> " not found.")
-    JourneyFarePending journeyId -> Just ("Fares for journey with id: " <> journeyId <> " are still being calculated.")
 
 instance IsHTTPError JourneyError where
   toErrorCode = \case
@@ -956,13 +954,11 @@ instance IsHTTPError JourneyError where
     JourneyLegReqDataNotFound _ -> "JOURNEY_LEG_REQ_DATA_NOT_FOUND"
     JourneyLegSearchIdNotFound _ _ -> "JOURNEY_LEG_SEARCH_ID_NOT_FOUND"
     JourneyLegNotFound _ -> "JOURNEY_LEG_NOT_FOUND"
-    JourneyFarePending _ -> "JOURNEY_FARE_PENDING"
   toHttpCode = \case
     JourneyNotFound _ -> E400
     JourneyLegReqDataNotFound _ -> E400
     JourneyLegSearchIdNotFound _ _ -> E400
     JourneyLegNotFound _ -> E400
-    JourneyFarePending _ -> E400
 
 instance IsAPIError JourneyError
 
