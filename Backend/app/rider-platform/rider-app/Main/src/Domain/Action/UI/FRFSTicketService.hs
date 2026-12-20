@@ -956,7 +956,12 @@ postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPP
   JMU.measureLatency (upsertJourneyLegAction searchReqId.getId) "frfsSearch upsertJourneyLeg"
   QFRFSSearch.create searchReq
   Metrics.incrementFRFSSearchCount merchantId.getId searchReq.merchantOperatingCityId.getId (show vehicleType_)
-  withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ JMU.measureLatency (CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch) "frfsSearch callExternalBPP"
+  withTryCatch "postFrfsSearchHandler:callExternalBPPSearch" (withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ JMU.measureLatency (CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch) "frfsSearch callExternalBPP")
+    >>= \case
+      Left err -> do
+        QFRFSSearch.updateOnSearchFailed searchReqId (Just True)
+        throwM err
+      Right _ -> pure ()
   quotes <-
     withTimeAPI "frfsSearch" "getFrfsSearchQuote" (Metrics.withTimeFRFSMerchant "frfsSearch" "getFrfsSearchQuote" merchantId.getId (withTryCatch "getFrfsSearchQuote" (JMU.measureLatency (getFrfsSearchQuote (Just personId, merchantId) searchReqId mbHasPasses tripTime) "frfsSearch getFrfsSearchQuote")))
       >>= \case
