@@ -331,7 +331,7 @@ filterQuotes integratedBPPConfig quotesWithCategories (Just journeyLeg) = do
     [] -> return Nothing
     _ -> do
       case journeyLeg.mode of
-        mode | mode `elem` [DTripTypes.Bus, DTripTypes.SharedCab] -> do
+        mode | mode == DTripTypes.SharedCab || (mode == DTripTypes.Bus && hasKnownBusServiceTiers) -> do
           mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = journeyLeg.merchantOperatingCityId.getId}) Nothing
           let cfgMap = maybe (JourneyUtils.toCfgMap JourneyUtils.defaultBusTierSortingConfig) JourneyUtils.toCfgMap (mbRiderConfig >>= (.busTierSortingConfig))
           let cfgMap' = SFU.adjustCfgMapForPreferredTier journeyLeg.userPreferredServiceTier cfgMap
@@ -356,6 +356,7 @@ filterQuotes integratedBPPConfig quotesWithCategories (Just journeyLeg) = do
                 )
                 finalQuotesWithCategories
   where
+    hasKnownBusServiceTiers = maybe False (not . null) journeyLeg.liveVehicleAvailableServiceTypes
     isRouteBasedQuote quote =
       -- TODO :: Can be used across all, but as we don't want to break others we are doing this only for ONDC
       case integratedBPPConfig.providerConfig of

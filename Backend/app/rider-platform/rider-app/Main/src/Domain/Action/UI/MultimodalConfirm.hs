@@ -3,7 +3,6 @@
 
 module Domain.Action.UI.MultimodalConfirm
   ( postMultimodalInitiate,
-    initiateJourneyById,
     postMultimodalInitiateSimpl,
     postMultimodalConfirm,
     getMultimodalBookingInfo,
@@ -93,6 +92,8 @@ import qualified Domain.Types.DeviceVehicleMapping as Fields
 import qualified Domain.Types.Estimate as DEstimate
 import qualified Domain.Types.EstimateStatus as DEst
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
+import qualified Domain.Types.FRFSQuoteCategory as DFRFSQuoteCategory
+import Domain.Types.FRFSQuoteCategoryType (FRFSQuoteCategoryType (ADULT))
 import qualified Domain.Types.FRFSRouteDetails
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingFeedback as Fields
@@ -238,24 +239,7 @@ postMultimodalInitiate ::
     Kernel.Prelude.Maybe [ServiceTierType] ->
     Environment.Flow ApiTypes.JourneyInfoResp
   )
-postMultimodalInitiate (mbPersonId, _merchantId) journeyId mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers = withTimeAPI "multimodalInitiate" "total" $ initiateJourneyById mbPersonId journeyId mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers
-
-initiateJourneyById ::
-  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) ->
-  Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  Kernel.Prelude.Maybe [ServiceTierType] ->
-  Environment.Flow ApiTypes.JourneyInfoResp
-initiateJourneyById mbPersonId journeyId mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers = do
-  mbFareState <-
-    if journeyId.getId == ""
-      then pure Nothing
-      else do
-        journeyToPrice <- JM.getJourney journeyId
-        checkJourneyOwner mbPersonId journeyToPrice
-        JM.ensureJourneysFirstJourneyPriced journeyToPrice
+postMultimodalInitiate (mbPersonId, _merchantId) journeyId mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers = withTimeAPI "multimodalInitiate" "total" $ do
   runAction journeyId $ do
     journeyLegs <- JMU.measureLatency (QJourneyLeg.getJourneyLegs journeyId) "QJourneyLeg.getJourneyLegs postMultimodalInitiate"
     journey <- JMU.measureLatency (JM.getJourney journeyId) "JM.getJourney postMultimodalInitiate"
@@ -266,7 +250,7 @@ initiateJourneyById mbPersonId journeyId mbEnforceFRFSPass filterServiceAndJrnyT
         then JMU.measureLatency (JM.getAllLegsInfoFromLegs journey.riderId journey.id journeyLegs) "JM.getAllLegsInfoFromLegs"
         else do
           let (blacklistedServiceTiers, blacklistedFareQuoteTypes) = JMU.getBlacklistedFilters filterServiceAndJrnyType mbNewServiceTiers
-          JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass (isJust mbFareState)) "addAllLegs"
+          JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "addAllLegs"
           JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED
           JMU.measureLatency (JM.getAllLegsInfo journey.riderId journey.id) "JM.getAllLegsInfo"
     JMU.measureLatency (generateJourneyInfoResponse journey legs) "generateJourneyInfoResponse"
@@ -281,7 +265,7 @@ postMultimodalInitiateSimpl ::
   Environment.Flow ApiTypes.JourneyInfoResp
 postMultimodalInitiateSimpl journeyLegs journey blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass = do
   runAction journey.id $ do
-    JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass False) "addAllLegs"
+    JMU.measureLatency (addAllLegs journey (Just journeyLegs) journeyLegs blacklistedServiceTiers blacklistedFareQuoteTypes mbHasPasses mbEnforceFRFSPass) "addAllLegs"
     JM.updateJourneyStatus journey Domain.Types.Journey.INITIATED
     legs <- JMU.measureLatency (JM.getAllLegsInfo journey.riderId journey.id) "JM.getAllLegsInfo"
     JMU.measureLatency (generateJourneyInfoResponse journey legs) "generateJourneyInfoResponse"
@@ -1937,7 +1921,8 @@ getMultimodalOrderSimilarJourneyLegs (mbPersonId, merchantId) journeyId legOrder
   let journeyLegsWithTransits = map (\leg -> (mkStationCodesFromRouteDetails leg.routeDetails, leg)) journeyLegs
       sortedJourneyLegsWithTransits = sortBy (\a b -> compare (fst a) (fst b)) journeyLegsWithTransits
       uniqueJourneyLegsWithTransits = nubBy (\a b -> fst a == fst b) sortedJourneyLegsWithTransits
-  journeyLegsInfo <- mapMaybeM (createLegOption person . snd) uniqueJourneyLegsWithTransits
+  openedLegQuoteFare <- getQuoteAdultFare journeyLeg.legPricingId
+  journeyLegsInfo <- mapMaybeM (createLegOption person openedLegQuoteFare . snd) uniqueJourneyLegsWithTransits
   return $ API.Types.UI.MultimodalConfirm.SimilarJourneyLegsResp {journeyLegsInfo, allLegsLoaded}
   where
     mkStationCodesFromRouteDetails :: [RD.RouteDetails] -> Text
@@ -1945,7 +1930,13 @@ getMultimodalOrderSimilarJourneyLegs (mbPersonId, merchantId) journeyId legOrder
       let stationCodes = catMaybes (map (.fromStopCode) routeDetails <> maybe [] (\el -> [el.toStopCode]) (JMTypes.safeTail routeDetails))
        in T.intercalate "-" stationCodes
 
-    createLegOption person leg = do
+    getQuoteAdultFare = \case
+      Nothing -> pure Nothing
+      Just quoteId -> do
+        quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId (Id quoteId)
+        pure $ find (\quoteCategory -> quoteCategory.category == ADULT) quoteCategories <&> (.price.amount)
+
+    createLegOption person openedLegQuoteFare leg = do
       now <- getCurrentTime
       let vehicleCategory = castTravelModeToVehicleCategory leg.mode
       let mbAgencyId = leg.agency >>= (.gtfsId)
@@ -1967,7 +1958,7 @@ getMultimodalOrderSimilarJourneyLegs (mbPersonId, merchantId) journeyId legOrder
             return $ listToMaybe tiers
           _ -> return Nothing
       return $
-        leg.estimatedMinFare <&> \fare ->
+        (leg.estimatedMinFare <|> (if leg.mode == DTrip.Metro then openedLegQuoteFare else Nothing)) <&> \fare ->
           JLU.JourneyLegOption
             { viaPoints = changeOverPoints,
               routeDetails = mapMaybe mkJourneyLegRouteDetails leg.routeDetails,
