@@ -28,12 +28,7 @@ createMany = traverse_ create
 findBySearchId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m [Domain.Types.Journey.Journey]
 findBySearchId searchRequestId = do findAllWithKV [Se.Is Beam.searchRequestId $ Se.Eq searchRequestId]
 
-updateHasPreferredServiceTier :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m ()
-updateHasPreferredServiceTier hasPreferredServiceTier id = do
-  _now <- getCurrentTime
-  updateOneWithKV [Se.Set Beam.hasPreferredServiceTier hasPreferredServiceTier, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
-
-updateHasStartedTrackingWithoutBooking :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m ()
+updateHasStartedTrackingWithoutBooking :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m ())
 updateHasStartedTrackingWithoutBooking hasStartedTrackingWithoutBooking id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.hasStartedTrackingWithoutBooking hasStartedTrackingWithoutBooking, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -41,9 +36,7 @@ updateHasStartedTrackingWithoutBooking hasStartedTrackingWithoutBooking id = do
 updateIsPaymentSuccessIfNoOrder ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
-  Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder) ->
-  m ()
+  (Kernel.Types.Id.Id Domain.Types.Journey.Journey -> (Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder) -> m ()))
 updateIsPaymentSuccessIfNoOrder isPaymentSuccess id paymentOrderShortId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -57,9 +50,7 @@ updateIsPaymentSuccessIfNoOrder isPaymentSuccess id paymentOrderShortId = do
 updatePaymentOrderShortId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder) ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
-  m ()
+  (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m ()))
 updatePaymentOrderShortId paymentOrderShortId isPaymentSuccess id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -69,12 +60,12 @@ updatePaymentOrderShortId paymentOrderShortId isPaymentSuccess id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateSkipCreateOrderCall :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m ()
+updateSkipCreateOrderCall :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m ())
 updateSkipCreateOrderCall skipCreateOrderCall id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.skipCreateOrderCall skipCreateOrderCall, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.Journey.JourneyStatus -> Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m ()
+updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.Journey.JourneyStatus -> (Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m ())
 updateStatus status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status (Just status), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Journey.Journey -> m (Maybe Domain.Types.Journey.Journey)

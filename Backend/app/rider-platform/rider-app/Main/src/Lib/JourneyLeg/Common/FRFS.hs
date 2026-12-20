@@ -311,9 +311,6 @@ getState mode searchId riderLastPoints movementDetected routeCodeForDetailedTrac
 --         when isBooking $ logDebug $ "CFRFS getState: Not finalizing state for booking with searchId: " <> searchId'.getId <> "for state: " <> show detailedStateData
 --         pure detailedStateData
 
-scheduledBusBoardingGrace :: NominalDiffTime
-scheduledBusBoardingGrace = 120
-
 getFare :: (CoreMetrics m, CacheFlow m r, EncFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, HedisLTSFlowEnv r, HasKafkaProducer r, Metrics.HasBAPMetrics m r, HasShortDurationRetryCfg r c, HasMasterCloudForwarder r) => Id DPerson.Person -> DMerchant.Merchant -> MerchantOperatingCity -> Spec.VehicleCategory -> Maybe Spec.ServiceTierType -> [FRFSRouteDetails] -> Maybe UTCTime -> Maybe Text -> Maybe Text -> Maybe Text -> [Spec.ServiceTierType] -> [DFRFSQuote.FRFSQuoteType] -> Bool -> Maybe Spec.ServiceTierType -> m (Bool, Maybe JT.GetFareResponse)
 getFare riderId merchant merchantOperatingCity vehicleCategory serviecType routeDetails mbFromArrivalTime agencyGtfsId mbSearchReqId mbProviderRouteId blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbPreferredServiceTier = do
   integratedBPPConfig <- SIBC.findIntegratedBPPConfigFromAgency agencyGtfsId merchantOperatingCity.id (frfsVehicleCategoryToBecknVehicleCategory vehicleCategory) DIBC.MULTIMODAL
@@ -372,13 +369,13 @@ getFare riderId merchant merchantOperatingCity vehicleCategory serviecType route
           -- Check for all possible buses available in next hour and just show fares for those buses to avoid confusion
           let startStationCode = (NE.head fareRouteDetails).startStopCode
           let endStationCode = (NE.last fareRouteDetails).endStopCode
-          (_, possibleRoutes, _) <- JMU.findPossibleRoutes Nothing startStationCode endStationCode (addUTCTime (negate scheduledBusBoardingGrace) arrivalTime) integratedBPPConfig merchant.id merchantOperatingCity.id Enums.BUS True False False False
+          let selectedFareRouteCodes = mapMaybe (.routeCode) routeDetails
+          (possibleServiceTiers, possibleRoutes) <- getAvailableBusServiceTiers integratedBPPConfig merchant.id merchantOperatingCity.id startStationCode endStationCode selectedFareRouteCodes arrivalTime
           if null possibleRoutes
             then do
               logInfo $ "filterAvailableBuses: no bus schedule found from " <> startStationCode <> " to " <> endStationCode <> ", keeping the fares of every tier"
               return ((Nothing, fares), Nothing)
             else do
-              let selectedFareRouteCodes = mapMaybe (.routeCode) routeDetails
               logDebug $ "filterAvailableBuses: selectedFareRouteCodes = " <> show selectedFareRouteCodes
               logDebug $ "filterAvailableBuses: possibleRoutes count = " <> show (length possibleRoutes) <> ", details = " <> show (map (\r -> (r.serviceTier, map (.routeCode) r.availableRoutesInfo)) possibleRoutes)
               let routeFilterResults =
@@ -390,7 +387,6 @@ getFare riderId merchant merchantOperatingCity vehicleCategory serviecType route
                       )
                       possibleRoutes
               logDebug $ "filterAvailableBuses: route filter analysis = " <> show routeFilterResults
-              let possibleServiceTiers = map (.serviceTier) $ filter (\route -> all (\rd -> rd `elem` map (.routeCode) route.availableRoutesInfo) selectedFareRouteCodes) possibleRoutes
               logDebug $ "filterAvailableBuses: final possibleServiceTiers = " <> show possibleServiceTiers
               let filteredFares = filter (\fare -> fare.vehicleServiceTier.serviceTierType `elem` possibleServiceTiers) fares
               logDebug $ "filterAvailableBuses: returning possibleServiceTiers = " <> show possibleServiceTiers <> ", filteredFares count = " <> show (length filteredFares)
@@ -420,6 +416,45 @@ getFare riderId merchant merchantOperatingCity vehicleCategory serviecType route
                in compare fare1Amt fare2Amt
           )
           fares
+
+getAvailableBusServiceTiers ::
+  (EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, MonadFlow m, CacheFlow m r, Hedis.HedisLTSFlowEnv r, HasKafkaProducer r, HasShortDurationRetryCfg r c) =>
+  DIBC.IntegratedBPPConfig ->
+  Id DMerchant.Merchant ->
+  Id MerchantOperatingCity ->
+  Text ->
+  Text ->
+  [Text] ->
+  UTCTime ->
+  m ([Spec.ServiceTierType], [RD.AvailableRoutesByTier])
+getAvailableBusServiceTiers integratedBPPConfig merchantId merchantOperatingCityId startStationCode endStationCode routeCodes arrivalTime = do
+  (_, possibleRoutes, _) <- JMU.findPossibleRoutes Nothing startStationCode endStationCode arrivalTime integratedBPPConfig merchantId merchantOperatingCityId Enums.BUS True False False False
+  let possibleServiceTiers = map (.serviceTier) $ filter (\route -> all (`elem` map (.routeCode) route.availableRoutesInfo) routeCodes) possibleRoutes
+  pure (possibleServiceTiers, possibleRoutes)
+
+getBusServiceTiersForLeg ::
+  (EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, MonadFlow m, CacheFlow m r, Hedis.HedisLTSFlowEnv r, HasKafkaProducer r, HasShortDurationRetryCfg r c) =>
+  DJourneyLeg.JourneyLeg ->
+  m (Maybe [Spec.ServiceTierType])
+getBusServiceTiersForLeg journeyLeg =
+  case (listToMaybe journeyLeg.routeDetails, listToMaybe (reverse journeyLeg.routeDetails)) of
+    (Just firstRouteDetail, Just lastRouteDetail) ->
+      case (firstRouteDetail.fromStopCode <|> (gtfsIdtoDomainCode <$> firstRouteDetail.fromStopGtfsId), lastRouteDetail.toStopCode <|> (gtfsIdtoDomainCode <$> lastRouteDetail.toStopGtfsId)) of
+        (Just startStationCode, Just endStationCode) -> do
+          now <- getCurrentTime
+          let routeCodes = mapMaybe (fmap gtfsIdtoDomainCode . (.routeGtfsId)) journeyLeg.routeDetails
+          withTryCatch "getBusServiceTiersForLeg" (lookupServiceTiers startStationCode endStationCode routeCodes (fromMaybe now journeyLeg.fromArrivalTime)) >>= \case
+            Right serviceTiers@(_ : _) -> pure (Just serviceTiers)
+            Right [] -> pure Nothing
+            Left err -> do
+              logError $ "Bus service tiers unavailable for journey leg " <> journeyLeg.id.getId <> ": " <> show err
+              pure Nothing
+        _ -> pure Nothing
+    _ -> pure Nothing
+  where
+    lookupServiceTiers startStationCode endStationCode routeCodes arrivalTime = do
+      integratedBPPConfig <- SIBC.findIntegratedBPPConfigFromAgency (journeyLeg.agency >>= (.gtfsId)) journeyLeg.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+      fst <$> getAvailableBusServiceTiers integratedBPPConfig journeyLeg.merchantId journeyLeg.merchantOperatingCityId startStationCode endStationCode routeCodes arrivalTime
 
 getInfo :: (ServiceFlow m r, HasShortDurationRetryCfg r c, Hedis.HedisLTSFlowEnv r, HasField "cloudType" r (Maybe CloudType)) => Id FRFSSearch -> DJourneyLeg.JourneyLeg -> [DJourneyLeg.JourneyLeg] -> Maybe [FRFSPassOverride.PassCandidate] -> m (Maybe JT.LegInfo)
 getInfo searchId journeyLeg journeyLegs mbPassCandidates = do
