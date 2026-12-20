@@ -134,7 +134,7 @@ import qualified Numeric
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.CancellationDues as SCD
 import qualified SharedLogic.FareBreakup as SFB
-import SharedLogic.FareCalculator (fareSum)
+import SharedLogic.FareCalculator (fareSum, isManualOfferRedemption)
 import qualified SharedLogic.FarePolicy as SFP
 import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoiceId)
 import SharedLogic.ManualTollCharge (isManualTollChargeEnabled)
@@ -321,6 +321,7 @@ data DriverRideRes = DriverRideRes
     amountToCollectInCashWithCurrency :: Maybe PriceAPIEntity,
     amountToBeSettledOnlineWithCurrency :: Maybe PriceAPIEntity,
     offerRedemptionMessage :: Maybe TranslatedText,
+    offerCustomerAmount :: Maybe HighPrecMoney,
     rideEarnings :: Maybe RideEarnings,
     customerLanguage :: Maybe Maps.Language,
     driverCancellationNotAllowed :: Maybe Bool,
@@ -1049,6 +1050,14 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           amountToCollectInCashWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> mbAmountToCollectInCash,
           amountToBeSettledOnlineWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> mbAmountToBeSettledOnline,
           offerRedemptionMessage,
+          offerCustomerAmount = case ride.discountAmount of
+            Just discount
+              | ride.status `elem` [DRide.NEW, DRide.INPROGRESS],
+                isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod discount,
+                isNothing booking.fareSettlementType,
+                DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument ->
+                Just (roundAmountByCurrency booking.currency (max 0 (booking.estimatedFare - discount)))
+            _ -> Nothing,
           rideEarnings = mbRideEarningsVal,
           customerLanguage = booking.customerLanguage,
           isAutoAccepted = booking.isAutoAccepted,
