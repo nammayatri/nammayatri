@@ -18,6 +18,7 @@ where
 import qualified API.Types.UI.Dispatcher
 import qualified BecknV2.OnDemand.Enums as BecknSpec
 import Data.Aeson (withObject, (.:), (.:?))
+import qualified Data.Text as T
 import qualified Data.Time as Time
 import qualified Domain.Types.DepotManager as Fields
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
@@ -130,10 +131,13 @@ data FleetScheduleChangeReq = FleetScheduleChangeReq
   deriving (Generic, Show, Kernel.Prelude.ToSchema)
 
 instance FromJSON FleetScheduleChangeReq where
-  parseJSON = withObject "FleetScheduleChangeReq" $ \o ->
+  parseJSON = withObject "FleetScheduleChangeReq" $ \o -> do
+    schNo <- o .: "sch_no"
+    when (isNothing (parsePartnerScheduleNo schNo)) $
+      fail ("sch_no must look like ROUTENUMBER/SERVICECODE, got " <> T.unpack schNo)
     FleetScheduleChangeReq
       <$> o .: "logsheet_date"
-      <*> o .: "sch_no"
+      <*> pure schNo
       <*> o .: "old_fleet_number"
       <*> (o .: "New_fleet_number" <|> o .: "new_fleet_number")
       <*> o .:? "driver_code"
@@ -152,7 +156,7 @@ postFleetSyncScheduleChange (partnerOrg, fleetSyncCfg) req = do
   when (req.oldFleetNumber == req.newFleetNumber) $ throwError (InvalidRequest "old_fleet_number and New_fleet_number are the same")
   integratedBPPConfig <- SIBC.findBusIntegratedBPPConfig merchantOperatingCityId BecknSpec.BUS DIBC.MULTIMODAL
   newFleetInfo <- OTPRest.getVehicleOperationInfo integratedBPPConfig req.newFleetNumber >>= fromMaybeM (DepotFleetInfoNotFound req.newFleetNumber)
-  if newFleetInfo.schedule_no == Just req.schNo && isJust newFleetInfo.waybill_no
+  if runsSchedule req.schNo newFleetInfo.schedule_no && isJust newFleetInfo.waybill_no
     then do
       logInfo $ "FleetSync: " <> req.newFleetNumber <> " already runs schedule " <> req.schNo <> " in GIMS, clearing overrides that still point at " <> req.oldFleetNumber
       sharedOverride :: Maybe (Text, Text) <- Redis.withCrossAppRedis $ Redis.safeGet (sharedFleetOverrideKey req.newFleetNumber)
@@ -161,7 +165,8 @@ postFleetSyncScheduleChange (partnerOrg, fleetSyncCfg) req = do
       when ((fst <$> legacyOverride) == Just req.oldFleetNumber) $ Redis.del (fleetOverrideKey req.newFleetNumber)
     else do
       oldFleetInfo <- OTPRest.getVehicleOperationInfo integratedBPPConfig req.oldFleetNumber >>= fromMaybeM (DepotFleetInfoNotFound req.oldFleetNumber)
-      unless (oldFleetInfo.schedule_no == Just req.schNo) $
+      unless (runsSchedule req.schNo oldFleetInfo.schedule_no) $ do
+        logInfo $ "FleetSync: " <> req.oldFleetNumber <> " runs schedule " <> fromMaybe "none" oldFleetInfo.schedule_no <> " in GIMS, partner sent " <> req.schNo
         throwError (InvalidRequest $ "Fleet " <> req.oldFleetNumber <> " is not running schedule " <> req.schNo)
       oldWaybillNo <- oldFleetInfo.waybill_no & fromMaybeM (InvalidRequest $ "No active waybill for fleet " <> req.oldFleetNumber)
       existing :: Maybe (Text, Text) <- Redis.withCrossAppRedis $ Redis.safeGet (sharedFleetOverrideKey req.newFleetNumber)
@@ -180,13 +185,43 @@ postFleetSyncScheduleChange (partnerOrg, fleetSyncCfg) req = do
               merchantOperatingCityId = merchantOperatingCityId,
               depotId = Just oldFleetInfo.depot_id,
               reasonTag = "FleetSync",
-              reasonContent = Just req.schNo,
+              reasonContent = oldFleetInfo.schedule_no <|> Just req.schNo,
               createdAt = now,
               updatedAt = now,
               waybillNo = Just oldWaybillNo
             }
         Redis.withCrossAppRedis $ Redis.setExp (sharedFleetOverrideKey req.newFleetNumber) (req.oldFleetNumber, oldWaybillNo) 86400
   pure Kernel.Types.APISuccess.Success
+
+data ScheduleRef = ScheduleRef
+  { scheduleRoute :: Text,
+    scheduleLetter :: Text
+  }
+  deriving (Eq, Show)
+
+parsePartnerScheduleNo :: Text -> Maybe ScheduleRef
+parsePartnerScheduleNo scheduleNo = case T.splitOn "/" scheduleNo of
+  [route, letter] -> mkScheduleRef route letter
+  _ -> parseGimsScheduleNo scheduleNo
+
+parseGimsScheduleNo :: Text -> Maybe ScheduleRef
+parseGimsScheduleNo scheduleNo = case T.splitOn "-" scheduleNo of
+  (_ : route : letter : _ : _) -> mkScheduleRef route letter
+  _ -> Nothing
+
+mkScheduleRef :: Text -> Text -> Maybe ScheduleRef
+mkScheduleRef route letter
+  | T.null ref.scheduleRoute || T.null ref.scheduleLetter = Nothing
+  | otherwise = Just ref
+  where
+    ref = ScheduleRef (normalize route) (normalize letter)
+    normalize = T.toUpper . T.strip
+
+runsSchedule :: Text -> Maybe Text -> Bool
+runsSchedule partnerScheduleNo gimsScheduleNo =
+  case (parsePartnerScheduleNo partnerScheduleNo, parseGimsScheduleNo =<< gimsScheduleNo) of
+    (Just partner, Just gims) -> partner == gims
+    _ -> False
 
 -- | Which key an override was read from. While both apps' dispatchers are live the two keys can
 -- hold overrides for the same fleet, so the origin has to travel with the value: deleting both
