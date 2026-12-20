@@ -114,7 +114,7 @@ apis:
         capability: finance.payout.read
     # Must stay before /payout/{payoutRequestId}, which would otherwise match this path.
 
-  # Payouts of the offer amounts of cash fixed-price rides in any of the given statuses, oldest first.
+  # Payouts of the offer amounts of cash fixed-price rides in any of the given statuses, newest first.
   - GET:
       endpoint: /payout/offerPayouts
       auth: ApiAuthV2
@@ -152,6 +152,19 @@ apis:
       auth: ApiAuthV2
       params:
         payoutRequestId: Id PayoutRequest
+      response:
+        type: APISuccess
+      migrate:
+        capability: finance.payout.write
+
+  # Rejects a payout waiting for approval: its pending ledger entry is voided and nothing is paid.
+  - POST:
+      endpoint: /payout/{payoutRequestId}/reject
+      auth: ApiAuthV2
+      params:
+        payoutRequestId: Id PayoutRequest
+      request:
+        type: PayoutCancelReq
       response:
         type: APISuccess
       migrate:
