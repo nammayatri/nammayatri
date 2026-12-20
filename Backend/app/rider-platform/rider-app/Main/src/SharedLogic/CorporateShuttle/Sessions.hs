@@ -357,10 +357,10 @@ plannedCity merchantOperatingCity = do
   -- planning takes longer than one request may (a minute or two the first time, while the road network is asked about
   -- every stop): it runs on its own, once, and the request waits a few seconds for it, else says it is still planning
   -- (the control centre asks again until the plan is there)
-  -- once the plan itself is no longer kept, the base saved from it in GIMS is: nothing is planned again for the same forms
-  -- and settings
-  cached :: Maybe CityPlan <- Redis.safeGet cacheKey
-  kept <- maybe (baseMadeFrom merchantOperatingCity cacheKey) (pure . Just . (.cityRoutes)) cached
+  -- the base saved from it in GIMS stands for the plan (the rides are made from the base, so the routes shown are the
+  -- ones that run), the plan itself while the base is not saved yet: nothing is planned again for the same forms and
+  -- settings
+  kept <- baseMadeFrom merchantOperatingCity cacheKey >>= maybe (fmap (.cityRoutes) <$> (Redis.safeGet cacheKey :: Environment.Flow (Maybe CityPlan))) (pure . Just)
   case kept of
     Just known -> pure known
     Nothing -> do
@@ -851,6 +851,7 @@ riderSubscriptions merchantShortId opCity mbServiceDate mbSession = do
                 ShuttleAPI.routeId = (row >>= (.routeId)) <|> ((.trip.routeCode) <$> leg),
                 ShuttleAPI.tripId = (row >>= (.tripId)) <|> ((.trip.tripId) <$> leg),
                 ShuttleAPI.timeSlot = (row >>= (.timeSlot)) <|> (clock . (.trip.slot) <$> leg),
+                ShuttleAPI.stopCode = (row >>= (.stopCode)) <|> ((.atStop.code) <$> leg),
                 ShuttleAPI.stopName = (row >>= (.stopName)) <|> ((.atStop.name) <$> leg),
                 ShuttleAPI.stopTime = (row >>= (.stopTime)) <|> (clock . (.atStop.minutes) <$> leg),
                 ShuttleAPI.officeName = (row >>= (.officeName)) <|> ((.atOffice.name) <$> leg),
@@ -3228,7 +3229,9 @@ handLegsOf merchantOperatingCity riders assignments = do
   pure legs
 
 -- | The riders on the routes ops picked (kept beside the plans), and on the saved base at once when there is one: their
--- place in the base copy and their leg's base route, trip and stop that way, as saving the base writes them.
+-- place in the base copy and their leg's base route, trip and stop that way, as saving the base writes them. A base that
+-- then seats everyone who rides is the plan for the trips as they are now (its plan key): the routes shown are its, and not
+-- a plan made again from scratch, which would differ from the rides made from the base.
 placeOnRoutes :: DMOC.MerchantOperatingCity -> [(Text, Bool, HandLeg, Maybe Text)] -> Environment.Flow ()
 placeOnRoutes merchantOperatingCity legs = do
   let cityId = merchantOperatingCity.id
@@ -3237,11 +3240,19 @@ placeOnRoutes merchantOperatingCity legs = do
   unless (null onBase) $
     withBaseLock merchantOperatingCity $ do
       copy :: BaseCopy <- Redis.safeGet (baseCopyKey cityId) >>= fromMaybeM (InvalidRequest "The base changed meanwhile: save the decisions again")
+      shuttleRiders <- Riders.corporateRiders merchantOperatingCity
+      planKey <- planKeyNow merchantOperatingCity
       let replaced = Set.fromList [(way, p.rider) | (way, p) <- onBase]
-          copy' = copy {copyRiders = [x | x@(way, p) <- copy.copyRiders, Set.notMember (way, p.rider) replaced] <> onBase}
+          placed = [x | x@(way, p) <- copy.copyRiders, Set.notMember (way, p.rider) replaced] <> onBase
+          seated way r = any (\(w, p) -> w == way && p.rider == Riders.riderKey r && any (\t -> t.tripId == p.plannedTrip && isJust (TS.legAt p.stop t)) copy.copyTrips) placed
+          everyoneSeated = and [seated (session == DShuttleTrip.MORNING) r | r <- shuttleRiders, session <- [DShuttleTrip.MORNING, DShuttleTrip.EVENING], Riders.ridesWay session r]
+          copy' = copy {copyRiders = placed, copyPlanKey = if everyoneSeated then Just planKey else copy.copyPlanKey}
           riders = Set.fromList [p.rider | (_, p) <- onBase]
-      shuttleRiders <- filter (\r -> Set.member (Riders.riderKey r) riders) <$> Riders.corporateRiders merchantOperatingCity
-      saveBasePlaces shuttleRiders copy'
+      -- the plan made from scratch meanwhile, and who it did not serve, no longer stand
+      when (everyoneSeated && copy.copyPlanKey /= Just planKey) $ do
+        void (Redis.del planKey)
+        logInfo ("Corporate shuttle: the base seats every rider now, it is the plan " <> planKey)
+      saveBasePlaces (filter (\r -> Set.member (Riders.riderKey r) riders) shuttleRiders) copy'
       Redis.setExp (baseCopyKey cityId) copy' savedBaseTtl
 
 -- Ops' changes to a session's rides (control centre, Rides view) --------------------------------------------------------

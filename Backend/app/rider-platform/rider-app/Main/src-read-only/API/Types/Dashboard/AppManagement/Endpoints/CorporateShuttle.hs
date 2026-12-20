@@ -402,6 +402,7 @@ data ShuttleSubscriptionItem = ShuttleSubscriptionItem
     routeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     sourceStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     startDate :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     timeSlot :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

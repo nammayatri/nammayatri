@@ -80,6 +80,7 @@ types:
     routeId: "Maybe !Text"
     tripId: "Maybe !Text"
     timeSlot: "Maybe !Text" # HH:MM at the office
+    stopCode: "Maybe !Text" # the stop they board at (morning) or leave at (evening): routes can name two stops alike
     stopName: "Maybe !Text"
     stopTime: "Maybe !Text" # HH:MM pickup (morning) or drop (evening)
     officeName: "Maybe !Text"

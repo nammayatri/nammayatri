@@ -20,6 +20,7 @@ module SharedLogic.RecurringTrip.Store
     ownPlace,
     hubPlace,
     legPoint,
+    chosenStop,
     minutesOf,
     ridesWeekday,
     pausedOn,
@@ -159,11 +160,16 @@ hubPlace l = case l.leg.direction of
   Just DRTL.FROM_HUB -> Just l.origin
   Nothing -> Nothing
 
--- | Where the leg is planned from on the rider's side: their stop when they have one, else their own place.
+-- | The stop the rider chose in GIMS (CHOSEN): its code and place. A PLANNED stop is the planner's answer, never its
+-- input: planning from it would count the walk from the stop as none and let the stop drift further every plan.
+chosenStop :: Leg -> Maybe (Text, LatLong)
+chosenStop l = do
+  guard (l.leg.stopSource == Just DRTL.CHOSEN)
+  (,) <$> l.leg.stopCode <*> (LatLong <$> l.leg.stopLat <*> l.leg.stopLon)
+
+-- | Where the leg is planned from on the rider's side: the stop they chose when they chose one, else their own place.
 legPoint :: Leg -> LatLong
-legPoint l = case (l.leg.stopLat, l.leg.stopLon) of
-  (Just lat, Just lon) | isJust l.leg.stopCode -> LatLong lat lon
-  _ -> let p = ownPlace l in LatLong p.lat p.lon
+legPoint l = maybe (let p = ownPlace l in LatLong p.lat p.lon) snd (chosenStop l)
 
 minutesOf :: TimeOfDay -> Int
 minutesOf t = todHour t * 60 + todMin t

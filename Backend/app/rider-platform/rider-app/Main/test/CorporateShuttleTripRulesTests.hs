@@ -7,8 +7,10 @@ module CorporateShuttleTripRulesTests (tests) where
 
 import qualified Data.Time as DT
 import qualified "rider-app" Domain.Types.RecurringTrip as DRT
+import qualified "rider-app" Domain.Types.RecurringTripLeg as DRTL
 import qualified "rider-app" Domain.Types.RiderConfig as DRC
 import qualified "beckn-spec" Domain.Types.ServiceTierType as DVST
+import "mobility-core" Kernel.External.Maps.Types (LatLong (..))
 import "mobility-core" Kernel.Prelude
 import "mobility-core" Kernel.Types.Id (Id (..))
 import qualified "shuttle-route-planner" Lib.ShuttleRoutePlanner.RoutePlanner as P
@@ -132,5 +134,53 @@ tests =
         S.startedOn (day 7) (form Nothing Nothing) @?= False,
       testCase "a subscription counts from its start date on" $ do
         let subscribed = (form Nothing Nothing) {DRT.activeFrom = Just (day 7)}
-        map (\d -> S.startedOn (day d) subscribed) [6, 7, 8] @?= [False, True, True]
+        map (\d -> S.startedOn (day d) subscribed) [6, 7, 8] @?= [False, True, True],
+      testCase "a leg with no stop is planned from the rider's own place" $ do
+        S.chosenStop homeLeg @?= Nothing
+        S.legPoint homeLeg @?= home,
+      testCase "a stop the rider chose in GIMS is where their leg is planned from" $ do
+        S.chosenStop (withStop DRTL.CHOSEN homeLeg) @?= Just ("S1", stopAt)
+        S.legPoint (withStop DRTL.CHOSEN homeLeg) @?= stopAt,
+      testCase "a stop the planner gave is its answer, not its input: the leg is still planned from home" $ do
+        S.chosenStop (withStop DRTL.PLANNED homeLeg) @?= Nothing
+        S.legPoint (withStop DRTL.PLANNED homeLeg) @?= home
     ]
+
+home, stopAt :: LatLong
+home = LatLong 12.9278 77.6222
+stopAt = LatLong 12.9354 77.6246
+
+-- a morning leg from home to the office, no stop yet
+homeLeg :: S.Leg
+homeLeg = S.Leg {S.leg = rawLeg, S.origin = S.Place home.lat home.lon "home", S.destination = S.Place 12.9421 77.6222 "office"}
+  where
+    rawLeg =
+      DRTL.RecurringTripLeg
+        { baseRouteCode = Nothing,
+          baseStopCode = Nothing,
+          baseTripId = Nothing,
+          createdAt = DT.UTCTime (day 1) 0,
+          departAt = DT.TimeOfDay 8 30 0,
+          destinationLocationId = Id "office-location",
+          direction = Just DRTL.TO_HUB,
+          id = Id "leg",
+          merchantId = Id "merchant",
+          merchantOperatingCityId = Id "city",
+          opsRouteCode = Nothing,
+          opsStopCode = Nothing,
+          originLocationId = Id "home-location",
+          placeAccuracyMeters = Nothing,
+          placeSource = Just DRTL.MANUAL,
+          recurringTripId = Id "trip",
+          stopCode = Nothing,
+          stopLat = Nothing,
+          stopLon = Nothing,
+          stopName = Nothing,
+          stopSource = Nothing,
+          updatedAt = DT.UTCTime (day 1) 0
+        }
+
+-- the leg with a stop on it, chosen by the rider or given by the planner
+withStop :: DRTL.StopSource -> S.Leg -> S.Leg
+withStop source (S.Leg raw origin destination) =
+  S.Leg raw {DRTL.stopCode = Just "S1", DRTL.stopName = Just "Stop", DRTL.stopLat = Just stopAt.lat, DRTL.stopLon = Just stopAt.lon, DRTL.stopSource = Just source} origin destination
