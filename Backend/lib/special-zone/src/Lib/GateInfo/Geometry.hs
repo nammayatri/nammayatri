@@ -76,14 +76,22 @@ parseGatePolygons txt = do
         "Polygon" -> do
           poly <- parsePolygon coords
           pure [poly]
-        "MultiPolygon" -> A.withArray "MultiPolygonCoords" (mapM parsePolygon . V.toList) coords
+        "MultiPolygon" -> parseMultiPolygon coords
         _ -> fail $ "Unsupported geometry type: " <> show typ
 
+parseNonEmptyArray :: String -> (A.Value -> AT.Parser a) -> A.Value -> AT.Parser [a]
+parseNonEmptyArray label parseItem = A.withArray label $ \items -> do
+  when (V.null items) $ fail $ label <> " cannot be empty"
+  mapM parseItem (V.toList items)
+
+parseMultiPolygon :: A.Value -> AT.Parser [[[LatLong]]]
+parseMultiPolygon = parseNonEmptyArray "MultiPolygon" parsePolygon
+
 parsePolygon :: A.Value -> AT.Parser [[LatLong]]
-parsePolygon = A.withArray "PolygonCoords" $ \rings -> mapM parseRing (V.toList rings)
+parsePolygon = parseNonEmptyArray "Polygon" parseRing
 
 parseRing :: A.Value -> AT.Parser [LatLong]
-parseRing = A.withArray "Ring" $ \pts -> mapM parsePoint (V.toList pts)
+parseRing = parseNonEmptyArray "Ring" parsePoint
 
 parsePoint :: A.Value -> AT.Parser LatLong
 parsePoint = A.withArray "Coord" $ \pair -> do
@@ -226,7 +234,7 @@ featureCollectionToMultiPolygon v = do
       coords <- o A..: "coordinates"
       case typ of
         "Polygon" -> (: []) <$> parsePolygon coords
-        "MultiPolygon" -> A.withArray "MultiPolygonCoords" (mapM parsePolygon . V.toList) coords
+        "MultiPolygon" -> parseMultiPolygon coords
         _ -> pure []
 
 encodeMultiPolygon :: [[[LatLong]]] -> Text
