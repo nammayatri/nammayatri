@@ -21,6 +21,11 @@ imports:
   PassEnum: Domain.Types.PassType
   PassCategory: Domain.Types.PassCategory
   Benefit: Domain.Types.Pass
+  PassRule: Domain.Types.Pass
+  DisplayTag: Domain.Types.DisplayTag
+  DisplayTagEntityType: Domain.Types.DisplayTag
+  DisplayTagStyle: Domain.Types.DisplayTag
+  PassRuleAPIEntity: API.Types.UI.Pass
   PassDocumentType: Domain.Types.Pass
   ServiceTierType: BecknV2.FRFS.Enums
   VehicleCategory: BecknV2.FRFS.Enums
@@ -38,6 +43,7 @@ importPackageOverrides:
   Domain.Types.Pass: "rider-app"
   Domain.Types.PassType: "rider-app"
   Domain.Types.PassCategory: "rider-app"
+  Domain.Types.DisplayTag: "rider-app"
   API.Types.UI.Pass: "rider-app"
   IssueManagement.Domain.Types.MediaFile: "shared-services"
   IssueManagement.Common.UI.Issue: "shared-services"
@@ -85,6 +91,9 @@ types:
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
     passOrganizationId: Maybe (Id PassOrganization) # the programme (corporate shuttle company) whose riders buy it; none: city-wide
+    tags: "Maybe [Text]"
+    rules: "Maybe [PassRule]"
+    termsUrl: Maybe Text
     derive: "'HideSecrets"
 
   # Partial patch — every field optional, absent means "leave as is".
@@ -119,6 +128,9 @@ types:
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
     passOrganizationId: Maybe (Id PassOrganization)
+    tags: "Maybe [Text]"
+    rules: "Maybe [PassRule]"
+    termsUrl: Maybe Text
     derive: "'HideSecrets"
 
   PassCatalogItem:
@@ -155,6 +167,37 @@ types:
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
     passOrganizationId: Maybe (Id PassOrganization)
+    tags: "Maybe [!Text]"
+    rules: "Maybe [PassRuleAPIEntity]"
+    termsUrl: "Maybe !Text"
+
+  DisplayTagLabel:
+    language: Language
+    label: "!Text"
+
+  DisplayTagUsage:
+    entityId: "!Text"
+    code: "Maybe !Text"
+    name: "Maybe !Text"
+    enable: Bool
+
+  DisplayTagItem:
+    id: Id DisplayTag
+    entityType: DisplayTagEntityType
+    tag: "!Text"
+    label: "!Text"
+    labels: "[DisplayTagLabel]"
+    style: Maybe DisplayTagStyle
+    usedBy: "[DisplayTagUsage]"
+
+  DisplayTagUpsertReq:
+    entityType: DisplayTagEntityType
+    tag: Text
+    label: Text
+    labels: "Maybe [DisplayTagLabel]"
+    style: Maybe DisplayTagStyle
+    isNew: Maybe Bool
+    derive: "'HideSecrets"
 
   PassCreateResp:
     passId: Id Pass
@@ -434,6 +477,39 @@ apis:
         type: PassCatalogItem
       migrate:
         capability: city-operations.pass.read
+
+  - GET:
+      endpoint: /catalog/displayTag/list
+      name: ListDisplayTag
+      auth: ApiAuthV2
+      mandatoryQuery:
+        - entityType: DisplayTagEntityType
+      response:
+        type: "[DisplayTagItem]"
+      migrate:
+        capability: city-operations.pass.read
+
+  - POST:
+      endpoint: /catalog/displayTag/upsert
+      name: UpsertDisplayTag
+      auth: ApiAuthV2
+      request:
+        type: DisplayTagUpsertReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.pass.write
+
+  - DELETE:
+      endpoint: /catalog/displayTag/{displayTagId}/delete
+      name: DeleteDisplayTag
+      auth: ApiAuthV2
+      params:
+        displayTagId: Id DisplayTag
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.pass.write
 
   - GET:
       endpoint: /catalog/passType/list
