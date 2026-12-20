@@ -70,6 +70,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
 import Kernel.Utils.Version
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Lib.JourneyModule.Utils as JMU
 import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Types.SpecialLocation as Fields
@@ -389,7 +390,7 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
   validateStartAndReturnTime now startTime returnTime
 
   let isDashboardRequest = isDashboardRequest_ || isNothing quotesUnifiedFlow -- Don't get confused with this, it is done to handle backward compatibility so that in both dashboard request or mobile app request without quotesUnifiedFlow can be consider same
-  person <- QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  person <- JMU.measureLatency (QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)) "DSearch person"
   let phoneNumber = fmap encryptedHashedToText person.mobileNumber
   logDebug $ "phoneNumber: to debug" <> fromMaybe "No Mobile Number" phoneNumber
   tag <- case person.hasDisability of
@@ -397,10 +398,10 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
     _ -> return Nothing
 
   let parseDomain mbEmail = T.drop 1 . T.strip . snd <$> (mbEmail >>= (\e -> if T.isInfixOf "@" e then Just (T.breakOn "@" e) else Nothing))
-  decryptedEmail <- mapM decrypt person.email
+  decryptedEmail <- JMU.measureLatency (mapM decrypt person.email) "DSearch decryptEmails"
   decryptedBusinessEmail <-
     if person.businessProfileVerified == Just True
-      then mapM decrypt person.businessEmail
+      then JMU.measureLatency (mapM decrypt person.businessEmail) "DSearch decryptEmails"
       else pure Nothing
   let emailDomain = parseDomain decryptedEmail
       businessEmailDomain = parseDomain decryptedBusinessEmail
@@ -417,7 +418,7 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
   let stopsLatLong = if isJust fromSpecialLocationId then [] else map (.gps) stops
   originCity <- case city of
     Just c -> return c
-    Nothing -> withTimeAPI "rideSearch" "validateServiceability" $ Serviceability.validateServiceability sourceLatLong stopsLatLong person
+    Nothing -> withTimeAPI "rideSearch" "validateServiceability" $ JMU.measureLatency (Serviceability.validateServiceability sourceLatLong stopsLatLong person) "DSearch validateServiceability"
 
   unless (justMultimodalSearch || null stopsLatLong) $ updateRideSearchHotSpot person origin merchant isSourceManuallyMoved isSpecialLocation
 
@@ -441,9 +442,9 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
   whenJust numberOfLuggages $ \n ->
     whenJust riderCfg.maxNumberOfLuggages $ \maxN ->
       when (n > maxN) $ throwError (InvalidRequest $ "Number of luggages exceeds maximum allowed: " <> show maxN)
-  (RouteDetails {..}, mbDiscoveredSpecialLocId, mbDiscoveredDropSpecialLocId) <- withTimeAPI "rideSearch" "getRouteDetails" $ getRouteDetails person merchantOperatingCity searchRequestId stopsLatLong sourceLatLong roundTrip originCity riderCfg isMeterRide req
-  fromLocation <- withTimeAPI "rideSearch" "buildFromLocation" $ buildSearchReqLoc merchant.id merchantOperatingCityId origin
-  stopLocations <- withTimeAPI "rideSearch" "buildStopLocations" $ buildSearchReqLoc merchant.id merchantOperatingCityId `mapM` stops
+  (RouteDetails {..}, mbDiscoveredSpecialLocId, mbDiscoveredDropSpecialLocId) <- withTimeAPI "rideSearch" "getRouteDetails" $ JMU.measureLatency (getRouteDetails person merchantOperatingCity searchRequestId stopsLatLong sourceLatLong roundTrip originCity riderCfg isMeterRide req) "DSearch getRouteDetails"
+  fromLocation <- withTimeAPI "rideSearch" "buildFromLocation" $ JMU.measureLatency (buildSearchReqLoc merchant.id merchantOperatingCityId origin) "DSearch buildSearchReqLoc origin"
+  stopLocations <- withTimeAPI "rideSearch" "buildStopLocations" $ JMU.measureLatency (buildSearchReqLoc merchant.id merchantOperatingCityId `mapM` stops) "DSearch buildSearchReqLoc stops"
   let enrichedOrigin = SearchReqLocation {gps = origin.gps, address = fromLocation.address}
       enrichedStops =
         zipWith
@@ -506,7 +507,7 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
 
   Metrics.startSearchMetrics merchant.name searchRequest.id.getId
   -- triggerSearchEvent SearchEventData {searchRequest = searchRequest}
-  withTimeAPI "rideSearch" "createSearchRequest" $ QSearchRequest.createDSReqWithNewLocations searchRequest
+  withTimeAPI "rideSearch" "createSearchRequest" $ JMU.measureLatency (QSearchRequest.createDSReqWithNewLocations searchRequest) "DSearch createSearchRequest"
   -- Cache person -> current txnId so subsequent rider UI requests resolve
   -- dynamic-logic rollout / config-pilot config stickily for this transaction.
   setTxnIdForPerson person.id searchRequest.id.getId
@@ -523,10 +524,14 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
   -- ACTIVE_BOOKINGS with the fee still owed -- for a search whose results are refused anyway,
   -- since the unpaid booking is still active (Quote.hs:294-295 -> processActiveBooking). Every
   -- other status is transient screen state and is still reset.
-  mbFlowStatus <- QPFS.getStatus person.id
-  case mbFlowStatus of
-    Just DPFS.WAITING_FOR_BOOKING_FEE_PAYMENT {} -> pure ()
-    _ -> QPFS.clearCache person.id
+  JMU.measureLatency
+    ( do
+        mbFlowStatus <- QPFS.getStatus person.id
+        case mbFlowStatus of
+          Just DPFS.WAITING_FOR_BOOKING_FEE_PAYMENT {} -> pure ()
+          _ -> QPFS.clearCache person.id
+    )
+    "DSearch personFlowStatus"
   fork "updating search counters" $ unless isDashboardRequest_ $ fraudCheck person merchantOperatingCity searchRequest
   let updatedPerson = backfillCustomerNammaTags person
   reservePricingTag <-
@@ -985,7 +990,7 @@ calculateDistanceAndRoutes riderConfig merchantOperatingCity person searchReques
                 calcPoints = True,
                 mode = Just Maps.CAR
               }
-      withTimeAPI "rideSearch" "getRoutes" $ Maps.getRoutes finalEffectiveToll person.id person.merchantId (Just merchantOperatingCity.id) (Just searchRequestId.getId) request
+      withTimeAPI "rideSearch" "getRoutes" $ JMU.measureLatency (Maps.getRoutes finalEffectiveToll person.id person.merchantId (Just merchantOperatingCity.id) (Just searchRequestId.getId) request) "DSearch Maps.getRoutes"
   when (isNothing mbFreshCacheEntry && (cacheEnabled || staleEntryExists)) $
     whenJust mbCacheKey $ \(pickupGeohash, dropGeohash) ->
       fork "caching route response" $
