@@ -37,6 +37,7 @@ import Kernel.Utils.Common
 import Lib.JourneyLeg.Types.Taxi
 import qualified Lib.JourneyModule.State.Utils as JMStateUtils
 import qualified Lib.JourneyModule.Types as JT
+import qualified Lib.JourneyModule.Utils as JMU
 import qualified SharedLogic.CallBPP as CallBPP
 import SharedLogic.CallBPPInternal as CallBPPInternal (CalculateFareReq (..), FareData (..), GetFareResponse (..), getFare)
 import SharedLogic.Cancel
@@ -267,7 +268,7 @@ instance JT.JourneyLeg TaxiLegRequest m where
               mbDuration = Just taxiGetFareData.duration,
               mbTripCategory = Nothing
             }
-    fareData <- CallBPPInternal.getFare taxiGetFareData.merchant taxiGetFareData.merchantOpCity.city calculateFareReq
+    fareData <- JMU.measureLatency (CallBPPInternal.getFare taxiGetFareData.merchant taxiGetFareData.merchantOpCity.city calculateFareReq) "taxi CallBPPInternal.getFare"
     let mbFare = listToMaybe $ sortBy (comparing CallBPPInternal.minFare <> comparing CallBPPInternal.maxFare) (CallBPPInternal.estimatedFares fareData)
     return (True, mbFare <&> \taxi -> JT.GetFareResponse {estimatedMinFare = taxi.minFare, estimatedMaxFare = taxi.maxFare, liveVehicleAvailableServiceTypes = Nothing, possibleRoutes = Nothing})
   getFare _ = throwError (InternalError "Not Supported")
