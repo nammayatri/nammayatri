@@ -43,7 +43,7 @@ data CampaignControls = CampaignControls
     controlFeatures :: Maybe A.Value,
     -- | First ordered milestone timeBounds (Nothing / Unbounded → use daily key).
     timeBounds :: Maybe TB.TimeBound,
-    -- | True only when journey has behaviour / bag milestones that need ij:bm.
+    -- | True when a milestone needs ij:bm (behaviour condition, evaluation, or NetOffEarnings).
     -- controlFeatures-only campaigns stay False (tag still used for AA/pooling/cancel).
     trackBehaviorMetrics :: Bool,
     -- | For period-scoped ij:bm keys (Day:… / Week:… / Month:…).
