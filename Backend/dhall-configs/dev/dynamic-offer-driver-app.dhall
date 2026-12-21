@@ -702,6 +702,8 @@ in  { esqDBCfg
     , encTools
     , authTokenCacheExpiry = +600
     , registrationTokenExpiry = +365
+    , longSessionRoles = [ "MSIL_KAPTURE" ] : List Text
+    , longSessionTokenExpiry = +3650
     , registrationTokenInactivityTimeout = None Integer
     , authTokenCacheKeyPrefix = "driver-app:dashboardAuthTokenCacheKey:"
     , passwordExpiryDays = None Integer
