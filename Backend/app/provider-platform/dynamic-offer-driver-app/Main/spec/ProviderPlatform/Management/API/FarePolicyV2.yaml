@@ -164,6 +164,17 @@ apis:
         type: APISuccess
       migrate:
         capability: system-config.fare_policy.write
+  - POST: # append change-log rows to ClickHouse app_monitor.fare_policy_logs
+      endpoint: /changeLogs
+      auth: ApiAuthV2
+      # userId is stamped from the session, never taken from the client.
+      appServerHandler: custom
+      request:
+        type: FPV2ChangeLogReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: system-config.fare_policy.write
 
 types:
   # ── shared value types (mirror the domain 1:1, HighPrecMoney only — no
@@ -556,3 +567,23 @@ types:
     - createdAt: UTCTime
   FPV2SubscriptionListRes:
     - subscriptions: "[FPV2Subscription]"
+
+  # ── change log (ClickHouse app_monitor.fare_policy_logs) ──
+  # One entry per changed combo. merchant, city and time come from the request
+  # path and the server clock; farePolicy and oldNewValuePairs are JSON text,
+  # stored as the editor wrote them.
+  FPV2ChangeLogEntry:
+    - vehicleVariant: Text
+    - searchSource: Text
+    - area: Text
+    - tripCategory: Text
+    - peakTimings: Maybe Text
+    - peakDays: Maybe Text
+    - farePolicyType: Text
+    - farePolicy: Text
+    - oldNewValuePairs: Text
+    - comments: Maybe Text
+  FPV2ChangeLogReq:
+    - entries: "[FPV2ChangeLogEntry]"
+    - userId: Maybe Text
+    - derive: "'HideSecrets"
