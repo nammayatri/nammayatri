@@ -126,7 +126,7 @@ endLiveCard person row = do
   when (isJust row.activityStartedAt) $
     whenJust row.routeCode $ \routeCode ->
       forM_ (nub (maybeToList row.merchantOperatingCityId <> [person.merchantOperatingCityId])) $ \cityId ->
-        withTryCatch "FavouriteBus:endLiveCard:remove" (findBusConfig cityId >>= \integratedBPPConfig -> removeLiveRider integratedBPPConfig.id.getId routeCode row.id)
+        withTryCatch "FavouriteBus:endLiveCard:remove" (findBusConfig cityId >>= \integratedBPPConfig -> removeLiveRider integratedBPPConfig.id routeCode row.id)
           >>= either (\err -> logError $ "FAV_BUS_END_REMOVE_FAILED city=" <> cityId.getId <> " favourite=" <> row.id.getId <> " err=" <> show err) pure
   withTryCatch "FavouriteBus:endLiveCard:endCard" (endCard person row)
     >>= either (\err -> logError $ "FAV_BUS_END_CARD_FAILED favourite=" <> row.id.getId <> " err=" <> show err) pure
@@ -144,7 +144,7 @@ refreshLiveTokens person mbDeviceToken mbNotificationToken =
         integratedBPPConfig <- findBusConfig person.merchantOperatingCityId
         forM_ running $ \row ->
           whenJust row.routeCode $ \routeCode ->
-            void $ modifyLiveRider integratedBPPConfig.id.getId routeCode row.id (\rider -> (rider :: LiveRider) {deviceToken = mbDeviceToken <|> rider.deviceToken, notificationToken = mbNotificationToken <|> rider.notificationToken})
+            void $ modifyLiveRider integratedBPPConfig.id routeCode row.id (\rider -> (rider :: LiveRider) {deviceToken = mbDeviceToken <|> rider.deviceToken, notificationToken = mbNotificationToken <|> rider.notificationToken})
 
 findBusConfig :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m DIBC.IntegratedBPPConfig
 findBusConfig cityId =
@@ -217,7 +217,7 @@ createFavouriteBus riderId req = do
       when (running && not stopChanged && row.reminderWindowMins /= req.reminderWindowMins) $
         whenJust ((,) <$> row.routeCode <*> row.activityStartedAt) $ \(routeCode, startedAt) -> do
           let windowEnd = addUTCTime (fromIntegral (60 * fromMaybe defaultWindowMins req.reminderWindowMins)) startedAt
-          void $ modifyLiveRider integratedBPPConfig.id.getId routeCode row.id (\rider -> if rider.startedAt == startedAt then (rider :: LiveRider) {windowEnd} else rider)
+          void $ modifyLiveRider integratedBPPConfig.id routeCode row.id (\rider -> if rider.startedAt == startedAt then (rider :: LiveRider) {windowEnd} else rider)
       -- End the old stop's card last, so a failed update above leaves it alone.
       when (stopChanged && isJust row.activityStartedAt) $ endLiveCard person row
     [] -> do
@@ -300,7 +300,7 @@ registerActivityToken riderId routeCode req = do
       whenJust row.routeCode $ \rowRouteCode -> do
         person <- QPerson.findById riderId >>= fromMaybeM (PersonNotFound riderId.getId)
         integratedBPPConfig <- findBusConfig person.merchantOperatingCityId
-        updated <- modifyLiveRider integratedBPPConfig.id.getId rowRouteCode row.id (\rider -> if rider.startedAt == startedAt then (rider :: LiveRider) {activityToken = Just req.activityPushToken} else rider)
+        updated <- modifyLiveRider integratedBPPConfig.id rowRouteCode row.id (\rider -> if rider.startedAt == startedAt then (rider :: LiveRider) {activityToken = Just req.activityPushToken} else rider)
         unless updated $
           logError $ "FAV_BUS_ACTIVITY_TOKEN_NOT_LIVE favourite=" <> row.id.getId <> " city=" <> person.merchantOperatingCityId.getId
     _ -> logInfo $ "Ignoring activity token for " <> routeCode <> ": no running card"
