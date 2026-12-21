@@ -27,6 +27,7 @@ module Domain.Action.Beckn.Search
     buildSearchRequest,
     buildQuote,
     checkForIntercityOrCrossCity,
+    interCityTripCategories,
     getIsInterCity,
     getInterStateDestination,
     searchTxnDedupKey,
@@ -1342,14 +1343,7 @@ getTripCategories tConf dsReq isScheduled isInterCity isCrossCity destinationTra
                     [IntercityRental OnDemandStaticOffer destinationTravelCityName, IntercityRental RideOtp destinationTravelCityName]
                 _ ->
                   if shouldUseInterCity
-                    then
-                      if isCrossCity
-                        then
-                          [CrossCity OneWayOnDemandStaticOffer destinationTravelCityName, CrossCity OneWayRideOtp destinationTravelCityName]
-                            <> [CrossCity OneWayOnDemandDynamicOffer destinationTravelCityName | not isScheduled]
-                        else
-                          [InterCity OneWayOnDemandStaticOffer destinationTravelCityName, InterCity OneWayRideOtp destinationTravelCityName]
-                            <> [InterCity OneWayOnDemandDynamicOffer destinationTravelCityName | not isScheduled]
+                    then interCityTripCategories isCrossCity isScheduled destinationTravelCityName
                     else localBundleForPreference
               -- FIX (per review): rerouting this whole branch through localBundleForPreference
               -- had a much bigger blast radius than intended — riderPreferredOption falls
@@ -1368,6 +1362,20 @@ getTripCategories tConf dsReq isScheduled isInterCity isCrossCity destinationTra
     checkIfMeterRideSearch isMeterRideSearch = case isMeterRideSearch of
       Just isMeterRide -> isMeterRide
       Nothing -> False
+
+-- | Candidate trip categories for inter-city / cross-city searches.
+-- 'InterCity OneWayOnDemandDynamicOffer' is intentionally excluded: the Beckn v2 wire
+-- encoding collapses all InterCity variants to @"INTER_CITY"@, which BAP decodes as
+-- 'InterCity OneWayOnDemandStaticOffer' (QuoteBased). Emitting DynamicOffer estimates
+-- alongside StaticOffer quotes causes BPP estimate IDs to be stored in BAP's quote table,
+-- shadow valid static quotes on client dedup, and fail @/init@ with @QUOTE_NOT_FOUND@.
+interCityTripCategories :: Bool -> Bool -> Maybe Text -> [TripCategory]
+interCityTripCategories isCrossCity isScheduled destinationTravelCityName =
+  if isCrossCity
+    then
+      [CrossCity OneWayOnDemandStaticOffer destinationTravelCityName, CrossCity OneWayRideOtp destinationTravelCityName]
+        <> [CrossCity OneWayOnDemandDynamicOffer destinationTravelCityName | not isScheduled]
+    else [InterCity OneWayOnDemandStaticOffer destinationTravelCityName, InterCity OneWayRideOtp destinationTravelCityName]
 
 getDriverIdFromIdentifier :: DRL.DriverIdentifier -> Flow (Id DP.Person)
 getDriverIdFromIdentifier driverInfo =
