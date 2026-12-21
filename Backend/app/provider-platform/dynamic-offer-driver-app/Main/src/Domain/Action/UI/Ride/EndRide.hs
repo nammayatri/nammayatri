@@ -777,7 +777,7 @@ computeTrackedDistanceFare mode handle@ServiceHandle {..} booking updRide tripEn
         pickupDropOutsideOfThreshold
           || isJust updRide.estimatedTollCharges
           || updRide.driverDeviatedToTollRoute == Just True
-          || (updRide.driverDeviatedFromRoute == Just True && (RD.mkRecomputeConfig thresholdConfig).cfgRecomputeIfPickupDropNotOutsideOfThreshold)
+          || updRide.driverDeviatedFromRoute == Just True
           || shouldRectifyDistantPointsSnapToRoadFailure
   mbDrivenSoFar <-
     if mode == PreviewMode && endRideWouldSnapGps && not distanceCalculationFailedSoFar
