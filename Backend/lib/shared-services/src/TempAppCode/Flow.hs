@@ -38,7 +38,7 @@ mkGlobalFailureKey cfg = cfg.limitKeyPrefix <> "global-failures"
 nextCode :: (MonadFlow m, Redis.HedisFlow m r) => TempAppCodeCfg -> m Text
 nextCode cfg = case cfg.codeStrategy of
   Guid -> generateGUID
-  NumericCounter modulus -> show . (`mod` modulus) <$> Redis.incr cfg.counterKey
+  NumericCounter modulus -> show . (`mod` modulus) <$> Redis.incr Redis.ApproxCounter cfg.counterKey
   RandomCode len -> liftIO $ randomCode len
 
 -- | Crockford base32: no I, L, O or U, so a code is easy to read back and type. 32 symbols divide
@@ -57,7 +57,7 @@ generateTempAppCode ::
   m TempAppCodeRes
 generateTempAppCode cfg personId = do
   let limitKey = mkGenerateLimitKey cfg personId
-  attempts <- Redis.incr limitKey
+  attempts <- Redis.incr Redis.ApproxCounter limitKey
   when (attempts > toInteger cfg.maxAttempts) $ throwError $ InvalidRequest "Too many attempts"
   Redis.expire limitKey cfg.attemptWindowSeconds
   code <- nextCode cfg
@@ -75,7 +75,7 @@ redeemTempAppCode cfg code = do
   globalFailures :: Maybe Integer <- Redis.get globalFailureKey
   when (fromMaybe 0 globalFailures >= toInteger cfg.globalFailureLimit) $ throwError $ InvalidRequest "Too many attempts"
   let limitKey = mkLimitKey cfg code
-  attempts <- Redis.incr limitKey
+  attempts <- Redis.incr Redis.ApproxCounter limitKey
   when (attempts > toInteger cfg.maxAttempts) $ throwError $ InvalidRequest "Too many attempts"
   Redis.expire limitKey cfg.attemptWindowSeconds
   let codeKey = mkCodeKey cfg code
@@ -86,7 +86,7 @@ redeemTempAppCode cfg code = do
       | not value.consumeOnRead -> pure (Just value.personId)
       | otherwise -> do
         let claimKey = codeKey <> ":claimed"
-        claim <- Redis.incr claimKey
+        claim <- Redis.incr Redis.StrictCounter claimKey
         Redis.expire claimKey cfg.ttlSeconds
         if claim == 1
           then do
@@ -94,7 +94,7 @@ redeemTempAppCode cfg code = do
             pure (Just value.personId)
           else pure Nothing
   when (isNothing mbPersonId) $ do
-    failures <- Redis.incr globalFailureKey
+    failures <- Redis.incr Redis.ApproxCounter globalFailureKey
     -- Expiry is set only when the window opens; resetting it on every failure would let a steady
     -- trickle of genuine mistakes keep the counter alive until it locks everyone out.
     when (failures == 1) $ Redis.expire globalFailureKey cfg.globalFailureWindowSeconds

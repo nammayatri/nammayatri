@@ -121,7 +121,7 @@ incrementRiderStatToday personId event count = Redis.withCrossAppRedis $ do
   today <- Time.utctDay <$> getCurrentTime
   let key = mkRiderStatsFieldKey personId.getId today event
       ttl = retentionDays * 86400
-  newCount <- Redis.incrby key count
+  newCount <- Redis.incrby Redis.ApproxCounter key count
   when (newCount == count) $
     Redis.expire key ttl
 

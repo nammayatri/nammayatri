@@ -58,7 +58,7 @@ import qualified Domain.Types.Role as DRole
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Id
-import Kernel.Types.TryException (withTryCatch)
+import Kernel.Types.TryException (TryException, withTryCatch)
 
 cacheTtl :: Hedis.ExpirationTime
 cacheTtl = 600
@@ -125,20 +125,20 @@ readVersion key =
       pure Nothing
 
 -- | Call after writing the rows: everything cached about these people is retired.
-bumpPersons :: Hedis.HedisFlow m r => [Id DP.Person] -> m ()
+bumpPersons :: (Hedis.HedisFlow m r, TryException m) => [Id DP.Person] -> m ()
 bumpPersons personIds = forM_ (nub personIds) $ bump . personVersionKey
 
 -- | Call after writing a role: every cached role is retired.
-bumpRoles :: Hedis.HedisFlow m r => m ()
+bumpRoles :: (Hedis.HedisFlow m r, TryException m) => m ()
 bumpRoles = bump rolesVersionKey
 
 -- | Call after writing a merchant: every cached merchant is retired.
-bumpMerchants :: Hedis.HedisFlow m r => m ()
+bumpMerchants :: (Hedis.HedisFlow m r, TryException m) => m ()
 bumpMerchants = bump merchantsVersionKey
 
-bump :: Hedis.HedisFlow m r => Text -> m ()
+bump :: (Hedis.HedisFlow m r, TryException m) => Text -> m ()
 bump key = Hedis.withCrossAppRedis $ do
-  void $ Hedis.incr key
+  void $ Hedis.incr Hedis.StrictCounter key
   Hedis.expire key versionTtl
 
 personPrefix :: Integer -> Id DP.Person -> Text

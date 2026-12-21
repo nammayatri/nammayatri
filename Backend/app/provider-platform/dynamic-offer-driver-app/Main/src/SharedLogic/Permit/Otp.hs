@@ -62,7 +62,7 @@ sha256Hex = show . hashText
 limitHits :: (CacheFlow m r) => Text -> Int -> Int -> m ()
 limitHits key maxHits windowSeconds = do
   let redisKey = "permit:hits:" <> key
-  hits <- Redis.incr redisKey
+  hits <- Redis.incr Redis.ApproxCounter redisKey
   when (hits == 1) $ Redis.expire redisKey windowSeconds
   when (hits > fromIntegral maxHits) $ throwError $ InvalidRequest "Too many attempts. Try again in a few minutes."
 
@@ -78,7 +78,7 @@ checkOtp :: (CacheFlow m r, MonadFlow m) => OtpSlot -> Text -> Text -> m ()
 checkOtp slot otpContext code = do
   unless (isOtpCode code) $ throwError $ InvalidRequest "Enter the 4-digit code from the SMS."
   (stored :: StoredOtp) <- Redis.safeGet (otpKey slot) >>= fromMaybeM (InvalidRequest "OTP has expired. Request a new one.")
-  attempts <- Redis.incr (attemptsKey slot)
+  attempts <- Redis.incr Redis.ApproxCounter (attemptsKey slot)
   when (attempts == 1) $ Redis.expire (attemptsKey slot) otpTtlSeconds
   when (attempts > fromIntegral maxOtpAttempts) $ throwError $ InvalidRequest "Too many wrong OTP entries. Request a new one."
   unless (stored.context == otpContext) $ throwError $ InvalidRequest "The application changed after the OTP was sent. Request a new one."

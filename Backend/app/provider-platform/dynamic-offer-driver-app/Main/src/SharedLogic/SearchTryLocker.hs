@@ -50,7 +50,7 @@ lockSearchTry ::
   Id SearchTry ->
   m Bool
 lockSearchTry searchTryId = do
-  k <- (<= 1) <$> Hedis.incr (mkCancelledKey' searchTryId)
+  k <- (<= 1) <$> Hedis.incr Hedis.StrictCounter (mkCancelledKey' searchTryId)
   when k $ Hedis.expire (mkCancelledKey' searchTryId) 5
   return k
 
@@ -58,7 +58,7 @@ unlockSearchTry ::
   CacheFlow m r =>
   Id SearchTry ->
   m ()
-unlockSearchTry searchTryId = void $ Hedis.decr (mkCancelledKey' searchTryId)
+unlockSearchTry searchTryId = void $ Hedis.decr Hedis.StrictCounter (mkCancelledKey' searchTryId)
 
 whenSearchTryCancellable ::
   CacheFlow m r =>

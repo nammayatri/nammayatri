@@ -1077,7 +1077,7 @@ takeRrReceivedStatsSyncDelta driverId delta = do
   -- Pending buffer INCR/EXPIRE/drain are primary-only (same dual-INCR trap as ij:bm counters).
   pending <-
     if delta > 0
-      then Hedis.withCrossAppRedis $ Hedis.incrby key (fromIntegral delta)
+      then Hedis.withCrossAppRedis $ Hedis.incrby Hedis.ApproxCounter key (fromIntegral delta)
       else do
         mbPending <- Hedis.withCrossAppRedis (Hedis.get key)
         pure $ fromMaybe (0 :: Integer) mbPending
@@ -1103,7 +1103,7 @@ takeRrReceivedStatsSyncDelta driverId delta = do
           mbLatest <- Hedis.withCrossAppRedis (Hedis.get key)
           let n = fromMaybe (0 :: Integer) mbLatest
           when (n > 0) $
-            void $ Hedis.withCrossAppRedis $ Hedis.incrby key (negate n)
+            void $ Hedis.withCrossAppRedis $ Hedis.incrby Hedis.ApproxCounter key (negate n)
           pure $
             if n > 0
               then Just (fromIntegral n)

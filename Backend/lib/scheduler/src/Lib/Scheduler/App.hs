@@ -25,7 +25,7 @@ import Kernel.Prelude hiding (mask, throwIO)
 import Kernel.Randomizer
 import Kernel.Storage.Beam.SystemConfigs
 import Kernel.Storage.Esqueleto.Config (prepareEsqDBEnv)
-import Kernel.Storage.Hedis (connectHedis, connectHedisCluster, connectHedisClusterClouds, disconnectHedis)
+import Kernel.Storage.Hedis (connectHedisCluster, connectHedisClusterClouds, connectHedisMigrationSecondary, disconnectHedis)
 import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Storage.InMem as IM
 import Kernel.Streaming.Kafka.Producer.Types
@@ -81,8 +81,8 @@ runSchedulerServiceWith waiMiddleware s@SchedulerConfig {..} jobInfoMap jobRetry
   coreMetrics <- Metrics.registerCoreMetricsContainer
   kafkaProducerTools <- buildKafkaProducerTools kafkaProducerCfg secondaryKafkaProducerCfg
   let kafkaProducerForART = Just kafkaProducerTools
-  hedisEnv <- connectHedis hedisCfg (\k -> hedisPrefix <> ":" <> k)
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg (\k -> hedisPrefix <> ":" <> k)
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg (\k -> hedisPrefix <> ":" <> k)
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg (\k -> hedisPrefix <> ":" <> k)
   hedisNonCriticalClusterEnv <-
     if cutOffHedisCluster
       then pure hedisNonCriticalEnv

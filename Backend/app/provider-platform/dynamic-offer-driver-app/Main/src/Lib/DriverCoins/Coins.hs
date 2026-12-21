@@ -732,7 +732,7 @@ incrementValidRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.
 incrementValidRideCount driverId expirationPeriod incrementValue = do
   validRideCountKeyExists <- getValidRideCountByDriverIdKey driverId
   case validRideCountKeyExists of
-    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkValidRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkValidRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
     Nothing -> setValidRideCountByDriverIdKey driverId expirationPeriod incrementValue
 
 mkCoinAccumulationByDriverIdKey :: Id DP.Person -> Text -> Text
@@ -820,7 +820,7 @@ getCoinAccumulationByDriverIdKey driverId currentDate =
 
 setCoinAccumulationByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Text -> Int -> Int -> m ()
 setCoinAccumulationByDriverIdKey driverId currentDate count expirationPeriod = do
-  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkCoinAccumulationByDriverIdKey driverId currentDate) (fromIntegral count)
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkCoinAccumulationByDriverIdKey driverId currentDate) (fromIntegral count)
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkCoinAccumulationByDriverIdKey driverId currentDate) expirationPeriod
 
 mkValidRideCountByDriverIdKey :: Id DP.Person -> Text
@@ -841,13 +841,13 @@ getValidRideCountByDriverIdWindowKey driverId windowKey =
 
 setValidRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
 setValidRideCountByDriverIdKey driverId expirationPeriod count = do
-  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkValidRideCountByDriverIdKey driverId) (fromIntegral count)
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkValidRideCountByDriverIdKey driverId) (fromIntegral count)
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkValidRideCountByDriverIdKey driverId) expirationPeriod
 
 setValidRideCountByDriverIdWindowKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
 setValidRideCountByDriverIdWindowKey driverId windowKey expirationPeriod count = do
   let key = mkValidRideCountByDriverIdWindowKey driverId windowKey
-  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby key (fromIntegral count)
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key (fromIntegral count)
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire key expirationPeriod
 
 incrementValidRideCountInWindow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
@@ -857,7 +857,7 @@ incrementValidRideCountInWindow driverId windowKey expirationPeriod incrementVal
     Just _ ->
       void $
         Hedis.runInMasterCloudRedisCellWithCrossAppRedis $
-          Hedis.incrby (mkValidRideCountByDriverIdWindowKey driverId windowKey) (fromIntegral incrementValue)
+          Hedis.incrby Hedis.StrictCounter (mkValidRideCountByDriverIdWindowKey driverId windowKey) (fromIntegral incrementValue)
     Nothing -> setValidRideCountByDriverIdWindowKey driverId windowKey expirationPeriod incrementValue
 
 mkOTPValidRideCountByDriverIdKey :: Id DP.Person -> Text
@@ -876,20 +876,20 @@ getOTPValidRideCountByDriverIdWindowKey driverId windowKey =
 
 setOTPValidRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
 setOTPValidRideCountByDriverIdKey driverId expirationPeriod count = do
-  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkOTPValidRideCountByDriverIdKey driverId) (fromIntegral count)
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkOTPValidRideCountByDriverIdKey driverId) (fromIntegral count)
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkOTPValidRideCountByDriverIdKey driverId) expirationPeriod
 
 setOTPValidRideCountByDriverIdWindowKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
 setOTPValidRideCountByDriverIdWindowKey driverId windowKey expirationPeriod count = do
   let key = mkOTPValidRideCountByDriverIdWindowKey driverId windowKey
-  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby key (fromIntegral count)
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key (fromIntegral count)
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire key expirationPeriod
 
 incrementOTPValidRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
 incrementOTPValidRideCount driverId expirationPeriod incrementValue = do
   otpValidRideCountKeyExists <- getOTPValidRideCountByDriverIdKey driverId
   case otpValidRideCountKeyExists of
-    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkOTPValidRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkOTPValidRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
     Nothing -> setOTPValidRideCountByDriverIdKey driverId expirationPeriod incrementValue
 
 mkSpotRideCountByDriverIdKey :: Id DP.Person -> Text
@@ -900,14 +900,14 @@ getSpotRideCountByDriverIdKey driverId = Hedis.runInMasterCloudRedisCellWithCros
 
 setSpotRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
 setSpotRideCountByDriverIdKey driverId expirationPeriod count = do
-  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkSpotRideCountByDriverIdKey driverId) (fromIntegral count)
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkSpotRideCountByDriverIdKey driverId) (fromIntegral count)
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkSpotRideCountByDriverIdKey driverId) expirationPeriod
 
 incrementSpotRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
 incrementSpotRideCount driverId expirationPeriod incrementValue = do
   spotRideCountKeyExists <- getSpotRideCountByDriverIdKey driverId
   case spotRideCountKeyExists of
-    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkSpotRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkSpotRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
     Nothing -> setSpotRideCountByDriverIdKey driverId expirationPeriod incrementValue
 
 incrementOTPValidRideCountInWindow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
@@ -917,7 +917,7 @@ incrementOTPValidRideCountInWindow driverId windowKey expirationPeriod increment
     Just _ ->
       void $
         Hedis.runInMasterCloudRedisCellWithCrossAppRedis $
-          Hedis.incrby (mkOTPValidRideCountByDriverIdWindowKey driverId windowKey) (fromIntegral incrementValue)
+          Hedis.incrby Hedis.StrictCounter (mkOTPValidRideCountByDriverIdWindowKey driverId windowKey) (fromIntegral incrementValue)
     Nothing -> setOTPValidRideCountByDriverIdWindowKey driverId windowKey expirationPeriod incrementValue
 
 -- | Scoped valid-ride counters (vehicle variant / pickup special location / drop
@@ -943,9 +943,9 @@ incrementScopedValidRideCount tripCategoryType driverId scopeSuffix expirationPe
   let key = mkScopedValidRideCountKey tripCategoryType driverId scopeSuffix
   keyExists <- getScopedValidRideCount tripCategoryType driverId scopeSuffix
   case keyExists of
-    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby key (fromIntegral incrementValue)
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key (fromIntegral incrementValue)
     Nothing -> do
-      void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby key (fromIntegral incrementValue)
+      void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key (fromIntegral incrementValue)
       Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire key expirationPeriod
 
 -- | Increment all scoped valid-ride counters for one completed ride:
@@ -992,7 +992,7 @@ getCohortValidRideCount driverId tripCategoryType metricWindow =
 safeIncrBy :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> Integer -> Id DP.Person -> Seconds -> m ()
 safeIncrBy key value driverId timeDiffFromUtc = do
   _ <- getCoinsByDriverId driverId timeDiffFromUtc
-  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby key value
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key value
 
 mkMetroRideCountByDriverIdKey :: Id DP.Person -> DCT.MetroRideType -> Text
 mkMetroRideCountByDriverIdKey driverId metroRideType = "DriverMetroRideCount:DriverId:" <> driverId.getId <> ":MetroRideType:" <> show metroRideType
@@ -1002,14 +1002,14 @@ getMetroRideCountByDriverIdKey driverId metroRideType = Hedis.runInMasterCloudRe
 
 setMetroRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> DCT.MetroRideType -> Int -> Int -> m ()
 setMetroRideCountByDriverIdKey driverId metroRideType expirationPeriod count = do
-  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkMetroRideCountByDriverIdKey driverId metroRideType) (fromIntegral count)
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkMetroRideCountByDriverIdKey driverId metroRideType) (fromIntegral count)
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkMetroRideCountByDriverIdKey driverId metroRideType) expirationPeriod
 
 incrementMetroRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> DCT.MetroRideType -> Int -> Int -> m ()
 incrementMetroRideCount driverId metroRideType expirationPeriod incrementValue = do
   metroRideCountKeyExists <- getMetroRideCountByDriverIdKey driverId metroRideType
   case metroRideCountKeyExists of
-    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby (mkMetroRideCountByDriverIdKey driverId metroRideType) (fromIntegral incrementValue)
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkMetroRideCountByDriverIdKey driverId metroRideType) (fromIntegral incrementValue)
     Nothing -> setMetroRideCountByDriverIdKey driverId metroRideType expirationPeriod incrementValue
 
 -- | UTC instant used to decide whether a ride falls inside a coin-config timeBound.

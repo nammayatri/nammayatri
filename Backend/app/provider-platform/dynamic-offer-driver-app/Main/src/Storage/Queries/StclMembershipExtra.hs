@@ -63,8 +63,8 @@ atomicIncrCounts ::
   Int ->
   m (Int, Int, Int)
 atomicIncrCounts numberOfShares = do
-  newAppCount <- fromIntegral <$> Redis.incr stclApplicationCountKey
-  newShareEnd <- fromIntegral <$> Redis.incrby stclShareEndCountKey (fromIntegral numberOfShares)
+  newAppCount <- fromIntegral <$> Redis.incr Redis.StrictCounter stclApplicationCountKey
+  newShareEnd <- fromIntegral <$> Redis.incrby Redis.StrictCounter stclShareEndCountKey (fromIntegral numberOfShares)
   let newShareStart = newShareEnd - numberOfShares + 1
   pure (newAppCount, newShareStart, newShareEnd)
 
