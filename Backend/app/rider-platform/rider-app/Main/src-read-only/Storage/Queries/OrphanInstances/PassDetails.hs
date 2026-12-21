@@ -7,7 +7,6 @@ import qualified Data.Aeson
 import qualified Domain.Types.PassDetails
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
-import qualified Kernel.External.Encryption
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import Kernel.Types.Error
@@ -20,7 +19,7 @@ instance FromTType' Beam.PassDetails Domain.Types.PassDetails.PassDetails where
     pure $
       Just
         Domain.Types.PassDetails.PassDetails
-          { aadharNo = EncryptedHashed <$> (Encrypted <$> aadharNoEncrypted) <*> aadharNoHash,
+          { aadharNo = (EncryptedHashed . Encrypted <$> aadharNoEncrypted) <*> aadharNoHash,
             academicYearEnd = academicYearEnd,
             academicYearStart = academicYearStart,
             address = (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< address,
@@ -29,7 +28,7 @@ instance FromTType' Beam.PassDetails Domain.Types.PassDetails.PassDetails where
             createdAt = createdAt,
             department = department,
             gender = gender,
-            guardianMobileNumber = EncryptedHashed <$> (Encrypted <$> guardianMobileNumberEncrypted) <*> guardianMobileNumberHash,
+            guardianMobileNumber = (EncryptedHashed . Encrypted <$> guardianMobileNumberEncrypted) <*> guardianMobileNumberHash,
             guardianName = guardianName,
             id = Kernel.Types.Id.Id id,
             idCardPicture = Kernel.Types.Id.Id <$> idCardPicture,
@@ -55,8 +54,8 @@ instance FromTType' Beam.PassDetails Domain.Types.PassDetails.PassDetails where
 instance ToTType' Beam.PassDetails Domain.Types.PassDetails.PassDetails where
   toTType' (Domain.Types.PassDetails.PassDetails {..}) = do
     Beam.PassDetailsT
-      { Beam.aadharNoEncrypted = aadharNo <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.aadharNoHash = aadharNo <&> Kernel.External.Encryption.hash,
+      { Beam.aadharNoEncrypted = aadharNo <&> unEncrypted . encrypted,
+        Beam.aadharNoHash = aadharNo <&> hash,
         Beam.academicYearEnd = academicYearEnd,
         Beam.academicYearStart = academicYearStart,
         Beam.address = Kernel.Prelude.toJSON <$> address,
@@ -65,8 +64,8 @@ instance ToTType' Beam.PassDetails Domain.Types.PassDetails.PassDetails where
         Beam.createdAt = createdAt,
         Beam.department = department,
         Beam.gender = gender,
-        Beam.guardianMobileNumberEncrypted = guardianMobileNumber <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.guardianMobileNumberHash = guardianMobileNumber <&> Kernel.External.Encryption.hash,
+        Beam.guardianMobileNumberEncrypted = guardianMobileNumber <&> unEncrypted . encrypted,
+        Beam.guardianMobileNumberHash = guardianMobileNumber <&> hash,
         Beam.guardianName = guardianName,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.idCardPicture = Kernel.Types.Id.getId <$> idCardPicture,

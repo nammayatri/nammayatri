@@ -67,17 +67,9 @@ PermitApplication:
         field: createdAt
         order: desc
 
-  beamFields:
-    qrToken:
-      qrTokenEncrypted: Maybe Text
-      qrTokenHash: Maybe DbHash
-
-  fromTType:
-    qrToken: EncryptedHashed <$> (Encrypted <$> qrTokenEncrypted) <*> qrTokenHash|E
-
-  toTType:
-    qrTokenEncrypted: (qrToken <&> unEncrypted . (.encrypted))|E
-    qrTokenHash: (qrToken <&> (.hash))|E
+  sqlType:
+    qrTokenEncrypted: text # avoid unnecessary migration
+    qrTokenHash: text # avoid unnecessary migration
 
   extraOperations:
     - EXTRA_QUERY_FILE
