@@ -484,6 +484,7 @@ isDriverOnlyConfigType = \case
   RideFeedbackConfig -> True
   FleetConfig -> True
   RideEditChargeConfig -> True
+  FinanceAccountConfig -> True
   GoHomeConfig -> True
   LeaderBoardConfig -> True
   ReminderConfig -> True
