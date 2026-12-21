@@ -38,13 +38,10 @@ where
 
 import qualified Control.Monad as CM
 import Data.Aeson as A
-import qualified Data.Aeson.Key as A
-import qualified Data.Aeson.KeyMap as KM
 import Data.Aeson.Types as A
 import qualified Data.Hashable as DH
 import qualified Data.List as DL
 import qualified Data.Map.Strict as Map
-import qualified Data.Text as T
 import qualified Domain.Types as DVST
 import qualified Domain.Types.Common as DriverInfo
 import Domain.Types.DriverPoolConfig
@@ -59,7 +56,6 @@ import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.TransporterConfig as DTC
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Lib.Utils (pushToKafka)
-import qualified Kernel.External.Maps as EMaps
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import qualified Kernel.Storage.ClickhouseV2 as CHV2
 import qualified Kernel.Storage.Hedis as Redis
@@ -75,7 +71,6 @@ import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPool.Config as Reexport
 import qualified SharedLogic.DriverIdleTime as DriverIdleTime
 import SharedLogic.DriverPool
-import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
 import SharedLogic.DriverPool.DriverPoolData (checkRequestCount)
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
@@ -229,50 +224,15 @@ getFleetPoolingPriorities mOCityId transporterCfg drivers = do
 -- pluggable dimension over the driver's own self-selected preferences.
 mkDriverPreferenceChecks :: DSR.SearchRequest -> DriverPoolWithActualDistResult -> [PreferenceCheck]
 mkDriverPreferenceChecks searchReq driver =
-  [rideDistanceCheck, petModeCheck, areaCheck]
+  driverPreferenceChecks searchReq driver.tripDistance $
+    DriverPreferences
+      { driverTags = dpr.driverTags,
+        minRideDistance = dpr.minRideDistance,
+        maxRideDistance = dpr.maxRideDistance,
+        isPetModeEnabled = dpr.isPetModeEnabled
+      }
   where
     dpr = driver.driverPoolResult
-    rideDistanceCheck =
-      binaryCheck
-        (AreaPref.isDistancePreferenceEnabledJson dpr.driverTags && (isJust dpr.minRideDistance || isJust dpr.maxRideDistance))
-        ( case driver.tripDistance of
-            Nothing -> True -- ride distance unknown yet, don't penalize
-            Just rideDistance -> maybe True (rideDistance >=) dpr.minRideDistance && maybe True (rideDistance <=) dpr.maxRideDistance
-        )
-    petModeCheck =
-      -- Only relevant when this search is itself a pet ride; an ordinary ride never
-      -- counts against (or for) a driver's pet-mode setting.
-      binaryCheck searchReq.isPetRide dpr.isPetModeEnabled
-    -- Area preference is stored as tags on driverTags (see
-    -- SharedLogic.DriverPool.AreaPreference), not a dedicated typed field, so this
-    -- reads the raw tag object directly. Matched against the ride's DROP location
-    -- only -- pickup is deliberately not considered (product decision).
-    areaCheck
-      | not (AreaPref.isAreaPreferenceEnabledJson dpr.driverTags) = notApplicable
-      | otherwise = withWeight 2.0 $ case dpr.driverTags of
-        A.Object tagsObj
-          | Just radiusValue <- lookupTagValue AreaPref.areaPreferenceRadiusTagName tagsObj,
-            Just (center, radius) <- AreaPref.parseRadiusTagValue radiusValue ->
-            case EMaps.getCoordinates <$> searchReq.toLocation of
-              Nothing -> notApplicable
-              Just dropPoint -> binaryCheck True (AreaPref.matchesRadius center radius dropPoint)
-          | hasAnyCellTag tagsObj ->
-            case searchReq.toLocGeohash of
-              Nothing -> notApplicable
-              Just dropGeohash -> binaryCheck True (KM.member (A.fromText (AreaPref.areaPreferenceCellTagName dropGeohash)) tagsObj)
-        _ -> notApplicable
-    hasAnyCellTag tagsObj = any (T.isPrefixOf AreaPref.areaPreferenceCellTagPrefix . A.toText) (KM.keys tagsObj)
-    -- convertTags turns an '&'-joined tag value into a JSON array of strings
-    -- (one element per '&' part), so the radius tag's value round-trips as
-    -- ["lat","lon","radiusMeters"] rather than a single string.
-    lookupTagValue name tagsObj = do
-      v <- KM.lookup (A.fromText name) tagsObj
-      case v of
-        A.Array arr -> do
-          parts <- traverse (\case A.String t -> Just t; _ -> Nothing) (toList arr)
-          pure (T.intercalate "&" parts)
-        A.String t -> Just t
-        _ -> Nothing
 
 makeTaggedDriverPool ::
   ( CacheFlow m r,
