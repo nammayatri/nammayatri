@@ -10,6 +10,7 @@ where
 import qualified API.Types.UI.OnePass
 import qualified Control.Lens
 import qualified Data.Maybe
+import qualified Data.Text
 import qualified Domain.Action.UI.OnePass
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
@@ -26,7 +27,13 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  (TokenAuth :> "onePass" :> "purses" :> Get '[JSON] [API.Types.UI.OnePass.OnePassPurseAPIEntity]) :<|> TokenAuth :> "onePass"
+  ( TokenAuth :> "onePass" :> "purses" :> QueryParam "deviceId" Data.Text.Text :> QueryParam "imeiNumber" Data.Text.Text
+      :> Get
+           '[JSON]
+           [API.Types.UI.OnePass.OnePassPurseAPIEntity]
+  )
+    :<|> TokenAuth
+    :> "onePass"
     :> Capture
          "purchasedPassId"
          (Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass)
@@ -67,8 +74,14 @@ type API =
 handler :: Environment.FlowServer API
 handler = getOnePassPurses :<|> getOnePass :<|> getOnePassSavedJourneys :<|> postOnePassSavedJourneys :<|> postOnePassBook
 
-getOnePassPurses :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler [API.Types.UI.OnePass.OnePassPurseAPIEntity]
-getOnePassPurses auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OnePass.getOnePassPurses (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
+getOnePassPurses ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Prelude.Maybe Data.Text.Text ->
+  Kernel.Prelude.Maybe Data.Text.Text ->
+  Environment.FlowHandler [API.Types.UI.OnePass.OnePassPurseAPIEntity]
+getOnePassPurses auth deviceId imeiNumber = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.OnePass.getOnePassPurses (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) deviceId imeiNumber
 
 getOnePass ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

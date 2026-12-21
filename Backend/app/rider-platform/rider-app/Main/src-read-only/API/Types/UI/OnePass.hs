@@ -49,7 +49,9 @@ data OnePassLegReq = OnePassLegReq
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data OnePassMultiLegBookReq = OnePassMultiLegBookReq
-  { legs :: [OnePassLegReq],
+  { deviceId :: Data.Maybe.Maybe Data.Text.Text,
+    imeiNumber :: Data.Maybe.Maybe Data.Text.Text,
+    legs :: [OnePassLegReq],
     platformType :: Data.Maybe.Maybe Domain.Types.IntegratedBPPConfig.PlatformType,
     purchasedPassPaymentId :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment
   }
@@ -62,6 +64,8 @@ data OnePassMultiLegBookResp = OnePassMultiLegBookResp {bookings :: [API.Types.U
 
 data OnePassPurseAPIEntity = OnePassPurseAPIEntity
   { availablePoints :: Kernel.Types.Common.HighPrecMoney,
+    deviceMismatch :: Kernel.Prelude.Bool,
+    deviceSwitchAllowed :: Kernel.Prelude.Bool,
     expiryDate :: Data.Time.Calendar.Day,
     grantedPoints :: Kernel.Types.Common.HighPrecMoney,
     purchasedPassId :: Kernel.Types.Id.Id Domain.Types.PurchasedPass.PurchasedPass,
@@ -80,6 +84,7 @@ data OnePassRefusalReason
   | PassNotUsable
   | LegNotServiceable
   | BookingFailed
+  | DeviceMismatch
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
