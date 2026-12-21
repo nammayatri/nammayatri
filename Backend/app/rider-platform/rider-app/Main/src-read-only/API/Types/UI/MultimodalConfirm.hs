@@ -8,6 +8,7 @@ import Data.Aeson
 import qualified Data.Aeson
 import qualified Data.Int
 import Data.OpenApi (ToSchema)
+import qualified Data.Time
 import qualified Domain.Types.BookingUpdateRequest
 import qualified Domain.Types.Estimate
 import qualified Domain.Types.FRFSQuote
@@ -417,9 +418,11 @@ data RouteServiceabilityReq = RouteServiceabilityReq
   { allowClusteredStops :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowUpcomingTrips :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     destinationStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    includeZeroAvailableSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     journeyId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     latLong :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
     routeCodes :: Kernel.Prelude.Maybe [RouteCodesWithLeg],
+    selectedDates :: Kernel.Prelude.Maybe [Data.Time.Day],
     serviceTier :: Kernel.Prelude.Maybe BecknV2.FRFS.Enums.ServiceTierType,
     sourceStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     timestamp :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
@@ -430,6 +433,7 @@ data RouteServiceabilityReq = RouteServiceabilityReq
 
 data RouteServiceabilityResp = RouteServiceabilityResp
   { alternateRouteCodes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    availableDates :: Kernel.Prelude.Maybe [Data.Time.Day],
     effectiveStops :: Kernel.Prelude.Maybe EffectiveStops,
     legs :: [LegRouteWithLiveVehicle],
     pickEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool

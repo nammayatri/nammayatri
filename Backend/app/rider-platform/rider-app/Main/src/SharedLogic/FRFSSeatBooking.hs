@@ -8,14 +8,12 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Database.Redis as RawRedis
 import qualified Domain.Types.Seat as Seat
-import qualified Domain.Types.SeatLayout as SeatLayout
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, logInfo, logWarning)
+import Kernel.Utils.Common (MonadFlow, logInfo, logWarning)
 import qualified Lib.JourneyModule.Utils as JMU
 import qualified SharedLogic.FRFSSeatBooking.Lua as Lua
-import qualified Storage.Queries.Seat as QSeat
 
 data SeatHoldMeta = SeatHoldMeta
   { tripId :: Text,
@@ -232,9 +230,8 @@ isBitSet bs i =
       bitIdx = 7 - (i `mod` 8)
    in byteIdx < BS.length bs && testBit (BS.index bs byteIdx) bitIdx
 
-getAvailableSeatCount :: (MonadFlow m, Redis.HedisFlow m r, EsqDBFlow m r, CacheFlow m r) => Id SeatLayout.SeatLayout -> Text -> Int -> Int -> m Int
-getAvailableSeatCount seatLayoutId tripId fromIdx toIdx = do
-  seats <- QSeat.findAllByLayoutId seatLayoutId
+getAvailableSeatCount :: (MonadFlow m, Redis.HedisFlow m r) => [Seat.Seat] -> Text -> Int -> Int -> m Int
+getAvailableSeatCount seats tripId fromIdx toIdx = do
   seatsWithStatus <- getTripAvailability tripId fromIdx toIdx seats
   let validSeats =
         filter
