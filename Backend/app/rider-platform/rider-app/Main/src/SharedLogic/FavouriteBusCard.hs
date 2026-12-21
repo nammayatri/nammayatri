@@ -37,7 +37,7 @@ where
 
 import BecknV2.FRFS.Enums (ServiceTierType)
 import Data.Aeson (Options (..), defaultOptions)
-import Data.List (elemIndex, nubBy, sortOn)
+import Data.List (elemIndex, nubBy, sort, sortOn)
 import qualified Data.Text as T
 import Data.Time (addUTCTime, defaultTimeLocale, formatTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
@@ -97,7 +97,7 @@ mkCardState live scheduledBuses
   | otherwise = CardState NONE []
 
 visibleKey :: CardState -> (CardMode, [(Text, Maybe Integer, Maybe Integer)])
-visibleKey state = (state.mode, [(b.vehicleNumber, minutes <$> b.etaSeconds, b.arrivalUnix) | b <- state.buses])
+visibleKey state = (state.mode, sort [(b.vehicleNumber, minutes <$> b.etaSeconds, b.arrivalUnix) | b <- state.buses])
   where
     minutes secs = max 0 ((secs + 30) `div` 60)
 
