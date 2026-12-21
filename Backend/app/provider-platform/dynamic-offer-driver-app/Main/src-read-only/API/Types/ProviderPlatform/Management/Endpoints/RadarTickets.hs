@@ -45,9 +45,6 @@ data RadarCreateTicketByUserReq = RadarCreateTicketByUserReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets RadarCreateTicketByUserReq where
-  hideSecrets = Kernel.Prelude.identity
-
 data RadarCreateTicketReq = RadarCreateTicketReq
   { category :: Kernel.Prelude.Text,
     subCategory :: Kernel.Prelude.Text,
@@ -81,6 +78,9 @@ data RadarKV = RadarKV {key :: Kernel.Prelude.Text, value :: Kernel.Prelude.Text
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets RadarKV where
+  hideSecrets = Kernel.Prelude.identity
+
 data RadarMessage = RadarMessage
   { id :: Kernel.Prelude.Text,
     from :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -94,9 +94,6 @@ data RadarMessage = RadarMessage
 data RadarReplyByUserReq = RadarReplyByUserReq {body :: Kernel.Prelude.Text, senderEmail :: Kernel.Prelude.Text, senderName :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RadarReplyByUserReq where
-  hideSecrets = Kernel.Prelude.identity
 
 data RadarReplyReq = RadarReplyReq {body :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -179,9 +176,6 @@ instance Kernel.Types.HideSecrets.HideSecrets RadarUpdateStatusReq where
 data RadarUploadReq = RadarUploadReq {fileBase64 :: Kernel.Prelude.Text, mimeType :: Kernel.Prelude.Text, fileName :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RadarUploadReq where
-  hideSecrets = Kernel.Prelude.identity
 
 data RadarUploadRes = RadarUploadRes {fileId :: Kernel.Prelude.Text}
   deriving stock (Generic)

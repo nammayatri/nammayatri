@@ -31,6 +31,9 @@ data DepotAssign = DepotAssign {id :: Kernel.Types.Id.Id Domain.Types.PassOrgani
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets DepotAssign where
+  hideSecrets = Kernel.Prelude.identity
+
 data GetOrganizationResp = GetOrganizationResp
   { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     depotId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -85,6 +88,9 @@ data PassDetailsVerification = PassDetailsVerification
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets PassDetailsVerification where
+  hideSecrets = Kernel.Prelude.identity
 
 data PassOrganizationUpdateReq = PassOrganizationUpdateReq
   { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

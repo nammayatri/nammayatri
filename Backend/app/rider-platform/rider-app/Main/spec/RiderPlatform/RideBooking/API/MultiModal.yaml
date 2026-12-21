@@ -138,7 +138,6 @@ types:
     variables: Maybe [(Kernel.Prelude.Text, Kernel.Prelude.Text)]
     channel: MediaChannel
     destination: Text
-    derive: "'HideSecrets"
   CustomerCommentReq:
     body: Text
   CustomerCommentsResp:

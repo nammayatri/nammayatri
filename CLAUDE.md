@@ -85,6 +85,7 @@ Full architecture: `docs/backend/01-architecture-overview.md`
 - Generator also creates stub files in `src/Domain/Action/UI/` for business logic
 - Use camelCase for endpoint paths, full module paths for imports
 - Common auto-imported types: `Text`, `Maybe`, `Int`, `Bool`, `Id`, `UTCTime`, `HighPrecMoney`, `Currency`
+- An `enum` line longer than 300 characters is a list, one constructor per line (`- Name` or `- Name: Type`). `Id`, `Maybe` and `NonEmpty` in a payload are parenthesized: `UploadProfile: (Id Image)`. A shorter enum can stay one comma-separated string.
 
 Full DSL reference: `docs/backend/07-namma-dsl.md`
 

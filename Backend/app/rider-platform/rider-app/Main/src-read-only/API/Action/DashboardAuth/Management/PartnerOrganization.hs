@@ -13,7 +13,7 @@ import qualified Domain.Action.Dashboard.PartnerOrganization
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
@@ -27,19 +27,19 @@ type API = "partnerOrganization" :> (GetPartnerOrganizationList :<|> GetPartnerO
 
 type GetPartnerOrganizationList =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/PARTNER_ORGANIZATION/GET_PARTNER_ORGANIZATION_LIST"
     :> API.Types.RiderPlatform.Management.PartnerOrganization.GetPartnerOrganizationList
 
 type GetPartnerOrganizationOfferEnrollmentConfig =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/PARTNER_ORGANIZATION/GET_PARTNER_ORGANIZATION_OFFER_ENROLLMENT_CONFIG"
     :> API.Types.RiderPlatform.Management.PartnerOrganization.GetPartnerOrganizationOfferEnrollmentConfig
 
 type PostPartnerOrganizationOfferEnrollmentConfig =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/PARTNER_ORGANIZATION/POST_PARTNER_ORGANIZATION_OFFER_ENROLLMENT_CONFIG"
     :> API.Types.RiderPlatform.Management.PartnerOrganization.PostPartnerOrganizationOfferEnrollmentConfig
 

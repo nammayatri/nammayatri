@@ -10,6 +10,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.ServantMultipart
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import Servant
 
@@ -25,8 +26,14 @@ newtype ReferralLinkPasswordUpdateAPIReq = ReferralLinkPasswordUpdateAPIReq {ref
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ReferralLinkPasswordUpdateAPITReq
+  = ReferralLinkPasswordUpdateAPITReq
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets ReferralLinkPasswordUpdateAPIReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets ReferralLinkPasswordUpdateAPIReq = ReferralLinkPasswordUpdateAPITReq
+  hideSecrets _ = ReferralLinkPasswordUpdateAPITReq
 
 newtype ReferralLinkReq = ReferralLinkReq {file :: Kernel.Prelude.FilePath}
   deriving stock (Generic)

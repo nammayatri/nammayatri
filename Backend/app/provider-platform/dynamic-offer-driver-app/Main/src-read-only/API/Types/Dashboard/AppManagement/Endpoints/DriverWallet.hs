@@ -135,7 +135,11 @@ type GetDriverWalletWalletLedgerHistory =
          '[JSON]
          API.Types.UI.DriverWallet.WalletLedgerEntriesResponse
 
-type GetDriverWalletBankAccounts = "bankAccounts" :> QueryParam "accountId" Kernel.Prelude.Text :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] BankAccountListResponse
+type GetDriverWalletBankAccounts =
+  "bankAccounts" :> QueryParam "accountId" Kernel.Prelude.Text :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
+    :> Get
+         '[JSON]
+         BankAccountListResponse
 
 data DriverWalletUserActionType
   = GET_DRIVER_WALLET_WALLET_BALANCE

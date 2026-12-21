@@ -20,11 +20,17 @@ data EntityInfoAPIEntity = EntityInfoAPIEntity {questionId :: Kernel.Prelude.Tex
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets EntityInfoAPIEntity where
+  hideSecrets = Kernel.Prelude.identity
+
 data EntityType
   = DRIVER
   | RC
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets EntityType where
+  hideSecrets = Kernel.Prelude.identity
 
 data UpdateEntityInfoReq = UpdateEntityInfoReq {entityType :: EntityType, entityId :: Kernel.Prelude.Text, newInfo :: [EntityInfoAPIEntity]}
   deriving stock (Generic)

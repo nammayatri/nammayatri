@@ -226,6 +226,7 @@ let defaultConfigs =
         { _sqlTypeMapper = sqlMapper
         , _extraDefaultFields = extraDefaultFields
         , _cacheFlowType = None Text
+        , _extraPiiFieldNames = [] : List Text
         }
       , _defaultTypeImportMapper = defaultTypeImportMapper
       , _generate =

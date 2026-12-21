@@ -4,6 +4,9 @@ imports:
 module: Registration
 apiPrefix: operator
 
+hideSecretsMapping:
+  - OperatorRegisterReq: OperatorRegisterTReq
+
 apis:
   - POST:
       endpoint: /register

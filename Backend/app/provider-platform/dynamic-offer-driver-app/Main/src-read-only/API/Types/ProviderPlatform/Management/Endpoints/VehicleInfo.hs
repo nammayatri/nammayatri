@@ -31,6 +31,9 @@ data VehicleInfoPostData = VehicleInfoPostData {questionId :: Kernel.Prelude.Tex
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets VehicleInfoPostData where
+  hideSecrets = Kernel.Prelude.identity
+
 type GetVehicleInfoList = Capture "rcNo" Kernel.Prelude.Text :> "list" :> Get '[JSON] VehicleExtraInformation
 
 type PostVehicleInfoUpdate = "update" :> ReqBody '[JSON] UpdateVehicleInfoReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess

@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -19,6 +20,7 @@ import qualified Kernel.External.Verification.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
@@ -80,6 +82,9 @@ data DocumentDetailReq = DocumentDetailReq
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets DocumentDetailReq where
+  hideSecrets = Kernel.Prelude.identity
+
 data DriverInfo = DriverInfo
   { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
     firstName :: Kernel.Prelude.Text,
@@ -138,6 +143,9 @@ data EntityType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets EntityType where
+  hideSecrets = Kernel.Prelude.identity
+
 data FilteredOperatorAnalyticsRes = FilteredOperatorAnalyticsRes
   { activeDriver :: Kernel.Prelude.Int,
     driverEnabled :: Kernel.Prelude.Int,
@@ -170,6 +178,9 @@ data InspectionResponseItem = InspectionResponseItem
 data InspectionResponseItemReq = InspectionResponseItemReq {answer :: Kernel.Prelude.Text, mediaFileId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, question :: Kernel.Prelude.Text, questionId :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets InspectionResponseItemReq where
+  hideSecrets = Kernel.Prelude.identity
 
 data OperationHub = OperationHub
   { address :: Kernel.Prelude.Text,
@@ -220,6 +231,9 @@ data RequestStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets RequestStatus where
+  hideSecrets = Kernel.Prelude.identity
+
 data RequestType
   = ONBOARDING_INSPECTION
   | REGULAR_INSPECTION
@@ -227,6 +241,9 @@ data RequestType
   | DRIVER_REGULAR_INSPECTION
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets RequestType where
+  hideSecrets = Kernel.Prelude.identity
 
 data RespondHubRequest = RespondHubRequest
   { operationHubRequestId :: Kernel.Prelude.Text,
@@ -310,8 +327,13 @@ data VerifyOperatorJoiningOtpReq = VerifyOperatorJoiningOtpReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data VerifyOperatorJoiningOtpTReq = VerifyOperatorJoiningOtpTReq {mobileCountryCode :: Kernel.Prelude.Text, otp :: Kernel.Prelude.Text, deviceToken :: Kernel.Prelude.Maybe Kernel.External.Notification.FCM.Types.FCMRecipientToken}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets VerifyOperatorJoiningOtpReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets VerifyOperatorJoiningOtpReq = VerifyOperatorJoiningOtpTReq
+  hideSecrets (VerifyOperatorJoiningOtpReq {..}) = (VerifyOperatorJoiningOtpTReq {..})
 
 type GetDriverOperatorFetchHubRequests =
   "operator" :> "fetch" :> "hubRequests" :> QueryParam "mbFrom" Kernel.Prelude.UTCTime :> QueryParam "mbTo" Kernel.Prelude.UTCTime

@@ -228,6 +228,7 @@ in  { _output = outputPath
       , _extraDefaultFields = extraDefaultFields
       , _defaultCachedQueryKeyPrefix = "driverOffer"
       , _cacheFlowType = None Text
+      , _extraPiiFieldNames = [] : List Text
       }
     , _defaultImports = defaultImports
     , _defaultTypeImportMapper = defaultTypeImportMapper

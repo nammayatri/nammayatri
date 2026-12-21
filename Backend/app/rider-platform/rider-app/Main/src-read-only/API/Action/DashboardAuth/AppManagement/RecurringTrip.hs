@@ -15,7 +15,7 @@ import qualified "this" Domain.Types.PassOrganization
 import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.RecurringTrip
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
@@ -30,25 +30,25 @@ type API = "recurringTrip" :> (GetRecurringTripList :<|> GetRecurringTripMapPoin
 
 type GetRecurringTripList =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/RECURRING_TRIP/GET_RECURRING_TRIP_LIST"
     :> API.Types.Dashboard.AppManagement.RecurringTrip.GetRecurringTripList
 
 type GetRecurringTripMapPoints =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/RECURRING_TRIP/GET_RECURRING_TRIP_MAP_POINTS"
     :> API.Types.Dashboard.AppManagement.RecurringTrip.GetRecurringTripMapPoints
 
 type GetRecurringTripRequests =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/RECURRING_TRIP/GET_RECURRING_TRIP_REQUESTS"
     :> API.Types.Dashboard.AppManagement.RecurringTrip.GetRecurringTripRequests
 
 type PostRecurringTripRequestsReview =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/RECURRING_TRIP/POST_RECURRING_TRIP_REQUESTS_REVIEW"
     :> API.Types.Dashboard.AppManagement.RecurringTrip.PostRecurringTripRequestsReview
 

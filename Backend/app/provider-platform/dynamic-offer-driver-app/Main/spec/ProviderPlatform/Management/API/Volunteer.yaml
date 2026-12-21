@@ -38,7 +38,6 @@ types:
     - vendorId: Text
     - isActive: Maybe Bool
     - personId: Text
-    - derive: "'HideSecrets"
   CreateVolunteerRes:
     - volunteerId: Text
   VolunteerListRes:
@@ -50,5 +49,4 @@ types:
     - isActive: Maybe Bool
   UpdateVolunteerReq:
     - isActive: Maybe Bool
-    - derive: "'HideSecrets"
 

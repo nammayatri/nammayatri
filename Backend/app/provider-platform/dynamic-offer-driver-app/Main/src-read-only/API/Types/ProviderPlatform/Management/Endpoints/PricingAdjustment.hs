@@ -56,6 +56,9 @@ data PricingAdjustmentMode
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PricingAdjustmentMode where
+  hideSecrets = Kernel.Prelude.identity
+
 data PricingAdjustmentPreviewReq = PricingAdjustmentPreviewReq
   { vehicleServiceTier :: Dashboard.Common.ServiceTierType,
     baseFareScalePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -117,6 +120,9 @@ data PricingAdjustmentStatus
   | EXPIRED
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets PricingAdjustmentStatus where
+  hideSecrets = Kernel.Prelude.identity
 
 data PricingAdjustmentStatusReq = PricingAdjustmentStatusReq {status :: PricingAdjustmentStatus}
   deriving stock (Generic)

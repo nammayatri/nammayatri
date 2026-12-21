@@ -87,6 +87,9 @@ data TranslationUpsertEntry = TranslationUpsertEntry
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets TranslationUpsertEntry where
+  hideSecrets = Kernel.Prelude.identity
+
 data TranslationUpsertFailure = TranslationUpsertFailure
   { key :: Kernel.Prelude.Text,
     language :: Kernel.External.Types.Language,

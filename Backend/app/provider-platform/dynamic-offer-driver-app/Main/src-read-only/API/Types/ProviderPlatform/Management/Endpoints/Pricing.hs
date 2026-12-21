@@ -156,6 +156,9 @@ data PricingSurgeRow = PricingSurgeRow
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PricingSurgeRow where
+  hideSecrets = Kernel.Prelude.identity
+
 data PricingSurgeSignals = PricingSurgeSignals
   { qar :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     supplyDemandRatio :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -167,6 +170,9 @@ data PricingSurgeSignals = PricingSurgeSignals
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PricingSurgeSignals where
+  hideSecrets = Kernel.Prelude.identity
+
 data PricingSurgeStatus
   = DRAFT
   | SHADOW
@@ -174,6 +180,9 @@ data PricingSurgeStatus
   | ARCHIVED
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets PricingSurgeStatus where
+  hideSecrets = Kernel.Prelude.identity
 
 data PricingSurgeStatusReq = PricingSurgeStatusReq {status :: PricingSurgeStatus}
   deriving stock (Generic)

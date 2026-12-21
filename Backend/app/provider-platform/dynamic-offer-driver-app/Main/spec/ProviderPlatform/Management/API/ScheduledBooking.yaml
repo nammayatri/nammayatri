@@ -230,7 +230,6 @@ types:
 
   OpsNoteReq:
     - content: Text
-    - derive: "'HideSecrets"
 
   NearbyDriversRes:
     - radiusKm: Double
@@ -279,7 +278,6 @@ types:
   AssignDriverReq:
     - driverId: Id Driver
     - clientId: Maybe Text
-    - derive: "'HideSecrets"
 
   LocationAPIEntity:
     - lat: Double

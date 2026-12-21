@@ -49,6 +49,7 @@ module SharedLogic.CorporateShuttle.Sessions
 where
 
 import qualified API.Types.Dashboard.AppManagement.CorporateShuttle as ShuttleAPI
+import qualified API.Types.Dashboard.AppManagement.CorporateShuttle as ShuttleRideChangesReq (ShuttleRideChangesReq (..))
 import qualified Codec.Archive.Zip as Zip
 import Control.Applicative ((<|>))
 import qualified Data.ByteString.Base64 as B64
@@ -4646,16 +4647,16 @@ replanSessionRides merchantShortId opCity req = do
             aboardSent = Set.fromList [t.personId | t <- rows, t.status == DShuttleTrip.CONFIRMED, maybe False onSent t.routeId]
             ofSent keepSent r =
               r
-                { ShuttleAPI.absent = filter ((== keepSent) . (`Set.member` aboardSent)) r.absent,
-                  ShuttleAPI.reschedules = filter (\x -> timeOnSent x.routeCode x.tripId == keepSent) r.reschedules,
-                  ShuttleAPI.placements = filter ((== keepSent) . onSent . (.routeCode)) r.placements,
-                  ShuttleAPI.crew = filter ((== keepSent) . onSent . (.routeCode)) r.crew,
-                  ShuttleAPI.cancellations = filter ((== keepSent) . onSent . (.routeCode)) r.cancellations,
-                  ShuttleAPI.vehicles = filter ((== keepSent) . onSent . (.routeCode)) <$> r.vehicles,
-                  ShuttleAPI.routes = filter ((== keepSent) . onSent . (.routeCode)) <$> r.routes,
-                  ShuttleAPI.restores = filter ((== keepSent) . sentBefore) <$> r.restores,
-                  ShuttleAPI.noShow = if keepSent then [] else r.noShow,
-                  ShuttleAPI.offDays = if keepSent then [] else r.offDays
+                { ShuttleRideChangesReq.absent = filter ((== keepSent) . (`Set.member` aboardSent)) r.absent,
+                  ShuttleRideChangesReq.reschedules = filter (\x -> timeOnSent x.routeCode x.tripId == keepSent) r.reschedules,
+                  ShuttleRideChangesReq.placements = filter ((== keepSent) . onSent . (.routeCode)) r.placements,
+                  ShuttleRideChangesReq.crew = filter ((== keepSent) . onSent . (.routeCode)) r.crew,
+                  ShuttleRideChangesReq.cancellations = filter ((== keepSent) . onSent . (.routeCode)) r.cancellations,
+                  ShuttleRideChangesReq.vehicles = filter ((== keepSent) . onSent . (.routeCode)) <$> r.vehicles,
+                  ShuttleRideChangesReq.routes = filter ((== keepSent) . onSent . (.routeCode)) <$> r.routes,
+                  ShuttleRideChangesReq.restores = filter ((== keepSent) . sentBefore) <$> r.restores,
+                  ShuttleRideChangesReq.noShow = if keepSent then [] else r.noShow,
+                  ShuttleRideChangesReq.offDays = if keepSent then [] else r.offDays
                 }
             (sentReq, openReq) = (ofSent True req, ofSent False req)
             hasChanges r = not (null r.absent && null r.noShow && null r.reschedules && null r.placements && null r.crew && null r.cancellations && null r.offDays && null (fromMaybe [] r.vehicles) && null (fromMaybe [] r.routes) && null (fromMaybe [] r.restores))

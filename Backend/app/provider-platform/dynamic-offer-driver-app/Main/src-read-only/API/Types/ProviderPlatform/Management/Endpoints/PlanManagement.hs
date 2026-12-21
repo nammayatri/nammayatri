@@ -112,11 +112,17 @@ data PlanBasedOnEntity
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PlanBasedOnEntity where
+  hideSecrets = Kernel.Prelude.identity
+
 data PlanBillingType
   = PREPAID
   | POSTPAID
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets PlanBillingType where
+  hideSecrets = Kernel.Prelude.identity
 
 data PlanFrequency
   = DAILY
@@ -126,11 +132,17 @@ data PlanFrequency
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PlanFrequency where
+  hideSecrets = Kernel.Prelude.identity
+
 data PlanPaymentMode
   = MANUAL
   | AUTOPAY
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets PlanPaymentMode where
+  hideSecrets = Kernel.Prelude.identity
 
 data PlanTranslationAPIEntity = PlanTranslationAPIEntity {planId :: Kernel.Prelude.Text, language :: Kernel.External.Types.Language, name :: Kernel.Prelude.Text, description :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -142,9 +154,15 @@ data PlanType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PlanType where
+  hideSecrets = Kernel.Prelude.identity
+
 data ServiceTierRideSubscriptionAPIEntity = ServiceTierRideSubscriptionAPIEntity {serviceTier :: Kernel.Prelude.Text, serviceTierName :: Kernel.Prelude.Maybe Kernel.Prelude.Text, amount :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ServiceTierRideSubscriptionAPIEntity where
+  hideSecrets = Kernel.Prelude.identity
 
 type PostPlanManagementCreate = "create" :> ReqBody '[JSON] CreatePlanReq :> Post '[JSON] CreatePlanResp
 

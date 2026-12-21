@@ -21,4 +21,4 @@ types:
     - routeCode: Text
     - driverMobileNumber: Text
     - driverMobileCountryCode: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [driverMobileNumber]

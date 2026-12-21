@@ -24,7 +24,7 @@ import qualified "this" Domain.Types.TicketPlace
 import qualified "this" Domain.Types.TicketService
 import qualified Domain.Types.TicketSubPlace
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortOn)
 import qualified "shared-services" IssueManagement.Common.UI.Issue
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude

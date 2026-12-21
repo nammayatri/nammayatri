@@ -234,7 +234,6 @@ types:
     # Filled by provider-dashboard from the logged-in admin; ignored if sent by the client
     - uploadedByName: Maybe Text
     - files: "[TdsFileInput]"
-    - derive: "'HideSecrets"
   TdsFileUpload:
     - fileId: Text
     - fileName: Text
@@ -294,7 +293,6 @@ types:
   TdsConfirmReq:
     # Filled by provider-dashboard from the logged-in admin; ignored if sent by the client
     - confirmedByName: Maybe Text
-    - derive: "'HideSecrets"
   TdsRecordItem:
     - recordId: Text
     - personId: Maybe Text
@@ -354,4 +352,4 @@ types:
     - email: Maybe Text
     # Also save the address as the person's email
     - saveToProfile: Bool
-    - derive: "'HideSecrets"
+    - hideSecrets: [email]

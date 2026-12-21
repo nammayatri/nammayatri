@@ -49,7 +49,6 @@ types:
     - isMandatory: Bool
     - enabled: Maybe Bool
     - metadata: Maybe Text
-    - derive: "'HideSecrets"
 
   PolicyCreateResp:
     - id: Text
@@ -63,7 +62,6 @@ types:
     - isMandatory: Maybe Bool
     - enabled: Maybe Bool
     - metadata: Maybe Text
-    - derive: "'HideSecrets"
 
   PolicyDocumentMgmtResp:
     - id: Text

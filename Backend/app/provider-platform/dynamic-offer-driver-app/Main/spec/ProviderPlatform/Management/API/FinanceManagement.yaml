@@ -39,6 +39,12 @@ importPackageOverrides:
 
 module: FinanceManagement
 
+hideSecretsMapping:
+  - SubmitLedgerAdjustmentReq: SubmitLedgerAdjustmentTReq
+  - TdsReimbursementRequestSubmitReq: TdsReimbursementRequestSubmitTReq
+  - ReconciliationTriggerReq: ReconciliationTriggerReq
+  - TdsReimbursementRejectReq: TdsReimbursementRejectReq
+
 apis:
   # ----- Subscription Purchase -----
   - GET: # SubscriptionPurchaseListAPI
@@ -743,7 +749,6 @@ types:
     - documentFileExtension: Maybe Text
   LedgerAdjustmentRejectReq:
     - rejectionReason: Text
-    - derive: "'HideSecrets"
   LedgerAdjustmentListRes:
     - summary: Summary
     - adjustmentRequests: [LedgerAdjustmentItem]

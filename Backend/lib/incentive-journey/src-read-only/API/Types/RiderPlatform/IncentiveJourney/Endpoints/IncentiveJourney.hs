@@ -39,6 +39,9 @@ data CampaignUserLinkType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets CampaignUserLinkType where
+  hideSecrets = Kernel.Prelude.identity
+
 data CohortJourneyMappingListItem = CohortJourneyMappingListItem
   { cohortJourneyMappingId :: Kernel.Types.Id.Id Dashboard.Common.CohortJourneyMapping,
     merchantId :: Kernel.Prelude.Text,
@@ -255,6 +258,9 @@ data IncentiveJourneyType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets IncentiveJourneyType where
+  hideSecrets = Kernel.Prelude.identity
+
 data JourneyMilestoneStatus
   = NotStarted
   | InProgress
@@ -274,6 +280,9 @@ data MilestoneAreaType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MilestoneAreaType where
+  hideSecrets = Kernel.Prelude.identity
+
 data MilestoneConditionOperator
   = GTE
   | GT
@@ -282,6 +291,9 @@ data MilestoneConditionOperator
   | LT
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets MilestoneConditionOperator where
+  hideSecrets = Kernel.Prelude.identity
 
 data MilestoneConditionType
   = RideCompleted
@@ -296,6 +308,9 @@ data MilestoneConditionType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MilestoneConditionType where
+  hideSecrets = Kernel.Prelude.identity
+
 data MilestoneRewardType
   = Coins
   | Cash
@@ -307,6 +322,9 @@ data MilestoneRewardType
   | NetOffEarnings
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets MilestoneRewardType where
+  hideSecrets = Kernel.Prelude.identity
 
 data OptInIncentiveJourneyReq = OptInIncentiveJourneyReq
   { personId :: Kernel.Types.Id.Id Dashboard.Common.Person,
@@ -326,6 +344,9 @@ data OptInPeriod
   | OptInWeekly
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets OptInPeriod where
+  hideSecrets = Kernel.Prelude.identity
 
 data OptInStatus
   = NotRequired
@@ -348,6 +369,9 @@ data RollCohortJourneyMappingRes = RollCohortJourneyMappingRes {cohortJourneyMap
 data SubscriptionWaiveOffConfig = SubscriptionWaiveOffConfig {percentage :: Kernel.Prelude.Int, daysValidFor :: Kernel.Prelude.Int, serviceName :: Kernel.Prelude.Text, waiveOffMode :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets SubscriptionWaiveOffConfig where
+  hideSecrets = Kernel.Prelude.identity
 
 data UnassignUserFromIncentiveJourneyReq = UnassignUserFromIncentiveJourneyReq {personId :: Kernel.Types.Id.Id Dashboard.Common.Person, cohortJourneyMappingId :: Kernel.Types.Id.Id Dashboard.Common.CohortJourneyMapping}
   deriving stock (Generic)

@@ -56,7 +56,6 @@ types:
     - status: FleetOwnerStatus
     - reason: Maybe Text
     - fleetOwnerId: Id Person
-    - derive: "'HideSecrets"
   PersonAPIEntity:
     - id: Id Person
     - firstName: Text

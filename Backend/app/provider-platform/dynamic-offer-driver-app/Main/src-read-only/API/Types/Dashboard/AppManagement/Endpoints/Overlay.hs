@@ -91,9 +91,6 @@ data OverlayItem = OverlayItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets OverlayItem where
-  hideSecrets = Kernel.Prelude.identity
-
 data ScheduleOverlay = ScheduleOverlay
   { scheduleTime :: Kernel.Prelude.TimeOfDay,
     rescheduleInterval :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,

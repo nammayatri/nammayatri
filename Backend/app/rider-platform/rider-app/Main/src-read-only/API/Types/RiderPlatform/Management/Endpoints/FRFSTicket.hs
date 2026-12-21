@@ -88,9 +88,6 @@ data FRFSRouteReq = FRFSRouteReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets FRFSRouteReq where
-  hideSecrets = Kernel.Prelude.identity
-
 data FRFSStageFareAPI = FRFSStageFareAPI
   { amount :: Kernel.Types.Common.HighPrecMoney,
     cessCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
@@ -128,9 +125,6 @@ data FRFSStationReq = FRFSStationReq
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets FRFSStationReq where
-  hideSecrets = Kernel.Prelude.identity
 
 newtype FRFSStatusUpdateReq = FRFSStatusUpdateReq {bookingIds :: [Kernel.Types.Id.Id Dashboard.Common.FRFSTicketBooking]}
   deriving stock (Generic)
