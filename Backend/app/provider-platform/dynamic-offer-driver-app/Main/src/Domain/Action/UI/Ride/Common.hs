@@ -1094,12 +1094,12 @@ pickSlabBy threshold value slabs = do
     slab : _ -> slab
     [] -> NE.head sorted
 
--- | The run's passengers for the driver's ride response: those of a shared-route run assigned or under way, when the
+-- | The run's passengers for the driver's ride response: those of a shared-route run assigned (upcoming included) or under way, when the
 -- caller wants them (the active rides, not the history list). The riders' numbers stay on this side, for the driver's
 -- masked call (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
 runPassengersFor :: Bool -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
 runPassengersFor wanted ride booking
-  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = Just . map withoutNumber <$> fetchSharedRunPassengers ride.id
+  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.UPCOMING, DRide.NEW, DRide.INPROGRESS] = Just . map withoutNumber <$> fetchSharedRunPassengers ride.id
   | otherwise = pure Nothing
   where
     -- rebuilt rather than updated: the field names are shared with OneShotDriverDetails

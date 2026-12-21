@@ -30,6 +30,9 @@ data ClientFeature
   | -- | Navigates rides with the app's in-app navigation (@/navigation/route@), so the drop leg's route is worth
     -- making while the driver waits at pickup.
     IN_APP_NAVIGATION
+  | -- | Shows a shared-route run among the scheduled requests (the Requests tab), so the list includes the runs
+    -- an app that can't show one would otherwise get.
+    SHARED_ROUTE_REQUESTS
   deriving stock (Show, Eq, Ord, Enum, Bounded)
 
 -- | The names in an @x-client-features@ header value, trimmed and without empty or repeated ones.
