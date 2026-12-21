@@ -19,6 +19,7 @@ module SharedLogic.FavouriteBusLive.Types
 where
 
 import qualified Data.Text as T
+import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -61,20 +62,20 @@ data BucketField
   | RunField (Id DSRL.SavedReqLocation)
   deriving (Show, Eq)
 
-routeTag :: Text -> Text -> Text
-routeTag busConfigId routeCode = "{" <> busConfigId <> ":" <> routeCode <> "}"
+routeTag :: Id DIBC.IntegratedBPPConfig -> Text -> Text
+routeTag integratedBppConfigId routeCode = "{" <> integratedBppConfigId.getId <> ":" <> routeCode <> "}"
 
-bucketKey :: Text -> Text -> Text
-bucketKey busConfigId routeCode = "favBus:bucket:" <> routeTag busConfigId routeCode
+bucketKey :: Id DIBC.IntegratedBPPConfig -> Text -> Text
+bucketKey integratedBppConfigId routeCode = "favBus:bucket:" <> routeTag integratedBppConfigId routeCode
 
-routeTickerKey :: Text -> Text -> Text
-routeTickerKey busConfigId routeCode = "favBus:routeTicker:" <> routeTag busConfigId routeCode
+routeTickerKey :: Id DIBC.IntegratedBPPConfig -> Text -> Text
+routeTickerKey integratedBppConfigId routeCode = "favBus:routeTicker:" <> routeTag integratedBppConfigId routeCode
 
-routeLockKey :: Text -> Text -> Text
-routeLockKey busConfigId routeCode = "favBus:routeLock:" <> routeTag busConfigId routeCode
+routeLockKey :: Id DIBC.IntegratedBPPConfig -> Text -> Text
+routeLockKey integratedBppConfigId routeCode = "favBus:routeLock:" <> routeTag integratedBppConfigId routeCode
 
-riderLockKey :: Text -> Text -> Text -> Text
-riderLockKey busConfigId routeCode reminderId = "favBus:riderLock:" <> routeTag busConfigId routeCode <> ":" <> reminderId
+riderLockKey :: Id DIBC.IntegratedBPPConfig -> Text -> Text -> Text
+riderLockKey integratedBppConfigId routeCode reminderId = "favBus:riderLock:" <> routeTag integratedBppConfigId routeCode <> ":" <> reminderId
 
 runSuffix :: Text
 runSuffix = ":run"
