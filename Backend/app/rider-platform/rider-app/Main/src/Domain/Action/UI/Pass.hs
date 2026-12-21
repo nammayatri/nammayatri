@@ -22,6 +22,7 @@ module Domain.Action.UI.Pass
     fetchPassPhotoFromS3,
     postMultimodalPassUpdateProfilePictureUtil,
     buildPurchasedPassAPIEntity,
+    deviceStatusFor,
     postMultimodalPassSetPrefSrcAndDest,
     postMultimodalPassUploadProfilePictureV1,
     listPassCatalog,
@@ -165,6 +166,14 @@ getMaxSwitchCount passTypeId = do
 
 defaultDashboardDeviceId :: Text
 defaultDashboardDeviceId = "dashboard-default-device-id"
+
+-- | (deviceMismatch, deviceSwitchAllowed) for a purchased pass against the calling device. Shared by
+-- every caller that reports or enforces the device lock, so they can't drift from each other.
+deviceStatusFor :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe Text -> DPurchasedPass.PurchasedPass -> m (Bool, Bool)
+deviceStatusFor mbDeviceId purchasedPass = do
+  maxSwitchCount <- getMaxSwitchCount purchasedPass.passTypeId
+  let deviceMismatch = maybe False (\deviceId -> purchasedPass.deviceId /= deviceId && purchasedPass.deviceId /= defaultDashboardDeviceId) mbDeviceId
+  pure (deviceMismatch, purchasedPass.deviceSwitchCount < maxSwitchCount)
 
 getMultimodalPassAvailablePasses ::
   ( ( Kernel.Prelude.Maybe (Id.Id DP.Person),
@@ -1198,7 +1207,7 @@ buildPurchasedPassAPIEntity ::
   DPurchasedPass.PurchasedPass ->
   m PassAPI.PurchasedPassAPIEntity
 buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = do
-  let deviceMismatch = maybe False (\deviceId -> purchasedPass.deviceId /= deviceId && purchasedPass.deviceId /= defaultDashboardDeviceId) mbDeviceId -- Nothing only for dashboard
+  (deviceMismatch, deviceSwitchAllowed) <- deviceStatusFor mbDeviceId purchasedPass -- mbDeviceId is Nothing only for dashboard
   passType <- B.runInReplica $ QPassType.findById purchasedPass.passTypeId >>= fromMaybeM (PassTypeNotFound purchasedPass.passTypeId.getId)
   passCategory <- getOneConfig (PassCategoryDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, configId = Just passType.passCategoryId.getId}) (Just (maybeToList <$> B.runInReplica (QPassCategory.findById passType.passCategoryId))) >>= fromMaybeM (PassCategoryNotFound passType.passCategoryId.getId)
   futureRenewals <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatusStartDateGreaterThan Nothing Nothing purchasedPass.id DPurchasedPass.PreBooked purchasedPass.endDate
@@ -1251,7 +1260,6 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         activatedAt <- purchasedPass.activatedAt
         pure $ DT.addUTCTime (secondsToNominalDiffTime reUploadWindow) activatedAt
 
-  maxSwitchCount <- getMaxSwitchCount purchasedPass.passTypeId
   mbLastVerified <- QPassVerifyTransaction.findLastVerifiedVehicleNumberByPurchasePassId purchasedPass.id
   let lastVerifiedVehicleNumber = fmap fst mbLastVerified
   let isAutoVerified = (mbLastVerified >>= snd) == Just True
@@ -1275,7 +1283,7 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         status = purchasedPass.status,
         startDate = purchasedPass.startDate,
         deviceMismatch,
-        deviceSwitchAllowed = purchasedPass.deviceSwitchCount < maxSwitchCount,
+        deviceSwitchAllowed,
         profilePicture = purchasedPass.profilePicture <|> person.profilePicture,
         passPhotoMediaId = purchasedPass.passPhotoMediaId,
         daysToExpire = daysToExpire,
