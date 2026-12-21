@@ -47,6 +47,7 @@ import qualified Data.HashMap.Strict as HM
 import Data.List (nubBy)
 import qualified Data.Map as M
 import qualified Data.Text as T
+import Domain.Action.UI.FavouriteBus (refreshLiveTokens)
 import qualified Domain.Action.UI.PersonDefaultEmergencyNumber as DPDEN
 import qualified Domain.Action.UI.PolicyDocument as PolicyDoc
 import qualified Domain.Action.UI.Registration as DR
@@ -547,6 +548,7 @@ updatePerson personId merchantId req mbRnVersion mbBundleVersion mbClientVersion
       Nothing
       Nothing
       cloudType
+  refreshLiveTokens person req.deviceToken req.notificationToken
   whenJust mbNormalizedEmail $ \newEmail ->
     when isEmailChange $
       SSL.unlinkIdentitiesWithOtherEmail personId (Just newEmail)
