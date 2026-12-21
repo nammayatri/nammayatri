@@ -51,6 +51,7 @@ import Lib.Scheduler.Types
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.Beckn.Common as DTS
+import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
 import qualified SharedLogic.Type as SLT
 import Tools.Maps as Google
 
@@ -399,6 +400,39 @@ computePreferenceMatchScore checks =
     clamp01 = max 0.0 . min 1.0
     weightedSum = sum . map (\c -> weight c * clamp01 (satisfaction c))
     roundTo2 x = fromIntegral (round (x * 100) :: Int) / 100
+
+-- | The driver's own self-selected preferences a ride is matched against.
+data DriverPreferences = DriverPreferences
+  { driverTags :: A.Value,
+    minRideDistance :: Maybe Meters,
+    maxRideDistance :: Maybe Meters,
+    isPetModeEnabled :: Bool
+  }
+
+-- | Per-driver preference-match checks for a search. Each entry is one independently
+-- pluggable dimension over the driver's own self-selected preferences.
+driverPreferenceChecks :: DSR.SearchRequest -> Maybe Meters -> DriverPreferences -> [PreferenceCheck]
+driverPreferenceChecks searchRequest mbTripDistance prefs =
+  [rideDistanceCheck, petModeCheck, areaCheck]
+  where
+    rideDistanceCheck =
+      binaryCheck
+        (AreaPref.isDistancePreferenceEnabledJson prefs.driverTags && (isJust prefs.minRideDistance || isJust prefs.maxRideDistance))
+        ( case mbTripDistance of
+            Nothing -> True -- ride distance unknown yet, don't penalize
+            Just rideDistance -> maybe True (rideDistance >=) prefs.minRideDistance && maybe True (rideDistance <=) prefs.maxRideDistance
+        )
+    petModeCheck =
+      -- Only relevant when this search is itself a pet ride; an ordinary ride never
+      -- counts against (or for) a driver's pet-mode setting.
+      binaryCheck searchRequest.isPetRide prefs.isPetModeEnabled
+    -- Area preference is stored as tags on driverTags (see
+    -- SharedLogic.DriverPool.AreaPreference), not a dedicated typed field, so this
+    -- reads the raw tag object directly. Matched against the ride's DROP location
+    -- only -- pickup is deliberately not considered (product decision).
+    areaCheck =
+      maybe notApplicable (withWeight 2.0 . binaryCheck True) $
+        AreaPref.dropAreaMatch prefs.driverTags (Maps.getCoordinates <$> searchRequest.toLocation) searchRequest.toLocGeohash
 
 withJsonDefault :: A.Key -> A.Value -> A.Value -> A.Value
 withJsonDefault k fallback (A.Object o) | not (AKM.member k o) = A.Object (AKM.insert k fallback o)
