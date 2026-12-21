@@ -244,8 +244,8 @@ clearDriverIncentiveConfigHash :: (CacheFlow m r) => Id DMOC.MerchantOperatingCi
 clearDriverIncentiveConfigHash merchantOpCityId mbVehicleCategory =
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $
     case mbVehicleCategory of
-      Just vc -> void $ Hedis.incr (driverIncentiveConfigGenRedisKey merchantOpCityId.getId vc)
-      Nothing -> mapM_ (\vc -> void $ Hedis.incr (driverIncentiveConfigGenRedisKey merchantOpCityId.getId vc)) allVehicleCategories
+      Just vc -> void $ Hedis.incr Hedis.ApproxCounter (driverIncentiveConfigGenRedisKey merchantOpCityId.getId vc)
+      Nothing -> mapM_ (\vc -> void $ Hedis.incr Hedis.ApproxCounter (driverIncentiveConfigGenRedisKey merchantOpCityId.getId vc)) allVehicleCategories
 
 -- | After Person.driverTag update: drop only this driver's cached ETags.
 clearDriverIncentiveConfigHashForDriver :: (CacheFlow m r) => Id DP.Person -> m ()

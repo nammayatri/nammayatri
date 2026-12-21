@@ -202,7 +202,7 @@ setCoinToCashUsedAmount driverFee totalFee = do
   coinAdjustedInSubscriptionKeyExists <- getCoinAdjustedInSubscriptionByDriverIdKey (cast driverFee.driverId)
   let integralTotalFee = double2Int $ realToFrac totalFee
   case coinAdjustedInSubscriptionKeyExists of
-    Just _ -> void $ Hedis.withCrossAppRedis $ Hedis.incrby (mkCoinAdjustedInSubscriptionByDriverIdKey (cast driverFee.driverId)) (fromIntegral integralTotalFee)
+    Just _ -> void $ Hedis.withCrossAppRedis $ Hedis.incrby Hedis.ApproxCounter (mkCoinAdjustedInSubscriptionByDriverIdKey (cast driverFee.driverId)) (fromIntegral integralTotalFee)
     Nothing -> setCoinAdjustedInSubscriptionByDriverIdKey (cast driverFee.driverId) (fromIntegral integralTotalFee)
 
 mkCoinAdjustedInSubscriptionByDriverIdKey :: Id Person -> Text
@@ -219,7 +219,7 @@ delCoinAdjustedInSubscriptionByDriverIdKey driverId = Hedis.withCrossAppRedis $ 
 
 setCoinAdjustedInSubscriptionByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Integer -> m ()
 setCoinAdjustedInSubscriptionByDriverIdKey driverId count = do
-  _ <- Hedis.withCrossAppRedis $ Hedis.incrby (mkCoinAdjustedInSubscriptionByDriverIdKey driverId) count
+  _ <- Hedis.withCrossAppRedis $ Hedis.incrby Hedis.ApproxCounter (mkCoinAdjustedInSubscriptionByDriverIdKey driverId) count
   Hedis.withCrossAppRedis $ Hedis.expire (mkCoinAdjustedInSubscriptionByDriverIdKey driverId) 2592000 -- expire in 30 days
 
 notificationSchedulerKey :: UTCTime -> UTCTime -> Id MOC.MerchantOperatingCity -> ServiceNames -> Text

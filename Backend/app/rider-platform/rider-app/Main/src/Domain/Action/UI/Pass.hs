@@ -518,11 +518,11 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
     getNextPassNumber =
       Hedis.safeGet makeLastPassNumberKey >>= \case
         Just (_ :: Integer) -> do
-          Hedis.incr makeLastPassNumberKey
+          Hedis.incr Hedis.StrictCounter makeLastPassNumberKey
         Nothing -> do
           lastPassNumber <- QPurchasedPass.getLastPassNumber
           cacheLastPassNumber (fromIntegral lastPassNumber)
-          Hedis.incr makeLastPassNumberKey
+          Hedis.incr Hedis.StrictCounter makeLastPassNumberKey
 
     cacheLastPassNumber :: (CacheFlow m r) => Integer -> m ()
     cacheLastPassNumber lastPassNumber = do
@@ -1879,7 +1879,7 @@ reserveStudentPassActivationSlot ::
 reserveStudentPassActivationSlot purchasedPass mbPassDetails istTime = do
   let countKey = mkPassRouteActivationCountKey purchasedPass.personId purchasedPass.passTypeId
       activationLimit = studentPassActivationLimit mbPassDetails
-  newCount <- Hedis.incr countKey
+  newCount <- Hedis.incr Hedis.ApproxCounter countKey
   let istOffset = 19800 :: NominalDiffTime
       tomorrowMidnightIST = DT.UTCTime (DT.addDays 1 (DT.utctDay istTime)) 0
       tomorrowMidnightUTC = DT.addUTCTime (negate istOffset) tomorrowMidnightIST
@@ -1887,7 +1887,7 @@ reserveStudentPassActivationSlot purchasedPass mbPassDetails istTime = do
   let secsUntilMidnight = max 1 (round (DT.diffUTCTime tomorrowMidnightUTC now) :: Int)
   void $ Hedis.expire countKey secsUntilMidnight
   when (newCount > fromIntegral activationLimit) $ do
-    void $ Hedis.decr countKey
+    void $ Hedis.decr Hedis.ApproxCounter countKey
     throwError (InvalidRequest "Pass activation limit reached for this pass type")
 
 rollbackStudentPassActivation ::
@@ -1895,7 +1895,7 @@ rollbackStudentPassActivation ::
   Environment.Flow ()
 rollbackStudentPassActivation purchasedPass = do
   let countKey = mkPassRouteActivationCountKey purchasedPass.personId purchasedPass.passTypeId
-  void $ Hedis.decr countKey
+  void $ Hedis.decr Hedis.ApproxCounter countKey
 
 postMultimodalPassSwitchDeviceId ::
   ( ( Maybe (Id.Id DP.Person),

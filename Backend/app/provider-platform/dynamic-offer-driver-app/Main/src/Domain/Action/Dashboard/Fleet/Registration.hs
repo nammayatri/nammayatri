@@ -423,7 +423,7 @@ fleetOwnerVerifyBound otpKeys req = do
   -- counter loses updates under exactly the concurrency a brute-force attempt produces, which is
   -- what the budget exists to stop. Every attempt is counted, including a correct one, so no
   -- branch below can return without having paid for itself.
-  attempts <- Redis.incr attemptsKey
+  attempts <- Redis.incr Redis.ApproxCounter attemptsKey
   -- INCR creates a key with no TTL. Refreshing on every attempt keeps the counter from outliving
   -- its OTP and means a crash between the two commands cannot strand the key permanently.
   Redis.expire attemptsKey expTime
@@ -431,7 +431,7 @@ fleetOwnerVerifyBound otpKeys req = do
     -- Budget exhausted: burn the OTP so it cannot be guessed by requesting a fresh window, and
     -- block the number for a period that doubles with every exhaustion inside the strike window.
     burnOtp
-    strikes <- Redis.incr strikesKey
+    strikes <- Redis.incr Redis.ApproxCounter strikesKey
     Redis.expire strikesKey otpStrikeWindowSeconds
     let blockSeconds = min otpMaxBlockSeconds (otpBaseBlockSeconds * 2 ^ min 10 (fromIntegral strikes - 1 :: Int))
     Redis.setExp blockKey blockSeconds blockSeconds

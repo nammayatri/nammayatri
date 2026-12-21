@@ -300,7 +300,7 @@ processWalletPayouts config jobData = do
         Left (e :: SomeException) -> do
           -- Cursors stay on this page for the retry. Anyone already claimed has their money held,
           -- so the retry cannot pay them twice.
-          failures <- Redis.incr bulkFailuresKey
+          failures <- Redis.incr Redis.ApproxCounter bulkFailuresKey
           Redis.expire bulkFailuresKey 86400
           let retryInSeconds = min 3600 (30 * 2 ^ min 7 (failures - 1)) :: Integer
           logError $

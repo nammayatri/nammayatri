@@ -221,10 +221,10 @@ getActivationsUsedToday driverId localDay =
 claimActivation :: (Redis.HedisFlow m r) => Id person -> DT.Day -> Int -> m (Maybe Int)
 claimActivation driverId localDay dailyLimit = Redis.withCrossAppRedis $ do
   let key = activationCountKey driverId localDay
-  count <- fromIntegral <$> Redis.incr key
+  count <- fromIntegral <$> Redis.incr Redis.ApproxCounter key
   when (count == 1) $ Redis.expire key activationCountTtl
   if count > dailyLimit
-    then Nothing <$ Redis.decr key
+    then Nothing <$ Redis.decr Redis.ApproxCounter key
     else pure (Just count)
 
 startBoost :: (Redis.HedisFlow m r) => Id person -> DT.Day -> Minutes -> UTCTime -> m ()
@@ -248,7 +248,7 @@ settleExpiredBoost driverId localDay = Redis.withCrossAppRedis $ do
           let key = activationCountKey driverId localDay
           used <- fromMaybe 0 <$> Redis.get @Int key
           when (used > 0) $ do
-            void $ Redis.decr key
+            void $ Redis.decr Redis.ApproxCounter key
             logInfo $ "AvailableForRides boost expired unused for driver " <> driverId.getId <> ", activation refunded"
 
 -- | Charge one dispatched search request against the driver's budget, and take the tag
@@ -262,7 +262,7 @@ recordRequestSent ::
 recordRequestSent driverId validity maxRequests = do
   count <- Redis.withCrossAppRedis $ do
     let key = requestCountKey driverId
-    count <- Redis.incr key
+    count <- Redis.incr Redis.ApproxCounter key
     when (count == 1) $ Redis.expire key (sessionTtl validity)
     pure (fromIntegral count :: Int)
   when (count >= maxRequests) $ do
@@ -278,7 +278,7 @@ recordRejection ::
 recordRejection driverId validity maxRejections = do
   streak <- Redis.withCrossAppRedis $ do
     let key = rejectionStreakKey driverId
-    streak <- Redis.incr key
+    streak <- Redis.incr Redis.ApproxCounter key
     when (streak == 1) $ Redis.expire key (validity.getMinutes * 60)
     pure (fromIntegral streak :: Int)
   when (streak >= maxRejections) $ do

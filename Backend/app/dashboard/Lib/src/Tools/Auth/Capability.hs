@@ -106,7 +106,7 @@ currentVersion = fromMaybe 0 <$> Redis.withCrossAppRedis (Redis.get capabilityVe
 
 -- | Drop one person's cached sets — for person_capability grants and denies. Their own role's set is deleted, and
 -- the sets of the roles they hold beside it ('assignedRoleCapabilities') are retired with the person's version.
-invalidatePerson :: Redis.HedisFlow m r => Id DP.Person -> m ()
+invalidatePerson :: (Redis.HedisFlow m r, TryException m) => Id DP.Person -> m ()
 invalidatePerson personId = do
   version <- currentVersion
   Redis.withCrossAppRedis $ Redis.del $ capabilityCacheKey version personId

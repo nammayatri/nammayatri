@@ -119,7 +119,7 @@ getNextSequenceForDate dateStr mbKeySuffix createdAt dbFallback = do
             setExpiry redisKey
 
   -- Now atomically increment and return
-  seqNum <- Hedis.incr redisKey
+  seqNum <- Hedis.incr Hedis.StrictCounter redisKey
   return $ fromIntegral seqNum
   where
     setExpiry key = do

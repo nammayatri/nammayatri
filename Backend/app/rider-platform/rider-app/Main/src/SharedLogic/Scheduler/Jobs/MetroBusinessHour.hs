@@ -136,7 +136,7 @@ handleJobRetry keyPrefix merchantOpCityId maxRetries retryInterval timeDiffFromU
   -- Check if we can retry
   if currentCount < maxRetries
     then do
-      void $ Hedis.incr retryKey
+      void $ Hedis.incr Hedis.ApproxCounter retryKey
       return $ ReSchedule (addUTCTime retryInterval now)
     else return $ ReSchedule nextScheduledTime
 

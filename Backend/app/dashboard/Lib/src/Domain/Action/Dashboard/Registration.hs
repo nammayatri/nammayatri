@@ -725,7 +725,7 @@ verifyMobileLoginOtp person userOtp = do
     else do
       -- Atomic increment so concurrent attempts can't under-count against the per-OTP cap; set the
       -- expiry on the first increment so the counter still lapses with the OTP.
-      attempts <- Redis.incr (make2FALoginOtpAttemptsKey person.id)
+      attempts <- Redis.incr Redis.ApproxCounter (make2FALoginOtpAttemptsKey person.id)
       when (attempts == 1) $ do
         otpTTL <- fromMaybe 900 <$> asks (.twoFaOtpTTLInSecs)
         Redis.expire (make2FALoginOtpAttemptsKey person.id) otpTTL

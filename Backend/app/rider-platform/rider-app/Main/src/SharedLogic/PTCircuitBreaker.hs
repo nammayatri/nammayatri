@@ -178,7 +178,7 @@ tryAcquireCanarySlot ::
   m Bool
 tryAcquireCanarySlot mode apiType mocId maxAllowed windowSeconds = do
   let key = mkCanaryKey mocId mode apiType
-  count <- Hedis.incr key
+  count <- Hedis.incr Hedis.ApproxCounter key
   when (count == 1) $ void $ Hedis.expire key windowSeconds
   return $ count <= fromIntegral maxAllowed
 
@@ -416,7 +416,7 @@ incrementProbeCounter ::
   m Int
 incrementProbeCounter mode apiType mocId windowSeconds = do
   let key = mkProbeCounterKey mocId mode apiType
-  count <- Hedis.incr key
+  count <- Hedis.incr Hedis.ApproxCounter key
   when (count == 1) $ void $ Hedis.expire key windowSeconds
   return $ fromIntegral count
 
