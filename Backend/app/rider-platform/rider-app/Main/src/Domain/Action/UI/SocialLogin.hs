@@ -3,6 +3,7 @@ module Domain.Action.UI.SocialLogin where
 import qualified API.Types.UI.SocialLogin as SL
 import Data.Aeson
 import qualified Data.Text as T
+import Domain.Action.UI.FavouriteBus (refreshLiveTokens)
 import qualified Domain.Action.UI.OpenMeter as DOpenMeter
 import qualified Domain.Action.UI.Registration as PR
 import qualified Domain.Action.UI.SocialLogin.Truecaller as Truecaller
@@ -277,6 +278,7 @@ loggedInWith mbPackage req provider person = do
       -- Blocking a blocked rider again would turn a temporary block into a permanent one.
       unless person.blocked $ PR.blockIfDeviceBlocked person (Just deviceToken)
       PQ.updateDeviceToken (Just deviceToken) person.id
+      refreshLiveTokens person (Just deviceToken) Nothing
   token <- makeOAuthSession person.id.getId person.merchantId.getId person.merchantOperatingCityId.getId
   QR.create token {SR.info = Just provider}
   pure SL.SocialLoginV2Res {status = SL.LOGGED_IN, token = Just token.token, linkToken = Nothing}
