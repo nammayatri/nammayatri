@@ -583,7 +583,7 @@ type instance JobContent 'FavouriteBusCardStart = FavouriteBusCardStartJobData
 
 data FavouriteBusRouteTickJobData = FavouriteBusRouteTickJobData
   { merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    busConfigId :: Text,
+    integratedBppConfigId :: Id DIntegratedBPPConfig.IntegratedBPPConfig,
     routeCode :: Text,
     chainId :: Text
   }
