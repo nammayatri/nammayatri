@@ -34,6 +34,7 @@ import Control.Applicative ((<|>))
 import Data.List (nub, sortOn)
 import qualified Data.Map.Strict as Map
 import Domain.Action.UI.FRFSTicketService (getFrfsBookingStatus, postFrfsSearch)
+import qualified Domain.Action.UI.Pass as DActionPass
 import qualified Domain.Types.FRFSQuote as Fields
 import qualified Domain.Types.FRFSQuoteCategory as Fields
 import Domain.Types.FRFSQuoteCategoryType (FRFSQuoteCategoryType (ADULT))
@@ -173,9 +174,12 @@ getOnePassPurses ::
   ( Maybe (Id.Id DP.Person),
     Id.Id DM.Merchant
   ) ->
+  Maybe Text ->
+  Maybe Text ->
   Environment.Flow [OnePassAPI.OnePassPurseAPIEntity]
-getOnePassPurses (mbCallerPersonId, merchantId) = do
+getOnePassPurses (mbCallerPersonId, merchantId) mbDeviceIdParam mbImeiParam = do
   personId <- mbCallerPersonId & fromMaybeM (PersonNotFound "personId")
+  let mbDeviceId = mbImeiParam <|> mbDeviceIdParam
   terms <- QPurchasedPassPayment.findAllByPersonIdAndStatuses Nothing Nothing personId PassPoints.spendableStatuses
   let ownTerms = [term | term <- terms, term.merchantId == merchantId]
       -- Active before PreBooked, then earliest start: the term the rider can spend today.
@@ -184,15 +188,17 @@ getOnePassPurses (mbCallerPersonId, merchantId) = do
           sortOn (\term -> (if term.status == DPurchasedPass.Active then 0 else 1 :: Int, term.startDate)) $
             [term | term <- ownTerms, term.purchasedPassId == purchasedPassId]
       currentTerms = mapMaybe currentTermOf (nub (map (.purchasedPassId) ownTerms))
-  catMaybes <$> mapConcurrently purseFor currentTerms
+  catMaybes <$> mapConcurrently (purseFor mbDeviceId) currentTerms
   where
     -- Nothing for any pass that is not a purse, which is what makes a pass absent from this list a
     -- reliable "not a One Pass" for the client.
-    purseFor :: DPPP.PurchasedPassPayment -> Environment.Flow (Maybe OnePassAPI.OnePassPurseAPIEntity)
-    purseFor term =
+    purseFor :: Maybe Text -> DPPP.PurchasedPassPayment -> Environment.Flow (Maybe OnePassAPI.OnePassPurseAPIEntity)
+    purseFor mbDeviceId term =
       FRFSPassOverride.pointsConfigForPayment term >>= \case
         Nothing -> pure Nothing
         Just _ -> do
+          purchasedPass <- QPurchasedPass.findById term.purchasedPassId >>= fromMaybeM (PurchasedPassNotFound term.purchasedPassId.getId)
+          (deviceMismatch, deviceSwitchAllowed) <- DActionPass.deviceStatusFor mbDeviceId purchasedPass
           availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable term.merchantId.getId term.personId term.merchantOperatingCityId term.purchasedPassId
           allTerms <- QPurchasedPassPayment.findAllByPurchasedPassId term.purchasedPassId
           pure . Just $
@@ -203,7 +209,9 @@ getOnePassPurses (mbCallerPersonId, merchantId) = do
                 grantedPoints = sum [t.amount | t <- allTerms, PassPoints.isTermGranted t.status],
                 startDate = term.startDate,
                 expiryDate = term.endDate,
-                status = term.status
+                status = term.status,
+                deviceMismatch,
+                deviceSwitchAllowed
               }
 
 -- | A pass's saved journeys, with every distinct stop named once.
@@ -288,35 +296,51 @@ postOnePassBook (mbPersonId, merchantId) req = do
   term <- QPurchasedPassPayment.findByPrimaryKey req.purchasedPassPaymentId >>= fromMaybeM (InvalidRequest $ "Purchased pass not found: " <> req.purchasedPassPaymentId.getId)
   unless (term.personId == personId && term.merchantId == merchantId) $ throwError AccessDenied
   unless (PassPoints.isTermSpendable term.status) $ throwError (InvalidRequest "This pass is not active")
-  passId <- term.passId & fromMaybeM (InvalidRequest "This purchase is not linked to a pass")
-  passRow <- CQPass.findById passId >>= fromMaybeM (InvalidRequest $ "Pass not found: " <> passId.getId)
-  pointsConfig <-
-    (FRFSPassOverride.entryPoints =<<) <$> FRFSPassOverride.entryForPayment term passRow
-      >>= fromMaybeM (InvalidRequest "This pass cannot book a journey")
-  when (null req.legs) $ throwError (InvalidRequest "Pick at least one leg")
-  when (length req.legs > 1 && pointsConfig.allowMultimodal /= Just True) $
-    throwError (InvalidRequest "This pass covers one leg at a time")
-  merchantOperatingCity <- CQMOC.findById term.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist term.merchantOperatingCityId.getId)
+  purchasedPass <- QPurchasedPass.findById term.purchasedPassId >>= fromMaybeM (PurchasedPassNotFound term.purchasedPassId.getId)
+  let mbReqDeviceId = req.imeiNumber <|> req.deviceId
+  (deviceMismatch, deviceSwitchAllowed) <- DActionPass.deviceStatusFor mbReqDeviceId purchasedPass
+  if deviceMismatch
+    then
+      pure $
+        refusal
+          OnePassAPI.DeviceMismatch
+          Nothing
+          Nothing
+          []
+          ( if deviceSwitchAllowed
+              then "This pass is registered to a different device. Switch it to this device before booking."
+              else "This pass is registered to a different device, and the device switch limit has been reached."
+          )
+    else do
+      passId <- term.passId & fromMaybeM (InvalidRequest "This purchase is not linked to a pass")
+      passRow <- CQPass.findById passId >>= fromMaybeM (InvalidRequest $ "Pass not found: " <> passId.getId)
+      pointsConfig <-
+        (FRFSPassOverride.entryPoints =<<) <$> FRFSPassOverride.entryForPayment term passRow
+          >>= fromMaybeM (InvalidRequest "This pass cannot book a journey")
+      when (null req.legs) $ throwError (InvalidRequest "Pick at least one leg")
+      when (length req.legs > 1 && pointsConfig.allowMultimodal /= Just True) $
+        throwError (InvalidRequest "This pass covers one leg at a time")
+      merchantOperatingCity <- CQMOC.findById term.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist term.merchantOperatingCityId.getId)
 
-  let legs = sortOn (.sequenceNumber) req.legs
-      unpriceable = [leg.sequenceNumber | leg <- legs, leg.vehicleType == Spec.BUS, isNothing leg.vehicleNumber, isNothing leg.serviceTier]
-      unsupportedMode = [leg.sequenceNumber | leg <- legs, leg.vehicleType `notElem` pointsConfig.applicableVehicleTypes]
-      overTicketCap = [leg.sequenceNumber | leg <- legs, not (FRFSPassOverride.withinQuantityCap (legQuantity leg) pointsConfig.maxTicketsPerBooking)]
-      -- Answerable from the request and the pass config alone, so a selection this pass can never
-      -- cover is refused before a single transit lookup or reservation.
-      preflight =
-        [ (OnePassAPI.VehicleNumberRequired, unpriceable, "Pick the bus for every bus leg before booking."),
-          (OnePassAPI.PassNotUsable, unsupportedMode, "This pass does not cover one of the selected modes."),
-          (OnePassAPI.TicketCapExceeded, overTicketCap, "This pass covers at most " <> show (fromMaybe 1 pointsConfig.maxTicketsPerBooking) <> " ticket(s) per leg.")
-        ]
-  case find (\(_, legSequenceNumbers, _) -> not (null legSequenceNumbers)) preflight of
-    Just (reason, legSequenceNumbers, message) -> pure $ refusal reason Nothing Nothing legSequenceNumbers message
-    Nothing ->
-      -- One lock for the whole selection, so two devices cannot interleave two selections on one
-      -- purse and both pass their own affordability check.
-      Hedis.whenWithLockRedisAndReturnValue (PassInstantBook.lockKey req.purchasedPassPaymentId) 900 (bookSelection personId merchantOperatingCity passRow pointsConfig term legs) >>= \case
-        Left _ -> pure $ refusal OnePassAPI.PassNotUsable Nothing Nothing [] "Another booking on this pass is still in progress."
-        Right resp -> pure resp
+      let legs = sortOn (.sequenceNumber) req.legs
+          unpriceable = [leg.sequenceNumber | leg <- legs, leg.vehicleType == Spec.BUS, isNothing leg.vehicleNumber, isNothing leg.serviceTier]
+          unsupportedMode = [leg.sequenceNumber | leg <- legs, leg.vehicleType `notElem` pointsConfig.applicableVehicleTypes]
+          overTicketCap = [leg.sequenceNumber | leg <- legs, not (FRFSPassOverride.withinQuantityCap (legQuantity leg) pointsConfig.maxTicketsPerBooking)]
+          -- Answerable from the request and the pass config alone, so a selection this pass can never
+          -- cover is refused before a single transit lookup or reservation.
+          preflight =
+            [ (OnePassAPI.VehicleNumberRequired, unpriceable, "Pick the bus for every bus leg before booking."),
+              (OnePassAPI.PassNotUsable, unsupportedMode, "This pass does not cover one of the selected modes."),
+              (OnePassAPI.TicketCapExceeded, overTicketCap, "This pass covers at most " <> show (fromMaybe 1 pointsConfig.maxTicketsPerBooking) <> " ticket(s) per leg.")
+            ]
+      case find (\(_, legSequenceNumbers, _) -> not (null legSequenceNumbers)) preflight of
+        Just (reason, legSequenceNumbers, message) -> pure $ refusal reason Nothing Nothing legSequenceNumbers message
+        Nothing ->
+          -- One lock for the whole selection, so two devices cannot interleave two selections on one
+          -- purse and both pass their own affordability check.
+          Hedis.whenWithLockRedisAndReturnValue (PassInstantBook.lockKey req.purchasedPassPaymentId) 900 (bookSelection personId merchantOperatingCity passRow pointsConfig term legs) >>= \case
+            Left _ -> pure $ refusal OnePassAPI.PassNotUsable Nothing Nothing [] "Another booking on this pass is still in progress."
+            Right resp -> pure resp
   where
     refusal reason mbAvailable mbRequired legSequenceNumbers message =
       OnePassAPI.OnePassMultiLegBookResp

@@ -68,6 +68,8 @@ types:
     startDate: Day
     expiryDate: Day
     status: StatusType
+    deviceMismatch: Bool
+    deviceSwitchAllowed: Bool
     derive: "Show"
 
   # Request types, so plain Text is correct: TranslatedText never appears on the way in. These
@@ -92,6 +94,8 @@ types:
     purchasedPassPaymentId: Id PurchasedPassPayment
     legs: "[OnePassLegReq]"
     platformType: Maybe PlatformType
+    deviceId: Maybe Text
+    imeiNumber: Maybe Text
 
   OnePassLegReq:
     sequenceNumber: Int
@@ -126,7 +130,7 @@ types:
     derive: "Show"
 
   OnePassRefusalReason:
-    enum: "InsufficientPoints,VehicleNumberRequired,FareCapExceeded,TicketCapExceeded,PassNotUsable,LegNotServiceable,BookingFailed"
+    enum: "InsufficientPoints,VehicleNumberRequired,FareCapExceeded,TicketCapExceeded,PassNotUsable,LegNotServiceable,BookingFailed,DeviceMismatch"
 
 apis:
   # Declared before /onePass/{purchasedPassId}: servant matches alternatives in order, so a literal
@@ -134,6 +138,9 @@ apis:
   - GET:
       endpoint: /onePass/purses
       auth: TokenAuth
+      query:
+        deviceId: Text
+        imeiNumber: Text
       response:
         type: "[OnePassPurseAPIEntity]"
 
