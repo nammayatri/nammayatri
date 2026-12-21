@@ -39,6 +39,7 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Person.API as AP
 import qualified Domain.Types.Person.Type as DPT
 import qualified Domain.Types.Person.Type as SP
+import qualified Domain.Types.RegistrationToken as DReg
 import qualified Domain.Types.Role as DRole
 import qualified Domain.Types.ServerName as DTServer
 import qualified Domain.Types.Transaction as DT
@@ -203,6 +204,19 @@ data ForcePasswordResetSkipped = ForcePasswordResetSkipped
 data ForcePasswordResetRes = ForcePasswordResetRes
   { resetCount :: Int,
     skipped :: [ForcePasswordResetSkipped]
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+newtype CreateApiKeyReq = CreateApiKeyReq
+  { -- | How long the key is valid, from now: 1 to 'maxApiKeyExpiryDays'.
+    expiryDays :: Int
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+-- | The only time the key is shown: it cannot be read back later.
+data CreateApiKeyRes = CreateApiKeyRes
+  { apiKey :: Text,
+    expiresAt :: UTCTime
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -1190,6 +1204,69 @@ changeMobileNumberByAdmin tokenInfo personId req = do
   encMobileNum <- encrypt req.newMobileNumber
   QP.updatePersonMobile personId encMobileNum
   recordAdminActionOnPerson DT.DashboardUserMobileChangeByAdmin tokenInfo personId
+  pure Success
+
+maxApiKeyExpiryDays :: Int
+maxApiKeyExpiryDays = 3650
+
+-- | Two, so a key can be replaced without downtime: issue the new one, move the
+-- integration to it, then revoke.
+maxApiKeysPerPerson :: Int
+maxApiKeysPerPerson = 2
+
+apiKeyExpiryErrors :: Int -> [Text]
+apiKeyExpiryErrors expiryDays =
+  ["expiryDays must be between 1 and " <> show maxApiKeyExpiryDays <> "." | expiryDays < 1 || expiryDays > maxApiKeyExpiryDays]
+
+-- | SUPER_ADMIN only (DashboardAuth has no tier for it, so it is checked here). Issues an API key
+-- for a machine integration: a token that acts as the given person, with their role, capabilities
+-- and merchant access, sent in the same @token@ header as a session. Unlike a session it has its
+-- own expiry and no inactivity timeout, and the person's logins do not end it.
+createApiKey ::
+  BeamFlow m r =>
+  TokenInfo ->
+  Id DP.Person ->
+  CreateApiKeyReq ->
+  m CreateApiKeyRes
+createApiKey tokenInfo personId req = do
+  unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
+  whenJust (listToMaybe $ apiKeyExpiryErrors req.expiryDays) $ throwError . InvalidRequest
+  void $ QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  -- A key is a long-lived credential that no person renews with a password or a second factor,
+  -- so it must not carry the widest access there is.
+  whenM (isSuperAdmin personId) $
+    throwError $ InvalidRequest "An API key cannot be issued for a super admin."
+  now <- getCurrentTime
+  liveKeys <- filter (maybe False (> now) . (.expiresAt)) <$> QReg.findAllByPersonId personId
+  when (length liveKeys >= maxApiKeysPerPerson) $
+    throwError $ InvalidRequest ("This person already has " <> show maxApiKeysPerPerson <> " API keys; revoke them before issuing another.")
+  keyId <- generateGUID
+  apiKey <- generateGUID
+  let expiresAt = addUTCTime (fromIntegral req.expiryDays * 86400) now
+  QReg.create
+    DReg.RegistrationToken
+      { id = Id keyId,
+        token = apiKey,
+        personId = personId,
+        createdAt = now,
+        enabled = True,
+        expiresAt = Just expiresAt
+      }
+  recordAdminActionOnPerson DT.DashboardUserApiKeyCreate tokenInfo personId
+  pure CreateApiKeyRes {apiKey, expiresAt}
+
+-- | SUPER_ADMIN only. Ends every API key of the person; their sessions are left alone.
+revokeApiKeys ::
+  (BeamFlow m r, Redis.HedisFlow m r, HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]) =>
+  TokenInfo ->
+  Id DP.Person ->
+  m APISuccess
+revokeApiKeys tokenInfo personId = do
+  unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
+  apiKeys <- filter DReg.isApiKey <$> QReg.findAllByPersonId personId
+  Auth.clearTokenCache apiKeys
+  for_ apiKeys $ \key -> QReg.deleteById key.id
+  recordAdminActionOnPerson DT.DashboardUserApiKeyRevoke tokenInfo personId
   pure Success
 
 changeEnabledStatus ::

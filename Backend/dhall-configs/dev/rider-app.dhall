@@ -569,8 +569,6 @@ in  { esqDBCfg
     , longDurationRetryCfg = common.longDurationRetryCfg
     , authTokenCacheExpiry = +600
     , registrationTokenExpiry = +365
-    , longSessionRoles = [ "MSIL_KAPTURE" ] : List Text
-    , longSessionTokenExpiry = +3650
     , registrationTokenInactivityTimeout = None Integer
     , authTokenCacheKeyPrefix = "rider-app:dashboardAuthTokenCacheKey:"
     , passwordExpiryDays = None Integer

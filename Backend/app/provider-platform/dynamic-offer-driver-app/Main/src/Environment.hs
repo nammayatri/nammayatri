@@ -146,8 +146,6 @@ data AppCfg = AppCfg
     -- Dashboard operator sessions, verified by this server instead of the proxy.
     -- Names are fixed by the HasFlowEnv constraints in lib-dashboard's Tools.Auth.Common.
     registrationTokenExpiry :: Days,
-    longSessionRoles :: [Text],
-    longSessionTokenExpiry :: Days,
     registrationTokenInactivityTimeout :: Maybe Seconds,
     authTokenCacheKeyPrefix :: Text,
     passwordExpiryDays :: Maybe Int,
@@ -310,8 +308,6 @@ data AppEnv = AppEnv
     encTools :: EncTools,
     authTokenCacheExpiry :: Seconds,
     registrationTokenExpiry :: Days,
-    longSessionRoles :: [Text],
-    longSessionTokenExpiry :: Days,
     registrationTokenInactivityTimeout :: Maybe Seconds,
     authTokenCacheKeyPrefix :: Text,
     passwordExpiryDays :: Maybe Int,
