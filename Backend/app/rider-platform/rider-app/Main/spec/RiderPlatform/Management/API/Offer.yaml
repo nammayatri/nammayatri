@@ -82,6 +82,7 @@ types:
     - fixedPriceIncludedCharges: Maybe [Text]
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
+    - budgetAmount: Maybe HighPrecMoney
     - derive: "'HideSecrets"
 
   UpdateOfferReq:
@@ -104,6 +105,7 @@ types:
     - fixedPriceIncludedCharges: Maybe [Text]
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
+    - budgetAmount: Maybe HighPrecMoney
     - derive: "'HideSecrets"
 
   OfferResp:
@@ -131,6 +133,8 @@ types:
     - fixedPriceIncludedCharges: "Maybe [!Text]"
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
+    - budgetAmount: Maybe HighPrecMoney
+    - budgetSpent: HighPrecMoney
     - createdAt: UTCTime
     - updatedAt: UTCTime
 

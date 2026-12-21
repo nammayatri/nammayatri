@@ -682,6 +682,7 @@ library
       SharedLogic.AppAttestation
       SharedLogic.Association.Change
       SharedLogic.Beckn.Common
+      SharedLogic.Beckn.InvoiceInfo
       SharedLogic.BehaviourManagement.AutoAcceptCancellation
       SharedLogic.BehaviourManagement.CancellationRate
       SharedLogic.BehaviourManagement.ConsequenceDispatcher

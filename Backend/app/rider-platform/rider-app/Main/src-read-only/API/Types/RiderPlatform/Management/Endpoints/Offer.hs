@@ -38,7 +38,8 @@ data CreateOfferReq = CreateOfferReq
     showMilestoneCard :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     fixedPriceIncludedCharges :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     driverRedemptionMethod :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Offer.DriverRedemptionMethod,
-    driverMessages :: Kernel.Prelude.Maybe Data.Aeson.Value
+    driverMessages :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    budgetAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -75,6 +76,8 @@ data OfferResp = OfferResp
     fixedPriceIncludedCharges :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     driverRedemptionMethod :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Offer.DriverRedemptionMethod,
     driverMessages :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    budgetAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    budgetSpent :: Kernel.Types.Common.HighPrecMoney,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }
@@ -100,7 +103,8 @@ data UpdateOfferReq = UpdateOfferReq
     showMilestoneCard :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     fixedPriceIncludedCharges :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     driverRedemptionMethod :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Offer.DriverRedemptionMethod,
-    driverMessages :: Kernel.Prelude.Maybe Data.Aeson.Value
+    driverMessages :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    budgetAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
