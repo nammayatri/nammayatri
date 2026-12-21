@@ -659,6 +659,18 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
   let isACWorkingForVehicle = locked.airConditioned /= Just False
   let isACWorking = isACAllowedForDriver && isACWorkingForVehicle
   autoAcceptLockedByFleet <- maybe False (not . (.allowDriverToToggle)) <$> FleetDriverSettings.getDriverFleetAutoAssignConfig personId merchantOpCityId
+  airportNow <- getCurrentTime
+  let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
+      controls = DPP.preferenceControls fleetPolicy liveTags driverVehicleServiceTierTypes locked.selectedServiceTiers
+      -- A tier a served-tiers lock keeps off isn't shown on, even as the non-AC default.
+      lockedOff =
+        [ tier
+          | control <- controls,
+            control.preference == DDPP.ServiceTier,
+            Just DDPP.ServedTiers {} <- [control.lockedValue],
+            tier <- fromMaybe [] control.lockedTiers,
+            tier `notElem` locked.selectedServiceTiers
+        ]
   tierOptions <-
     forM driverVehicleServiceTierTypes $ \(tier@VehicleServiceTier {..}, usageRestricted) -> do
       let isNonACDefault = isACCheckEnabledForCity && not isACWorking && isNothing airConditionedThreshold
@@ -676,7 +688,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
           { name = translatedName,
             shortDescription = translatedShortDescription,
             longDescription = translatedLongDescription,
-            isSelected = (serviceTierType `elem` locked.selectedServiceTiers) || (isNonACDefault && isNonOxygenDefault),
+            isSelected = (serviceTierType `elem` locked.selectedServiceTiers) || (isNonACDefault && isNonOxygenDefault && serviceTierType `notElem` lockedOff),
             isDefault = (vehicleCategory /= Just DVC.AMBULANCE) && ((vehicle.variant `elem` defaultForVehicleVariant) || isNonACDefault), -- No default in Ambulance
             isUsageRestricted = Just usageRestricted,
             priority = Just priority,
@@ -732,9 +744,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
           driverVehicleServiceTierTypes
       canSwitchToIntraCity' = any (\(st, _) -> st.vehicleCategory == Just DVC.CAR) driverVehicleServiceTierTypes && (canSwitchToInterCity' || canSwitchToRental')
 
-  airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
-  let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
       { tiers = tierOptions,
@@ -744,7 +754,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
         enableForAirport = effectiveAirport,
         airConditioned = mbAirConditioned,
         autoAcceptLockedByFleet = Just autoAcceptLockedByFleet,
-        preferenceControls = Just (DPP.preferenceControls fleetPolicy liveTags driverVehicleServiceTierTypes)
+        preferenceControls = Just controls
       }
   where
     getDriverCurrentSpecialLocationId personId' =
@@ -841,12 +851,16 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
 
     -- Needs the driver's own tags for auto-accept opt-in; duplicates a fetch fetchVehicleTierForDriverWithUsageRestriction does internally, accepted for one cheap KV lookup.
     person <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-    -- Tiers (and auto-accept) a lock adds were sent back as shown; they keep the driver's own choice.
-    (_, locked) <- DPP.withPreferenceLocks merchantOperatingCityId (DPP.DriverRecords person driverInfo vehicle)
-    let lockAddedTiers =
-          filter (`notElem` ownValue vehicle.selectedServiceTiers) locked.selectedServiceTiers
-            <> filter (`notElem` fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)) locked.selectedAutoAcceptTiers
-        ownTiers = filter (\tier -> tier.serviceTierType `notElem` lockAddedTiers) tiers
+    -- Tiers (and auto-accept) a lock adds or removes were sent back as shown; they keep the driver's own choice.
+    -- The locks the check judged against, so a lock window closing in between can't change what's kept.
+    locked <- DPP.applyPreferenceLocks locks (DPP.DriverRecords person driverInfo vehicle)
+    let ownSelected = ownValue vehicle.selectedServiceTiers
+        ownAutoAccept = fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)
+        lockChangedTiers =
+          filter (`notElem` ownSelected) locked.selectedServiceTiers
+            <> filter (`notElem` locked.selectedServiceTiers) ownSelected
+            <> filter (`notElem` ownAutoAccept) locked.selectedAutoAcceptTiers
+        ownTiers = filter (\tier -> tier.serviceTierType `notElem` lockChangedTiers) tiers
     now <- getCurrentTime
     let hasAutoAssignTag tier =
           Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show tier) (Yudhishthira.filterExpiredTags' now (fromMaybe [] person.driverTag))
@@ -861,7 +875,11 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
             isDefault = vehicle.variant `elem` driverServiceTier.defaultForVehicleVariant
             mbServiceTierDriverRequest = find (\tier -> tier.serviceTierType == driverServiceTier.serviceTierType) ownTiers
             isSelectedByDriver = maybe isAlreadySelected (.isSelected) mbServiceTierDriverRequest
-            AutoAcceptSignal {wantsAutoAccept, shouldForceBaseTier} = computeAutoAcceptSignal hasAutoAssignTag vehicle driverServiceTier mbServiceTierDriverRequest
+            -- A tier a lock changed keeps the driver's own auto-accept: an omitted request would read as an opt-in.
+            AutoAcceptSignal {wantsAutoAccept, shouldForceBaseTier}
+              | driverServiceTier.serviceTierType `elem` lockChangedTiers =
+                AutoAcceptSignal {wantsAutoAccept = driverServiceTier.serviceTierType `elem` ownAutoAccept, shouldForceBaseTier = False}
+              | otherwise = computeAutoAcceptSignal hasAutoAssignTag vehicle driverServiceTier mbServiceTierDriverRequest
             -- shouldForceBaseTier is gated below by isUsageRestricted+wallet like every other path -- never a bypass.
             isSelected = isSelectedByDriver || (isDefault && vehicle.category /= Just DVC.AMBULANCE) || shouldForceBaseTier -- Suppressing isDefault check for Ambulance
             -- A DISABLED config must not gate anything: mode-only match would still strip the

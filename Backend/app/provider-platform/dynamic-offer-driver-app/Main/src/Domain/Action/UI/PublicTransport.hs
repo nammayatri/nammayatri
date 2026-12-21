@@ -322,7 +322,7 @@ requireSharedCabDriver personId = do
   driver <- QP.findById personId >>= fromMaybeM (DriverNotFound personId.getId)
   unless (driver.role == DP.DRIVER) $ throwError (InvalidRequest ("Person " <> personId.getId <> " is not a driver"))
   vehicle <- QVehicle.findById personId >>= fromMaybeM (DriverWithoutVehicle personId.getId)
-  hasSharedCabTier <- DPLocks.hasTierSelected vehicle DVST.SHARED_CAB
+  hasSharedCabTier <- DPLocks.hasTierSelected (Just driver) Nothing vehicle DVST.SHARED_CAB
   unless hasSharedCabTier $
     throwError (InvalidRequest ("Vehicle variant " <> show vehicle.variant <> " has no shared-cab tier"))
 

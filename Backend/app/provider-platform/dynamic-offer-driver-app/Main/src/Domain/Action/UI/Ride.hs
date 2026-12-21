@@ -102,6 +102,8 @@ import qualified SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideAssigned
 import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.CallBAP as BP
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
+import qualified SharedLogic.DriverPool.DriverPoolData as DPD
+import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
 import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
@@ -376,6 +378,7 @@ otpRideCreate driver otpCode booking clientId = do
   vehicle <- QVeh.findById driver.id >>= fromMaybeM (VehicleNotFound driver.id.getId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
   vehicleServiceTierItem <- getBookingVehicleServiceTierItem booking.vehicleServiceTier
+  driverInfo <- QDI.findById (cast driver.id) >>= fromMaybeM DriverInfoNotFound
   -- Only a spot ride (an OTP quote derived by 'addSpotRidePolicies') gets the spot checks; a native
   -- OTP ride keeps the normal ones. The quote's fare policy cached at search carries isDerived; a
   -- missing cache entry is taken as a spot ride.
@@ -390,10 +393,26 @@ otpRideCreate driver otpCode booking clientId = do
     else do
       let isVehicleVariantNotAllowed = vehicle.variant `notElem` vehicleServiceTierItem.allowedVehicleVariant
       when isVehicleVariantNotAllowed $ throwError $ InvalidRequest "Wrong Vehicle Variant"
-      isVehicleServiceAllowed <- DPLocks.hasTierSelected vehicle booking.vehicleServiceTier
+      -- A campaign or fleet driver's tiers, locks applied, are in their pool data: read them there (rebuilt first when
+      -- stale). With no entry, an entry whose locks failed, or a Redis error, the DB check decides: it fails closed.
+      mbPoolData <-
+        if DPLocks.hasCampaignTag driver.driverTag || driverInfo.onboardingAs == Just DDI.FLEET_DRIVER
+          then do
+            let isPrepaidEnabled = fromMaybe False transporter.prepaidSubscriptionAndWalletEnabled
+                readPoolData =
+                  DPD.getDriverPoolDataBatch [cast driver.id]
+                    >>= DPDBuilder.refreshPreferenceLocks transporter.onlinePayment isPrepaidEnabled
+                poolDataError err = do
+                  logError $ "Pool data not read at ride start for driver " <> driver.id.getId <> ": " <> show err
+                  pure Nothing
+            withTryCatch "rideStart:driverPoolData" readPoolData >>= either poolDataError (pure . listToMaybe)
+          else pure Nothing
+      isVehicleServiceAllowed <- case mbPoolData of
+        Just poolData
+          | poolData.locksFailed /= Just True -> pure (booking.vehicleServiceTier `elem` poolData.selectedServiceTiers)
+        _ -> DPLocks.hasTierSelected (Just driver) (Just driverInfo) vehicle booking.vehicleServiceTier
       unless isVehicleServiceAllowed $ throwError $ InvalidRequest "Wrong Vehicle Service Tier"
   when (booking.status `elem` [DRB.COMPLETED, DRB.CANCELLED]) $ throwError (BookingInvalidStatus $ show booking.status)
-  driverInfo <- QDI.findById (cast driver.id) >>= fromMaybeM DriverInfoNotFound
   mFleetOwnerId <- QFDA.findByDriverId driver.id True
   mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driver.id ((.fleetOwnerId) <$> mFleetOwnerId)
   -- Postpaid-only dues gate: `subscribed` is never set for a prepaid driver, so applying it
