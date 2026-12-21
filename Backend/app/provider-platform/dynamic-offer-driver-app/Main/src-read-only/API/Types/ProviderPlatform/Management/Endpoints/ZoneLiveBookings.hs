@@ -10,8 +10,10 @@ import qualified Data.Singletons.TH
 import qualified Domain.Types
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
+import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import qualified Kernel.Types.Id
 import Servant
 
 data CancelledBy
@@ -24,7 +26,6 @@ data CancelledBy
 
 data CannotAssignReason
   = NO_BOOKING_YET
-  | OTP_START_NOT_AVAILABLE
   | NOT_A_SCHEDULED_BOOKING
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -35,6 +36,10 @@ data NeedsActionLabel
   | SCHEDULED_NO_DRIVER
   | OTHER_NO_DRIVER
   deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data StartOtpRideReq = StartOtpRideReq {driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver, rideOtp :: Kernel.Prelude.Text}
+  deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ZoneBookingInfoRes = ZoneBookingInfoRes
@@ -190,8 +195,9 @@ type GetZoneLiveBookingsNeedsAction =
 type GetZoneLiveBookingsCancellations =
   "cancellations" :> QueryParam "specialLocationId" Kernel.Prelude.Text :> QueryParam "gateId" Kernel.Prelude.Text
     :> QueryParam
-         "from"
-         Kernel.Prelude.UTCTime
+         "tripCategory"
+         Kernel.Prelude.Text
+    :> QueryParam "from" Kernel.Prelude.UTCTime
     :> QueryParam "to" Kernel.Prelude.UTCTime
     :> QueryParam
          "limit"
@@ -206,10 +212,13 @@ type GetZoneLiveBookingsCancellations =
 type GetZoneLiveBookingsRequests =
   "requests" :> QueryParam "specialLocationId" Kernel.Prelude.Text :> QueryParam "gateId" Kernel.Prelude.Text
     :> QueryParam
-         "windowMin"
-         Kernel.Prelude.Int
+         "tripCategory"
+         Kernel.Prelude.Text
+    :> QueryParam "windowMin" Kernel.Prelude.Int
     :> QueryParam "limit" Kernel.Prelude.Int
-    :> QueryParam "offset" Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
     :> Get
          '[JSON]
          ZoneRequestsRes
@@ -238,11 +247,22 @@ type GetZoneLiveBookingsNearbyDrivers =
          "minCompletedRides"
          Kernel.Prelude.Int
     :> QueryParam
-         "sortBy"
+         "driverSortBy"
          API.Types.ProviderPlatform.Management.ScheduledBooking.NearbyDriverSortBy
     :> Get
          '[JSON]
          API.Types.ProviderPlatform.Management.ScheduledBooking.NearbyDriversRes
+
+type PostZoneLiveBookingsAssign =
+  Capture "transactionId" Kernel.Prelude.Text :> "assign"
+    :> ReqBody
+         '[JSON]
+         API.Types.ProviderPlatform.Management.ScheduledBooking.AssignDriverReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
+type PostZoneLiveBookingsUnassign = Capture "transactionId" Kernel.Prelude.Text :> "unassign" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
+type PostZoneLiveBookingsStartOtpRide = Capture "transactionId" Kernel.Prelude.Text :> "startOtpRide" :> ReqBody '[JSON] StartOtpRideReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data ZoneLiveBookingsUserActionType
   = GET_ZONE_LIVE_BOOKINGS_MY_ZONES
@@ -252,6 +272,9 @@ data ZoneLiveBookingsUserActionType
   | GET_ZONE_LIVE_BOOKINGS_REQUESTS
   | GET_ZONE_LIVE_BOOKINGS_INFO
   | GET_ZONE_LIVE_BOOKINGS_NEARBY_DRIVERS
+  | POST_ZONE_LIVE_BOOKINGS_ASSIGN
+  | POST_ZONE_LIVE_BOOKINGS_UNASSIGN
+  | POST_ZONE_LIVE_BOOKINGS_START_OTP_RIDE
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

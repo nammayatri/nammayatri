@@ -1,25 +1,32 @@
 imports:
   TripCategory: Domain.Types
+  Driver: Dashboard.Common
   ServiceTierType: Dashboard.Common
   ScheduledBookingListItem: API.Types.ProviderPlatform.Management.ScheduledBooking
   ScheduledBookingInfoRes: API.Types.ProviderPlatform.Management.ScheduledBooking
   NearbyDriversRes: API.Types.ProviderPlatform.Management.ScheduledBooking
   NearbyDriverSortBy: API.Types.ProviderPlatform.Management.ScheduledBooking
   AssignmentStatus: API.Types.ProviderPlatform.Management.ScheduledBooking
+  AssignDriverReq: API.Types.ProviderPlatform.Management.ScheduledBooking
+  APISuccess: Kernel.Types.APISuccess
 
 # Zone Live Bookings: what is happening at one pickup zone (special location) right now, for the
 # field team (FOS) on the ground and for city ops.
 #
-# Every endpoint is appServerHandler: custom: the hand-written DashboardAuth handler checks, before
-# nearbyDrivers, that the transaction picks up at a zone of this city. Assigning, unassigning and ops
-# notes are done from Scheduled Bookings, not here.
+# Access. Every endpoint reuses the Scheduled Bookings capabilities (city-operations.scheduled-bookings.read
+# for the lists, detail and nearby drivers, .write for the actions): whoever holds them sees every zone of
+# the city, with nothing new to seed or grant. Every endpoint is appServerHandler: custom (hand-written
+# DashboardAuth handlers); a zone, gate or booking that is not in this city is "not found".
 #
-# Every endpoint reuses Scheduled Bookings' read capability (city-operations.scheduled-bookings.read):
-# whoever may read scheduled bookings may open this screen, with no new capability to seed or grant.
+# Actions (ops notes are still added from Scheduled Bookings). Assign and unassign act on scheduled bookings (Scheduled Bookings logic: tier check, ops
+# cancellation on unassign). startOtpRide puts a nearby driver on an OTP booking and starts the ride once
+# the rider's code matches; repeated wrong codes block the booking and the agent for a while. The code is
+# never returned and is masked in the audit trail (HideSecrets in Dashboard.ProviderPlatform.Management.ZoneLiveBookings).
 #
 # Lists read ClickHouse only (bookings or searches for the city and date window, kept to the zone from
 # `area`, then the page's rides, search tries, cancellation reasons, driver names and pickups), so they
-# trail Postgres by a few seconds. Lists return no phone numbers; info and nearbyDrivers read Postgres.
+# trail Postgres by a few seconds. Lists return no phone numbers; info, nearbyDrivers and the actions
+# read Postgres.
 #
 # specialLocationId is required on every list endpoint; it is declared optional only so the query
 # order stays fixed, and the handler rejects a missing one.
@@ -75,6 +82,7 @@ apis:
       query:
         - specialLocationId: Text
         - gateId: Text
+        - tripCategory: Text
         - from: UTCTime
         - to: UTCTime
         - limit: Int
@@ -91,6 +99,7 @@ apis:
       query:
         - specialLocationId: Text
         - gateId: Text
+        - tripCategory: Text # a search matches on its latest search try's trip category, else its booking's
         - windowMin: Int
         - limit: Int
         - offset: Int
@@ -125,11 +134,51 @@ apis:
         - minRating: Double
         - maxCancellationRatePercent: Int
         - minCompletedRides: Int
-        - sortBy: NearbyDriverSortBy
+        - driverSortBy: NearbyDriverSortBy
       response:
         type: NearbyDriversRes
       migrate:
         capability: city-operations.scheduled-bookings.read
+
+  - POST: # ZoneLiveBookingsAssignAPI — put a driver on a scheduled booking at a zone of this city
+      endpoint: /{transactionId}/assign
+      name: PostZoneLiveBookingsAssign
+      appServerHandler: custom
+      auth: ApiAuthV2
+      params:
+        transactionId: Text
+      request:
+        type: AssignDriverReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.scheduled-bookings.write
+
+  - POST: # ZoneLiveBookingsUnassignAPI — take the driver off a scheduled booking at a zone of this city
+      endpoint: /{transactionId}/unassign
+      name: PostZoneLiveBookingsUnassign
+      appServerHandler: custom
+      auth: ApiAuthV2
+      params:
+        transactionId: Text
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.scheduled-bookings.write
+
+  - POST: # ZoneLiveBookingsStartOtpRideAPI — put a nearby driver on an OTP booking and start the ride with the rider's code
+      endpoint: /{transactionId}/startOtpRide
+      name: PostZoneLiveBookingsStartOtpRide
+      appServerHandler: custom
+      auth: ApiAuthV2
+      params:
+        transactionId: Text
+      request:
+        type: StartOtpRideReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.scheduled-bookings.write
 
 types:
   ZoneListRes:
@@ -145,8 +194,12 @@ types:
     - gateId: "!Text"
     - name: "!Text"
 
-  # Each tab's count comes with its own list (there is no summary endpoint): Needs Action is the
-  # length of its items, Cancellations its counts, Requests its stateCounts, Bookings its totalCount.
+  # Each tab's count also comes with its own list: Needs Action is the length of its items, Cancellations
+  # its counts, Requests its stateCounts, Bookings its totalCount.
+  StartOtpRideReq:
+    - driverId: Id Driver
+    - rideOtp: Text # the code the rider reads out; masked in the audit trail
+
   ZoneBookingsRes:
     - bookings: [ZoneBookingItem]
     - hasMore: Bool
@@ -190,7 +243,7 @@ types:
     - enum: "WAITING_FOR_DRIVER, OTP_NO_DRIVER, SCHEDULED_NO_DRIVER, OTHER_NO_DRIVER"
 
   CannotAssignReason:
-    - enum: "NO_BOOKING_YET, OTP_START_NOT_AVAILABLE, NOT_A_SCHEDULED_BOOKING"
+    - enum: "NO_BOOKING_YET, NOT_A_SCHEDULED_BOOKING"
 
   ZoneCancellationsRes:
     - items: [ZoneCancellationItem]
