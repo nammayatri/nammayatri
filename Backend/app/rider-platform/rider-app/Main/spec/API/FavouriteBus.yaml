@@ -1,0 +1,64 @@
+imports:
+  Text: Data.Text
+  APISuccess: Kernel.Types.APISuccess
+
+module: FavouriteBus
+
+types:
+  CreateFavouriteBusReq:
+    routeCode: Text
+    fromStopCode: Text
+    reminderTime: Text
+    weekDays: "[Int]"
+    riderGeoHash: "Maybe Text"
+    reminderWindowMins: "Maybe Int"
+    notifyOnce: "Maybe Bool"
+
+  FavouriteBusAPIEntity:
+    routeCode: "!Text"
+    fromStopCode: "!Text"
+    reminderTime: "!Text"
+    weekDays: "[Int]"
+    riderGeoHash: "Maybe !Text"
+    reminderWindowMins: Int
+    notifyOnce: Bool
+
+  FavouriteBusListRes:
+    list: "[FavouriteBusAPIEntity]"
+    maxWindowMins: Int
+
+  RegisterActivityTokenReq:
+    activityPushToken: Text
+
+apis:
+  - POST:
+      endpoint: /favouriteBus
+      auth: TokenAuth
+      request:
+        type: API.Types.UI.FavouriteBus.CreateFavouriteBusReq
+      response:
+        type: Kernel.Types.APISuccess.APISuccess
+
+  - GET:
+      endpoint: /favouriteBus/list
+      auth: TokenAuth
+      response:
+        type: API.Types.UI.FavouriteBus.FavouriteBusListRes
+
+  - DELETE:
+      endpoint: /favouriteBus/delete/{routeCode}
+      auth: TokenAuth
+      params:
+        routeCode: Text
+      response:
+        type: Kernel.Types.APISuccess.APISuccess
+
+  - POST:
+      endpoint: /favouriteBus/{routeCode}/activityToken
+      auth: TokenAuth
+      params:
+        routeCode: Text
+      request:
+        type: API.Types.UI.FavouriteBus.RegisterActivityTokenReq
+      response:
+        type: Kernel.Types.APISuccess.APISuccess

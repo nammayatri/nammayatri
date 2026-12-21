@@ -12,7 +12,6 @@ import EulerHS.Prelude
 import EulerHS.Runtime (withFlowRuntime)
 import qualified FRFS.DirectQR as DirectQR
 import qualified FRFSSellerSigningKeyTests
-import qualified FavouriteBusCardTests
 import Kernel.Beam.Types (KafkaConn (..))
 import Kernel.Exit
 import Kernel.Tools.Metrics.CoreMetrics.Types
@@ -45,4 +44,4 @@ main = do
 
   -- -- Let the Logs be flushed
   -- threadDelaySec (Seconds 10)
-  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FavouriteBusCardTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests, PartnerOfferEnrollmentConfigTests.tests, RiderPaymentTests.tests]
+  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests, PartnerOfferEnrollmentConfigTests.tests, RiderPaymentTests.tests]

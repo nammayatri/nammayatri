@@ -124,6 +124,7 @@ data RiderConfigT f = RiderConfigT
     favouriteBusArrivalAlertMinSecs :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     favouriteBusArrivalAlertSecs :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     favouriteBusCardEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    favouriteBusMaxArrivalAlerts :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     favouriteBusMaxWindowMins :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     feedbackAlertRatingThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     filterWalkAndUnspecifiedTransitModes :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

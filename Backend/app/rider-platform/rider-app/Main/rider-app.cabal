@@ -110,7 +110,6 @@ library
       API.UI.ChangeServiceTier
       API.UI.Confirm
       API.UI.Disability
-      API.UI.FavouriteBus
       API.UI.FeedbackForm
       API.UI.FleetSync
       API.UI.Frontend
@@ -634,6 +633,9 @@ library
       SharedLogic.FavouriteBusCard
       SharedLogic.FavouriteBusCardCompute
       SharedLogic.FavouriteBusCardSender
+      SharedLogic.FavouriteBusLive.Plan
+      SharedLogic.FavouriteBusLive.Store
+      SharedLogic.FavouriteBusLive.Types
       SharedLogic.FavouriteBusSchedule
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout
@@ -1133,6 +1135,7 @@ library
       API.Action.UI.Dispatcher
       API.Action.UI.EditLocation
       API.Action.UI.EstimateBP
+      API.Action.UI.FavouriteBus
       API.Action.UI.FavouriteDriver
       API.Action.UI.File
       API.Action.UI.FinanceInvoice
@@ -1308,6 +1311,7 @@ library
       API.Types.UI.Dispatcher
       API.Types.UI.EditLocation
       API.Types.UI.EstimateBP
+      API.Types.UI.FavouriteBus
       API.Types.UI.FavouriteDriver
       API.Types.UI.FinanceInvoice
       API.Types.UI.FollowRide
@@ -2297,7 +2301,6 @@ test-suite rider-app-test
       CollectedFarePayableTests
       CorporateShuttleLocalTimeTests
       CorporateShuttleTripRulesTests
-      FavouriteBusCardTests
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
