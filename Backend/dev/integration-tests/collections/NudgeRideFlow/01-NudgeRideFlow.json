@@ -408,7 +408,7 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/payout/payout/vpa/update"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/payout/payout/vpa/update"
         },
         "body": {
           "mode": "raw",
@@ -443,7 +443,7 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohort/create"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohort/create"
         },
         "body": {
           "mode": "raw",
@@ -480,7 +480,7 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create"
         },
         "body": {
           "mode": "raw",
@@ -518,7 +518,7 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create"
         },
         "body": {
           "mode": "raw",
@@ -556,7 +556,7 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create"
         },
         "body": {
           "mode": "raw",
@@ -593,7 +593,7 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign"
         },
         "body": {
           "mode": "raw",
@@ -1176,7 +1176,7 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update"
         },
         "body": {
           "mode": "raw",
@@ -1212,7 +1212,7 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign"
         },
         "body": {
           "mode": "raw",
