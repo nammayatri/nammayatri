@@ -224,9 +224,8 @@ recalcDistanceBatches h@RideInterpolationHandler {..} ending driverId estDist es
   unless (null accWaypoints) $ do
     let currentLastTwoPoints = takeLastTwo (toList accWaypoints)
     Redis.setExp (lastTwoOnRidePointsRedisKey driverId) currentLastTwoPoints 21600 -- 6 hours
-    let recomputeIfPickupDropNotOutsideOfThreshold = getRecomputeIfPickupDropNotOutsideOfThreshold
     _ <- processPassedThroughDrop
-    let snapToRoadCallCondition = (routeDeviation && recomputeIfPickupDropNotOutsideOfThreshold) || pickupDropOutsideThreshold || isJust rectifyDistantPointsFailureUsing || isJust estTollCharges || tollRouteDeviation
+    let snapToRoadCallCondition = routeDeviation || pickupDropOutsideThreshold || isJust rectifyDistantPointsFailureUsing || isJust estTollCharges || tollRouteDeviation
     if ending
       then do
         let estimatedTollInfo =
