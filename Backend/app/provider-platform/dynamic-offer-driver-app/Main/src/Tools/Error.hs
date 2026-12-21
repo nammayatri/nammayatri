@@ -2875,3 +2875,28 @@ instance IsHTTPError EInvoiceError where
     EInvoiceMissingTaxRecord _ -> E500
 
 instance IsAPIError EInvoiceError
+
+-- | Zone Live Bookings: starting an OTP ride from the dashboard with the code the rider reads out.
+data ZoneLiveBookingsError
+  = -- | The code does not match; how many tries are left before the booking or the agent is blocked.
+    ZoneRideOtpIncorrect Int
+  | -- | Too many wrong codes on this booking or by this agent; minutes until tries open again.
+    ZoneRideOtpTriesBlocked Int
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''ZoneLiveBookingsError
+
+instance IsBaseError ZoneLiveBookingsError where
+  toMessage = \case
+    ZoneRideOtpIncorrect triesLeft -> Just $ "Wrong ride code. " <> show triesLeft <> (if triesLeft == 1 then " try left." else " tries left.")
+    ZoneRideOtpTriesBlocked minutes -> Just $ "Too many wrong ride codes. Try again in " <> show minutes <> (if minutes == 1 then " minute." else " minutes.")
+
+instance IsHTTPError ZoneLiveBookingsError where
+  toErrorCode = \case
+    ZoneRideOtpIncorrect _ -> "ZONE_RIDE_OTP_INCORRECT"
+    ZoneRideOtpTriesBlocked _ -> "ZONE_RIDE_OTP_TRIES_BLOCKED"
+  toHttpCode = \case
+    ZoneRideOtpIncorrect _ -> E400
+    ZoneRideOtpTriesBlocked _ -> E429
+
+instance IsAPIError ZoneLiveBookingsError

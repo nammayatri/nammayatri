@@ -13,6 +13,7 @@ module Storage.Clickhouse.ZoneLiveBooking
     pickupAreaPatterns,
     readFlag,
     orThrow,
+    decodeJsonText,
   )
 where
 
