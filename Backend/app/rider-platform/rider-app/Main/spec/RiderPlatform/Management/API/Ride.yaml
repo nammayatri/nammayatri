@@ -308,7 +308,6 @@ types:
   MultipleRideSyncReq:
     - recordType: NewType
     - rides: [MultipleRideItem]
-    - derive: "'HideSecrets"
   MultipleRideItem:
     - recordType: NewType
     - rideId: Id Ride
@@ -320,7 +319,6 @@ types:
   MultipleRideCancelReq:
     - recordType: NewType
     - multipleRideCancelInfo: [BookingCancelledReq]
-    - derive: "'HideSecrets"
   CancellationStage:
     - enum: "OnSearch, OnInit, OnConfirm, OnAssign"
   TicketRideListRes:

@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -11,6 +12,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import Kernel.Utils.TH
 import Servant
@@ -87,6 +89,9 @@ data TranslationUpsertEntry = TranslationUpsertEntry
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets TranslationUpsertEntry where
+  hideSecrets = Kernel.Prelude.identity
+
 data TranslationUpsertFailure = TranslationUpsertFailure
   { key :: Kernel.Prelude.Text,
     language :: Kernel.External.Types.Language,
@@ -101,8 +106,13 @@ data TranslationUpsertReq = TranslationUpsertReq {entries :: [TranslationUpsertE
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data TranslationUpsertTReq = TranslationUpsertTReq {entries :: [TranslationUpsertEntry]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets TranslationUpsertReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets TranslationUpsertReq = TranslationUpsertTReq
+  hideSecrets (TranslationUpsertReq {..}) = TranslationUpsertTReq {entries = map hideSecrets entries}
 
 data TranslationUpsertRes = TranslationUpsertRes {saved :: Kernel.Prelude.Int, failed :: [TranslationUpsertFailure]}
   deriving stock (Generic)

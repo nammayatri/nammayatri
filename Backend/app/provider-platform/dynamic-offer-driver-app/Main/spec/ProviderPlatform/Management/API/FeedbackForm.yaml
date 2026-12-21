@@ -62,7 +62,6 @@ types:
     - answer: '[Text]'
     - answerType: AnswerType
     - badges: Maybe [BadgeDetail]
-    - derive: "'HideSecrets"
 
   CreateFeedbackFormRes:
     - feedbackFormId: Text
@@ -75,7 +74,6 @@ types:
     - answer: Maybe [Text]
     - answerType: Maybe AnswerType
     - badges: Maybe [BadgeDetail]
-    - derive: "'HideSecrets"
 
   FeedbackFormRes:
     - id: Text

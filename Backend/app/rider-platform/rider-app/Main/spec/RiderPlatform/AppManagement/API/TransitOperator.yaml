@@ -620,7 +620,6 @@ types:
   UpsertDeviceVehicleMappingReq:
     recordType: NewType
     file: FilePath
-    derive: "'HideSecrets"
   UpsertDeviceVehicleMappingResp:
     success: Text
     unprocessedEntries: [Text]

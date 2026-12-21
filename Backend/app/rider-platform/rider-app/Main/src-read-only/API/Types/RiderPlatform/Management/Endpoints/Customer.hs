@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -13,6 +14,7 @@ import qualified Kernel.ServantMultipart
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -33,8 +35,18 @@ data ApplyCustomerOfferReq = ApplyCustomerOfferReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ApplyCustomerOfferTReq = ApplyCustomerOfferTReq
+  { mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    offerCode :: Kernel.Prelude.Text,
+    validityHours :: Kernel.Prelude.Int,
+    amount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets ApplyCustomerOfferReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets ApplyCustomerOfferReq = ApplyCustomerOfferTReq
+  hideSecrets (ApplyCustomerOfferReq {..}) = (ApplyCustomerOfferTReq {..})
 
 data BlockCustomerReq = BlockCustomerReq {blockedReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -52,8 +64,18 @@ data BulkApplyCustomerOfferReq = BulkApplyCustomerOfferReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data BulkApplyCustomerOfferTReq = BulkApplyCustomerOfferTReq
+  { customers :: [BulkApplyOfferCustomerT],
+    offerCode :: Kernel.Prelude.Text,
+    validityHours :: Kernel.Prelude.Int,
+    amount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets BulkApplyCustomerOfferReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets BulkApplyCustomerOfferReq = BulkApplyCustomerOfferTReq
+  hideSecrets (BulkApplyCustomerOfferReq {..}) = (BulkApplyCustomerOfferTReq {customers = map hideSecrets customers, ..})
 
 data BulkApplyCustomerOfferRes = BulkApplyCustomerOfferRes {mobileNumber :: Kernel.Prelude.Text, isSuccess :: Kernel.Prelude.Bool, errorReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -62,6 +84,14 @@ data BulkApplyCustomerOfferRes = BulkApplyCustomerOfferRes {mobileNumber :: Kern
 data BulkApplyOfferCustomer = BulkApplyOfferCustomer {mobileNumber :: Kernel.Prelude.Text, mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data BulkApplyOfferCustomerT = BulkApplyOfferCustomerT {mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets BulkApplyOfferCustomer where
+  type ReqWithoutSecrets BulkApplyOfferCustomer = BulkApplyOfferCustomerT
+  hideSecrets (BulkApplyOfferCustomer {..}) = (BulkApplyOfferCustomerT {..})
 
 data CancellationDueBreakup = CancellationDueBreakup {rideId :: Kernel.Types.Id.Id Dashboard.Common.Ride, dueAmount :: Kernel.Types.Common.PriceAPIEntity, dueStatus :: CancellationDuesPaymentStatus}
   deriving stock (Generic)
@@ -102,8 +132,13 @@ data CustomerEnsureExistsReq = CustomerEnsureExistsReq {mobileNumber :: Kernel.P
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data CustomerEnsureExistsTReq = CustomerEnsureExistsTReq {mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets CustomerEnsureExistsReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets CustomerEnsureExistsReq = CustomerEnsureExistsTReq
+  hideSecrets (CustomerEnsureExistsReq {..}) = (CustomerEnsureExistsTReq {..})
 
 data CustomerInfoRes = CustomerInfoRes
   { numberOfRides :: Kernel.Prelude.Int,
@@ -153,8 +188,13 @@ data CustomerOffersListReq = CustomerOffersListReq {mobileNumber :: Kernel.Prelu
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data CustomerOffersListTReq = CustomerOffersListTReq {mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text, amount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets CustomerOffersListReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets CustomerOffersListReq = CustomerOffersListTReq
+  hideSecrets (CustomerOffersListReq {..}) = (CustomerOffersListTReq {..})
 
 newtype UpdatePaymentModeReq = UpdatePaymentModeReq {paymentMode :: Domain.Types.PaymentMode.PaymentMode}
   deriving stock (Generic)

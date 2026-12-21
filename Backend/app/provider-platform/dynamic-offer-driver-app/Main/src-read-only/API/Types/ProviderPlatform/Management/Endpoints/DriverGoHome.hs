@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -10,6 +11,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -25,9 +27,6 @@ data CachedGoHomeRequestInfoRes = CachedGoHomeRequestInfoRes
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets CachedGoHomeRequestInfoRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data DriverHomeLocationAPIEntity = DriverHomeLocationAPIEntity
   { id :: Kernel.Types.Id.Id Dashboard.Common.DriverHomeLocation,
     lat :: Kernel.Prelude.Double,
@@ -38,8 +37,13 @@ data DriverHomeLocationAPIEntity = DriverHomeLocationAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DriverHomeLocationAPIEntityT = DriverHomeLocationAPIEntityT {id :: Kernel.Types.Id.Id Dashboard.Common.DriverHomeLocation, lat :: Kernel.Prelude.Double, lon :: Kernel.Prelude.Double, tag :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets DriverHomeLocationAPIEntity where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets DriverHomeLocationAPIEntity = DriverHomeLocationAPIEntityT
+  hideSecrets (DriverHomeLocationAPIEntity {..}) = (DriverHomeLocationAPIEntityT {..})
 
 type GetHomeLocationsRes = [DriverHomeLocationAPIEntity]
 

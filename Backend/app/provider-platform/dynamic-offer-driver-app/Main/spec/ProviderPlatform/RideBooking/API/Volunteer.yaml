@@ -63,4 +63,3 @@ types:
     - bookingId: Id Booking
     - driverId: Id Driver
     - point: LatLong
-    - derive: "'HideSecrets"

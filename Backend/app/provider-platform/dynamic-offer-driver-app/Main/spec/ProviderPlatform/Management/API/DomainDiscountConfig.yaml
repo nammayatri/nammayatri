@@ -29,7 +29,7 @@ apis:
 types:
   BillingCategory:
     - enum: PERSONAL, BUSINESS
-    - derive: "HttpInstance, 'HideSecrets"
+    - derive: "HttpInstance"
   CreateDomainDiscountConfigReq:
     - domain: Text
     - billingCategory: BillingCategory
@@ -37,7 +37,6 @@ types:
     - discountPercentage: Double
     - enabled: Bool
     - extendToPersonal: Bool
-    - derive: "'HideSecrets"
   DomainDiscountConfigRes:
     - domain: Text
     - billingCategory: BillingCategory
@@ -50,4 +49,3 @@ types:
     - domain: Text
     - billingCategory: BillingCategory
     - vehicleServiceTier: ServiceTierType
-    - derive: "'HideSecrets"

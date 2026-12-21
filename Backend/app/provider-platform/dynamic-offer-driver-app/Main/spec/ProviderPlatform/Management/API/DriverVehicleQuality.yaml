@@ -71,4 +71,3 @@ types:
     - registrationNo: Text
     - rating: Double
     - remark: Text
-    - derive: "'HideSecrets"

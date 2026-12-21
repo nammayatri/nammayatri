@@ -83,7 +83,6 @@ types:
     - file: FilePath
     - reqContentType: Text
     - fileType: FileType
-    - derive: "'HideSecrets"
   UploadPublicFileResponse:
     - publicUrl: Text
   DeletePublicFileRequest:

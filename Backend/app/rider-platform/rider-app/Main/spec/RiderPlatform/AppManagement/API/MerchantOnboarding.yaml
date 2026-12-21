@@ -185,7 +185,6 @@ types:
     - file: FilePath
     - reqContentType: Text
     - fileType: FileType
-    - derive: "'HideSecrets"
   UploadFileResponse:
     - recordType: NewType
     - fileId: Id File

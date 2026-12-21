@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -31,6 +32,7 @@ import qualified Kernel.ServantMultipart
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -71,8 +73,19 @@ data ParkingViolationReq = ParkingViolationReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ParkingViolationTReq = ParkingViolationTReq
+  { location :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
+    mediaFileIds :: [Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile],
+    serviceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService),
+    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    violationType :: Domain.Types.Alert.VehicleViolation.VehicleViolationType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets ParkingViolationReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets ParkingViolationReq = ParkingViolationTReq
+  hideSecrets (ParkingViolationReq {..}) = (ParkingViolationTReq {..})
 
 data ParkingViolationRespondReq = ParkingViolationRespondReq {reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text, status :: Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus}
   deriving stock (Generic)
@@ -84,6 +97,14 @@ instance Kernel.Types.HideSecrets.HideSecrets ParkingViolationRespondReq where
 data SendVerifyOtpReq = SendVerifyOtpReq {mobileNumber :: Kernel.Prelude.Text, mobileCountryCode :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SendVerifyOtpTReq = SendVerifyOtpTReq {mobileCountryCode :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets SendVerifyOtpReq where
+  type ReqWithoutSecrets SendVerifyOtpReq = SendVerifyOtpTReq
+  hideSecrets (SendVerifyOtpReq {..}) = (SendVerifyOtpTReq {..})
 
 data TicketCategoryOccupancy = TicketCategoryOccupancy
   { businessHourId :: Kernel.Types.Id.Id Domain.Types.BusinessHour.BusinessHour,
@@ -105,6 +126,14 @@ data TicketDashboardLoginReq = TicketDashboardLoginReq {mobileNumber :: Kernel.P
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data TicketDashboardLoginTReq = TicketDashboardLoginTReq {mobileCountryCode :: Kernel.Prelude.Text, otp :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets TicketDashboardLoginReq where
+  type ReqWithoutSecrets TicketDashboardLoginReq = TicketDashboardLoginTReq
+  hideSecrets (TicketDashboardLoginReq {..}) = (TicketDashboardLoginTReq {..})
+
 data TicketDashboardLoginResp = TicketDashboardLoginResp {authToken :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -121,6 +150,14 @@ data TicketDashboardRegisterReq = TicketDashboardRegisterReq
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TicketDashboardRegisterTReq = TicketDashboardRegisterTReq {mobileCountryCode :: Kernel.Prelude.Text, merchantId :: Kernel.Prelude.Text, city :: Kernel.Prelude.Maybe Kernel.Prelude.Text, otp :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets TicketDashboardRegisterReq where
+  type ReqWithoutSecrets TicketDashboardRegisterReq = TicketDashboardRegisterTReq
+  hideSecrets (TicketDashboardRegisterReq {..}) = (TicketDashboardRegisterTReq {..})
 
 data TicketDashboardRegisterResp = TicketDashboardRegisterResp {success :: Kernel.Prelude.Bool, message :: Kernel.Prelude.Maybe Kernel.Prelude.Text, id :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)

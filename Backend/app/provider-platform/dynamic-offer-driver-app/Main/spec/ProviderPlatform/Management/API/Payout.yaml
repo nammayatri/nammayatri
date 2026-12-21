@@ -455,7 +455,6 @@ types:
     - bankAccountStatus: "!Text"
   AdhocPayoutInitiateReq:
     - personIds: [Text]
-    - derive: "'HideSecrets"
   AdhocPayoutInitiateResp:
     - results: [AdhocPayoutResultItem]
   AdhocPayoutResultItem:
@@ -551,11 +550,10 @@ types:
     - createdAt: UTCTime
     - updatedAt: UTCTime
 
-  # 'HideSecrets: the request is audited in full (ids and the admin's reason, nothing secret).
+  # HideSecrets: the request is audited in full (ids and the admin's reason, nothing secret).
   PayoutReleaseHoldReq:
     - payoutRequestIds: [Text]
     - reason: Text
-    - derive: "'HideSecrets"
   PayoutReleaseHoldResp:
     - results: [PayoutReleaseHoldItem]
   PayoutReleaseHoldItem:
@@ -566,7 +564,6 @@ types:
     - enum: "RELEASED, NOTHING_HELD, RELEASE_FAILED"
   PayoutBatchRecheckReq:
     - reason: Text
-    - derive: "'HideSecrets"
   # ----- Transfers parked for review (finance_transfer status NEEDS_REVIEW) -----
   TransferReviewListRes:
     - items: [TransferReviewItem]
@@ -623,7 +620,6 @@ types:
   TransferResolveReq:
     - action: TransferResolveAction
     - reason: Text
-    - derive: "'HideSecrets"
   TransferResolveRes:
     - transferId: "!Text"
     - status: "!Text"

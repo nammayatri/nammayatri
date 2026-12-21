@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -11,6 +12,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Lib.Types.SpecialLocation
@@ -56,6 +58,9 @@ data PricingAdjustmentMode
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PricingAdjustmentMode where
+  hideSecrets = Kernel.Prelude.identity
+
 data PricingAdjustmentPreviewReq = PricingAdjustmentPreviewReq
   { vehicleServiceTier :: Dashboard.Common.ServiceTierType,
     baseFareScalePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -90,8 +95,26 @@ data PricingAdjustmentReq = PricingAdjustmentReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PricingAdjustmentTReq = PricingAdjustmentTReq
+  { vehicleServiceTiers :: [Dashboard.Common.ServiceTierType],
+    areas :: Kernel.Prelude.Maybe [Lib.Types.SpecialLocation.Area],
+    mode :: PricingAdjustmentMode,
+    baseFareScalePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    perKmRateScalePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    perMinRateScalePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    congestionScalePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    rolloutPercentage :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    validFrom :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    validTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    reason :: Kernel.Prelude.Text,
+    createdBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets PricingAdjustmentReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets PricingAdjustmentReq = PricingAdjustmentTReq
+  hideSecrets (PricingAdjustmentReq {..}) = (PricingAdjustmentTReq {mode = hideSecrets mode, ..})
 
 data PricingAdjustmentRes = PricingAdjustmentRes {adjustmentId :: Kernel.Types.Id.Id Dashboard.Common.FareAdjustment, status :: PricingAdjustmentStatus}
   deriving stock (Generic)
@@ -118,12 +141,20 @@ data PricingAdjustmentStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PricingAdjustmentStatus where
+  hideSecrets = Kernel.Prelude.identity
+
 data PricingAdjustmentStatusReq = PricingAdjustmentStatusReq {status :: PricingAdjustmentStatus}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PricingAdjustmentStatusTReq = PricingAdjustmentStatusTReq {status :: PricingAdjustmentStatus}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets PricingAdjustmentStatusReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets PricingAdjustmentStatusReq = PricingAdjustmentStatusTReq
+  hideSecrets (PricingAdjustmentStatusReq {..}) = PricingAdjustmentStatusTReq {status = hideSecrets status}
 
 type GetPricingAdjustmentList = "list" :> Get '[JSON] PricingAdjustmentListRes
 

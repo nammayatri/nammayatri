@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -11,6 +12,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.TimeBound
@@ -110,8 +112,24 @@ data PricingSurgeConfigReq = PricingSurgeConfigReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PricingSurgeConfigTReq = PricingSurgeConfigTReq
+  { vehicleServiceTier :: Dashboard.Common.ServiceTierType,
+    timeBounds :: Kernel.Types.TimeBound.TimeBound,
+    rows :: [PricingSurgeRow],
+    minMultiplier :: Kernel.Types.Common.Centesimal,
+    maxMultiplier :: Kernel.Types.Common.Centesimal,
+    maxDeltaPerUpdate :: Kernel.Prelude.Maybe Kernel.Types.Common.Centesimal,
+    applyOnExtraDistanceOnly :: Kernel.Prelude.Bool,
+    excludedAreas :: Kernel.Prelude.Maybe [Lib.Types.SpecialLocation.Area],
+    description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    createdBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets PricingSurgeConfigReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets PricingSurgeConfigReq = PricingSurgeConfigTReq
+  hideSecrets (PricingSurgeConfigReq {..}) = (PricingSurgeConfigTReq {rows = map hideSecrets rows, ..})
 
 data PricingSurgeConfigRes = PricingSurgeConfigRes {surgeConfigId :: Kernel.Types.Id.Id Dashboard.Common.SurgeConfig, version :: Kernel.Prelude.Int, status :: PricingSurgeStatus}
   deriving stock (Generic)
@@ -127,8 +145,19 @@ data PricingSurgePreviewReq = PricingSurgePreviewReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PricingSurgePreviewTReq = PricingSurgePreviewTReq
+  { surgeConfigId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.SurgeConfig),
+    rows :: Kernel.Prelude.Maybe [PricingSurgeRow],
+    minMultiplier :: Kernel.Prelude.Maybe Kernel.Types.Common.Centesimal,
+    maxMultiplier :: Kernel.Prelude.Maybe Kernel.Types.Common.Centesimal,
+    signals :: PricingSurgeSignals
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets PricingSurgePreviewReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets PricingSurgePreviewReq = PricingSurgePreviewTReq
+  hideSecrets (PricingSurgePreviewReq {..}) = (PricingSurgePreviewTReq {rows = fmap (map hideSecrets) rows, signals = hideSecrets signals, ..})
 
 data PricingSurgePreviewRes = PricingSurgePreviewRes
   { matchedRowIndex :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -156,6 +185,9 @@ data PricingSurgeRow = PricingSurgeRow
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PricingSurgeRow where
+  hideSecrets = Kernel.Prelude.identity
+
 data PricingSurgeSignals = PricingSurgeSignals
   { qar :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     supplyDemandRatio :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -167,6 +199,9 @@ data PricingSurgeSignals = PricingSurgeSignals
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PricingSurgeSignals where
+  hideSecrets = Kernel.Prelude.identity
+
 data PricingSurgeStatus
   = DRAFT
   | SHADOW
@@ -175,12 +210,20 @@ data PricingSurgeStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PricingSurgeStatus where
+  hideSecrets = Kernel.Prelude.identity
+
 data PricingSurgeStatusReq = PricingSurgeStatusReq {status :: PricingSurgeStatus}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PricingSurgeStatusTReq = PricingSurgeStatusTReq {status :: PricingSurgeStatus}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets PricingSurgeStatusReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets PricingSurgeStatusReq = PricingSurgeStatusTReq
+  hideSecrets (PricingSurgeStatusReq {..}) = PricingSurgeStatusTReq {status = hideSecrets status}
 
 data PricingTierHealth = PricingTierHealth
   { serviceTier :: Dashboard.Common.ServiceTierType,

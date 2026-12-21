@@ -521,12 +521,11 @@ types:
     vehicleType: Maybe Text
     mediaFileIds: "[Id MediaFile]" # uploaded through /violations/media of the same place
     location: Maybe LatLong
-    derive: "'HideSecrets"
+    hideSecrets: [vehicleNumber]
 
   ParkingViolationRespondReq:
     status: AlertRequestStatus # ACCEPTED (approve) or REJECTED
     reason: Maybe Text # required to reject
-    derive: "'HideSecrets"
 
   ParkingViolation:
     id: Id DashboardAlert
@@ -587,6 +586,7 @@ types:
   SendVerifyOtpReq:
     - mobileNumber: Text
     - mobileCountryCode: Text
+    - hideSecrets: [mobileNumber]
   TicketDashboardRegisterReq:
     - firstName: Text
     - lastName: Text
@@ -596,6 +596,7 @@ types:
     - city: Maybe Text
     - email: Maybe Text
     - otp: Text
+    - hideSecrets: [firstName, lastName, mobileNumber, email]
   TicketDashboardRegisterResp:
     - success: Bool
     - message: Maybe Text
@@ -604,6 +605,7 @@ types:
     - mobileNumber: Text
     - mobileCountryCode: Text
     - otp: Maybe Text
+    - hideSecrets: [mobileNumber]
   TicketDashboardLoginResp:
     - authToken: Maybe Text
   TicketDashboardAgreementTemplateResp:

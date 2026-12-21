@@ -71,19 +71,16 @@ types:
     - secondaryActions2: Maybe [FCMActions]
     - showPushNotification: Maybe Bool
     - vehicleCategory: Maybe VehicleCategory
-    - derive: "'HideSecrets"
   OverlayContent:
     - language: Language
     - title: Maybe Text
     - description: Maybe Text
     - okButtonText: Maybe Text
     - cancelButtonText: Maybe Text
-    - derive: "'HideSecrets"
   DeleteOverlayReq:
     - overlayKey: Text
     - udf1: Maybe Text
     - vehicleCategory : Maybe VehicleCategory
-    - derive: "'HideSecrets"
   ListOverlayResp:
     - recordType: Type
     - type: [OverlayItem]
@@ -106,7 +103,6 @@ types:
     - secondaryActions: Maybe [Text]
     - socialMediaLinks: Maybe [FCMMediaLink]
     - showPushNotification: Maybe Bool
-    - derive: "'HideSecrets"
   OverlayInfoResp:
     - recordType: Type
     - type: CreateOverlayReq
@@ -117,5 +113,4 @@ types:
     - overlayKey: Text
     - vehicleCategory: Maybe VehicleCategory
     - udf1: Maybe Text
-    - derive: "'HideSecrets"
 

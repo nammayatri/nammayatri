@@ -4,6 +4,11 @@ imports:
 
 module: RSFReconciliation
 
+hideSecretsMapping:
+  - BankVerifyReq: BankVerifyReq
+  - ManualConfirmReq: ManualConfirmReq
+  - ManualAllocationReq: ManualAllocationReq
+
 apis:
   # Orders whose latest receiver_recon claim falls on `date` (IST day), one row per order.
   # rideId narrows every list to that ride's order (its booking id): its order row, the UTRs it was claimed on,

@@ -60,6 +60,10 @@ importPackageOverrides:
 
 module: Driver
 
+hideSecretsMapping:
+  - MembershipFeeCreateReq: MembershipFeeCreateReq
+  - ClearDriverFeeReq: ClearDriverFeeReq
+
 apis:
   - GET: # DriverDocumentsInfoAPI
       endpoint: /documents/info
@@ -786,7 +790,7 @@ types:
     - address: "Maybe !Text"
     - addressDocumentType: Maybe AddressDocumentType
     - addressState: Maybe IndianState
-    - derive: "'HideSecrets"
+    - hideSecrets: [nomineeName, address]
   CourtRecordReportRes:
     - url: "!Text"
   UpdateDriverIdentityInfoReq:
@@ -796,7 +800,7 @@ types:
     - address: Maybe Text
     - addressDocumentType: Maybe AddressDocumentType
     - addressState: Maybe IndianState
-    - derive: "'HideSecrets"
+    - hideSecrets: [nomineeName, address]
   DriverListRes:
     - totalItems: Int # for backward compatibility
     - summary: Summary
@@ -807,7 +811,6 @@ types:
     - attemptsLeft: Int
     - generatedAt: UTCTime
     - authExpiryMinutes: Int
-    - derive: "'HideSecrets"
   DummyRideRequestRes:
     - result: "!Text"
     - reason: Maybe TranslatedText
@@ -872,7 +875,6 @@ types:
   UpdateACUsageRestrictionReq:
     # - recordType: NewType
     - isWorking: Bool
-    - derive: "'HideSecrets"
     - downgradeReason: Maybe Text
   BlockDriverWithReasonReq:
     - reasonCode: Text
@@ -887,7 +889,6 @@ types:
     - reasonCode: Text
     - blockReason: Maybe Text
     - blockTimeInHours: Maybe Int
-    - derive: "'HideSecrets"
   BulkBlockRes:
     - success: Int
     - failed: Int
@@ -912,19 +913,16 @@ types:
   DeleteRCReq:
     - recordType: NewType
     - rcNo: Text
-    - derive: "'HideSecrets"
   DriverEncDataReq:
     - driverIdReq: Id Driver
     - driverDataReq: Text
-    - derive: "'HideSecrets"
   DriverDecDataResp:
     - driverIdResp: Id Driver
     - driverDataResp: "Maybe !Text"
-    - derive: "'HideSecrets"
   UpdatePhoneNumberReq:
     - newPhoneNumber: Text
     - newCountryCode: Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [newPhoneNumber]
   UpdateDriverDataReq:
     - driverName: Text
     - driverGender: Text
@@ -935,38 +933,32 @@ types:
     - firstName: Text
     - middleName: Maybe Text
     - lastName: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [firstName, lastName]
   ClearOnRideStuckDriversRes:
     - recordType: NewType
     - driverIds: [Id Driver]
   ChangeOperatingCityReq:
     - recordType: NewType
     - operatingCity: City
-    - derive: "'HideSecrets"
   GetOperatingCityResp:
     - recordType: NewType
     - operatingCity: City
-    - derive: "'HideSecrets"
   PauseOrResumeServiceChargesReq:
     - serviceChargeEligibility: Bool
     - vehicleId: Maybe Text
     - serviceName: ServiceNames
     - reason: Maybe ReasonForDisablingServiceCharge
     - planId: Maybe Text
-    - derive: "'HideSecrets"
   UpdateRCInvalidStatusReq:
     - rcId: Text
     - vehicleVariant: VehicleVariant
-    - derive: "'HideSecrets"
   UpdateRCInvalidStatusByRCNumberReq:
     - rcNumber: Text
     - vehicleVariant: VehicleVariant
-    - derive: "'HideSecrets"
   BlockRCReq:
     - rcNumber: Text
     - isBlocked: Bool
     - reason: Maybe Text
-    - derive: "'HideSecrets"
   LinkedRcDriversRes:
     - rcs: [LinkedRcItem]
   LinkedRcItem:
@@ -984,17 +976,13 @@ types:
   UpdateVehicleVariantReq:
     - rcId: Text
     - vehicleVariant: VehicleVariant
-    - derive: "'HideSecrets"
   UpdateVehicleManufacturingReq:
     - rcId: Text
     - manufacturing: Day
-    - derive: "'HideSecrets"
   AppendSelectedServiceTiersReq:
     - selected_service_tiers: [ServiceTierType]
-    - derive: "'HideSecrets"
   RemoveSelectedServiceTiersReq:
     - selected_service_tiers: [ServiceTierType]
-    - derive: "'HideSecrets"
   ReviewRCVariantReq:
     - rcId: Text
     - vehicleVariant: Maybe VehicleVariant
@@ -1005,12 +993,10 @@ types:
   UpdateDriverTagReq:
     - driverTag: TagNameValue
     - isAddingTag: Bool
-    - derive: "'HideSecrets"
   UpdateDriverSpecialLocWarriorReq:
     - isSpecialLocWarrior: Bool
     - preferredPrimarySpecialLocId: Maybe (Id SpecialLocation)
     - preferredSecondarySpecialLocIds: [Id SpecialLocation]
-    - derive: "'HideSecrets"
   ClearDriverFeeReq:
     - serviceName: ServiceNames
     - feeType: DriverFeeType
@@ -1046,7 +1032,6 @@ types:
     - phoneNo: Text
     - countryCode: Text
     - documentType: SyncDocType
-    - derive: "'HideSecrets"
   SecurityDepositDfStatusRes:
     - securityDepositStatus: DriverFeeStatus
     - securityDepositAmountWithCurrency: Maybe PriceAPIEntity
@@ -1059,7 +1044,6 @@ types:
     - payerVpa: Maybe Text
     - driverFeeType: DriverFeeType
     - refundAmountSegregation: Maybe Text
-    - derive: "'HideSecrets"
   PanAadharSelfieDetailsListResp:
     - transactionId: "!Text"
     - verificationStatus: "Maybe !Text"
@@ -1071,25 +1055,20 @@ types:
   BulkServiceUpdateReq:
     - driverIds : [Text]
     - serviceNames : [ServiceNames]
-    - derive: "'HideSecrets"
   GetDriversOnPlanRes:
     - driverIds : [Id Driver]
-    - derive: "'HideSecrets"
   MigratePlanReq:
     - driverIds : [Id Driver]
     - currentPlanId : Id Plan
     - newPlanId : Id Plan
-    - derive: "'HideSecrets"
   MigratePlanRes:
     - success : Int
     - failed : Int
     - notOnCurrentPlan : Int
     - failures : [MigratePlanFailure]
-    - derive: "'HideSecrets"
   MigratePlanFailure:
     - driverId : Id Driver
     - reason : "!Text"
-    - derive: "'HideSecrets"
   DriverStatsRes:
     - numDriversOnboarded: Int
     - numFleetsOnboarded: Int
@@ -1129,11 +1108,9 @@ types:
     - ownerType: TdsOwnerType
     - ownerId: Id Person
     - tdsRate: Maybe Double
-    - derive: "'HideSecrets"
   UpdateDriverMerchantReq:
     - newMerchantId: Id Merchant
     - newMerchantOperatingCityId: Id MerchantOperatingCity
-    - derive: "'HideSecrets"
   AirportRestrictionType:
     - enum: "ENABLED, DISABLED, BLOCKED"
   AirportPreferenceRes:
@@ -1154,11 +1131,9 @@ types:
     - blockExpiryTime: Maybe UTCTime
     - specialZoneId: Maybe Text
     - requestorId: Maybe Text
-    - derive: "'HideSecrets"
   BulkAirportBlockReq:
     - file: FilePath
     - specialZoneId: Maybe Text
-    - derive: "'HideSecrets"
   SearchRequestForDriverResponse:
     - enum: "Accept, Reject, Pulled"
     - derive: "Read, Kernel.Prelude.ToParamSchema"
@@ -1170,12 +1145,10 @@ types:
     - count: Int
   AssociationChangeType:
     enum: "ChangeDriverOperator, ChangeFleetOperator, ChangeFleetDriver"
-    derive: "'HideSecrets"
   ChangeAssociationReq:
     - changeType: AssociationChangeType
     - newOperatorCode: Maybe Text
     - fleetOwnerId: Maybe Text
-    - derive: "'HideSecrets"
   MembershipFeeCreateReq:
     - driverId: Text
     - firstName: Text

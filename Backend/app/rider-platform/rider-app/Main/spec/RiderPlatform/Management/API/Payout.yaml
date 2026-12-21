@@ -43,7 +43,6 @@ types:
   TransferResolveReq:
     - action: TransferResolveAction
     - reason: Text
-    - derive: "'HideSecrets"
   TransferResolveRes:
     - transferId: Text
     - status: Text

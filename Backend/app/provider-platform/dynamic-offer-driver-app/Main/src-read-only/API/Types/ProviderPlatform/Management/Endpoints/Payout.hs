@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -16,6 +17,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
@@ -349,12 +351,20 @@ data TransferResolveAction
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets TransferResolveAction where
+  hideSecrets = Kernel.Prelude.identity
+
 data TransferResolveReq = TransferResolveReq {action :: TransferResolveAction, reason :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data TransferResolveTReq = TransferResolveTReq {action :: TransferResolveAction, reason :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets TransferResolveReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets TransferResolveReq = TransferResolveTReq
+  hideSecrets (TransferResolveReq {..}) = (TransferResolveTReq {action = hideSecrets action, ..})
 
 data TransferResolveRes = TransferResolveRes {transferId :: Kernel.Prelude.Text, status :: Kernel.Prelude.Text, message :: Kernel.Prelude.Text}
   deriving stock (Generic)

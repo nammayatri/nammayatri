@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -16,6 +17,7 @@ import qualified IssueManagement.Domain.Types.MediaFile
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -24,12 +26,20 @@ data AssignDepotReq = AssignDepotReq {depotId :: Kernel.Prelude.Maybe Kernel.Pre
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data AssignDepotTReq = AssignDepotTReq {depotId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, depotPersonId :: Kernel.Types.Id.Id Domain.Types.Person.Person, passOrganizations :: [DepotAssign]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets AssignDepotReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets AssignDepotReq = AssignDepotTReq
+  hideSecrets (AssignDepotReq {..}) = (AssignDepotTReq {passOrganizations = map hideSecrets passOrganizations, ..})
 
 data DepotAssign = DepotAssign {id :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization, isAdd :: Kernel.Prelude.Bool}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets DepotAssign where
+  hideSecrets = Kernel.Prelude.identity
 
 data GetOrganizationResp = GetOrganizationResp
   { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -86,6 +96,9 @@ data PassDetailsVerification = PassDetailsVerification
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PassDetailsVerification where
+  hideSecrets = Kernel.Prelude.identity
+
 data PassOrganizationUpdateReq = PassOrganizationUpdateReq
   { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     emailDomains :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
@@ -104,8 +117,13 @@ data VerifyPassDetailsReq = VerifyPassDetailsReq {verifications :: [PassDetailsV
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data VerifyPassDetailsTReq = VerifyPassDetailsTReq {verifications :: [PassDetailsVerification]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets VerifyPassDetailsReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets VerifyPassDetailsReq = VerifyPassDetailsTReq
+  hideSecrets (VerifyPassDetailsReq {..}) = VerifyPassDetailsTReq {verifications = map hideSecrets verifications}
 
 type GetPassOrganizationGetPassOrganization = "getPassOrganization" :> Capture "personId" (Kernel.Types.Id.Id Domain.Types.Person.Person) :> Get '[JSON] GetOrganizationResp
 

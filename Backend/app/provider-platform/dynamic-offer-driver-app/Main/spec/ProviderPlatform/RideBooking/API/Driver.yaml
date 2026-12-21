@@ -447,7 +447,6 @@ types:
   ExemptionAndCashCollectionDriverFeeReq:
     - paymentIds: [Text]
     - isExempt: Bool
-    - derive: "'HideSecrets"
 
 extraOperations:
   - EXTRA_API_COMMON_TYPES_FILE

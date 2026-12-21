@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -15,6 +16,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import Servant
 
@@ -41,8 +43,32 @@ data CreateOverlayReq = CreateOverlayReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data CreateOverlayTReq = CreateOverlayTReq
+  { overlayKey :: Kernel.Prelude.Text,
+    udf1 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    actions :: [Kernel.Prelude.Text],
+    link :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    imageUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    reqBody :: Data.Aeson.Value,
+    method :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    endPoint :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    contents :: [OverlayContent],
+    delay :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    contactSupportNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    toastMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    secondaryActions :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    actions2 :: Kernel.Prelude.Maybe [Kernel.External.Notification.FCM.Types.FCMActions],
+    socialMediaLinks :: Kernel.Prelude.Maybe [Kernel.External.Notification.FCM.Types.FCMMediaLink],
+    secondaryActions2 :: Kernel.Prelude.Maybe [Kernel.External.Notification.FCM.Types.FCMActions],
+    showPushNotification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    vehicleCategory :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets CreateOverlayReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets CreateOverlayReq = CreateOverlayTReq
+  hideSecrets (CreateOverlayReq {..}) = (CreateOverlayTReq {contents = map hideSecrets contents, ..})
 
 data DeleteOverlayReq = DeleteOverlayReq {overlayKey :: Kernel.Prelude.Text, udf1 :: Kernel.Prelude.Maybe Kernel.Prelude.Text, vehicleCategory :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory}
   deriving stock (Generic)
@@ -90,9 +116,6 @@ data OverlayItem = OverlayItem
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets OverlayItem where
-  hideSecrets = Kernel.Prelude.identity
 
 data ScheduleOverlay = ScheduleOverlay
   { scheduleTime :: Kernel.Prelude.TimeOfDay,

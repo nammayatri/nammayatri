@@ -195,7 +195,62 @@ types:
     - perDistanceUnitMultiplier: Maybe Double
     - fixed: Maybe HighPrecMoney
   FPV2FareChargeComponent:
-    - enum: "RideFare, WaitingCharge, ServiceChargeComponent, TollChargesComponent, CongestionChargeComponent, ParkingChargeComponent, PetChargeComponent, PriorityChargeComponent, NightShiftChargeComponent, InsuranceChargeComponent, StopChargeComponent, LuggageChargeComponent, PlatformFeeComponent, CustomerCancellationChargeComponent, CustomerExtraFeeComponent, AddOnChargeComponent, DeadKmFareComponent, ExtraKmFareComponent, RideDurationFareComponent, TimeBasedFareComponent, DistBasedFareComponent, SeatChargeComponent, OccupancyDiscountComponent, TimeFareComponent, DistanceFareComponent, PickupChargeComponent, ExtraDistanceFareComponent, ExtraTimeFareComponent, StateEntryPermitChargesComponent, AmbulanceDistBasedFareComponent, RideVatComponent, TollVatComponent, DriverAllowanceComponent, AirportConvenienceFeeComponent, ReturnFeeChargeComponent, BoothChargeComponent, RideExtraTimeFareComponent, SchedulingChargeComponent, SgstComponent, CgstComponent, ParkingTaxComponent, CardChargeOnFareComponent, CardChargeFixedComponent, ConditionalChargesComponent, CustomerGateFeeComponent, DriverSelectedFareComponent, NegotiatedFareDeltaComponent, NegativeFareAdjustmentComponent, PaymentChargePaidByCustomerComponent, GovtChargesComponent, PersonalDiscountComponent, BusinessDiscountComponent, AirportEntryFeeComponent, AirportEntryFeeTaxComponent, FareRoundOffComponent"
+    - enum:
+        - RideFare
+        - WaitingCharge
+        - ServiceChargeComponent
+        - TollChargesComponent
+        - CongestionChargeComponent
+        - ParkingChargeComponent
+        - PetChargeComponent
+        - PriorityChargeComponent
+        - NightShiftChargeComponent
+        - InsuranceChargeComponent
+        - StopChargeComponent
+        - LuggageChargeComponent
+        - PlatformFeeComponent
+        - CustomerCancellationChargeComponent
+        - CustomerExtraFeeComponent
+        - AddOnChargeComponent
+        - DeadKmFareComponent
+        - ExtraKmFareComponent
+        - RideDurationFareComponent
+        - TimeBasedFareComponent
+        - DistBasedFareComponent
+        - SeatChargeComponent
+        - OccupancyDiscountComponent
+        - TimeFareComponent
+        - DistanceFareComponent
+        - PickupChargeComponent
+        - ExtraDistanceFareComponent
+        - ExtraTimeFareComponent
+        - StateEntryPermitChargesComponent
+        - AmbulanceDistBasedFareComponent
+        - RideVatComponent
+        - TollVatComponent
+        - DriverAllowanceComponent
+        - AirportConvenienceFeeComponent
+        - ReturnFeeChargeComponent
+        - BoothChargeComponent
+        - RideExtraTimeFareComponent
+        - SchedulingChargeComponent
+        - SgstComponent
+        - CgstComponent
+        - ParkingTaxComponent
+        - CardChargeOnFareComponent
+        - CardChargeFixedComponent
+        - ConditionalChargesComponent
+        - CustomerGateFeeComponent
+        - DriverSelectedFareComponent
+        - NegotiatedFareDeltaComponent
+        - NegativeFareAdjustmentComponent
+        - PaymentChargePaidByCustomerComponent
+        - GovtChargesComponent
+        - PersonalDiscountComponent
+        - BusinessDiscountComponent
+        - AirportEntryFeeComponent
+        - AirportEntryFeeTaxComponent
+        - FareRoundOffComponent
   FPV2FareChargeConfig:
     - value: "!Text"
     - appliesOn: "[FPV2FareChargeComponent]"
@@ -427,7 +482,6 @@ types:
   # ── replace / bulk replace ──
   FPV2ReplaceReq:
     - policy: FPV2Policy
-    - derive: "'HideSecrets"
   FPV2ValidationIssue:
     - field: "!Text"
     - message: "!Text"
@@ -444,7 +498,6 @@ types:
     - policy: FPV2Policy
   FPV2BulkReplaceReq:
     - replacements: "[FPV2Replacement]"
-    - derive: "'HideSecrets"
   FPV2BulkReplaceItem:
     - farePolicyId: Id FarePolicy
     - issues: "[FPV2ValidationIssue]"
@@ -467,7 +520,6 @@ types:
     - sampleTrips: "[FPV2SampleTrip]"
     - paymentInstrument: Maybe Text
     - discountAmount: Maybe HighPrecMoney
-    - derive: "'HideSecrets"
   FPV2FareBreakupItem:
     - title: "!Text"
     - amount: HighPrecMoney
@@ -497,7 +549,6 @@ types:
     - disableDownwardRecompute: Maybe Bool
     - sourceFarePolicyId: Maybe (Id FarePolicy)
     - policy: Maybe FPV2Policy
-    - derive: "'HideSecrets"
   FPV2CreateProductRes:
     - fareProductId: Id FareProduct
     - farePolicyId: Id FarePolicy
@@ -509,7 +560,6 @@ types:
     # legacy data binds one policy to many combos; True forks this combo onto
     # its own deep copy of the policy so later edits stop affecting the others
     - detachFarePolicy: Maybe Bool
-    - derive: "'HideSecrets"
 
   # ── maker-checker for destructive combo operations ──
   # FPV2ChangeAction lives in Dashboard.Common (see imports): a single-value
@@ -520,12 +570,10 @@ types:
   FPV2RemoveProductReq:
     - reason: Maybe Text
     - requestedBy: Maybe Text
-    - derive: "'HideSecrets"
   FPV2DecideChangeRequestReq:
     - approve: Bool
     - remarks: Maybe Text
     - checkedBy: Maybe Text
-    - derive: "'HideSecrets"
   FPV2ChangeRequestRes:
     - requestId: Id FarePolicyChangeRequest
     - status: FPV2ChangeRequestStatus
@@ -548,7 +596,7 @@ types:
   FPV2SubscriptionReq:
     - email: Text
     - alertType: FPV2AlertType
-    - derive: "'HideSecrets"
+    - hideSecrets: [email]
   FPV2Subscription:
     - email: "!Text"
     - alertType: FPV2AlertType

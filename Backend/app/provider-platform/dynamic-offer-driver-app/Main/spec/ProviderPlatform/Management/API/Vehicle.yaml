@@ -60,4 +60,3 @@ types:
     - exempt: Bool
     - specialLocationId: Maybe Text
     - reason: Maybe Text
-    - derive: "'HideSecrets"

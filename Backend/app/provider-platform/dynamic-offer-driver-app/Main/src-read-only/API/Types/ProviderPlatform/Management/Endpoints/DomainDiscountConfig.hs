@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -11,6 +12,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import Kernel.Utils.TH
 import Servant
@@ -35,15 +37,32 @@ data CreateDomainDiscountConfigReq = CreateDomainDiscountConfigReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data CreateDomainDiscountConfigTReq = CreateDomainDiscountConfigTReq
+  { domain :: Kernel.Prelude.Text,
+    billingCategory :: BillingCategory,
+    vehicleServiceTier :: Dashboard.Common.ServiceTierType,
+    discountPercentage :: Kernel.Prelude.Double,
+    enabled :: Kernel.Prelude.Bool,
+    extendToPersonal :: Kernel.Prelude.Bool
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets CreateDomainDiscountConfigReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets CreateDomainDiscountConfigReq = CreateDomainDiscountConfigTReq
+  hideSecrets (CreateDomainDiscountConfigReq {..}) = (CreateDomainDiscountConfigTReq {billingCategory = hideSecrets billingCategory, ..})
 
 data DeleteDomainDiscountConfigReq = DeleteDomainDiscountConfigReq {domain :: Kernel.Prelude.Text, billingCategory :: BillingCategory, vehicleServiceTier :: Dashboard.Common.ServiceTierType}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DeleteDomainDiscountConfigTReq = DeleteDomainDiscountConfigTReq {domain :: Kernel.Prelude.Text, billingCategory :: BillingCategory, vehicleServiceTier :: Dashboard.Common.ServiceTierType}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets DeleteDomainDiscountConfigReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets DeleteDomainDiscountConfigReq = DeleteDomainDiscountConfigTReq
+  hideSecrets (DeleteDomainDiscountConfigReq {..}) = (DeleteDomainDiscountConfigTReq {billingCategory = hideSecrets billingCategory, ..})
 
 data DomainDiscountConfigRes = DomainDiscountConfigRes
   { domain :: Kernel.Prelude.Text,

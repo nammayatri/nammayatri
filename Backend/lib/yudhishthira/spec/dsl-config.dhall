@@ -213,6 +213,7 @@ in  { _output = outputPath
       , _extraDefaultFields = extraDefaultFields
       , _defaultCachedQueryKeyPrefix = "yudhishthira"
       , _cacheFlowType = None Text
+      , _extraPiiFieldNames = [] : List Text
       }
     , _defaultImports = defaultImports
     , _defaultTypeImportMapper = defaultTypeImportMapper

@@ -206,7 +206,6 @@ types:
     registrationNo: Maybe Text
     driverId: Maybe (Id Driver)
     creatorId: Text
-    derive: "'HideSecrets"
   RequestStatus:
     enum: "PENDING,APPROVED,REJECTED"
     derive: "HttpInstance"
@@ -238,7 +237,6 @@ types:
     operatorId: Text
     remarks: Text
     responses: Maybe [InspectionResponseItemReq]
-    derive: "'HideSecrets"
   InspectionResponseItemReq:
     questionId: Text
     question: Text
@@ -271,7 +269,7 @@ types:
     - mobileNumber: Text
     - otp: Text
     - deviceToken: Maybe FCMRecipientToken
-    - derive: "'HideSecrets"
+    - hideSecrets: [mobileNumber]
 
   AllTimeOperatorAnalyticsRes:
     - rating: Maybe Double
@@ -348,7 +346,6 @@ types:
     - entityType: EntityType
     - entityId: Text
     - rejectDocumentUpdateReq: [DocumentDetailReq]
-    - derive: "'HideSecrets"
   ReviewRequestHistoryList:
     - reviewHistory : [ReviewRequestHistory]
   ReviewRequestHistory:

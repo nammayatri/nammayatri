@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -11,6 +12,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
@@ -38,6 +40,9 @@ data FleetOwnerStatus
   | Rejected
   deriving stock (Eq, Show, Generic, Read)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FleetOwnerStatus where
+  hideSecrets = Kernel.Prelude.identity
 
 data PersonAPIEntity = PersonAPIEntity
   { id :: Kernel.Types.Id.Id Dashboard.Common.Person,
@@ -70,8 +75,13 @@ data VerifyAccountReq = VerifyAccountReq {status :: FleetOwnerStatus, reason :: 
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data VerifyAccountTReq = VerifyAccountTReq {status :: FleetOwnerStatus, reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text, fleetOwnerId :: Kernel.Types.Id.Id Dashboard.Common.Person}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets VerifyAccountReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets VerifyAccountReq = VerifyAccountTReq
+  hideSecrets (VerifyAccountReq {..}) = (VerifyAccountTReq {status = hideSecrets status, ..})
 
 type GetAccountFetchUnverifiedAccounts =
   "fetchUnverifiedAccounts" :> QueryParam "fromDate" Kernel.Prelude.UTCTime :> QueryParam "toDate" Kernel.Prelude.UTCTime

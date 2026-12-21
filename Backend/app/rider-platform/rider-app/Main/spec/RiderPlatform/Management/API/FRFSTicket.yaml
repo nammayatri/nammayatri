@@ -31,7 +31,6 @@ types:
     endPoint: LatLong
     timeBounds: TimeBound
     polyline: Maybe Text
-    derive: "'HideSecrets"
 
   FRFSStartStopsAPI:
     name: Text
@@ -74,12 +73,10 @@ types:
     lon: Double
     address: Maybe Text
     possibleTypes: Maybe [StationType]
-    derive: "'HideSecrets"
 
   UpsertRouteFareReq:
     recordType: NewType
     file: FilePath
-    derive: "'HideSecrets"
 
   UpsertRouteFareResp:
     unprocessedRouteFares: [Text]
@@ -98,7 +95,6 @@ types:
   UpsertStageFareReq:
     recordType: NewType
     file: FilePath
-    derive: "'HideSecrets"
 
   UpsertStageFareResp:
     unprocessedStageFares: [Text]
@@ -107,7 +103,6 @@ types:
   FRFSStatusUpdateReq:
     recordType: NewType
     bookingIds: "[Id FRFSTicketBooking]"
-    derive: "'HideSecrets"
 
   TripCancelAction:
     enum: "CANCEL,NOT_AFFECTED"
@@ -173,7 +168,6 @@ types:
     stopCode: Maybe Text
     reason: Text
     bookingIds: "[Id FRFSTicketBooking]"
-    derive: "'HideSecrets"
 
   TripCancelResp:
     accepted: Int

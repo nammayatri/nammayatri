@@ -434,7 +434,6 @@ types:
   MultipleRideEndReq:
     - recordType: NewType
     - rides: [MultipleRideEndItem]
-    - derive: "'HideSecrets"
   MultipleRideEndItem:
     - rideId: Id Ride
     - point: Maybe LatLong # FIXME not used for distance calculation, remove when possible
@@ -444,7 +443,6 @@ types:
   MultipleRideCancelReq:
     - recordType: NewType
     - rides: [MultipleRideCancelItem]
-    - derive: "'HideSecrets"
   MultipleRideCancelItem:
     - rideId: Id Ride
     - reasonCode: CancellationReasonCode
@@ -625,18 +623,16 @@ types:
   RideSyncRes:
     - newStatus: RideStatus
     - message: "!Text"
-    - derive: "Show, 'HideSecrets"
+    - derive: "Show"
   RideStatus:
     - enum: "RIDE_UPCOMING, RIDE_NEW, RIDE_INPROGRESS, RIDE_COMPLETED, RIDE_CANCELLED"
     - derive: "Kernel.Prelude.ToParamSchema"
   MultipleRideSyncReq:
     - recordType: NewType
     - rideIds: [Id Ride]
-    - derive: "'HideSecrets"
   MultipleRideSyncRes:
     - recordType: NewType
     - list: "[Either !Text MultipleRideData]"
-    - derive: "'HideSecrets"
   MultipleRideData:
     - rideId: Id Ride
     - newStatus: RideStatus
@@ -652,13 +648,11 @@ types:
   RideRouteRes:
     - recordType: NewType
     - actualRoute: [ActualRoute]
-    - derive: "'HideSecrets"
   RideEstimatedRouteRes:
     - transactionId: "!Text"
     - estimatedDistance: Maybe Meters
     - calls: [MapsRouteCall]
     - editDestinations: [EditDestinationRoute]
-    - derive: "'HideSecrets"
   EditDestinationRoute:
     - requestedWaypoints: [LatLong]
     - call: MapsRouteCall
@@ -675,7 +669,6 @@ types:
     - batches: [SnapBatch]
     - distanceFailures: [SnapDistanceFailure]
     - approxRoute: Maybe MapsRouteCall
-    - derive: "'HideSecrets"
   SnapBatch:
     - rideStatus: Status
     - calledAt: UTCTime
@@ -749,7 +742,6 @@ types:
   RideFinanceInfoRes:
     - fare: RideFinanceInfoFare
     - charges: [RideFinanceInfoChargeGroup]
-    - derive: "'HideSecrets"
   RideFinanceInfoChargeGroup:
     - key: "!Text"
     - title: TranslatedText
@@ -789,7 +781,6 @@ types:
   FareBreakUpRes:
     - estimatedFareBreakUp: Maybe FareBreakUp
     - actualFareBreakUp: Maybe FareBreakUp
-    - derive: "'HideSecrets"
   FareBreakUp:
     - driverSelectedFare: Maybe Money
     - customerExtraFee: Maybe Money
@@ -895,9 +886,28 @@ types:
     - bppData: Maybe BPPSideDebug
     - crossReferenceIds: CrossReferenceIds
     - issues: "[!Text]"
-    - derive: "'HideSecrets"
   FlowStage:
-    - enum: "BAP_SEARCH_CREATED, BPP_SEARCH_RECEIVED, BPP_ESTIMATES_CREATED, BAP_ON_SEARCH_RECEIVED, BAP_SELECT_SENT, BPP_DRIVER_SEARCH_STARTED, BPP_DRIVER_QUOTES_RECEIVED, BAP_ON_SELECT_RECEIVED, BAP_INIT_SENT, BPP_BOOKING_CREATED, BAP_ON_INIT_RECEIVED, BAP_CONFIRM_SENT, BPP_CONFIRM_PROCESSED, BAP_ON_CONFIRM_RECEIVED, BPP_RIDE_STARTED, BAP_RIDE_STARTED, BPP_RIDE_COMPLETED, BAP_RIDE_COMPLETED, FLOW_CANCELLED, FLOW_UNKNOWN"
+    - enum:
+        - BAP_SEARCH_CREATED
+        - BPP_SEARCH_RECEIVED
+        - BPP_ESTIMATES_CREATED
+        - BAP_ON_SEARCH_RECEIVED
+        - BAP_SELECT_SENT
+        - BPP_DRIVER_SEARCH_STARTED
+        - BPP_DRIVER_QUOTES_RECEIVED
+        - BAP_ON_SELECT_RECEIVED
+        - BAP_INIT_SENT
+        - BPP_BOOKING_CREATED
+        - BAP_ON_INIT_RECEIVED
+        - BAP_CONFIRM_SENT
+        - BPP_CONFIRM_PROCESSED
+        - BAP_ON_CONFIRM_RECEIVED
+        - BPP_RIDE_STARTED
+        - BAP_RIDE_STARTED
+        - BPP_RIDE_COMPLETED
+        - BAP_RIDE_COMPLETED
+        - FLOW_CANCELLED
+        - FLOW_UNKNOWN
   FlowStageStatus:
     - enum: "STAGE_DONE, STAGE_CURRENT, STAGE_PENDING, STAGE_FAILED, STAGE_SKIPPED"
   FlowStageEntry:
@@ -1005,7 +1015,6 @@ types:
   SetRideEvidenceVisibilityReq:
     - isHidden: Bool
     - reason: Maybe Text
-    - derive: "'HideSecrets"
   RideEvidenceFileRes:
     - evidenceId: "!Text"
     - content: "!Text"

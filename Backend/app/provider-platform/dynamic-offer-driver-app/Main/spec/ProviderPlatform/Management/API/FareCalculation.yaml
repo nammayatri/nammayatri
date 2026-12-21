@@ -35,7 +35,6 @@ types:
     - distance: Maybe Meters
     - duration: Maybe Seconds
     - tripCategory: Maybe TripCategory
-    - derive: "'HideSecrets"
   FareCalculationEstimate:
     - vehicleServiceTier: ServiceTierType
     - vehicleServiceTierName: "Maybe !Text"

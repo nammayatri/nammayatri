@@ -21,7 +21,6 @@ types:
     clientId: Text
     merchantKey: Text
     paytmTid: Text
-    derive: "'HideSecrets"
 
   AssignEDCMachineResp:
     id: Id EDCMachineMapping
@@ -49,7 +48,6 @@ types:
     merchantKey: Maybe Text
     paytmTid: Maybe Text
     isActive: Maybe Bool
-    derive: "'HideSecrets"
 
 apis:
   - POST:

@@ -15,7 +15,6 @@ types:
   NotifyRideInfoRequest:
     - notificationType: NotificationType
     - rideId: Id Ride
-    - derive: "'HideSecrets"
 
 
 

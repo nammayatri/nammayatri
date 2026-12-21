@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -12,6 +13,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -35,12 +37,20 @@ data VehicleSeatLayoutMappingUpsertEntry = VehicleSeatLayoutMappingUpsertEntry
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets VehicleSeatLayoutMappingUpsertEntry where
+  hideSecrets = Kernel.Prelude.identity
+
 data VehicleSeatLayoutMappingUpsertReq = VehicleSeatLayoutMappingUpsertReq {entries :: [VehicleSeatLayoutMappingUpsertEntry]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data VehicleSeatLayoutMappingUpsertTReq = VehicleSeatLayoutMappingUpsertTReq {entries :: [VehicleSeatLayoutMappingUpsertEntry]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets VehicleSeatLayoutMappingUpsertReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets VehicleSeatLayoutMappingUpsertReq = VehicleSeatLayoutMappingUpsertTReq
+  hideSecrets (VehicleSeatLayoutMappingUpsertReq {..}) = VehicleSeatLayoutMappingUpsertTReq {entries = map hideSecrets entries}
 
 type ListVehicleSeatLayoutMapping =
   "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> MandatoryQueryParam "gtfsId" Data.Text.Text

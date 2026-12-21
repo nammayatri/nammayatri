@@ -15,7 +15,6 @@ apiPrefix: vehicleSeatLayoutMapping
 types:
   VehicleSeatLayoutMappingUpsertReq:
     entries: "[VehicleSeatLayoutMappingUpsertEntry]"
-    derive: "'HideSecrets"
 
   VehicleSeatLayoutMappingUpsertEntry:
     vehicleNo: Text

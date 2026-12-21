@@ -161,7 +161,6 @@ types:
     - paymentMode: Maybe PaymentMode
   BlockCustomerReq:
     - blockedReason: Maybe Text
-    - derive: "'HideSecrets"
   CustomerInfoRes:
     - numberOfRides: Int
     - falseSafetyAlarmCount: Int
@@ -200,11 +199,9 @@ types:
   UpdateSafetyCenterBlockingReq:
     - incrementCount: Maybe Bool
     - resetCount: Maybe Bool
-    - derive: "'HideSecrets"
   UpdatePaymentModeReq:
     - recordType: NewType
     - paymentMode: PaymentMode
-    - derive: "'HideSecrets"
   CustomerOfferEntity:
     - offerId: "!Text"
     - offerCode: "!Text"
@@ -219,27 +216,27 @@ types:
     - mobileNumber: Text
     - mobileCountryCode: Maybe Text
     - amount: Maybe HighPrecMoney
-    - derive: "'HideSecrets"
+    - hideSecrets: [mobileNumber]
   ApplyCustomerOfferReq:
     - mobileNumber: Text
     - mobileCountryCode: Maybe Text
     - offerCode: Text
     - validityHours: Int
     - amount: Maybe HighPrecMoney
-    - derive: "'HideSecrets"
+    - hideSecrets: [mobileNumber]
   CustomerEnsureExistsReq:
     - mobileNumber: Text
     - mobileCountryCode: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [mobileNumber]
   BulkApplyOfferCustomer:
     - mobileNumber: Text
     - mobileCountryCode: Maybe Text
+    - hideSecrets: [mobileNumber]
   BulkApplyCustomerOfferReq:
     - customers: [BulkApplyOfferCustomer]
     - offerCode: Text
     - validityHours: Int
     - amount: Maybe HighPrecMoney
-    - derive: "'HideSecrets"
   BulkApplyCustomerOfferRes:
     - mobileNumber: "!Text"
     - isSuccess: Bool

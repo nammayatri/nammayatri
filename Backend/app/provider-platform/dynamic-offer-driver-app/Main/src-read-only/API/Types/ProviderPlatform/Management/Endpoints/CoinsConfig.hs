@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -14,6 +15,7 @@ import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.TimeBound
@@ -44,16 +46,36 @@ data CreateCoinsConfigReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data CreateCoinsConfigTReq
+  = NewCoinsConfigT NewCoinsConfigTReq
+  | DuplicateCoinsConfigT DuplicateCoinsConfigsTReq
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets CreateCoinsConfigReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets CreateCoinsConfigReq = CreateCoinsConfigTReq
+  hideSecrets req = case req of
+    NewCoinsConfig inner -> NewCoinsConfigT (hideSecrets inner)
+    DuplicateCoinsConfig inner -> DuplicateCoinsConfigT (hideSecrets inner)
 
 data DuplicateCoinsConfigsReq = DuplicateCoinsConfigsReq {entriesId :: Kernel.Types.Id.Id Dashboard.Common.CoinsConfig, eventFunction :: Dashboard.Common.DriverCoins.DriverCoinsFunctionType, eventMessages :: [EventMessage]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DuplicateCoinsConfigsTReq = DuplicateCoinsConfigsTReq {entriesId :: Kernel.Types.Id.Id Dashboard.Common.CoinsConfig, eventFunction :: Dashboard.Common.DriverCoins.DriverCoinsFunctionType, eventMessages :: [EventMessage]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets DuplicateCoinsConfigsReq where
+  type ReqWithoutSecrets DuplicateCoinsConfigsReq = DuplicateCoinsConfigsTReq
+  hideSecrets (DuplicateCoinsConfigsReq {..}) = (DuplicateCoinsConfigsTReq {eventMessages = map hideSecrets eventMessages, ..})
+
 data EventMessage = EventMessage {message :: Kernel.Prelude.Text, language :: Kernel.External.Types.Language}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets EventMessage where
+  hideSecrets = Kernel.Prelude.identity
 
 data NewCoinsConfigReq = NewCoinsConfigReq
   { eventFunction :: Dashboard.Common.DriverCoins.DriverCoinsFunctionType,
@@ -70,6 +92,26 @@ data NewCoinsConfigReq = NewCoinsConfigReq
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data NewCoinsConfigTReq = NewCoinsConfigTReq
+  { eventFunction :: Dashboard.Common.DriverCoins.DriverCoinsFunctionType,
+    eventName :: Kernel.Prelude.Text,
+    displayName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    coins :: Kernel.Prelude.Int,
+    expirationAt :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    active :: Kernel.Prelude.Bool,
+    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory,
+    tripCategoryType :: Kernel.Prelude.Maybe Dashboard.Common.DriverCoins.TripCategoryType,
+    serviceTierType :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
+    timeBounds :: Kernel.Prelude.Maybe Kernel.Types.TimeBound.TimeBound,
+    eventMessages :: [EventMessage]
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets NewCoinsConfigReq where
+  type ReqWithoutSecrets NewCoinsConfigReq = NewCoinsConfigTReq
+  hideSecrets (NewCoinsConfigReq {..}) = (NewCoinsConfigTReq {eventMessages = map hideSecrets eventMessages, ..})
 
 data UpdateReq = UpdateReq
   { entriesId :: Kernel.Types.Id.Id Dashboard.Common.CoinsConfig,

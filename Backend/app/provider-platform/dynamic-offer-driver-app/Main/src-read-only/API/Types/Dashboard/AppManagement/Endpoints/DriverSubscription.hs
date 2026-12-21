@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -13,6 +14,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -32,9 +34,15 @@ data DriverFeeInfoToUpdate = DriverFeeInfoToUpdate
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets DriverFeeInfoToUpdate where
+  hideSecrets = Kernel.Prelude.identity
+
 data InvoiceInfoToUpdate = InvoiceInfoToUpdate {invoiceId :: Kernel.Prelude.Text, driverFeeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, invoiceStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets InvoiceInfoToUpdate where
+  hideSecrets = Kernel.Prelude.identity
 
 data SendSmsReq = SendSmsReq
   { channel :: Domain.Types.MerchantMessage.MediaChannel,
@@ -60,8 +68,20 @@ data SubscriptionDriverFeesAndInvoicesToUpdate = SubscriptionDriverFeesAndInvoic
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data SubscriptionDriverFeesAndInvoicesToUpdateT = SubscriptionDriverFeesAndInvoicesToUpdateT
+  { driverFees :: Kernel.Prelude.Maybe [DriverFeeInfoToUpdate],
+    invoices :: Kernel.Prelude.Maybe [InvoiceInfoToUpdate],
+    vendorFees :: Kernel.Prelude.Maybe [Domain.Types.VendorFee.VendorFee],
+    mkDuesToAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    mkDuesToAmountWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    subscribed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets SubscriptionDriverFeesAndInvoicesToUpdate where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets SubscriptionDriverFeesAndInvoicesToUpdate = SubscriptionDriverFeesAndInvoicesToUpdateT
+  hideSecrets (SubscriptionDriverFeesAndInvoicesToUpdate {..}) = (SubscriptionDriverFeesAndInvoicesToUpdateT {driverFees = fmap (map hideSecrets) driverFees, invoices = fmap (map hideSecrets) invoices, ..})
 
 type PostDriverSubscriptionSendSms =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "sendSms" :> ReqBody '[JSON] SendSmsReq

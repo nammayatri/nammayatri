@@ -83,26 +83,21 @@ types:
   StartRideReq:
     - point: Maybe LatLong
     - odometerReadingValue: Maybe Centesimal
-    - derive: "'HideSecrets"
   ActivateScheduledRideReq:
     - point: LatLong
-    - derive: "'HideSecrets"
   EndRideReq:
     - point: Maybe LatLong
     - odometerReadingValue: Maybe Centesimal
-    - derive: "'HideSecrets"
   CancelRideReq:
     - reasonCode: CancellationReasonCode
     - additionalInfo: Maybe Text
-    - derive: "'HideSecrets"
   BookingWithVehicleAndPhoneReq:
     - vehicleNumber: Text
     - phoneNumber: Text
     - countryCode: Text
     - endRideForDriver: Bool
     - endRideForVehicle: Bool
-    - derive: "'HideSecrets"
+    - hideSecrets: [vehicleNumber, phoneNumber]
   BookingWithVehicleAndPhoneRes:
     - driverId: Text
     - recordType: NewType
-    - derive: "'HideSecrets"

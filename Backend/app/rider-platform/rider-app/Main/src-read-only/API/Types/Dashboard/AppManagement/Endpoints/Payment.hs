@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -18,6 +19,7 @@ import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified "payment" Lib.Payment.Domain.Types.PaymentOrder
@@ -28,6 +30,9 @@ import Servant
 data RefundComponentItem = RefundComponentItem {component :: Domain.Types.FareBreakup.RefundFareComponent, amount :: Kernel.Types.Common.PriceAPIEntity}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets RefundComponentItem where
+  hideSecrets = Kernel.Prelude.identity
 
 data RefundRequestInfoResp = RefundRequestInfoResp
   { orderId :: Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder,
@@ -65,8 +70,20 @@ data RefundRequestInitiateReq = RefundRequestInitiateReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data RefundRequestInitiateTReq = RefundRequestInitiateTReq
+  { refundComponents :: [RefundComponentItem],
+    description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    deductFromDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    evidence :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fileType :: Kernel.Prelude.Maybe AWS.S3.FileType,
+    reqContentType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets RefundRequestInitiateReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets RefundRequestInitiateReq = RefundRequestInitiateTReq
+  hideSecrets (RefundRequestInitiateReq {..}) = (RefundRequestInitiateTReq {refundComponents = map hideSecrets refundComponents, ..})
 
 data RefundRequestItem = RefundRequestItem
   { id :: Kernel.Types.Id.Id Domain.Types.RefundRequest.RefundRequest,
@@ -101,8 +118,19 @@ data RefundRequestRespondReq = RefundRequestRespondReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data RefundRequestRespondTReq = RefundRequestRespondTReq
+  { approve :: Kernel.Prelude.Bool,
+    responseDescription :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    refundComponents :: Kernel.Prelude.Maybe [RefundComponentItem],
+    retryRefunds :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    deductFromDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets RefundRequestRespondReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets RefundRequestRespondReq = RefundRequestRespondTReq
+  hideSecrets (RefundRequestRespondReq {..}) = (RefundRequestRespondTReq {refundComponents = fmap (map hideSecrets) refundComponents, ..})
 
 data RefundRequestRespondResp = RefundRequestRespondResp
   { status :: Domain.Types.RefundRequest.RefundRequestStatus,
@@ -111,9 +139,6 @@ data RefundRequestRespondResp = RefundRequestRespondResp
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RefundRequestRespondResp where
-  hideSecrets = Kernel.Prelude.identity
 
 type GetPaymentRefundRequestList =
   "refundRequest" :> "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int

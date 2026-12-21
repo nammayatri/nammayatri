@@ -16,6 +16,9 @@ importPackageOverrides:
 
 module: Customer
 
+hideSecretsMapping:
+  - CreateSavedReqLocationReq: CreateSavedReqLocationReq
+
 types:
   SavedReqLocationsListRes:
     list: "[SavedReqLocationAPIEntity]"

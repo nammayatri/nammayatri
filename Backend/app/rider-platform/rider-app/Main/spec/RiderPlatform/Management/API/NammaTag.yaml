@@ -69,7 +69,6 @@ types:
     - tagValue: Text
     - validityHours: Maybe Int
     - isAddingTag: Bool
-    - derive: "'HideSecrets"
   BulkUpdateCustomerTagFailedItem:
     - customerId: Id User
     - errorMessage: Text

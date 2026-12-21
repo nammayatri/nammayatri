@@ -12,7 +12,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
-import Servant hiding (Summary)
+import Servant
 import qualified SharedLogic.Permit.Api.Types
 import qualified SharedLogic.Permit.Types
 
@@ -26,13 +26,13 @@ type GetPermitApplicationList =
          "permitType"
          SharedLogic.Permit.Types.PermitType
     :> Get
-         ('[JSON])
+         '[JSON]
          SharedLogic.Permit.Api.Types.PermitApplicationListRes
 
 type GetPermitApplication =
   "application" :> Capture "applicationId" (Kernel.Types.Id.Id Domain.Types.PermitApplication.PermitApplication)
     :> Get
-         ('[JSON])
+         '[JSON]
          SharedLogic.Permit.Api.Types.PermitApplicationDetailsRes
 
 type GetPermitApplicationDocument =
@@ -40,27 +40,25 @@ type GetPermitApplicationDocument =
     :> Capture
          "documentType"
          SharedLogic.Permit.Types.PermitDocumentType
-    :> Get
-         ('[JSON])
-         SharedLogic.Permit.Api.Types.PermitDocumentRes
+    :> Get '[JSON] SharedLogic.Permit.Api.Types.PermitDocumentRes
 
 type PostPermitApplicationDecision =
   "application" :> Capture "applicationId" (Kernel.Types.Id.Id Domain.Types.PermitApplication.PermitApplication) :> "decision"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          SharedLogic.Permit.Api.Types.PermitDecisionReq
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostPermitApplicationDcDecision =
   "application" :> Capture "applicationId" (Kernel.Types.Id.Id Domain.Types.PermitApplication.PermitApplication) :> "dcDecision"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          SharedLogic.Permit.Api.Types.PermitDecisionReq
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostPermitPassVerify = "pass" :> "verify" :> ReqBody ('[JSON]) SharedLogic.Permit.Api.Types.PermitVerifyPassReq :> Post ('[JSON]) SharedLogic.Permit.Api.Types.PermitVerifyPassRes
+type PostPermitPassVerify = "pass" :> "verify" :> ReqBody '[JSON] SharedLogic.Permit.Api.Types.PermitVerifyPassReq :> Post '[JSON] SharedLogic.Permit.Api.Types.PermitVerifyPassRes
 
-type PostPermitPassReject = "pass" :> "reject" :> ReqBody ('[JSON]) SharedLogic.Permit.Api.Types.PermitRejectPassReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type PostPermitPassReject = "pass" :> "reject" :> ReqBody '[JSON] SharedLogic.Permit.Api.Types.PermitRejectPassReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data PermitUserActionType
   = GET_PERMIT_APPLICATION_LIST
@@ -73,4 +71,4 @@ data PermitUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [(''PermitUserActionType)])
+$(Data.Singletons.TH.genSingletons [''PermitUserActionType])

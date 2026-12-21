@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -19,6 +20,7 @@ import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Lib.Queries.SpecialLocation
@@ -33,6 +35,9 @@ data CallingMode
   | FORCED_DIRECT_CALLING
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CallingMode where
+  hideSecrets = Kernel.Prelude.identity
 
 data GeometryAPIEntity = GeometryAPIEntity
   { region :: Kernel.Prelude.Text,
@@ -56,6 +61,9 @@ data JobName
   | FinaliseShuttleSessionsTrigger
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets JobName where
+  hideSecrets = Kernel.Prelude.identity
 
 data MerchantUpdateReq = MerchantUpdateReq
   { name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -102,9 +110,6 @@ newtype ReviveSchedulerJobsRes = ReviveSchedulerJobsRes {list :: [Kernel.Prelude
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets ReviveSchedulerJobsRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data RiderCallingConfigRes = RiderCallingConfigRes {enableShareNumberWithDriver :: Kernel.Prelude.Bool, pushConsentToBpp :: Kernel.Prelude.Bool}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -125,8 +130,13 @@ data SchedulerTriggerReq = SchedulerTriggerReq {scheduledAt :: Kernel.Prelude.Ma
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data SchedulerTriggerTReq = SchedulerTriggerTReq {scheduledAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime, jobName :: Kernel.Prelude.Maybe JobName, jobData :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets SchedulerTriggerReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets SchedulerTriggerReq = SchedulerTriggerTReq
+  hideSecrets (SchedulerTriggerReq {..}) = (SchedulerTriggerTReq {jobName = hideSecrets <$> jobName, ..})
 
 type SpecialLocationResp = [SpecialLocationWithPlatform]
 
@@ -152,8 +162,13 @@ data UpdateRiderCallingConfigReq = UpdateRiderCallingConfigReq {mode :: CallingM
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateRiderCallingConfigTReq = UpdateRiderCallingConfigTReq {mode :: CallingMode}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets UpdateRiderCallingConfigReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets UpdateRiderCallingConfigReq = UpdateRiderCallingConfigTReq
+  hideSecrets (UpdateRiderCallingConfigReq {..}) = UpdateRiderCallingConfigTReq {mode = hideSecrets mode}
 
 data UpdateRiderConfigEstimatesOrderReq = UpdateRiderConfigEstimatesOrderReq
   { userServiceTierOrderConfig :: Kernel.Prelude.Maybe [Dashboard.Common.VehicleServiceTierOrderConfig],

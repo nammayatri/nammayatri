@@ -29,11 +29,10 @@ types:
   ReferralLinkReq:
     - recordType: NewType
     - file: FilePath
-    - derive: "'HideSecrets"
   ReferralLinkPasswordUpdateAPIReq:
     - recordType: NewType
     - referralLinkPassword: Text
-    - derive: "'HideSecrets" # Should we hide password?
+    - hideSecrets: [referralLinkPassword]
 
 extraOperations:
   - EXTRA_API_TYPES_FILE

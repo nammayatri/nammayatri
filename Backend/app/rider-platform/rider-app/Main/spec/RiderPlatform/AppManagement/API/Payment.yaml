@@ -146,12 +146,10 @@ types:
     - refundComponents: "Maybe [RefundComponentItem]" # approve: admin's per-component breakdown (modify/add/zero); null = approve as-requested / retry prior approval; component-wise cap
     - retryRefunds: Maybe Bool # in case if previous refund was failed
     - deductFromDriver: Maybe Bool # required when approve=true; false = platform absorbs, true = clawback from driver — ledger-based (no Stripe reverse_transfer)
-    - derive: "'HideSecrets"
   RefundRequestRespondResp:
     - status: RefundRequestStatus
     - refundStatus: Maybe RefundStatus
     - errorCode: "Maybe !Text"
-    - derive: "'HideSecrets"
   RefundComponentItem:
     - component: RefundFareComponent
     - amount: PriceAPIEntity
@@ -162,4 +160,3 @@ types:
     - evidence: Maybe Text                        # optional proof image (base64), same as customer create; shown to the approver via /info
     - fileType: Maybe FileType
     - reqContentType: Maybe Text
-    - derive: "'HideSecrets"

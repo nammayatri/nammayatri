@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -9,6 +10,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import Servant
 
@@ -16,8 +18,13 @@ data UpdateVehicleInfoReq = UpdateVehicleInfoReq {rcNo :: Kernel.Prelude.Text, n
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateVehicleInfoTReq = UpdateVehicleInfoTReq {rcNo :: Kernel.Prelude.Text, newInfo :: [VehicleInfoPostData]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets UpdateVehicleInfoReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets UpdateVehicleInfoReq = UpdateVehicleInfoTReq
+  hideSecrets (UpdateVehicleInfoReq {..}) = (UpdateVehicleInfoTReq {newInfo = map hideSecrets newInfo, ..})
 
 data VehicleExtraInformation = VehicleExtraInformation {rcNo :: Kernel.Prelude.Text, mediaUploaded :: Kernel.Prelude.Bool, vehicleInfo :: [VehicleInfoAPIEntity]}
   deriving stock (Generic)
@@ -30,6 +37,9 @@ data VehicleInfoAPIEntity = VehicleInfoAPIEntity {questionId :: Kernel.Prelude.T
 data VehicleInfoPostData = VehicleInfoPostData {questionId :: Kernel.Prelude.Text, question :: Kernel.Prelude.Text, answer :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets VehicleInfoPostData where
+  hideSecrets = Kernel.Prelude.identity
 
 type GetVehicleInfoList = Capture "rcNo" Kernel.Prelude.Text :> "list" :> Get '[JSON] VehicleExtraInformation
 

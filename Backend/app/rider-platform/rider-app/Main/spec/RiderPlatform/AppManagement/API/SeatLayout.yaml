@@ -33,7 +33,6 @@ types:
     seatsToCreate: "[SeatDef]"
     seatsToUpdate: "[SeatDef]"
     seatsToDelete: "[Id Seat]"
-    derive: "'HideSecrets"
 
   SeatLayoutDetailResp:
     id: Id SeatLayout

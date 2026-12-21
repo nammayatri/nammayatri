@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -31,6 +32,7 @@ import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.TimeBound
@@ -63,8 +65,19 @@ data AddRidePayoutAccountNumberReq = AddRidePayoutAccountNumberReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data AddRidePayoutAccountNumberTReq = AddRidePayoutAccountNumberTReq
+  { driverMobileNumberCountryCode :: Kernel.Prelude.Text,
+    bankName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleRegistrationNumber :: Kernel.Prelude.Text,
+    vehicleBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    vehicleBalanceAdjustmentPercentage :: Kernel.Prelude.Maybe Kernel.Types.Common.Centesimal
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets AddRidePayoutAccountNumberReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets AddRidePayoutAccountNumberReq = AddRidePayoutAccountNumberTReq
+  hideSecrets (AddRidePayoutAccountNumberReq {..}) = (AddRidePayoutAccountNumberTReq {..})
 
 data AddVehicleReq = AddVehicleReq
   { registrationNo :: Kernel.Prelude.Text,
@@ -93,12 +106,47 @@ data AddVehicleReq = AddVehicleReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data AddVehicleTReq = AddVehicleTReq
+  { registrationNo :: Kernel.Prelude.Text,
+    vehicleClass :: Kernel.Prelude.Text,
+    capacity :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    colour :: Kernel.Prelude.Text,
+    energyType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    model :: Kernel.Prelude.Text,
+    make :: Kernel.Prelude.Text,
+    airConditioned :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    imageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
+    imageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
+    vehicleCategory :: Kernel.Prelude.Maybe Dashboard.Common.VehicleCategory,
+    oxygen :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    ventilator :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    dateOfRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    mYManufacturing :: Kernel.Prelude.Maybe Data.Time.Day,
+    vehicleModelYear :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    vehicleTags :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    fuelType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    skipFleetChecks :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    udinNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    previousRcNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets AddVehicleReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets AddVehicleReq = AddVehicleTReq
+  hideSecrets (AddVehicleReq {..}) = (AddVehicleTReq {..})
 
 data Address = Address {point :: Kernel.External.Maps.Types.LatLong, address :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data AddressT = AddressT {point :: Kernel.External.Maps.Types.LatLong}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets Address where
+  type ReqWithoutSecrets Address = AddressT
+  hideSecrets (Address {..}) = (AddressT {..})
 
 data AllTimeFleetAnalyticsRes = AllTimeFleetAnalyticsRes
   { activeVehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -147,9 +195,6 @@ data BusRideInfo = BusRideInfo
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets BusRideInfo where
-  hideSecrets = Kernel.Prelude.identity
-
 data CancelScheduledBookingReq = CancelScheduledBookingReq {rideId :: Kernel.Prelude.Text, reasonCode :: Dashboard.Common.Booking.CancellationReasonCode, additionalInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -164,9 +209,6 @@ data CarRideInfo = CarRideInfo
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets CarRideInfo where
-  hideSecrets = Kernel.Prelude.identity
 
 data ChangeFleetOwnerReq = ChangeFleetOwnerReq {newFleetOwnerId :: Kernel.Prelude.Text, reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -280,9 +322,6 @@ data DriverAutoAssignStatusRes = DriverAutoAssignStatusRes
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets DriverAutoAssignStatusRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data DriverDetails = DriverDetails
   { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
     firstName :: Kernel.Prelude.Text,
@@ -298,9 +337,6 @@ data DriverDetails = DriverDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets DriverDetails where
-  hideSecrets = Kernel.Prelude.identity
-
 data DriverDetailsReq = DriverDetailsReq {driverIds :: [Kernel.Types.Id.Id Dashboard.Common.Driver]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -314,9 +350,6 @@ data DriverDetailsRes = DriverDetailsRes
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets DriverDetailsRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data DriverDetailsResp = DriverDetailsResp {drivers :: [DriverDetails]}
   deriving stock (Generic)
@@ -472,8 +505,18 @@ data EditVehicleReq = EditVehicleReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data EditVehicleTReq = EditVehicleTReq
+  { manufacturer :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    model :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    color :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    year :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets EditVehicleReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets EditVehicleReq = EditVehicleTReq
+  hideSecrets (EditVehicleReq {..}) = (EditVehicleTReq {..})
 
 data EntityOperationType
   = DRIVER_STATUS
@@ -493,6 +536,9 @@ data EstimatedRouteDetails = EstimatedRouteDetails
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets EstimatedRouteDetails where
+  hideSecrets = Kernel.Prelude.identity
 
 data FilteredFleetAnalyticsRes = FilteredFleetAnalyticsRes
   { totalEarnings :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
@@ -623,9 +669,6 @@ data FleetConfig = FleetConfig
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets FleetConfig where
-  hideSecrets = Kernel.Prelude.identity
-
 data FleetDashboardAnalyticsCacheReq = FleetDashboardAnalyticsCacheReq
   { fleetOwnerId :: Kernel.Prelude.Text,
     activeDriverCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -652,9 +695,6 @@ data FleetDriverControlsConfigRes = FleetDriverControlsConfigRes
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets FleetDriverControlsConfigRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data FleetDriverEarningsStatsRes = FleetDriverEarningsStatsRes
   { driverName :: Kernel.Prelude.Text,
@@ -847,9 +887,6 @@ data FleetOwnerInfoRes = FleetOwnerInfoRes
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets FleetOwnerInfoRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data FleetOwnerListAPIEntity = FleetOwnerListAPIEntity
   { fleetOwnerId :: Kernel.Prelude.Text,
     fleetOwnerName :: Kernel.Prelude.Text,
@@ -942,8 +979,13 @@ data LinkRCWithDriverForFleetReq = LinkRCWithDriverForFleetReq {driverMobileCoun
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data LinkRCWithDriverForFleetTReq = LinkRCWithDriverForFleetTReq {driverMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text, vehicleRegistrationNumber :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets LinkRCWithDriverForFleetReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets LinkRCWithDriverForFleetReq = LinkRCWithDriverForFleetTReq
+  hideSecrets (LinkRCWithDriverForFleetReq {..}) = (LinkRCWithDriverForFleetTReq {..})
 
 newtype ListVehicleRes = ListVehicleRes {vehicles :: [VehicleAPIEntity]}
   deriving stock (Generic)
@@ -1108,12 +1150,12 @@ data RoundTripDetail = RoundTripDetail {frequency :: Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets RoundTripDetail where
+  hideSecrets = Kernel.Prelude.identity
+
 data RouteAPIResp = RouteAPIResp {listItem :: [RouteRespItem], summary :: Dashboard.Common.Summary}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RouteAPIResp where
-  hideSecrets = Kernel.Prelude.identity
 
 data RouteDetails = RouteDetails
   { code :: Kernel.Prelude.Text,
@@ -1127,9 +1169,6 @@ data RouteDetails = RouteDetails
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RouteDetails where
-  hideSecrets = Kernel.Prelude.identity
 
 data RouteRespItem = RouteRespItem
   { code :: Kernel.Prelude.Text,
@@ -1145,9 +1184,6 @@ data RouteRespItem = RouteRespItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets RouteRespItem where
-  hideSecrets = Kernel.Prelude.identity
-
 data SortOn
   = COMPLETED_RIDES
   | CANCELLED_RIDES
@@ -1161,9 +1197,6 @@ data StatusSummaryResponse = StatusSummaryResponse {total :: Kernel.Prelude.Int,
 data StopInfo = StopInfo {code :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, point :: Kernel.External.Maps.Types.LatLong}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets StopInfo where
-  hideSecrets = Kernel.Prelude.identity
 
 data TotalDuration = TotalDuration {hours :: Kernel.Prelude.Int, minutes :: Kernel.Prelude.Int}
   deriving stock (Generic)
@@ -1195,6 +1228,22 @@ data TripDetails = TripDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data TripDetailsT = TripDetailsT
+  { routeCode :: Kernel.Prelude.Text,
+    roundTrip :: Kernel.Prelude.Maybe RoundTripDetail,
+    scheduledTripTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    vipName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    dutyType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    tripType :: Kernel.Prelude.Maybe TripType,
+    estimatedRouteDetails :: Kernel.Prelude.Maybe EstimatedRouteDetails
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets TripDetails where
+  type ReqWithoutSecrets TripDetails = TripDetailsT
+  hideSecrets (TripDetails {..}) = (TripDetailsT {roundTrip = hideSecrets <$> roundTrip, tripType = hideSecrets <$> tripType, estimatedRouteDetails = hideSecrets <$> estimatedRouteDetails, ..})
+
 data TripPlannerReq = TripPlannerReq
   { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
     badgeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -1207,8 +1256,20 @@ data TripPlannerReq = TripPlannerReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data TripPlannerTReq = TripPlannerTReq
+  { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
+    badgeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    driverBadgeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    conductorBadgeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    pilotBadgeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    trips :: [TripDetailsT]
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets TripPlannerReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets TripPlannerReq = TripPlannerTReq
+  hideSecrets (TripPlannerReq {..}) = (TripPlannerTReq {trips = map hideSecrets trips, ..})
 
 data TripStatus
   = TRIP_ASSIGNED
@@ -1261,14 +1322,14 @@ data TripTransactionWaypointsRes = TripTransactionWaypointsRes {waypoints :: [Ac
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets TripTransactionWaypointsRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data TripType
   = PILOT
   | WIMB
   deriving stock (Show, Eq, Ord, Read, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets TripType where
+  hideSecrets = Kernel.Prelude.identity
 
 data UnlinkedVehicle = UnlinkedVehicle {vehicleNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text, rcId :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -1306,8 +1367,26 @@ data UpdateDriverReq = UpdateDriverReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateDriverTReq = UpdateDriverTReq
+  { mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    dob :: Kernel.Prelude.Maybe Data.Time.Day,
+    gender :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    addressDocumentType :: Kernel.Prelude.Maybe Dashboard.Common.Driver.AddressDocumentType,
+    fleetDob :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fleetType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetType,
+    nomineeDob :: Kernel.Prelude.Maybe Data.Time.Day,
+    nomineeRel :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    addressState :: Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.IndianState,
+    onboardingAs :: Kernel.Prelude.Maybe Dashboard.Common.Driver.OnboardingAs,
+    onboardingType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets UpdateDriverReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets UpdateDriverReq = UpdateDriverTReq
+  hideSecrets (UpdateDriverReq {..}) = (UpdateDriverTReq {..})
 
 data UpdateFleetDriverControlsConfigReq = UpdateFleetDriverControlsConfigReq
   { autoAssignDefaultOn :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -1342,8 +1421,19 @@ data UpdateFleetOwnerInfoReq = UpdateFleetOwnerInfoReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateFleetOwnerInfoTReq = UpdateFleetOwnerInfoTReq
+  { mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fleetDob :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fleetType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetType,
+    contactMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets UpdateFleetOwnerInfoReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets UpdateFleetOwnerInfoReq = UpdateFleetOwnerInfoTReq
+  hideSecrets (UpdateFleetOwnerInfoReq {..}) = (UpdateFleetOwnerInfoTReq {..})
 
 data VehicleAPIEntity = VehicleAPIEntity
   { variant :: Kernel.Prelude.Maybe Dashboard.Common.VehicleVariant,
@@ -1457,8 +1547,13 @@ data VerifyFleetJoiningOtpReq = VerifyFleetJoiningOtpReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data VerifyFleetJoiningOtpTReq = VerifyFleetJoiningOtpTReq {mobileCountryCode :: Kernel.Prelude.Text, otp :: Kernel.Prelude.Text, deviceToken :: Kernel.Prelude.Maybe Kernel.External.Notification.FCM.Types.FCMRecipientToken}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets VerifyFleetJoiningOtpReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets VerifyFleetJoiningOtpReq = VerifyFleetJoiningOtpTReq
+  hideSecrets (VerifyFleetJoiningOtpReq {..}) = (VerifyFleetJoiningOtpTReq {..})
 
 type GetDriverFleetAccessList = "fleet" :> "access" :> "list" :> QueryParam "fleetMemberId" Kernel.Prelude.Text :> Get '[JSON] FleetOwnerListRes
 

@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -13,6 +14,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -30,6 +32,9 @@ data SeatDef = SeatDef
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets SeatDef where
+  hideSecrets = Kernel.Prelude.identity
 
 data SeatLayoutDetailResp = SeatLayoutDetailResp
   { columns :: Kernel.Prelude.Int,
@@ -53,8 +58,21 @@ data SeatLayoutUpsertReq = SeatLayoutUpsertReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data SeatLayoutUpsertTReq = SeatLayoutUpsertTReq
+  { columns :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    name :: Data.Maybe.Maybe Data.Text.Text,
+    rows :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    seatLayoutId :: Kernel.Types.Id.Id Domain.Types.SeatLayout.SeatLayout,
+    seatsToCreate :: [SeatDef],
+    seatsToDelete :: [Kernel.Types.Id.Id Domain.Types.Seat.Seat],
+    seatsToUpdate :: [SeatDef]
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets SeatLayoutUpsertReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets SeatLayoutUpsertReq = SeatLayoutUpsertTReq
+  hideSecrets (SeatLayoutUpsertReq {..}) = (SeatLayoutUpsertTReq {seatsToCreate = map hideSecrets seatsToCreate, seatsToUpdate = map hideSecrets seatsToUpdate, ..})
 
 type UpsertSeatLayout = "upsert" :> ReqBody '[JSON] SeatLayoutUpsertReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 

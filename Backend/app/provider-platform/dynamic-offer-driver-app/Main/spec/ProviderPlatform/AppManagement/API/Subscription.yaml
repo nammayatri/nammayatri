@@ -225,11 +225,9 @@ types:
   PlanSubscribeReq:
      - recordType: NewType
      - vehicleNumber: Maybe Text
-     - derive: "'HideSecrets"
+     - hideSecrets: [vehicleNumber]
   CollectManualPaymentsReq:
      - paymentIds: Maybe [Id DriverFee]
-     - derive: "'HideSecrets"
   WaiveOffReq :
       - recordType : NewType
       - waiveOffEntities : [WaiveOffEntity]
-      - derive: "'HideSecrets"

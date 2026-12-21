@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -19,6 +20,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Lib.Payment.Domain.Types.PayoutRequest
@@ -345,9 +347,6 @@ data FareBreakUpRes = FareBreakUpRes {estimatedFareBreakUp :: Kernel.Prelude.May
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets FareBreakUpRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data FareParametersDetails
   = ProgressiveDetails FParamsProgressiveDetails
   | SlabDetails FParamsSlabDetails
@@ -422,12 +421,20 @@ data MultipleRideCancelItem = MultipleRideCancelItem {rideId :: Kernel.Types.Id.
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MultipleRideCancelItem where
+  hideSecrets = Kernel.Prelude.identity
+
 newtype MultipleRideCancelReq = MultipleRideCancelReq {rides :: [MultipleRideCancelItem]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data MultipleRideCancelTReq = MultipleRideCancelTReq {rides :: [MultipleRideCancelItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets MultipleRideCancelReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets MultipleRideCancelReq = MultipleRideCancelTReq
+  hideSecrets (MultipleRideCancelReq {..}) = MultipleRideCancelTReq {rides = map hideSecrets rides}
 
 type MultipleRideCancelResp = Dashboard.Common.Ride.MultipleRideSyncResp
 
@@ -439,12 +446,20 @@ data MultipleRideEndItem = MultipleRideEndItem {rideId :: Kernel.Types.Id.Id Das
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MultipleRideEndItem where
+  hideSecrets = Kernel.Prelude.identity
+
 newtype MultipleRideEndReq = MultipleRideEndReq {rides :: [MultipleRideEndItem]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data MultipleRideEndTReq = MultipleRideEndTReq {rides :: [MultipleRideEndItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets MultipleRideEndReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets MultipleRideEndReq = MultipleRideEndTReq
+  hideSecrets (MultipleRideEndReq {..}) = MultipleRideEndTReq {rides = map hideSecrets rides}
 
 type MultipleRideEndResp = Dashboard.Common.Ride.MultipleRideSyncResp
 
@@ -458,9 +473,6 @@ instance Kernel.Types.HideSecrets.HideSecrets MultipleRideSyncReq where
 newtype MultipleRideSyncRes = MultipleRideSyncRes {list :: [Kernel.Prelude.Either Kernel.Prelude.Text MultipleRideData]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets MultipleRideSyncRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data NearbyResp = NearbyResp {nearbyDriverCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int, nearbyCustomerCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
   deriving stock (Generic)
@@ -507,9 +519,6 @@ data RideEstimatedRouteRes = RideEstimatedRouteRes
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RideEstimatedRouteRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data RideEvidenceFileRes = RideEvidenceFileRes {evidenceId :: Kernel.Prelude.Text, content :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -578,9 +587,6 @@ data RideFinanceInfoRes = RideFinanceInfoRes {fare :: RideFinanceInfoFare, charg
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets RideFinanceInfoRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data RideFlowDebugRes = RideFlowDebugRes
   { currentStage :: FlowStage,
     tripCategory :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -592,9 +598,6 @@ data RideFlowDebugRes = RideFlowDebugRes
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RideFlowDebugRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data RideInfo = RideInfo
   { rideShortId :: Kernel.Types.Id.ShortId Dashboard.Common.Ride,
@@ -828,15 +831,9 @@ newtype RideRouteRes = RideRouteRes {actualRoute :: [ActualRoute]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets RideRouteRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data RideSnappedRouteRes = RideSnappedRouteRes {batches :: [SnapBatch], distanceFailures :: [SnapDistanceFailure], approxRoute :: Kernel.Prelude.Maybe MapsRouteCall}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RideSnappedRouteRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data RideStatus
   = RIDE_UPCOMING
@@ -850,9 +847,6 @@ data RideStatus
 data RideSyncRes = RideSyncRes {newStatus :: RideStatus, message :: Kernel.Prelude.Text}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RideSyncRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data SetRideEvidenceVisibilityReq = SetRideEvidenceVisibilityReq {isHidden :: Kernel.Prelude.Bool, reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)

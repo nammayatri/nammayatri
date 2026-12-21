@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -20,6 +21,7 @@ import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.SlidingWindowCounters
@@ -39,6 +41,9 @@ data Action
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets Action where
+  hideSecrets = Kernel.Prelude.identity
+
 data AllowedTripDistanceBoundsAPIEntity = AllowedTripDistanceBoundsAPIEntity
   { maxAllowedTripDistance :: Kernel.Types.Common.Meters,
     minAllowedTripDistance :: Kernel.Types.Common.Meters,
@@ -48,13 +53,22 @@ data AllowedTripDistanceBoundsAPIEntity = AllowedTripDistanceBoundsAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets AllowedTripDistanceBoundsAPIEntity where
+  hideSecrets = Kernel.Prelude.identity
+
 data BatchSplitByPickupDistance = BatchSplitByPickupDistance {batchSplitSize :: Kernel.Prelude.Int, batchSplitDelay :: Kernel.Types.Common.Seconds}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets BatchSplitByPickupDistance where
+  hideSecrets = Kernel.Prelude.identity
+
 data BatchSplitByPickupDistanceOnRide = BatchSplitByPickupDistanceOnRide {batchSplitSize :: Kernel.Prelude.Int, batchSplitDelay :: Kernel.Types.Common.Seconds}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets BatchSplitByPickupDistanceOnRide where
+  hideSecrets = Kernel.Prelude.identity
 
 data CallingConfigRes = CallingConfigRes {mode :: CallingMode, callingMode :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -66,6 +80,9 @@ data CallingMode
   | FORCED_DIRECT_CALLING
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CallingMode where
+  hideSecrets = Kernel.Prelude.identity
 
 data CityListResp = CityListResp {supportedCities :: [Kernel.Types.Beckn.Context.City]}
   deriving stock (Generic)
@@ -79,8 +96,17 @@ data ClearCacheSubscriptionReq = ClearCacheSubscriptionReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ClearCacheSubscriptionTReq = ClearCacheSubscriptionTReq
+  { serviceName :: Kernel.Prelude.Maybe Dashboard.Common.Merchant.ServiceNames,
+    planId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    tableName :: Kernel.Prelude.Maybe TableName
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets ClearCacheSubscriptionReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets ClearCacheSubscriptionReq = ClearCacheSubscriptionTReq
+  hideSecrets (ClearCacheSubscriptionReq {..}) = (ClearCacheSubscriptionTReq {tableName = hideSecrets <$> tableName, ..})
 
 data Command
   = COMMIT
@@ -88,11 +114,17 @@ data Command
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets Command where
+  hideSecrets = Kernel.Prelude.identity
+
 data CongestionChargeMultiplierAPIEntity
   = BaseFareAndExtraDistanceFare Kernel.Types.Common.Centesimal
   | ExtraDistanceFare Kernel.Types.Common.Centesimal
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CongestionChargeMultiplierAPIEntity where
+  hideSecrets = Kernel.Prelude.identity
 
 data CreateFPDriverExtraFeeReq = CreateFPDriverExtraFeeReq
   { minFee :: Kernel.Types.Common.Money,
@@ -122,8 +154,21 @@ data CreateMerchantDocumentReq = CreateMerchantDocumentReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data CreateMerchantDocumentTReq = CreateMerchantDocumentTReq
+  { documentType :: Kernel.Prelude.Text,
+    role :: MerchantDocumentRoleT,
+    language :: Kernel.External.Types.Language,
+    url :: Kernel.Prelude.Text,
+    title :: Kernel.Prelude.Text,
+    city :: Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.City,
+    platformType :: Kernel.Prelude.Maybe MerchantDocumentPlatformTypeT
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets CreateMerchantDocumentReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets CreateMerchantDocumentReq = CreateMerchantDocumentTReq
+  hideSecrets (CreateMerchantDocumentReq {..}) = (CreateMerchantDocumentTReq {role = hideSecrets role, platformType = hideSecrets <$> platformType, ..})
 
 data DeleteMerchantDocumentReq = DeleteMerchantDocumentReq {id :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -137,6 +182,9 @@ data DocumentFlowGrouping
   | STANDARD
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets DocumentFlowGrouping where
+  hideSecrets = Kernel.Prelude.identity
 
 data DocumentType
   = RC
@@ -245,8 +293,36 @@ data DocumentVerificationConfigCreateReq = DocumentVerificationConfigCreateReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DocumentVerificationConfigCreateTReq = DocumentVerificationConfigCreateTReq
+  { checkExtraction :: Kernel.Prelude.Bool,
+    checkExpiry :: Kernel.Prelude.Bool,
+    supportedVehicleClasses :: Dashboard.Common.Merchant.SupportedVehicleClasses,
+    rcNumberPrefix :: Kernel.Prelude.Text,
+    rcNumberPrefixList :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    maxRetryCount :: Kernel.Prelude.Int,
+    vehicleClassCheckType :: VehicleClassCheckType,
+    isDefaultEnabledOnManualVerification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    isImageValidationRequired :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    doStrictVerifcation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    minFee :: Kernel.Types.Common.Money,
+    maxFee :: Kernel.Types.Common.Money,
+    stepFee :: Kernel.Types.Common.Money,
+    defaultStepFee :: Kernel.Types.Common.Money,
+    minFeeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    maxFeeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    stepFeeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    defaultStepFeeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    filterForOldApks :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    documentCategory :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.Onboarding.DocumentCategory,
+    documentFlowGrouping :: Kernel.Prelude.Maybe DocumentFlowGrouping,
+    documentOnboardingStage :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets DocumentVerificationConfigCreateReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets DocumentVerificationConfigCreateReq = DocumentVerificationConfigCreateTReq
+  hideSecrets (DocumentVerificationConfigCreateReq {..}) = (DocumentVerificationConfigCreateTReq {vehicleClassCheckType = hideSecrets vehicleClassCheckType, documentFlowGrouping = hideSecrets <$> documentFlowGrouping, ..})
 
 data DocumentVerificationConfigItem = DocumentVerificationConfigItem
   { documentType :: DocumentType,
@@ -369,8 +445,48 @@ data DriverPoolConfigCreateReq = DriverPoolConfigCreateReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DriverPoolConfigCreateTReq = DriverPoolConfigCreateTReq
+  { minRadiusOfSearch :: Kernel.Types.Common.Meters,
+    maxRadiusOfSearch :: Kernel.Types.Common.Meters,
+    minRadiusOfSearchWithUnit :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
+    maxRadiusOfSearchWithUnit :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
+    driverPositionInfoExpiry :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
+    actualDistanceThreshold :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    actualDistanceThresholdOnRide :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    onRideBatchSplitConfig :: [BatchSplitByPickupDistanceOnRide],
+    onRideRadiusConfig :: [OnRideRadiusConfig],
+    enableForwardBatching :: Kernel.Prelude.Bool,
+    currentRideTripCategoryValidForForwardBatching :: [Kernel.Prelude.Text],
+    batchSizeOnRide :: Kernel.Prelude.Int,
+    batchSizeOnRideWithStraightLineDistance :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    useOneToOneOsrmMapping :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    actualDistanceThresholdWithUnit :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
+    actualDistanceThresholdOnRideWithUnit :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
+    maxDriverQuotesRequired :: Kernel.Prelude.Int,
+    driverQuoteLimit :: Kernel.Prelude.Int,
+    driverRequestCountLimit :: Kernel.Prelude.Int,
+    driverBatchSize :: Kernel.Prelude.Int,
+    maxNumberOfBatches :: Kernel.Prelude.Int,
+    maxParallelSearchRequests :: Kernel.Prelude.Int,
+    maxParallelSearchRequestsOnRide :: Kernel.Prelude.Int,
+    poolSortingType :: PoolSortingType,
+    distanceBasedBatchSplit :: [BatchSplitByPickupDistance],
+    singleBatchProcessTime :: Kernel.Types.Common.Seconds,
+    radiusShrinkValueForDriversOnRide :: Kernel.Types.Common.Meters,
+    driverToDestinationDistanceThreshold :: Kernel.Types.Common.Meters,
+    radiusShrinkValueForDriversOnRideWithUnit :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
+    driverToDestinationDistanceThresholdWithUnit :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
+    driverToDestinationDuration :: Kernel.Types.Common.Seconds,
+    enableUnifiedPooling :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    dynamicBatchSize :: Data.Vector.Vector Kernel.Prelude.Int,
+    enablePriorityTagSplit :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets DriverPoolConfigCreateReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets DriverPoolConfigCreateReq = DriverPoolConfigCreateTReq
+  hideSecrets (DriverPoolConfigCreateReq {..}) = (DriverPoolConfigCreateTReq {onRideBatchSplitConfig = map hideSecrets onRideBatchSplitConfig, onRideRadiusConfig = map hideSecrets onRideRadiusConfig, poolSortingType = hideSecrets poolSortingType, distanceBasedBatchSplit = map hideSecrets distanceBasedBatchSplit, ..})
 
 data DriverPoolConfigItem = DriverPoolConfigItem
   { minRadiusOfSearch :: Kernel.Types.Common.Meters,
@@ -584,6 +700,9 @@ data JobName
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets JobName where
+  hideSecrets = Kernel.Prelude.identity
+
 data ManualTollChargeConfigItem = ManualTollChargeConfigItem
   { tripCategories :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     maxAmountWithoutEstimate :: Kernel.Types.Common.HighPrecMoney,
@@ -725,6 +844,9 @@ data MerchantDocumentPlatformTypeT
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MerchantDocumentPlatformTypeT where
+  hideSecrets = Kernel.Prelude.identity
+
 data MerchantDocumentRoleT
   = Driver
   | FleetOwner
@@ -733,6 +855,9 @@ data MerchantDocumentRoleT
   | Admin
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets MerchantDocumentRoleT where
+  hideSecrets = Kernel.Prelude.identity
 
 data MerchantMessageCatalogResp = MerchantMessageCatalogResp {values :: [Kernel.Prelude.Text]}
   deriving stock (Generic)
@@ -769,6 +894,9 @@ data NightShiftBounds = NightShiftBounds {nightShiftStart :: Kernel.Prelude.Time
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets NightShiftBounds where
+  hideSecrets = Kernel.Prelude.identity
+
 data NightShiftChargeAPIEntity
   = ProgressiveNightShiftCharge Kernel.Prelude.Float
   | ConstantNightShiftCharge Kernel.Types.Common.Money
@@ -776,9 +904,15 @@ data NightShiftChargeAPIEntity
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets NightShiftChargeAPIEntity where
+  hideSecrets = Kernel.Prelude.identity
+
 data OnRideRadiusConfig = OnRideRadiusConfig {onRideRadius :: Kernel.Types.Common.Meters, onRideRadiusWithUnit :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance, batchNumber :: Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets OnRideRadiusConfig where
+  hideSecrets = Kernel.Prelude.identity
 
 data PayoutConfigReq = PayoutConfigReq
   { toEnable :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -807,6 +941,9 @@ data PoolSortingType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets PoolSortingType where
+  hideSecrets = Kernel.Prelude.identity
+
 newtype ReviveSchedulerJobsReq = ReviveSchedulerJobsReq {jobIds :: [Kernel.Prelude.Text]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -817,9 +954,6 @@ instance Kernel.Types.HideSecrets.HideSecrets ReviveSchedulerJobsReq where
 newtype ReviveSchedulerJobsRes = ReviveSchedulerJobsRes {list :: [Kernel.Prelude.Either Kernel.Prelude.Text Kernel.Prelude.Text]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets ReviveSchedulerJobsRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data RideEvidenceConfigItem = RideEvidenceConfigItem
   { enabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -834,8 +968,13 @@ data SchedulerTriggerReq = SchedulerTriggerReq {scheduledAt :: Kernel.Prelude.Ma
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data SchedulerTriggerTReq = SchedulerTriggerTReq {scheduledAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime, jobName :: Kernel.Prelude.Maybe JobName, jobData :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets SchedulerTriggerReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets SchedulerTriggerReq = SchedulerTriggerTReq
+  hideSecrets (SchedulerTriggerReq {..}) = (SchedulerTriggerTReq {jobName = hideSecrets <$> jobName, ..})
 
 type SpecialLocationResp = [Lib.Queries.SpecialLocation.SpecialLocationFull]
 
@@ -906,14 +1045,22 @@ data TableName
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets TableName where
+  hideSecrets = Kernel.Prelude.identity
+
 type TollListResp = [Dashboard.Common.Merchant.TollAPIEntity]
 
 data UpdateCallingConfigReq = UpdateCallingConfigReq {mode :: CallingMode}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateCallingConfigTReq = UpdateCallingConfigTReq {mode :: CallingMode}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets UpdateCallingConfigReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets UpdateCallingConfigReq = UpdateCallingConfigTReq
+  hideSecrets (UpdateCallingConfigReq {..}) = UpdateCallingConfigTReq {mode = hideSecrets mode}
 
 data UpdateFPPerExtraKmRateReq = UpdateFPPerExtraKmRateReq {perExtraKmRate :: Kernel.Types.Common.HighPrecMoney, perExtraKmRateWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity}
   deriving stock (Generic)
@@ -954,8 +1101,41 @@ data UpdateFarePolicyReq = UpdateFarePolicyReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateFarePolicyTReq = UpdateFarePolicyTReq
+  { serviceCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.Money,
+    serviceChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    nightShiftBounds :: Kernel.Prelude.Maybe NightShiftBounds,
+    allowedTripDistanceBounds :: Kernel.Prelude.Maybe AllowedTripDistanceBoundsAPIEntity,
+    govtCharges :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    perMinuteRideExtraTimeCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    tollCharges :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    priorityCharges :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    pickupBufferInSecsForNightShiftCal :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
+    perMinuteRideExtraTimeChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    congestionChargeMultiplier :: Kernel.Prelude.Maybe CongestionChargeMultiplierAPIEntity,
+    description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    baseDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    baseDistanceWithUnit :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
+    baseFare :: Kernel.Prelude.Maybe Kernel.Types.Common.Money,
+    deadKmFare :: Kernel.Prelude.Maybe Kernel.Types.Common.Money,
+    baseFareWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    deadKmFareWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    waitingCharge :: Kernel.Prelude.Maybe WaitingChargeAPIEntity,
+    waitingChargeInfo :: Kernel.Prelude.Maybe WaitingChargeInfoAPIEntityT,
+    freeWaitingTime :: Kernel.Prelude.Maybe Kernel.Types.Common.Minutes,
+    nightShiftCharge :: Kernel.Prelude.Maybe NightShiftChargeAPIEntity,
+    petCharges :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    driverAllowance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    airportConvenienceFee :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    businessDiscountPercentage :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    personalDiscountPercentage :: Kernel.Prelude.Maybe Kernel.Prelude.Double
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets UpdateFarePolicyReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets UpdateFarePolicyReq = UpdateFarePolicyTReq
+  hideSecrets (UpdateFarePolicyReq {..}) = (UpdateFarePolicyTReq {nightShiftBounds = hideSecrets <$> nightShiftBounds, allowedTripDistanceBounds = hideSecrets <$> allowedTripDistanceBounds, congestionChargeMultiplier = hideSecrets <$> congestionChargeMultiplier, waitingCharge = hideSecrets <$> waitingCharge, waitingChargeInfo = hideSecrets <$> waitingChargeInfo, nightShiftCharge = hideSecrets <$> nightShiftCharge, ..})
 
 data UpdateMerchantDocumentReq = UpdateMerchantDocumentReq {id :: Kernel.Prelude.Text, url :: Kernel.Prelude.Text, title :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -1007,8 +1187,13 @@ data UpsertPlanAndConfigReq = UpsertPlanAndConfigReq {action :: Action, command 
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpsertPlanAndConfigTReq = UpsertPlanAndConfigTReq {action :: Action, command :: Command, config :: Data.Aeson.Value, tableName :: TableName}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets UpsertPlanAndConfigReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets UpsertPlanAndConfigReq = UpsertPlanAndConfigTReq
+  hideSecrets (UpsertPlanAndConfigReq {..}) = (UpsertPlanAndConfigTReq {action = hideSecrets action, command = hideSecrets command, tableName = hideSecrets tableName, ..})
 
 data UpsertPlanAndConfigResp = UpsertPlanAndConfigResp
   { respCode :: Kernel.Types.APISuccess.APISuccess,
@@ -1027,6 +1212,9 @@ data VehicleClassCheckType
   | Exact
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets VehicleClassCheckType where
+  hideSecrets = Kernel.Prelude.identity
 
 data VehicleServiceTierConfigCreateReq = VehicleServiceTierConfigCreateReq
   { serviceTierType :: Dashboard.Common.ServiceTierType,
@@ -1199,9 +1387,20 @@ data WaitingChargeAPIEntity
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets WaitingChargeAPIEntity where
+  hideSecrets = Kernel.Prelude.identity
+
 data WaitingChargeInfoAPIEntity = WaitingChargeInfoAPIEntity {freeWaitingTime :: Kernel.Types.Common.Minutes, waitingCharge :: WaitingChargeAPIEntity}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data WaitingChargeInfoAPIEntityT = WaitingChargeInfoAPIEntityT {freeWaitingTime :: Kernel.Types.Common.Minutes, waitingCharge :: WaitingChargeAPIEntity}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets WaitingChargeInfoAPIEntity where
+  type ReqWithoutSecrets WaitingChargeInfoAPIEntity = WaitingChargeInfoAPIEntityT
+  hideSecrets (WaitingChargeInfoAPIEntity {..}) = (WaitingChargeInfoAPIEntityT {waitingCharge = hideSecrets waitingCharge, ..})
 
 data WalletItemGroupsConfigRes = WalletItemGroupsConfigRes {config :: Kernel.Prelude.Maybe Data.Aeson.Value, dashboardConfig :: Kernel.Prelude.Maybe Data.Aeson.Value}
   deriving stock (Generic)

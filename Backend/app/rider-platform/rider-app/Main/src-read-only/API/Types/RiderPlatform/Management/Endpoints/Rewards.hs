@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -19,6 +20,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.ServantMultipart
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -192,6 +194,9 @@ data RewardContext = RewardContext
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets RewardContext where
+  hideSecrets = Kernel.Prelude.identity
+
 data SetStatusReq = SetStatusReq {newStatus :: Dashboard.Common.Rewards.CampaignStatus.CampaignStatus}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -211,8 +216,17 @@ data ValidateCohortEligibilityReq = ValidateCohortEligibilityReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ValidateCohortEligibilityTReq = ValidateCohortEligibilityTReq
+  { cohortId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id RewardCohort),
+    eligibilityJsonLogic :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    context :: Kernel.Prelude.Maybe RewardContext
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets ValidateCohortEligibilityReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets ValidateCohortEligibilityReq = ValidateCohortEligibilityTReq
+  hideSecrets (ValidateCohortEligibilityReq {..}) = (ValidateCohortEligibilityTReq {context = hideSecrets <$> context, ..})
 
 data ValidateCohortEligibilityResp = ValidateCohortEligibilityResp {eligible :: Kernel.Prelude.Bool, result :: Data.Aeson.Value, errorMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text, usedStoredLogic :: Kernel.Prelude.Bool}
   deriving stock (Generic)

@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -14,6 +15,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.ServantMultipart
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
@@ -36,8 +38,22 @@ data AddMessageRequest = AddMessageRequest
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data AddMessageRequestT = AddMessageRequestT
+  { _type :: MessageType,
+    title :: Kernel.Prelude.Text,
+    description :: Kernel.Prelude.Text,
+    shortDescription :: Kernel.Prelude.Text,
+    label :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    alwaysTriggerOnOnboarding :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    translations :: [MessageTranslation],
+    mediaFiles :: [Kernel.Types.Id.Id Dashboard.Common.File]
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets AddMessageRequest where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets AddMessageRequest = AddMessageRequestT
+  hideSecrets (AddMessageRequest {..}) = (AddMessageRequestT {_type = hideSecrets _type, translations = map hideSecrets translations, ..})
 
 newtype AddMessageResponse = AddMessageResponse {messageId :: Kernel.Types.Id.Id Dashboard.Common.Message}
   deriving stock (Generic)
@@ -60,6 +76,9 @@ data InputType
   | AllEnabled
   deriving stock (Eq, Show, Generic, Kernel.Prelude.Read)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets InputType where
+  hideSecrets = Kernel.Prelude.identity
 
 data MediaFile = MediaFile {_type :: AWS.S3.FileType, link :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -132,18 +151,29 @@ data MessageTranslation = MessageTranslation
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MessageTranslation where
+  hideSecrets = Kernel.Prelude.identity
+
 data MessageType
   = Action Kernel.Prelude.Text
   | Read
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MessageType where
+  hideSecrets = Kernel.Prelude.identity
+
 data SendMessageRequest = SendMessageRequest {csvFile :: Kernel.Prelude.Maybe Kernel.Prelude.FilePath, _type :: InputType, messageId :: Kernel.Prelude.Text, scheduledTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data SendMessageRequestT = SendMessageRequestT {csvFile :: Kernel.Prelude.Maybe Kernel.Prelude.FilePath, _type :: InputType, messageId :: Kernel.Prelude.Text, scheduledTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets SendMessageRequest where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets SendMessageRequest = SendMessageRequestT
+  hideSecrets (SendMessageRequest {..}) = (SendMessageRequestT {_type = hideSecrets _type, ..})
 
 data UploadFileRequest = UploadFileRequest {file :: Kernel.Prelude.FilePath, reqContentType :: Kernel.Prelude.Text, fileType :: AWS.S3.FileType}
   deriving stock (Generic)

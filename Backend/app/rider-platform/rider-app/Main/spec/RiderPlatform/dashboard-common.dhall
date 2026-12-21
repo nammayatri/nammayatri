@@ -145,7 +145,11 @@ let sqlMapper =
 
 let defaultImports =
       [ { _simpleImports =
-          [ "EulerHS.Prelude", "Servant", "Tools.Auth", "Kernel.Utils.Common" ]
+          [ "EulerHS.Prelude hiding (sortOn)"
+          , "Servant"
+          , "Tools.Auth"
+          , "Kernel.Utils.Common"
+          ]
         , _qualifiedImports =
           [ "Domain.Types.Person"
           , "Kernel.Prelude"
@@ -261,6 +265,7 @@ let defaultConfigs =
         , _extraDefaultFields = extraDefaultFields
         , _defaultCachedQueryKeyPrefix = "riderDashboard"
         , _cacheFlowType = None Text
+        , _extraPiiFieldNames = [] : List Text
         }
       , _defaultImports = defaultImports
       , _defaultTypeImportMapper = defaultTypeImportMapper

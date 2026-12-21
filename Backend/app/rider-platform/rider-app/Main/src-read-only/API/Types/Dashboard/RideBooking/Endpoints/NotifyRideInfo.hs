@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -12,6 +13,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -22,12 +24,20 @@ data NotificationType
   deriving stock (Show, Eq, Ord, Read, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets NotificationType where
+  hideSecrets = Kernel.Prelude.identity
+
 data NotifyRideInfoRequest = NotifyRideInfoRequest {notificationType :: NotificationType, rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data NotifyRideInfoRequestT = NotifyRideInfoRequestT {notificationType :: NotificationType, rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets NotifyRideInfoRequest where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets NotifyRideInfoRequest = NotifyRideInfoRequestT
+  hideSecrets (NotifyRideInfoRequest {..}) = (NotifyRideInfoRequestT {notificationType = hideSecrets notificationType, ..})
 
 type PostNotifyRideInfoNotifyRideInfo =
   "notifyRideInfo" :> Capture "customerId" (Kernel.Types.Id.Id Domain.Types.Person.Person) :> ReqBody '[JSON] NotifyRideInfoRequest

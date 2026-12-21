@@ -82,7 +82,6 @@ types:
     - driversToNotify: Int
     - forceNotifyDriverIds: Maybe [Text]
     - isDemandHigh: Maybe Bool
-    - derive: "'HideSecrets"
 
   TriggerSpecialZoneQueueNotifyRes:
     - requestId: Text
@@ -105,13 +104,11 @@ types:
     - vehicleType: Text
     - driverId: Text
     - queuePosition: Int
-    - derive: "'HideSecrets"
 
   ManualQueueRemoveReq:
     - specialLocationId: Text
     - vehicleType: Text
     - driverId: Text
-    - derive: "'HideSecrets"
 
   QueueDriverDetail:
     - driverId: Text

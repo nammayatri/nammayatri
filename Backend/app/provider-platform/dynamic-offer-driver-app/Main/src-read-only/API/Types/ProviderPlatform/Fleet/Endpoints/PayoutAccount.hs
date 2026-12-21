@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -13,6 +14,7 @@ import qualified Kernel.External.Verification.Interface.Types
 import qualified Kernel.External.Verification.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import Servant
 
@@ -26,8 +28,18 @@ data PayoutAccountReq = PayoutAccountReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PayoutAccountTReq = PayoutAccountTReq
+  { accountType :: PayoutAccountType,
+    fleetOwnerId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    paymentMode :: Kernel.Prelude.Maybe Domain.Types.PaymentMode.PaymentMode,
+    bankAccountNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets PayoutAccountReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets PayoutAccountReq = PayoutAccountTReq
+  hideSecrets (PayoutAccountReq {..}) = (PayoutAccountTReq {accountType = hideSecrets accountType, ..})
 
 data PayoutAccountResp = PayoutAccountResp
   { accountType :: PayoutAccountType,
@@ -46,8 +58,18 @@ data PayoutAccountStatusReq = PayoutAccountStatusReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PayoutAccountStatusTReq = PayoutAccountStatusTReq
+  { accountType :: PayoutAccountType,
+    fleetOwnerId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    bankRequestId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    upiOrderId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets PayoutAccountStatusReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets PayoutAccountStatusReq = PayoutAccountStatusTReq
+  hideSecrets (PayoutAccountStatusReq {..}) = (PayoutAccountStatusTReq {accountType = hideSecrets accountType, ..})
 
 data PayoutAccountStatusResp = PayoutAccountStatusResp
   { accountType :: PayoutAccountType,
@@ -63,9 +85,12 @@ data PayoutAccountType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type PostPayoutAccount = "payout" :> "account" :> ReqBody ('[JSON]) PayoutAccountReq :> Post ('[JSON]) PayoutAccountResp
+instance Kernel.Types.HideSecrets.HideSecrets PayoutAccountType where
+  hideSecrets = Kernel.Prelude.identity
 
-type PostPayoutAccountStatus = "payout" :> "account" :> "status" :> ReqBody ('[JSON]) PayoutAccountStatusReq :> Post ('[JSON]) PayoutAccountStatusResp
+type PostPayoutAccount = "payout" :> "account" :> ReqBody '[JSON] PayoutAccountReq :> Post '[JSON] PayoutAccountResp
+
+type PostPayoutAccountStatus = "payout" :> "account" :> "status" :> ReqBody '[JSON] PayoutAccountStatusReq :> Post '[JSON] PayoutAccountStatusResp
 
 data PayoutAccountUserActionType
   = POST_PAYOUT_ACCOUNT
@@ -73,4 +98,4 @@ data PayoutAccountUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [(''PayoutAccountUserActionType)])
+$(Data.Singletons.TH.genSingletons [''PayoutAccountUserActionType])

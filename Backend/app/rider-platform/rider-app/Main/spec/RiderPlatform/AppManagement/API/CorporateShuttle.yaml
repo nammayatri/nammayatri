@@ -286,7 +286,6 @@ types:
     personIds: "[Id Person]"
     vehicles: "Maybe [ShuttleVehicleCount]"
     replan: Maybe Bool
-    derive: "'HideSecrets"
   # How many of a vehicle the new routes may use
   ShuttleVehicleCount:
     serviceTier: ServiceTierType
@@ -356,7 +355,6 @@ types:
   ShuttleCompanyStopModeReq:
     passOrganizationId: Id PassOrganization
     allowAnyLocation: Maybe Bool
-    derive: "'HideSecrets"
 
   # Manual mode: runs typed in by ops, beside the session's planned trips. Each route's stops in any order (they
   # are driven in time order), each with the mobile numbers of the riders it picks up (morning) or drops (evening), and
@@ -368,7 +366,6 @@ types:
     officeLat: Double
     officeLon: Double
     routes: "[ShuttleManualRoute]"
-    derive: "'HideSecrets"
 
   ShuttleManualRoute:
     routeCode: "!Text"
@@ -377,6 +374,7 @@ types:
     officeTime: "!Text" # HH:MM at the office: arrival (morning) or departure (evening)
     vehicle: ServiceTierType # the vehicle the run is made with (one the city's shuttles run with)
     stops: "[ShuttleManualStop]"
+    hideSecrets: [driverName, driverMobileNumber]
 
   ShuttleManualStop:
     name: "!Text"
@@ -388,6 +386,7 @@ types:
   ShuttleManualRider:
     name: "!Text"
     mobileNumber: "!Text" # a number with no rider app account gets one, under this name
+    hideSecrets: [mobileNumber]
 
   ShuttleManualRunsResp:
     trips: "[ShuttleManualTrip]"
@@ -416,7 +415,6 @@ types:
     routes: "Maybe [ShuttleRoutePlan]" # routes made or planned again (requests/gimsCheck)
     allowed: Maybe Bool # ops saw what the changes break (seats, vehicles, ride and walk limits) and save them anyway
     suboptimal: "Maybe [Text]" # with allowed: what ops were told it breaks, a line each; only kept, with the request, in the dashboard's transaction log
-    derive: "'HideSecrets"
 
   # Assignments, edits and routes are saved on the city's routes at once (Routes, Rides and the GTFS feed all show them);
   # no other route is planned again. When they break a limit nothing is saved and the answer lists what, until allowed.
@@ -472,7 +470,6 @@ types:
     cancellations: "[ShuttleTripCancellation]"
     offDays: "[ShuttleOffDay]"
     notify: Bool
-    derive: "'HideSecrets"
 
   ShuttleTripReschedule:
     routeCode: Text
@@ -488,6 +485,7 @@ types:
     guestName: Maybe Text
     guestMobileNumber: Maybe Text
     stopCode: Text
+    hideSecrets: [guestMobileNumber]
 
   ShuttleTripCrew:
     routeCode: Text
@@ -497,6 +495,7 @@ types:
     driverMobileNumber: Text
     vehicleNo: Text
     reason: Text
+    hideSecrets: [driverName, driverMobileNumber]
 
   ShuttleTripCancellation:
     routeCode: Text

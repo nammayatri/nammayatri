@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -23,6 +24,7 @@ import qualified Kernel.Types.Centesimal
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Distance
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.Price
@@ -37,6 +39,19 @@ data BookingCancelledReq = BookingCancelledReq
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data BookingCancelledTReq = BookingCancelledTReq
+  { bookingId :: Kernel.Types.Id.Id Dashboard.Common.Booking,
+    cancellationReasonCode :: Dashboard.Common.Booking.CancellationReasonCode,
+    cancellationStage :: CancellationStage,
+    additionalInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets BookingCancelledReq where
+  type ReqWithoutSecrets BookingCancelledReq = BookingCancelledTReq
+  hideSecrets (BookingCancelledReq {..}) = (BookingCancelledTReq {cancellationStage = hideSecrets cancellationStage, ..})
 
 data BookingStatus
   = UPCOMING
@@ -73,6 +88,9 @@ data CancellationStage
   | OnAssign
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CancellationStage where
+  hideSecrets = Kernel.Prelude.identity
 
 data EstimateBreakup = EstimateBreakup {title :: Kernel.Prelude.Text, price :: EstimateBreakupPrice}
   deriving stock (Generic)
@@ -123,19 +141,32 @@ newtype MultipleRideCancelReq = MultipleRideCancelReq {multipleRideCancelInfo ::
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data MultipleRideCancelTReq = MultipleRideCancelTReq {multipleRideCancelInfo :: [BookingCancelledTReq]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets MultipleRideCancelReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets MultipleRideCancelReq = MultipleRideCancelTReq
+  hideSecrets (MultipleRideCancelReq {..}) = MultipleRideCancelTReq {multipleRideCancelInfo = map hideSecrets multipleRideCancelInfo}
 
 newtype MultipleRideItem = MultipleRideItem {rideId :: Kernel.Types.Id.Id Dashboard.Common.Ride}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MultipleRideItem where
+  hideSecrets = Kernel.Prelude.identity
+
 newtype MultipleRideSyncReq = MultipleRideSyncReq {rides :: [MultipleRideItem]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data MultipleRideSyncTReq = MultipleRideSyncTReq {rides :: [MultipleRideItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets MultipleRideSyncReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets MultipleRideSyncReq = MultipleRideSyncTReq
+  hideSecrets (MultipleRideSyncReq {..}) = MultipleRideSyncTReq {rides = map hideSecrets rides}
 
 data RideCardDetails = RideCardDetails {cardBrand :: Kernel.Prelude.Maybe Kernel.Prelude.Text, cardType :: Kernel.Prelude.Maybe Kernel.Prelude.Text, cardLastFourDigits :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)

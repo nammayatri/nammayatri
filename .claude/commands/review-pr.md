@@ -72,25 +72,40 @@ When any RIDE_FLOW file is touched:
 - List all BECKN protocol actions potentially affected (search, on_search, select, on_select, init, on_init, confirm, on_confirm, update, on_update, cancel, on_cancel, status, on_status)
 
 #### C5: PII Encryption (STORAGE_SPEC files)
-When storage YAML specs add new fields, check if any could contain PII. These field name patterns are PII:
-- `mobileNumber`, `phoneNumber`, `phone`, `mobile`
-- `email`, `emailAddress`
-- `aadhaar`, `aadhaarNumber`, `pan`, `panNumber`
-- `dlNumber`, `driverLicense`, `voterIdNumber`
-- `firstName`, `lastName`, `fullName` (when standalone personal name, not enum/category names)
-- `address` (personal/home/pickup address text, not location IDs)
+Do not keep a name list in this prompt. This review runs on a nammayatri PR, so the two lists are in different places. Read `_extraPiiFieldNames` from the `dsl-config` that builds the spec; that file is in this repo. Read `piiFieldNames` from `namma-dsl` `lib/namma-dsl/src/NammaDSL/DSL/Parser/Pii.hs` at the revision pinned in this repo's `flake.lock` (`namma-dsl.locked.rev`), with `gh api repos/nammayatri/namma-dsl/contents/<path>?ref=<rev>`. Do not look for `Pii.hs` inside this PR. Alchemist has no list of its own.
 
-PII fields MUST use one of:
-- `EncryptedHashedField e Text` (with `DbHash` for the hashed counterpart in beam)
-- `DbHash` for hash-only storage
-- Or be wrapped in an encrypted type
+Do not rewrite the YAML. Skip a field that was already in the file before this diff.
 
-Flag any PII-like field stored as plain `Text` or `Maybe Text`.
+Report these under CRITICAL Issues. They must be fixed before merge:
+
+- New `Text` or `Maybe Text` whose name is in the floor you just read.
+- New `Text` or `Maybe Text` that is not in that floor, but the name is a typo, a reordered camelCase token, or the same kind of value (a phone, an email, a person's name, a document number, an account). Name the closest floor entry. Examples the generator misses: `mobilNumber`, `phoneNo`, `panNo`.
+- `NotEncryptedField` in the diff when the neighbouring fields and the PR description make the value look like a document, a phone, or a name.
+
+These are not merge blockers. Report the dhall one under Good to Have:
+
+- `EncryptedHashedField` whose name is already covered by `piiFieldNames` or already listed in `_extraPiiFieldNames`: say nothing. A `DbHash` column of that field is the same.
+- New `EncryptedHashedField` whose name is in neither place: recommend adding that name to `_extraPiiFieldNames` in the spec's `dsl-config`. Do not edit the file.
 
 #### C6: CI Build Status
 Check `gh pr checks $ARGUMENTS` output.
 - Flag if any required checks are FAILING
 - Note if checks are still PENDING
+
+#### C7: HideSecrets audit (API specs and handwritten instances)
+`HideSecrets` is what removes sensitive fields from the request body stored in the `transaction` table. An instance that is `identity`, or that copies the field through, stores the body whole.
+
+Do not keep a name list in this prompt. Read the floor the same way as C5: `_extraPiiFieldNames` from the spec's `dsl-config`, and `piiFieldNames` from `namma-dsl` at `flake.lock`. Do not rewrite the YAML or the Haskell.
+
+When a type that derives `HideSecrets`, or a handwritten `instance HideSecrets`, is in the diff, check every field of that type, including fields that were already in the file. An untouched file is not in the diff and is not reviewed.
+
+Report these under CRITICAL Issues. They must be fixed before merge:
+
+- A field whose name is in the floor, and which is in neither `hideSecrets` nor `forceKeepSecrets`. The audit row still stores it. Hiding the field is the fix when unsure.
+- The same when the name is not in the floor, but it is a typo, a reordered camelCase token, or the same kind of value (a phone, an email, a person's name, a document number, an account). Name the closest floor entry.
+- A name in `forceKeepSecrets`, or a handwritten instance that keeps the value, when the value is a person, a document, a phone, an email, or a payment instrument.
+
+Say nothing when the floor name is already in `hideSecrets`, or when a `forceKeepSecrets` entry is not one of those values. A sum branch is the same check on the payload type: a payload whose instance is missing, or is `identity` while its fields match the floor, is the same finding.
 
 ### IMPORTANT Checks
 

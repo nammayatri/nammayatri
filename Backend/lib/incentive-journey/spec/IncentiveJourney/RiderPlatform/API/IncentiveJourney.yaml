@@ -236,7 +236,6 @@ types:
     - name: Text
     - description: Maybe Text
     - journeyType: IncentiveJourneyType
-    - derive: "'HideSecrets"
 
   CreateIncentiveJourneyRes:
     - journeyId: Id IncentiveJourney
@@ -270,7 +269,6 @@ types:
     - rewardExpirationAt: Maybe Int
     - subscriptionWaiveOff: Maybe SubscriptionWaiveOffConfig
     - timeBounds: Maybe TimeBound
-    - derive: "'HideSecrets"
 
   CreateIncentiveJourneyMilestoneRes:
     - milestoneId: Id IncentiveJourneyMilestone
@@ -279,7 +277,6 @@ types:
   UpdateIncentiveJourneyMilestoneReq:
     - milestoneId: Id IncentiveJourneyMilestone
     - rewardMetadata: Maybe Value
-    - derive: "'HideSecrets"
 
   IncentiveJourneyMilestoneListItem:
     - milestoneId: Id IncentiveJourneyMilestone
@@ -358,14 +355,12 @@ types:
     - cohortJourneyMappingId: Id CohortJourneyMapping
     - milestoneId: Id IncentiveJourneyMilestone
     - periodKey: Text
-    - derive: "'HideSecrets"
 
   CreateCohortDetailsReq:
     - name: Text
     - category: Text
     - description: Maybe Text
     - cohortRule: Maybe Value
-    - derive: "'HideSecrets"
 
   CreateCohortDetailsRes:
     - cohortId: Id CohortDetails
@@ -385,7 +380,6 @@ types:
     - optInPeriod: Maybe OptInPeriod
     - controlFeatures: Maybe Value
     - periodDays: Maybe Int
-    - derive: "'HideSecrets"
 
   CreateCohortJourneyMappingRes:
     - cohortJourneyMappingId: Id CohortJourneyMapping
@@ -404,12 +398,10 @@ types:
     - optInPeriod: Maybe OptInPeriod
     - controlFeatures: Maybe Value
     - periodDays: Maybe Int
-    - derive: "'HideSecrets"
 
   RollCohortJourneyMappingReq:
     - cohortJourneyMappingId: Id CohortJourneyMapping
     - startDate: UTCTime
-    - derive: "'HideSecrets"
 
   RollCohortJourneyMappingRes:
     - cohortJourneyMappingId: Id CohortJourneyMapping
@@ -451,7 +443,6 @@ types:
     - cohortJourneyMappingId: Id CohortJourneyMapping
     - enabled: Bool
     - validTill: UTCTime
-    - derive: "'HideSecrets"
 
   OptInIncentiveJourneyReq:
     - personId: Id Person
@@ -459,9 +450,7 @@ types:
     - validTill: UTCTime
     - optInPeriod: Maybe OptInPeriod
     - optedInBy: Maybe Text
-    - derive: "'HideSecrets"
 
   UnassignUserFromIncentiveJourneyReq:
     - personId: Id Person
     - cohortJourneyMappingId: Id CohortJourneyMapping
-    - derive: "'HideSecrets"

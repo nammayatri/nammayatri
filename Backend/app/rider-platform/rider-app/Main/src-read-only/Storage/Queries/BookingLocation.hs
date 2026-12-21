@@ -21,7 +21,7 @@ create = createWithKV
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.BookingLocation.BookingLocation -> m (Maybe Domain.Types.BookingLocation.BookingLocation)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateAddress :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.LocationAddress.LocationAddress -> (Kernel.Types.Id.Id Domain.Types.BookingLocation.BookingLocation -> m ())
+updateAddress :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.LocationAddress.LocationAddress -> Kernel.Types.Id.Id Domain.Types.BookingLocation.BookingLocation -> m ()
 updateAddress address id = do
   _now <- getCurrentTime
   updateOneWithKV

@@ -144,14 +144,12 @@ types:
     - excludedAreas: Maybe [Area]
     - description: Maybe Text
     - createdBy: Maybe Text
-    - derive: "'HideSecrets"
   PricingSurgeConfigRes:
     - surgeConfigId: Id SurgeConfig
     - version: Int
     - status: PricingSurgeStatus
   PricingSurgeStatusReq:
     - status: PricingSurgeStatus
-    - derive: "'HideSecrets"
   PricingSurgeSignals:
     - qar: Maybe Double
     - supplyDemandRatio: Maybe Double
@@ -165,7 +163,6 @@ types:
     - minMultiplier: Maybe Centesimal
     - maxMultiplier: Maybe Centesimal
     - signals: PricingSurgeSignals
-    - derive: "'HideSecrets"
   PricingSurgePreviewRes:
     - matchedRowIndex: Maybe Int
     - congestionMultiplier: Maybe Centesimal

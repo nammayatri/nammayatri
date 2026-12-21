@@ -46,7 +46,6 @@ types:
   UploadMediaFileDocumentReq:
     - fileType: FileType
     - reqContentType: Text
-    - derive: "'HideSecrets"
   MediaFileDocumentResp:
     - mediaFileLink: Maybe Text
     - mediaFileDocumentId: Id File
@@ -56,7 +55,6 @@ types:
     - mediaFileDocumentStatus: MediaFileDocumentStatus
   MediaFileDocumentReq:
     - mediaFileDocumentId: Id File
-    - derive: "'HideSecrets"
   MediaFileDocumentStatus:
     - enum: "PENDING, DELETED, FAILED, CONFIRMED, COMPLETED"
 

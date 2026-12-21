@@ -88,7 +88,6 @@ types:
     - file: FilePath
     - reqContentType: Text
     - fileType: FileType
-    - derive: "'HideSecrets"
   UploadFileResponse:
     - recordType: NewType
     - fileId: Id File
@@ -101,7 +100,6 @@ types:
     - alwaysTriggerOnOnboarding: Maybe Bool
     - translations: [MessageTranslation]
     - mediaFiles: [Id File]
-    - derive: "'HideSecrets"
   MessageType:
     - enum: "Action Text, Read"
   MediaFile:
@@ -120,7 +118,6 @@ types:
     - csvFile: Maybe FilePath
     - _type: InputType
     - messageId: Text
-    - derive: "'HideSecrets"
     - scheduledTime : Maybe UTCTime
   InputType:
     - enum: "Include, Exclude, AllEnabled"

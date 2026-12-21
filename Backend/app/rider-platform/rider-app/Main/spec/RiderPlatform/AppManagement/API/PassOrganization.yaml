@@ -61,7 +61,6 @@ types:
 
   VerifyPassDetailsReq:
     verifications: "[PassDetailsVerification]"
-    derive: "'HideSecrets"
 
   PassOrganizationUpdateReq:
     name: Text
@@ -72,7 +71,7 @@ types:
     # Corporate shuttle: the office's location (both or neither). Left out = keep the current one.
     officeLat: Maybe Double
     officeLon: Maybe Double
-    derive: "'HideSecrets"
+    forceKeepSecrets: [address]
 
   GetOrganizationResp:
     id: Id PassOrganization
@@ -91,7 +90,6 @@ types:
     depotPersonId: Id Person
     depotId: Maybe Text
     passOrganizations: "[DepotAssign]"
-    derive: "'HideSecrets"
 
 apis:
   - GET:

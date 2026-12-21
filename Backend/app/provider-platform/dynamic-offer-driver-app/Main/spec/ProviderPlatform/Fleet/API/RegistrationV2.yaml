@@ -12,6 +12,9 @@ imports:
 module: RegistrationV2
 apiPrefix: fleet
 
+hideSecretsMapping:
+  - FleetOwnerRegisterReqV2: FleetOwnerRegisterTReqV2
+
 apis:
   - POST:
       endpoint: /v2/login/otp
@@ -187,14 +190,15 @@ types:
     - mobileNumber: Text
     - mobileCountryCode: Text
     - fleetType: Maybe FleetType
+    - hideSecrets: [mobileNumber]
   FleetOwnerLoginResV2:
     - personId: Id Person
     - recordType: NewType
-    - derive: "'HideSecrets"
   FleetOwnerVerifyReqV2:
     - mobileNumber: Text
     - mobileCountryCode: Text
     - otp: Maybe Text
+    - hideSecrets: [mobileNumber]
   FleetOwnerVerifyResV2:
     - authToken: "!Text"
     - recordType: NewType
@@ -236,7 +240,7 @@ types:
     - contactMobileCountryCode: Maybe Text
     - contactMobileNumber: Maybe Text
     - contactEmail: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [contactMobileNumber, contactEmail]
   FleetContactRes: # the contact a fleet is reached on; contactSetOnFleet is false while it still falls back to the owner's own
     - contactMobileCountryCode: "Maybe !Text"
     - contactMobileNumber: "Maybe !Text"
@@ -248,11 +252,10 @@ types:
     - contactMobileCountryCode: Maybe Text
     - contactMobileNumber: Maybe Text
     - contactEmail: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [contactMobileNumber, contactEmail]
   AcceptFleetAssignmentReqV2: # accept an offer to work on a fleet; when it is a handover, say whose contact the fleet keeps
     - assignmentId: Text
     - useMyContact: Maybe Bool
-    - derive: "'HideSecrets"
   FleetCreateResV2:
     - fleetId: "!Text"
     - recordType: NewType
@@ -276,7 +279,6 @@ types:
     - stripeLegalEntityName: "Maybe !Text"
   FleetOwnerUpdateLanguageReq:
     - language: Language
-    - derive: "'HideSecrets"
   FleetOwnerLanguageRes:
     - language: Maybe Language
 

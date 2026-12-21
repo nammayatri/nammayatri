@@ -69,6 +69,9 @@ imports:
 
 module: Merchant
 
+hideSecretsMapping:
+  - MerchantUpdateReq: MerchantUpdateTReq
+
 apis:
   - POST: # MerchantUpdateAPI
       endpoint: /update
@@ -804,7 +807,6 @@ types:
     - callingMode: "Maybe !Text"
   UpdateCallingConfigReq:
     - mode: CallingMode
-    - derive: "'HideSecrets"
   RideEvidenceConfigItem:
     - enabled: Maybe Bool
     - maxFilesPerRide: Maybe Int
@@ -912,7 +914,6 @@ types:
     - driverCoolOffPeriod: Maybe (OptionalValue Seconds)
     - rideEvidenceConfig: Maybe (OptionalValue RideEvidenceConfigItem)
     - manualTollChargeConfig: Maybe (OptionalValue ManualTollChargeConfigItem)
-    - derive: "'HideSecrets"
   DriverPoolConfigRes:
     - recordType: Type
     - type: [DriverPoolConfigItem]
@@ -966,7 +967,6 @@ types:
     - poolSortingType: Maybe (MandatoryValue PoolSortingType)
     - singleBatchProcessTime: Maybe (MandatoryValue Seconds)
     - distanceBasedBatchSplit: Maybe (MandatoryValue [BatchSplitByPickupDistance])
-    - derive: "'HideSecrets"
   DriverPoolConfigCreateReq:
     - minRadiusOfSearch: Meters
     - maxRadiusOfSearch: Meters
@@ -999,7 +999,6 @@ types:
     - radiusShrinkValueForDriversOnRideWithUnit: Maybe Distance
     - driverToDestinationDistanceThresholdWithUnit: Maybe Distance
     - driverToDestinationDuration: Seconds
-    - derive: "'HideSecrets"
     - enableUnifiedPooling: Maybe Bool
     - dynamicBatchSize: Vector Int
     - enablePriorityTagSplit: Maybe Bool
@@ -1088,7 +1087,6 @@ types:
     - minLocationUpdates: Maybe (MandatoryValue Int)
     - locationUpdateSampleTime: Maybe (MandatoryValue Minutes)
     - defaultDriverSpeed: Maybe (MandatoryValue Double)
-    - derive: "'HideSecrets"
   DocumentVerificationConfigRes:
     - recordType: Type
     - type: [DocumentVerificationConfigItem]
@@ -1106,7 +1104,83 @@ types:
   VehicleClassCheckType:
     - enum: "Infix, Prefix, Suffix, Exact"
   DocumentType:
-    - enum: "RC, DL, Permissions, SubscriptionPlan, ProfilePhoto, AadhaarCard, PanCard, VehiclePermit, VehicleFitnessCertificate, VehicleInsurance, VehiclePUC, ProfileDetails, SocialSecurityNumber, VehicleInspectionForm, DriverInspectionForm, TrainingForm, UploadProfile, GSTCertificate, BackgroundVerification, VehicleFront, VehicleBack, VehicleRight, VehicleLeft, VehicleFrontInterior, VehicleBackInterior, VehicleNOC, BusinessLicense, Odometer, InspectionHub, DriverInspectionHub, KIWADriverCard, KIWATaxiPermit, KvKChamberOfCommerceRegistration, TAXDetails, BankingDetails, VehicleDetails, SchipolAirportAgreement, SchipolSmartcardProof, TXQualityMark, TaxiDriverPermit, TaxiTransportLicense, FinnishIDResidencePermit, BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLink,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof,BusinessAgreement,RoadTax,SpeedLimiter,ChallanStatus,ApplicantAadhaar,DriverAadhaar"
+    - enum:
+        - RC
+        - DL
+        - Permissions
+        - SubscriptionPlan
+        - ProfilePhoto
+        - AadhaarCard
+        - PanCard
+        - VehiclePermit
+        - VehicleFitnessCertificate
+        - VehicleInsurance
+        - VehiclePUC
+        - ProfileDetails
+        - SocialSecurityNumber
+        - VehicleInspectionForm
+        - DriverInspectionForm
+        - TrainingForm
+        - UploadProfile
+        - GSTCertificate
+        - BackgroundVerification
+        - VehicleFront
+        - VehicleBack
+        - VehicleRight
+        - VehicleLeft
+        - VehicleFrontInterior
+        - VehicleBackInterior
+        - VehicleNOC
+        - BusinessLicense
+        - Odometer
+        - InspectionHub
+        - DriverInspectionHub
+        - KIWADriverCard
+        - KIWATaxiPermit
+        - KvKChamberOfCommerceRegistration
+        - TAXDetails
+        - BankingDetails
+        - VehicleDetails
+        - SchipolAirportAgreement
+        - SchipolSmartcardProof
+        - TXQualityMark
+        - TaxiDriverPermit
+        - TaxiTransportLicense
+        - FinnishIDResidencePermit
+        - BusinessRegistrationExtract
+        - PersonalId
+        - LDCCertificate
+        - TDSCertificate
+        - TANCertificate
+        - UDYAMCertificate
+        - LocalResidenceProof
+        - PoliceVerificationCertificate
+        - DrivingSchoolCertificate
+        - PanAadhaarLink
+        - VoterIdCard
+        - OperatorPartnerCode
+        - MedicalCertificate
+        - Rating
+        - BotApproval
+        - NomineeDetails
+        - DriverVehicleNOC
+        - FleetRegistration
+        - NationalID
+        - WorkingHoursMeter
+        - IndividualLegalEntityId
+        - IndividualTAXDetails
+        - IndividualCompanyDetails
+        - LegalEntityLegalEntityId
+        - LegalEntityTAXDetails
+        - LegalEntityCompanyDetails
+        - TermsAndConditions
+        - LedgerAdjustmentProof
+        - BusinessAgreement
+        - RoadTax
+        - SpeedLimiter
+        - ChallanStatus
+        - ApplicantAadhaar
+        - DriverAadhaar
     - derive: "HttpInstance"
   DocumentFlowGrouping:
     - enum: "COMMON, STANDARD"
@@ -1119,7 +1193,6 @@ types:
     - maxRetryCount: Maybe (MandatoryValue Int)
     - vehicleClassCheckType: Maybe (MandatoryValue VehicleClassCheckType)
     - documentFlowGrouping: Maybe (MandatoryValue DocumentFlowGrouping)
-    - derive: "'HideSecrets"
   DocumentVerificationConfigCreateReq:
     - checkExtraction: Bool
     - checkExpiry: Bool
@@ -1143,7 +1216,6 @@ types:
     - documentCategory: Maybe DocumentCategory
     - documentFlowGrouping: Maybe DocumentFlowGrouping
     - documentOnboardingStage: Maybe DocumentOnboardingStage
-    - derive: "'HideSecrets"
   CreateFPDriverExtraFeeReq:
     - minFee: Money
     - maxFee: Money
@@ -1153,11 +1225,9 @@ types:
     - maxFeeWithCurrency: Maybe PriceAPIEntity
     - stepFeeWithCurrency: Maybe PriceAPIEntity
     - defaultStepFeeWithCurrency: Maybe PriceAPIEntity
-    - derive: "'HideSecrets"
   UpdateFPPerExtraKmRateReq:
     - perExtraKmRate: HighPrecMoney
     - perExtraKmRateWithCurrency: Maybe PriceAPIEntity
-    - derive: "'HideSecrets"
   UpdateFarePolicyReq:
     - serviceCharge: Maybe Money
     - serviceChargeWithCurrency: Maybe PriceAPIEntity
@@ -1186,7 +1256,6 @@ types:
     - airportConvenienceFee: Maybe HighPrecMoney
     - businessDiscountPercentage: Maybe Double
     - personalDiscountPercentage: Maybe Double
-    - derive: "'HideSecrets"
   PerMinRateSectionAPIEntity:
     - rideDurationInMin: Int
     - perMinRate: HighPrecMoney
@@ -1250,32 +1319,38 @@ types:
   UpsertFarePolicyReq:
     - recordType: NewType
     - file: FilePath
-    - derive: "'HideSecrets"
   SchedulerTriggerReq:
     - scheduledAt: Maybe UTCTime
     - jobName: Maybe JobName
     - jobData: Text
-    - derive: "'HideSecrets"
   JobName:
-    - enum: "BadDebtCalculationTrigger, DriverFeeCalculationTrigger, SendManualPaymentLinkTrigger, ReferralPayoutTrigger, SupplyDemandCalculation, CongestionChargeCalculation, ReconciliationTrigger, ScheduledBatchPayoutTrigger, IffcoTokioInsuranceTrigger, AggregatedCommissionInvoiceCreationTrigger, RetryAutopayCollectionTrigger, SendLegalPolicyNotificationTrigger"
+    - enum:
+        - BadDebtCalculationTrigger
+        - DriverFeeCalculationTrigger
+        - SendManualPaymentLinkTrigger
+        - ReferralPayoutTrigger
+        - SupplyDemandCalculation
+        - CongestionChargeCalculation
+        - ReconciliationTrigger
+        - ScheduledBatchPayoutTrigger
+        - IffcoTokioInsuranceTrigger
+        - AggregatedCommissionInvoiceCreationTrigger
+        - RetryAutopayCollectionTrigger
+        - SendLegalPolicyNotificationTrigger
   ReviveSchedulerJobsReq:
     - recordType: NewType
     - jobIds: [Text]
-    - derive: "'HideSecrets"
   ReviveSchedulerJobsRes:
     - recordType: NewType
     # operator-only per-job result lines
     - list: "[Either !Text !Text]"
-    - derive: "'HideSecrets"
   UpdateOnboardingVehicleVariantMappingReq:
     - file: FilePath
     - vehicleCategory: Text
-    - derive: "'HideSecrets"
   ClearCacheSubscriptionReq:
     - serviceName: Maybe ServiceNames
     - planId: Maybe Text
     - tableName: Maybe TableName
-    - derive: "'HideSecrets"
   PayoutConfigReq:
     - toEnable: Maybe Bool
     - referralRewardAmountPerRide: Maybe HighPrecMoney
@@ -1285,13 +1360,11 @@ types:
     - payoutRegistrationSgst: Maybe HighPrecMoney
     - thresholdPayoutAmountPerPerson: Maybe HighPrecMoney
     - remark: Maybe Text
-    - derive: "'HideSecrets"
   UpsertPlanAndConfigReq:
     - action: Action
     - command: Command
     - config: Value
     - tableName: TableName
-    - derive: "'HideSecrets"
   Action:
     - enum: "UPDATE_CONFIG,CREATE_CONFIG"
   Command:
@@ -1456,7 +1529,6 @@ types:
     - autopayTriggerBalance: Maybe (OptionalValue HighPrecMoney)
     - vehicleAgeThreshold: Maybe Months
     - allowNullVehicleRating: Maybe Bool
-    - derive: "'HideSecrets"
   VehicleServiceTierConfigCreateReq:
     - serviceTierType: ServiceTierType
     - name: Text
@@ -1491,7 +1563,6 @@ types:
     - vehicleCategory: VehicleCategory
     - isEnabled: Bool
     - allowedAreas: Maybe [Area]
-    - derive: "'HideSecrets"
     - vehicleAgeThreshold: Maybe Months
     - specialZone: Maybe SpecialZone
     - cancellationRateConfig: Maybe CancellationRateConfig
@@ -1543,7 +1614,6 @@ types:
     - title: Text
     - city: Maybe City
     - platformType: Maybe MerchantDocumentPlatformTypeT
-    - derive: "'HideSecrets"
   MerchantDocumentPlatformTypeT:
     - enum: "WEB,ANDROID,IOS"
     - derive: "HttpInstance"
@@ -1551,10 +1621,8 @@ types:
     - id: Text
     - url: Text
     - title: Text
-    - derive: "'HideSecrets"
   DeleteMerchantDocumentReq:
     - id: Text
-    - derive: "'HideSecrets"
   MerchantMessageCatalogType:
     - enum: "KEY,CHANNEL,DOMAIN"
     - derive: "HttpInstance"
@@ -1574,7 +1642,6 @@ types:
     - mediaUrl: Maybe Text
     - vehicleCategory: Maybe VehicleCategory
     - language: Maybe Language
-    - derive: "'HideSecrets"
   CityListResp:
     - supportedCities: [City]
   DriverWalletConfigRes:
@@ -1602,19 +1669,16 @@ types:
     - redeemableCutoffTimeOfDay: Maybe Text
     - redeemableCutoffTzOffsetSeconds: Maybe Int
     - clearRedeemableCutoff: Maybe Bool
-    - derive: "'HideSecrets"
   FareBreakupConfigRes:
     - config: Maybe Value
   FareBreakupConfigUpdateReq:
     - config: Maybe Value
-    - derive: "'HideSecrets"
   WalletItemGroupsConfigRes:
     - config: Maybe Value
     - dashboardConfig: Maybe Value
   WalletItemGroupsConfigUpdateReq:
     - config: Maybe Value
     - dashboardConfig: Maybe Value
-    - derive: "'HideSecrets"
 extraOperations:
   - EXTRA_API_TYPES_FILE
   - EXTRA_API_COMMON_TYPES_FILE

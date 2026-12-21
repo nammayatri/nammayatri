@@ -97,7 +97,6 @@ types:
     - listingPriority: Maybe Int
     - validityInDays: Maybe Int
     - isFleetOwnerPlan: Maybe Bool
-    - derive: "'HideSecrets"
   CreatePlanResp:
     - recordType: NewType
     - planId: Text
