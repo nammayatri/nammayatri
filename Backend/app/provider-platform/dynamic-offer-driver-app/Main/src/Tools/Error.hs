@@ -2940,3 +2940,57 @@ instance IsHTTPError ZoneLiveBookingsError where
     ZoneRideOtpTriesBlocked _ -> E429
 
 instance IsAPIError ZoneLiveBookingsError
+
+-- | Why a ride can't take a partial-payment dispute, sent in errorPayload.reasonCode.
+data PaymentDisputeIneligibility
+  = RideNotCompleted
+  | DisputeWindowOver
+  | RidePaidOnline
+  deriving (Eq, Show)
+
+data PaymentDisputeError
+  = PaymentDisputeNotEnabled
+  | PaymentDisputeRideNotEligible PaymentDisputeIneligibility
+  | PaymentDisputeInvalidAmount
+  | PaymentDisputeAlreadyRaised
+  | PaymentDisputeTryLimitReached
+  | PaymentDisputeInProgress
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''PaymentDisputeError
+
+instance IsBaseError PaymentDisputeError where
+  toMessage = \case
+    PaymentDisputeNotEnabled -> Just "Payment disputes are not enabled in this city."
+    PaymentDisputeRideNotEligible _ -> Just "A payment dispute can be raised only for a completed cash ride that ended in the last 7 days."
+    PaymentDisputeInvalidAmount -> Just "The amount received must be more than zero and less than the ride fare."
+    PaymentDisputeAlreadyRaised -> Just "A payment dispute is already raised for this ride."
+    PaymentDisputeTryLimitReached -> Just "Too many screenshots were rejected for this ride."
+    PaymentDisputeInProgress -> Just "A screenshot for this ride is already being checked."
+
+instance IsHTTPError PaymentDisputeError where
+  toErrorCode = \case
+    PaymentDisputeNotEnabled -> "PAYMENT_DISPUTE_NOT_ENABLED"
+    PaymentDisputeRideNotEligible _ -> "PAYMENT_DISPUTE_RIDE_NOT_ELIGIBLE"
+    PaymentDisputeInvalidAmount -> "PAYMENT_DISPUTE_INVALID_AMOUNT"
+    PaymentDisputeAlreadyRaised -> "PAYMENT_DISPUTE_ALREADY_RAISED"
+    PaymentDisputeTryLimitReached -> "PAYMENT_DISPUTE_TRY_LIMIT_REACHED"
+    PaymentDisputeInProgress -> "PAYMENT_DISPUTE_IN_PROGRESS"
+  toHttpCode = \case
+    PaymentDisputeNotEnabled -> E403
+    PaymentDisputeRideNotEligible _ -> E400
+    PaymentDisputeInvalidAmount -> E400
+    PaymentDisputeAlreadyRaised -> E400
+    PaymentDisputeTryLimitReached -> E429
+    PaymentDisputeInProgress -> E409
+
+instance IsAPIError PaymentDisputeError where
+  toPayload = \case
+    PaymentDisputeRideNotEligible reason -> object ["reasonCode" .= paymentDisputeIneligibilityCode reason]
+    _ -> Null
+
+paymentDisputeIneligibilityCode :: PaymentDisputeIneligibility -> Text
+paymentDisputeIneligibilityCode = \case
+  RideNotCompleted -> "RIDE_NOT_COMPLETED"
+  DisputeWindowOver -> "DISPUTE_WINDOW_OVER"
+  RidePaidOnline -> "RIDE_PAID_ONLINE"

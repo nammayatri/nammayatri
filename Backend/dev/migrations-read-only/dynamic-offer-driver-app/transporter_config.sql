@@ -1420,3 +1420,10 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ALTER COLUMN analytics_con
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN show_gross_fares boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN payment_dispute_window integer ;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN payment_dispute_max_tries integer ;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN enable_partial_payment_dispute boolean ;
