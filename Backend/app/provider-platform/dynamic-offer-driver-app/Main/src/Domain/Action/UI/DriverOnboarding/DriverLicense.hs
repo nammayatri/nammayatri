@@ -81,6 +81,7 @@ import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
+import SharedLogic.DriverOnboarding.ProfilePhoto (setProfilePhotoFromDL)
 import SharedLogic.DriverOnboardingDocumentVersion (saveDLVersionMetadata)
 import SharedLogic.Reminder.Helper (createReminder)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -637,6 +638,9 @@ onVerifyDLHandler person dlNumber dlExpiry covDetails name dob documentVerificat
       saveDLVersionMetadata driverLicense
       let docImageInvalid = any (\mbImg -> (mbImg >>= (.verificationStatus)) == Just Documents.INVALID) [image1, image2]
       when docImageInvalid $ Query.updateVerificationStatus Documents.INVALID imageId1
+      -- Runs in a fork, whichever provider verified the DL.
+      when (person.role == Person.DRIVER && finalStatus == Documents.VALID && not docImageInvalid) $
+        whenJust image1 $ setProfilePhotoFromDL person
       void $ withTryCatch "onVerifyDLHandler:dropImagesProcessingAccess" $ dropImagesProcessingAccess (imageId1 : maybeToList imageId2)
       case person.role of
         Person.DRIVER -> do
