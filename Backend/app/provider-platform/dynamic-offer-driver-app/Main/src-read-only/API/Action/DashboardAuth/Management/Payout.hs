@@ -30,7 +30,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "payout" :> (GetPayoutPayoutHistory :<|> GetPayoutPayoutReferralHistory :<|> GetPayoutPayoutOrder :<|> GetPayoutPayoutOrderSettledEntries :<|> GetPayoutPayoutScheduledPayoutConfig :<|> GetPayoutPayoutOfferPayouts :<|> GetPayoutPayout :<|> PostPayoutPayoutRetry :<|> PostPayoutPayoutApprove :<|> PostPayoutPayoutCancel :<|> PostPayoutPayoutCash :<|> PostPayoutPayoutVpaDelete :<|> PostPayoutPayoutVpaUpdate :<|> PostPayoutPayoutVpaRefundRegistration :<|> PostPayoutPayoutScheduledPayoutConfigUpsert :<|> GetPayoutAdhocLookup :<|> PostPayoutAdhocInitiate :<|> GetPayoutBatchList :<|> GetPayoutBatchOrders :<|> GetPayoutExcluded :<|> PostPayoutPayoutReleaseHold :<|> PostPayoutBatchRecheck :<|> GetPayoutTransferNeedsReview :<|> GetPayoutPayoutParked :<|> PostPayoutTransferResolve)
+type API = "payout" :> (GetPayoutPayoutHistory :<|> GetPayoutPayoutReferralHistory :<|> GetPayoutPayoutOrder :<|> GetPayoutPayoutOrderSettledEntries :<|> GetPayoutPayoutScheduledPayoutConfig :<|> GetPayoutPayoutOfferPayouts :<|> GetPayoutPayout :<|> PostPayoutPayoutRetry :<|> PostPayoutPayoutApprove :<|> PostPayoutPayoutReject :<|> PostPayoutPayoutCancel :<|> PostPayoutPayoutCash :<|> PostPayoutPayoutVpaDelete :<|> PostPayoutPayoutVpaUpdate :<|> PostPayoutPayoutVpaRefundRegistration :<|> PostPayoutPayoutScheduledPayoutConfigUpsert :<|> GetPayoutAdhocLookup :<|> PostPayoutAdhocInitiate :<|> GetPayoutBatchList :<|> GetPayoutBatchOrders :<|> GetPayoutExcluded :<|> PostPayoutPayoutReleaseHold :<|> PostPayoutBatchRecheck :<|> GetPayoutTransferNeedsReview :<|> GetPayoutPayoutParked :<|> PostPayoutTransferResolve)
 
 type GetPayoutPayoutHistory =
   DashboardUserAuth
@@ -77,6 +77,12 @@ type PostPayoutPayoutApprove =
     'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_MANAGEMENT/PAYOUT/POST_PAYOUT_PAYOUT_APPROVE"
     :> API.Types.ProviderPlatform.Management.Payout.PostPayoutPayoutApprove
+
+type PostPayoutPayoutReject =
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/PAYOUT/POST_PAYOUT_PAYOUT_REJECT"
+    :> API.Types.ProviderPlatform.Management.Payout.PostPayoutPayoutReject
 
 type PostPayoutPayoutCancel =
   DashboardUserAuth
@@ -155,7 +161,7 @@ type PostPayoutTransferResolve =
     :> API.Types.ProviderPlatform.Management.Payout.PostPayoutTransferResolve
 
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
-handler merchantId city = getPayoutPayoutHistory merchantId city :<|> getPayoutPayoutReferralHistory merchantId city :<|> getPayoutPayoutOrder merchantId city :<|> getPayoutPayoutOrderSettledEntries merchantId city :<|> getPayoutPayoutScheduledPayoutConfig merchantId city :<|> getPayoutPayoutOfferPayouts merchantId city :<|> getPayoutPayout merchantId city :<|> postPayoutPayoutRetry merchantId city :<|> postPayoutPayoutApprove merchantId city :<|> postPayoutPayoutCancel merchantId city :<|> postPayoutPayoutCash merchantId city :<|> postPayoutPayoutVpaDelete merchantId city :<|> postPayoutPayoutVpaUpdate merchantId city :<|> postPayoutPayoutVpaRefundRegistration merchantId city :<|> postPayoutPayoutScheduledPayoutConfigUpsert merchantId city :<|> getPayoutAdhocLookup merchantId city :<|> postPayoutAdhocInitiate merchantId city :<|> getPayoutBatchList merchantId city :<|> getPayoutBatchOrders merchantId city :<|> getPayoutExcluded merchantId city :<|> postPayoutPayoutReleaseHold merchantId city :<|> postPayoutBatchRecheck merchantId city :<|> getPayoutTransferNeedsReview merchantId city :<|> getPayoutPayoutParked merchantId city :<|> postPayoutTransferResolve merchantId city
+handler merchantId city = getPayoutPayoutHistory merchantId city :<|> getPayoutPayoutReferralHistory merchantId city :<|> getPayoutPayoutOrder merchantId city :<|> getPayoutPayoutOrderSettledEntries merchantId city :<|> getPayoutPayoutScheduledPayoutConfig merchantId city :<|> getPayoutPayoutOfferPayouts merchantId city :<|> getPayoutPayout merchantId city :<|> postPayoutPayoutRetry merchantId city :<|> postPayoutPayoutApprove merchantId city :<|> postPayoutPayoutReject merchantId city :<|> postPayoutPayoutCancel merchantId city :<|> postPayoutPayoutCash merchantId city :<|> postPayoutPayoutVpaDelete merchantId city :<|> postPayoutPayoutVpaUpdate merchantId city :<|> postPayoutPayoutVpaRefundRegistration merchantId city :<|> postPayoutPayoutScheduledPayoutConfigUpsert merchantId city :<|> getPayoutAdhocLookup merchantId city :<|> postPayoutAdhocInitiate merchantId city :<|> getPayoutBatchList merchantId city :<|> getPayoutBatchOrders merchantId city :<|> getPayoutExcluded merchantId city :<|> postPayoutPayoutReleaseHold merchantId city :<|> postPayoutBatchRecheck merchantId city :<|> getPayoutTransferNeedsReview merchantId city :<|> getPayoutPayoutParked merchantId city :<|> postPayoutTransferResolve merchantId city
 
 getPayoutPayoutHistory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Environment.FlowHandler Lib.Payment.API.Payout.Types.PayoutHistoryRes
 getPayoutPayoutHistory merchantShortId opCity dashboardUser driverId driverPhoneNo from isFailedOnly limit offset to =
@@ -229,6 +235,15 @@ postPayoutPayoutApprove merchantShortId opCity dashboardUser payoutRequestId =
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PAYOUT/POST_PAYOUT_PAYOUT_APPROVE" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.Payout.postPayoutPayoutApprove merchantShortId opCity payoutRequestId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser))
+    )
+
+postPayoutPayoutReject :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> Lib.Payment.API.Payout.Types.PayoutCancelReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postPayoutPayoutReject merchantShortId opCity dashboardUser payoutRequestId req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PAYOUT/POST_PAYOUT_PAYOUT_REJECT" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.Payout.postPayoutPayoutReject merchantShortId opCity payoutRequestId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
     )
 
 postPayoutPayoutCancel :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> Lib.Payment.API.Payout.Types.PayoutCancelReq -> Environment.FlowHandler Lib.Payment.API.Payout.Types.PayoutSuccess

@@ -263,6 +263,8 @@ mkDummyNotificationEntityData mbMerchantId mbMerchantOpCityId now driverVehicle 
           numberOfCabinBags = Nothing,
           customerRating = Nothing,
           showRoutePerRequest = Nothing,
+          offerCustomerAmount = Nothing,
+          offerDiscountAmount = Nothing,
           ..
         }
 

@@ -19,6 +19,7 @@ import BecknV2.OnDemand.Settlement (chargeOn, offerDiscountForEstimate)
 import qualified BecknV2.OnDemand.Settlement as Fields
 import Control.Applicative ((<|>))
 import Data.Aeson.TH
+import qualified Data.Text as T
 import Domain.Types as DTC
 import qualified Domain.Types as DVST
 import qualified Domain.Types.BapMetadata as DSM
@@ -45,6 +46,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Types.Price ()
 import qualified Lib.Types.SpecialLocation as SL
+import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.Settlement as Settlement
 import SharedLogic.Type
 import qualified Storage.CachedQueries.Translations as CQTranslations
@@ -143,7 +145,10 @@ data SearchRequestForDriverAPIEntity = SearchRequestForDriverAPIEntity
     numberOfCheckInBags :: Maybe Int,
     numberOfCabinBags :: Maybe Int,
     -- Only present when at least one of the driver's own preferences applied to this request.
-    preferenceMatchScore :: Maybe Double
+    preferenceMatchScore :: Maybe Double,
+    -- On a cash request whose fixed-price offer discount is paid by hand: what the driver collects from the customer, and the discount.
+    offerCustomerAmount :: Maybe HighPrecMoney,
+    offerDiscountAmount :: Maybe HighPrecMoney
   }
   deriving (Generic, ToSchema, Show)
 
@@ -172,6 +177,13 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
       driverPickUpCharges' = rideNet DFP.DeadKmFareComponent <$> driverPickUpCharges
       tollCharges' = netFare tollTaxConfig (Just DFP.TollChargesComponent) <$> tollCharges
       shownDistanceToPickup = fromMaybe nearbyReq.actualDistanceToPickup nearbyReq.displayDistanceToPickup
+      estimateOffer = find ((== fromMaybe searchTry.estimateId nearbyReq.estimateId) . (.estimateId)) searchTry.estimateOfferDiscounts
+      handPaidOfferDiscount = do
+        offer <- estimateOffer
+        guard $ FC.isManualOfferRedemption offer.fixedPriceIncludedCharges (readMaybe . T.unpack =<< offer.fixedPriceRedemptionMethod) offer.discountAmount
+        guard $ isNothing (mbFarePolicy >>= (.fareSettlementType))
+        DMPM.Cash <- Just (fromMaybe DMPM.Cash searchTry.paymentInstrument)
+        pure offer.discountAmount
       shownDurationToPickup = fromMaybe nearbyReq.durationToPickup nearbyReq.displayDurationToPickup
    in SearchRequestForDriverAPIEntity
         { searchRequestId = nearbyReq.searchTryId,
@@ -222,6 +234,8 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
             if fromMaybe False nearbyReq.hasApplicablePreferences
               then nearbyReq.preferenceMatchScore
               else Nothing,
+          offerCustomerAmount = handPaidOfferDiscount <&> \discount -> roundAmountByCurrency' nearbyReq.currency (max 0 (rawBaseFare - discount)),
+          offerDiscountAmount = roundAmountByCurrency' nearbyReq.currency <$> handPaidOfferDiscount,
           duration = searchRequest.estimatedDuration,
           pickupZone = nearbyReq.pickupZone,
           driverPickUpCharges = roundToIntegral <$> driverPickUpCharges',
