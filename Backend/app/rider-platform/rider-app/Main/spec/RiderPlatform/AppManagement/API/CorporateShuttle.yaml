@@ -64,6 +64,25 @@ types:
     fileName: "!Text" # <city>.corp_shuttle.gtfs.zip
     gtfsZipBase64: "!Text"
 
+  # Ops' edits to the routes, made in the console's Routes view: laid over the routes once, into the feed published (the
+  # zip ops load into GIMS); the base saved from GIMS then has them. Nothing is kept here: GIMS is where the routes live.
+  ShuttleRoutesPublishReq:
+    edits: "[ShuttleRouteEdit]"
+    derive: "'HideSecrets"
+
+  # One route's edit: its pickup stops in the order driven (a stop left out is taken off, its riders go to the nearest stop
+  # kept; no stops: as they are), each where it was moved to (none: where it is), and the vehicle chosen for it (none: as
+  # it is)
+  ShuttleRouteEdit:
+    routeCode: Text
+    stops: "[ShuttleRouteEditStop]"
+    vehicle: Maybe ServiceTierType
+
+  ShuttleRouteEditStop:
+    stopCode: Text
+    lat: Maybe Double
+    lon: Maybe Double
+
   # A rider's shuttle subscription (purchased_pass with its latest term in purchased_pass_payment), with their form.
   ShuttleSubscriptionItem:
     personId: Id Person
@@ -351,11 +370,20 @@ types:
     leaves: "[ShuttleLeave]"
     derive: "'HideSecrets"
 
+  # stopCode: a stop the route has; newStop: a stop ops make themselves, where they put it (the rider's stop from then on,
+  # as one they chose in the app is; the route gets it when the routes are planned next, the base once they are published
+  # and saved from GIMS again). One of the two.
   ShuttleRouteAssignment:
     personId: Id Person
     session: ShuttleSession # MORNING: the to-office leg; EVENING: the to-home leg
     routeCode: Text
-    stopCode: Text
+    stopCode: Maybe Text
+    newStop: Maybe ShuttleNewStop
+
+  ShuttleNewStop:
+    name: Maybe Text # as the riders see it; the road it is on when not given
+    lat: Double
+    lon: Double
 
   ShuttleRequestRejection:
     personId: Id Person
@@ -458,6 +486,8 @@ apis:
       query:
         - subscribedOnly: Bool # only the riders subscribed and coming
         - serviceDate: Day # that date's morning and evening plans
+      request:
+        type: ShuttleRoutesPublishReq
       response:
         type: ShuttleRoutesPublishResp
   - GET:

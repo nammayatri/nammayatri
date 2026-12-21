@@ -123,13 +123,13 @@ getCorporateShuttlePublishedRoutes merchantShortId opCity dashboardUser day subs
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.CorporateShuttle.getCorporateShuttlePublishedRoutes merchantShortId opCity day subscribedOnly serviceDate session
     )
 
-postCorporateShuttleRoutesPublish :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Data.Time.Day -> Environment.FlowHandler API.Types.Dashboard.AppManagement.CorporateShuttle.ShuttleRoutesPublishResp
-postCorporateShuttleRoutesPublish merchantShortId opCity dashboardUser subscribedOnly serviceDate =
+postCorporateShuttleRoutesPublish :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Data.Time.Day -> API.Types.Dashboard.AppManagement.CorporateShuttle.ShuttleRoutesPublishReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.CorporateShuttle.ShuttleRoutesPublishResp
+postCorporateShuttleRoutesPublish merchantShortId opCity dashboardUser subscribedOnly serviceDate req =
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/CORPORATE_SHUTTLE/POST_CORPORATE_SHUTTLE_ROUTES_PUBLISH" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.CorporateShuttle.postCorporateShuttleRoutesPublish merchantShortId opCity subscribedOnly serviceDate
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/CORPORATE_SHUTTLE/POST_CORPORATE_SHUTTLE_ROUTES_PUBLISH" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.CorporateShuttle.postCorporateShuttleRoutesPublish merchantShortId opCity subscribedOnly serviceDate req
     )
 
 getCorporateShuttleSubscriptions :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Data.Time.Day -> Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler API.Types.Dashboard.AppManagement.CorporateShuttle.ShuttleSubscriptionListResp

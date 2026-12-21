@@ -173,6 +173,10 @@ data ShuttleManualTrip = ShuttleManualTrip {driverName :: Kernel.Prelude.Text, r
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleNewStop = ShuttleNewStop {lat :: Kernel.Prelude.Double, lon :: Kernel.Prelude.Double, name :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleOffDay = ShuttleOffDay {company :: Kernel.Prelude.Text, reason :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -328,13 +332,29 @@ data ShuttleRideChangesResp = ShuttleRideChangesResp {failures :: [Kernel.Prelud
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleRouteAssignment = ShuttleRouteAssignment
-  { personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
+  { newStop :: Kernel.Prelude.Maybe ShuttleNewStop,
+    personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     routeCode :: Kernel.Prelude.Text,
     session :: Domain.Types.ShuttleTrip.ShuttleSession,
-    stopCode :: Kernel.Prelude.Text
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleRouteEdit = ShuttleRouteEdit {routeCode :: Kernel.Prelude.Text, stops :: [ShuttleRouteEditStop], vehicle :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleRouteEditStop = ShuttleRouteEditStop {lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double, lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double, stopCode :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleRoutesPublishReq = ShuttleRoutesPublishReq {edits :: [ShuttleRouteEdit]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ShuttleRoutesPublishReq where
+  hideSecrets = Kernel.Prelude.identity
 
 data ShuttleRoutesPublishResp = ShuttleRoutesPublishResp {fileName :: Kernel.Prelude.Text, gtfsZipBase64 :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -471,9 +491,10 @@ type GetCorporateShuttlePublishedRoutes =
 
 type PostCorporateShuttleRoutesPublish =
   "routes" :> "publish" :> QueryParam "subscribedOnly" Kernel.Prelude.Bool :> QueryParam "serviceDate" Data.Time.Day
-    :> Post
+    :> ReqBody
          '[JSON]
-         ShuttleRoutesPublishResp
+         ShuttleRoutesPublishReq
+    :> Post '[JSON] ShuttleRoutesPublishResp
 
 type GetCorporateShuttleSubscriptions =
   "subscriptions" :> QueryParam "serviceDate" Data.Time.Day :> QueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession

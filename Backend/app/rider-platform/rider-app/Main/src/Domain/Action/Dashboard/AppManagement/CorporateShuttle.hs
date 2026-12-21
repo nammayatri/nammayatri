@@ -33,7 +33,7 @@ import qualified SharedLogic.CorporateShuttle.Sessions as Sessions
 getCorporateShuttlePublishedRoutes :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Text -> Maybe Bool -> Maybe Day -> Maybe DShuttleTrip.ShuttleSession -> Environment.Flow ShuttleAPI.ShuttlePublishedRoutesResp
 getCorporateShuttlePublishedRoutes = Sessions.publishedRoutesOf
 
-postCorporateShuttleRoutesPublish :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Bool -> Maybe Day -> Environment.Flow ShuttleAPI.ShuttleRoutesPublishResp
+postCorporateShuttleRoutesPublish :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Bool -> Maybe Day -> ShuttleAPI.ShuttleRoutesPublishReq -> Environment.Flow ShuttleAPI.ShuttleRoutesPublishResp
 postCorporateShuttleRoutesPublish = Sessions.publishGtfs
 
 getCorporateShuttleSubscriptions :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Day -> Maybe DShuttleTrip.ShuttleSession -> Environment.Flow ShuttleAPI.ShuttleSubscriptionListResp

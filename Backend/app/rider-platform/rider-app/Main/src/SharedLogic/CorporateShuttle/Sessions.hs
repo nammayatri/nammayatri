@@ -87,6 +87,7 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess (APISuccess (Success))
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Id as Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common (Price, Seconds (..), fork, fromMaybeM, generateGUID, getCurrentTime, logError, logInfo, throwError, withTryCatch)
 import Lib.ShuttleRoutePlanner.RoutePlanner (ReplanPlan (..), SessionReplanConfig, bufferMaxOf, bufferWarnOf, dynamicLimits, maxPickupShiftOf, minRidersToRunOf, parsePlan, planText, selectedPlanOf, testModeOf)
 import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
@@ -709,10 +710,7 @@ planEachWay merchantOperatingCity planner vehicles slots trafficFor company ride
         -- with one name (Sides)
         pure (kind, [(pointOf (kind == RP.ToOffice) n, labelOf n, n == 0, [rid | n /= 0, rid <- routeRiders, Map.lookup rid nodeOf == Just n]) | n <- ns], offsets, shape, meters, trips)
       let planned = sortOn (\(kind, _, _, _, _, trips) -> (kind, minimum (1440 : [d | (_, _, d, _, _) <- trips]))) (filter (\(_, _, _, _, _, trips) -> not (null trips)) driven)
-          -- a stop is its place: two routes at one place share the stop, and its code is made from where it is, so the
-          -- same place keeps the same code in every plan (a recompute, a new feed and GIMS all agree on what a code means)
-          spotKey (point, _, _, _) = (round (point.lat * 1e5) :: Integer, round (point.lon * 1e5) :: Integer)
-          stopCodeOf st = let (la, lo) = spotKey st in "CORP_" <> org <> "_" <> show la <> "_" <> show lo
+          stopCodeOf (point, _, _, _) = spotCode org point.lat point.lon
       now <- getCurrentTime
       pure . (,[]) $
         [ ( PlannedRoute {routeCode, routeKind = RP.routeKindText kind, passOrganizationId = company.id, name = routeName named, stops = named, shape, distanceMeters = meters, tripSlots = Map.fromList [(routeCode <> tid, (minutesToHHMM t, d)) | (_, tid, _, (t, d), _) <- trips], tripRiders = Map.fromList [((routeCode <> tid, day), ids) | (day, tid, _, _, ids) <- trips], vehicleServiceTier = Just (SShuttleConfig.vehicleFor vehicles (maximum (0 : [length ids | (_, _, _, _, ids) <- trips])))},
@@ -725,6 +723,11 @@ planEachWay merchantOperatingCity planner vehicles slots trafficFor company ride
                     | (st@(point, stopLabel, officeStop, rs), offset) <- zip sts offsets
                   ]
         ]
+
+-- | A stop's code from where it is: two routes at one place share the stop, and the same place keeps the same code in every
+-- plan (a recompute, a new feed, GIMS and a stop ops make by hand all agree on what a code means).
+spotCode :: Text -> Double -> Double -> Text
+spotCode org lat lon = "CORP_" <> org <> "_" <> show (round (lat * 1e5) :: Integer) <> "_" <> show (round (lon * 1e5) :: Integer)
 
 -- | Each run with its number among the runs of the same slot (1, 2, ...).
 numbered :: Eq a => [(a, b)] -> [((a, b), Int)]
@@ -1751,16 +1754,19 @@ planLegs plan = Map.fromList [(p.rider, leg) | p <- planPlaces plan, Just leg <-
 
 -- | Plan the city's routes from the interest forms and give them as the city's GTFS feed (corp_<city>), to load into the
 -- GIMS editor: a new feed from the zip the first time, a reload of the feed after that.
-publishGtfs :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Bool -> Maybe Day -> Environment.Flow ShuttleAPI.ShuttleRoutesPublishResp
-publishGtfs merchantShortId opCity mbSubscribedOnly mbServiceDate = do
+-- Ops' edits from the console's Routes view (stops reordered, moved or taken out, the vehicle chosen) are laid over the
+-- routes published, so the feed carries them; they are kept nowhere else, GIMS has them once the feed is loaded there.
+publishGtfs :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Bool -> Maybe Day -> ShuttleAPI.ShuttleRoutesPublishReq -> Environment.Flow ShuttleAPI.ShuttleRoutesPublishResp
+publishGtfs merchantShortId opCity mbSubscribedOnly mbServiceDate req = do
   merchantOperatingCity <- findCity merchantShortId opCity
   planKey <- planKeyNow merchantOperatingCity
   -- for a date: its morning and evening plans (each fixed once its window closed), as one feed
-  published <-
+  routes <-
     filter (not . null . snd) <$> case mbServiceDate of
       Just date -> concat <$> mapM (sessionPlan merchantOperatingCity date) [DShuttleTrip.MORNING, DShuttleTrip.EVENING]
       Nothing -> planCity merchantOperatingCity (fromMaybe False mbSubscribedOnly)
-  when (null published) $ throwError $ InvalidRequest "There are no routes to publish yet: no interest forms, or no company office set"
+  when (null routes) $ throwError $ InvalidRequest "There are no routes to publish yet: no interest forms, or no company office set"
+  published <- withRouteEdits merchantOperatingCity req.edits routes
   -- the base feed: who was planned on which trip is kept, for when ops have edited it and it is read back from GIMS
   when (isNothing mbServiceDate && mbSubscribedOnly /= Just True) $ do
     Redis.setExp (baseDraftKey merchantOperatingCity.id) published savedBaseTtl
@@ -1777,6 +1783,76 @@ publishGtfs merchantShortId opCity mbSubscribedOnly mbServiceDate = do
       files = gtfsFiles merchantOperatingCity (utctDay now) published
       archive = foldr (\(name, body) -> Zip.addEntryToArchive (Zip.toEntry (T.unpack (folder <> "/" <> name)) 315532800 (BL.fromStrict (TE.encodeUtf8 body)))) Zip.emptyArchive files
   pure ShuttleAPI.ShuttleRoutesPublishResp {ShuttleAPI.fileName = folder <> ".zip", ShuttleAPI.gtfsZipBase64 = TE.decodeUtf8 (B64.encode (BL.toStrict (Zip.fromArchive archive)))}
+
+-- | The routes with ops' edits laid over them: each edited route through its pickup stops as edited (in ops' order, where
+-- they were moved to, the riders of a stop taken out at the nearest stop kept), driven again, its trips leaving so as to
+-- keep their slots, and running with the vehicle chosen. A stop moved is moved on every route that stops there: a stop
+-- code is one place. An edit names a route published and only its pickup stops; a vehicle is one of the city's and seats
+-- the route's fullest trip.
+withRouteEdits :: DMOC.MerchantOperatingCity -> [ShuttleAPI.ShuttleRouteEdit] -> Plan -> Environment.Flow Plan
+withRouteEdits _ [] plan = pure plan
+withRouteEdits merchantOperatingCity edits plan = do
+  planner <- getPlannerConfig merchantOperatingCity
+  vehicles <- SShuttleConfig.getVehicles merchantOperatingCity.id
+  now <- getCurrentTime
+  checked <- forM edits $ \e -> do
+    let code = T.strip e.routeCode
+        bad :: Text -> Environment.Flow b
+        bad why = throwError (InvalidRequest ("Route " <> code <> ": " <> why))
+        codes = map (T.strip . (.stopCode)) e.stops
+    route <- maybe (bad "not among the routes published") (pure . fst) (find ((== code) . (.routeCode) . fst) plan)
+    unless (length (nubOrd codes) == length codes) $ bad "a stop is named twice"
+    forM_ codes $ \c -> unless (any (\st -> not st.isOffice && st.stopCode == c) route.stops) $ bad ("it has no pickup stop " <> c)
+    forM_ e.vehicle $ \v -> do
+      let load = maximum (0 : map length (Map.elems route.tripRiders))
+      seats <- SShuttleConfig.seatsOf vehicles v & fromMaybeM (InvalidRequest ("Route " <> code <> ": the city's shuttles do not include " <> show v))
+      when (seats < load) $ bad (show v <> " seats " <> show seats <> ", its fullest trip has " <> show load <> " riders")
+    stops <- forM e.stops $ \st -> case (st.lat, st.lon) of
+      (Just lat, Just lon) | abs lat <= 90 && abs lon <= 180 -> pure (T.strip st.stopCode, Just (lat, lon))
+      (Nothing, Nothing) -> pure (T.strip st.stopCode, Nothing)
+      _ -> bad ("stop " <> st.stopCode <> " is moved to no valid place: give both lat and lon")
+    pure (code, (stops, e.vehicle))
+  let byCode = Map.fromList checked
+      -- a stop moved is moved wherever it is: its code is one place, on every route that stops there and in the feed
+      moves = Map.fromList [(c, ll) | (_, (stops, _)) <- checked, (c, Just ll) <- stops]
+      moveAll sts = [maybe st (\(lat, lon) -> st {lat, lon}) (mfilter (const (not st.isOffice)) (Map.lookup st.stopCode moves)) | st <- sts]
+      spot (st :: PlannedStop) = (st.stopCode, st.lat, st.lon)
+  forM plan $ \(route, rows) -> do
+    let edit = Map.lookup route.routeCode byCode
+        sts = moveAll (maybe route.stops (\(stops, _) -> fromMaybe route.stops (editedStops route stops)) edit)
+        changed = map spot sts /= map spot route.stops
+    driven <-
+      if not changed
+        then pure route
+        else do
+          (timed, shape, meters) <- retime planner merchantOperatingCity sts
+          pure (routeThrough route timed shape meters route.tripRiders)
+    let vehicle = edit >>= snd
+        route' = driven {vehicleServiceTier = vehicle <|> driven.vehicleServiceTier}
+    when (changed || isJust vehicle) $
+      logInfo ("Corporate shuttle: " <> route.routeCode <> " published with ops' edit" <> (if changed then ": stops " <> T.intercalate ", " (map (.stopCode) sts) else "") <> maybe "" ((", vehicle " <>) . show) vehicle)
+    pure (route', if changed then [mkTripRow merchantOperatingCity now route.routeCode row.tripId row.day (tripDeparture route' row.tripId) row.riders | row <- rows] else rows)
+
+-- | The route's stops as the edit has them: its pickup stops in ops' order, at their new places, the office where the
+-- planner had it (first or last), and the riders of a stop left out at the nearest stop kept. Nothing when the edit has
+-- no stops (the route keeps its stops).
+editedStops :: PlannedRoute -> [(Text, Maybe (Double, Double))] -> Maybe [PlannedStop]
+editedStops route edit = do
+  guard (not (null edit))
+  let pickups = filter (not . (.isOffice)) route.stops
+      offices = filter (.isOffice) route.stops
+      officeFirst = maybe False (.isOffice) (listToMaybe route.stops)
+  kept <- forM edit $ \(code, moved) -> do
+    st <- find ((== code) . (.stopCode)) pickups
+    pure (maybe st (movedTo st) moved)
+  let keptCodes = map (.stopCode) kept
+      apart a b = distanceBetweenInMeters (Maps.LatLong a.lat a.lon) (Maps.LatLong b.lat b.lon)
+      nearest st = (.stopCode) <$> listToMaybe (sortOn (apart st) kept)
+      moving = Map.fromListWith (<>) [(code, st.stopRiders) | st <- pickups, st.stopCode `notElem` keptCodes, Just code <- [nearest st]]
+      withMoved = [st {stopRiders = nubOrd (st.stopRiders <> Map.findWithDefault [] st.stopCode moving)} | st <- kept]
+  pure (if officeFirst then offices <> withMoved else withMoved <> offices)
+  where
+    movedTo st (lat, lon) = st {lat, lon}
 
 -- | Riders who asked for their own location (no stop chosen) get the home-side stop the published plan gave them each
 -- way; a way the plan does not serve keeps its stop. A rider dropped in the evening where they are picked up gets the stop
@@ -3005,8 +3081,9 @@ routeThrough route sts shape meters trips =
 
 -- Ops' decisions on requests (control centre, Requests view) ------------------------------------------------------------
 
--- | A rider ops put on a route's stop one way, by hand.
-data HandLeg = HandLeg {handRoute :: Text, handStop :: Text}
+-- | A rider ops put on a route's stop one way, by hand. handPlace: the stop is one ops made themselves (its name and where
+-- it is), put on the route when the route does not have it (withHandStop).
+data HandLeg = HandLeg {handRoute :: Text, handStop :: Text, handPlace :: Maybe (Text, Double, Double)}
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
 -- | Every rider ops put on a route by hand, each way (rider, to the office, where), from their legs (opsRouteCode,
@@ -3015,14 +3092,61 @@ data HandLeg = HandLeg {handRoute :: Text, handStop :: Text}
 handPlacedOf :: DMOC.MerchantOperatingCity -> Environment.Flow [(Text, Bool, HandLeg)]
 handPlacedOf merchantOperatingCity = concatMap placesOf <$> Riders.corporateRiders merchantOperatingCity
   where
-    placesOf r = [(Riders.riderKey r, session == DShuttleTrip.MORNING, HandLeg route stop) | session <- [DShuttleTrip.MORNING, DShuttleTrip.EVENING], Just (route, stop) <- [Riders.opsPlaceOn session r]]
+    placesOf r = [(Riders.riderKey r, session == DShuttleTrip.MORNING, HandLeg route stop (ownStop l stop)) | session <- [DShuttleTrip.MORNING, DShuttleTrip.EVENING], Just l <- [Riders.legOn session r], Just (route, stop) <- [Riders.opsPlaceOn session r]]
+    -- the rider's stop is the one ops placed them at: where it is is known, so a plan without it gets it
+    ownStop l stop = do
+      guard (l.leg.stopCode == Just stop)
+      (,,) <$> (l.leg.stopName <|> Just stop) <*> l.leg.stopLat <*> l.leg.stopLon
 
 -- | Ops put a rider on a route's stop one way by hand, on their leg that way; Nothing: the planner places them that way again.
+-- A stop ops made is the rider's stop that way (as one they chose in the app is: the planner plans them there and keeps
+-- it); one made before, when they are put elsewhere, goes (the planner gives them a stop again).
 setHandPlace :: Id.Id DPerson.Person -> Bool -> Maybe HandLeg -> Environment.Flow ()
 setHandPlace personId toOffice leg = do
   r <- Riders.riderOf personId >>= fromMaybeM (InvalidRequest ("No approved recurring trip for " <> personId.getId))
   l <- Riders.legOn (if toOffice then DShuttleTrip.MORNING else DShuttleTrip.EVENING) r & fromMaybeM (InvalidRequest (personId.getId <> " does not ride that way"))
+  let opsMade = isJust l.leg.opsStopCode && l.leg.stopCode == l.leg.opsStopCode && l.leg.stopSource == Just DRTL.CHOSEN
   Store.setOpsPlacement l ((\h -> (h.handRoute, h.handStop)) <$> leg)
+  case leg >>= \h -> (h.handStop,) <$> h.handPlace of
+    Just (code, (name, lat, lon)) -> Store.setStop l (Just Store.StopInput {code, name, lat, lon, source = DRTL.CHOSEN})
+    Nothing -> when opsMade (Store.setStop l Nothing)
+
+-- | The plan with the stop ops made on its route, when the route does not have it yet: between the two stops in a row
+-- where it lengthens the route least (by straight lines), never before an office the route starts from nor after one it
+-- ends at; the route is driven again through it. A route the plan does not have, or that has the stop, leaves the plan as
+-- it is.
+withHandStop :: RP.PlannerConfig -> DMOC.MerchantOperatingCity -> Plan -> HandLeg -> Environment.Flow Plan
+withHandStop planner merchantOperatingCity plan leg = case (leg.handPlace, find ((== leg.handRoute) . (.routeCode) . fst) plan) of
+  (Just (name, lat, lon), Just (route, rows)) | all ((/= leg.handStop) . (.stopCode)) route.stops -> do
+    now <- getCurrentTime
+    let new = PlannedStop {stopCode = leg.handStop, name, lat, lon, minutesFromStart = 0, isOffice = False, stopRiders = []}
+    (timed, shape, meters) <- retime planner merchantOperatingCity (insertCheapest new route.stops)
+    let route' = routeThrough route timed shape meters route.tripRiders
+    logInfo ("Corporate shuttle: " <> route.routeCode <> " gets ops' stop " <> leg.handStop <> " (" <> name <> ")")
+    pure [if r.routeCode == route.routeCode then (route', [mkTripRow merchantOperatingCity now route.routeCode row.tripId row.day (tripDeparture route' row.tripId) row.riders | row <- rows]) else x | x@(r, _) <- plan]
+  _ -> pure plan
+
+-- | The stop among the stops where it adds the least straight-line distance, after an office the stops start at and before
+-- one they end at.
+insertCheapest :: PlannedStop -> [PlannedStop] -> [PlannedStop]
+insertCheapest new sts = take place sts <> [new] <> drop place sts
+  where
+    n = length sts
+    firstAt = if maybe False (.isOffice) (listToMaybe sts) then 1 else 0
+    lastAt = if maybe False (.isOffice) (lastMay sts) then n - 1 else n
+    apart (a :: PlannedStop) (b :: PlannedStop) = distanceBetweenInMeters (Maps.LatLong a.lat a.lon) (Maps.LatLong b.lat b.lon)
+    cost i =
+      let before = listToMaybe (drop (i - 1) (take i sts))
+          after = listToMaybe (drop i sts)
+       in maybe 0 (apart new) before + maybe 0 (apart new) after - fromMaybe 0 (apart <$> before <*> after)
+    place = fromMaybe n (listToMaybe (sortOn cost [firstAt .. lastAt]))
+
+-- | The plan with one rider placed by hand (placeByHand), the stop ops made put on the route first (withHandStop); Nothing
+-- when they cannot be seated there.
+placeByHandOn :: RP.PlannerConfig -> SShuttleConfig.Vehicles -> DMOC.MerchantOperatingCity -> UTCTime -> Map.Map Text Rider -> Plan -> (Text, Bool, HandLeg) -> Environment.Flow (Maybe Plan)
+placeByHandOn planner vehicles merchantOperatingCity now riders plan x@(_, _, leg) = do
+  withStop <- withHandStop planner merchantOperatingCity plan leg
+  pure (placeByHand vehicles (mkTripRow merchantOperatingCity now) riders withStop x)
 
 -- | The plan with the riders ops placed by hand on their route and stop, each way they ride.
 withHandPlacedFor :: DMOC.MerchantOperatingCity -> [(Text, Bool, HandLeg)] -> Plan -> Environment.Flow Plan
@@ -3030,13 +3154,14 @@ withHandPlacedFor _ [] plan = pure plan
 withHandPlacedFor merchantOperatingCity placed plan = do
   riders <- Riders.plannerRiders <$> Riders.corporateRiders merchantOperatingCity
   vehicles <- SShuttleConfig.getVehicles merchantOperatingCity.id
+  planner <- getPlannerConfig merchantOperatingCity
   now <- getCurrentTime
   let byId = Map.fromList [(r.riderId, r) | r <- riders]
-  pure (foldl (\p x -> fromMaybe p (placeByHand vehicles (mkTripRow merchantOperatingCity now) byId p x)) plan placed)
+  foldM (\p x -> fromMaybe p <$> placeByHandOn planner vehicles merchantOperatingCity now byId p x) plan placed
 
 -- | One rider on the route's trip that way nearest the time they asked for, at the stop, on every day they ride; off the
--- other trips that way. Nothing when the rider does not ride that way, the route has no such stop or trip, or no vehicle
--- is free to seat one more. The route keeps its vehicle (ops may have set it in GIMS) while it seats them, else it gets the
+-- other trips that way. Nothing when the rider does not ride that way, the route has no such stop (a stop ops made is put
+-- on it first, withHandStop) or trip, or no vehicle is free to seat one more. The route keeps its vehicle (ops may have set it in GIMS) while it seats them, else it gets the
 -- smallest larger one still free in each of its slots.
 placeByHand :: SShuttleConfig.Vehicles -> (Text -> Text -> Text -> Int -> Int -> DPlanTrip.PlanTrip) -> Map.Map Text Rider -> Plan -> (Text, Bool, HandLeg) -> Maybe Plan
 placeByHand vehicles mkRow riders plan (rider, toOffice, leg) = do
@@ -3179,11 +3304,15 @@ preferenceChange p = do
       _ -> throwError (InvalidRequest ("The " <> what <> " time " <> t <> " is not HH:MM"))
 
 -- | Each route picked by hand as the rider's place one way: checked against the base saved from GIMS when there is one (the
--- route's trip that way stopping there, nearest the rider's time), else against the planned routes.
+-- route's trip that way stopping there, nearest the rider's time), else against the planned routes. A stop ops make
+-- themselves gets its code from where it is (spotCode) and its name from its road when ops give none; it is checked
+-- against the route only (no base has it yet: the route gets it when planned next, the base when published and saved
+-- from GIMS again), so it has no base trip.
 handLegsOf :: DMOC.MerchantOperatingCity -> Map.Map (Id.Id DPerson.Person) Riders.ShuttleRider -> [ShuttleAPI.ShuttleRouteAssignment] -> Environment.Flow [(Text, Bool, HandLeg, Maybe Text)]
 handLegsOf _ _ [] = pure []
 handLegsOf merchantOperatingCity riders assignments = do
   vehicles <- SShuttleConfig.getVehicles merchantOperatingCity.id
+  companies <- Riders.corporateCompanies merchantOperatingCity.id
   copy :: Maybe BaseCopy <- Redis.safeGet (baseCopyKey merchantOperatingCity.id)
   plan <- if isJust copy then pure [] else planCity merchantOperatingCity False
   legs <- forM assignments $ \a -> do
@@ -3191,22 +3320,33 @@ handLegsOf merchantOperatingCity riders assignments = do
     let toOffice = a.session == DShuttleTrip.MORNING
         dir = sessionDirection a.session
         code = T.strip a.routeCode
-        stop = T.strip a.stopCode
         wanted = Riders.minutesOn a.session r
         bad :: Text -> Environment.Flow b
-        bad why = throwError (InvalidRequest ("Cannot put " <> a.personId.getId <> " on " <> code <> " at " <> stop <> ": " <> why))
+        bad why = throwError (InvalidRequest ("Cannot put " <> a.personId.getId <> " on " <> code <> ": " <> why))
         nearest = fmap fst . listToMaybe . sortOn snd . map (\(t, s) -> (t, maybe 0 (abs . subtract s) wanted))
     unless (isJust wanted) $ bad "their trip has no leg that way"
-    case copy of
-      Just c -> case nearest [(t.tripId, t.slot) | t <- c.copyTrips, t.routeCode == code, t.toOffice == toOffice, isJust (TS.legAt stop t)] of
-        Just tid -> pure (a.personId.getId, toOffice, HandLeg code stop, Just tid)
-        Nothing -> bad "the base has no trip of that route that way stopping there"
-      Nothing -> case find ((== code) . (.routeCode) . fst) plan of
+    leg <- case (mfilter (not . T.null) (T.strip <$> a.stopCode), a.newStop) of
+      (Just stop, Nothing) -> pure (HandLeg code stop Nothing)
+      (Nothing, Just s) -> do
+        unless (abs s.lat <= 90 && abs s.lon <= 180) $ bad "the new stop is not on the map"
+        company <- find ((== r.companyId) . (.id)) companies & fromMaybeM (InvalidRequest (a.personId.getId <> " rides for a company this city does not have"))
+        name <- maybe (placeLabel Nothing merchantOperatingCity (Maps.LatLong s.lat s.lon)) pure (mfilter (not . T.null) (T.strip <$> s.name))
+        pure (HandLeg code (spotCode (orgCode company.name) s.lat s.lon) (Just (name, s.lat, s.lon)))
+      _ -> bad "name one of its stops, or place a new one"
+    let stop = leg.handStop
+    case (copy, leg.handPlace) of
+      (Just c, Just _) -> do
+        unless (any (\t -> t.routeCode == code && t.toOffice == toOffice) c.copyTrips) $ bad "the base has no trip of that route that way"
+        pure (a.personId.getId, toOffice, leg, Nothing)
+      (Just c, Nothing) -> case nearest [(t.tripId, t.slot) | t <- c.copyTrips, t.routeCode == code, t.toOffice == toOffice, isJust (TS.legAt stop t)] of
+        Just tid -> pure (a.personId.getId, toOffice, leg, Just tid)
+        Nothing -> bad ("the base has no trip of that route that way stopping at " <> stop)
+      (Nothing, _) -> case find ((== code) . (.routeCode) . fst) plan of
         Nothing -> bad "no such route"
         Just (r', _) -> do
-          unless (any (\st -> not st.isOffice && st.stopCode == stop) r'.stops) $ bad "the route does not stop there"
+          unless (isJust leg.handPlace || any (\st -> not st.isOffice && st.stopCode == stop) r'.stops) $ bad ("the route does not stop at " <> stop)
           unless (dir `elem` map snd (Map.elems r'.tripSlots)) $ bad "the route does not run that way"
-          pure (a.personId.getId, toOffice, HandLeg code stop, Nothing)
+          pure (a.personId.getId, toOffice, leg, Nothing)
   -- the seats are checked with everyone in the request on their new route
   case copy of
     Just c -> do
@@ -3219,12 +3359,13 @@ handLegsOf merchantOperatingCity riders assignments = do
           throwError (InvalidRequest ("Cannot put " <> T.intercalate ", " joining <> " on " <> code <> ": its vehicle does not have the seats"))
     Nothing -> do
       now <- getCurrentTime
+      planner <- getPlannerConfig merchantOperatingCity
       let byId = Map.fromList [(r.riderId, r) | r <- Riders.plannerRiders (Map.elems riders)]
           place p (rider, way, leg, _)
             | Map.notMember rider byId = pure p
             | otherwise =
-              placeByHand vehicles (mkTripRow merchantOperatingCity now) byId p (rider, way, leg)
-                & fromMaybeM (InvalidRequest ("Cannot put " <> rider <> " on " <> leg.handRoute <> ": no vehicle is free to seat one more"))
+              placeByHandOn planner vehicles merchantOperatingCity now byId p (rider, way, leg)
+                >>= fromMaybeM (InvalidRequest ("Cannot put " <> rider <> " on " <> leg.handRoute <> ": no vehicle is free to seat one more"))
       void $ foldM place plan legs
   pure legs
 

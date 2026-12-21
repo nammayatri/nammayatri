@@ -242,8 +242,9 @@ request person programId legsIn days vehicle = do
         legId <- generateGUID
         -- a leg at the same place as the version in force keeps where ops and the base put it
         let kept = mfilter (\l -> ownPlace l == li.origin || ownPlace l == li.destination) (approved >>= maybe (const Nothing) legIn li.direction)
-            -- the planner's stop stays the planner's: sent back unchanged, or not sent (the place is the same)
-            keptStop = mfilter (\l -> l.leg.stopSource == Just DRTL.PLANNED && maybe True ((== l.leg.stopCode) . Just . (.code)) li.stop) kept
+            -- the planner's stop stays the planner's: sent back unchanged, or not sent (the place is the same); the stop ops
+            -- made stays with ops' placement at it
+            keptStop = mfilter (\l -> (l.leg.stopSource == Just DRTL.PLANNED && maybe True ((== l.leg.stopCode) . Just . (.code)) li.stop) || (isJust l.leg.opsStopCode && l.leg.stopCode == l.leg.opsStopCode)) kept
         pure
           DRTL.RecurringTripLeg
             { id = Id legId,
