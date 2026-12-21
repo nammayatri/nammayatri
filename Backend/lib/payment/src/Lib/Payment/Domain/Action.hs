@@ -56,6 +56,7 @@ module Lib.Payment.Domain.Action
     RiderAppVersion (..),
     passesMinAppVersion,
     isVersionText,
+    offersBudgetSpent,
     splitOfferRespByProduct,
     -- Unified payment service (replaces createPaymentIntentService + createOrderService for new callers)
     CreatePaymentServiceReq (..),
@@ -1284,6 +1285,21 @@ activeDomainOffers merchantId merchantOperatingCityId now = do
   allActiveOffers <- QOffer.findAllActiveByMerchant merchantId merchantOperatingCityId True
   pure $ filter (\offer -> maybe True (<= now) offer.validFrom && maybe True (> now) offer.validTill) allActiveOffers
 
+-- | Discount plus cashback each offer gave out so far, keyed by offer id, from the offer-level stats rows
+--   (their entityId is the offer id). An offer with no row is absent: it spent nothing.
+offersBudgetSpent ::
+  (PaymentBeamFlow.BeamFlow m r) =>
+  [Id DOffer.Offer] ->
+  m (Map.Map Text HighPrecMoney)
+offersBudgetSpent [] = pure Map.empty
+offersBudgetSpent offerIds = do
+  let offerIdTexts = map (.getId) offerIds
+  offerLevelStats <- QOfferStats.findAllByEntityIdsAndEntityType offerIdTexts DOfferStats.Offer
+  pure $ Map.fromList (map (\stats -> (stats.entityId, spentOf stats)) offerLevelStats)
+  where
+    spentOf :: DOfferStats.OfferStats -> HighPrecMoney
+    spentOf stats = fromMaybe 0 stats.totalDiscountAmount + fromMaybe 0 stats.totalCashbackAmount
+
 listDomainOffers ::
   (EncFlow m r, PaymentBeamFlow.BeamFlow m r) =>
   Text ->
@@ -1410,7 +1426,7 @@ listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency
         passes <- passesEligibilityRule offer (mkDomainContext productId)
         pure $ if passes then Just offer.id else Nothing
   let passedByAnyProduct = filter (\offer -> any (offer.id `elem`) passedIdsByProduct) activeOffers
-  withinLimit <- catMaybes <$> forM passedByAnyProduct (\offer -> withinUsageLimit offer mbRider now)
+  withinLimit <- catMaybes <$> forM passedByAnyProduct (\offer -> withinOfferLimits offer mbRider now)
   pure
     [ (productId, (buildDomainOfferList amount chargesOutsideAmount eligible) {PInterface.bestOfferCombination = Nothing})
       | ((productId, amount, chargesOutsideAmount), passedIds) <- zip products passedIdsByProduct,
@@ -1517,7 +1533,7 @@ offersEligibilityFlow offer mbDomainContext mbRider now
   | not offer.isActive = pure Nothing
   | otherwise = do
     passesRule <- passesEligibilityRule offer mbDomainContext
-    if passesRule then withinUsageLimit offer mbRider now else pure Nothing
+    if passesRule then withinOfferLimits offer mbRider now else pure Nothing
 
 -- | The offer's own offerEligibilityJsonLogic against the domain context; no rule means eligible.
 passesEligibilityRule ::
@@ -1537,6 +1553,30 @@ passesEligibilityRule offer mbDomainContext = case offer.offerEligibilityJsonLog
       _ -> do
         logError $ "Offer eligibility logic returned non-boolean for offerId: " <> offer.id.getId <> " errors: " <> show logicResp.errors
         pure False
+
+-- | The offer's limits: its campaign budget, then the rider's maxApplyCount. Returns the offer with the rider's use count.
+withinOfferLimits ::
+  (EncFlow m r, PaymentBeamFlow.BeamFlow m r) =>
+  DOffer.Offer ->
+  Maybe Counters.OfferRiderContext ->
+  UTCTime ->
+  m (Maybe (DOffer.Offer, Maybe Int))
+withinOfferLimits offer mbRider now = do
+  hasBudget <- withinBudget offer mbRider
+  if hasBudget then withinUsageLimit offer mbRider now else pure Nothing
+
+-- | Withholds an offer whose campaign budget is used up. It is a soft cap: a rider who already chose
+--   the offer (offerAlreadyChosen) keeps it, so the spend can go over the budget by those rides.
+withinBudget ::
+  (PaymentBeamFlow.BeamFlow m r) =>
+  DOffer.Offer ->
+  Maybe Counters.OfferRiderContext ->
+  m Bool
+withinBudget offer mbRider = case offer.budgetAmount of
+  Nothing -> pure True
+  Just budget
+    | maybe False (.offerAlreadyChosen) mbRider -> pure True
+    | otherwise -> (< budget) . Map.findWithDefault 0 offer.id.getId <$> offersBudgetSpent [offer.id]
 
 -- | Withholds the offer once the rider has used up its maxApplyCount; returns the offer with the rider's use count.
 withinUsageLimit ::
@@ -1739,7 +1779,8 @@ upsertOfferStats offerId statsInput discountAmount payoutAmount payoutCurr merch
   -- Upsert OfferStats for each entity type
   forM_ entities $ \(entityType, entityId) -> do
     let lockKey = "UpsertOfferStats:OfferId:" <> offerId.getId <> ":EntityType:" <> show entityType <> ":EntityId:" <> entityId
-    Redis.whenWithLockRedis lockKey 60 $ do
+    -- wait, not skip: the offer-level row is shared by every rider, and its totals are the campaign budget spend
+    Redis.withWaitAndLockRedisWithTimeout lockKey 10 20 50000 $ do
       mbStats <- QOfferStats.findByOfferIdAndEntityIdAndEntityType offerId entityId entityType
       case mbStats of
         Just stats ->

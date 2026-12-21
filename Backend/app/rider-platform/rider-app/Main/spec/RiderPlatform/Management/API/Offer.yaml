@@ -84,6 +84,7 @@ types:
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
     - minAppVersions: Maybe MinAppVersions
+    - budgetAmount: Maybe HighPrecMoney
     - derive: "'HideSecrets"
 
   UpdateOfferReq:
@@ -107,6 +108,7 @@ types:
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
     - minAppVersions: Maybe MinAppVersions
+    - budgetAmount: Maybe HighPrecMoney
     - derive: "'HideSecrets"
 
   OfferResp:
@@ -135,6 +137,8 @@ types:
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
     - minAppVersions: Maybe MinAppVersions
+    - budgetAmount: Maybe HighPrecMoney
+    - budgetSpent: HighPrecMoney
     - createdAt: UTCTime
     - updatedAt: UTCTime
 
