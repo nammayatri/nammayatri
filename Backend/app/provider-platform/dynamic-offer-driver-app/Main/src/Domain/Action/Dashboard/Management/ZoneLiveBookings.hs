@@ -930,10 +930,10 @@ zoneOtpDriver booking driverId = do
   unless (driver.role == DP.DRIVER && driver.merchantOperatingCityId == booking.merchantOperatingCityId) $
     throwError (PersonNotFound driverPersonId.getId)
   vehicle <- QVehicle.findById driverPersonId >>= fromMaybeM (VehicleNotFound driverPersonId.getId)
-  servesTier <- DPLocks.hasTierSelected vehicle booking.vehicleServiceTier
+  driverInfo <- QDI.findById (cast driverPersonId) >>= fromMaybeM (PersonNotFound driverPersonId.getId)
+  servesTier <- DPLocks.hasTierSelected (Just driver) (Just driverInfo) vehicle booking.vehicleServiceTier
   unless servesTier $
     throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
-  driverInfo <- QDI.findById (cast driverPersonId) >>= fromMaybeM (PersonNotFound driverPersonId.getId)
   unless (GND.isDriverModeEligibleHelper driverInfo.mode driverInfo.active) $
     throwError (InvalidRequest "The driver is offline: ask the driver to go online in the app")
   when driverInfo.onRide $ do

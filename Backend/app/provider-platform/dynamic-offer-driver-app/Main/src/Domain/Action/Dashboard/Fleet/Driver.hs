@@ -5376,7 +5376,7 @@ postDriverFleetScheduledBookingAssign merchantShortId opCity fleetOwnerId Common
   unless (fleetDriverAssociation.fleetOwnerId == fleetOwnerId) $ throwError (InvalidRequest "Driver does not belong to this fleet owner")
   -- Driver's selected service tiers must include booking's service tier (drivers can downgrade variant)
   vehicle <- QVehicle.findById driverPersonId >>= fromMaybeM (VehicleNotFound driverPersonId.getId)
-  servesTier <- DPLocks.hasTierSelected vehicle booking.vehicleServiceTier
+  servesTier <- DPLocks.hasTierSelected Nothing Nothing vehicle booking.vehicleServiceTier
   unless servesTier $ throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
   void $ UIDriver.acceptScheduledBooking (driverPersonId, merchant.id, merchantOpCityId) clientId (Id bookingId) (Just DRide.AssignedByFleetOwner)
   pure Success
@@ -5426,9 +5426,9 @@ postDriverFleetScheduledBookingReassign merchantShortId _opCity fleetOwnerId Com
 
   -- 2b. New driver's selected service tiers must include booking's service tier (drivers can downgrade variant)
   newDriverVehicle <- QVehicle.findById newDriverPersonId >>= fromMaybeM (VehicleNotFound newDriverPersonId.getId)
-  servesTier <- DPLocks.hasTierSelected newDriverVehicle oldBooking.vehicleServiceTier
-  unless servesTier $ throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
   newDriver <- QPerson.findById newDriverPersonId >>= fromMaybeM (PersonNotFound newDriverPersonId.getId)
+  servesTier <- DPLocks.hasTierSelected (Just newDriver) Nothing newDriverVehicle oldBooking.vehicleServiceTier
+  unless servesTier $ throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
 
   -- 3. Validate ride status
   unless (oldRide.status `elem` [DRide.NEW, DRide.UPCOMING]) $ throwError (RideInvalidStatus "Ride must be in NEW or UPCOMING status to reassign")

@@ -133,7 +133,9 @@ data DriverPoolData = DriverPoolData
     locksCheckedAt :: Maybe UTCTime,
     -- | A sync wrote the driver's own value over a field a lock may govern, so the next read must
     -- work the locks out again.
-    locksOutdated :: Maybe Bool
+    locksOutdated :: Maybe Bool,
+    -- | The last rebuild couldn't work the locks out: the entry holds the driver's own values, locks not applied.
+    locksFailed :: Maybe Bool
   }
   deriving (Generic, Show, ToJSON)
 
@@ -277,7 +279,8 @@ defaultDriverPoolData dId =
       lastRideEndedAt = Nothing,
       lockedUntil = Nothing,
       locksCheckedAt = Nothing,
-      locksOutdated = Nothing
+      locksOutdated = Nothing,
+      locksFailed = Nothing
     }
 
 -- | Set/overwrite the full pool data for a driver in LTS Redis.
