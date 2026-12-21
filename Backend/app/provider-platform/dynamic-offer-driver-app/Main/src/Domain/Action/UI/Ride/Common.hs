@@ -1094,16 +1094,22 @@ pickSlabBy threshold value slabs = do
     slab : _ -> slab
     [] -> NE.head sorted
 
--- | The run's passengers for the driver's ride response: those of a shared-route run assigned (upcoming included) or under way, when the
--- caller wants them (the active rides, not the history list). The riders' numbers stay on this side, for the driver's
--- masked call (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
-runPassengersFor :: Bool -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
-runPassengersFor wanted ride booking
-  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.UPCOMING, DRide.NEW, DRide.INPROGRESS] = Just . map withoutNumber <$> fetchSharedRunPassengers ride.id
+-- | The run's passengers for the driver's ride response: those of a shared-route run assigned or under way, when the
+-- caller wants them (the active rides, not the history list). A passenger's number goes to the app, which dials it
+-- directly, under the city's calling option and the rider's own choice to share it (the rider app's setting, as for
+-- an ordinary ride's rider, 'mayDialDirectly'); otherwise the number stays on this side for the masked call
+-- (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
+runPassengersFor :: Bool -> DTConf.CallingOption -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
+runPassengersFor wanted callingOption ride booking
+  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.UPCOMING, DRide.NEW, DRide.INPROGRESS] = Just . map numberIfShared <$> fetchSharedRunPassengers ride.id
   | otherwise = pure Nothing
   where
+    -- a run has no booking-time consent snapshot of its own: each seat's consent stands in for both
+    dialsDirectly consent = mayDialDirectly callingOption consent consent
     -- rebuilt rather than updated: the field names are shared with OneShotDriverDetails
-    withoutNumber CallBAPInternal.SharedRunPassenger {..} = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
+    numberIfShared CallBAPInternal.SharedRunPassenger {..}
+      | dialsDirectly consentToShareMobileNumber = CallBAPInternal.SharedRunPassenger {..}
+      | otherwise = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
 
 fetchSharedRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.SharedRunPassenger]
 fetchSharedRunPassengers runRideId = do
@@ -1328,5 +1334,5 @@ buildDriverRideResItem fetchPassengers driverId driverInfo driverLanguage mbEarn
     if ((.merchantOperatingCityId) <$> transporterConfig) == Just booking.merchantOperatingCityId
       then pure transporterConfig
       else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-  passengers <- runPassengersFor fetchPassengers ride booking
+  passengers <- runPassengersFor fetchPassengers callingOption ride booking
   mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTConf.showRoutePerRequest) (bookingCityConfig >>= DTConf.enableManualArrival) passengers

@@ -47,6 +47,8 @@ module SharedLogic.SharedRoute.Seats
     dropSeat,
     cancelSeat,
     cancelSeatAs,
+    noShowReason,
+    noShowSeat,
     supersedeSeat,
     rescheduleSeat,
     forSeatsOn,
@@ -65,6 +67,7 @@ import qualified Domain.Action.Beckn.Common as Common
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.BookingStatus as DBS
+import Domain.Types.Extra.CancellationReason (CancellationReasonCode (..), getCancellationReasonCode)
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Ride as DRide
@@ -254,6 +257,16 @@ cancelSeat seat mbRide source = cancelSeatAs seat mbRide source Nothing Nothing
 cancelSeatAs :: DRB.Booking -> Maybe DRide.Ride -> DBCR.CancellationSource -> Maybe DBCR.FaultParty -> Maybe Text -> Flow ()
 cancelSeatAs seat mbRide source faultParty reasonCode =
   Common.cancellationTransaction seat mbRide source faultParty reasonCode Nothing Nothing Nothing False False (Settlement.settlementFromTags Nothing)
+
+-- | The reason a seat is cancelled when its rider did not turn up; the trip reads NO_SHOW from it.
+noShowReason :: CancellationReasonCode
+noShowReason = CancellationReasonCode "NO_SHOW"
+
+-- | The seat of a rider who did not turn up is cancelled with the customer at fault and the no-show reason, whether ops
+-- mark it or the driver does at a stop or the end of the run; the seat's ride may already be under way when the driver
+-- corrects a boarding they ticked by mistake.
+noShowSeat :: DRB.Booking -> Maybe DRide.Ride -> DBCR.CancellationSource -> Flow ()
+noShowSeat seat mbRide source = cancelSeatAs seat mbRide source (Just DBCR.CustomerAtFault) (Just (getCancellationReasonCode noShowReason))
 
 -- | The seat is replaced by another (the plan moved the rider to another run): cancelled as a booking swapped out for
 -- another is, naming its replacement, which keeps the rider's cancel push away (the replacement is what they hear of).
