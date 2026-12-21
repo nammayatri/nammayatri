@@ -154,6 +154,33 @@ driver sign-in screen must not offer the button. (The passenger app *does* offer
 it; it fails honestly with "Impossible d'envoyer le code pour le moment", which is
 accurate, and it has never once succeeded.)
 
+### A driver's name in any alphabet — 2026-12-21
+
+`POST /ui/driver/profile` validates names in the deployed binary
+(`validateUpdateDriverReq`): a first name of 3+ characters matching
+`/^[ A-Za-z]*$/`, a last name not empty and the same. After launch that refused
+about one new Algerian driver in two: Arabic letters, accents, hyphens,
+apostrophes, and an empty last name (the app sent "" for its optional box).
+
+The owner's rule instead, applied by the auth guard (`auth-guard/driver-name.js`)
+and by the app before it sends (`src/lib/driver/name-rule.ts`, same reasons):
+letters of any alphabet, words joined by one space, hyphen or apostrophe; no
+digits; first name 3 letters, last name 2 (Ba, Sy, Ly); 50 characters at most.
+
+- Empty names are dropped (none, not "").
+- A refusal: 400 `{errorCode: 'INVALID_NAME', errorMessage: <reason>}`, the
+  reason one of `NAME_HAS_DIGITS`, `NAME_BAD_CHARACTER`,
+  `FIRST_NAME_TOO_SHORT`, `LAST_NAME_TOO_SHORT`, `NAME_TOO_LONG`.
+- A name the driver server takes goes to it unchanged. One it would refuse is
+  written by maps-shim (`/internal/driver-name`, loopback only) into
+  `person.first_name` / `last_name` for the driver the token belongs to; then
+  the request goes on without the names, so the app gets the driver server's
+  own answer. No Redis entry holds a person (checked 2026-12-21), so nothing is
+  dropped after the write. Fails closed (502).
+- Rebuild day: put the rule in `validateUpdateDriverReq` and remove both files.
+
+Tests: `tests/auth-guard-driver-name.test.js`, `tests/driver-name.test.js`.
+
 ## Driver documents — why `register/*` is deliberately never called
 
 **`POST /ui/driver/register/validateImage` sends the photo to India.** Not

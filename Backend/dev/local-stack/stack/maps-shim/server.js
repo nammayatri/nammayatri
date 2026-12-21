@@ -26,6 +26,7 @@ const pushRelay = require('./push-relay');
 const driverPush = require('./driver-push');
 const numberChange = require('./number-change');
 const rideStart = require('./ride-start');
+const driverName = require('./driver-name');
 const virtualRiderRoute = require('./virtual-rider-route');
 const consoleSettings = require('./console-settings');
 const settings = require('./settings');
@@ -189,6 +190,35 @@ http.createServer((req, res) => {
   // 2026-11-15: the code went from the apps). Loopback only, like
   // number-change: the guard is the one caller, on the host network, and the
   // edge routes nothing under /internal/. See ride-start.js.
+  // A driver's name the driver server's rule refuses (Arabic, accents,
+  // hyphens), saved for the auth guard (2026-12-21). Loopback only, like
+  // ride-start-code. See driver-name.js and auth-guard/driver-name.js.
+  if (url.pathname === '/internal/driver-name') {
+    const from = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    if (from !== '127.0.0.1' && from !== '::1') return send(res, 403, { error: 'local callers only' });
+    if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 4096) return void req.destroy();
+      chunks.push(c);
+    });
+    req.on('end', async () => {
+      let body = {};
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* refused below */ }
+      try {
+        const b = body && typeof body === 'object' ? body : {};
+        const r = await driverName.saveName(pool, DRIVER_URL, b.token, b.firstName, b.lastName);
+        send(res, r.status, r.body);
+      } catch (e) {
+        console.error(`[driver-name] ${e.message}`);
+        send(res, 502, { error: 'failed' });
+      }
+    });
+    return undefined;
+  }
+
   if (url.pathname === '/internal/ride-start-code') {
     const from = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     if (from !== '127.0.0.1' && from !== '::1') return send(res, 403, { error: 'local callers only' });

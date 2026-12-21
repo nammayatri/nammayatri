@@ -93,6 +93,7 @@ const whatsapp = require('./whatsapp');
 const smsInbox = require('./sms-inbox');
 const trusted = require('./trusted-phones');
 const { noteDriverRating, outOfBounds, isWork, walletAllows, fillStartCode } = require('./driver-rules');
+const { driverName } = require('./driver-name');
 const {
   MAX_STARTS, START_WINDOW_MS, MAX_STARTS_PER_IP, MAX_SMS_PER_HOUR, MAX_SMS_PER_DAY,
   smsSpend, smsBudgetLeft, starts, ipStarts, tooManyStarts, tooManyStartsFromIp, callerIp,
@@ -1066,6 +1067,16 @@ async function handle(req, res) {
       console.log(`[guard] driver: ${pathname} refused, no credit for the day`);
       return send(res, 403, refusal('WALLET_EMPTY'));
     }
+  }
+
+  /* ── a driver's name, in any alphabet: see driver-name.js ───────────────── */
+  if (route.name === 'driver') {
+    const named = await driverName(pathname, req.method, body, req.headers.token);
+    if (named.refuse) {
+      return send(res, 400, { errorPayload: null, errorCode: 'INVALID_NAME', errorMessage: named.refuse });
+    }
+    if (named.fail) return send(res, 502, refusal('UPSTREAM_UNAVAILABLE'));
+    body = named.body;
   }
 
   /* ── the ride's start code, filled in: see `fillStartCode` ──────────────── */
