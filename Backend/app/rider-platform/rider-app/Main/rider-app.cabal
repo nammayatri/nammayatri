@@ -687,6 +687,7 @@ library
       SharedLogic.OpenMeter
       SharedLogic.OTP
       SharedLogic.Ownership
+      SharedLogic.ParkingDuty
       SharedLogic.ParkingViolation
       SharedLogic.Pass.Eligibility
       SharedLogic.PassengerLuggage
@@ -923,6 +924,7 @@ library
       Storage.Queries.MetaWebhookConfigExtra
       Storage.Queries.NyRegularSubscriptionExtra
       Storage.Queries.OpenMeterRideExtra
+      Storage.Queries.ParkingDuty
       Storage.Queries.ParkingViolation
       Storage.Queries.PartnerOrganizationExtra
       Storage.Queries.PartnerOrgConfigExtra
@@ -2280,6 +2282,7 @@ test-suite rider-app-test
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
+      ParkingDutyTests
       StopDistanceTests
       TimeWindowBookingTests
       Paths_rider_app
