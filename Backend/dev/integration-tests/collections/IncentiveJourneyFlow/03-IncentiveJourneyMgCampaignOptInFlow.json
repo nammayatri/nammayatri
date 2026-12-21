@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "dea4148f-9bf8-4344-ac20-b991f2638869",
     "name": "Incentive Journey MG Campaign OptIn Flow",
-    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: OFFLINE → assert campaign ij:bm onlineMinutes untouched (toggle writes nothing) → ONLINE again → Saarthi onlineTime refresh (200 + lastUpdatedAt). List fork does not bank open ONLINE. CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
+    "description": "MG OptIn campaign: one NetOffEarnings milestone with daily settle. No streak-end reward (dashboard rejects streak-end on a NetOffEarnings journey). After ONLINE: OFFLINE → assert campaign ij:bm onlineMinutes untouched (toggle writes nothing) → ONLINE again → seed LTS day hash → Saarthi POST /driver/onlineHours (raise-only campaign minutes). List fork does not bank open ONLINE. CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -503,7 +503,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"cohortId\": \"{{ij_mg_cohort_id}}\",\n  \"journeyId\": \"{{ij_mg_journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 2,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"streakEndRewardType\": \"NetOffEarnings\",\n  \"streakEndRewardValue\": 600,\n  \"streakEndRewardExpirationAt\": null,\n  \"streakEndSubscriptionWaiveOff\": null,\n  \"campaignUserLinkType\": \"OptIn\",\n  \"controlFeatures\": [\n    {\n      \"feature\": \"CanDxCancelBooking\",\n      \"config\": false,\n      \"enableIn\": \"AllDay\"\n    },\n    {\n      \"feature\": \"AutoAssign\",\n      \"config\": {\n        \"defaultOn\": true,\n        \"allowDriverToToggle\": false,\n        \"disableDriverAreaAndDistancePreference\": true\n      },\n      \"enableIn\": \"AllDay\"\n    },\n    {\n      \"feature\": \"PoolingPriority\",\n      \"config\": {\n        \"Default\": \"HIGH\"\n      },\n      \"enableIn\": \"AllDay\"\n    }\n  ],\n  \"periodDays\": 1,\n  \"streakEndRewardMetadata\": {\n    \"includeEarningsAllDay\": true,\n    \"mgAmountSlabs\": [\n      {\n        \"fromValue\": 0,\n        \"amount\": 600\n      },\n      {\n        \"fromValue\": 60,\n        \"amount\": 800\n      },\n      {\n        \"fromValue\": 180,\n        \"amount\": 1000\n      }\n    ],\n    \"percentSlabs\": [\n      {\n        \"metric\": \"acceptanceRate\",\n        \"slabs\": [\n          {\n            \"fromValue\": 0,\n            \"percent\": 0\n          },\n          {\n            \"fromValue\": 50,\n            \"percent\": 50\n          },\n          {\n            \"fromValue\": 80,\n            \"percent\": 100\n          }\n        ]\n      },\n      {\n        \"metric\": \"cancellationRate\",\n        \"slabs\": [\n          {\n            \"fromValue\": 0,\n            \"percent\": 100\n          },\n          {\n            \"fromValue\": 20,\n            \"percent\": 50\n          },\n          {\n            \"fromValue\": 50,\n            \"percent\": 0\n          }\n        ]\n      }\n    ],\n    \"violationPercentSlabs\": [\n      {\n        \"fromValue\": 0,\n        \"percent\": 100\n      },\n      {\n        \"fromValue\": 1,\n        \"percent\": 50\n      },\n      {\n        \"fromValue\": 3,\n        \"percent\": 0\n      }\n    ],\n    \"violationMetrics\": [\n      \"dxCancel\",\n      \"dafCancel\"\n    ],\n    \"considerExtraEarning\": true\n  }\n}"
+          "raw": "{\n  \"cohortId\": \"{{ij_mg_cohort_id}}\",\n  \"journeyId\": \"{{ij_mg_journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 2,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"campaignUserLinkType\": \"OptIn\",\n  \"controlFeatures\": [\n    {\n      \"feature\": \"CanDxCancelBooking\",\n      \"config\": false,\n      \"enableIn\": \"AllDay\"\n    },\n    {\n      \"feature\": \"AutoAssign\",\n      \"config\": {\n        \"defaultOn\": true,\n        \"allowDriverToToggle\": false,\n        \"disableDriverAreaAndDistancePreference\": true\n      },\n      \"enableIn\": \"AllDay\"\n    },\n    {\n      \"feature\": \"PoolingPriority\",\n      \"config\": {\n        \"Default\": \"HIGH\"\n      },\n      \"enableIn\": \"AllDay\"\n    }\n  ]\n}"
         }
       },
       "event": [
@@ -877,13 +877,11 @@
               "  pm.expect(hit.optInStatus).to.eql('OptedIn');",
               "  pm.expect(hit.optedInAt, 'optedInAt').to.be.ok;",
               "});",
-              "pm.test(\"list-after-optin streakEnd reward from CJM\", function () {",
+              "pm.test(\"list-after-optin has no streak-end reward\", function () {",
               "  pm.expect(hit, 'hit').to.be.ok;",
-              "  pm.expect(hit.streakEndRewardType).to.eql('NetOffEarnings');",
-              "  pm.expect(hit.periodDays).to.eql(1);",
-              "  pm.expect(hit.streakEndRewardValue).to.eql(600);",
-              "  pm.expect(hit.streakEndRewardMetadata, 'streakEndRewardMetadata').to.be.ok;",
-              "  pm.expect(hit.streakEndRewardMetadata.mgAmountSlabs).to.be.an('array').that.is.not.empty;",
+              "  pm.expect(hit.streakEndRewardType == null || hit.streakEndRewardType === 'NoReward', 'streakEndRewardType').to.be.true;",
+              "  pm.expect(hit.periodDays == null, 'periodDays').to.be.true;",
+              "  pm.expect(hit.streakEndRewardMetadata == null, 'streakEndRewardMetadata').to.be.true;",
               "});"
             ]
           }
@@ -944,17 +942,15 @@
               "  pm.expect(hit, 'hit').to.be.ok;",
               "  assertMgControlFeatures(hit.controlFeatures, \"history-after-optin\");",
               "});",
-              "pm.test(\"history-after-optin streakEnd reward once in campaigns\", function () {",
+              "pm.test(\"history-after-optin has no streak-end reward\", function () {",
               "  pm.expect(hit, 'hit').to.be.ok;",
               "  pm.expect(hit.streakEndRewardType == null, 'streak not on history row').to.be.true;",
               "  var camps = d.campaigns || [];",
               "  var camp = camps.find(function (c) { return c.cohortJourneyMappingId === hit.cohortJourneyMappingId; });",
               "  pm.expect(camp, 'campaigns entry for cjm').to.be.ok;",
-              "  pm.expect(camp.streakEndRewardType).to.eql('NetOffEarnings');",
-              "  pm.expect(camp.periodDays).to.eql(1);",
-              "  pm.expect(camp.streakEndRewardValue).to.eql(600);",
-              "  pm.expect(camp.streakEndRewardMetadata, 'streakEndRewardMetadata').to.be.ok;",
-              "  pm.expect(camp.streakEndRewardMetadata.mgAmountSlabs).to.be.an('array').that.is.not.empty;",
+              "  pm.expect(camp.streakEndRewardType == null || camp.streakEndRewardType === 'NoReward', 'campaign streakEndRewardType').to.be.true;",
+              "  pm.expect(camp.periodDays == null, 'campaign periodDays').to.be.true;",
+              "  pm.expect(camp.streakEndRewardMetadata == null, 'campaign streakEndRewardMetadata').to.be.true;",
               "});"
             ]
           }
@@ -1243,7 +1239,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "// Campaign onlineMinutes come only from POST /driver/onlineTime/refresh (CH pings) and closed-period settle; the ONLINE/OFFLINE toggle writes nothing.",
+              "// Campaign onlineMinutes come only from POST /driver/onlineHours (LTS) and closed-period settle; the ONLINE/OFFLINE toggle writes nothing.",
               "pm.test('redis get 200', function () { pm.response.to.have.status(200); });",
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
               "var key = 'ij:bm:onlineMinutes:' + pm.environment.get('driver_id') + ':' + pm.environment.get('ij_mg_cjm_id') + ':' + pm.collectionVariables.get('_test_current_period_key') + ':daily';",
@@ -1308,23 +1304,140 @@
       }
     },
     {
-      "name": "Saarthi onlineTime refresh (incremental CH, lastUpdatedAt)",
+      "name": "Seed LTS online-hours hash for today (Local)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var driverId = pm.environment.get('driver_id');",
+              "var merchantId = pm.environment.get('driver_merchant_id');",
+              "var periodKey = pm.collectionVariables.get('_test_current_period_key') || '';",
+              "var day = periodKey.indexOf('Day:') === 0 ? periodKey.slice(4) : '';",
+              "pm.test('LTS today seed vars present', function () {",
+              "  pm.expect(driverId).to.be.ok;",
+              "  pm.expect(merchantId).to.be.ok;",
+              "  pm.expect(day).to.be.ok;",
+              "});",
+              "pm.collectionVariables.set('_test_lts_today_key', 'lts:driver_online_time:' + merchantId + ':' + driverId + ':' + day);",
+              "pm.collectionVariables.set('_test_lts_last_updated', String(Math.floor(Date.now() / 1000)));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LTS today hash seed 200', function () { pm.response.to.have.status(200); });",
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('LTS today hash seeded', function () {",
+              "  pm.expect(d.ok).to.eql(true);",
+              "  pm.expect(d.key).to.eql(pm.collectionVariables.get('_test_lts_today_key'));",
+              "  pm.expect(d.fields).to.eql(3);",
+              "  pm.expect(d.ttl).to.eql(604800);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"key\": \"{{_test_lts_today_key}}\",\n  \"fields\": {\n    \"online_secs\": 10800,\n    \"hours\": [0, 0, 0, 0, 0, 0, 0, 0, 3600, 3600, 3600, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],\n    \"last_updated_at\": {{_test_lts_last_updated}}\n  },\n  \"target\": \"standalone\",\n  \"ttl\": 604800\n}"
+        },
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/redis/hset",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "mock",
+            "redis",
+            "hset"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Assert LTS today hash seeded (Local)",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('onlineTime refresh 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('LTS today hash read 200', function () { pm.response.to.have.status(200); });",
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var fields = d.fields || {};",
+              "var hours = []; try { hours = JSON.parse(fields.hours || '[]'); } catch (e) {}",
+              "pm.test('Seeded LTS today hash has 180 online minutes', function () {",
+              "  pm.expect(d.key).to.eql(pm.collectionVariables.get('_test_lts_today_key'));",
+              "  pm.expect(String(fields.online_secs)).to.eql('10800');",
+              "  pm.expect(hours.length).to.eql(24);",
+              "  pm.expect(hours[8]).to.eql(3600);",
+              "  pm.expect(hours[9]).to.eql(3600);",
+              "  pm.expect(hours[10]).to.eql(3600);",
+              "  pm.expect(fields.last_updated_at).to.be.ok;",
+              "  pm.expect(d.ttl).to.be.a('number').and.to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"key\": \"{{_test_lts_today_key}}\",\n  \"target\": \"standalone\"\n}"
+        },
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/redis/hgetall",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "mock",
+            "redis",
+            "hgetall"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Saarthi onlineHours (LTS today totals + campaign sync)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('onlineHours 200', function () { pm.response.to.have.status(200); });",
               "var d = pm.response.json();",
-              "pm.test('refresh returns today totals + lastUpdatedAt', function () {",
-              "  pm.expect(d.date).to.be.a('string').and.not.empty;",
-              "  pm.expect(d.onlineSeconds).to.be.a('number').and.at.least(0);",
-              "  pm.expect(d.pingCount).to.be.a('number').and.at.least(0);",
+              "var periodKey = pm.collectionVariables.get('_test_current_period_key') || '';",
+              "var day = periodKey.indexOf('Day:') === 0 ? periodKey.slice(4) : '';",
+              "pm.test('onlineHours returns seeded LTS today totals', function () {",
+              "  pm.expect(d.date).to.eql(day);",
+              "  pm.expect(d.onlineSeconds).to.eql(10800);",
+              "  pm.expect(d.onlineHours).to.eql(3);",
+              "  pm.expect(d.timeBoundedOnlineMinutes).to.eql(180);",
               "  pm.expect(d.lastUpdatedAt).to.be.a('string').and.not.empty;",
-              "  pm.expect(Math.abs(Date.now() - Date.parse(d.lastUpdatedAt)), 'lastUpdatedAt ~ now').to.be.below(5 * 60 * 1000);",
               "});",
-              "console.log('onlineTime refresh', JSON.stringify(d));"
+              "console.log('onlineHours', JSON.stringify(d));"
             ]
           }
         }
@@ -1343,17 +1456,230 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{}"
+          "raw": "{\n  \"cjmId\": \"{{ij_mg_cjm_id}}\"\n}"
         },
         "url": {
-          "raw": "{{baseURL_namma_P}}/driver/onlineTime/refresh",
+          "raw": "{{baseURL_namma_P}}/driver/onlineHours",
           "host": [
             "{{baseURL_namma_P}}"
           ],
           "path": [
             "driver",
-            "onlineTime",
-            "refresh"
+            "onlineHours"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Assert /onlineHours wrote campaign onlineMinutes (Local)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var MAX_ATTEMPTS = 6;",
+              "var POLL_MS = 1000;",
+              "var attempt = 0;",
+              "var base = (pm.environment.get('mockServerUrl') || '').replace(/\\/$/, '');",
+              "var driverId = pm.environment.get('driver_id');",
+              "var cjmId = pm.environment.get('ij_mg_cjm_id');",
+              "var curKey = pm.collectionVariables.get('_test_current_period_key');",
+              "var key = 'ij:bm:onlineMinutes:' + driverId + ':' + cjmId + ':' + curKey + ':daily';",
+              "function poll() {",
+              "  pm.sendRequest({",
+              "    url: base + '/mock/redis/get',",
+              "    method: 'POST',",
+              "    header: { 'Content-Type': 'application/json' },",
+              "    body: { mode: 'raw', raw: JSON.stringify({ pattern: key, target: 'cluster' }) }",
+              "  }, function (err, res) {",
+              "    attempt++;",
+              "    var v = null;",
+              "    if (!err && res && res.code === 200) {",
+              "      try { v = (res.json().keys || {})[key]; } catch (e) {}",
+              "      console.log('onlineHours banked 180 campaign minutes', attempt, key, v);",
+              "      if (parseInt(v, 10) === 180) {",
+              "        pm.test('onlineHours banked 180 campaign minutes', function () {",
+              "          pm.expect(parseInt(v, 10), key).to.eql(180);",
+              "        });",
+              "        return;",
+              "      }",
+              "    }",
+              "    if (attempt >= MAX_ATTEMPTS) {",
+              "      pm.test('onlineHours banked 180 campaign minutes failed', function () {",
+              "        throw new Error('Expected ij:bm onlineMinutes 180 for ' + key + ', got ' + v + '. Attempts=' + MAX_ATTEMPTS);",
+              "      });",
+              "      return;",
+              "    }",
+              "    var t0 = Date.now(); while (Date.now() - t0 < POLL_MS) {}",
+              "    poll();",
+              "  });",
+              "}",
+              "pm.test('campaign onlineMinutes vars present', function () {",
+              "  pm.expect(base).to.be.ok;",
+              "  pm.expect(driverId).to.be.ok;",
+              "  pm.expect(cjmId).to.be.ok;",
+              "  pm.expect(curKey).to.be.ok;",
+              "});",
+              "poll();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"pattern\": \"ij:bm:onlineMinutes:{{driver_id}}:{{ij_mg_cjm_id}}:{{_test_current_period_key}}:daily\",\n  \"target\": \"cluster\"\n}"
+        },
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/redis/get",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "mock",
+            "redis",
+            "get"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Saarthi onlineHours repeat (raise-only, no double count)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('onlineHours 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var periodKey = pm.collectionVariables.get('_test_current_period_key') || '';",
+              "var day = periodKey.indexOf('Day:') === 0 ? periodKey.slice(4) : '';",
+              "pm.test('onlineHours returns seeded LTS today totals', function () {",
+              "  pm.expect(d.date).to.eql(day);",
+              "  pm.expect(d.onlineSeconds).to.eql(10800);",
+              "  pm.expect(d.onlineHours).to.eql(3);",
+              "  pm.expect(d.timeBoundedOnlineMinutes).to.eql(180);",
+              "  pm.expect(d.lastUpdatedAt).to.be.a('string').and.not.empty;",
+              "});",
+              "console.log('onlineHours', JSON.stringify(d));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cjmId\": \"{{ij_mg_cjm_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/onlineHours",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "onlineHours"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Assert repeat /onlineHours did not double campaign minutes (Local)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var MAX_ATTEMPTS = 6;",
+              "var POLL_MS = 1000;",
+              "var attempt = 0;",
+              "var base = (pm.environment.get('mockServerUrl') || '').replace(/\\/$/, '');",
+              "var driverId = pm.environment.get('driver_id');",
+              "var cjmId = pm.environment.get('ij_mg_cjm_id');",
+              "var curKey = pm.collectionVariables.get('_test_current_period_key');",
+              "var key = 'ij:bm:onlineMinutes:' + driverId + ':' + cjmId + ':' + curKey + ':daily';",
+              "function poll() {",
+              "  pm.sendRequest({",
+              "    url: base + '/mock/redis/get',",
+              "    method: 'POST',",
+              "    header: { 'Content-Type': 'application/json' },",
+              "    body: { mode: 'raw', raw: JSON.stringify({ pattern: key, target: 'cluster' }) }",
+              "  }, function (err, res) {",
+              "    attempt++;",
+              "    var v = null;",
+              "    if (!err && res && res.code === 200) {",
+              "      try { v = (res.json().keys || {})[key]; } catch (e) {}",
+              "      console.log('repeat onlineHours kept campaign minutes at 180', attempt, key, v);",
+              "      if (parseInt(v, 10) === 180) {",
+              "        pm.test('repeat onlineHours kept campaign minutes at 180', function () {",
+              "          pm.expect(parseInt(v, 10), key).to.eql(180);",
+              "        });",
+              "        return;",
+              "      }",
+              "    }",
+              "    if (attempt >= MAX_ATTEMPTS) {",
+              "      pm.test('repeat onlineHours kept campaign minutes at 180 failed', function () {",
+              "        throw new Error('Expected ij:bm onlineMinutes 180 for ' + key + ', got ' + v + '. Attempts=' + MAX_ATTEMPTS);",
+              "      });",
+              "      return;",
+              "    }",
+              "    var t0 = Date.now(); while (Date.now() - t0 < POLL_MS) {}",
+              "    poll();",
+              "  });",
+              "}",
+              "pm.test('campaign onlineMinutes vars present', function () {",
+              "  pm.expect(base).to.be.ok;",
+              "  pm.expect(driverId).to.be.ok;",
+              "  pm.expect(cjmId).to.be.ok;",
+              "  pm.expect(curKey).to.be.ok;",
+              "});",
+              "poll();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"pattern\": \"ij:bm:onlineMinutes:{{driver_id}}:{{ij_mg_cjm_id}}:{{_test_current_period_key}}:daily\",\n  \"target\": \"cluster\"\n}"
+        },
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/redis/get",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "mock",
+            "redis",
+            "get"
           ]
         }
       }
@@ -2253,7 +2579,7 @@
       ]
     },
     {
-      "name": "Seed Redis closed-period ij:bm (Local settle hook)",
+      "name": "Seed Redis closed-period ij:bm + LTS day hash (Local settle hook)",
       "request": {
         "method": "POST",
         "header": [
@@ -2299,7 +2625,7 @@
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:done:' + driverId + ':' + cjmId, target: 'standalone' } });",
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:' + driverId + ':' + cjmId + ':catchup', target: 'cluster' } });",
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:' + driverId + ':' + cjmId + ':catchup', target: 'standalone' } });",
-              "// Closed-day settle needs rates + MG: rrReceived/rrAccepted → acceptance; onlineMinutes → mgAmountSlabs",
+              "// Closed-day settle needs rates + MG: rrReceived/rrAccepted → acceptance; onlineMinutes bag floor + LTS day hash → mgAmountSlabs",
               "// TTL matches prod campaignBehaviorTtlSeconds = 45 * 24 * 3600",
               "var ijBmTtlSec = 45 * 24 * 3600;",
               "[['rrReceived','1'], ['rrAccepted','1'], ['onlineMinutes','180']].forEach(function (pair) {",
@@ -2307,6 +2633,17 @@
               "  ops.push({ url: base + '/mock/redis/set', body: { key: k, value: pair[1], target: 'cluster', ttl: ijBmTtlSec } });",
               "  ops.push({ url: base + '/mock/redis/set', body: { key: k, value: pair[1], target: 'standalone', ttl: ijBmTtlSec } });",
               "});",
+              "// Daily settle re-reads yesterday's LTS hash. Seed 180 minutes so settle can raise-only from LTS.",
+              "// The ij:bm onlineMinutes=180 floor stays so a missing LTS read cannot drop the MG payout.",
+              "var merchantId = pm.environment.get('driver_merchant_id');",
+              "var closedDay = (closed || '').indexOf('Day:') === 0 ? closed.slice(4) : '';",
+              "pm.test('LTS closed-day seed vars present', function () {",
+              "  pm.expect(merchantId).to.be.ok;",
+              "  pm.expect(closedDay).to.be.ok;",
+              "});",
+              "var ltsClosedKey = 'lts:driver_online_time:' + merchantId + ':' + driverId + ':' + closedDay;",
+              "pm.collectionVariables.set('_test_lts_closed_key', ltsClosedKey);",
+              "ops.push({ url: base + '/mock/redis/hset', body: { key: ltsClosedKey, fields: { online_secs: 10800, hours: [0, 0, 0, 0, 0, 0, 0, 0, 3600, 3600, 3600, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], last_updated_at: Math.floor(Date.now() / 1000) }, target: 'standalone', ttl: 604800 } });",
               "var i = 0;",
               "function next() {",
               "  if (i >= ops.length) return;",
@@ -2359,6 +2696,54 @@
           }
         }
       ]
+    },
+    {
+      "name": "Assert LTS closed-day hash seeded (Local)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LTS closed-day hash read 200', function () { pm.response.to.have.status(200); });",
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var fields = d.fields || {};",
+              "var hours = []; try { hours = JSON.parse(fields.hours || '[]'); } catch (e) {}",
+              "pm.test('Seeded LTS closed-day hash has 180 online minutes', function () {",
+              "  pm.expect(d.key).to.eql(pm.collectionVariables.get('_test_lts_closed_key'));",
+              "  pm.expect(String(fields.online_secs)).to.eql('10800');",
+              "  pm.expect(hours.length).to.eql(24);",
+              "  pm.expect((hours[8] || 0) + (hours[9] || 0) + (hours[10] || 0)).to.eql(10800);",
+              "  pm.expect(d.ttl).to.be.a('number').and.to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"key\": \"{{_test_lts_closed_key}}\",\n  \"target\": \"standalone\"\n}"
+        },
+        "url": {
+          "raw": "{{mockServerUrl}}/mock/redis/hgetall",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "mock",
+            "redis",
+            "hgetall"
+          ]
+        }
+      }
     },
     {
       "name": "GET List triggers closed-period settle (UI)",
@@ -2578,52 +2963,6 @@
           }
         }
       ]
-    },
-    {
-      "name": "POST streakEnd/inspect closed periodDays slice (Dashboard)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('streakEnd/inspect periodDays 200', function () { pm.response.to.have.status(200); });",
-              "var d = pm.response.json();",
-              "var closed = pm.collectionVariables.get('_test_closed_period_key');",
-              "pm.test('Periodized slice inspect for NetOff streak', function () {",
-              "  pm.expect(d.mode).to.eql('PeriodizedSlice');",
-              "  pm.expect(d.periodDays).to.eql(1);",
-              "  pm.expect(d.streakEndRewardType).to.eql('NetOffEarnings');",
-              "  pm.expect(d.periodKey).to.eql(closed);",
-              "  // Closed 1-day slice: onlineMinutes 180 → MG 1000; earnings 0 → streak Cash 1000 (may already be dispatched by list settle).",
-              "  pm.expect(d.expectedPayout).to.eql(1000);",
-              "  pm.expect(d.eligible).to.eql(true);",
-              "  pm.expect(d.verdict).to.be.oneOf(['ReadyToAward', 'AwardDispatched', 'AwardSkippedByDispatcher']);",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/streakEnd/inspect"
-        },
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{ij_mg_cjm_id}}\",\n  \"periodKey\": \"{{_test_closed_period_key}}\",\n  \"trigger\": false\n}"
-        }
-      }
     },
     {
       "name": "Driver Location Update (before cancel-metric ride)",
