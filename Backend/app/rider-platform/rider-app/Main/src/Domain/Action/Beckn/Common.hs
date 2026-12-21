@@ -236,7 +236,8 @@ data RideAssignedReq = RideAssignedReq
     mbUpdatedFare :: Maybe Price,
     driverTrackingUrl :: Maybe BaseUrl,
     isSafetyPlus :: Bool,
-    isScheduledRideActivated :: Bool
+    isScheduledRideActivated :: Bool,
+    bppInvoiceProviderFields :: QRBE.BPPInvoiceProviderFields
   }
 
 data OnlinePaymentParameters = OnlinePaymentParameters
@@ -1588,7 +1589,6 @@ validateRideAssignedReq RideAssignedReq {..} = do
         email <- mapM decrypt person.email
         return $ Just OnlinePaymentParameters {driverAccountId = driverAccountId_, ..}
       else return Nothing
-  let bppInvoiceProviderFields = QRBE.BPPInvoiceProviderFields Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
   return $ ValidatedRideAssignedReq {bookingPrePersisted = False, ..}
   where
     isAssignable booking = booking.status `elem` (if booking.isScheduled then [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW, DRB.TRIP_ASSIGNED] else [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW])
