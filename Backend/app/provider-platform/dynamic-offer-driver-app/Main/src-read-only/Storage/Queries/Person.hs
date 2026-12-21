@@ -9,7 +9,6 @@ import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
-import qualified Kernel.External.Encryption
 import qualified Kernel.External.Whatsapp.Interface.Types
 import Kernel.Prelude
 import qualified Kernel.Prelude
@@ -124,16 +123,16 @@ updateByPrimaryKey (Domain.Types.Person.Person {..}) = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.acceptedPolicies acceptedPolicies,
-      Se.Set Beam.alternateMobileNumberEncrypted (((alternateMobileNumber <&> unEncrypted . Kernel.External.Encryption.encrypted))),
-      Se.Set Beam.alternateMobileNumberHash ((alternateMobileNumber <&> Kernel.External.Encryption.hash)),
+      Se.Set Beam.alternateMobileNumberEncrypted (alternateMobileNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.alternateMobileNumberHash (alternateMobileNumber <&> hash),
       Se.Set Beam.backendAppVersion backendAppVersion,
       Se.Set Beam.backendConfigVersion (fmap Kernel.Utils.Version.versionToText backendConfigVersion),
       Se.Set Beam.clientBundleVersion (fmap Kernel.Utils.Version.versionToText clientBundleVersion),
       Se.Set Beam.clientConfigVersion (fmap Kernel.Utils.Version.versionToText clientConfigVersion),
-      Se.Set Beam.clientManufacturer ((clientDevice >>= Kernel.Types.Version.deviceManufacturer)),
-      Se.Set Beam.clientModelName ((clientDevice <&> Kernel.Types.Version.deviceModel)),
-      Se.Set Beam.clientOsType ((clientDevice <&> Kernel.Types.Version.deviceType)),
-      Se.Set Beam.clientOsVersion ((clientDevice <&> Kernel.Types.Version.deviceVersion)),
+      Se.Set Beam.clientManufacturer (clientDevice >>= Kernel.Types.Version.deviceManufacturer),
+      Se.Set Beam.clientModelName (clientDevice <&> Kernel.Types.Version.deviceModel),
+      Se.Set Beam.clientOsType (clientDevice <&> Kernel.Types.Version.deviceType),
+      Se.Set Beam.clientOsVersion (clientDevice <&> Kernel.Types.Version.deviceVersion),
       Se.Set Beam.clientFeatures clientFeatures,
       Se.Set Beam.clientId clientId,
       Se.Set Beam.clientSdkVersion (fmap Kernel.Utils.Version.versionToText clientSdkVersion),
@@ -159,8 +158,8 @@ updateByPrimaryKey (Domain.Types.Person.Person {..}) = do
       Se.Set Beam.merchantOperatingCityId (Just $ Kernel.Types.Id.getId merchantOperatingCityId),
       Se.Set Beam.middleName middleName,
       Se.Set Beam.mobileCountryCode mobileCountryCode,
-      Se.Set Beam.mobileNumberEncrypted (((mobileNumber <&> unEncrypted . Kernel.External.Encryption.encrypted))),
-      Se.Set Beam.mobileNumberHash ((mobileNumber <&> Kernel.External.Encryption.hash)),
+      Se.Set Beam.mobileNumberEncrypted (mobileNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.mobileNumberHash (mobileNumber <&> hash),
       Se.Set Beam.nyClubConsent nyClubConsent,
       Se.Set Beam.onboardedFromDashboard onboardedFromDashboard,
       Se.Set Beam.operatorBadgeToken operatorBadgeToken,

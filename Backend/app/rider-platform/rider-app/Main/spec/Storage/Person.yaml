@@ -154,23 +154,11 @@ Person:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <EmailSource>
 
   beamFields:
-    mobileNumber:
-      mobileNumberEncrypted: Maybe Text
-      mobileNumberHash: Maybe DbHash
-    imeiNumber :
-      imeiNumberEncrypted: Maybe Text
-      imeiNumberHash: Maybe DbHash
     clientDevice:
       clientOsType: Maybe DeviceType
       clientOsVersion: Maybe Text
       clientModelName: Maybe Text
       clientManufacturer: Maybe Text
-    email:
-      emailEncrypted: Maybe Text
-      emailHash: Maybe DbHash
-    businessEmail:
-      businessEmailEncrypted: Maybe Text
-      businessEmailHash: Maybe DbHash
     rating: {}
   intermediateTransformers:
       fromTType:
@@ -196,10 +184,6 @@ Person:
   fromTType:
     merchantOperatingCityId: Kernel.Prelude.fst updateMerchantOpIdAndCity|E
     currentCity: Kernel.Prelude.snd updateMerchantOpIdAndCity|E
-    email: EncryptedHashed <$> (Encrypted <$> emailEncrypted) <*> emailHash|E
-    businessEmail: EncryptedHashed <$> (Encrypted <$> businessEmailEncrypted) <*> businessEmailHash|E
-    mobileNumber: EncryptedHashed <$> (Encrypted <$> mobileNumberEncrypted) <*> mobileNumberHash|E
-    imeiNumber: EncryptedHashed <$> (Encrypted <$> imeiNumberEncrypted) <*> imeiNumberHash|E
     blockedAt: Data.Time.localTimeToUTC Data.Time.utc <$> blockedAt|E
     falseSafetyAlarmCount: fromMaybe 0 falseSafetyAlarmCount|E
     rating: if totalRatings > 0 then Just (fromIntegral totalRatingScore / fromIntegral totalRatings) else Nothing|E
@@ -216,14 +200,6 @@ Person:
   toTType:
     blockedAt: (Data.Time.utcToLocalTime Data.Time.utc <$> blockedAt)|E
     currentCity: Kernel.Prelude.Just|I
-    emailEncrypted: (email <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    emailHash: (email <&> Kernel.External.Encryption.hash)|E
-    businessEmailEncrypted: (businessEmail <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    businessEmailHash: (businessEmail <&> Kernel.External.Encryption.hash)|E
-    mobileNumberEncrypted: (mobileNumber <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    mobileNumberHash: (mobileNumber <&> Kernel.External.Encryption.hash)|E
-    imeiNumberEncrypted: (imeiNumber <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    imeiNumberHash: (imeiNumber <&> Kernel.External.Encryption.hash)|E
     merchantOperatingCityId: (Kernel.Prelude.Just . Kernel.Types.Id.getId)|I
     falseSafetyAlarmCount: (Just falseSafetyAlarmCount)|E
     clientBundleVersion: fmap Kernel.Utils.Version.versionToText clientBundleVersion|E
@@ -261,20 +237,12 @@ Person:
     role: character varying(255)
     gender: character varying(255)
     identifierType: character varying(255)
-    mobileNumberEncrypted: character varying(255)
-    mobileNumberHash: bytea
-    imeiNumberEncrypted: character varying(255)
-    imeiNumberHash: bytea
     mobileCountryCode: character varying(255)
     identifier: character varying(255)
     rating: character varying(255)
     deviceToken: character varying(255)
     description: character varying(255)
     passwordHash: bytea
-    emailEncrypted: character varying(255)
-    emailHash: bytea
-    businessEmailEncrypted: character varying(255)
-    businessEmailHash: bytea
     whatsappNotificationEnrollStatus: character varying(255)
     referralCode: character varying(15)
     language: character varying(255)

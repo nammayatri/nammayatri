@@ -18,28 +18,31 @@ import qualified Lib.Payment.Storage.Beam.BeamFlow
 import qualified Lib.Payment.Storage.Beam.PaymentOrderSplit as Beam
 import qualified Sequelize as Se
 
-create :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit -> m ())
+create :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit -> m ()
 create = createWithKV
 
-createMany :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit] -> m ())
+createMany :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit] -> m ()
 createMany = traverse_ create
 
 findById ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit -> m (Maybe Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit))
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit ->
+  m (Maybe Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPaymentOrder ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder -> m [Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit])
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder ->
+  m [Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit]
 findByPaymentOrder paymentOrderId = do findAllWithKV [Se.Is Beam.paymentOrderId $ Se.Eq (Kernel.Types.Id.getId paymentOrderId)]
 
 findByPrimaryKey ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit -> m (Maybe Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit))
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit ->
+  m (Maybe Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit -> m ())
+updateByPrimaryKey :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit -> m ()
 updateByPrimaryKey (Lib.Payment.Domain.Types.PaymentOrderSplit.PaymentOrderSplit {..}) = do
   _now <- getCurrentTime
   updateWithKV

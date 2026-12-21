@@ -23,7 +23,6 @@ import qualified Sequelize as Se
 import qualified SharedLogic.BehaviourManagement.IssueBreach
 import qualified Storage.Beam.DriverInformation as Beam
 import Storage.Queries.DriverInformationExtra as ReExport
-import qualified Storage.Queries.Transformers.FleetOwnerInformation
 
 create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverInformation.DriverInformation -> m ()
 create = createWithKV
@@ -273,8 +272,8 @@ updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Type
 updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.aadhaarNumberEncrypted (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted aadhaarNumber),
-      Se.Set Beam.aadhaarNumberHash (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash aadhaarNumber),
+    [ Se.Set Beam.aadhaarNumberEncrypted (aadhaarNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.aadhaarNumberHash (aadhaarNumber <&> hash),
       Se.Set Beam.aadhaarVerified aadhaarVerified,
       Se.Set Beam.acRestrictionLiftCount acRestrictionLiftCount,
       Se.Set Beam.acUsageRestrictionType (Kernel.Prelude.Just acUsageRestrictionType),
@@ -302,8 +301,8 @@ updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
       Se.Set Beam.dailyCancellationRateBlockingCooldown dailyCancellationRateBlockingCooldown,
       Se.Set Beam.dailyExtraKms dailyExtraKms,
       Se.Set Beam.disabledReasonFlag disabledReasonFlag,
-      Se.Set Beam.dlNumberEncrypted (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted dlNumber),
-      Se.Set Beam.dlNumberHash (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash dlNumber),
+      Se.Set Beam.dlNumberEncrypted (dlNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.dlNumberHash (dlNumber <&> hash),
       Se.Set Beam.docsVerificationStatusUpdatedAt docsVerificationStatusUpdatedAt,
       Se.Set Beam.driverBankAccountDetails (Kernel.Prelude.toJSON <$> driverBankAccountDetails),
       Se.Set Beam.driverDob driverDob,
@@ -351,8 +350,8 @@ updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
       Se.Set Beam.onboardingType onboardingType,
       Se.Set Beam.onboardingVehicleCategory onboardingVehicleCategory,
       Se.Set Beam.onlineDurationRefreshedAt onlineDurationRefreshedAt,
-      Se.Set Beam.panNumberEncrypted (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted panNumber),
-      Se.Set Beam.panNumberHash (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash panNumber),
+      Se.Set Beam.panNumberEncrypted (panNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.panNumberHash (panNumber <&> hash),
       Se.Set Beam.payerVpa payerVpa,
       Se.Set Beam.paymentPending paymentPending,
       Se.Set Beam.payoutRegAmountRefunded payoutRegAmountRefunded,
