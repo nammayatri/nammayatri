@@ -1,0 +1,107 @@
+name: NammaDSL Codegen Check — Backend
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - "main"
+    paths:
+      - "Backend/**/spec/**/*.yaml"
+
+concurrency:
+  group: codegen-pr-backend-${{ github.head_ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  codegen:
+    name: Generated code is up to date
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: x86_64_main_pull
+    timeout-minutes: 60
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Prepare tree for generation
+        id: prepare
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          BASE_SHA=$(git merge-base origin/main "$HEAD_SHA")
+
+          dsl_rev() { git show "$1:flake.lock" | jq -r '.nodes."namma-dsl".locked.rev'; }
+          if [ "$(dsl_rev "$BASE_SHA")" != "$(dsl_rev "$HEAD_SHA")" ]; then
+            echo "::notice::namma-dsl version changed in this PR, run the generator manually"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$(git diff --name-only --diff-filter=DR "$BASE_SHA" "$HEAD_SHA" -- ':(glob)Backend/**/spec/**/*.yaml')" ]; then
+            echo "::warning::a spec yaml was deleted or renamed in this PR, run the generator manually"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git diff -z --name-only --no-renames --diff-filter=AMT "$BASE_SHA" "$HEAD_SHA" -- \
+            ':(glob)Backend/**/src-read-only/**' 'Backend/dev/migrations-read-only' > "$RUNNER_TEMP/generated-in-pr"
+          if [ -s "$RUNNER_TEMP/generated-in-pr" ]; then
+            git restore --source="$BASE_SHA" --worktree \
+              --pathspec-from-file="$RUNNER_TEMP/generated-in-pr" --pathspec-file-nul
+            xargs -0 -a "$RUNNER_TEMP/generated-in-pr" -I{} sh -c '[ -e "$1" ] && touch -d @0 "$1" || true' _ {}
+          fi
+
+          git reset --soft "$BASE_SHA"
+
+      - name: Run generator
+        if: steps.prepare.outputs.skip != 'true'
+        run: nix develop .#backend --command , run-generator --skip-update --apply-hint
+
+      - name: Fail if generated code differs
+        if: steps.prepare.outputs.skip != 'true'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git reset --soft "$HEAD_SHA"
+
+          : > "$RUNNER_TEMP/not-regenerated"
+          while IFS= read -r -d '' f; do
+            if [ ! -e "$f" ] || [ "$(stat -c %Y "$f")" = "0" ]; then
+              printf '%s\0' "$f" >> "$RUNNER_TEMP/not-regenerated"
+            fi
+          done < "$RUNNER_TEMP/generated-in-pr"
+          if [ -s "$RUNNER_TEMP/not-regenerated" ]; then
+            git restore --source="$HEAD_SHA" --worktree \
+              --pathspec-from-file="$RUNNER_TEMP/not-regenerated" --pathspec-file-nul
+          fi
+
+          git add -A -- ':(glob)Backend/**/src-read-only/**' 'Backend/dev/migrations-read-only' ':(glob)Backend/**/*.cabal'
+          git ls-files --others --exclude-standard -z -- Backend | xargs -0 -r git add --
+          if git diff --cached --quiet; then
+            echo "Generated code is up to date"
+            exit 0
+          fi
+
+          git diff --cached --stat
+          git diff --cached
+          {
+            echo "### Generated code is out of date"
+            echo
+            echo "Run \`, run-generator --apply-hint\` from \`Backend/\` inside the nix shell, then commit the result."
+            echo
+            echo '```diff'
+            git diff --cached | head -c 500000
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Generated code is out of date. Run , run-generator --apply-hint and commit the result. The diff is in this log and in the job summary."
+          exit 1
