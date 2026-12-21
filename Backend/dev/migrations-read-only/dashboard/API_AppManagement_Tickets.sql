@@ -57,3 +57,27 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"PostTicketPlaceTowingWaiveFee","migration":"capability","param":"city-operations.parking_towing.waive","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.waive', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_WAIVE_FEE' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"PostTicketPlaceDuties","migration":"capability","param":"city-operations.parking_duty.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_duty.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_DUTIES' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceDuties","migration":"capability","param":"city-operations.parking_duty.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_duty.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_DUTIES' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceDutyUpdate","migration":"capability","param":"city-operations.parking_duty.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_duty.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_DUTY_UPDATE' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceDutyCheckIn","migration":"capability","param":"city-operations.parking_duty.self","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_duty.self', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_DUTY_CHECK_IN' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceDutyCheckOut","migration":"capability","param":"city-operations.parking_duty.self","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_duty.self', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_DUTY_CHECK_OUT' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetTicketPlaceDutyOptions","migration":"capability","param":"city-operations.parking_duty.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_duty.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_DUTY_OPTIONS' ) ON CONFLICT DO NOTHING;
