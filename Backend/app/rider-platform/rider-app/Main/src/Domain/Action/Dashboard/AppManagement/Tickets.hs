@@ -36,6 +36,12 @@ module Domain.Action.Dashboard.AppManagement.Tickets
     postTicketPlacePlateOcr,
     postTicketPlaceViolationMedia,
     postTicketPlaceViolations,
+    postTicketPlaceDuties,
+    getTicketPlaceDuties,
+    getTicketPlaceDutyOptions,
+    postTicketPlaceDutyUpdate,
+    postTicketPlaceDutyCheckIn,
+    postTicketPlaceDutyCheckOut,
     getTicketPlaceViolations,
     getTicketPlaceViolation,
     postTicketPlaceViolationRespond,
@@ -53,6 +59,7 @@ where
 import qualified API.Types.Dashboard.AppManagement.Tickets
 import qualified API.Types.Dashboard.AppManagement.Tickets as API
 import qualified "this" API.Types.UI.TicketService
+import qualified DashboardAlert.Domain.Types.DashboardAlert
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import Data.List (nub, partition)
 import qualified Data.Map.Strict as Map
@@ -91,6 +98,7 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.ParkingDuty as Duty
 import qualified SharedLogic.ParkingViolation as PV
 import qualified SharedLogic.PlateOcr as PlateOcr
 import qualified SharedLogic.Towing as Towing
@@ -774,3 +782,45 @@ postTicketPlaceTowingWaiveFee merchantShortId opCity placeId recoveryId mbReques
   recovery <- Towing.getOfPlace place recoveryId
   updated <- Towing.waive recovery requestorId req
   pure API.TowingResp {request = Towing.toSummary updated}
+
+-- | Marshal duties (approval_request rows, see SharedLogic/ParkingDuty.hs). Zones without a marshal named are spread at random.
+postTicketPlaceDuties :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.Dashboard.AppManagement.Tickets.ParkingDutyCreateReq -> Environment.Flow [API.Types.Dashboard.AppManagement.Tickets.ParkingDuty]
+postTicketPlaceDuties merchantShortId opCity placeId mbRequestorId req = do
+  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  Duty.create city place requestorId req
+
+getTicketPlaceDutyOptions :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Environment.Flow API.Types.Dashboard.AppManagement.Tickets.ParkingDutyOptions
+getTicketPlaceDutyOptions merchantShortId opCity placeId = do
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  Duty.options city place
+
+-- | Every duty of the place for a manager; a marshal gets only their own.
+getTicketPlaceDuties :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.UTCTime -> Kernel.Prelude.UTCTime -> Environment.Flow [API.Types.Dashboard.AppManagement.Tickets.ParkingDuty]
+getTicketPlaceDuties merchantShortId opCity placeId mbRequestorId from to = do
+  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  Duty.list place requestorId from to
+
+postTicketPlaceDutyUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.Dashboard.AppManagement.Tickets.ParkingDutyUpdateReq -> Environment.Flow API.Types.Dashboard.AppManagement.Tickets.ParkingDuty
+postTicketPlaceDutyUpdate merchantShortId opCity placeId dutyId _requestorId req = do
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  Duty.update place dutyId req
+
+postTicketPlaceDutyCheckIn :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.Dashboard.AppManagement.Tickets.ParkingDutyCheckInReq -> Environment.Flow API.Types.Dashboard.AppManagement.Tickets.ParkingDuty
+postTicketPlaceDutyCheckIn merchantShortId opCity placeId dutyId mbRequestorId req = do
+  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  Duty.checkIn place requestorId dutyId req
+
+postTicketPlaceDutyCheckOut :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.Dashboard.AppManagement.Tickets.ParkingDutyCheckOutReq -> Environment.Flow API.Types.Dashboard.AppManagement.Tickets.ParkingDuty
+postTicketPlaceDutyCheckOut merchantShortId opCity placeId dutyId mbRequestorId req = do
+  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  Duty.checkOut place requestorId dutyId req

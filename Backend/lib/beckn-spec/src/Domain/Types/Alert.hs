@@ -24,6 +24,7 @@ castAlertRequestDataToRequestType = \case
   OperatingCityCreated _ -> OperatingCityCreate
   Onboarding _ -> OnboardingAlert
   VehicleViolation _ -> VehicleViolationAlert
+  ParkingDuty _ -> ParkingDutyAlert
 
 castAlertRequestTypeToCategory :: AlertRequestType -> AlertCategory
 castAlertRequestTypeToCategory = \case
@@ -31,4 +32,5 @@ castAlertRequestTypeToCategory = \case
   FareConfigUpdate -> CONFIG_CHANGE
   OperatingCityCreate -> CONFIG_CHANGE
   VehicleViolationAlert -> PARKING_VIOLATION
+  ParkingDutyAlert -> PARKING_DUTY
   _ -> WMB_ALERT
