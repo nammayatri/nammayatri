@@ -25,7 +25,8 @@ import Tools.Error
 
 -- | Today's online time from LTS, written into campaign (incentive journey) stats. With a cjmId
 -- only that campaign is synced and its timeBounds minutes are returned; otherwise every campaign
--- the driver is tracked in is synced.
+-- the driver is tracked in is synced. This is the live writer of campaign onlineMinutes.
+-- ClickHouse /driver/onlineTime/refresh does not write campaign bags.
 postDriverOnlineHours ::
   (Maybe (Id DP.Person), Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   API.DriverOnlineHoursReq ->
@@ -41,8 +42,12 @@ postDriverOnlineHours (mbPersonId, merchantId, merchantOpCityId) req = do
   now <- getCurrentTime
   let today = Time.utctDay (addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) now)
   dayOnline <- SDOH.getLtsDayOnlineTime merchantId personId today
+  when (SDOH.ltsHoursMissing dayOnline) $
+    throwError $
+      InternalError $
+        "LTS online hours missing hour buckets for driver " <> personId.getId
   let intervals = SDOH.hourBucketIntervals today dayOnline.hourlySeconds
-  SIJ.syncTodayPingOnlineMinutesToCampaign personId merchantId merchantOpCityId transporterConfig req.cjmId intervals Nothing
+  void $ SIJ.syncTodayLtsOnlineMinutesToCampaign personId merchantId merchantOpCityId transporterConfig req.cjmId intervals
   pure
     API.DriverOnlineHoursResp
       { date = today,

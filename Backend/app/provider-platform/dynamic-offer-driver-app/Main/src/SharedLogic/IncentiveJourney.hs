@@ -33,6 +33,8 @@ module SharedLogic.IncentiveJourney
     clearDriverCampaignMembership,
     unassignDriverCohortMembership,
     syncTodayPingOnlineMinutesToCampaign,
+    syncTodayLtsOnlineMinutesToCampaign,
+    foldClosedLtsDaysIntoWeekMonthPeriods,
     JourneyCashPayoutFlow,
     JourneyRewardDispatchFlow,
   )
@@ -42,7 +44,7 @@ import Control.Applicative ((<|>))
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
-import Data.Time (UTCTime (..), addDays)
+import Data.Time (Day, UTCTime (..), addDays)
 import qualified Domain.Types.Common as DCommon
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverPlan as DDriverPlan
@@ -111,6 +113,7 @@ import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Yudhishthira.Tools.Utils as YUtils
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.DriverOnlineHours as DriverOnlineHours
 import qualified SharedLogic.DriverOnlineTime as DriverOnlineTime
 import qualified SharedLogic.DriverPool as DriverPool
 import qualified SharedLogic.Finance.PostActions as FinancePostActions
@@ -392,13 +395,16 @@ mkDriverEvaluateHandle driverId merchantId merchantOpCityId transporterConfig ve
                   awarded,
         mbOnMgOptInCleared = Just clearDriverCampaignMembership,
         buildMetricContext = MetricBag.buildMetricContext,
+        -- Daily settle reads that closed day's LTS key and raise-only splits it by
+        -- each milestone. Weekly / Monthly return Nothing: their rows are folded one
+        -- closed day at a time before settle, and settle keeps that accumulated bag.
         mbSettleOnlineMinutesCap =
           Just $ \personId _cjmId periodKey campaignStartDate ->
-            DriverOnlineTime.pingOnlineIntervalsForPeriodKey
+            DriverOnlineHours.ltsOnlineIntervalsForClosedPeriod
+              merchantId
               (cast personId)
-              campaignStartDate
               periodKey
-              transporterConfig.timeDiffFromUtc
+              campaignStartDate
       }
 
 -- | Drop one CJM from IJCampaign tag (+ AA reconcile when the tag matched).
@@ -552,11 +558,10 @@ syncDriverBehaviorMetricTick driverId merchantId merchantOpCityId transporterCon
     delta
     (Just (show vehCategory))
 
--- | Saarthi /onlineTime/refresh (and /onlineHours, from LTS hour buckets): write today's credited onlineMinutes into
--- campaign ij:bm (+ stats split) for tracking CJMs. Errors swallowed so refresh is never
--- blocked; on failure the ping watermark stays unmoved so the next refresh replays those pings.
--- This is the only live writer of campaign onlineMinutes (the ONLINE/OFFLINE toggle does not
--- write them; Daily settle may overwrite from a one-day CH fetch, Weekly/Monthly keep the bag).
+-- | Legacy ClickHouse ping sync. /driver/onlineTime/refresh no longer calls this: campaign
+-- onlineMinutes come from LTS via syncTodayLtsOnlineMinutesToCampaign. Kept until the
+-- ClickHouse online-time APIs are removed. Do not call it alongside the LTS sync — the two
+-- interval sets use different shapes and merging them overcounts.
 syncTodayPingOnlineMinutesToCampaign ::
   ( MonadFlow m,
     CacheFlow m r,
@@ -670,6 +675,269 @@ syncTodayPingOnlineMinutesToCampaign driverId merchantId merchantOpCityId transp
           <> ": "
           <> T.pack (displayException err)
 
+-- | /driver/onlineHours: write today's LTS hour-bucket onlineMinutes into campaign ij:bm
+-- and per-milestone stats. Intervals are the absolute totals for today (not a delta),
+-- unioned into an LTS-only period set so Weekly / Monthly keep earlier days and a repeat
+-- call cannot add the same minutes again. Writes are raise-only. Errors are swallowed so
+-- the read API still returns today's totals.
+syncTodayLtsOnlineMinutesToCampaign ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    HedisFlow m r,
+    HedisLTSFlowEnv r,
+    IJBeamFlow.BeamFlow m r,
+    Metrics.CoreMetrics m,
+    HasKafkaProducer r,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    MonadMask m
+  ) =>
+  Id DP.Person ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  DTC.TransporterConfig ->
+  Maybe (Id DCJM.CohortJourneyMapping) ->
+  [(UTCTime, UTCTime)] ->
+  m Bool
+syncTodayLtsOnlineMinutesToCampaign = syncLtsOnlineMinutesToCampaign Nothing
+
+-- Live /driver/onlineHours stays gated on the driver's current campaign tag.
+-- Week/month fold passes the assignment so a closed day can be banked before the
+-- list fork has written that Assigned tag. True means the requested campaign was
+-- credited, or it does not track online minutes. False means a required write was skipped.
+syncLtsOnlineMinutesToCampaign ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    HedisFlow m r,
+    HedisLTSFlowEnv r,
+    IJBeamFlow.BeamFlow m r,
+    Metrics.CoreMetrics m,
+    HasKafkaProducer r,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    MonadMask m
+  ) =>
+  Maybe IJ.JourneyAssignment ->
+  Id DP.Person ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  DTC.TransporterConfig ->
+  Maybe (Id DCJM.CohortJourneyMapping) ->
+  [(UTCTime, UTCTime)] ->
+  m Bool
+syncLtsOnlineMinutesToCampaign mbHistoricalAssignment driverId merchantId merchantOpCityId transporterConfig mbOnlyCjmId intervals = do
+  result <- try @_ @SomeException $
+    Hedis.withWaitAndLockRedis ("IJ:onlineMinutesSyncLock:" <> driverId.getId) 10 5000 $ do
+      now <- getCurrentTime
+      let tz = secondsToNominalDiffTime transporterConfig.timeDiffFromUtc
+          localNow = addUTCTime tz now
+          splitAtMidnight (s, e) =
+            let nextMidnight = UTCTime (addDays 1 (utctDay s)) 0
+             in if e <= nextMidnight then [(s, e)] else (s, nextMidnight) : splitAtMidnight (nextMidnight, e)
+          pieces = concatMap splitAtMidnight intervals
+          byPeriod mkKey = Map.toList (Map.fromListWith (<>) [(mkKey s, [(s, e)]) | (s, e) <- pieces])
+          clipFrom startLocal = mapMaybe (\(s, e) -> let s' = max s startLocal in if s' < e then Just (s', e) else Nothing)
+      if null intervals
+        then pure True
+        else do
+          memberships <-
+            filter (\m -> maybe True ((== m.cjmId) . getId) mbOnlyCjmId) <$> case mbHistoricalAssignment of
+              Just assignment -> do
+                let cjm = assignment.cohortJourneyMapping
+                milestones <- loadJourneyMilestones cjm.journeyId
+                pure
+                  [ CampaignTag.CampaignMembership
+                      { cjmId = cjm.id.getId,
+                        linkType = fromMaybe DCJM.Assigned cjm.campaignUserLinkType,
+                        timeBoundKeys = CampaignTag.mkTimeBoundKeysFromMilestones milestones
+                      }
+                  ]
+              Nothing -> do
+                mbPerson <- QPerson.findById driverId
+                pure $
+                  maybe
+                    []
+                    (CampaignBehaviorBump.membershipsFromPersonTags . YUtils.filterExpiredTags' now)
+                    (mbPerson >>= (.driverTag))
+          assignments <- case mbHistoricalAssignment of
+            Just assignment -> pure [assignment]
+            Nothing -> findAssignmentsByUserId driverId
+          let creditableFromByCjm =
+                Map.fromList [(a.cohortJourneyMapping.id.getId, startLocal) | a <- assignments, Just startLocal <- [creditableFromLocal a]]
+          trackingCjmIds <- fmap catMaybes $
+            forM memberships $ \m -> do
+              mbControls <- getCampaignControls (Id m.cjmId)
+              let mbFrom = case m.linkType of
+                    DCJM.OptIn -> Map.lookup m.cjmId creditableFromByCjm
+                    DCJM.Assigned -> (.campaignStartDate) <$> mbControls
+              case (mbControls, mbFrom) of
+                (Just controls, Just creditableFrom)
+                  | controls.enabled && controls.trackBehaviorMetrics -> do
+                    let cjmId = Id m.cjmId
+                        tbKeys = nub m.timeBoundKeys
+                    case tbKeys of
+                      [] -> pure Nothing
+                      (primary : rest) -> do
+                        forM_ (byPeriod (mkBehaviorPeriodKey controls)) $ \(periodKey, newIvals) -> do
+                          periodIvals <- clipFrom creditableFrom <$> DriverOnlineHours.unionLtsPeriodIntervalsStored driverId controls.campaignStartDate periodKey newIvals
+                          unless (null periodIvals) $ do
+                            let (ins, _out) = IJ.onlineMinutesInsideOutsideIntervals controls.timeBounds periodIvals
+                            prevTotal <- BMRedis.getCampaignBehaviorMetrics BMRedis.OnlineMinutes (cast driverId) cjmId periodKey tbKeys
+                            BMRedis.setCampaignBehaviorMetric BMRedis.OnlineMinutes (cast driverId) cjmId periodKey primary (max prevTotal (max 0 ins))
+                            forM_ rest $ \tbKey ->
+                              BMRedis.setCampaignBehaviorMetric BMRedis.OnlineMinutes (cast driverId) cjmId periodKey tbKey 0
+                        pure (Just m.cjmId)
+                _ -> pure Nothing
+          unless (null trackingCjmIds) $ do
+            let tracked =
+                  filter
+                    (\a -> a.cohortJourneyMapping.id.getId `elem` trackingCjmIds)
+                    assignments
+            forM_ tracked $ \assignment -> do
+              let cjm = assignment.cohortJourneyMapping
+              whenJust (if cjm.enabled then creditableFromLocal assignment else Nothing) $ \creditableFrom -> do
+                journeys <- CQJourney.findByIds IJ.DriverActor [cjm.journeyId]
+                forM_ journeys $ \journey -> do
+                  milestones <- loadJourneyMilestones journey.id
+                  let mkStatsKey localTime =
+                        Period.mkJourneyPeriodKeyWithStart localTime (Convert.toLibPeriodType journey.journeyType) cjm.startDate
+                  forM_ (byPeriod mkStatsKey) $ \(periodKey, newIvals) -> do
+                    periodIvals <- clipFrom creditableFrom <$> DriverOnlineHours.unionLtsPeriodIntervalsStored driverId cjm.startDate periodKey newIvals
+                    unless (null periodIvals) $
+                      StatsSync.syncOnlineMinutesSplitToStats
+                        IJ.DriverActor
+                        (cast driverId)
+                        (cast merchantId)
+                        (cast merchantOpCityId)
+                        journey
+                        cjm
+                        milestones
+                        (maybe localNow fst (listToMaybe newIvals))
+                        periodIvals
+          case mbOnlyCjmId of
+            Nothing -> pure True
+            Just onlyId ->
+              if onlyId.getId `elem` trackingCjmIds
+                then pure True
+                else do
+                  mbControls <- getCampaignControls onlyId
+                  pure $ not (maybe False (\controls -> controls.enabled && controls.trackBehaviorMetrics) mbControls)
+  case result of
+    Right credited -> pure credited
+    Left err -> do
+      logError $
+        "IncentiveJourney syncTodayLtsOnlineMinutes failed for driver "
+          <> driverId.getId
+          <> ": "
+          <> T.pack (displayException err)
+      pure False
+
+-- | Weekly / Monthly: fold each closed LTS day into the open period row once.
+-- Does not add minutes onto the stored total. The day's hour buckets are unioned into
+-- the period interval set and minutes are recomputed, then written raise-only.
+-- A missing LTS key leaves the row unchanged and is retried later. A day is marked
+-- folded only after that campaign's write succeeds, so a skipped sync cannot hide the day.
+-- Returns (campaign, period) pairs whose fold is incomplete (unreadable hours or a failed write).
+-- Only the last 7 closed days are considered: LTS drops older day keys.
+foldClosedLtsDaysIntoWeekMonthPeriods ::
+  ( JourneyRewardDispatchFlow m r,
+    Metrics.CoreMetrics m,
+    HasKafkaProducer r,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    MonadMask m
+  ) =>
+  Id DP.Person ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  DTC.TransporterConfig ->
+  [IJ.JourneyAssignment] ->
+  m [(Id DCJM.CohortJourneyMapping, Text)]
+foldClosedLtsDaysIntoWeekMonthPeriods driverId merchantId merchantOpCityId transporterConfig assignments = do
+  localNow <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
+  let today = utctDay localNow
+      closedDays = [addDays (-7) today .. addDays (-1) today]
+  fmap (nub . concat) $
+    forM assignments $ \assignment -> do
+      let cjm = assignment.cohortJourneyMapping
+      if not cjm.enabled
+        then pure []
+        else
+          maybe
+            (pure [])
+            ( \creditableFrom -> do
+                journeys <- CQJourney.findByIds IJ.DriverActor [cjm.journeyId]
+                fmap concat $
+                  forM journeys $ \journey ->
+                    if journey.journeyType /= DIJ.Weekly && journey.journeyType /= DIJ.Monthly
+                      then pure []
+                      else do
+                        mbDone <- Hedis.withCrossAppRedis $ Hedis.get (IJ.settleDoneKey driverId.getId cjm.id.getId)
+                        dayOk <-
+                          forM closedDays $ \day ->
+                            if UTCTime day 0 < UTCTime (utctDay creditableFrom) 0
+                              then pure ("", True)
+                              else do
+                                let periodKey =
+                                      Period.mkJourneyPeriodKeyWithStart
+                                        (UTCTime day 0)
+                                        (Convert.toLibPeriodType journey.journeyType)
+                                        cjm.startDate
+                                    foldKey = ltsFoldedDayKey driverId cjm.id periodKey day
+                                alreadyFolded <- Hedis.withCrossAppRedis $ Hedis.get foldKey
+                                let settled = maybe False (periodKey <=) (mbDone :: Maybe Text)
+                                if alreadyFolded == Just ("1" :: Text) || settled
+                                  then pure (periodKey, True)
+                                  else do
+                                    mbDay <- DriverOnlineHours.getLtsDayOnlineTimeIfPresent merchantId driverId day
+                                    case mbDay of
+                                      Nothing -> pure (periodKey, True)
+                                      Just dayOnline
+                                        | DriverOnlineHours.ltsHoursMissing dayOnline -> do
+                                          logError $
+                                            "LTS online hours missing hour buckets for week/month fold driver="
+                                              <> driverId.getId
+                                              <> " day="
+                                              <> T.pack (show day)
+                                          pure (periodKey, False)
+                                        | otherwise -> do
+                                          let clipFrom startLocal =
+                                                mapMaybe
+                                                  ( \(s, e) ->
+                                                      let s' = max s startLocal
+                                                       in if s' < e then Just (s', e) else Nothing
+                                                  )
+                                              intervals =
+                                                clipFrom creditableFrom $
+                                                  DriverOnlineHours.hourBucketIntervals day dayOnline.hourlySeconds
+                                          synced <-
+                                            if null intervals
+                                              then pure True
+                                              else
+                                                syncLtsOnlineMinutesToCampaign
+                                                  (Just assignment)
+                                                  driverId
+                                                  merchantId
+                                                  merchantOpCityId
+                                                  transporterConfig
+                                                  (Just cjm.id)
+                                                  intervals
+                                          if synced
+                                            then do
+                                              Hedis.withCrossAppRedis $
+                                                Hedis.setExp foldKey ("1" :: Text) ltsFoldedDayTtl
+                                              pure (periodKey, True)
+                                            else pure (periodKey, False)
+                        pure [(cjm.id, periodKey) | (periodKey, ok) <- dayOk, not ok]
+            )
+            (creditableFromLocal assignment)
+
+ltsFoldedDayKey :: Id DP.Person -> Id DCJM.CohortJourneyMapping -> Text -> Day -> Text
+ltsFoldedDayKey driverId cjmId periodKey day =
+  "driver-offer:LtsFoldedDay:{" <> driverId.getId <> "}:" <> cjmId.getId <> ":" <> periodKey <> ":" <> T.pack (show day)
+
+ltsFoldedDayTtl :: Redis.ExpirationTime
+ltsFoldedDayTtl = 3024000
+
 -- | Earliest local time an assignment's online minutes may be credited from: the campaign
 -- start, and for OptIn the start of the opt-in period the driver opted into (a catch-up refresh
 -- must not credit an earlier period). Nothing for an OptIn without an opt-in stamp.
@@ -692,13 +960,14 @@ creditableFromLocal assignment =
 -- Steady state (already caught up): Redis GET of done-watermark per CJM → no
 -- milestone load / vehicle / evaluate-handle / DB settle. Catch-up only when
 -- watermark lags (incl. final day during post-end grace).
--- Does not bank open ONLINE minutes (live onlineMinutes come only from Saarthi refresh).
+-- Does not bank open ONLINE minutes (live onlineMinutes come from /driver/onlineHours).
 forkSettleClosedPeriodsForList ::
   ( JourneyRewardDispatchFlow m r,
     Metrics.CoreMetrics m,
     CH.HasClickhouseEnv CH.ATLAS_KAFKA m,
     HasKafkaProducer r,
-    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    MonadMask m
   ) =>
   Id DP.Person ->
   Id DM.Merchant ->
@@ -708,10 +977,24 @@ forkSettleClosedPeriodsForList ::
 forkSettleClosedPeriodsForList driverId merchantId merchantOpCityId transporterConfig =
   fork "IncentiveJourney:listSettleClosedPeriods" $ do
     -- No open-session onlineMinutes flush here: kill/relaunch must not bank toggle
-    -- wall-clock. Live onlineMinutes come from Saarthi refresh; Daily settle may refresh
-    -- from a one-day CH fetch, Weekly/Monthly keep the banked bag.
+    -- wall-clock. Live onlineMinutes come from /driver/onlineHours (LTS).
+    -- Daily settle re-reads that closed day's LTS key. Weekly / Monthly fold each
+    -- closed LTS day into the period row once, then settle keeps that bag.
     localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
     assignments <- findAssignmentsByUserId driverId
+    foldResult <-
+      try @_ @SomeException $
+        foldClosedLtsDaysIntoWeekMonthPeriods driverId merchantId merchantOpCityId transporterConfig assignments
+    incompleteWeekMonthPeriods <- case foldResult of
+      Right periods -> pure periods
+      Left err -> do
+        logError $
+          "IncentiveJourney week/month LTS day fold failed for driver "
+            <> driverId.getId
+            <> ": "
+            <> T.pack (displayException err)
+        -- Unknown which day failed: hold every week/month campaign until the next list fold.
+        pure [(assignment.cohortJourneyMapping.id, "") | assignment <- assignments]
     -- Cheap scan: journeys + done-watermark only. Collect CJMs that still need settle.
     pendingWork <-
       fmap concat $
@@ -728,14 +1011,19 @@ forkSettleClosedPeriodsForList driverId merchantId merchantOpCityId transporterC
                       canSettle =
                         IJ.isJourneyWindowActiveFor localTime journey cjm
                           || (localTime >= endExclusive && localTime < graceEnd)
-                  if not canSettle
+                      foldFailedEntirely =
+                        (journey.journeyType == DIJ.Weekly || journey.journeyType == DIJ.Monthly)
+                          && (cjm.id, "") `elem` incompleteWeekMonthPeriods
+                  if not canSettle || foldFailedEntirely
                     then pure []
                     else do
                       let doneKey = IJ.settleDoneKey driverId.getId cjm.id.getId
                       mbDone <- Hedis.withCrossAppRedis $ Hedis.get doneKey
                       let pending =
                             IJ.pendingClosedPeriodKeysAfterDone localTime journey cjm mbDone
-                      pure [(journey, cjm) | not (null pending)]
+                          pendingFoldIncomplete =
+                            any (\periodKey -> (cjm.id, periodKey) `elem` incompleteWeekMonthPeriods) pending
+                      pure [(journey, cjm) | not (null pending) && not pendingFoldIncomplete]
     -- Hot path: nothing pending → fork ends here (no vehicle / handle / milestones).
     unless (null pendingWork) $ do
       mbVeh <- QVeh.findById driverId
