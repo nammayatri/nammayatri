@@ -76,42 +76,7 @@ StclMembership:
     panNumberHash: "!SecondaryKey"
     mobileNumberHash: "!SecondaryKey"
     accountNumberHash: "!SecondaryKey"
-  beamFields:
-    panNumber:
-      panNumberEncrypted: Text
-      panNumberHash: DbHash
-    mobileNumber:
-      mobileNumberEncrypted: Text
-      mobileNumberHash: DbHash
-    accountNumber:
-      accountNumberEncrypted: Maybe Text
-      accountNumberHash: Maybe DbHash
-    ifscCode:
-      ifscCodeEncrypted: Maybe Text
-      ifscCodeHash: Maybe DbHash
-  fromTType:
-    panNumber: EncryptedHashed (Encrypted panNumberEncrypted) panNumberHash|E
-    mobileNumber: EncryptedHashed (Encrypted mobileNumberEncrypted) mobileNumberHash|E
-    accountNumber: EncryptedHashed <$> (Encrypted <$> accountNumberEncrypted) <*> accountNumberHash|E
-    ifscCode: EncryptedHashed <$> (Encrypted <$> ifscCodeEncrypted) <*> ifscCodeHash|E
-  toTType:
-    panNumberEncrypted: (unEncrypted . (.encrypted) $ panNumber)|E
-    panNumberHash: ((.hash) panNumber)|E
-    mobileNumberEncrypted: (unEncrypted . (.encrypted) $ mobileNumber)|E
-    mobileNumberHash: ((.hash) mobileNumber)|E
-    accountNumberEncrypted: accountNumber <&> unEncrypted . (.encrypted)|E
-    accountNumberHash: accountNumber <&> (.hash)|E
-    ifscCodeEncrypted: ifscCode <&> unEncrypted . (.encrypted)|E
-    ifscCodeHash: ifscCode <&> (.hash)|E
   sqlType:
-    panNumberEncrypted: character varying(255)
-    panNumberHash: bytea
-    mobileNumberEncrypted: character varying(255)
-    mobileNumberHash: bytea
-    accountNumberEncrypted: character varying(255)
-    accountNumberHash: bytea
-    ifscCodeEncrypted: character varying(255)
-    ifscCodeHash: bytea
     fuelTypes: text[]
   queries:
     findById:

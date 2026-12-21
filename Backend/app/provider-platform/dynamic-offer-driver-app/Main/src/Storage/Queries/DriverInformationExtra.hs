@@ -37,7 +37,7 @@ import qualified Storage.Queries.DriverBlockTransactions as QDBT
 import Storage.Queries.OrphanInstances.DriverInformation ()
 import Storage.Queries.OrphanInstances.FleetDriverAssociation ()
 import Storage.Queries.OrphanInstances.Person ()
-import qualified Storage.Queries.Transformers.FleetOwnerInformation as Transformers
+import qualified Tools.Encryption as Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -638,8 +638,8 @@ updateAadhaarNumber :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe (Enc
 updateAadhaarNumber aadhaarNumber driverId = do
   now <- getCurrentTime
   updateOneWithKV
-    [ Se.Set BeamDI.aadhaarNumberEncrypted (Transformers.mkFieldEncrypted aadhaarNumber),
-      Se.Set BeamDI.aadhaarNumberHash (Transformers.mkFieldHash aadhaarNumber),
+    [ Se.Set BeamDI.aadhaarNumberEncrypted (Encryption.mkFieldEncrypted aadhaarNumber),
+      Se.Set BeamDI.aadhaarNumberHash (Encryption.mkFieldHash aadhaarNumber),
       Se.Set BeamDI.updatedAt now
     ]
     [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
@@ -648,8 +648,8 @@ updatePanNumber :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe (Encrypt
 updatePanNumber panNumber driverId = do
   now <- getCurrentTime
   updateOneWithKV
-    [ Se.Set BeamDI.panNumberEncrypted (Transformers.mkFieldEncrypted panNumber),
-      Se.Set BeamDI.panNumberHash (Transformers.mkFieldHash panNumber),
+    [ Se.Set BeamDI.panNumberEncrypted (Encryption.mkFieldEncrypted panNumber),
+      Se.Set BeamDI.panNumberHash (Encryption.mkFieldHash panNumber),
       Se.Set BeamDI.updatedAt now
     ]
     [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
@@ -701,8 +701,8 @@ updateDlNumber :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe (Encrypte
 updateDlNumber dlNumber driverId = do
   now <- getCurrentTime
   updateOneWithKV
-    [ Se.Set BeamDI.dlNumberEncrypted (Transformers.mkFieldEncrypted dlNumber),
-      Se.Set BeamDI.dlNumberHash (Transformers.mkFieldHash dlNumber),
+    [ Se.Set BeamDI.dlNumberEncrypted (Encryption.mkFieldEncrypted dlNumber),
+      Se.Set BeamDI.dlNumberHash (Encryption.mkFieldHash dlNumber),
       Se.Set BeamDI.updatedAt now
     ]
     [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]

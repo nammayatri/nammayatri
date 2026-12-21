@@ -25,7 +25,8 @@ createMany = traverse_ create
 findAllByMerchantOpCityIdAndPermitType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (SharedLogic.Permit.Types.PermitType -> m [Domain.Types.PermitRule.PermitRule])
+  SharedLogic.Permit.Types.PermitType ->
+  m [Domain.Types.PermitRule.PermitRule]
 findAllByMerchantOpCityIdAndPermitType merchantOperatingCityId permitType = do
   findAllWithKV
     [ Se.And

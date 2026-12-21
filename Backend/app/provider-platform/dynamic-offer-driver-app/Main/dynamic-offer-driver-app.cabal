@@ -1269,7 +1269,6 @@ library
       Storage.Queries.Transformers.Estimate
       Storage.Queries.Transformers.FleetOperatorDailyStats
       Storage.Queries.Transformers.FleetOperatorStats
-      Storage.Queries.Transformers.FleetOwnerInformation
       Storage.Queries.Transformers.FleetRcDailyStats
       Storage.Queries.Transformers.IntegratedBPPConfig
       Storage.Queries.Transformers.Invoice

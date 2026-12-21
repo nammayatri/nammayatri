@@ -101,20 +101,12 @@ Person:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <EmailSource>
 
   beamFields:
-    mobileNumber:
-      mobileNumberEncrypted: Maybe Text
-      mobileNumberHash: Maybe DbHash
 
     clientDevice:
       clientOsType: Maybe DeviceType
       clientOsVersion: Maybe Text
       clientModelName: Maybe Text
       clientManufacturer: Maybe Text
-
-    alternateMobileNumber:
-      alternateMobileNumberEncrypted: Maybe Text
-      alternateMobileNumberHash: Maybe DbHash
-
 
   beamType:
     clientBundleVersion: Maybe Text
@@ -135,8 +127,6 @@ Person:
       clientConfigVersion: (mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientConfigVersion))|EM
       backendConfigVersion: (mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> backendConfigVersion))|EM
       clientDevice : (Kernel.Utils.Version.mkClientDevice clientOsType clientOsVersion clientModelName clientManufacturer)|E
-      mobileNumber: EncryptedHashed <$> (Encrypted <$> mobileNumberEncrypted) <*> mobileNumberHash|E
-      alternateMobileNumber: EncryptedHashed <$> (Encrypted <$> alternateMobileNumberEncrypted) <*> alternateMobileNumberHash|E
       driverTag: Lib.Yudhishthira.Tools.Utils.tagsNameValueExpiryFromTType|M
 
   toTType:
@@ -147,10 +137,6 @@ Person:
       backendConfigVersion: fmap Kernel.Utils.Version.versionToText backendConfigVersion|E
       clientOsVersion: (clientDevice <&> Kernel.Types.Version.deviceVersion)|E
       clientOsType: (clientDevice <&> Kernel.Types.Version.deviceType)|E
-      mobileNumberEncrypted: (mobileNumber <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-      mobileNumberHash: (mobileNumber <&> Kernel.External.Encryption.hash)|E
-      alternateMobileNumberHash: (alternateMobileNumber <&> Kernel.External.Encryption.hash)|E
-      alternateMobileNumberEncrypted: (alternateMobileNumber <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
       clientModelName: (clientDevice <&> Kernel.Types.Version.deviceModel)|E
       clientManufacturer: (clientDevice >>= Kernel.Types.Version.deviceManufacturer)|E
       driverTag: Lib.Yudhishthira.Tools.Utils.tagsNameValueExpiryToTType
@@ -169,8 +155,7 @@ Person:
     identifierType: character varying (255)
     email: character varying (255)
     passwordHash: bytea
-    mobileNumberEncrypted: character varying (255)
-    mobileNumberHash: bytea
+    mobileNumberEncrypted: character varying (255) # avoid unnecessary migration
     mobileCountryCode: character varying (255)
     identifier: character varying (255)
     isNew: boolean
@@ -179,8 +164,7 @@ Person:
     description: character varying (255)
     language: character varying (255)
     whatsappNotificationEnrollStatus: character varying (255)
-    alternateMobileNumberEncrypted: character varying (255)
-    alternateMobileNumberHash: bytea
+    alternateMobileNumberEncrypted: character varying (255) # avoid unnecessary migration
     hometown: character varying (255)
     registrationLat: double precision
     registrationLon: double precision

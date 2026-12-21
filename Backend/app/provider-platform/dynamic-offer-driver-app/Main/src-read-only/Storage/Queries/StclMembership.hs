@@ -17,48 +17,53 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.StclMembership as Beam
 import Storage.Queries.StclMembershipExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.StclMembership.StclMembership -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.StclMembership.StclMembership -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.StclMembership.StclMembership] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.StclMembership.StclMembership] -> m ()
 createMany = traverse_ create
 
-findByApplicationId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m (Maybe Domain.Types.StclMembership.StclMembership))
+findByApplicationId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m (Maybe Domain.Types.StclMembership.StclMembership)
 findByApplicationId applicationId = do findOneWithKV [Se.Is Beam.applicationId $ Se.Eq applicationId]
 
-findByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.StclMembership.StclMembership])
+findByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.StclMembership.StclMembership]
 findByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 findByDriverIdAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Person.Person -> Domain.Types.StclMembership.ApplicationStatus -> m [Domain.Types.StclMembership.StclMembership])
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Domain.Types.StclMembership.ApplicationStatus ->
+  m [Domain.Types.StclMembership.StclMembership]
 findByDriverIdAndStatus driverId status = do findAllWithKV [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId), Se.Is Beam.status $ Se.Eq status]]
 
-findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m (Maybe Domain.Types.StclMembership.StclMembership))
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m (Maybe Domain.Types.StclMembership.StclMembership)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByShortId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Domain.Types.StclMembership.StclMembership))
+findByShortId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Domain.Types.StclMembership.StclMembership)
 findByShortId shortId = do findOneWithKV [Se.Is Beam.shortId $ Se.Eq shortId]
 
-updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.StclMembership.ApplicationStatus -> Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m ())
+updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.StclMembership.ApplicationStatus -> Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m ()
 updateStatus status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateStatusAndPaymentStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.StclMembership.ApplicationStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m ())
+  Domain.Types.StclMembership.ApplicationStatus ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership ->
+  m ()
 updateStatusAndPaymentStatus status paymentStatus id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.paymentStatus paymentStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m (Maybe Domain.Types.StclMembership.StclMembership))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m (Maybe Domain.Types.StclMembership.StclMembership)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.StclMembership.StclMembership -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.StclMembership.StclMembership -> m ()
 updateByPrimaryKey (Domain.Types.StclMembership.StclMembership {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.accountNumberEncrypted (accountNumber <&> unEncrypted . (.encrypted)),
-      Se.Set Beam.accountNumberHash (accountNumber <&> (.hash)),
+    [ Se.Set Beam.accountNumberEncrypted (accountNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.accountNumberHash (accountNumber <&> hash),
       Se.Set Beam.addressCity addressCity,
       Se.Set Beam.addressPostalCode addressPostalCode,
       Se.Set Beam.addressProofImageId addressProofImageId,
@@ -79,8 +84,8 @@ updateByPrimaryKey (Domain.Types.StclMembership.StclMembership {..}) = do
       Se.Set Beam.fatherMotherName fatherMotherName,
       Se.Set Beam.firstName firstName,
       Se.Set Beam.fuelTypes fuelTypes,
-      Se.Set Beam.ifscCodeEncrypted (ifscCode <&> unEncrypted . (.encrypted)),
-      Se.Set Beam.ifscCodeHash (ifscCode <&> (.hash)),
+      Se.Set Beam.ifscCodeEncrypted (ifscCode <&> unEncrypted . encrypted),
+      Se.Set Beam.ifscCodeHash (ifscCode <&> hash),
       Se.Set Beam.isAdditionalSharePurchase isAdditionalSharePurchase,
       Se.Set Beam.isApprovedFeeOverride isApprovedFeeOverride,
       Se.Set Beam.lastName lastName,
@@ -88,12 +93,12 @@ updateByPrimaryKey (Domain.Types.StclMembership.StclMembership {..}) = do
       Se.Set Beam.membershipFee membershipFee,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId merchantOperatingCityId),
-      Se.Set Beam.mobileNumberEncrypted (unEncrypted . (.encrypted) $ mobileNumber),
-      Se.Set Beam.mobileNumberHash ((.hash) mobileNumber),
+      Se.Set Beam.mobileNumberEncrypted (mobileNumber & unEncrypted . encrypted),
+      Se.Set Beam.mobileNumberHash (mobileNumber & hash),
       Se.Set Beam.nomineeName nomineeName,
       Se.Set Beam.numberOfShares numberOfShares,
-      Se.Set Beam.panNumberEncrypted (unEncrypted . (.encrypted) $ panNumber),
-      Se.Set Beam.panNumberHash ((.hash) panNumber),
+      Se.Set Beam.panNumberEncrypted (panNumber & unEncrypted . encrypted),
+      Se.Set Beam.panNumberHash (panNumber & hash),
       Se.Set Beam.paymentStatus paymentStatus,
       Se.Set Beam.pricePerShare pricePerShare,
       Se.Set Beam.shareEndCount shareEndCount,

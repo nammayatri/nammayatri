@@ -27,7 +27,8 @@ findByOnboardingType onboardingType = do findAllWithKV [Se.Is Beam.onboardingTyp
 findByOnboardingTypeAndStepNameIdentifier ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.MerchantOnboarding.OnboardingType ->
-  (Kernel.Prelude.Text -> m (Maybe Domain.Types.MerchantOnboardingStepConfig.MerchantOnboardingStepConfig))
+  Kernel.Prelude.Text ->
+  m (Maybe Domain.Types.MerchantOnboardingStepConfig.MerchantOnboardingStepConfig)
 findByOnboardingTypeAndStepNameIdentifier onboardingType stepNameIdentifier = do
   findOneWithKV
     [ Se.And
@@ -42,7 +43,8 @@ findByStepNameIdentifier stepNameIdentifier = do findOneWithKV [Se.Is Beam.stepN
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.MerchantOnboarding.OnboardingType ->
-  (Kernel.Prelude.Text -> m (Maybe Domain.Types.MerchantOnboardingStepConfig.MerchantOnboardingStepConfig))
+  Kernel.Prelude.Text ->
+  m (Maybe Domain.Types.MerchantOnboardingStepConfig.MerchantOnboardingStepConfig)
 findByPrimaryKey onboardingType stepNameIdentifier = do findOneWithKV [Se.And [Se.Is Beam.onboardingType $ Se.Eq onboardingType, Se.Is Beam.stepNameIdentifier $ Se.Eq stepNameIdentifier]]
 
 updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.MerchantOnboardingStepConfig.MerchantOnboardingStepConfig -> m ()

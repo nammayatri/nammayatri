@@ -17,7 +17,6 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Storage.Beam.DriverInformation as Beam
 import qualified Storage.Queries.Transformers.DriverInformation
-import qualified Storage.Queries.Transformers.FleetOwnerInformation
 import qualified Storage.Queries.Transformers.Ride
 
 instance FromTType' Beam.DriverInformation Domain.Types.DriverInformation.DriverInformation where
@@ -26,7 +25,7 @@ instance FromTType' Beam.DriverInformation Domain.Types.DriverInformation.Driver
     pure $
       Just
         Domain.Types.DriverInformation.DriverInformation
-          { aadhaarNumber = Storage.Queries.Transformers.FleetOwnerInformation.mkEncryptedItem aadhaarNumberEncrypted aadhaarNumberHash,
+          { aadhaarNumber = EncryptedHashed <$> (Encrypted <$> aadhaarNumberEncrypted) <*> aadhaarNumberHash,
             aadhaarVerified = aadhaarVerified,
             acRestrictionLiftCount = acRestrictionLiftCount,
             acUsageRestrictionType = Kernel.Prelude.fromMaybe Domain.Types.DriverInformation.NoRestriction acUsageRestrictionType,
@@ -54,7 +53,7 @@ instance FromTType' Beam.DriverInformation Domain.Types.DriverInformation.Driver
             dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown,
             dailyExtraKms = dailyExtraKms,
             disabledReasonFlag = disabledReasonFlag,
-            dlNumber = Storage.Queries.Transformers.FleetOwnerInformation.mkEncryptedItem dlNumberEncrypted dlNumberHash,
+            dlNumber = EncryptedHashed <$> (Encrypted <$> dlNumberEncrypted) <*> dlNumberHash,
             docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
             driverBankAccountDetails = (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< driverBankAccountDetails,
             driverDob = driverDob,
@@ -146,8 +145,8 @@ instance FromTType' Beam.DriverInformation Domain.Types.DriverInformation.Driver
 instance ToTType' Beam.DriverInformation Domain.Types.DriverInformation.DriverInformation where
   toTType' (Domain.Types.DriverInformation.DriverInformation {..}) = do
     Beam.DriverInformationT
-      { Beam.aadhaarNumberEncrypted = Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted aadhaarNumber,
-        Beam.aadhaarNumberHash = Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash aadhaarNumber,
+      { Beam.aadhaarNumberEncrypted = aadhaarNumber <&> unEncrypted . encrypted,
+        Beam.aadhaarNumberHash = aadhaarNumber <&> hash,
         Beam.aadhaarVerified = aadhaarVerified,
         Beam.acRestrictionLiftCount = acRestrictionLiftCount,
         Beam.acUsageRestrictionType = Kernel.Prelude.Just acUsageRestrictionType,
@@ -175,8 +174,8 @@ instance ToTType' Beam.DriverInformation Domain.Types.DriverInformation.DriverIn
         Beam.dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown,
         Beam.dailyExtraKms = dailyExtraKms,
         Beam.disabledReasonFlag = disabledReasonFlag,
-        Beam.dlNumberEncrypted = Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted dlNumber,
-        Beam.dlNumberHash = Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash dlNumber,
+        Beam.dlNumberEncrypted = dlNumber <&> unEncrypted . encrypted,
+        Beam.dlNumberHash = dlNumber <&> hash,
         Beam.docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
         Beam.driverBankAccountDetails = Kernel.Prelude.toJSON <$> driverBankAccountDetails,
         Beam.driverDob = driverDob,

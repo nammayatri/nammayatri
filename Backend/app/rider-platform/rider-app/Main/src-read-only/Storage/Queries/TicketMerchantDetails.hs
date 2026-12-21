@@ -7,7 +7,6 @@ module Storage.Queries.TicketMerchantDetails where
 import qualified Domain.Types.TicketMerchantDetails
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
-import qualified Kernel.External.Encryption
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import Kernel.Types.Error
@@ -32,7 +31,8 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 updateIsBankOnboarded ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  (Kernel.Types.Id.Id Domain.Types.TicketMerchantDetails.TicketMerchantDetails -> m ())
+  Kernel.Types.Id.Id Domain.Types.TicketMerchantDetails.TicketMerchantDetails ->
+  m ()
 updateIsBankOnboarded isBankOnboarded id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.isBankOnboarded isBankOnboarded, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -47,8 +47,8 @@ updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Type
 updateByPrimaryKey (Domain.Types.TicketMerchantDetails.TicketMerchantDetails {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.agreementLetterEncrypted (agreementLetter <&> unEncrypted . Kernel.External.Encryption.encrypted),
-      Se.Set Beam.agreementLetterHash (agreementLetter <&> Kernel.External.Encryption.hash),
+    [ Se.Set Beam.agreementLetterEncrypted (agreementLetter <&> unEncrypted . encrypted),
+      Se.Set Beam.agreementLetterHash (agreementLetter <&> hash),
       Se.Set Beam.bankAccountNumberEncrypted (bankAccountNumber & unEncrypted . encrypted),
       Se.Set Beam.bankAccountNumberHash (bankAccountNumber & hash),
       Se.Set Beam.bankAccountType bankAccountType,
@@ -58,12 +58,12 @@ updateByPrimaryKey (Domain.Types.TicketMerchantDetails.TicketMerchantDetails {..
       Se.Set Beam.contactDetailsEmail (Domain.Types.TicketMerchantDetails.email contactDetails),
       Se.Set Beam.contactDetailsName (Domain.Types.TicketMerchantDetails.name contactDetails),
       Se.Set Beam.contactDetailsNumber (Domain.Types.TicketMerchantDetails.number contactDetails),
-      Se.Set Beam.docCancelledChequeEncrypted (docCancelledCheque <&> unEncrypted . Kernel.External.Encryption.encrypted),
-      Se.Set Beam.docCancelledChequeHash (docCancelledCheque <&> Kernel.External.Encryption.hash),
+      Se.Set Beam.docCancelledChequeEncrypted (docCancelledCheque <&> unEncrypted . encrypted),
+      Se.Set Beam.docCancelledChequeHash (docCancelledCheque <&> hash),
       Se.Set Beam.docPanEncrypted (docPan & unEncrypted . encrypted),
       Se.Set Beam.docPanHash (docPan & hash),
-      Se.Set Beam.gstinEncrypted (gstin <&> unEncrypted . Kernel.External.Encryption.encrypted),
-      Se.Set Beam.gstinHash (gstin <&> Kernel.External.Encryption.hash),
+      Se.Set Beam.gstinEncrypted (gstin <&> unEncrypted . encrypted),
+      Se.Set Beam.gstinHash (gstin <&> hash),
       Se.Set Beam.isBankOnboarded isBankOnboarded,
       Se.Set Beam.orgAddress orgAddress,
       Se.Set Beam.orgName orgName,
@@ -101,8 +101,8 @@ instance FromTType' Beam.TicketMerchantDetails Domain.Types.TicketMerchantDetail
 instance ToTType' Beam.TicketMerchantDetails Domain.Types.TicketMerchantDetails.TicketMerchantDetails where
   toTType' (Domain.Types.TicketMerchantDetails.TicketMerchantDetails {..}) = do
     Beam.TicketMerchantDetailsT
-      { Beam.agreementLetterEncrypted = agreementLetter <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.agreementLetterHash = agreementLetter <&> Kernel.External.Encryption.hash,
+      { Beam.agreementLetterEncrypted = agreementLetter <&> unEncrypted . encrypted,
+        Beam.agreementLetterHash = agreementLetter <&> hash,
         Beam.bankAccountNumberEncrypted = bankAccountNumber & unEncrypted . encrypted,
         Beam.bankAccountNumberHash = bankAccountNumber & hash,
         Beam.bankAccountType = bankAccountType,
@@ -113,12 +113,12 @@ instance ToTType' Beam.TicketMerchantDetails Domain.Types.TicketMerchantDetails.
         Beam.contactDetailsName = Domain.Types.TicketMerchantDetails.name contactDetails,
         Beam.contactDetailsNumber = Domain.Types.TicketMerchantDetails.number contactDetails,
         Beam.createdAt = createdAt,
-        Beam.docCancelledChequeEncrypted = docCancelledCheque <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.docCancelledChequeHash = docCancelledCheque <&> Kernel.External.Encryption.hash,
+        Beam.docCancelledChequeEncrypted = docCancelledCheque <&> unEncrypted . encrypted,
+        Beam.docCancelledChequeHash = docCancelledCheque <&> hash,
         Beam.docPanEncrypted = docPan & unEncrypted . encrypted,
         Beam.docPanHash = docPan & hash,
-        Beam.gstinEncrypted = gstin <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.gstinHash = gstin <&> Kernel.External.Encryption.hash,
+        Beam.gstinEncrypted = gstin <&> unEncrypted . encrypted,
+        Beam.gstinHash = gstin <&> hash,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.isBankOnboarded = isBankOnboarded,
         Beam.orgAddress = orgAddress,

@@ -37,21 +37,23 @@ findByStepId id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId
 updateDependency ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep ->
+  m ()
 updateDependency dependency id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.dependency (Kernel.Types.Id.getId <$> dependency), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStepPayload :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Data.Aeson.Value -> (Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep -> m ())
+updateStepPayload :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Data.Aeson.Value -> Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep -> m ()
 updateStepPayload payload id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.payload payload, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStepRemarks :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep -> m ())
+updateStepRemarks :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep -> m ()
 updateStepRemarks remarks id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.remarks remarks, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateStepStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.MerchantOnboardingStep.StepStatus ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOnboardingStep.MerchantOnboardingStep ->
+  m ()
 updateStepStatus status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::

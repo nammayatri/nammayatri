@@ -11,7 +11,6 @@ imports:
   SettlementRefType: Kernel.External.Payout.Interface.Types
   EntityName : Lib.Payment.Domain.Types.Common
   EncryptedHashedField: Kernel.External.Encryption
-  DbHash: Kernel.External.Encryption
 
 PayoutOrder:
   tableName: payout_order
@@ -60,10 +59,6 @@ PayoutOrder:
     currency: (Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency)|I
   sqlType:
     id: character varying(36)
-    mobileNoEncrypted: character varying(255)
-    customerEmailEncrypted: character varying(255)
-    mobileNoHash: bytea
-    customerEmailHash: bytea
     createdAt: timestamp with time zone
     updatedAt: timestamp with time zone
   constraints:

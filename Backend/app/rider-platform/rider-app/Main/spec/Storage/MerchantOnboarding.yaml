@@ -4,7 +4,6 @@ imports:
   MerchantOnboardingStep: Domain.Types.MerchantOnboardingStep
   MediaFile: IssueManagement.Domain.Types.MediaFile
   EncryptedHashedField: Kernel.External.Encryption
-  DbHash: Kernel.External.Encryption
 
 
 MerchantOnboardingStep:
@@ -212,31 +211,20 @@ TicketMerchantDetails:
     createdAt: UTCTime
     updatedAt: UTCTime
 
-  beamFields:
-    docCancelledCheque:
-      docCancelledChequeEncrypted: Maybe Text
-      docCancelledChequeHash: Maybe DbHash
-    agreementLetter:
-      agreementLetterEncrypted: Maybe Text
-      agreementLetterHash: Maybe DbHash
-    gstin:
-      gstinEncrypted: Maybe Text
-      gstinHash: Maybe DbHash
+  sqlType:
+    gstinEncrypted: text # avoid unnecessary migration
+    gstinHash: text # avoid unnecessary migration
+    docCancelledChequeEncrypted: text # avoid unnecessary migration
+    docCancelledChequeHash: text # avoid unnecessary migration
+    agreementLetterEncrypted: text # avoid unnecessary migration
+    agreementLetterHash: text # avoid unnecessary migration
+
   fromTType:
     contactDetails: makeContactDetails
-    docCancelledCheque: EncryptedHashed <$> (Encrypted <$> docCancelledChequeEncrypted) <*> docCancelledChequeHash|E
-    agreementLetter: EncryptedHashed <$> (Encrypted <$> agreementLetterEncrypted) <*> agreementLetterHash|E
-    gstin: EncryptedHashed <$> (Encrypted <$> gstinEncrypted) <*> gstinHash|E
   toTType:
     name: (.contactDetails.name)|I
     number: (.contactDetails.number)|I
     email: (.contactDetails.email)|I
-    docCancelledChequeEncrypted: (docCancelledCheque <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    docCancelledChequeHash: (docCancelledCheque <&> Kernel.External.Encryption.hash)|E
-    agreementLetterEncrypted: (agreementLetter <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    agreementLetterHash: (agreementLetter <&> Kernel.External.Encryption.hash)|E
-    gstinEncrypted: (gstin <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    gstinHash: (gstin <&> Kernel.External.Encryption.hash)|E
 
   excludedFields: [merchantOperatingCityId, merchantId]
 

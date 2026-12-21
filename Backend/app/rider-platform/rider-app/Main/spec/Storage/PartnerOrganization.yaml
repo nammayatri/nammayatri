@@ -1,5 +1,4 @@
 imports:
-  DbHash: Kernel.External.Encryption
   Merchant: Domain.Types.Merchant
   Value: Data.Aeson
   EncryptedHashedField: Kernel.External.Encryption
@@ -20,25 +19,12 @@ PartnerOrganization:
   types:
     PartnerOrgTransaction: {}
 
-  beamFields:
-    apiKey:
-      apiKeyHash: DbHash
-      apiKeyEncrypted: Text
-
-  fromTType:
-    apiKey: EncryptedHashed (Encrypted apiKeyEncrypted) apiKeyHash|E
-
-  toTType:
-    apiKeyEncrypted: (unEncrypted . Kernel.External.Encryption.encrypted $ apiKey)|E
-    apiKeyHash: (Kernel.External.Encryption.hash apiKey)|E
-
   constraints:
     apiKeyHash: PrimaryKey
     orgId: "!SecondaryKey" # forcing to be a secondary key
 
   sqlType:
-    apiKeyHash: text
-    apiKeyEncrypted: character varying(255)
+    apiKeyHash: text # avoid unnecessary migration
 
   excludedFields: [merchantOperatingCityId]
 

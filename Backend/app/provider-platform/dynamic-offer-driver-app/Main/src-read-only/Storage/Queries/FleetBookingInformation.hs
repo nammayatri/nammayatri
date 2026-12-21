@@ -16,34 +16,36 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.FleetBookingInformation as Beam
 import Storage.Queries.FleetBookingInformationExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetBookingInformation.FleetBookingInformation -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetBookingInformation.FleetBookingInformation -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.FleetBookingInformation.FleetBookingInformation] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.FleetBookingInformation.FleetBookingInformation] -> m ()
 createMany = traverse_ create
 
 findById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.FleetBookingInformation.FleetBookingInformation -> m (Maybe Domain.Types.FleetBookingInformation.FleetBookingInformation))
+  Kernel.Types.Id.Id Domain.Types.FleetBookingInformation.FleetBookingInformation ->
+  m (Maybe Domain.Types.FleetBookingInformation.FleetBookingInformation)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByServiceId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Domain.Types.FleetBookingInformation.FleetBookingInformation))
+findByServiceId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Domain.Types.FleetBookingInformation.FleetBookingInformation)
 findByServiceId serviceId = do findOneWithKV [Se.Is Beam.serviceId $ Se.Eq serviceId]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.FleetBookingInformation.FleetBookingInformation -> m (Maybe Domain.Types.FleetBookingInformation.FleetBookingInformation))
+  Kernel.Types.Id.Id Domain.Types.FleetBookingInformation.FleetBookingInformation ->
+  m (Maybe Domain.Types.FleetBookingInformation.FleetBookingInformation)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetBookingInformation.FleetBookingInformation -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetBookingInformation.FleetBookingInformation -> m ()
 updateByPrimaryKey (Domain.Types.FleetBookingInformation.FleetBookingInformation {..}) = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.amount amount,
       Se.Set Beam.bookedSeats bookedSeats,
       Se.Set Beam.bookingId bookingId,
-      Se.Set Beam.customerMobileNumberEncrypted (customerMobileNumber <&> unEncrypted . (.encrypted)),
-      Se.Set Beam.customerMobileNumberHash (customerMobileNumber <&> (.hash)),
+      Se.Set Beam.customerMobileNumberEncrypted (customerMobileNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.customerMobileNumberHash (customerMobileNumber <&> hash),
       Se.Set Beam.customerName customerName,
       Se.Set Beam.fleetOwnerId (Kernel.Types.Id.getId <$> fleetOwnerId),
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId),

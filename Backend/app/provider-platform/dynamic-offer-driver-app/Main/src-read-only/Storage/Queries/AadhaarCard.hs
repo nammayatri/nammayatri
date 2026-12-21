@@ -20,7 +20,6 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.AadhaarCard as Beam
 import Storage.Queries.AadhaarCardExtra as ReExport
-import qualified Storage.Queries.Transformers.FleetOwnerInformation
 
 create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.AadhaarCard.AadhaarCard -> m ()
 create = createWithKV
@@ -105,8 +104,8 @@ updateByPrimaryKey (Domain.Types.AadhaarCard.AadhaarCard {..}) = do
   updateWithKV
     [ Se.Set Beam.aadhaarBackImageId (Kernel.Types.Id.getId <$> aadhaarBackImageId),
       Se.Set Beam.aadhaarFrontImageId (Kernel.Types.Id.getId <$> aadhaarFrontImageId),
-      Se.Set Beam.aadhaarNumberEncrypted (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted aadhaarNumber),
-      Se.Set Beam.aadhaarNumberHash (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash aadhaarNumber),
+      Se.Set Beam.aadhaarNumberEncrypted (aadhaarNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.aadhaarNumberHash (aadhaarNumber <&> hash),
       Se.Set Beam.address address,
       Se.Set Beam.consent consent,
       Se.Set Beam.consentTimestamp consentTimestamp,

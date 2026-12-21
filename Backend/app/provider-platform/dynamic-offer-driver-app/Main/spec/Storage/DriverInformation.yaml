@@ -219,15 +219,6 @@ DriverInformation:
     driverTripEndLocation:
       driverTripEndLocationLat: Maybe Double
       driverTripEndLocationLon: Maybe Double
-    panNumber:
-      panNumberEncrypted: Maybe Text
-      panNumberHash: Maybe DbHash
-    aadhaarNumber:
-      aadhaarNumberEncrypted: Maybe Text
-      aadhaarNumberHash: Maybe DbHash
-    dlNumber:
-      dlNumberEncrypted: Maybe Text
-      dlNumberHash: Maybe DbHash
 
   beamType:
     enableCashRide: Maybe Bool
@@ -255,6 +246,12 @@ DriverInformation:
     servicesEnabledForSubscription: "text[]"
     ruleBasedUpgradeTiers: "json"
     onboardingAs: character varying (255)
+    panNumberEncrypted: text # avoid unnecessary migration
+    panNumberHash: text # avoid unnecessary migration
+    aadhaarNumberEncrypted: text # avoid unnecessary migration
+    aadhaarNumberHash: text # avoid unnecessary migration
+    dlNumberEncrypted: text # avoid unnecessary migration
+    dlNumberHash: text # avoid unnecessary migration
 
   fromTType:
     enableCashRide: Domain.Types.Lockable.lockable|I
@@ -274,9 +271,6 @@ DriverInformation:
     issueBreachCooldownTimes: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< issueBreachCooldownTimes|E
     servicesEnabledForSubscription: Storage.Queries.Transformers.DriverInformation.backfillServiceEnabledForSubscription driverId servicesEnabledForSubscription| EM
-    panNumber: Storage.Queries.Transformers.FleetOwnerInformation.mkEncryptedItem panNumberEncrypted panNumberHash|E
-    aadhaarNumber: Storage.Queries.Transformers.FleetOwnerInformation.mkEncryptedItem aadhaarNumberEncrypted aadhaarNumberHash|E
-    dlNumber: Storage.Queries.Transformers.FleetOwnerInformation.mkEncryptedItem dlNumberEncrypted dlNumberHash|E
     ruleBasedUpgradeTiers: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< ruleBasedUpgradeTiers|E
     driverBankAccountDetails: |-
@@ -301,12 +295,6 @@ DriverInformation:
     driverTripEndLocationLon: Kernel.Prelude.fmap Kernel.External.Maps.Types.lon|I
     issueBreachCooldownTimes: Kernel.Prelude.toJSON <$> issueBreachCooldownTimes|E
     servicesEnabledForSubscription: Kernel.Prelude.Just|I
-    panNumberEncrypted: Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted
-    panNumberHash: Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash
-    aadhaarNumberEncrypted: Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted
-    aadhaarNumberHash: Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash
-    dlNumberEncrypted: Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted
-    dlNumberHash: Storage.Queries.Transformers.FleetOwnerInformation.mkFieldHash
     ruleBasedUpgradeTiers: Kernel.Prelude.toJSON <$> ruleBasedUpgradeTiers|E
     driverBankAccountDetails: Kernel.Prelude.toJSON <$> driverBankAccountDetails|E
 

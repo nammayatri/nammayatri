@@ -8,7 +8,6 @@ import qualified Data.Time
 import qualified Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
-import qualified Kernel.External.Encryption
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import Kernel.Types.Error
@@ -141,8 +140,8 @@ instance ToTType' Beam.Person Domain.Types.Person.Person where
         Beam.blockedReason = blockedReason,
         Beam.blockedUntil = blockedUntil,
         Beam.busEtaPushToStartToken = busEtaPushToStartToken,
-        Beam.businessEmailEncrypted = businessEmail <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.businessEmailHash = businessEmail <&> Kernel.External.Encryption.hash,
+        Beam.businessEmailEncrypted = businessEmail <&> unEncrypted . encrypted,
+        Beam.businessEmailHash = businessEmail <&> hash,
         Beam.businessProfileVerified = businessProfileVerified,
         Beam.clientBundleVersion = fmap Kernel.Utils.Version.versionToText clientBundleVersion,
         Beam.clientConfigVersion = fmap Kernel.Utils.Version.versionToText clientConfigVersion,
@@ -164,8 +163,8 @@ instance ToTType' Beam.Person Domain.Types.Person.Person where
         Beam.description = description,
         Beam.deviceId = deviceId,
         Beam.deviceToken = deviceToken,
-        Beam.emailEncrypted = email <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.emailHash = email <&> Kernel.External.Encryption.hash,
+        Beam.emailEncrypted = email <&> unEncrypted . encrypted,
+        Beam.emailHash = email <&> hash,
         Beam.emailSource = emailSource,
         Beam.emailVerified = emailVerified,
         Beam.enableOtpLessRide = enableOtpLessRide,
@@ -184,8 +183,8 @@ instance ToTType' Beam.Person Domain.Types.Person.Person where
         Beam.id = Kernel.Types.Id.getId id,
         Beam.identifier = identifier,
         Beam.identifierType = identifierType,
-        Beam.imeiNumberEncrypted = imeiNumber <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.imeiNumberHash = imeiNumber <&> Kernel.External.Encryption.hash,
+        Beam.imeiNumberEncrypted = imeiNumber <&> unEncrypted . encrypted,
+        Beam.imeiNumberHash = imeiNumber <&> hash,
         Beam.informPoliceSos = Just informPoliceSos,
         Beam.isNew = isNew,
         Beam.isValidRating = isValidRating,
@@ -201,8 +200,8 @@ instance ToTType' Beam.Person Domain.Types.Person.Person where
         Beam.merchantOperatingCityId = (Kernel.Prelude.Just . Kernel.Types.Id.getId) merchantOperatingCityId,
         Beam.middleName = middleName,
         Beam.mobileCountryCode = mobileCountryCode,
-        Beam.mobileNumberEncrypted = mobileNumber <&> unEncrypted . Kernel.External.Encryption.encrypted,
-        Beam.mobileNumberHash = mobileNumber <&> Kernel.External.Encryption.hash,
+        Beam.mobileNumberEncrypted = mobileNumber <&> unEncrypted . encrypted,
+        Beam.mobileNumberHash = mobileNumber <&> hash,
         Beam.nightSafetyChecks = nightSafetyChecks,
         Beam.notificationToken = notificationToken,
         Beam.operatorBadgeToken = operatorBadgeToken,

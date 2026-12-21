@@ -34,18 +34,6 @@ RideDetails:
   constraints:
     id: PrimaryKey
 
-  beamFields:
-    driverNumber:
-      driverNumberEncrypted: Maybe Text
-      driverNumberHash: Maybe DbHash
-
-  fromTType:
-    driverNumber: EncryptedHashed <$> (Encrypted <$> driverNumberEncrypted) <*> driverNumberHash|E
-
-  toTType:
-    driverNumberEncrypted: driverNumber <&> unEncrypted . (.encrypted)|E
-    driverNumberHash: driverNumber <&> (.hash)|E
-
 
   queries:
     findById:
@@ -55,8 +43,6 @@ RideDetails:
 
   sqlType:
     driverName: character varying(255)
-    driverNumberEncrypted: character varying(255)
-    driverNumberHash: bytea
     driverCountryCode: character varying(255)
     vehicleNumber: character varying(255)
     vehicleColor: character varying(255)

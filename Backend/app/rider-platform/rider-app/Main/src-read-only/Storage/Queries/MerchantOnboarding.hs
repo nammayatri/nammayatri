@@ -27,7 +27,9 @@ deleteById id = do deleteWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id
 findAllByOnboardingType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Domain.Types.MerchantOnboarding.OnboardingType -> m [Domain.Types.MerchantOnboarding.MerchantOnboarding]))
+  Maybe Int ->
+  Domain.Types.MerchantOnboarding.OnboardingType ->
+  m [Domain.Types.MerchantOnboarding.MerchantOnboarding]
 findAllByOnboardingType limit offset onboardingType = do findAllWithOptionsKV [Se.Is Beam.onboardingType $ Se.Eq onboardingType] (Se.Desc Beam.createdAt) limit offset
 
 findAllByRequestorId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m [Domain.Types.MerchantOnboarding.MerchantOnboarding]
@@ -42,22 +44,26 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 findByRequestorIdAndOnboardingType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Domain.Types.MerchantOnboarding.OnboardingType -> m (Maybe Domain.Types.MerchantOnboarding.MerchantOnboarding))
+  Domain.Types.MerchantOnboarding.OnboardingType ->
+  m (Maybe Domain.Types.MerchantOnboarding.MerchantOnboarding)
 findByRequestorIdAndOnboardingType requestorId onboardingType = do findOneWithKV [Se.And [Se.Is Beam.requestorId $ Se.Eq requestorId, Se.Is Beam.onboardingType $ Se.Eq onboardingType]]
 
-updateOnboardingRemarks :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.MerchantOnboarding.MerchantOnboarding -> m ())
+updateOnboardingRemarks :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.MerchantOnboarding.MerchantOnboarding -> m ()
 updateOnboardingRemarks remarks id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.remarks remarks, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateOnboardingStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.MerchantOnboarding.OnboardingStatus ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOnboarding.MerchantOnboarding -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOnboarding.MerchantOnboarding ->
+  m ()
 updateOnboardingStatus status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateOnboardingStatusAndRemarks ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.MerchantOnboarding.OnboardingStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.MerchantOnboarding.MerchantOnboarding -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOnboarding.MerchantOnboarding ->
+  m ()
 updateOnboardingStatusAndRemarks status remarks id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.remarks remarks, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
