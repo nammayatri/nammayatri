@@ -131,6 +131,7 @@ data RiderConfig = RiderConfig
     favouriteBusArrivalAlertMinSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     favouriteBusArrivalAlertSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     favouriteBusCardEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    favouriteBusMaxArrivalAlerts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     favouriteBusMaxWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     feedbackAlertRatingThreshold :: Kernel.Prelude.Int,
     filterWalkAndUnspecifiedTransitModes :: Kernel.Prelude.Bool,

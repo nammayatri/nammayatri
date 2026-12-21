@@ -72,6 +72,7 @@ import Data.Maybe (listToMaybe)
 import Data.OpenApi hiding (email, info, tags)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Domain.Action.UI.FavouriteBus (endLiveCard, refreshLiveTokens)
 import qualified Domain.Action.UI.OpenMeter as DOpenMeter
 import qualified Domain.Action.UI.Person as Person
 import qualified Domain.Types.CustomerBlockTransactions as DCBT
@@ -132,7 +133,6 @@ import qualified SharedLogic.AppAttestation as SAttestation
 import qualified SharedLogic.External.Nandi.Flow as NandiFlow
 import SharedLogic.External.Nandi.Types (GimsVerifyReq (..))
 import qualified SharedLogic.External.Nandi.Types as Fields
-import SharedLogic.FavouriteBusCardSender (endCard)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MerchantConfig as SMC
 import qualified SharedLogic.OTP as SOTP
@@ -1208,6 +1208,7 @@ verify tokenId req mbClientId mbXForwardedFor = do
       merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) (Nothing)
       SMC.decrementCustomerAuthCountersByIP clientIP merchantConfigs
   void $ Person.updateDeviceToken deviceToken person.id
+  refreshLiveTokens person deviceToken Nothing
   personAPIEntity <- verifyFlow person regToken req.whatsappNotificationEnroll deviceToken
   -- verifyFlow ended the rider's other sessions, so nothing can end their open meter rides any more.
   DOpenMeter.autoEndRunningRides person.id
@@ -1504,7 +1505,7 @@ endRunningFavouriteBusCards personId =
       running <- filter (isJust . (.activityStartedAt)) <$> QSavedReqLocation.findAllBusRouteByRiderId personId
       unless (null running) $ do
         person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-        for_ running $ endCard person
+        for_ running $ endLiveCard person
 
 authHitOTPChannel :: Id SP.Person -> Text
 authHitOTPChannel personId = "BAP:Registration:auth" <> getId personId <> ":OtpChannel"

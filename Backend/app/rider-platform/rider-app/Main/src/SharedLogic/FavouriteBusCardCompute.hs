@@ -15,6 +15,9 @@
 module SharedLogic.FavouriteBusCardCompute
   ( computeCardState,
     computeCardStateCached,
+    RouteInputs (..),
+    routeInputs,
+    computeCardStateFrom,
     buildCardAttributes,
     defaultLiveEtaThresholdSecs,
     defaultScheduleEtaThresholdSecs,
@@ -69,16 +72,32 @@ buildCardAttributes integratedBPPConfig routeCode stopCode = do
 
 computeCardState :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> Text -> Text -> m CardState
 computeCardState integratedBPPConfig riderConfig routeCode stopCode = do
+  CQMMB.RouteWithBuses {CQMMB.buses = liveBuses} <- CQMMB.getRoutesBuses routeCode integratedBPPConfig
+  inputs <- routeInputs integratedBPPConfig riderConfig routeCode liveBuses
+  computeCardStateFrom integratedBPPConfig riderConfig inputs stopCode
+
+data RouteInputs = RouteInputs
+  { routeCode :: Text,
+    routeStops :: [Text],
+    tierNames :: [(ServiceTierType, Text)],
+    liveBuses :: [CQMMB.FullBusData]
+  }
+
+routeInputs :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> Text -> [CQMMB.FullBusData] -> m RouteInputs
+routeInputs integratedBPPConfig riderConfig routeCode liveBuses = do
+  routeStops <- stopCodesInOrder <$> OTPRest.getRouteStopMappingByRouteCode routeCode integratedBPPConfig
+  tierNames <- map (\t -> (t._type, t.shortName)) <$> CQFRFSVehicleServiceTier.findAllByMerchantOperatingCityIdAndIntegratedBPPConfigId riderConfig.merchantOperatingCityId integratedBPPConfig.id
+  pure RouteInputs {routeCode, routeStops, tierNames, liveBuses}
+
+computeCardStateFrom :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> RouteInputs -> Text -> m CardState
+computeCardStateFrom integratedBPPConfig riderConfig RouteInputs {routeCode, routeStops, tierNames, liveBuses} stopCode = do
   nowUnix <- floor . utcTimeToPOSIXSeconds <$> getCurrentTime
   let liveThreshold = toInteger $ fromMaybe defaultLiveEtaThresholdSecs riderConfig.busCardLiveEtaThresholdSecs
       scheduleThreshold = toInteger $ fromMaybe defaultScheduleEtaThresholdSecs riderConfig.busCardScheduleEtaThresholdSecs
-  routeStops <- stopCodesInOrder <$> OTPRest.getRouteStopMappingByRouteCode routeCode integratedBPPConfig
-  CQMMB.RouteWithBuses {CQMMB.buses = liveBuses} <- CQMMB.getRoutesBuses routeCode integratedBPPConfig
   mbStation <- OTPRest.getStationByGtfsIdAndStopCode stopCode integratedBPPConfig
   let stopPosition = mbStation >>= \station -> LatLong <$> station.lat <*> station.lon
       distanceToStop b = (`distanceBetweenInMeters` LatLong b.busData.latitude b.busData.longitude) <$> stopPosition
       toCandidate b = CandidateBus {vehicleNumber = b.vehicleNumber, isActiveTrip = False, stopEtas = map toStopEta (fromMaybe [] b.busData.eta_data), serviceTierType = Nothing, serviceTierName = Nothing}
-  tierNames <- map (\t -> (t._type, t.shortName)) <$> CQFRFSVehicleServiceTier.findAllByMerchantOperatingCityIdAndIntegratedBPPConfigId riderConfig.merchantOperatingCityId integratedBPPConfig.id
   knownLive <- withServiceTier integratedBPPConfig tierNames snd (\candidate (distance, _) -> (distance, candidate)) [(distanceToStop b, toCandidate b) | b <- liveBuses]
   let live = pickLiveBuses nowUnix stopCode liveThreshold routeStops $ nearestFirst riderConfig.maxLiveVehiclesPerRoute knownLive
   scheduled <-

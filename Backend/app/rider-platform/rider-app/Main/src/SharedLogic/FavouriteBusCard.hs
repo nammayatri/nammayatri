@@ -21,7 +21,7 @@ module SharedLogic.FavouriteBusCard
     CardState (..),
     CardAttributes (..),
     mkCardState,
-    shouldPush,
+    cardKey,
     isUrgent,
     maxCardBuses,
     maxListedBusesPerRoute,
@@ -101,9 +101,8 @@ visibleKey state = (state.mode, [(b.vehicleNumber, minutes <$> b.etaSeconds, b.a
   where
     minutes secs = max 0 ((secs + 30) `div` 60)
 
--- | Push only on a visible change: ETAs are compared in rounded minutes.
-shouldPush :: Maybe CardState -> CardState -> Bool
-shouldPush lastSent new = fmap visibleKey lastSent /= Just (visibleKey new)
+cardKey :: CardState -> Text
+cardKey = show . visibleKey
 
 isUrgent :: CardState -> Bool
 isUrgent state = state.mode == LIVE && any (maybe False (< urgentEtaSeconds) . (.etaSeconds)) (take 1 state.buses)
