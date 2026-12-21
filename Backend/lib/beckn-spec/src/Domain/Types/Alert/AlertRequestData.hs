@@ -27,6 +27,7 @@ data AlertRequestData
   | OperatingCityCreated ConfigAlertData
   | Onboarding OnboardingAlertData
   | VehicleViolation VehicleViolationData
+  | ParkingDuty ParkingDutyData
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data EndRideData = EndRideData
@@ -142,6 +143,19 @@ data VehicleViolationData = VehicleViolationData
     ticketBookingServiceId :: Maybe Text,
     stayPaid :: Bool,
     vehicleType :: Maybe Text
+  }
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | A marshal's duty in one zone of a parking place for one shift; the attendance is the check-in and check-out on it.
+data ParkingDutyData = ParkingDutyData
+  { ticketServiceId :: Text,
+    shiftStart :: UTCTime,
+    shiftEnd :: UTCTime,
+    checkInAt :: Maybe UTCTime,
+    checkInLocation :: Maybe LatLong,
+    checkInMediaFileId :: Maybe Text,
+    checkOutAt :: Maybe UTCTime,
+    checkOutLocation :: Maybe LatLong
   }
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 

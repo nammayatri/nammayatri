@@ -535,6 +535,109 @@ apis:
       migrate:
         capability: city-operations.parking.read
 
+  # Marshal duties: approval_request rows (requestType ParkingDutyAlert, requestee = the place, entity = the marshal), see SharedLogic/ParkingDuty.hs
+  - POST:
+      endpoint: /ticket/places/{placeId}/duties
+      name: PostTicketPlaceDuties
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      request:
+        type: ParkingDutyCreateReq
+      response:
+        type: "[ParkingDuty]"
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_duty.write
+
+  # A marshal gets only their own duties; managers get every duty of the place.
+  - GET:
+      endpoint: /ticket/places/{placeId}/duties
+      name: GetTicketPlaceDuties
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      mandatoryQuery:
+        from: UTCTime # shifts starting in [from, to); at most 31 days
+        to: UTCTime
+      response:
+        type: "[ParkingDuty]"
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_duty.read
+
+  # The place's marshals and zones, for the allocation form.
+  - GET:
+      endpoint: /ticket/places/{placeId}/duties/options
+      name: GetTicketPlaceDutyOptions
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      response:
+        type: ParkingDutyOptions
+      migrate:
+        capability: city-operations.parking_duty.write
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/duties/{dutyId}/update
+      name: PostTicketPlaceDutyUpdate
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        dutyId: Id DashboardAlert
+      request:
+        type: ParkingDutyUpdateReq
+      response:
+        type: ParkingDuty
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_duty.write
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/duties/{dutyId}/checkIn
+      name: PostTicketPlaceDutyCheckIn
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        dutyId: Id DashboardAlert
+      request:
+        type: ParkingDutyCheckInReq
+      response:
+        type: ParkingDuty
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_duty.self
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/duties/{dutyId}/checkOut
+      name: PostTicketPlaceDutyCheckOut
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        dutyId: Id DashboardAlert
+      request:
+        type: ParkingDutyCheckOutReq
+      response:
+        type: ParkingDuty
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_duty.self
+
   # Towing: vehicle_recovery rows (recoveryType Towing), created when a Towing violation is approved, see SharedLogic/Towing.hs
   # Also the tow agent's list of its own jobs: the seed grants this route to parking_towing.field too, and an agent only gets its own.
   # placeId "*" lists every place of the city (each row names its place), so an agent or agency sees all its jobs in one list.
@@ -705,6 +808,68 @@ types:
     createdAt: UTCTime
     updatedAt: UTCTime
     towingId: Maybe (Id VehicleRecovery) # the towing of an approved Towing violation; Nothing when there is none
+  ParkingDutyAssign:
+    marshalId: Text # dashboard person id of a PARKING_MARSHAL of this place
+    serviceId: Maybe (Id TicketService) # the zone; Nothing = assigned at random, spread over the place's zones
+    derive: "'HideSecrets"
+
+  ParkingDutyCreateReq:
+    shiftStart: UTCTime
+    shiftEnd: UTCTime
+    marshals: "[ParkingDutyAssign]"
+    derive: "'HideSecrets"
+
+  ParkingDutyUpdateReq:
+    serviceId: Maybe (Id TicketService)
+    shiftStart: Maybe UTCTime
+    shiftEnd: Maybe UTCTime
+    leave: Maybe Bool # true marks leave, false takes it back
+    derive: "'HideSecrets"
+
+  ParkingDutyCheckInReq:
+    mediaFileId: Id MediaFile # photo uploaded through /violations/media of the same place
+    location: Maybe LatLong
+    derive: "'HideSecrets"
+
+  ParkingDutyCheckOutReq:
+    location: Maybe LatLong
+    derive: "'HideSecrets"
+
+  ParkingDutyAttendance:
+    enum: "Upcoming,NotFilled,Present,Late,Leave"
+    derive: "HttpInstance"
+
+  ParkingDutyMarshal:
+    id: "!Text" # dashboard person id
+    name: "!Text"
+    phone: "Maybe !Text"
+
+  ParkingDutyZone:
+    id: Id TicketService
+    name: "!Text"
+
+  ParkingDutyOptions:
+    marshals: "[ParkingDutyMarshal]"
+    zones: "[ParkingDutyZone]"
+
+  ParkingDuty:
+    id: Id DashboardAlert
+    placeId: Id TicketPlace
+    serviceId: Id TicketService
+    zoneName: "!Text"
+    marshalId: "!Text"
+    marshalName: "Maybe !Text"
+    marshalPhone: "Maybe !Text"
+    shiftStart: UTCTime
+    shiftEnd: UTCTime
+    attendance: ParkingDutyAttendance
+    checkInAt: Maybe UTCTime
+    checkInLocation: Maybe LatLong
+    checkInMediaFileId: Maybe (Id MediaFile)
+    checkOutAt: Maybe UTCTime
+    assignedBy: "!Text" # dashboard person id of the manager who allocated it
+    createdAt: UTCTime
+
   TowingManageAction:
     enum: "Accept,Assign,Cancel,Pay,Release"
     derive: "HttpInstance"
@@ -753,8 +918,8 @@ types:
     derive: "'HideSecrets"
 
   TowingAgencyView:
-    id: Text
-    name: Text
+    id: "!Text"
+    name: "!Text"
     coversPlace: Bool # holds this cluster, or all clusters, explicitly
     unrestricted: Bool # has no cluster assignment at all, so the dashboard lets it work in any cluster
 
@@ -763,19 +928,19 @@ types:
 
   TowingSummary:
     id: Id VehicleRecovery
-    vehicleNumber: Text
-    vehicleType: Maybe Text
+    vehicleNumber: "!Text"
+    vehicleType: "Maybe !Text"
     status: RecoveryStatus
-    agencyId: Maybe Text
-    agentId: Maybe Text
-    truckRegistration: Maybe Text
-    destinationName: Maybe Text
+    agencyId: "Maybe !Text"
+    agentId: "Maybe !Text"
+    truckRegistration: "Maybe !Text"
+    destinationName: "Maybe !Text"
     totalFee: HighPrecMoney
     paymentStatus: RecoveryPaymentStatus
     createdAt: UTCTime
     deliveredAt: Maybe UTCTime
-    ticketPlaceId: Maybe Text
-    placeName: Maybe Text # filled in lists only; a towing role may not read places
+    ticketPlaceId: "Maybe !Text"
+    placeName: "Maybe !Text" # filled in lists only; a towing role may not read places
 
   TowingListResp:
     requests: "[TowingSummary]"
@@ -783,9 +948,9 @@ types:
     agents: Maybe [TowingAgentView] # only for an agency that asked withAgents
 
   TowingAgentView:
-    id: Text # the agent's dashboard person id, what Assign takes
-    name: Text
-    phone: Text
+    id: "!Text" # the agent's dashboard person id, what Assign takes
+    name: "!Text"
+    phone: "!Text"
 
   TowingResp:
     request: TowingSummary
@@ -799,18 +964,18 @@ types:
     photosAdded: Int
 
   TowingPhotoView:
-    stage: Text
-    mediaFileId: Text
-    url: Maybe Text
-    content: Maybe Text # base64, as for the violation photos; Nothing when the photo can't be read
-    caption: Maybe Text
+    stage: "!Text"
+    mediaFileId: "!Text"
+    url: "Maybe !Text"
+    content: "Maybe !Text" # base64, as for the violation photos; Nothing when the photo can't be read
+    caption: "Maybe !Text"
     lat: Maybe Double
     lon: Maybe Double
-    capturedBy: Text
+    capturedBy: "!Text"
     capturedAt: UTCTime
 
   TowingTimelineEntry:
-    label: Text
+    label: "!Text"
     time: UTCTime
 
   TowingFeeView:
@@ -822,19 +987,19 @@ types:
 
   TowingPaymentView:
     status: RecoveryPaymentStatus
-    paymentOrderId: Maybe Text
-    cashReceivedBy: Maybe Text
+    paymentOrderId: "Maybe !Text"
+    cashReceivedBy: "Maybe !Text"
     cashReceivedAt: Maybe UTCTime
-    receiptNumber: Maybe Text
-    waivedBy: Maybe Text
-    waiveReason: Maybe Text
+    receiptNumber: "Maybe !Text"
+    waivedBy: "Maybe !Text"
+    waiveReason: "Maybe !Text"
 
   TowingReleaseView:
-    name: Text
-    idType: Maybe Text
-    relation: Maybe Text
-    phone: Maybe Text # masked to the last 4 characters
-    idNumber: Maybe Text # masked to the last 4 characters
+    name: "!Text"
+    idType: "Maybe !Text"
+    relation: "Maybe !Text"
+    phone: "Maybe !Text" # masked to the last 4 characters
+    idNumber: "Maybe !Text" # masked to the last 4 characters
 
   TowingDetail:
     request: TowingSummary
@@ -842,8 +1007,8 @@ types:
     pickupLon: Maybe Double
     destinationLat: Maybe Double
     destinationLon: Maybe Double
-    assignedBy: Maybe Text
-    cancelReason: Maybe Text
+    assignedBy: "Maybe !Text"
+    cancelReason: "Maybe !Text"
     fee: TowingFeeView
     payment: TowingPaymentView
     photoViews: "[TowingPhotoView]"
@@ -853,24 +1018,24 @@ types:
 
   TicketServiceOccupancyResp:
     serviceId: Id TicketService
-    name: Text
+    name: "!Text"
     vehicleTypes: "[TicketCategoryOccupancy]"
     stays: "[TicketServiceStay]" # time windows covering now
 
   TicketCategoryOccupancy:
     categoryId: Id ServiceCategory
-    name: Text
+    name: "!Text"
     capacity: Maybe Int
     occupiedNow: Int # paid stays covering now
     heldUnpaid: Int # unpaid bookings still inside their hold
     businessHourId: Id BusinessHour # with categoryId and peopleCategoryId: what a directBook request needs
     peopleCategoryId: Id ServicePeopleCategory
-    vehicleType: Maybe Text # a bay's vehicle type in a slot-level zone (name is then the bay); otherwise the name
+    vehicleType: "Maybe !Text" # a bay's vehicle type in a slot-level zone (name is then the bay); otherwise the name
 
   TicketServiceStay:
     bookingServiceId: Id TicketBookingService # the original booking
     categoryId: Maybe (Id ServiceCategory)
-    vehicleNumber: Text
+    vehicleNumber: "!Text"
     startTime: UTCTime
     endTime: UTCTime # includes paid extensions
     amountPaid: HighPrecMoney
@@ -879,7 +1044,7 @@ types:
 
   TicketServiceRevenue:
     serviceId: Id TicketService
-    name: Text
+    name: "!Text"
     placeId: Id TicketPlace
     paidBookings: Int # original bookings
     paidExtensions: Int
@@ -901,32 +1066,32 @@ types:
     - otp: Text
   TicketDashboardRegisterResp:
     - success: Bool
-    - message: Maybe Text
-    - id: Maybe Text
+    - message: "Maybe !Text"
+    - id: "Maybe !Text"
   TicketDashboardLoginReq:
     - mobileNumber: Text
     - mobileCountryCode: Text
     - otp: Maybe Text
   TicketDashboardLoginResp:
-    - authToken: Maybe Text
+    - authToken: "Maybe !Text"
   TicketDashboardAgreementTemplateResp:
-    - template: Text
+    - template: "!Text"
   TicketDashboardUserInfo:
-    - firstName: Maybe Text
-    - lastName: Maybe Text
+    - firstName: "Maybe !Text"
+    - lastName: "Maybe !Text"
     - role: RequestorRole
-    - registeredNumber: Text
-    - agreementLetter: Maybe Text
-    - bankAccountNumber: Maybe Text
+    - registeredNumber: "!Text"
+    - agreementLetter: "Maybe !Text"
+    - bankAccountNumber: "Maybe !Text"
     - bankAccountType: Maybe BankAccountType
-    - bankBeneficiaryName: Maybe Text
-    - bankIfsc: Maybe Text
+    - bankBeneficiaryName: "Maybe !Text"
+    - bankIfsc: "Maybe !Text"
     - contactDetails: Maybe ContactDetails
-    - docCancelledCheque: Maybe Text
-    - docPan: Maybe Text
-    - gstin: Maybe Text
-    - orgAddress: Maybe Text
-    - orgName: Maybe Text
-    - pan: Maybe Text
-    - state: Maybe Text
+    - docCancelledCheque: "Maybe !Text"
+    - docPan: "Maybe !Text"
+    - gstin: "Maybe !Text"
+    - orgAddress: "Maybe !Text"
+    - orgName: "Maybe !Text"
+    - pan: "Maybe !Text"
+    - state: "Maybe !Text"
 
