@@ -17,6 +17,7 @@ import Kernel.Utils.Common
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as Fields
+import qualified Lib.Payment.Payout.Alert as PayoutAlert
 import Lib.Payment.Payout.Bulk.Schedule (firstCheckAt)
 import Lib.Payment.Payout.Bulk.Transaction (recordBulkTransactions)
 import Lib.Payment.Payout.Bulk.Types
@@ -126,6 +127,9 @@ submitBatch h partner rail executionDate batch items = do
       logError $ "HDFC CBX refused batch " <> batchId.getId <> ": " <> code <> " " <> reason
       QPayoutBatchExtra.updateSubmittedAt now batchId
       QPayoutBatch.updateFailure DPayoutBatch.MANUAL_REVIEW_REQUIRED (Just (batchRejectedPrefix <> "; money still held: " <> reason)) (Just code) (Just answeredAt) Nothing batchId
+      -- The orders keep their status until a person decides, so no status change counts this refusal.
+      forM_ orders $ \order ->
+        PayoutAlert.reportPayoutFailure PayoutAlert.CreateRejected (PayoutAlert.orderLabel order) (Just code) order.orderId
     -- Neither accepted nor refused, so it proves nothing and money stays held for a person. Not worded
     -- as a rejection: release-hold treats a rejected batch as never taken, and this one may have been.
     Right (Payout.BulkUnrecognisedAck code reason) -> do

@@ -51,6 +51,7 @@ library
       Lib.Finance.Ledger.Interface
       Lib.Finance.Ledger.PayoutSettlement
       Lib.Finance.Ledger.Service
+      Lib.Finance.PayoutSettingAlert
       Lib.Finance.Reconciliation.Job
       Lib.Finance.Reconciliation.Recipe
       Lib.Finance.Reconciliation.Runner

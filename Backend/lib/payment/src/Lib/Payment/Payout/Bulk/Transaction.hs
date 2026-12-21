@@ -16,6 +16,7 @@ import Kernel.Utils.Common
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutTransaction as DPayoutTransaction
+import qualified Lib.Payment.Payout.Alert as PayoutAlert
 import Lib.Payment.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutTransaction as QPayoutTransaction
@@ -70,6 +71,7 @@ updateBulkOrderOutcome ::
   m ()
 updateBulkOrderOutcome status transferStatus settlementRef settlementRefType responseCode responseMessage order = do
   QPayoutOrder.updateBulkSettled status transferStatus settlementRef settlementRefType responseCode responseMessage order.id
+  PayoutAlert.reportPayoutStatusChange (PayoutAlert.orderLabel order) responseCode order.orderId order.status status
   whenJust order.shortId $ \shortId -> do
     res <-
       withTryCatch "updateBulkOrderOutcome:transaction" $

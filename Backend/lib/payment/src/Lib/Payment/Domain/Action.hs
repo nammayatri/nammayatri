@@ -135,6 +135,7 @@ import Lib.Payment.Domain.Types.Refunds (Refunds (..))
 import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, paymentSupportReferences)
 import qualified Lib.Payment.Offer.Counters as Counters
 import Lib.Payment.PGFee (PGFeeConfig (..), PGFeeResult (..), PGFeeType (..), recordPGFeeLedgerEntries)
+import qualified Lib.Payment.Payout.Alert as PayoutAlert
 import qualified Lib.Payment.Payout.RequestStatus as RequestStatus
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQTransaction
@@ -2958,7 +2959,15 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
     Nothing -> do
       payoutOrder <- buildInitialPayoutOrder createPayoutServiceReq
       QPayoutOrder.create payoutOrder
-      createPayoutOrderResp <- createPayoutOrderCall createPayoutServiceReq -- api call
+      let alertLabel = PayoutAlert.payoutLabel merchantId.getId (getId <$> mbMerchantOpCityId) mbEntityName
+      PayoutAlert.reportPayoutAttempt alertLabel
+      createPayoutOrderResp <-
+        try (createPayoutOrderCall createPayoutServiceReq) >>= \case
+          -- api call
+          Left (err :: SomeException) -> do
+            PayoutAlert.reportPayoutCallError alertLabel createPayoutServiceReq.orderId err
+            throwM err
+          Right resp -> pure resp
       -- Record PG fee ledger entries if configured
       mbFeeResult <- case mbPGFeeConfig of
         Just feeConfig -> do
@@ -2969,6 +2978,12 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
             Left _err -> pure Nothing
         Nothing -> pure Nothing
       let txn = listToMaybe <$> sortBy (comparing (.updatedAt)) =<< ((.transactions) =<< listToMaybe =<< createPayoutOrderResp.fulfillments)
+      -- A webhook can land while the call is in flight; read the status first so it is not counted twice.
+      -- The partner already has the payout here, so a failed read must not throw: a caller could send it
+      -- again. Only the count is skipped.
+      mbStatusBeforeAnswer <-
+        withTryCatch "createPayoutService:statusBeforeAnswer" (QPayoutOrder.findByOrderId createPayoutServiceReq.orderId)
+          <&> either (const Nothing) (Just . maybe Payout.INITIATED (.status))
       QPayoutOrder.updatePostCreateFieldsSafely
         createPayoutServiceReq.orderId
         createPayoutOrderResp.status
@@ -2981,6 +2996,9 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
         createPayoutOrderResp.transferStatus
         createPayoutOrderResp.transferId
         (Just createPayoutServiceReq.transferAmount)
+      -- The partner can answer the create call with a final status already.
+      whenJust mbStatusBeforeAnswer $ \statusBeforeAnswer ->
+        PayoutAlert.reportPayoutStatusChange alertLabel ((.responseCode) =<< txn) createPayoutServiceReq.orderId statusBeforeAnswer createPayoutOrderResp.status
       latestPayoutOrder <- QPayoutOrder.findByOrderId createPayoutServiceReq.orderId
       forM_ latestPayoutOrder $ \order ->
         void $ withTryCatch "afterPayoutOrderCreated" (afterPayoutOrderCreated order)
@@ -3077,6 +3095,9 @@ payoutStatusUpdates orderId statusResp = do
   let mbFulfillment = listToMaybe =<< fulfillments
       txns = (.transactions) =<< mbFulfillment
       mbTxn = listToMaybe <$> sortBy (comparing (.updatedAt)) =<< txns
+  -- order was read before the update, so order.status is the old status. Counted before the
+  -- writes below, so a failure there does not lose the count.
+  PayoutAlert.reportPayoutStatusChange (PayoutAlert.orderLabel order) ((.responseCode) =<< mbTxn) orderId order.status statusResp.status
   QPayoutOrder.updatePayoutOrderTxnRespInfo ((.responseCode) =<< mbTxn) ((.responseMessage) =<< mbTxn) orderId
   updatePayoutRequestStatusFromOrder order statusResp.status
   whenJust mbTxn $ \JuspayPayout.Transaction {amount = amount_txn, ..} -> do

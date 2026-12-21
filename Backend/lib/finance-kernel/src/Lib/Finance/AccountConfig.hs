@@ -33,10 +33,11 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id (Id)
 import Kernel.Utils.Common
-import Lib.Finance.Domain.Types.Account (Account, AccountType, CounterpartyType)
+import Lib.Finance.Domain.Types.Account (Account, AccountType (Liability), CounterpartyType (DRIVER, FLEET_OWNER, RIDER))
 import qualified Lib.Finance.Domain.Types.Account as Fields
 import Lib.Finance.Domain.Types.FinanceAccountConfig (CutoffSpec (..), FeeSpec, FinanceAccountConfig)
 import qualified Lib.Finance.Domain.Types.FinanceAccountConfig as Fields
+import Lib.Finance.PayoutSettingAlert (reportPayoutSetting)
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.FinanceAccountConfig as QFAC
 
@@ -126,7 +127,15 @@ cacheTtlSeconds = 600
 getAccountConfig :: (BeamFlow.BeamFlow m r) => AccountClass -> m ResolvedAccountConfig
 getAccountConfig cls = do
   rows <- getMerchantRows cls.merchantId
-  pure $ maybe defaultAccountConfig toResolved (resolveRow cls rows)
+  let mbRow = resolveRow cls rows
+  whenJust payoutOwner $ \owner ->
+    reportPayoutSetting "finance_account_config" cls.merchantOperatingCityId (show owner) (maybeToList ((.transferOutEnabled) <$> mbRow))
+  pure $ maybe defaultAccountConfig toResolved mbRow
+  where
+    -- only the wallets that payouts leave from; other account classes have no row on purpose
+    payoutOwner = case cls.counterpartyType of
+      Just owner | cls.accountType == Liability, isNothing cls.subLedger, owner `elem` [DRIVER, FLEET_OWNER, RIDER] -> Just owner
+      _ -> Nothing
 
 getAccountConfigForAccount :: (BeamFlow.BeamFlow m r) => Text -> Account -> m ResolvedAccountConfig
 getAccountConfigForAccount merchantOperatingCityId = getAccountConfig . classOfAccount merchantOperatingCityId

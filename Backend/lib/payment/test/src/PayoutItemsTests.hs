@@ -10,6 +10,7 @@ import Kernel.Types.Id (Id (..), ShortId (..))
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPO
 import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
 import Lib.Payment.Payout.PayoutItems (toPayoutItem)
+import qualified Lib.Payment.Payout.PayoutItems as PayoutItems (PayoutItem (..))
 import Test.Tasty
 import Test.Tasty.HUnit
 
