@@ -573,16 +573,21 @@ rideAssignedReqHandler req = do
   withSeatRideLock booking bppRideId $ do
     mbRide <- listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
     case mbRide of
-      Just ride -> do
-        QERIDE.updateStatus ride.id rideStatus
-        QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
-        -- a real driver is assigned: close any silent reallocation window for this rider
-        SilentRealloc.clearSilentReallocation booking.riderId
-        unless isInitiatedByCronJob $ do
-          Notify.notifyOnRideAssigned booking ride
-          when req.isDriverBirthDay $
-            Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
-        withLongRetry $ CallBPP.callTrack booking ride
+      -- a shared-route seat that already holds this assignment: a repeat of the run's callback that passed the seat filter
+      -- before the first one made the ride (the filter reads outside this lock). Only the activation moves the ride on.
+      Just ride
+        | Trip.hasSharedRouteTrip booking.tripCategory && not (ride.status == DRide.UPCOMING && rideStatus == DRide.NEW) ->
+          logInfo $ "seat " <> booking.id.getId <> " already has ride " <> ride.id.getId <> " (" <> show ride.status <> "), repeat of assignment ignored"
+        | otherwise -> do
+          QERIDE.updateStatus ride.id rideStatus
+          QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
+          -- a real driver is assigned: close any silent reallocation window for this rider
+          SilentRealloc.clearSilentReallocation booking.riderId
+          unless isInitiatedByCronJob $ do
+            Notify.notifyOnRideAssigned booking ride
+            when req.isDriverBirthDay $
+              Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
+          withLongRetry $ CallBPP.callTrack booking ride
       Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
   where
     withSeatRideLock booking bppRideId' action
