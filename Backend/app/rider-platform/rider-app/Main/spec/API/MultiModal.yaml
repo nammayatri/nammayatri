@@ -1,4 +1,5 @@
 imports:
+  Day: Data.Time
   FeedbackAnswer: Domain.Types.FeedbackForm
   PurchasedPassPayment: Domain.Types.PurchasedPassPayment
   Int64: Data.Int
@@ -472,6 +473,7 @@ types:
     effectiveStops: Maybe EffectiveStops
     alternateRouteCodes: "Maybe [Text]"
     pickEnabled: Maybe Bool
+    availableDates: Maybe [Day]
 
   RouteCodesWithLeg:
     legOrder: Int
@@ -489,6 +491,8 @@ types:
     latLong: Maybe LatLong
     timestamp: Maybe UTCTime
     serviceTier: Maybe ServiceTierType
+    selectedDates: Maybe [Day]
+    includeZeroAvailableSeats: Maybe Bool
     derive: "Show"
 
   AvailableRoute:
