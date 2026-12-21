@@ -14,43 +14,31 @@ import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.DriverOnlineTime as SDOT
-import qualified SharedLogic.IncentiveJourney as SIJ
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Tools.Error
 
--- | Only live writer of campaign onlineMinutes. Today: incremental CH fetch(es) in ≤1-day
--- windows (pings since the driver's last fetched ping) → response totals; campaign ij:bm/stats
--- sync is forked with the new intervals (no second CH). The ping watermark advances only after
--- that sync succeeds. Rate-limited.
+-- | ClickHouse online-time totals for Saarthi. Does not write campaign onlineMinutes:
+-- those come from LTS via POST /driver/onlineHours. Mixing the two interval shapes
+-- in one period set would count the same minutes twice. The ping watermark still
+-- advances inside the refresh after today's totals are cached.
 postDriverOnlineTimeRefresh ::
   (Maybe (Id DP.Person), Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Common.RefreshDriverOnlineTimeReq ->
   Environment.Flow Common.RefreshDriverOnlineTimeResp
-postDriverOnlineTimeRefresh (mbPersonId, merchantId, merchantOpCityId) req = do
+postDriverOnlineTimeRefresh (mbPersonId, _merchantId, merchantOpCityId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found in token")
   checkSlidingWindowLimitWithOptions (refreshHitsKey personId) refreshRateLimitOptions
   transporterConfig <-
     getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
-  (day, res, mbCampaignSlice, isToday) <-
+  (day, res, _mbCampaignSlice, _isToday) <-
     SDOT.refreshDriverOnlineTimeWithIntervals
       personId
       req.date
       req.maxGapSeconds
       transporterConfig.timeDiffFromUtc
       now
-  whenJust mbCampaignSlice $ \(intervals, mbWatermark) ->
-    when (isToday && not (null intervals)) $
-      fork "IncentiveJourney:syncTodayPingOnlineMinutes" $
-        SIJ.syncTodayPingOnlineMinutesToCampaign
-          personId
-          merchantId
-          merchantOpCityId
-          transporterConfig
-          Nothing
-          intervals
-          mbWatermark
   pure $ toResp day res
 
 toResp :: Time.Day -> SDOT.OnlineTimeResult -> Common.RefreshDriverOnlineTimeResp

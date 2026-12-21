@@ -283,6 +283,9 @@ validateMilestoneCondition ::
   BeamFlow m r => DIJM.IncentiveJourneyMilestone -> m ()
 validateMilestoneCondition milestone = do
   validateArea milestone.areaType milestone.specialLocationIds
+  -- LTS credits online seconds per local hour and places them at the top of that hour.
+  unless (IJ.timeBoundsHourAligned milestone.timeBounds) $
+    throwError (InvalidRequest "Milestone timeBounds must start and end on an hour boundary (LTS online hours are per hour)")
   when (milestone.conditionType == DIJM.JSONLogic) $
     case Evaluation.evaluationLogic milestone.evaluation of
       Nothing ->
@@ -736,7 +739,8 @@ putIncentiveJourneyCohortJourneyUpdate handle merchantShortId opCity req = do
   cjm <- QCJMExtra.findCohortJourneyMappingById cjmId >>= fromMaybeM (InvalidRequest "Cohort journey mapping not found")
   unless (cjm.merchantId == ID.cast merchant.id && cjm.merchantOperatingCityId == ID.cast merchantOpCityId) $
     throwError (InvalidRequest "Cohort journey mapping does not belong to this merchant/city")
-  void $ QJourney.findById cjm.journeyId >>= fromMaybeM (InvalidRequest "Incentive journey not found")
+  journey <- QJourney.findById cjm.journeyId >>= fromMaybeM (InvalidRequest "Incentive journey not found")
+  Core.assertCjmUpdateAllowed handle cjm journey
   let clearPeriodDays = req.clearPeriodDays == Just True
       clearMaxWaiveOffCount = req.clearMaxWaiveOffCount == Just True
       clearStreakEndReward = req.clearStreakEndReward == Just True
