@@ -150,6 +150,7 @@ data FleetType
   | NORMAL_FLEET
   | BUSINESS_FLEET
   | NORMAL_PRIVATE_VEHICLE_FLEET
+  | DRIVER_PAID_FLEET
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

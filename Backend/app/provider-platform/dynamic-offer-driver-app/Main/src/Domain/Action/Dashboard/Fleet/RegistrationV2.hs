@@ -83,6 +83,7 @@ import qualified Storage.Queries.DriverLicense as QDL
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import Storage.Queries.DriverReferral as QDR
 import qualified Storage.Queries.DriverStats as QDriverStats
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDAExtra
 import qualified Storage.Queries.FleetOperatorAssociation as QFOA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QP
@@ -180,6 +181,7 @@ fleetOwnerRegister merchantShortId opCity mbRequestorId req = do
   let newRole = case req.fleetType of
         Just Common.BUSINESS_FLEET -> DP.FLEET_BUSINESS
         Just Common.NORMAL_FLEET -> DP.FLEET_OWNER
+        Just Common.DRIVER_PAID_FLEET -> DP.FLEET_OWNER
         _ -> person.role
   let emailChanged = (SSL.normalizeEmail <$> updEmail) /= (SSL.normalizeEmail <$> person.email)
       updPerson =
@@ -307,6 +309,17 @@ enableFleetIfPossible fleetOwnerId adminApprovalRequired mbfleetType merchantOpe
                 pure True
               _ -> pure False
           | otherwise -> pure False
+        Just FOI.DRIVER_PAID_FLEET
+          | panValid && aadhaarValid -> do
+            mbFleetOwnerInfo <- QFOI.findByPrimaryKey fleetOwnerId
+            let wasDisabled = maybe True (\foi -> maybe (not foi.enabled) (const True) foi.disabledReasonFlag) mbFleetOwnerInfo
+            mbEnabled <- enableFleetOwnerOnDocsValid fleetOwnerId
+            case mbEnabled of
+              Just True -> do
+                when wasDisabled $ sendFleetOnboardingSms fleetOwnerId merchantOperatingCityId
+                pure True
+              _ -> pure False
+          | otherwise -> pure False
         Just FOI.BUSINESS_FLEET
           | panValid && aadhaarValid && gstValid -> do
             mbFleetOwnerInfo <- QFOI.findByPrimaryKey fleetOwnerId
@@ -335,6 +348,7 @@ castFleetType = \case
   Common.NORMAL_FLEET -> FOI.NORMAL_FLEET
   Common.BUSINESS_FLEET -> FOI.BUSINESS_FLEET
   Common.NORMAL_PRIVATE_VEHICLE_FLEET -> FOI.NORMAL_PRIVATE_VEHICLE_FLEET
+  Common.DRIVER_PAID_FLEET -> FOI.DRIVER_PAID_FLEET
 
 castRoleToFleetType :: DP.Role -> Maybe FOI.FleetType
 castRoleToFleetType = \case
@@ -348,6 +362,7 @@ castFleetTypeToRole = \case
   FOI.BUSINESS_FLEET -> DP.FLEET_BUSINESS
   FOI.RENTAL_FLEET -> DP.FLEET_OWNER
   FOI.NORMAL_PRIVATE_VEHICLE_FLEET -> DP.FLEET_OWNER
+  FOI.DRIVER_PAID_FLEET -> DP.FLEET_OWNER
 
 castFleetTypeToDomain :: FOI.FleetType -> Common.FleetType
 castFleetTypeToDomain = \case
@@ -355,6 +370,7 @@ castFleetTypeToDomain = \case
   FOI.NORMAL_FLEET -> Common.NORMAL_FLEET
   FOI.BUSINESS_FLEET -> Common.BUSINESS_FLEET
   FOI.NORMAL_PRIVATE_VEHICLE_FLEET -> Common.NORMAL_PRIVATE_VEHICLE_FLEET
+  FOI.DRIVER_PAID_FLEET -> Common.DRIVER_PAID_FLEET
 
 getOperatorIdFromReferralCode :: Maybe Text -> Flow (Maybe Text)
 getOperatorIdFromReferralCode Nothing = return Nothing
@@ -547,8 +563,9 @@ updateFleetOwnerInfo fleetOwnerInfo Common.FleetOwnerRegisterReqV2 {..} = do
           }
   void $ QFOI.updateByPrimaryKey updFleetOwnerInfo -- this update will backfill encrypted docs numbers
   -- Keep person.role in sync with fleet_type so role-based config lookups don't drift.
-  when (newFleetType /= fleetOwnerInfo.fleetType) $
+  when (newFleetType /= fleetOwnerInfo.fleetType) $ do
     QP.updatePersonRole fleetOwnerInfo.fleetOwnerPersonId (castFleetTypeToRole newFleetType)
+    fork "resyncFleetDriversToLTS" $ QFDAExtra.resyncFleetDriversToLTS fleetOwnerInfo.fleetOwnerPersonId
 
 mkFleetOwnerVerifyReq ::
   ShortId DMerchant.Merchant ->

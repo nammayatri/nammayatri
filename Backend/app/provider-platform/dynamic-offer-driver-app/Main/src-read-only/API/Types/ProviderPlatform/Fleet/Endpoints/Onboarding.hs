@@ -308,6 +308,7 @@ data Role
   | BUSINESS_FLEET
   | RENTAL_FLEET
   | NORMAL_PRIVATE_VEHICLE_FLEET
+  | DRIVER_PAID_FLEET
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 

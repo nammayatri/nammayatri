@@ -156,6 +156,7 @@ getOnboardingFleetTypes merchantShortId opCity mbDashboardLanguage = do
       DFO.RENTAL_FLEET -> ("Rental Fleet", "The fleet owns commercial vehicles and rents them to drivers who each run their own company. Rides are driven and invoiced under the driver's company, so each driver submits personal and company documents. The fleet provides the vehicles and their documents.")
       DFO.BUSINESS_FLEET -> ("Business Fleet", "The fleet is a company that owns commercial vehicles and has drivers drive them for it. Rides are invoiced under the fleet's company, so the fleet submits its company, tax and bank documents along with the vehicle documents. Drivers submit only personal documents.")
       DFO.NORMAL_FLEET -> ("Fleet", "The fleet owns commercial vehicles and assigns drivers to them. No company is involved, so rides are not invoiced under a company. The fleet submits the vehicle documents and drivers submit only personal documents.")
+      DFO.DRIVER_PAID_FLEET -> ("Driver-paid Fleet", "The fleet manages commercial vehicles that its drivers own and assigns drivers to them. Each driver receives their own ride money, so rides, payouts and invoices are under the driver. The fleet submits the vehicle documents and drivers submit only personal documents.")
       DFO.NORMAL_PRIVATE_VEHICLE_FLEET -> ("Private Vehicle Fleet", "The fleet owns private (non-commercial) vehicles and assigns drivers to them. No company is involved, so rides are not invoiced under a company. The fleet submits the vehicle documents and drivers submit only personal documents.")
 
 castOnboardingFlowAPIEntity :: Onboarding.OnboardingFlowAPIEntity -> CommonOnboarding.OnboardingFlowAPIEntity
@@ -167,6 +168,7 @@ castFleetRoleToPersonRole = \case
   CommonOnboarding.BUSINESS_FLEET -> FLEET_BUSINESS
   CommonOnboarding.RENTAL_FLEET -> FLEET_OWNER
   CommonOnboarding.NORMAL_PRIVATE_VEHICLE_FLEET -> FLEET_OWNER
+  CommonOnboarding.DRIVER_PAID_FLEET -> FLEET_OWNER
 
 castFleetRoleToFleetType :: CommonOnboarding.Role -> DFO.FleetType
 castFleetRoleToFleetType = \case
@@ -174,6 +176,7 @@ castFleetRoleToFleetType = \case
   CommonOnboarding.BUSINESS_FLEET -> DFO.BUSINESS_FLEET
   CommonOnboarding.RENTAL_FLEET -> DFO.RENTAL_FLEET
   CommonOnboarding.NORMAL_PRIVATE_VEHICLE_FLEET -> DFO.NORMAL_PRIVATE_VEHICLE_FLEET
+  CommonOnboarding.DRIVER_PAID_FLEET -> DFO.DRIVER_PAID_FLEET
 
 filterByStage ::
   Maybe OnboardingExtra.DocumentOnboardingStage ->
