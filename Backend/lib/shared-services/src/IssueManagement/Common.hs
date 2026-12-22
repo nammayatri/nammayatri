@@ -336,6 +336,8 @@ data MerchantConfig = MerchantConfig
     dashboardMediaFileUrlPattern :: Maybe Text,
     kaptureDisposition :: Text,
     kaptureQueue :: Text,
+    kaptureQueueForIgm :: Maybe Text,
+    kaptureQueueForSos :: Maybe Text,
     counterPartyUrl :: BaseUrl,
     counterPartyApiKey :: Text,
     sensitiveWords :: Maybe [Text],

@@ -1202,12 +1202,15 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       -- the dashboard ride-info link is appended after as an operator
       -- convenience for Zendesk/Kapture bodies.
       riderMediaFileUrls <- traverse (mediaFileToTicketUri iHandle) riderUploadedMediaFiles
+      let resolvedQueue = case becknIssueId of
+            Just _ -> fromMaybe merchantCfg.kaptureQueue merchantCfg.kaptureQueueForIgm
+            Nothing -> fromMaybe merchantCfg.kaptureQueue merchantCfg.kaptureQueueForSos
       return $
         TIT.CreateTicketReq
           { category = categoryText,
             subCategory = ((.option) <$> mbSubCategoryOption) <|> subCategoryName,
             disposition = merchantCfg.kaptureDisposition,
-            queue = merchantCfg.kaptureQueue,
+            queue = resolvedQueue,
             issueId = Just issue.id.getId,
             issueDescription = description,
             mediaFiles = Just (riderMediaFileUrls <> dashboardMediaFileUrls),
