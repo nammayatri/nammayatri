@@ -903,7 +903,8 @@ getOrCreateScheduledBookingIssueReport booking =
               categoryName = Nothing,
               subCategoryName = Nothing,
               botLabel = Nothing,
-              triggerNotification = Nothing
+              triggerNotification = Nothing,
+              bookingId = Nothing
             }
           AUI.driverIssueHandle
           Issue.DRIVER

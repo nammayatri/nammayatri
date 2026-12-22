@@ -1,13 +1,11 @@
 module Domain.Action.UI.XyneWebhook (postXyneWebhook, postXyneBearerWebhook, getXyneIssues) where
 
 import qualified Domain.Action.Dashboard.IssueManagement.Issue as DDIM
-import qualified Domain.Types.MerchantServiceConfig as DMSC
 import Environment
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Common as Common
 import qualified IssueManagement.Domain.Action.UI.XyneWebhook as XyneShared
 import Kernel.External.Encryption (decrypt)
-import qualified Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Ticket.XyneSpaces.Config as Xyne
 import qualified Kernel.External.Ticket.XyneSpaces.Types as XyneTypes
 import Kernel.External.Ticket.XyneSpaces.Webhook (RawByteString)
@@ -15,14 +13,13 @@ import Kernel.Types.APISuccess (APISuccess)
 import Kernel.Types.Error
 import qualified Kernel.Types.Id as KId
 import Kernel.Utils.Common
-import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import qualified Storage.Queries.Merchant as QM
 import qualified Storage.Queries.MerchantOperatingCity as QMOC
 import qualified Tools.Fields as Fields
+import qualified Tools.Ticket as TT
 
 postXyneWebhook :: Maybe Text -> Maybe Text -> RawByteString -> Flow XyneShared.XyneWebhookAck
 postXyneWebhook mbMocId mbSig rawBody = do
@@ -77,16 +74,7 @@ lookupXyneCfgMaybe ::
   KId.Id Common.Merchant ->
   KId.Id Common.MerchantOperatingCity ->
   Flow (Maybe Xyne.XyneSpacesCfg)
-lookupXyneCfgMaybe merchantIdCommon mocIdCommon = do
-  let merchantId = KId.cast merchantIdCommon
-      mocId = KId.cast mocIdCommon
-  mbMsc <-
-    getOneConfig
-      (MerchantServiceConfigDimensions {merchantOperatingCityId = mocId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.IssueTicketService Ticket.XyneSpaces)})
-      Nothing
-  pure $ case mbMsc <&> (.serviceConfig) of
-    Just (DMSC.IssueTicketServiceConfig (Ticket.XyneSpacesConfig cfg)) -> Just cfg
-    _ -> Nothing
+lookupXyneCfgMaybe merchantIdCommon mocIdCommon = TT.lookupXyneSpacesCfg (KId.cast merchantIdCommon) (KId.cast mocIdCommon)
 
 lookupXyneCfg ::
   KId.Id Common.Merchant ->
