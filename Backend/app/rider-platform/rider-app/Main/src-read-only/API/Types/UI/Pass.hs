@@ -58,11 +58,22 @@ data FrfsOverrideConfigAPIEntity = FrfsOverrideConfigAPIEntity
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data OnePassAPIEntity = OnePassAPIEntity
+  { applicableVehicleTypes :: [BecknV2.FRFS.Enums.VehicleCategory],
+    availablePoints :: Kernel.Types.Common.HighPrecMoney,
+    grantedPoints :: Kernel.Types.Common.HighPrecMoney,
+    maxFarePerTicket :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
+    maxTicketsPerBooking :: Data.Maybe.Maybe Kernel.Prelude.Int
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PassAPIEntity = PassAPIEntity
   { amount :: Kernel.Types.Common.HighPrecMoney,
     autoApply :: Kernel.Prelude.Bool,
     benefit :: Data.Maybe.Maybe Domain.Types.Pass.Benefit,
     benefitDescription :: Domain.Types.TranslationKey.TranslatedText,
+    bonusPercentage :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     code :: Data.Text.Text,
     dayCountRecommendations :: Data.Maybe.Maybe [Kernel.Prelude.Int],
     description :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
@@ -91,6 +102,7 @@ data PassAPIEntity = PassAPIEntity
     tags :: Data.Maybe.Maybe [PassTagAPIEntity],
     termsUrl :: Data.Maybe.Maybe Data.Text.Text,
     timeOverlappingFrfsBookingsLimit :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    topUpRecommendations :: Data.Maybe.Maybe [Kernel.Types.Common.HighPrecMoney],
     vehicleServiceTierType :: [BecknV2.FRFS.Enums.ServiceTierType],
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
     verificationStatus :: Data.Maybe.Maybe Domain.Types.PassDetails.VerificationStatus
@@ -144,6 +156,7 @@ data PassSelectReq = PassSelectReq
     roundTrip :: Data.Maybe.Maybe Kernel.Prelude.Bool,
     sourceStopCode :: Data.Maybe.Maybe Data.Text.Text,
     startDate :: Data.Time.Day,
+    topUpAmount :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     tripCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
     validityDays :: Data.Maybe.Maybe Kernel.Prelude.Int
   }
@@ -208,6 +221,7 @@ data PurchasedPassAPIEntity = PurchasedPassAPIEntity
     isPreferredSourceAndDestinationSet :: Kernel.Prelude.Bool,
     lastVerifiedVehicleNumber :: Data.Maybe.Maybe Data.Text.Text,
     maxPhotoChangeConfigCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    onePass :: Data.Maybe.Maybe OnePassAPIEntity,
     overlappingPasses :: [PurchasedPassTransactionAPIEntity],
     passEntity :: PassDetailsAPIEntity,
     passNumber :: Data.Text.Text,

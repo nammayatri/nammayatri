@@ -214,7 +214,8 @@ data FRFSJourneyRouteAPI = FRFSJourneyRouteAPI {legs :: [FRFSRouteLegAPI]}
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data FRFSPassInstantBookReq = FRFSPassInstantBookReq
-  { destinationStopCode :: Data.Text.Text,
+  { crisSdkResponse :: Data.Maybe.Maybe CrisSdkResponse,
+    destinationStopCode :: Data.Text.Text,
     platformType :: Data.Maybe.Maybe Domain.Types.IntegratedBPPConfig.PlatformType,
     purchasedPassPaymentId :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment,
     quantity :: Data.Maybe.Maybe Kernel.Prelude.Int,
@@ -223,7 +224,8 @@ data FRFSPassInstantBookReq = FRFSPassInstantBookReq
     serviceTier :: Data.Maybe.Maybe BecknV2.FRFS.Enums.ServiceTierType,
     sourceStopCode :: Data.Text.Text,
     tripId :: Data.Maybe.Maybe Data.Text.Text,
-    vehicleNumber :: Data.Maybe.Maybe Data.Text.Text
+    vehicleNumber :: Data.Maybe.Maybe Data.Text.Text,
+    vehicleType :: Data.Maybe.Maybe BecknV2.FRFS.Enums.VehicleCategory
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

@@ -338,6 +338,7 @@ let RiderJobType =
       | FavouriteBusCardStart
       | FavouriteBusRouteTick
       | SendPickupEtaNotification
+      | OnePassSweep
       >
 
 let jobRetryOnExceptionMapx =
@@ -395,6 +396,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
       , { mapKey = RiderJobType.FavouriteBusRouteTick, mapValue = False }
       , { mapKey = RiderJobType.SendPickupEtaNotification, mapValue = False }
+      , { mapKey = RiderJobType.OnePassSweep, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =

@@ -31,6 +31,7 @@ import Kernel.Types.Id
 import Kernel.Types.Version (CloudType (..))
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.JourneyModule.Utils as JMU
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
@@ -54,6 +55,8 @@ paymentOrderStatusCheckJob ::
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     CacheFlow m r,
     Finance.HasActorInfo m r,
+    Redis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
     EsqDBFlow m r,
     SchedulerFlow r,
     EsqDBReplicaFlow m r,
@@ -119,6 +122,8 @@ processPaymentOrder ::
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     CacheFlow m r,
     Finance.HasActorInfo m r,
+    Redis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
     EsqDBFlow m r,
     SchedulerFlow r,
     EsqDBReplicaFlow m r,
