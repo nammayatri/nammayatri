@@ -1069,6 +1069,10 @@ processStop bookingId loc merchantId isEdit = do
           }
   becknUpdateReq <- ACL.buildUpdateReq dUpdateReq
   void . withShortRetry $ CallBPP.updateV2 booking.merchantId booking.providerUrl becknUpdateReq
+  -- New/edited stop means the ride is not finished: arrival at the final drop is no longer valid (BPP resets its copy too)
+  mbRide <- QR.findActiveByRBId booking.id
+  whenJust mbRide $ \ride ->
+    when (isJust ride.destinationReachedAt) $ QR.updateDestinationReachedAt Nothing ride.id
 
 validateStopReq :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => SRB.Booking -> Bool -> StopReq -> Merchant.Merchant -> m ()
 validateStopReq booking isEdit loc merchant = do

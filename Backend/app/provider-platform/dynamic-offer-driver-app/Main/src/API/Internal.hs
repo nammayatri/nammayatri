@@ -40,6 +40,7 @@ import qualified API.Internal.ReportACIssue as ReportACIssue
 import qualified API.Internal.ReportIssue as ReportIssue
 import qualified API.Internal.Ride as Ride
 import qualified API.Internal.RideFeedback as RideFeedback
+import qualified API.Internal.RiderConfirmedEndRide as RiderConfirmedEndRide
 import qualified API.Internal.RiderConsent as RiderConsent
 import qualified API.Internal.SearchTryPoolStats as SearchTryPoolStats
 import qualified API.Internal.SendEmailOTP as SendEmailOTP
@@ -118,6 +119,7 @@ type API =
            :<|> VehicleServiceTierList.API
            :<|> BetterDriverSearch.API
            :<|> VehicleTripOwner.API
+           :<|> RiderConfirmedEndRide.API
        )
 
 handler :: FlowServer API
@@ -177,3 +179,4 @@ handler =
     :<|> VehicleServiceTierList.handler
     :<|> BetterDriverSearch.handler
     :<|> VehicleTripOwner.handler
+    :<|> RiderConfirmedEndRide.handler

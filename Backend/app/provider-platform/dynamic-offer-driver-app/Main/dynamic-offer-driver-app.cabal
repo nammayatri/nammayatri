@@ -90,6 +90,7 @@ library
       API.Internal.ReportIssue
       API.Internal.Ride
       API.Internal.RideFeedback
+      API.Internal.RiderConfirmedEndRide
       API.Internal.RiderConsent
       API.Internal.SearchTryPoolStats
       API.Internal.SendEmailOTP
@@ -375,6 +376,7 @@ library
       Domain.Action.Internal.ReportIssue
       Domain.Action.Internal.Ride
       Domain.Action.Internal.RideFeedback
+      Domain.Action.Internal.RiderConfirmedEndRide
       Domain.Action.Internal.RiderConsent
       Domain.Action.Internal.SearchTryPoolStats
       Domain.Action.Internal.SendEmailOTP
