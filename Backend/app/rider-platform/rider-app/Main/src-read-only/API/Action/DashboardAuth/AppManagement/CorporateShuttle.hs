@@ -148,13 +148,13 @@ getCorporateShuttleSessionStatus merchantShortId opCity dashboardUser serviceDat
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.CorporateShuttle.getCorporateShuttleSessionStatus merchantShortId opCity serviceDate session
     )
 
-postCorporateShuttleSessionFinalise :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-postCorporateShuttleSessionFinalise merchantShortId opCity dashboardUser serviceDate session =
+postCorporateShuttleSessionFinalise :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postCorporateShuttleSessionFinalise merchantShortId opCity dashboardUser routes serviceDate session =
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/CORPORATE_SHUTTLE/POST_CORPORATE_SHUTTLE_SESSION_FINALISE" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.CorporateShuttle.postCorporateShuttleSessionFinalise merchantShortId opCity serviceDate session
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.CorporateShuttle.postCorporateShuttleSessionFinalise merchantShortId opCity routes serviceDate session
     )
 
 postCorporateShuttleSessionReset :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Time.Day -> Domain.Types.ShuttleTrip.ShuttleSession -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess

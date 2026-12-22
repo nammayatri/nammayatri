@@ -29,6 +29,7 @@ module SharedLogic.CorporateShuttle.Planning
     sideOf,
     onTheWay,
     placeLabel,
+    closestOn,
     unnamedStop,
     walkDistances,
     googleRoutes,
@@ -82,7 +83,7 @@ plannerConfigOf cfg =
   RP.PlannerConfig
     { seats = maybe d.seats (.seats) largest,
       minSeats = maybe d.minSeats snd sizes,
-      walkMeters = maybe d.walkMeters fromIntegral (cfg.planner >>= (.maxWalkMeters)),
+      walkMeters = walk,
       maxRideSecs = maybe d.maxRideSecs ((* 60) . fromIntegral) (cfg.planner >>= (.maxRideMinutes)),
       stopSecs = maybe d.stopSecs fromIntegral (cfg.planner >>= (.stopWaitSec)),
       autoSeats = maybe d.autoSeats (.seats) smallest,
@@ -92,7 +93,7 @@ plannerConfigOf cfg =
           { RP.extraRideShare = maybe d.rules.extraRideShare ((/ 100) . fromIntegral) (cfg.planner >>= (.extraRidePercent)),
             RP.loneRideExtraSecs = maybe d.rules.loneRideExtraSecs ((* 60) . fromIntegral) (cfg.planner >>= (.loneRideExtraMinutes)),
             RP.morningLeadMinutes = from (.morningLeadMinutes) d.rules.morningLeadMinutes,
-            RP.farthestPickupMeters = maybe d.rules.farthestPickupMeters fromIntegral (cfg.planner >>= (.farthestPickupMeters)),
+            RP.farthestPickupMeters = maybe (max 1000 walk) (max walk . fromIntegral) (cfg.planner >>= (.maxWalkMetersCap)),
             RP.slotGapMinutes = from (.slotGapMinutes) d.rules.slotGapMinutes,
             RP.mergeMeters = maybe d.rules.mergeMeters fromIntegral (cfg.planner >>= (.mergeStopsMeters)),
             RP.endDetourSecs = maybe d.rules.endDetourSecs fromIntegral (cfg.planner >>= (.endStopDetourSec))
@@ -100,6 +101,7 @@ plannerConfigOf cfg =
     }
   where
     d = RP.defaultPlannerConfig
+    walk = maybe d.walkMeters fromIntegral (cfg.planner >>= (.maxWalkMeters))
     (smallest, largest, sizes) = fleetSizes (fromMaybe [] cfg.vehicles)
     from :: (DRC.ShuttlePlannerConfig -> Maybe a) -> a -> a
     from field whenLeftOut = fromMaybe whenLeftOut (cfg.planner >>= field)

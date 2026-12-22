@@ -42,7 +42,7 @@ getCorporateShuttleSubscriptions = Sessions.riderSubscriptions
 getCorporateShuttleSessionStatus :: Id.ShortId DMerchant.Merchant -> Context.City -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow ShuttleAPI.ShuttleSessionStatusResp
 getCorporateShuttleSessionStatus = Sessions.sessionStatusOf
 
-postCorporateShuttleSessionFinalise :: Id.ShortId DMerchant.Merchant -> Context.City -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow APISuccess
+postCorporateShuttleSessionFinalise :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Text -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow APISuccess
 postCorporateShuttleSessionFinalise = Sessions.finaliseSessionNow
 
 postCorporateShuttleSessionReset :: Id.ShortId DMerchant.Merchant -> Context.City -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow APISuccess

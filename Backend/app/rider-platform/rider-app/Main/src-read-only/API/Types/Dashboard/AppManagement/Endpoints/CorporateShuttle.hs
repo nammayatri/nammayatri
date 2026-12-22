@@ -408,6 +408,7 @@ data ShuttleSessionStatusResp = ShuttleSessionStatusResp
 
 data ShuttleStopGimsCheckItem = ShuttleStopGimsCheckItem
   { detail :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    options :: [ShuttleStopGimsOption],
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     routes :: [ShuttleStopGimsRoute],
@@ -428,6 +429,17 @@ instance Kernel.Types.HideSecrets.HideSecrets ShuttleStopGimsCheckReq where
   hideSecrets = Kernel.Prelude.identity
 
 data ShuttleStopGimsCheckResp = ShuttleStopGimsCheckResp {results :: [ShuttleStopGimsCheckItem], routes :: [ShuttleRoutePlan]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopGimsOption = ShuttleStopGimsOption
+  { extraRidePercent :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    place :: ShuttleStopGimsRoute,
+    riders :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    time :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicle :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
+    walkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -563,7 +575,7 @@ type GetCorporateShuttleSessionStatus =
          ShuttleSessionStatusResp
 
 type PostCorporateShuttleSessionFinalise =
-  "session" :> "finalise" :> MandatoryQueryParam "serviceDate" Data.Time.Day
+  "session" :> "finalise" :> QueryParam "routes" Kernel.Prelude.Text :> MandatoryQueryParam "serviceDate" Data.Time.Day
     :> MandatoryQueryParam
          "session"
          Domain.Types.ShuttleTrip.ShuttleSession
