@@ -984,13 +984,15 @@ runDispatch :: DRB.Booking -> ValidatedOnUpdateReq -> RunDispatch
 runDispatch booking = \case
   OUValidatedScheduledRideAssignedReq req -> toSeats (Seats.Unassigned req.isScheduledRideActivated)
   OUValidatedRideAssignedReq req -> toSeats (Seats.Unassigned req.isScheduledRideActivated)
-  OUValidatedRideStartedReq _ -> toSeats Seats.Boarding
+  -- the run left its first stop: the seats boarding there are on board, and the stop's progress is written (the driver
+  -- platform sends no stop event for the first stop, its arrival and departure being the ride's own)
+  OUValidatedRideStartedReq _ -> ToSeats Seats.Boarding (Seats.firstStopLeft booking)
   -- the run ended: the seats still waiting for it did not show up
   OUValidatedRideCompletedReq req -> ToSeats Seats.OnBoard (Seats.cancelWaitingSeats booking req.bookingDetails.bppRideId)
   OUValidatedFarePaidReq _ -> toSeats Seats.Everyone
   OUValidatedBookingCancelledReq _ -> toSeats Seats.Everyone
   OUValidatedBookingReallocationReq _ -> toSeats Seats.Everyone
-  OUValidatedDriverArrivedReq _ -> toSeats Seats.Boarding
+  OUValidatedDriverArrivedReq _ -> ToSeats Seats.Boarding (Seats.firstStopReached booking)
   OUValidatedDriverNearPickupReq _ -> toSeats Seats.Boarding
   -- the run is at the office: the riders on board are told, as on any ride
   OUValidatedDestinationReachedReq _ -> toSeats Seats.OnBoard

@@ -38,6 +38,8 @@ module SharedLogic.SharedRoute.Seats
     onBoard,
     runStops,
     runStopOfOrder,
+    firstStopReached,
+    firstStopLeft,
     stopCodeOf,
     seatPickup,
     seatDrop,
@@ -72,6 +74,7 @@ import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.StopInformation as DSI
 import qualified Domain.Types.Trip as Trip
 import Environment
 import Kernel.External.Maps.Types (LatLong (..))
@@ -87,6 +90,7 @@ import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.StopInformation as QSI
 import Tools.Error
 
 -- | A booking that is a seat on a shared-route run.
@@ -147,6 +151,40 @@ runStops seat = do
 -- stops from the first, so the stop of order k is at index k, and the next stop after it at k + 1.
 runStopOfOrder :: Int -> [DL.Location] -> Maybe DL.Location
 runStopOfOrder order = listToMaybe . drop order
+
+-- | The run's first stop gets no stop event from the driver platform: reaching it is the ride's "arrived at pickup",
+-- leaving it the ride's start. Its progress is written from those callbacks instead, under the run's ride with the
+-- other stops' (Domain.Action.Internal.StopEvents), as the stop of order 0, so a seat boarding later sees the vehicle
+-- past it like any other stop. Written once: the run's callbacks reach every seat.
+firstStopReached :: DRB.Booking -> Flow ()
+firstStopReached seat = do
+  mbFirstStop <- listToMaybe <$> runStops seat
+  whenJust mbFirstStop $ \firstStop -> do
+    let runRideId = cast (runBookingId seat)
+    rows <- QSI.findAllByRideId runRideId
+    unless (any ((== 0) . (.stopOrder)) rows) $ do
+      id <- generateGUID
+      now <- getCurrentTime
+      QSI.create
+        DSI.StopInformation
+          { stopId = firstStop.id,
+            stopOrder = 0,
+            waitingTimeStart = now,
+            waitingTimeEnd = Nothing,
+            rideId = runRideId,
+            createdAt = now,
+            updatedAt = now,
+            id,
+            merchantOperatingCityId = Just seat.merchantOperatingCityId,
+            merchantId = Just seat.merchantId
+          }
+
+-- | The run has left its first stop (the ride started); a start the arrival never preceded still leaves its row.
+firstStopLeft :: DRB.Booking -> Flow ()
+firstStopLeft seat = do
+  firstStopReached seat
+  now <- getCurrentTime
+  QSI.updateByStopOrderAndRideId (Just now) (cast (runBookingId seat)) 0
 
 -- | The seat gets in at this stop of the run.
 seatBoardsAt :: DL.Location -> DRB.Booking -> Bool
