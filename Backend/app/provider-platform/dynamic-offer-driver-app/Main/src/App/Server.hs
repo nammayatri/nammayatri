@@ -32,8 +32,8 @@ import Servant
 import Storage.Beam.IssueManagement ()
 import Tools.Auth
 import qualified "lib-dashboard" Tools.Auth.DashboardLoginFlow as DashboardLogin
-import Tools.Auth.DashboardUserAuth (verifyDashboardUserAction)
-import "lib-dashboard" Tools.Servant.HeaderAuth (guardVerification)
+import Tools.Auth.DashboardUserAuth (verifyDashboardUserAction, verifyDashboardUserS2SAction)
+import "lib-dashboard" Tools.Servant.HeaderAuth (guardVerification, guardVerificationS2S)
 import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
 run :: Http.Manager -> CCP.ForwardSigning -> Env -> Application
@@ -51,6 +51,11 @@ run proxyManager forwardSigning = withModifiedEnv' driverOfferAPI $ \modifiedEnv
         :. validateAdminAction @(FlowR AppEnv)
         :. verifyDashboardAction @(FlowR AppEnv)
         :. guardVerification issueLookupCheck (verifyDashboardUserAction @(FlowR AppEnv))
+        :. guardVerificationS2S issueLookupCheck (verifyDashboardUserS2SAction @(FlowR AppEnv))
+        -- S2S sibling of lib-dashboard's DashboardAuth (TokenInfo), for hand-written dashboard
+        -- endpoints flagged DashboardAuthS2S (e.g. driver/infoByPhoneNumber); resolves against the
+        -- dashboard DB and applies the per-person rate limit.
+        :. (DashboardLogin.dashboardLoginVerifyS2SAction @(FlowR AppEnv))
         -- Serves lib-dashboard's login tree: resolves the operator's session
         -- against the dashboard database rather than this server's own.
         :. DashboardLogin.dashboardLoginVerifyAction @(FlowR AppEnv)

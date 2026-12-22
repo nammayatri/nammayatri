@@ -45,7 +45,6 @@ import Servant hiding (throwError)
 import qualified "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified "lib-dashboard" Storage.Queries.Merchant as QMerchant
 import qualified "lib-dashboard" Storage.Queries.MerchantAccess as QMerchantAccess
-import qualified "lib-dashboard" Storage.Queries.Person as QP
 import qualified "lib-dashboard" Storage.Queries.Role as QRole
 import "lib-dashboard" Tools.Auth.Dashboard
 import qualified "lib-dashboard" Tools.Auth.Verify as Verify
@@ -55,7 +54,7 @@ type API =
   Capture "merchantId" (ShortId DM.Merchant)
     :> "driver"
     :> "infoByPhoneNumber"
-    :> DashboardAuth 'DASHBOARD_USER
+    :> DashboardAuthS2S 'DASHBOARD_USER
     :> QueryParam "mobileNumber" Text
     :> QueryParam "mobileCountryCode" Text
     :> Get '[JSON] Common.DriverInfoRes
@@ -86,10 +85,10 @@ getDriverInfoByPhoneNumber ::
   Maybe Text ->
   FlowHandler Common.DriverInfoRes
 getDriverInfoByPhoneNumber merchantShortId tokenInfo mbMobileNumber mbMobileCountryCode = withFlowHandlerAPI' $ do
-  -- Same authorization the proxy applied, keyed on the capability id.
-  void $ runInDashboardDb $ Verify.verifyAccessLevel "PROVIDER_RIDE_BOOKING/DRIVER/GET_DRIVER_INFO" tokenInfo.personId
   (merchant, isFleetOwner, accesses) <- runInDashboardDb $ do
-    person <- QP.findById tokenInfo.personId >>= fromMaybeM (E.PersonNotFound tokenInfo.personId.getId)
+    -- Same authorization the proxy applied, keyed on the capability id. verifyAccessLevel both
+    -- enforces the capability and returns the person, so the handler doesn't read it again.
+    person <- Verify.verifyAccessLevel "PROVIDER_RIDE_BOOKING/DRIVER/GET_DRIVER_INFO" tokenInfo.personId
     role <- QRole.findById person.roleId >>= fromMaybeM (E.RoleNotFound person.roleId.getId)
     -- One token per person: the merchant comes from the URL capture, not the token.
     merchant <- QMerchant.findByShortId merchantShortId >>= fromMaybeM (E.MerchantDoesNotExist merchantShortId.getShortId)

@@ -31,8 +31,8 @@ import qualified Network.HTTP.Client as Http
 import Servant
 import Storage.Beam.IssueManagement ()
 import Tools.Auth
-import Tools.Auth.DashboardUserAuth (verifyDashboardUserAction)
-import "lib-dashboard" Tools.Servant.HeaderAuth (guardVerification)
+import Tools.Auth.DashboardUserAuth (verifyDashboardUserAction, verifyDashboardUserS2SAction)
+import "lib-dashboard" Tools.Servant.HeaderAuth (guardVerification, guardVerificationS2S)
 import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
 run :: Http.Manager -> CCP.ForwardSigning -> Env -> Application
@@ -66,6 +66,7 @@ run proxyManager forwardSigning = withModifiedEnv' riderAPI $ \modifiedEnv ->
       verifyPersonAction @(FlowR AppEnv)
         :. verifyDashboardAction @(FlowR AppEnv)
         :. guardVerification issueLookupCheck (verifyDashboardUserAction @(FlowR AppEnv))
+        :. guardVerificationS2S issueLookupCheck (verifyDashboardUserS2SAction @(FlowR AppEnv))
         :. verifyPartnerOrganizationAction @(FlowR AppEnv)
         :. EmptyContext
     -- Chat lookups (requests carrying the issue lookup token) may only reach
