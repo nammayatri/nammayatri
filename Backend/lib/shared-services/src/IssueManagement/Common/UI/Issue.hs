@@ -50,7 +50,10 @@ data IssueReportReq = IssueReportReq
     -- shown as the ticket's sub category when no backend option applies.
     subCategoryName :: Maybe Text,
     botLabel :: Maybe Text,
-    triggerNotification :: Maybe Bool
+    triggerNotification :: Maybe Bool,
+    -- | The booking the issue is about, for a booking that has no ride yet.
+    -- Not read when 'rideId' is sent.
+    bookingId :: Maybe (Id Booking)
   }
   deriving (Generic, FromJSON, ToSchema, Show)
 

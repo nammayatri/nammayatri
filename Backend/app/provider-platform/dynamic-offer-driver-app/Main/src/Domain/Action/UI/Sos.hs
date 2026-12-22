@@ -194,7 +194,9 @@ mkTicket person phoneNumber mediaLinks info flow disposition queue =
       xyneExternalId = Nothing,
       xyneBotLabel = Nothing,
       xyneCustomerRating = Nothing,
-      xyneAirportType = Nothing
+      xyneAirportType = Nothing,
+      xyneFormFields = Nothing,
+      xyneAssignedToEmail = Nothing
     }
   where
     sosIssueDescription = \case

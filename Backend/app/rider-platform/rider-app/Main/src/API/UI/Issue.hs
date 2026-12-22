@@ -47,6 +47,7 @@ import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import qualified Kernel.External.Ticket.Interface.Types as TIT
 import qualified Kernel.External.Ticket.Types as TicketTypes
+import qualified Kernel.External.Ticket.XyneSpaces.Config as XyneSpaces
 import Kernel.External.Types (Language)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -61,6 +62,7 @@ import qualified SharedLogic.CallIGMBPP as CallBPP
 import SharedLogic.FRFSUtils
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
+import qualified SharedLogic.SpecialRide as SpecialRide
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -154,7 +156,9 @@ customerIssueHandle =
       mbKapturePullTicket = Nothing,
       mbUseKaptureAsSourceForOngoingIssues = Nothing,
       mbSyncChatOnResolved = Nothing,
-      mbDriverPendingAsInProgress = Nothing
+      mbDriverPendingAsInProgress = Nothing,
+      mbGetXyneTicketRouting = Just getXyneTicketRouting,
+      mbFindBookingTicketInfo = Just findBookingTicketInfo
     }
 
 -- | Fetch a MediaFile's bytes directly from S3 (returning the base64 payload
@@ -322,6 +326,7 @@ mkRide merchantId ride = do
     Just moCityId -> return moCityId
     Nothing -> (.id) <$> CQM.getDefaultMerchantOperatingCity (fromMaybe (cast merchantId) ride.merchantId)
   mbBooking <- runInReplica $ QB.findById ride.bookingId
+  let mbBookingInfo = bookingTicketInfo <$> mbBooking
   pure $
     Common.Ride
       { id = cast ride.id,
@@ -331,8 +336,27 @@ mkRide merchantId ride = do
         createdAt = ride.createdAt,
         merchantId = maybe merchantId cast ride.merchantId,
         driverId = Nothing,
-        airportType = DFeedback.airportTypeFromSpecialLocationTag (mbBooking >>= (.specialLocationTag))
+        airportType = mbBookingInfo >>= (.airportType),
+        isScheduled = (.isScheduled) <$> mbBookingInfo,
+        isSpecialRide = maybe False (.isSpecialRide) mbBookingInfo
       }
+
+bookingTicketInfo :: Booking -> Common.BookingTicketInfo
+bookingTicketInfo booking =
+  let mbAirportType = DFeedback.airportTypeFromSpecialLocationTag booking.specialLocationTag
+   in Common.BookingTicketInfo
+        { id = cast booking.id,
+          merchantOperatingCityId = cast booking.merchantOperatingCityId,
+          airportType = mbAirportType,
+          isScheduled = booking.isScheduled,
+          isSpecialRide = SpecialRide.isSpecialRide (SpecialRide.bookingTripCategory booking) mbAirportType booking.isScheduled
+        }
+
+-- | 'Nothing' when the booking is not this person's.
+findBookingTicketInfo :: Id Common.Booking -> Id Common.Person -> Flow (Maybe Common.BookingTicketInfo)
+findBookingTicketInfo bookingId personId = do
+  mbBooking <- runInReplica $ QB.findById (cast bookingId)
+  pure $ mbBooking >>= \booking -> if booking.riderId == cast personId then Just (bookingTicketInfo booking) else Nothing
 
 castMOCityById :: Id Common.MerchantOperatingCity -> Flow (Maybe Common.MerchantOperatingCity)
 castMOCityById moCityId = do
@@ -494,6 +518,18 @@ castUpdateTicket merchantId merchantOperatingCityId = TT.updateTicket (cast merc
 
 castUpdateTicketOnService :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TicketTypes.IssueTicketService -> TIT.UpdateTicketReq -> Flow TIT.UpdateTicketResp
 castUpdateTicketOnService merchantId merchantOperatingCityId = TT.updateTicketOnService (cast merchantId) (cast merchantOperatingCityId)
+
+getXyneTicketRouting :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> Flow Common.XyneTicketRouting
+getXyneTicketRouting merchantId merchantOperatingCityId = do
+  mbCfg <- TT.findXyneSpacesCfg (cast merchantId) (cast merchantOperatingCityId)
+  pure
+    Common.XyneTicketRouting
+      { specialRideChannelId = mbCfg >>= (.specialRideChannelId) >>= nonBlank,
+        autoClosedAssigneeEmail = mbCfg >>= (.autoClosedAssigneeEmail) >>= nonBlank
+      }
+  where
+    -- Xyne rejects the whole ticket when a field is sent blank.
+    nonBlank value = let stripped = T.strip value in if T.null stripped then Nothing else Just stripped
 
 castUpdateTicketStatus :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.UpdateTicketStatusReq -> Flow ()
 castUpdateTicketStatus merchantId merchantOperatingCityId = TT.updateTicketStatus (cast merchantId) (cast merchantOperatingCityId)

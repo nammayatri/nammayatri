@@ -74,6 +74,7 @@ library
       IssueManagement.Common.Beckn.Issue
       IssueManagement.Common.Dashboard.Issue
       IssueManagement.Common.UI.Issue
+      IssueManagement.Common.XyneFormField
       IssueManagement.Domain.Action.Beckn.Issue
       IssueManagement.Domain.Action.Beckn.IssueStatus
       IssueManagement.Domain.Action.Beckn.OnIssue
