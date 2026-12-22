@@ -975,6 +975,12 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                   API.remainingAmount = remainingBal,
                   API.linkedEntityId = mSubId
                 }
+            -- DSR vs NETR has NETR as its source, so the NETR postings' types and date are in the source meta (older rows: target).
+            (ReconT.DSR, ReconT.LEDGER) ->
+              baseEntry
+                { API.transactionType = targetTxnTypes meta <|> targetTxnTypes targetSide,
+                  API.transactionDate = metaField meta "netrTxnDate" <|> entry.transactionDate
+                }
             -- The row is a booking; its ride is the linked entity. The purchases are
             -- the ones the ride debit drew from; a ride can span two.
             (ReconT.DSR, ReconT.SUBSCRIPTION_PURCHASE) ->

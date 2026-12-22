@@ -17,6 +17,7 @@ module Storage.Queries.QueriesExtra.RideLite where
 
 import qualified Domain.Types
 import qualified Domain.Types.Booking
+import qualified Domain.Types.FareParameters
 import qualified Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -97,7 +98,11 @@ data RideLite = RideLite
     cancellationFeeIfCancelled :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     driverCancellationPenaltyAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     driverCancellationPenaltyFeeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    driverCancellationPenaltyWaivedReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    driverCancellationPenaltyWaivedReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fleetOwnerId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+    tripEndTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    fareParametersId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.FareParameters.FareParameters),
+    cancellationChargesOnCancel :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -123,5 +128,9 @@ instance FromTType' RideLiteTable RideLite where
             cancellationFeeIfCancelled = cancellationFeeIfCancelled,
             driverCancellationPenaltyAmount = driverCancellationPenaltyAmount,
             driverCancellationPenaltyFeeId = driverCancellationPenaltyFeeId,
-            driverCancellationPenaltyWaivedReason = driverCancellationPenaltyWaivedReason
+            driverCancellationPenaltyWaivedReason = driverCancellationPenaltyWaivedReason,
+            fleetOwnerId = Kernel.Types.Id.Id <$> fleetOwnerId,
+            tripEndTime = tripEndTime,
+            fareParametersId = Kernel.Types.Id.Id <$> fareParametersId,
+            cancellationChargesOnCancel = cancellationChargesOnCancel
           }

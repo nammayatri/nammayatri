@@ -28,6 +28,16 @@ findByNumbers ::
 findByNumbers [] = pure []
 findByNumbers invoiceNumbers = findAllWithKV [Se.Is Beam.invoiceNumber $ Se.In invoiceNumbers]
 
+-- | 'findByNumbers' for the given statuses only.
+findByNumbersAndStatuses ::
+  (BeamFlow.BeamFlow m r) =>
+  [Text] ->
+  [DInvoice.InvoiceStatus] ->
+  m [DInvoice.Invoice]
+findByNumbersAndStatuses [] _ = pure []
+findByNumbersAndStatuses invoiceNumbers statuses =
+  findAllWithKV [Se.And [Se.Is Beam.invoiceNumber $ Se.In invoiceNumbers, Se.Is Beam.status $ Se.In statuses]]
+
 -- | Find the latest invoice created today (for sequence number fallback).
 -- Filters by createdAt >= start of today, ordered by createdAt DESC, limit 1.
 findLatestByCreatedAt ::

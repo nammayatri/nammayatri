@@ -1214,6 +1214,7 @@ library
       Storage.Queries.PlanExtra
       Storage.Queries.PolicyAndComplianceDocumentExtra
       Storage.Queries.PurchaseHistoryExtra
+      Storage.Queries.QueriesExtra.BookingFinanceLite
       Storage.Queries.QueriesExtra.BookingLite
       Storage.Queries.QueriesExtra.RideLite
       Storage.Queries.QueriesExtra.SearchRequestLite
@@ -2783,6 +2784,7 @@ test-suite driver-app-test
   other-modules:
       ClientFeaturesTests
       CollectPaymentTests
+      DsrVsNetrReconTests
       GstBreakdownTests
       MgMetricsTimeWindowTests
       NavigationRouteChecksTests
