@@ -49,7 +49,7 @@ import Data.Aeson hiding (Success)
 import qualified Data.HashMap.Strict as HM
 import qualified Data.List as DL
 import qualified Data.Text as T hiding (elem, find, map, zip)
-import Data.Time (Day)
+import Data.Time (Day, utctDay)
 import Domain.Action.Internal.ProcessingChangeOnline (processingChangeOffline, processingChangeOnline)
 import qualified Domain.Types.Common as DCommon
 import qualified Domain.Types.DocStatus as DocStatus
@@ -151,6 +151,7 @@ data DriverRCReq = DriverRCReq
     udinNumber :: Maybe Text, -- For TTEN certificate validation (TOTO)
     operatingCity :: Text,
     dateOfRegistration :: Maybe UTCTime, -- updatable
+    dateOfExpiry :: Maybe UTCTime, -- kept with the details the driver typed (vehicleDetails)
     vehicleCategory :: Maybe DVC.VehicleCategory,
     vehicleClass :: Maybe Text,
     airConditioned :: Maybe Bool,
@@ -355,8 +356,8 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
     case mbApprovedLinkedRC of
       Just rc ->
         pure . Just $ case req.vehicleDetails of
-          Just DriverVehicleDetails {..} -> rc {DVRC.documentImageId = req.imageId, DVRC.documentImageId2 = req.imageId2, DVRC.vehicleManufacturer = Just vehicleManufacturer, DVRC.vehicleModel = Just vehicleModel, DVRC.vehicleColor = Just vehicleColour, DVRC.vehicleModelYear = vehicleModelYear}
-          Nothing -> rc {DVRC.documentImageId = req.imageId, DVRC.documentImageId2 = req.imageId2}
+          Just DriverVehicleDetails {..} -> rc {DVRC.documentImageId = req.imageId, DVRC.documentImageId2 = req.imageId2, DVRC.vehicleManufacturer = Just vehicleManufacturer, DVRC.vehicleModel = Just vehicleModel, DVRC.vehicleColor = Just vehicleColour, DVRC.vehicleModelYear = vehicleModelYear, DVRC.fitnessExpiry = fromMaybe rc.fitnessExpiry req.dateOfExpiry}
+          Nothing -> rc {DVRC.documentImageId = req.imageId, DVRC.documentImageId2 = req.imageId2, DVRC.fitnessExpiry = fromMaybe rc.fitnessExpiry req.dateOfExpiry}
       Nothing ->
         Nothing <$ case req.vehicleDetails of
           Just vDetails@DriverVehicleDetails {..} -> do
@@ -414,7 +415,7 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
       Verification.RCVerificationResponse
         { registrationDate = show <$> req.dateOfRegistration,
           registrationNumber = Just req.vehicleRegistrationCertNumber,
-          fitnessUpto = Nothing,
+          fitnessUpto = T.pack . show . utctDay <$> req.dateOfExpiry,
           insuranceValidity = Nothing,
           vehicleClass = mbVehicleClass,
           vehicleCategory = show <$> mbVehicleCategory,

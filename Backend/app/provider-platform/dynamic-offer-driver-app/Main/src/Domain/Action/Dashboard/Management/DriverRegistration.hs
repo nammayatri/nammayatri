@@ -418,7 +418,7 @@ getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcI
       pure $
         Common.DLDetails
           { driverName = dl.driverName,
-            driverLicenseNumber = driverLicenseNumberDec,
+            driverLicenseNumber = SDO.shownDLNumber driverLicenseNumberDec,
             operatingCity = show city,
             driverDateOfBirth = dl.driverDob,
             classOfVehicles = dl.classOfVehicles,
@@ -1094,9 +1094,9 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
           pure . Just . Common.DL $
             Common.DLApproveDetails
               { documentImageId = dlReq.imageId1,
-                driverLicenseNumber = Just dlReq.driverLicenseNumber,
+                driverLicenseNumber = dlReq.driverLicenseNumber,
                 driverDateOfBirth = Just dlReq.driverDateOfBirth,
-                dateOfExpiry = Nothing
+                dateOfExpiry = dlReq.dateOfExpiry
               }
         Common.RCData rcReq -> do
           void $ registerRC merchant merchantOpCityId autoApprove rcReq
@@ -2009,6 +2009,8 @@ whenCreateDocumentRequired mOpCityId onSkip createAction = do
 
 approveAndUpdateDL :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Common.DLApproveDetails -> Flow ()
 approveAndUpdateDL merchantId merchantOpCityId req = do
+  -- The number of a license registered without one is shown empty, and comes back so.
+  let mbDlNumber = mfilter (not . T.null) req.driverLicenseNumber
   let imageId = Id req.documentImageId.getId
   dlImage <- findApproveImage DVC.DriverLicense imageId
   SDO.withDocumentOperationLock "DL" dlImage.personId.getId $ do
@@ -2016,17 +2018,17 @@ approveAndUpdateDL merchantId merchantOpCityId req = do
     versionImages <- QImage.findImageGroup dlImage
     mbDlResolved <-
       QDL.findByImageId imageId
-        |<|>| maybe (pure Nothing) (\dlNum -> QDL.findByDLNumber dlNum merchantId) req.driverLicenseNumber
+        |<|>| maybe (pure Nothing) (\dlNum -> QDL.findByDLNumber dlNum merchantId) mbDlNumber
         |<|>| QDL.findByDriverId driverId
     -- Common approve-time checks: number mismatch, document linked to another driver, driver already linked
-    validateDocumentApprovalChecks DVC.DriverLicense req.driverLicenseNumber driverId (DLApproveData <$> mbDlResolved)
+    validateDocumentApprovalChecks DVC.DriverLicense mbDlNumber driverId (DLApproveData <$> mbDlResolved)
     whenJust mbDlResolved $ \dl ->
       when (dl.driverId /= driverId) $ do
         otherDriver <- QPerson.findById dl.driverId >>= fromMaybeM (PersonDoesNotExist dl.driverId.getId)
         void $ SDO.unlinkDriverDocument otherDriver.merchantOperatingCityId DVC.DriverLicense otherDriver
     case mbDlResolved of
       Just dl -> do
-        licenseNumber <- mapM encrypt req.driverLicenseNumber
+        licenseNumber <- mapM encrypt mbDlNumber
         -- A driver has one licence number, so approving can't change it: a new number needs the licence unlinked first.
         whenJust licenseNumber $ \numberToApprove ->
           unless ((numberToApprove & hash) == (dl.licenseNumber & hash)) $
@@ -2063,7 +2065,7 @@ approveAndUpdateDL merchantId merchantOpCityId req = do
           (Just updatedDL.licenseExpiry)
           Nothing
       Nothing -> whenCreateDocumentRequired merchantOpCityId (throwError (InternalError "DL not found by image id")) $ do
-        dlNumber <- req.driverLicenseNumber & fromMaybeM (InvalidRequest "driverLicenseNumber is required for creating DL document")
+        dlNumber <- mbDlNumber & fromMaybeM (InvalidRequest "driverLicenseNumber is required for creating DL document")
         dlExpiry <- req.dateOfExpiry & fromMaybeM (InvalidRequest "dateOfExpiry is required for creating DL document")
         encryptedDLNumber <- encrypt dlNumber
         now <- getCurrentTime

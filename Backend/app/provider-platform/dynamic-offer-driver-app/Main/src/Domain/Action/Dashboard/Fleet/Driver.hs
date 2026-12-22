@@ -664,6 +664,7 @@ postDriverFleetAddRCWithoutDriver merchantShortId opCity fleetOwnerId req = do
             udinNumber = req.udinNumber,
             operatingCity = req.operatingCity,
             dateOfRegistration = req.dateOfRegistration,
+            dateOfExpiry = req.dateOfExpiry,
             airConditioned = req.airConditioned,
             oxygen = req.oxygen,
             ventilator = req.ventilator,

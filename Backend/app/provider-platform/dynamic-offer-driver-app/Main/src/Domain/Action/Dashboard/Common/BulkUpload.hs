@@ -371,6 +371,7 @@ parseVehicleInfo moc idx row = do
   pure
     ( DRegCommon.RegisterRCReq
         { dateOfRegistration = Nothing,
+          dateOfExpiry = Nothing,
           oxygen = Nothing,
           ventilator = Nothing,
           operatingCity = show moc.city,

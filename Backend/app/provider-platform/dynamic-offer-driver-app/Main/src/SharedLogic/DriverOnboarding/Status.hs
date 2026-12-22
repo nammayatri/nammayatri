@@ -877,7 +877,7 @@ statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory 
       pure $
         DLDetails
           { driverName = dl.driverName,
-            driverLicenseNumber = driverLicenseNumberDec,
+            driverLicenseNumber = SDO.shownDLNumber driverLicenseNumberDec,
             operatingCity = show entityImagesInfo.merchantOperatingCity.city,
             driverDateOfBirth = dl.driverDob,
             classOfVehicles = dl.classOfVehicles,
@@ -1176,7 +1176,7 @@ ensureNoActiveRidesUnderFleet fleetOwnerId = do
 mkDLMetadata :: OnboardingFlow m r => Maybe DL.DriverLicense -> m (Maybe DocumentMetadata)
 mkDLMetadata mbDl = forM mbDl $ \dl -> do
   licenseNumberDec <- decrypt dl.licenseNumber
-  pure $ DLMetadata DLDocumentMetadata {driverLicenseNumber = licenseNumberDec, driverDateOfBirth = dl.driverDob, dateOfExpiry = Just dl.licenseExpiry, imageId1 = Just dl.documentImageId1.getId, imageId2 = dl.documentImageId2 <&> (.getId)}
+  pure $ DLMetadata DLDocumentMetadata {driverLicenseNumber = SDO.shownDLNumber licenseNumberDec, driverDateOfBirth = dl.driverDob, dateOfExpiry = Just dl.licenseExpiry, imageId1 = Just dl.documentImageId1.getId, imageId2 = dl.documentImageId2 <&> (.getId)}
 
 mkAadhaarMetadata :: OnboardingFlow m r => Maybe DAadhaarCard.AadhaarCard -> m (Maybe DocumentMetadata)
 mkAadhaarMetadata mbAadhaarCard = forM mbAadhaarCard $ \aadhaar -> do

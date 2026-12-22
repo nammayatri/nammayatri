@@ -2,6 +2,8 @@ module SharedLogic.DriverOnboarding.DocumentIdentifier
   ( removeSpaceAndDash,
     preProcessDocumentIdentifier,
     normalizeDocumentIdentifier,
+    standInDLNumber,
+    shownDLNumber,
   )
 where
 
@@ -21,3 +23,15 @@ normalizeDocumentIdentifier :: DTC.TransporterConfig -> Text -> Text
 normalizeDocumentIdentifier transporterConfig
   | transporterConfig.preProcessDocumentIdentifiers = T.toUpper . removeSpaceAndDash
   | otherwise = identity
+
+-- | Stored as the license number of a driver whose city does not ask for one: the column is mandatory, and one value
+--   per driver keeps the number's lookups to the driver's own license.
+standInDLNumber :: Text -> Text
+standInDLNumber personId = standInDLNumberPrefix <> personId
+
+standInDLNumberPrefix :: Text
+standInDLNumberPrefix = "NO_DL_NUMBER-"
+
+-- | The license number to show: empty when the driver gave none.
+shownDLNumber :: Text -> Text
+shownDLNumber dlNumber = if standInDLNumberPrefix `T.isPrefixOf` dlNumber then "" else dlNumber

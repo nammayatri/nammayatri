@@ -25,6 +25,7 @@ import Kernel.External.Encryption
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import SharedLogic.DriverOnboarding.DocumentIdentifier (shownDLNumber)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.VehicleDocs (DLDocumentMetadata (..), DocumentMetadata (..), RCDocumentMetadata (..))
 import qualified Storage.Queries.DocumentVersionMetadata as QDVM
@@ -102,7 +103,7 @@ mkVersionMetadata mbImageId versionMetadata =
     documentNumber <- decrypt versionMetadata.documentNumber
     pure $ case storedMetadata of
       DDVM.DLMetadata dlMetadata ->
-        DLMetadata DLDocumentMetadata {driverLicenseNumber = documentNumber, driverDateOfBirth = dlMetadata.driverDateOfBirth, dateOfExpiry = dlMetadata.dateOfExpiry, imageId1 = mbImageId, imageId2 = Nothing}
+        DLMetadata DLDocumentMetadata {driverLicenseNumber = shownDLNumber documentNumber, driverDateOfBirth = dlMetadata.driverDateOfBirth, dateOfExpiry = dlMetadata.dateOfExpiry, imageId1 = mbImageId, imageId2 = Nothing}
       DDVM.RCMetadata rcMetadata ->
         RCMetadata
           RCDocumentMetadata

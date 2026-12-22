@@ -134,6 +134,7 @@ runVerifyRCFlow skipFleetChecks personId merchant merchantOpCityId operatingCity
             udinNumber = req.udinNumber,
             operatingCity = show operatingCity, -- Fixed
             dateOfRegistration = Nothing,
+            dateOfExpiry = Nothing,
             airConditioned = req.airConditioned,
             oxygen = req.oxygen,
             ventilator = req.ventilator,

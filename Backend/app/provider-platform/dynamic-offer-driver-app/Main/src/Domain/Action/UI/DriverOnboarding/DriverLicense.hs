@@ -98,13 +98,14 @@ import qualified Tools.Utils as Utils
 import qualified Tools.Verification as Verification
 
 data DriverDLReq = DriverDLReq
-  { driverLicenseNumber :: Text,
+  { driverLicenseNumber :: Maybe Text, -- mandatory unless the city's config has no such field
     operatingCity :: Text,
     driverDateOfBirth :: UTCTime,
     vehicleCategory :: Maybe VehicleCategory,
     imageId1 :: Id Image.Image,
     imageId2 :: Maybe (Id Image.Image),
     dateOfIssue :: Maybe UTCTime,
+    dateOfExpiry :: Maybe UTCTime,
     nameOnCard :: Maybe Text,
     nameOnCardFromSdk :: Maybe Text, -- used when frontend sdk is used for extraction
     requestId :: Maybe Text, -- used when frontend sdk is used for extraction
@@ -118,7 +119,7 @@ type DriverDLRes = APISuccess
 validateDriverDLReq :: UTCTime -> Validate DriverDLReq
 validateDriverDLReq now DriverDLReq {..} =
   sequenceA_
-    [ validateField "driverLicenseNumber" driverLicenseNumber licenseNum,
+    [ for_ driverLicenseNumber $ \dlNumber -> validateField "driverLicenseNumber" dlNumber licenseNum,
       validateField "driverDateOfBirth" driverDateOfBirth $ InRange @UTCTime t60YearsAgo t18YearsAgo
     ]
   where
@@ -130,7 +131,7 @@ validateDriverDLReq now DriverDLReq {..} =
 validateDriverDLReqRegexFlow :: UTCTime -> Validate DriverDLReq
 validateDriverDLReqRegexFlow now DriverDLReq {..} =
   sequenceA_
-    [ validateField "driverLicenseNumber" driverLicenseNumber (MinLength 1),
+    [ for_ driverLicenseNumber $ \dlNumber -> validateField "driverLicenseNumber" dlNumber (MinLength 1),
       validateField "driverDateOfBirth" driverDateOfBirth $ InRange @UTCTime t60YearsAgo t18YearsAgo
     ]
   where
@@ -142,6 +143,12 @@ isDLNumberFormatValid :: OnboardingFlow m r => DTC.TransporterConfig -> DTO.Docu
 isDLNumberFormatValid transporterConfig documentVerificationConfig normalizedDLNumber =
   validateByRegex "DL" transporterConfig documentVerificationConfig normalizedDLNumber (pure True)
 
+-- | Whether a license can't be registered without its number: the city asks for it, or checks the license by it.
+isDLNumberNeeded :: DocumentVerificationConfig -> Bool
+isDLNumberNeeded config =
+  config.doStrictVerifcation || config.checkExtraction
+    || maybe True (any ((== Just "driverLicenseNumber") . (.requestKey))) config.documentFields
+
 verifyDL ::
   OnboardingFlow m r =>
   DPan.VerifiedBy ->
@@ -151,10 +158,10 @@ verifyDL ::
   (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   DriverDLReq ->
   m DriverDLRes
-verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityId) req@DriverDLReq {..} = do
+verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityId) req@DriverDLReq {driverLicenseNumber = mbDriverLicenseNumber, ..} = do
   let isDashboard = verifyBy == DPan.DASHBOARD
   externalServiceRateLimitOptions <- asks (.externalServiceRateLimitOptions)
-  checkSlidingWindowLimitWithOptions (makeVerifyDLHitsCountKey req.driverLicenseNumber) externalServiceRateLimitOptions
+  checkSlidingWindowLimitWithOptions (makeVerifyDLHitsCountKey $ fromMaybe personId.getId mbDriverLicenseNumber) externalServiceRateLimitOptions
   now <- getCurrentTime
   documentVerificationConfig <- findDLConfig personId merchantOpCityId (fromMaybe CAR req.vehicleCategory)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
@@ -169,10 +176,18 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
     unless (merchant.id == person.merchantId) $ throwError (PersonNotFound personId.getId)
   let forceImageCheck = documentVerificationConfig.forceImageVerification == Just True && not isDashboard
   unless isDashboard $ forM_ (imageId1 : maybeToList imageId2) ensureOwnDlImage
-  let normalizedDLNumber = normalizeDocumentIdentifier transporterConfig driverLicenseNumber
-  checkDLFormat <- isDLNumberFormatValid transporterConfig documentVerificationConfig normalizedDLNumber
-  unless checkDLFormat $
-    throwError (InvalidRequest "DL number format is not valid")
+  driverLicenseNumber <- case mbDriverLicenseNumber of
+    Just dlNumber -> do
+      let normalizedDLNumber = normalizeDocumentIdentifier transporterConfig dlNumber
+      checkDLFormat <- isDLNumberFormatValid transporterConfig documentVerificationConfig normalizedDLNumber
+      unless checkDLFormat $
+        throwError (InvalidRequest "DL number format is not valid")
+      pure dlNumber
+    Nothing -> do
+      when (isDLNumberNeeded documentVerificationConfig) $
+        throwError (InvalidRequest "driverLicenseNumber is required")
+      -- A license the driver already has keeps its number, so this upload is matched to it.
+      Query.findByDriverId personId >>= maybe (pure $ standInDLNumber personId.getId) (decrypt . (.licenseNumber))
   (extractedNameOnCard, dateOfBirth) <-
     if isJust nameOnCardFromSdk
       then return (nameOnCardFromSdk, Nothing)
@@ -209,7 +224,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
   decryptedAadhaarNumber <- mapM decrypt driverInfo.aadhaarNumber
   decryptedDlNumber <- mapM decrypt driverInfo.dlNumber
   whenJust transporterConfig.dlNumberVerification $ \dlNumberVerification -> do
-    when dlNumberVerification $ do
+    when (dlNumberVerification && isJust mbDriverLicenseNumber) $ do
       fork "driver license verification in safety portal" $ do
         dlVerificationRes <-
           DriverBackgroundVerification.searchAgent person.merchantId merchantOpCityId $
@@ -226,6 +241,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
         -- Reuse the category-aware documentVerificationConfig resolved above (was a category-agnostic lookup).
         dlFaceOutcome <- runDocFaceMatch person documentVerificationConfig imageId1 Nothing (Just driverLicenseNumber)
         when (dlFaceOutcome == FMFail) $ throwError FaceMatchFailed
+  let mbExpiryText = Just $ maybe "2099-12-12" (T.pack . show . utctDay) dateOfExpiry
   let runBody = do
         when (isNameCompareRequired transporterConfig verifyBy) $
           validateDocument merchantId merchantOpCityId person.id nameOnTheCard dateOfBirth Nothing DTO.DriverLicense DriverDocument {panNumber = decryptedPanNumber, aadhaarNumber = decryptedAadhaarNumber, dlNumber = decryptedDlNumber, gstNumber = Nothing}
@@ -267,7 +283,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
               throwError $ DocumentAlreadyValidated "DL"
             runDlFaceMatch
             if addsPendingVersion
-              then pure (Just driverLicense {Domain.documentImageId1 = imageId1, Domain.documentImageId2 = imageId2, Domain.driverDob = Just driverDateOfBirth})
+              then pure (Just driverLicense {Domain.documentImageId1 = imageId1, Domain.documentImageId2 = imageId2, Domain.driverDob = Just driverDateOfBirth, Domain.licenseExpiry = fromMaybe driverLicense.licenseExpiry dateOfExpiry})
               else
                 Nothing
                   <$ if documentVerificationConfig.doStrictVerifcation
@@ -280,14 +296,14 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
                       verifyDLFlow person merchantOpCityId documentVerificationConfig driverLicenseNumber driverDateOfBirth imageId1 imageId2 dateOfIssue nameOnTheCard req.vehicleCategory req.requestId sdkTransactionId
                     else do
                       replaceOwnLicenseWithOtherNumber
-                      onVerifyDLHandler person (Just driverLicenseNumber) (Just "2099-12-12") Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
+                      onVerifyDLHandler person (Just driverLicenseNumber) mbExpiryText Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
           Nothing -> do
             runDlFaceMatch
             replaceOwnLicenseWithOtherNumber
             Nothing
               <$ if documentVerificationConfig.doStrictVerifcation
                 then verifyDLFlow person merchantOpCityId documentVerificationConfig driverLicenseNumber driverDateOfBirth imageId1 imageId2 dateOfIssue nameOnTheCard req.vehicleCategory req.requestId sdkTransactionId
-                else onVerifyDLHandler person (Just driverLicenseNumber) (Just "2099-12-12") Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
+                else onVerifyDLHandler person (Just driverLicenseNumber) mbExpiryText Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
   -- Set when the licence row was left untouched: the details to store for the new pending version.
   mbPendingVersionDL <- withDocumentOperationLock "DL" personId.getId runBody
   -- Only an accepted submit becomes a version; a rejected one leaves its images unstamped.
@@ -750,13 +766,14 @@ dlNotFoundFallback :: OnboardingFlow m r => UTCTime -> (Text, Text) -> UTCTime -
 dlNotFoundFallback issueDate (extractedDL, operatingCity) dob verificationReq person = do
   let dlreq =
         DriverDLReq
-          { driverLicenseNumber = extractedDL,
+          { driverLicenseNumber = Just extractedDL,
             operatingCity = operatingCity,
             driverDateOfBirth = dob,
             imageId1 = verificationReq.documentImageId1,
             imageId2 = verificationReq.documentImageId2,
             vehicleCategory = verificationReq.vehicleCategory,
             dateOfIssue = Just issueDate,
+            dateOfExpiry = Nothing,
             nameOnCardFromSdk = Nothing,
             nameOnCard = verificationReq.nameOnCard,
             requestId = Nothing,

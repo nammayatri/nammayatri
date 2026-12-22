@@ -471,13 +471,14 @@ types:
     - imageId: Id Image
     - derive: "'HideSecrets"
   RegisterDLReq:
-    - driverLicenseNumber: Text
+    - driverLicenseNumber: Maybe Text
     - operatingCity: Text
     - driverDateOfBirth: UTCTime
     - vehicleCategory: Maybe VehicleCategory
     - imageId1: Id Image
     - imageId2: Maybe (Id Image)
     - dateOfIssue: Maybe UTCTime
+    - dateOfExpiry: Maybe UTCTime
     - accessType: Maybe DashboardAccessType
     - derive: "'HideSecrets"
   VerifyBankAccountReq:
@@ -504,6 +505,7 @@ types:
     - imageId2: Maybe (Id Image)
     - operatingCity: Text
     - dateOfRegistration: Maybe UTCTime
+    - dateOfExpiry: Maybe UTCTime
     - airConditioned: Maybe Bool
     - oxygen: Maybe Bool
     - ventilator: Maybe Bool

@@ -525,13 +525,14 @@ data RCDetails = RCDetails
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data RegisterDLReq = RegisterDLReq
-  { driverLicenseNumber :: Kernel.Prelude.Text,
+  { driverLicenseNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     operatingCity :: Kernel.Prelude.Text,
     driverDateOfBirth :: Kernel.Prelude.UTCTime,
     vehicleCategory :: Kernel.Prelude.Maybe Dashboard.Common.VehicleCategory,
     imageId1 :: Kernel.Types.Id.Id Dashboard.Common.Image,
     imageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
     dateOfIssue :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    dateOfExpiry :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     accessType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType
   }
   deriving stock (Generic)
@@ -572,6 +573,7 @@ data RegisterRCReq = RegisterRCReq
     imageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
     operatingCity :: Kernel.Prelude.Text,
     dateOfRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    dateOfExpiry :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     airConditioned :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     oxygen :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     ventilator :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

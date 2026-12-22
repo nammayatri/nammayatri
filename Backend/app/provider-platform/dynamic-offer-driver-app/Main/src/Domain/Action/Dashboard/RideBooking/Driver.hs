@@ -798,7 +798,7 @@ buildDriverLicenseAPIEntity DriverLicense {..} = do
       { driverLicenseId = cast @DriverLicense @Common.DriverLicense id,
         documentImageId1 = cast @Image @Common.Image documentImageId1,
         documentImageId2 = (cast @Image @Common.Image) <$> documentImageId2,
-        licenseNumber = licenseNumber',
+        licenseNumber = shownDLNumber licenseNumber',
         verificationStatus = castVerificationStatus verificationStatus,
         ..
       }
