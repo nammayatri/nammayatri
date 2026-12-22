@@ -151,7 +151,7 @@ data DriverRCReq = DriverRCReq
     udinNumber :: Maybe Text, -- For TTEN certificate validation (TOTO)
     operatingCity :: Text,
     dateOfRegistration :: Maybe UTCTime, -- updatable
-    dateOfExpiry :: Maybe UTCTime, -- the fitness expiry; kept only where the city's configDrivenDocumentDetails is on
+    dateOfExpiry :: Maybe UTCTime, -- fitness expiry, kept where configDrivenDocumentDetails is on
     vehicleCategory :: Maybe DVC.VehicleCategory,
     vehicleClass :: Maybe Text,
     airConditioned :: Maybe Bool,
@@ -240,7 +240,6 @@ verifyRC isDashboard autoApproved mbMerchant ids@(_, _, merchantOpCityId) req bu
   keptExpiry <- either (throwError . InvalidRequest) pure $ documentExpiryToKeep transporterConfig.configDrivenDocumentDetails now req.dateOfExpiry
   verifyRCWithKeptExpiry isDashboard autoApproved mbMerchant ids req {dateOfExpiry = keptExpiry} bulkUpload mbFleetOwnerId
 
--- | 'verifyRC' once the request's expiry date is the one the city keeps.
 verifyRCWithKeptExpiry ::
   Bool ->
   Bool ->

@@ -1509,8 +1509,7 @@ TransporterConfig:
     considerDriversForSearch: Bool
     dlNumberVerification: Maybe Bool
     allowDashboardToPassVehicleDetails: Maybe Bool
-    # True: the licence number is asked only where the licence's document config has the field, and the licence and
-    # registration expiry dates the driver types are kept (a past one is rejected). Unset keeps both as before.
+    # Licence number only where its document config asks; typed licence and registration expiry kept
     configDrivenDocumentDetails: Maybe Bool
     missingMappingFallbackVariant: Maybe Domain.Types.VehicleVariant.VehicleVariant
     pastDaysRideCounter: Int

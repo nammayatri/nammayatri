@@ -98,7 +98,7 @@ import qualified Tools.Utils as Utils
 import qualified Tools.Verification as Verification
 
 data DriverDLReq = DriverDLReq
-  { driverLicenseNumber :: Maybe Text, -- mandatory unless the city's configDrivenDocumentDetails is on and its config has no such field
+  { driverLicenseNumber :: Maybe Text, -- see isDLNumberNeeded
     operatingCity :: Text,
     driverDateOfBirth :: UTCTime,
     vehicleCategory :: Maybe VehicleCategory,

@@ -9,6 +9,7 @@ module SharedLogic.DriverOnboarding.DocumentIdentifier
 where
 
 import qualified Data.Text as T
+import Data.Time (utctDay)
 import qualified Domain.Types.TransporterConfig as DTC
 import Kernel.Prelude
 
@@ -37,10 +38,9 @@ standInDLNumberPrefix = "NO_DL_NUMBER-"
 shownDLNumber :: Text -> Text
 shownDLNumber dlNumber = if standInDLNumberPrefix `T.isPrefixOf` dlNumber then "" else dlNumber
 
--- | The expiry date a licence or registration request keeps: none unless the city keeps typed details
---   (configDrivenDocumentDetails), and a date that has passed is refused.
+-- | The typed expiry a licence or registration keeps: none unless the city's configDrivenDocumentDetails is on; a past day is refused.
 documentExpiryToKeep :: Maybe Bool -> UTCTime -> Maybe UTCTime -> Either Text (Maybe UTCTime)
 documentExpiryToKeep configDriven now mbExpiry
   | configDriven /= Just True = Right Nothing
-  | Just expiry <- mbExpiry, expiry <= now = Left "dateOfExpiry must be a future date"
+  | Just expiry <- mbExpiry, utctDay expiry < utctDay now = Left "dateOfExpiry can't be before today"
   | otherwise = Right mbExpiry
