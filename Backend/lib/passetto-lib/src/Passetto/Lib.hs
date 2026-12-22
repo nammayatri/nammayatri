@@ -1,11 +1,12 @@
 module Passetto.Lib
   ( mkPassettoContextFromKeys,
     mkPassettoContextAuto,
+    maskQuoted,
   )
 where
 
 import Control.Monad (when)
-import Control.Monad.Except (throwError)
+import Control.Monad.Except (catchError, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Crypto.Saltine (sodiumInit)
 import qualified Crypto.Saltine.Class as Saltine
@@ -32,6 +33,7 @@ import Passetto.Client.Bulk
   )
 import Passetto.Client.Error (PassettoClientError (..))
 import Passetto.Kms (decryptKmsTexts)
+import Servant.Client.Core (ClientError (..), ResponseF (..))
 import System.Environment (getEnv, lookupEnv)
 import System.IO.Error (userError)
 import System.Random (randomRIO)
@@ -73,7 +75,8 @@ loadKeypairs = do
   putStrLn "[passetto-lib] Loading keys from PASSETTO_KEYS env var..."
   raw <- getEnv "PASSETTO_KEYS"
   cfg <- case Aeson.eitherDecodeStrict (TE.encodeUtf8 $ T.pack raw) of
-    Left err -> ioError . userError $ "[passetto-lib] PASSETTO_KEYS parse error: " <> err
+    -- The parse error can quote PASSETTO_KEYS, which holds the secret keys: mask the quoted part.
+    Left err -> ioError . userError $ "[passetto-lib] PASSETTO_KEYS parse error: " <> T.unpack (maskQuoted (T.pack err))
     Right c -> return (c :: KeysConfig)
   -- secretKey may be stored as "kms:<ciphertext>"; plain values are used as they are.
   secretKeys <- decryptKmsTexts (map keySecretKey (kcKeys cfg))
@@ -158,10 +161,11 @@ bulkDecryptWithKeys keys encs = mapM decryptOne encs
         Just ('N', rest) ->
           case Aeson.eitherDecodeStrict (TE.encodeUtf8 rest) of
             Right v -> return v
+            -- The decode error quotes its input, i.e. the decrypted value: mask it.
             Left err ->
               throwError $
                 UnexpectedResponse $
-                  "Invalid number after N prefix: " <> T.pack err
+                  "Invalid number after N prefix: " <> maskQuoted (T.pack err)
         Just ('T', rest) | T.null rest -> return (Aeson.Bool True)
         Just ('F', rest) | T.null rest -> return (Aeson.Bool False)
         Just ('0', rest) | T.null rest -> return Aeson.Null
@@ -170,10 +174,11 @@ bulkDecryptWithKeys keys encs = mapM decryptOne encs
     parseWithoutPrefix txt =
       case Aeson.eitherDecodeStrict (TE.encodeUtf8 txt) of
         Right v -> return v
+        -- The decode error quotes its input, i.e. the decrypted value: mask it.
         Left err ->
           throwError $
             UnexpectedResponse $
-              "Failed to decode decrypted JSON: " <> T.pack err
+              "Failed to decode decrypted JSON: " <> maskQuoted (T.pack err)
 
 mkPassettoContextFromKeys :: MonadIO m => m PassettoContext
 mkPassettoContextFromKeys = liftIO $ do
@@ -186,6 +191,47 @@ mkPassettoContextFromKeys = liftIO $ do
         bulkDecryptAction = bulkDecryptWithKeys keys
       }
 
+-- | Mask the quoted parts of a parser error. JSON decode errors quote the input they
+-- failed on (@Unexpected "..."@, @at '...'@), and here that input is a decrypted
+-- secret. Everything from the first to the last quote of each kind becomes @***@;
+-- an unclosed quote masks the rest of the message. Masking too much is harmless,
+-- masking too little would leak.
+maskQuoted :: Text -> Text
+maskQuoted = maskBetween '\'' . maskBetween '"'
+  where
+    maskBetween q txt =
+      let qs = T.singleton q
+       in case T.breakOn qs txt of
+            (_, rest) | T.null rest -> txt
+            (before, rest) ->
+              let afterOpen = T.drop 1 rest
+                  (upToLastQuote, after) = T.breakOnEnd qs afterOpen
+               in if T.null upToLastQuote
+                    then before <> qs <> "***"
+                    else before <> qs <> "***" <> qs <> after
+
+-- | The passetto HTTP client decodes each decrypted value as JSON and, when that
+-- fails, raises 'UnexpectedResponse' with the parser's message, which quotes the
+-- decrypted (secret) text. Callers log exceptions, so that put a secret in the logs.
+-- Mask the quoted parts of those messages.
+--
+-- Servant errors that carry a successful decrypt response ('DecodeFailure',
+-- 'UnsupportedContentType', 'InvalidContentTypeHeader') hold the decrypted values in
+-- the response body, so the body is dropped and the decode message masked. The rest
+-- carry no plaintext and are kept as they are: an error status ('FailureResponse')
+-- means passetto decrypted nothing, and its error bodies are fixed texts.
+hideDecryptErrors :: PassettoContext -> PassettoContext
+hideDecryptErrors ctx =
+  ctx {bulkDecryptAction = \encs -> bulkDecryptAction ctx encs `catchError` (throwError . hide)}
+  where
+    hide = \case
+      UnexpectedResponse msg -> UnexpectedResponse (maskQuoted msg)
+      PClientError (DecodeFailure msg resp) -> PClientError (DecodeFailure (maskQuoted msg) (withoutBody resp))
+      PClientError (UnsupportedContentType mediaType resp) -> PClientError (UnsupportedContentType mediaType (withoutBody resp))
+      PClientError (InvalidContentTypeHeader resp) -> PClientError (InvalidContentTypeHeader (withoutBody resp))
+      other -> other
+    withoutBody resp = resp {responseBody = ""}
+
 mkPassettoContextAuto :: MonadIO m => String -> Word16 -> m PassettoContext
 mkPassettoContextAuto host port = do
   useLib <- liftIO $ lookupEnv "USE_PASSETTO_LIB"
@@ -195,7 +241,7 @@ mkPassettoContextAuto host port = do
       mkPassettoContextFromKeys
     Just val -> do
       liftIO $ putStrLn $ "[passetto-lib] USE_PASSETTO_LIB=" <> val <> " (not 'true') using passetto HTTP service at " <> host <> ":" <> show port
-      mkDefPassettoContext host port
+      hideDecryptErrors <$> mkDefPassettoContext host port
     Nothing -> do
       liftIO $ putStrLn $ "[passetto-lib] USE_PASSETTO_LIB not set using passetto HTTP service at " <> host <> ":" <> show port
-      mkDefPassettoContext host port
+      hideDecryptErrors <$> mkDefPassettoContext host port

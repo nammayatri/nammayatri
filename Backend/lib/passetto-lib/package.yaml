@@ -61,5 +61,6 @@ library:
     - random
     - resourcet
     - saltine
+    - servant-client-core
     - text
     - vector
