@@ -343,7 +343,7 @@ types:
   EntityType:
     enum: "DRIVER,VEHICLE,FLEET_OWNER"
   FleetType:
-    enum: "RENTAL_FLEET,NORMAL_FLEET,BUSINESS_FLEET,NORMAL_PRIVATE_VEHICLE_FLEET"
+    enum: "RENTAL_FLEET,NORMAL_FLEET,BUSINESS_FLEET,NORMAL_PRIVATE_VEHICLE_FLEET,DRIVER_PAID_FLEET"
   SubmitReviewRequest:
     - entityType: EntityType
     - entityId: Text

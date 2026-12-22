@@ -461,6 +461,7 @@ fleetOwnerAccessType = \case
   DFO.NORMAL_FLEET -> DDashboardRole.FLEET_OWNER
   DFO.BUSINESS_FLEET -> DDashboardRole.FLEET_OWNER
   DFO.NORMAL_PRIVATE_VEHICLE_FLEET -> DDashboardRole.FLEET_OWNER
+  DFO.DRIVER_PAID_FLEET -> DDashboardRole.FLEET_OWNER
 
 -- | The role a fleet login moves to for its new type, read before the type is saved so a missing role refuses the save.
 --   Nothing when the login has it already or is no fleet (an operator or an admin keeps its role).

@@ -152,4 +152,5 @@ castFleetType = \case
   Just FOI.NORMAL_FLEET -> Just DashboardReg.NORMAL_FLEET
   Just FOI.BUSINESS_FLEET -> Just DashboardReg.BUSINESS_FLEET
   Just FOI.NORMAL_PRIVATE_VEHICLE_FLEET -> Just DashboardReg.NORMAL_PRIVATE_VEHICLE_FLEET
+  Just FOI.DRIVER_PAID_FLEET -> Just DashboardReg.DRIVER_PAID_FLEET
   _ -> Nothing

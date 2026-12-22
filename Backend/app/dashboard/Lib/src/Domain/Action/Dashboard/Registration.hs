@@ -202,7 +202,7 @@ data FleetRegisterReq = FleetRegisterReq
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
-data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET | BOAT_FLEET | NORMAL_PRIVATE_VEHICLE_FLEET
+data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET | BOAT_FLEET | NORMAL_PRIVATE_VEHICLE_FLEET | DRIVER_PAID_FLEET
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
 login ::
@@ -1104,6 +1104,7 @@ validateFleetOwnerRegistration req = do
       Just BUSINESS_FLEET -> FLEET_OWNER
       Just BOAT_FLEET -> FLEET_OWNER
       Just NORMAL_PRIVATE_VEHICLE_FLEET -> FLEET_OWNER
+      Just DRIVER_PAID_FLEET -> FLEET_OWNER
       Nothing -> FLEET_OWNER
 
 buildFleetOwner :: (EncFlow m r) => FleetRegisterReq -> Id DP.Person -> Id DRole.Role -> DRole.DashboardAccessType -> Id DMerchant.Merchant -> m PT.Person

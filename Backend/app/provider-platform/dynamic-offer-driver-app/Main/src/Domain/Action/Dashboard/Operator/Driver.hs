@@ -1051,6 +1051,7 @@ castToApiFleetType DFOI.RENTAL_FLEET = API.Types.ProviderPlatform.Operator.Drive
 castToApiFleetType DFOI.NORMAL_FLEET = API.Types.ProviderPlatform.Operator.Driver.NORMAL_FLEET
 castToApiFleetType DFOI.BUSINESS_FLEET = API.Types.ProviderPlatform.Operator.Driver.BUSINESS_FLEET
 castToApiFleetType DFOI.NORMAL_PRIVATE_VEHICLE_FLEET = API.Types.ProviderPlatform.Operator.Driver.NORMAL_PRIVATE_VEHICLE_FLEET
+castToApiFleetType DFOI.DRIVER_PAID_FLEET = API.Types.ProviderPlatform.Operator.Driver.DRIVER_PAID_FLEET
 
 postDriverSubmitReviewRequest ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
