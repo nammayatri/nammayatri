@@ -2804,8 +2804,8 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
     setInProgress mbSearchId attemptStartedAt =
       Hedis.setExp inProgressKey PassInstantBook.InProgress {PassInstantBook.searchId = mbSearchId, PassInstantBook.startedAt = attemptStartedAt} 600
 
-    recordBooking recentWindow bookingId bookingStatus bookingSearchId bookingCreatedAt =
-      Hedis.hSetExp bookingsKey bookingId.getId PassInstantBook.RecentBooking {PassInstantBook.status = bookingStatus, PassInstantBook.searchId = bookingSearchId, PassInstantBook.createdAt = bookingCreatedAt, PassInstantBook.fromStopCode = Just req.sourceStopCode, PassInstantBook.toStopCode = Just req.destinationStopCode} recentWindow
+    recordBooking recentWindow bookingId bookingStatus bookingSearchId bookingCreatedAt fromStopCode toStopCode =
+      Hedis.hSetExp bookingsKey bookingId.getId PassInstantBook.RecentBooking {PassInstantBook.status = bookingStatus, PassInstantBook.searchId = bookingSearchId, PassInstantBook.createdAt = bookingCreatedAt, PassInstantBook.fromStopCode = Just fromStopCode, PassInstantBook.toStopCode = Just toStopCode} recentWindow
 
     isIssued booking = booking.status `elem` [DFRFSTicketBooking.CONFIRMING, DFRFSTicketBooking.CONFIRMED]
 

@@ -6,9 +6,11 @@ module SharedLogic.FRFSPassOverride
     PointsBenefitConfig (..),
     entryPoints,
     pointsCoverageBenefit,
+    resolvePointsTopUp,
     entryVehicleTypes,
     isPointsCandidate,
     isPointsPass,
+    canonicalPointsTerm,
     withPointsBalances,
     pointsPassIds,
     OverrideBenefit (..),
@@ -91,7 +93,7 @@ where
 import qualified API.Types.UI.FRFSTicketService as FRFSTicketServiceAPI
 import qualified BecknV2.FRFS.Enums as Spec
 import Control.Applicative ((<|>))
-import Data.List (nub, nubBy)
+import Data.List (nub, nubBy, sortOn)
 import qualified Data.Time as T
 import qualified Domain.Types.EntityValueLog as DEntityValueLog
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
@@ -238,7 +240,29 @@ validatePoints config
     Left "points: max_fare_per_ticket must be positive"
   | maybe False (<= 0) config.maxTicketsPerBooking =
     Left "points: max_tickets_per_booking must be positive"
+  | maybe False (any (\tier -> tier.amount <= 0 || tier.points <= 0)) config.topUpRecommendations =
+    Left "points: top_up_recommendations amounts and points must be positive"
+  | maybe False (\tiers -> length (nub (map (.amount) tiers)) /= length tiers) config.topUpRecommendations =
+    Left "points: top_up_recommendations amounts must be distinct"
+  | maybe False (\pct -> pct <= 0 || pct > 100) config.percentageCovered =
+    Left "points: percentage_covered must be in (0, 100]"
   | otherwise = Right config
+
+-- | A purse purchase/top-up at a rider-chosen amount, not the catalog's fixed price. No requested
+-- amount leaves the catalog's own grant behaviour untouched (the existing first-purchase path).
+-- With 'topUpRecommendations' configured, the amount must match one of its tiers exactly, so a
+-- promotional tier's points value can only be reached by paying that tier's exact amount; with none
+-- configured, any positive amount is accepted and granted 1:1 (today's un-tiered behaviour).
+resolvePointsTopUp :: MonadFlow m => PointsBenefitConfig -> Maybe HighPrecMoney -> m (PointsBenefitConfig, Maybe HighPrecMoney)
+resolvePointsTopUp config Nothing = pure (config, Nothing)
+resolvePointsTopUp config (Just requestedAmount) = do
+  when (requestedAmount <= 0) $ throwError (InvalidRequest "topUpAmount must be positive")
+  case config.topUpRecommendations of
+    Nothing -> pure (config, Just requestedAmount)
+    Just [] -> pure (config, Just requestedAmount)
+    Just tiers -> case find (\tier -> tier.amount == requestedAmount) tiers of
+      Nothing -> throwError (InvalidRequest $ "This pass can only be topped up at one of its configured amounts: " <> show (map (.amount) tiers))
+      Just tier -> pure (config {grantedPoints = Just tier.points}, Just tier.amount)
 
 validatePricing :: PassPricingConfig -> Either Text PassPricingConfig
 validatePricing pricing
@@ -432,6 +456,16 @@ filterCandidatesForLeg candidates vehicleType tripDay =
       candidate.payment.endDate >= tripDay,
       not (maybe False (<= 0) candidate.availableTripCount)
   ]
+
+-- | Active first, then any other spendable status, then earliest start: the one term whose config
+-- snapshot governs a purse when several of its terms could otherwise disagree (a renewal/top-up
+-- keeps its own snapshot, and an unordered pick can hand back a stale one). Shared by the purse
+-- view and the booking/quote path's candidate loading, so the two can never resolve a different
+-- "current" config for the same purse.
+canonicalPointsTerm :: [DPPP.PurchasedPassPayment] -> Maybe DPPP.PurchasedPassPayment
+canonicalPointsTerm =
+  listToMaybe
+    . sortOn (\payment -> (if payment.status == DPurchasedPass.Active then 0 else if PassPoints.isTermSpendable payment.status then 1 else 2 :: Int, payment.startDate))
 
 -- | Whether this candidate is a One Pass purse rather than a trip-metered pass.
 isPointsCandidate :: PassCandidate -> Bool
@@ -920,19 +954,15 @@ hasPendingTripRefund searchId = do
   mbPending :: Maybe Bool <- Redis.get (tripMarkerKey "TripRefundPending" searchId)
   pure (isJust mbPending)
 
--- | Keyed by the booking, like the redemption entry the refund reverses.
-pendingPointsRefundKey :: Id DFRFSTicketBooking.FRFSTicketBooking -> Text
-pendingPointsRefundKey bookingId = "FRFSPassOverride:PointsRefundPending-" <> bookingId.getId
+claimPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSSearch.FRFSSearch -> m ()
+claimPendingPointsRefund searchId = void $ claimTripMarker "PointsRefundPending" passMarkerTtl searchId
 
-claimPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSTicketBooking.FRFSTicketBooking -> m ()
-claimPendingPointsRefund bookingId = void $ Redis.setNxExpire (pendingPointsRefundKey bookingId) passMarkerTtl True
+clearPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSSearch.FRFSSearch -> m ()
+clearPendingPointsRefund searchId = clearTripMarker "PointsRefundPending" searchId
 
-clearPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSTicketBooking.FRFSTicketBooking -> m ()
-clearPendingPointsRefund bookingId = Redis.del (pendingPointsRefundKey bookingId)
-
-hasPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSTicketBooking.FRFSTicketBooking -> m Bool
-hasPendingPointsRefund bookingId = do
-  mbPending :: Maybe Bool <- Redis.get (pendingPointsRefundKey bookingId)
+hasPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSSearch.FRFSSearch -> m Bool
+hasPendingPointsRefund searchId = do
+  mbPending :: Maybe Bool <- Redis.get (tripMarkerKey "PointsRefundPending" searchId)
   pure (isJust mbPending)
 
 -- Long enough to outlive any realistic callback replay -- the previous two minutes did not, so a
@@ -1284,8 +1314,11 @@ refundPassOverrideTrip booking paymentId quantity = do
         -- module has no trip meter to give a point back to, and the markers below exist to make a
         -- trip credit idempotent, a job the ledger's own leg rule already does for a reversal.
         Just entry
-          | isJust (entryPoints entry) ->
+          | isJust (entryPoints entry) -> do
             logInfo $ "FRFSPassOverride:refundPassOverrideTrip One Pass booking, the caller reverses the redemption searchId=" <> searchId.getId
+            void . withTryCatch "FRFSPassOverride:releaseTickets:points" $ do
+              tripDay <- bookingTripDay booking
+              FRFSPassTicketStatistics.releaseTickets payment tripDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
         _ -> case mbBenefit of
           Nothing -> logWarning $ "FRFSPassOverride:refundPassOverrideTrip no benefit config, nothing to give back paymentId=" <> paymentId.getId
           Just benefit -> do

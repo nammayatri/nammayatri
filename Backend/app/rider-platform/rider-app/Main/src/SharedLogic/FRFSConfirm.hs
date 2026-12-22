@@ -336,20 +336,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                         Just startTime | startTime > now -> startTime
                         _ -> now
                   mbResolved <- resolvePassForFare rider quote.vehicleType passResolutionTime mbNewServiceTierType fareParameters mbPurchasedPassPaymentId quote
-                  -- Computed now, before reserving below: releasing the old hold AFTER reserving the
-                  -- new one would void it right back out when both terms share one purse's account.
-                  let mbPassOption = snd <$> mbResolved
-                      resolvedType = DFRFSTicketBooking.PassOverride <$ mbPassOption
-                      resolvedAmount = (.overriddenTotalPrice.amount) <$> mbPassOption
-                      resolvedEntityId = (.purchasedPassPaymentId.getId) <$> mbPassOption
-                      (overrideType', overriddenAmount', overrideAppliedEntityId') =
-                        if isJust mbPassOption || passSelectionAuthoritative
-                          then (resolvedType, resolvedAmount, resolvedEntityId)
-                          else (booking.overrideType, booking.overriddenAmount, booking.overrideAppliedEntityId)
-                  when (overrideAppliedEntityId' /= booking.overrideAppliedEntityId && isJust booking.overrideAppliedEntityId) $
-                    void . withTryCatch "FRFSConfirm:releaseObsoletePurseHold" $
-                      OnePass.reverseRedemption booking "FRFS booking switched to a different pass"
-                  reserveForPointsPass False booking fareParameters mbResolved
+                  reserveForPointsPass booking fareParameters mbResolved
                   -- Must run before the updates below: a throw after them leaves totalPrice at the
                   -- discounted fare on a booking that never received the pass.
                   whenJust (snd <$> mbResolved) $ \newPassOption -> do
@@ -372,6 +359,9 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                         <> " previousPass="
                         <> show booking.overrideAppliedEntityId
                         <> " (no purchasedPassPaymentId supplied by an authoritative caller)"
+                  when (overrideAppliedEntityId' /= booking.overrideAppliedEntityId && isJust booking.overrideAppliedEntityId) $
+                    void . withTryCatch "FRFSConfirm:releaseObsoletePurseHold" $
+                      OnePass.reverseRedemption booking "FRFS booking switched to a different pass"
                   settleableAmount' <- FRFSPassOverride.settleableAmountFor overrideAppliedEntityId' quote.id totalPrice.amount
                   void $ QFRFSTicketBooking.updateBookingAuthCodeById mBookAuthCode booking.id
                   void $ QFRFSTicketBooking.updateQuoteBppItemIdRouteStationsAndServiceTierById quote.id quote.bppItemId quote.routeStationsJson mbNewServiceTierType booking.id
@@ -432,7 +422,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
               adultUnitPriceForOverride
               (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems)
               (\applicablePasses -> FRFSUtils.passLegStops integratedBppConfig applicablePasses passQuote.fromStationCode passQuote.toStationCode)
-              (OnePass.purseBalancesFor rider)
+              readPurseBalances
               paymentId
           when (isNothing resolved) $
             throwError (InvalidRequest $ "Selected pass is not applicable to this booking, purchasedPassPaymentId=" <> paymentId.getId)
@@ -448,36 +438,27 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
 
     reserveForPointsPass ::
       (CallExternalBPP.FRFSConfirmFlow m r c) =>
-      -- | Whether a failed reserve may mark 'booking' FAILED: only true for a booking this very call
-      -- created (see 'failReservation'). An existing booking being reconfirmed is left as it was.
-      Bool ->
       DFRFSTicketBooking.FRFSTicketBooking ->
       FRFSUtils.FRFSFareParameters ->
       Maybe (FRFSPassOverride.ApplicablePass, FRFSPassOverride.PassOption) ->
       m ()
-    reserveForPointsPass mayFailBooking booking fareParameters mbResolved =
+    reserveForPointsPass booking fareParameters mbResolved =
       whenJust mbResolved $ \(applicablePass, _) ->
         when (FRFSPassOverride.isPointsPass applicablePass) $ do
           let term = applicablePass.purchasedPassPayment
               required = fareParameters.totalPrice.amount
-          reservedAmount <- OnePass.heldPointsForBookings term.id [booking.id]
+          reservedAmount <- OnePass.heldPointsForSearches term.id [booking.searchId]
           when (reservedAmount /= required) $ do
             when (reservedAmount > 0) $
               void . withTryCatch "FRFSConfirm:releaseStaleReservation" $
                 OnePass.reverseRedemption booking "FRFS booking fare changed, reconciling reservation"
-            OnePass.reserveForBooking term booking.id required >>= \case
+            OnePass.reserveForSearches term [(booking.searchId, required)] >>= \case
               Right () -> pure ()
               Left (OnePass.HoldShortOfPoints available required') ->
-                failReservation mayFailBooking booking $ "This pass has " <> show available <> " points left and this booking needs " <> show required' <> ", purchasedPassPaymentId=" <> term.id.getId
+                throwError (InvalidRequest $ "This pass has " <> show available <> " points left and this booking needs " <> show required' <> ", purchasedPassPaymentId=" <> term.id.getId)
               Left err -> do
-                logError $ "FRFSConfirm: could not reserve One Pass points termId=" <> term.id.getId <> " bookingId=" <> booking.id.getId <> " err=" <> show err
-                failReservation mayFailBooking booking $ "This pass could not be used for this booking, purchasedPassPaymentId=" <> term.id.getId
-    failReservation :: (CallExternalBPP.FRFSConfirmFlow m r c) => Bool -> DFRFSTicketBooking.FRFSTicketBooking -> Text -> m a
-    failReservation mayFailBooking booking reason = do
-      when mayFailBooking $ do
-        void $ QFRFSTicketBooking.updateFailureReasonById (Just reason) booking.id
-        void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_reserve_failed" booking
-      throwError (InvalidRequest reason)
+                logError $ "FRFSConfirm: could not reserve One Pass points termId=" <> term.id.getId <> " searchId=" <> booking.searchId.getId <> " err=" <> show err
+                throwError (InvalidRequest $ "This pass could not be used for this booking, purchasedPassPaymentId=" <> term.id.getId)
 
     validateQuota :: Int -> Int -> Maybe Seat.Seat -> Either GenericError ()
     validateQuota fromIdx toIdx mbSeat =
@@ -646,7 +627,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
         FRFSPassOverride.checkOverlappingBookingLimit rider appliedPass paymentId parentOwnerId tripWindow
 
       QFRFSTicketBooking.create booking
-      reserveForPointsPass True booking fareParameters mbResolved
+      reserveForPointsPass booking fareParameters mbResolved
       Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show booking.status) "created"
 
       -- Update userBookedRouteShortName and userBookedBusServiceTierType from route_stations_json

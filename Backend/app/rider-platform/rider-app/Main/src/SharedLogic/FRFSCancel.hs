@@ -96,17 +96,17 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
         whenJust booking.overrideAppliedEntityId $ \entityId -> do
           FRFSPassOverride.refundPassOverrideTrip booking (Id entityId) fareParameters.totalQuantity
           mbPayment <- FRFSPassOverride.paymentForOverrideAppliedEntity (Just entityId)
-          isPointsBased <- maybe (pure False) FRFSPassOverride.isPointsTerm mbPayment
+          isPointsBased <- maybe (pure False) (fmap isJust . FRFSPassOverride.pointsConfigForPayment) mbPayment
           -- Not releaseCancelledBooking True: that would re-run refundPassOverrideTrip (called just
           -- above) and release the ticket statistics a second time. Only the ledger reversal is owed here.
           -- Marker claimed/cleared like releaseCancelledBooking's own reversal, so a failed one stays
           -- flagged for OnePassSweep.
           if isPointsBased
             then void . withTryCatch "frfsOperatorCancel:reverseRedemption" $ do
-              FRFSPassOverride.claimPendingPointsRefund booking.id
+              FRFSPassOverride.claimPendingPointsRefund booking.searchId
               OnePass.reverseRedemption booking "FRFS booking operator-cancelled" >>= \case
                 Left _ -> pure ()
-                Right () -> FRFSPassOverride.clearPendingPointsRefund booking.id
+                Right () -> FRFSPassOverride.clearPendingPointsRefund booking.searchId
             else do
               creditOwed <- isJust <$> FRFSPassOverride.benefitForOverrideAppliedEntity (Just entityId)
               released <- FRFSPassOverride.hasReleasedTrip booking.searchId
@@ -151,7 +151,7 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
   unless (isOperatorCancel cancelMode) $ do
     refundOwed <-
       if booking.status == DFRFSTicketBooking.CANCELLED || (booking.status == DFRFSTicketBooking.COUNTER_CANCELLED && isJust booking.cancellationOperationId)
-        then (||) <$> FRFSPassOverride.hasPendingTripRefund booking.searchId <*> FRFSPassOverride.hasPendingPointsRefund booking.id
+        then (||) <$> FRFSPassOverride.hasPendingTripRefund booking.searchId <*> FRFSPassOverride.hasPendingPointsRefund booking.searchId
         else pure (not isCounterCancellation)
     FRFSCancelEffects.releaseCancelledBooking
       (refundOwed && booking.status `notElem` [DFRFSTicketBooking.NEW, DFRFSTicketBooking.APPROVED, DFRFSTicketBooking.PAYMENT_PENDING, DFRFSTicketBooking.CONFIRMING, DFRFSTicketBooking.FAILED])

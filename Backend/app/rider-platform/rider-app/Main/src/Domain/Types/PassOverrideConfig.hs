@@ -37,7 +37,24 @@ data PointsBenefitConfig = PointsBenefitConfig
     maxFarePerTicket :: Maybe HighPrecMoney,
     maxTicketsPerBooking :: Maybe Int,
     -- | Whether the purse may fund more than one leg of a journey.
-    allowMultimodal :: Maybe Bool
+    allowMultimodal :: Maybe Bool,
+    -- | Rechargeable amounts to offer the rider. 'Nothing'/empty means the client lets the rider
+    -- type an amount instead.
+    topUpRecommendations :: Maybe [PointsTopUpTier],
+    -- | Percentage of each fare the purse covers. 'Nothing' defaults to 100 -- the purse pays the
+    -- ticket outright, which is what makes it a purse rather than a discount.
+    percentageCovered :: Maybe HighPrecMoney,
+    -- | Whether the purse has no trip-count limit of its own, its balance being the only meter.
+    -- 'Nothing' defaults to 'True'.
+    unlimitedTripCount :: Maybe Bool
+  }
+  deriving (Generic, Show, Eq, ToSchema)
+
+-- | One rechargeable amount a purse purchase can be made at. 'amount' is what the rider pays,
+-- 'points' is what the purse is credited -- equal unless this tier is a promotion.
+data PointsTopUpTier = PointsTopUpTier
+  { amount :: HighPrecMoney,
+    points :: HighPrecMoney
   }
   deriving (Generic, Show, Eq, ToSchema)
 
@@ -107,6 +124,12 @@ instance FromJSON PointsBenefitConfig where
 instance ToJSON PointsBenefitConfig where
   toJSON = genericToJSON constructorsWithSnakeCase
 
+instance FromJSON PointsTopUpTier where
+  parseJSON = genericParseJSON constructorsWithSnakeCase
+
+instance ToJSON PointsTopUpTier where
+  toJSON = genericToJSON constructorsWithSnakeCase
+
 instance FromJSON PassTicketBenefitConfig where
   parseJSON = genericParseJSON constructorsWithSnakeCase
 
@@ -152,16 +175,17 @@ entryPoints (PointsBenefit config) = Just config
 entryPoints _ = Nothing
 
 -- | One Pass expressed in the vocabulary every existing pass path already speaks, so none of them
--- need a points branch: a 100% saving makes 'applyOverrideBenefit' price every ticket at zero, and
--- an unlimited trip count keeps the trip meter out of it (the purse balance is the meter).
+-- need a points branch: a (normally 100%) saving makes 'applyOverrideBenefit' price every ticket at
+-- zero, and an unlimited trip count keeps the trip meter out of it (the purse balance is the meter).
+-- Both are config-driven, defaulting to that behaviour, rather than literals here.
 --
 -- Stop pairs are left unset, so 'coversStopPair' admits any pair — One Pass is not tied to a route.
 pointsCoverageBenefit :: PointsBenefitConfig -> OverrideBenefit
 pointsCoverageBenefit config =
   OverrideBenefit
-    { percentageSaving = Just PercentageSaving {applicableValue = 100, enabled = Just True},
+    { percentageSaving = Just PercentageSaving {applicableValue = fromMaybe 100 config.percentageCovered, enabled = Just True},
       fixedSaving = Nothing,
-      unlimitedTripCount = Just True,
+      unlimitedTripCount = Just (fromMaybe True config.unlimitedTripCount),
       maximumTripCount = Nothing,
       breakoffTripCount = Nothing,
       maxTicketQuantityPerOverride = config.maxTicketsPerBooking,

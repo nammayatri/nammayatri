@@ -162,7 +162,7 @@ validateRequest DOrder {..} = do
       unless (booking.status == Booking.FAILED) $
         Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show Booking.FAILED) "expired_on_confirm_validate"
       void $ withTryCatch "onConfirmValidate:releaseTrip" (FRFSPassOverride.releasePassOverrideTripOnFailure booking)
-      void $ withTryCatch "onConfirmValidate:releaseRedemption" (OnePass.releaseRedemption booking "FRFS confirm was rejected")
+      void $ withTryCatch "onConfirmValidate:reverseRedemption" (OnePass.reverseRedemption booking "FRFS confirm was rejected")
       when (isNothing booking.parentBookingId) $
         whenJust mbBookingPayment $ \bookingPayment ->
           void $ SPayment.markRefundPendingAndSyncOrderStatus merchantId booking.riderId bookingPayment.paymentOrderId
@@ -208,7 +208,7 @@ onConfirmFailure bapConfig ticketBooking = do
   -- This is the one path where a failure can arrive AFTER a successful on_confirm already debited
   -- the pass; reverseRedemption credits that settled hold back instead of just voiding a pending one.
   void $ withTryCatch "onConfirmFailure:releaseTrip" (FRFSPassOverride.releasePassOverrideTripOnFailure ticketBooking)
-  void $ withTryCatch "onConfirmFailure:releaseRedemption" (OnePass.releaseRedemption ticketBooking "FRFS confirm failed")
+  void $ withTryCatch "onConfirmFailure:reverseRedemption" (OnePass.reverseRedemption ticketBooking "FRFS confirm failed")
   case ticketBooking.parentBookingId of
     Just parentId ->
       logInfo $

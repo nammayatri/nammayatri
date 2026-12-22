@@ -477,7 +477,7 @@ applyTermination payment logEntry = do
   -- one would leave its granted points spendable through a sibling term with no ledger debit to
   -- match. Refuse rather than silently leave the purse wrong -- there is no pro-rata purse debit
   -- implemented yet.
-  isPointsBased <- FRFSPassOverride.isPointsTerm payment
+  isPointsBased <- isJust <$> FRFSPassOverride.pointsConfigForPayment payment
   when isPointsBased $ do
     siblings <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus Nothing Nothing payment.purchasedPassId [Domain.Types.PurchasedPass.Active, Domain.Types.PurchasedPass.PreBooked] today
     when (any ((/= payment.id) . (.id)) siblings) $

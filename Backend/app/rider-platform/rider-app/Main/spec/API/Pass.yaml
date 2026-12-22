@@ -57,8 +57,8 @@ types:
   RoutePassAPIEntity:
     sourceStopCode: "Maybe !Text"
     destinationStopCode: "Maybe !Text"
-    sourceStopName: "Maybe !Text"
-    destinationStopName: "Maybe !Text"
+    sourceStopName: Maybe TranslatedText
+    destinationStopName: Maybe TranslatedText
     derive: "Show"
 
   PassCalculateFareReq:
@@ -198,6 +198,7 @@ types:
     maxPhotoChangeConfigCount: Maybe Int
     startDate: Day
     expiryDate: Day
+    neverExpires: Bool
     deviceMismatch: Bool
     deviceSwitchAllowed: Bool
     profilePicture: "Maybe !Text"
@@ -228,7 +229,7 @@ types:
   PurchasedPassTransactionAPIEntity:
     id: Id PurchasedPassPayment
     purchasedPassPaymentId: Id PurchasedPassPayment
-    passName: Maybe TranslatedText
+    passName: "Maybe !Text"
     passCode: "!Text"
     createdAt: UTCTime
     startDate: Day
@@ -275,14 +276,50 @@ types:
     derive: "Show"
 
 
-  # What the purse holds, plus its per-booking limits.
+  # What the purse holds, plus the limits the client needs to keep its journey editor honest.
   OnePassAPIEntity:
     availablePoints: HighPrecMoney
+    # Credited in total across every purchase of this pass, so the client can show "x of y left"
+    # without adding up the terms itself.
     grantedPoints: HighPrecMoney
+    savedJourneys: "[SavedJourneyAPIEntity]"
+    maxSavedJourneys: Int
+    maxLegsPerJourney: Int
     maxFarePerTicket: Maybe HighPrecMoney
     maxTicketsPerBooking: Maybe Int
     applicableVehicleTypes: "[VehicleCategory]"
     derive: "Show"
+
+  SavedJourneyAPIEntity:
+    id: "!Text"
+    label: "!Text"
+    legs: "[SavedJourneyLegAPIEntity]"
+    derive: "Show"
+
+  # No route code and no service tier: a stop pair can be served by several routes, and a bus leg's
+  # tier comes from the vehicle the rider boards. Both are resolved at booking time.
+  SavedJourneyLegAPIEntity:
+    sequenceNumber: Int
+    fromStopCode: "!Text"
+    fromStopName: "Maybe !Text"
+    toStopCode: "!Text"
+    toStopName: "Maybe !Text"
+    vehicleType: VehicleCategory
+    derive: "Show"
+
+  SetSavedJourneysReq:
+    journeys: "[SavedJourneyReq]"
+
+  SavedJourneyReq:
+    id: Text
+    label: Text
+    legs: "[SavedJourneyLegReq]"
+
+  SavedJourneyLegReq:
+    sequenceNumber: Int
+    fromStopCode: Text
+    toStopCode: Text
+    vehicleType: VehicleCategory
 
 apis:
   - GET:
@@ -426,5 +463,20 @@ apis:
         purchasedPassId: Id PurchasedPass
       request:
         type: SetPassPrefSrcAndDestReq
+      response:
+        type: APISuccess
+
+  # The purse's own detail rides along on PurchasedPassAPIEntity.onePass, not a separate GET -- the
+  # list is always fetched first to learn a purchasedPassId at all.
+  #
+  # Replaced whole, so add, rename, reorder and delete are one write and two devices editing cannot
+  # interleave into a list neither of them meant.
+  - POST:
+      endpoint: /onePass/{purchasedPassId}/savedJourneys
+      auth: TokenAuth
+      params:
+        purchasedPassId: Id PurchasedPass
+      request:
+        type: SetSavedJourneysReq
       response:
         type: APISuccess
