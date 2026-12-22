@@ -105,6 +105,7 @@ data DriverDLReq = DriverDLReq
     imageId1 :: Id Image.Image,
     imageId2 :: Maybe (Id Image.Image),
     dateOfIssue :: Maybe UTCTime,
+    dateOfExpiry :: Maybe UTCTime, -- the expiry printed on the licence, stored when no provider verifies it
     nameOnCard :: Maybe Text,
     nameOnCardFromSdk :: Maybe Text, -- used when frontend sdk is used for extraction
     requestId :: Maybe Text, -- used when frontend sdk is used for extraction
@@ -261,13 +262,13 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
             let addsPendingVersion = driverLicense.verificationStatus == Documents.VALID && not autoApproved && transporterConfig.unifiedOnboardingFlagsRecompute == Just True
             if addsPendingVersion || fromMaybe False documentVerificationConfig.allowLicenseTransfer
               then pure ()
-              else unless (driverLicense.licenseExpiry > now) $ throwImageError imageId1 DLAlreadyUpdated
+              else unless (driverLicense.licenseExpiry > now || maybe False (> now) dateOfExpiry) $ throwImageError imageId1 DLAlreadyUpdated
             when (driverLicense.verificationStatus == Documents.VALID && not autoApproved && not addsPendingVersion && not (fromMaybe False documentVerificationConfig.allowLicenseTransfer) && not (fromMaybe False transporterConfig.allowDlReupload)) $ do
               Utils.cleanupUploadedImages ([imageId1] <> maybe [] (\img -> [img]) imageId2) personId
               throwError $ DocumentAlreadyValidated "DL"
             runDlFaceMatch
             if addsPendingVersion
-              then pure (Just driverLicense {Domain.documentImageId1 = imageId1, Domain.documentImageId2 = imageId2, Domain.driverDob = Just driverDateOfBirth})
+              then pure (Just driverLicense {Domain.documentImageId1 = imageId1, Domain.documentImageId2 = imageId2, Domain.driverDob = Just driverDateOfBirth, Domain.licenseExpiry = fromMaybe driverLicense.licenseExpiry dateOfExpiry})
               else
                 Nothing
                   <$ if documentVerificationConfig.doStrictVerifcation
@@ -280,14 +281,14 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
                       verifyDLFlow person merchantOpCityId documentVerificationConfig driverLicenseNumber driverDateOfBirth imageId1 imageId2 dateOfIssue nameOnTheCard req.vehicleCategory req.requestId sdkTransactionId
                     else do
                       replaceOwnLicenseWithOtherNumber
-                      onVerifyDLHandler person (Just driverLicenseNumber) (Just "2099-12-12") Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
+                      onVerifyDLHandler person (Just driverLicenseNumber) (Just (maybe "2099-12-12" (T.pack . show . utctDay) dateOfExpiry)) Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
           Nothing -> do
             runDlFaceMatch
             replaceOwnLicenseWithOtherNumber
             Nothing
               <$ if documentVerificationConfig.doStrictVerifcation
                 then verifyDLFlow person merchantOpCityId documentVerificationConfig driverLicenseNumber driverDateOfBirth imageId1 imageId2 dateOfIssue nameOnTheCard req.vehicleCategory req.requestId sdkTransactionId
-                else onVerifyDLHandler person (Just driverLicenseNumber) (Just "2099-12-12") Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
+                else onVerifyDLHandler person (Just driverLicenseNumber) (Just (maybe "2099-12-12" (T.pack . show . utctDay) dateOfExpiry)) Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
   -- Set when the licence row was left untouched: the details to store for the new pending version.
   mbPendingVersionDL <- withDocumentOperationLock "DL" personId.getId runBody
   -- Only an accepted submit becomes a version; a rejected one leaves its images unstamped.
@@ -759,6 +760,7 @@ dlNotFoundFallback issueDate (extractedDL, operatingCity) dob verificationReq pe
             imageId2 = verificationReq.documentImageId2,
             vehicleCategory = verificationReq.vehicleCategory,
             dateOfIssue = Just issueDate,
+            dateOfExpiry = Nothing,
             nameOnCardFromSdk = Nothing,
             nameOnCard = verificationReq.nameOnCard,
             requestId = Nothing,

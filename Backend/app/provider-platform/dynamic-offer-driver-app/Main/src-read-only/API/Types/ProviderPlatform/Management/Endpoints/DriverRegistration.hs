@@ -532,6 +532,7 @@ data RegisterDLReq = RegisterDLReq
     imageId1 :: Kernel.Types.Id.Id Dashboard.Common.Image,
     imageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
     dateOfIssue :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    dateOfExpiry :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     accessType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType
   }
   deriving stock (Generic)
