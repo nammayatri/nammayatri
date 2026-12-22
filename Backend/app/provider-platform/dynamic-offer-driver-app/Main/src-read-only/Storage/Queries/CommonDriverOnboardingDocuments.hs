@@ -41,7 +41,8 @@ findByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.
 findByDriverIdAndDocumentType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) ->
-  (Domain.Types.DocumentVerificationConfig.DocumentType -> m [Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments])
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  m [Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments]
 findByDriverIdAndDocumentType driverId documentType = do findAllWithKV [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId <$> driverId), Se.Is Beam.documentType $ Se.Eq documentType]]
 
 findById ::
@@ -59,7 +60,9 @@ findByImageId documentImageId = do findOneWithKV [Se.Is Beam.documentImageId $ S
 updateDocumentDataAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.CommonDocumentData.CommonDocumentData ->
-  (Kernel.Types.Documents.VerificationStatus -> (Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments -> m ()))
+  Kernel.Types.Documents.VerificationStatus ->
+  Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments ->
+  m ()
 updateDocumentDataAndStatus documentData verificationStatus id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -72,7 +75,10 @@ updateDocumentDataAndStatus documentData verificationStatus id = do
 updateDocumentImageIdAndDocumentDataAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) ->
-  (Domain.Types.CommonDocumentData.CommonDocumentData -> (Kernel.Types.Documents.VerificationStatus -> (Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments -> m ())))
+  Domain.Types.CommonDocumentData.CommonDocumentData ->
+  Kernel.Types.Documents.VerificationStatus ->
+  Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments ->
+  m ()
 updateDocumentImageIdAndDocumentDataAndStatus documentImageId documentData verificationStatus id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -86,7 +92,8 @@ updateDocumentImageIdAndDocumentDataAndStatus documentImageId documentData verif
 updateVerificationStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Documents.VerificationStatus ->
-  (Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments -> m ())
+  Kernel.Types.Id.Id Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments ->
+  m ()
 updateVerificationStatus verificationStatus id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]

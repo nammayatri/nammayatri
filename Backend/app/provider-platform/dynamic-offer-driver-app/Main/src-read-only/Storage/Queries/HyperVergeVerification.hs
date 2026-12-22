@@ -35,7 +35,8 @@ findAllByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kern
 findAllByDriverIdAndDocType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
-  (Domain.Types.DocumentVerificationConfig.DocumentType -> m [Domain.Types.HyperVergeVerification.HyperVergeVerification])
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  m [Domain.Types.HyperVergeVerification.HyperVergeVerification]
 findAllByDriverIdAndDocType driverId docType = do findAllWithKV [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId), Se.Is Beam.docType $ Se.Eq docType]]
 
 findById ::
@@ -50,7 +51,10 @@ findByRequestId requestId = do findOneWithKV [Se.Is Beam.requestId $ Se.Eq reque
 findLatestByDriverIdAndDocType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Domain.Types.DocumentVerificationConfig.DocumentType -> m [Domain.Types.HyperVergeVerification.HyperVergeVerification])))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  m [Domain.Types.HyperVergeVerification.HyperVergeVerification]
 findLatestByDriverIdAndDocType limit offset driverId docType = do
   findAllWithOptionsKV
     [ Se.And
@@ -62,7 +66,7 @@ findLatestByDriverIdAndDocType limit offset driverId docType = do
     limit
     offset
 
-updateExtractValidationStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.IdfyVerification.ImageExtractionValidation -> (Kernel.Prelude.Text -> m ())
+updateExtractValidationStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.IdfyVerification.ImageExtractionValidation -> Kernel.Prelude.Text -> m ()
 updateExtractValidationStatus imageExtractionValidation requestId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.imageExtractionValidation imageExtractionValidation, Se.Set Beam.updatedAt _now] [Se.Is Beam.requestId $ Se.Eq requestId]
@@ -70,7 +74,9 @@ updateExtractValidationStatus imageExtractionValidation requestId = do
 updateMerchantIdAndCityIdByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
-  (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
 updateMerchantIdAndCityIdByDriverId merchantId merchantOperatingCityId driverId = do
   _now <- getCurrentTime
   updateWithKV
@@ -80,12 +86,12 @@ updateMerchantIdAndCityIdByDriverId merchantId merchantOperatingCityId driverId 
     ]
     [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-updateResponse :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Text -> m ()))
+updateResponse :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Text -> m ()
 updateResponse status hypervergeResponse requestId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.status status, Se.Set Beam.hypervergeResponse hypervergeResponse, Se.Set Beam.updatedAt _now] [Se.Is Beam.requestId $ Se.Eq requestId]
 
-updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> (Kernel.Prelude.Text -> m ())
+updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> Kernel.Prelude.Text -> m ()
 updateStatus status requestId = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.requestId $ Se.Eq requestId]
 
 findByPrimaryKey ::

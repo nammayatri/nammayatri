@@ -35,7 +35,8 @@ findAllByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kern
 findAllByDriverIdAndDocType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
-  (Domain.Types.DocumentVerificationConfig.DocumentType -> m [Domain.Types.MorthVerification.MorthVerification])
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  m [Domain.Types.MorthVerification.MorthVerification]
 findAllByDriverIdAndDocType driverId docType = do findAllWithKV [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId), Se.Is Beam.docType $ Se.Eq docType]]
 
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.MorthVerification.MorthVerification -> m (Maybe Domain.Types.MorthVerification.MorthVerification)
@@ -47,7 +48,11 @@ findByRequestId requestId = do findOneWithKV [Se.Is Beam.requestId $ Se.Eq reque
 findLatestByDriverIdAndDocTypeAndDocumentNumber ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Domain.Types.DocumentVerificationConfig.DocumentType -> (Kernel.External.Encryption.DbHash -> m [Domain.Types.MorthVerification.MorthVerification]))))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  Kernel.External.Encryption.DbHash ->
+  m [Domain.Types.MorthVerification.MorthVerification]
 findLatestByDriverIdAndDocTypeAndDocumentNumber limit offset driverId docType documentNumberHashBeam = do
   findAllWithOptionsKV
     [ Se.And
@@ -63,7 +68,9 @@ findLatestByDriverIdAndDocTypeAndDocumentNumber limit offset driverId docType do
 updateMerchantIdAndCityIdByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
-  (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
 updateMerchantIdAndCityIdByDriverId merchantId merchantOperatingCityId driverId = do
   _now <- getCurrentTime
   updateWithKV

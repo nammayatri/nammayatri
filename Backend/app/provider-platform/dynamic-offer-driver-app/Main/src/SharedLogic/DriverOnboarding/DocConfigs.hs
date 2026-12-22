@@ -43,7 +43,7 @@ findDocConfigs context = do
 
 findDocConfigsOfType :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> DocsRequired -> DFO.OnboardingType -> m [DVC.DocumentVerificationConfig]
 findDocConfigsOfType merchantOperatingCityId docsRequired onboardingType = do
-  cityConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing}) Nothing
+  cityConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing, role = Just DP.DRIVER}) Nothing
   pure $ filter inScope (resolveDocConfigs onboardingType cityConfigs)
   where
     inScope config = case docsRequired of
