@@ -151,8 +151,25 @@ matchQuote env name sent =
         ([matching], False) -> pure $ acceptable env (matchedRoute env landed name matching.route)
         (matchings, endsDropped) -> do
           let pieces = map (routeLine . (.route)) matchings
-              withEnds = if endsDropped then [take 1 sent] <> pieces <> [maybeToList (lastMay sent)] else pieces
-          joinPieces env withEnds >>= withTurns env landed (name <> "+joined")
+          mbWithEnds <- if endsDropped then withRoutedEnds env sent match.sentPoints pieces else pure (Just pieces)
+          case mbWithEnds of
+            Nothing -> pure Nothing
+            Just withEnds -> joinPieces env withEnds >>= withTurns env landed (name <> "+joined")
+
+-- | The matched pieces with the trip's ends put back: an end the match kept as it was sent, an end cut from it as
+-- OSRM's /route from it onto the pieces (front) or from them to it (back). A cut end has no road near it, so a line
+-- through it would not match again; /route ends on the road nearest to it. Nothing when no road to a cut end is found.
+withRoutedEnds :: ServiceFlow m r => MatchEnv -> Line -> Line -> [Line] -> m (Maybe [Line])
+withRoutedEnds env sent kept pieces = do
+  mbFront <- endPiece (headMay sent) (headMay kept) (headMay matched) (routeBetween env [])
+  mbBack <- endPiece (lastMay sent) (lastMay kept) (lastMay matched) (flip (routeBetween env []))
+  pure $ (\front back -> [front] <> pieces <> [back]) <$> mbFront <*> mbBack
+  where
+    matched = concat pieces
+    endPiece mbEnd mbKept mbOnto road = case (mbEnd, mbOnto) of
+      (Just end, Just onto) | mbKept /= Just end -> road end onto
+      (Just end, _) -> pure (Just [end])
+      (Nothing, _) -> pure (Just [])
 
 matchedRoute :: MatchEnv -> MatchedPoints -> Text -> OSRM.NavigationRoute -> MatchedRoute
 matchedRoute env matchedPoints madeBy route = MatchedRoute {points = routePoints, covered = coverage env.quote routePoints, ..}
