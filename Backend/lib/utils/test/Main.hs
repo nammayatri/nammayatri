@@ -650,7 +650,10 @@ throughLoginProxyWith forwarderSwitch routingSwitch mbSecret req = do
                 liftIO $ modifyIORef' lookupsRef (lookupBody :)
                 pure (Just ("moc-1", (GCP, gcpUrl))),
               resolveCloudOwner = \cloud -> pure (if cloud == GCP then Just (GCP, gcpUrl) else Nothing),
-              loadForwarderConfig = pure forwarderSwitch
+              loadForwarderConfig = pure forwarderSwitch,
+              loadWebhookForwarderConfig = pure Nothing,
+              webhookRuleOf = const Nothing,
+              resolveEntityCloud = \_ _ -> pure Nothing
             }
         signing = ForwardSigning (ForwardSecrets mbSecret Nothing) 3
     R.withFlowRuntime Nothing $ \flowRt -> do

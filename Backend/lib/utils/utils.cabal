@@ -29,6 +29,7 @@ library
       Tools.DynamicLogic
       Tools.SharedRedisKeys
       Utils.Common.CrossCloudProxy
+      Utils.Common.CrossCloudProxy.CloudRoute
       Utils.Common.CrossCloudProxy.LoginRoutes
       Utils.Common.CrossCloudProxy.SignedClientIp
       Utils.Common.Events

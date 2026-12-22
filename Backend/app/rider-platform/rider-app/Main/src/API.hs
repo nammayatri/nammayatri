@@ -56,6 +56,7 @@ import Servant.OpenApi
 import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo as ActorInfo
 import qualified Tools.Payment as TPayment
+import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
 type API =
   MainAPI
@@ -79,6 +80,7 @@ type MainAPI =
              :> QueryParam "city" Context.City
              :> QueryParam "serviceType" TPayment.PaymentServiceType
              :> QueryParam "placeId" Text
+             :> CCP.CloudIdentifier ('CCP.IdInBody '["content", "order", "order_id"]) 'CCP.ResolveTagged
              :> Juspay.JuspayWebhookAPI
          )
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
