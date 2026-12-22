@@ -10,6 +10,8 @@ module Utils.Common.RateLimit
     isExcepted,
     clientIpFromXff,
     ipMatchesEntry,
+    parseIPv4,
+    parseIpEntry,
     hashToken,
     windowBucket,
     retryAfterSeconds,
@@ -153,18 +155,28 @@ parseIPv4 t = case T.splitOn "." t of
       n <- readMaybe (T.unpack s) :: Maybe Int
       if n >= 0 && n <= 255 then Just (fromIntegral n :: Word32) else Nothing
 
-ipMatchesEntry :: Text -> Text -> Bool
-ipMatchesEntry addr entry =
+-- | Parse an allow-list entry: an IPv4 address with an optional @/0..32@ CIDR suffix. The single
+-- source of truth for a valid entry, so the validate-at-save and match-at-request paths can't
+-- disagree. @Nothing@ for anything that isn't IPv4(/prefix).
+parseIpEntry :: Text -> Maybe (Word32, Maybe Int)
+parseIpEntry entry =
   let (base, rest) = T.breakOn "/" entry
    in if T.null rest
-        then addr == entry
-        else fromMaybe False $ do
+        then (,Nothing) <$> parseIPv4 base
+        else do
           prefixLen <- readMaybe (T.unpack (T.drop 1 rest)) :: Maybe Int
           guard (prefixLen >= 0 && prefixLen <= 32)
           baseW <- parseIPv4 base
-          addrW <- parseIPv4 addr
-          let netMask = if prefixLen == 0 then 0 else complement 0 `shiftL` (32 - prefixLen) :: Word32
-          pure ((addrW .&. netMask) == (baseW .&. netMask))
+          pure (baseW, Just prefixLen)
+
+ipMatchesEntry :: Text -> Text -> Bool
+ipMatchesEntry addr entry =
+  fromMaybe False $ do
+    (baseW, mbPrefix) <- parseIpEntry entry
+    addrW <- parseIPv4 addr
+    let prefixLen = fromMaybe 32 mbPrefix
+        netMask = if prefixLen == 0 then 0 else complement 0 `shiftL` (32 - prefixLen) :: Word32
+    pure ((addrW .&. netMask) == (baseW .&. netMask))
 
 isExcepted :: RateLimitExceptions -> Maybe Text -> Maybe Text -> Bool
 isExcepted ex clientIp tokenValue = ipExcepted || tokenExcepted

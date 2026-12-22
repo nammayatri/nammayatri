@@ -72,6 +72,7 @@ import qualified Storage.Queries.PersonCapability as QPC
 import qualified Storage.Queries.PersonResourceAccess as QPRA
 import qualified Storage.Queries.RegistrationToken as QReg
 import qualified Storage.Queries.Role as QRole
+import qualified Storage.Queries.S2sClient as QS2SClient
 import qualified Storage.Queries.Transaction as QT
 -- isSuperAdmin lives here rather than in Domain.Action.Dashboard.Capability: that module has no
 -- export list, so it re-exports only what it defines, not what it imports.
@@ -350,10 +351,19 @@ policyMerchantsForPerson _tokenInfo person = do
   -- the policy set is exactly the merchants the subject person is provisioned on
   -- (their merchant_access, or their home merchant when they have no access yet).
   allAccess <- QAccess.findAllMerchantAccessByPersonId person.id
-  pure . nub $
-    if null allAccess
-      then maybe [] (: []) person.merchantId
-      else map (.merchantId) allAccess
+  pure $ policyMerchants (map (.merchantId) allAccess) person.merchantId
+
+-- | The merchants a person is subject to: their merchant_access, or their home merchant when they
+-- have no access rows. Pure so the batch path (listClients) and the per-person path can't drift.
+policyMerchants :: [Id DMerchant.Merchant] -> Maybe (Id DMerchant.Merchant) -> [Id DMerchant.Merchant]
+policyMerchants accessMerchants homeMerchant =
+  nub $ if null accessMerchants then maybe [] (: []) homeMerchant else accessMerchants
+
+-- | A non-super-admin may manage a person iff they are provisioned on some merchant and the caller
+-- holds access to every one. Shared by assertMayManagePerson and listClients so they can't drift.
+mayManageMerchantSubset :: [Id DMerchant.Merchant] -> [Id DMerchant.Merchant] -> Bool
+mayManageMerchantSubset callerMerchants targetMerchants =
+  not (null targetMerchants) && all (`elem` callerMerchants) targetMerchants
 
 -- | 'assertAdminEmailDomain' against every merchant the person is subject to, not just the
 -- caller's. Use this for mutations on an existing person; 'assertAdminEmailDomain' alone is right
@@ -408,7 +418,7 @@ assertMayManagePerson tokenInfo target = do
     -- fetched once rather than one query (plus a super-admin re-check) per target merchant.
     targetMerchants <- policyMerchantsForPerson tokenInfo target
     callerMerchants <- map (.merchantId) <$> QAccess.findAllMerchantAccessByPersonId tokenInfo.personId
-    when (null targetMerchants || any (`notElem` callerMerchants) targetMerchants) $
+    unless (mayManageMerchantSubset callerMerchants targetMerchants) $
       throwError AccessDenied
 
 -- | Record an admin-initiated mutation against another person. Mirrors the shape deletePerson
@@ -1052,6 +1062,15 @@ getCurrentMerchant tokenInfo = do
         >>= fromMaybeM (MerchantNotFound mId.getId)
   pure $ MerchantCityAccessReq merchant.shortId merchant.defaultOperatingCity
 
+-- | Stopping a person must stop every credential they hold, not just session tokens. An S2S
+-- api-key is a separate credential the token paths never touch, so a person-level stop also
+-- disables any S2S client backed by that person (which makes every one of its keys fail
+-- immediately at the verifier). No-op for people with no S2S client.
+-- | Cascade an admin password reset / person delete to the service account's S2S client: one
+-- conditional update keyed on personId, no prior read.
+disableS2sClientForPerson :: BeamFlow m r => Id DP.Person -> m ()
+disableS2sClientForPerson personId = QS2SClient.setEnabledByPersonId personId False
+
 changePasswordByAdmin ::
   ( BeamFlow m r,
     EncFlow m r,
@@ -1071,9 +1090,10 @@ changePasswordByAdmin tokenInfo personId req = do
   cancelResetLink personId
   recordAdminActionOnPerson DT.DashboardUserPasswordResetByAdmin tokenInfo personId
   -- An admin reset is also the remedy for a compromised account, so any session established
-  -- with the old credential must die with it.
+  -- with the old credential must die with it -- including a separate S2S api-key.
   Auth.cleanCachedTokens personId
   QReg.deleteAllByPersonId personId
+  disableS2sClientForPerson personId
   pure Success
 
 -- | SUPER_ADMIN only (DashboardAuth has no tier for it, so it is checked here). Forces the selected
@@ -1283,6 +1303,9 @@ deletePerson tokenInfo personId mbDeleteReason = do
   -- person_resource_access.person_id is likewise a NOT NULL FK to person; clear
   -- the departing user's Layer C assignments before the person delete.
   QPRA.deleteAllByPersonId personId
+  -- Disable any S2S client first so no enabled machine credential is left orphaned
+  -- pointing at a person row that is about to disappear.
+  disableS2sClientForPerson personId
   QP.deletePerson personId
   pure Success
 
