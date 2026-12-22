@@ -96,7 +96,8 @@ data ParkingZonePin = ParkingZonePin
     lat :: Kernel.Prelude.Double,
     lon :: Kernel.Prelude.Double,
     name :: Data.Text.Text,
-    serviceId :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService
+    serviceId :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService,
+    zoneCode :: Kernel.Prelude.Maybe Data.Text.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -381,4 +382,4 @@ data TicketVerificationStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''ParkingEntryStatus)
+$(mkHttpInstancesForEnum (''ParkingEntryStatus))

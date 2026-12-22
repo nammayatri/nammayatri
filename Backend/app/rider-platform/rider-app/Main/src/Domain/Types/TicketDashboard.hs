@@ -82,7 +82,8 @@ data TicketServiceDetails = TicketServiceDetails
     lat :: Maybe Double, -- parking zone location and outline
     lon :: Maybe Double,
     geomGeoJson :: Maybe Text,
-    isClosed :: Maybe Bool -- omitted keeps the current value (open when new)
+    isClosed :: Maybe Bool, -- omitted keeps the current value (open when new)
+    zoneCode :: Maybe Text -- parking: 4 digits, unique per city; omitted keeps the current code
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

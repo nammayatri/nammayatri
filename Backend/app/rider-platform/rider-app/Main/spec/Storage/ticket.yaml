@@ -202,6 +202,7 @@ TicketService:
     lat: Maybe Double # parking: the zone's own location
     lon: Maybe Double
     geomGeoJson: Maybe Text
+    zoneCode: Maybe Text # parking: the 4-digit zone number shown on the sign and map pin; unique per merchant operating city
   types:
     BookingMode:
       enum: "DayVisit,TimeWindow"

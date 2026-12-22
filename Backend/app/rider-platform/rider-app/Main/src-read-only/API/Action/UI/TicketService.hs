@@ -32,7 +32,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  (TokenAuth :> "ticket" :> "places" :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace]) :<|> TokenAuth :> "ticket" :> "places"
+  (TokenAuth :> "ticket" :> "places" :> Get ('[JSON]) [Domain.Types.TicketPlace.TicketPlace]) :<|> TokenAuth :> "ticket" :> "places"
     :> Capture
          "placeId"
          (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
@@ -50,7 +50,7 @@ type API =
          "subPlaceId"
          (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace)
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketServiceResp]
     :<|> TokenAuth
     :> "ticket"
@@ -60,10 +60,10 @@ type API =
          (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
     :> "book"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketBookingReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.External.Payment.Interface.Types.CreateOrderResp
     :<|> TokenAuth
     :> "ticket"
@@ -78,7 +78,7 @@ type API =
          "status"
          Domain.Types.TicketBooking.BookingStatus
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketBookingAPIEntity]
     :<|> TokenAuth
     :> "ticket"
@@ -94,7 +94,7 @@ type API =
          "status"
          Domain.Types.TicketBooking.BookingStatus
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
     :<|> TokenAuth
     :> "ticket"
@@ -104,7 +104,7 @@ type API =
          (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
     :> "details"
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketBookingDetails
     :<|> TokenAuth
     :> "ticket"
@@ -118,10 +118,10 @@ type API =
     :> "verify"
     :> "v2"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketServiceVerificationReq
     :> Post
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketServiceVerificationResp
     :<|> TokenAuth
     :> "ticket"
@@ -140,7 +140,7 @@ type API =
          "vehicleNo"
          Data.Text.Text
     :> Post
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketServiceVerificationResp
     :<|> TokenAuth
     :> "ticket"
@@ -150,7 +150,7 @@ type API =
          (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
     :> "status"
     :> Get
-         '[JSON]
+         ('[JSON])
          Domain.Types.TicketBooking.BookingStatus
     :<|> TokenAuth
     :> "ticket"
@@ -160,17 +160,17 @@ type API =
          (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
     :> "cashCollect"
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "ticket"
     :> "booking"
     :> "cancel"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketBookingCancelReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "ticket"
@@ -178,20 +178,20 @@ type API =
     :> "update"
     :> "seats"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketBookingUpdateSeatsReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "ticket"
     :> "service"
     :> "cancel"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketServiceCancelReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "ticket"
@@ -207,7 +207,7 @@ type API =
          "isClosed"
          Kernel.Prelude.Bool
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketPlaceAvailability]
     :<|> TokenAuth
     :> "ticket"
@@ -225,8 +225,11 @@ type API =
     :> QueryParam
          "radiusMeters"
          Kernel.Prelude.Int
+    :> QueryParam
+         "zoneCode"
+         Data.Text.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketPlaceResp]
     :<|> TokenAuth
     :> "ticket"
@@ -235,7 +238,7 @@ type API =
          "placeId"
          (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketPlaceResp
     :<|> TokenAuth
     :> "ticket"
@@ -256,7 +259,7 @@ type API =
          "searchString"
          Data.Text.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketFleetVehicleResp]
     :<|> TokenAuth
     :> "ticket"
@@ -278,7 +281,7 @@ type API =
          "searchString"
          Data.Text.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketFleetVehicleResp]
     :<|> TokenAuth
     :> "ticket"
@@ -298,7 +301,7 @@ type API =
          "status"
          Domain.Types.TicketBooking.BookingStatus
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketPlaceBookingList
 
 handler :: Environment.FlowServer API
@@ -435,8 +438,9 @@ getTicketPlacesV2 ::
   Kernel.Prelude.Maybe Kernel.Prelude.Double ->
   Kernel.Prelude.Maybe Domain.Types.TicketPlace.PlaceType ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Data.Text.Text ->
   Environment.FlowHandler [API.Types.UI.TicketService.TicketPlaceResp]
-getTicketPlacesV2 auth lat lon placeType radiusMeters = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketPlacesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) lat lon placeType radiusMeters
+getTicketPlacesV2 auth lat lon placeType radiusMeters zoneCode = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.TicketService.getTicketPlacesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) lat lon placeType radiusMeters zoneCode
 
 getTicketPlace ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

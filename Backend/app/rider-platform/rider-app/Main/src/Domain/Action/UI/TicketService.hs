@@ -3091,9 +3091,10 @@ getTicketPlacesV2 ::
   Maybe Double ->
   Maybe Domain.Types.TicketPlace.PlaceType ->
   Maybe Int ->
+  Maybe Kernel.Prelude.Text ->
   Environment.Flow [API.Types.UI.TicketService.TicketPlaceResp]
-getTicketPlacesV2 auth@(_, merchantId) mbLat mbLon mbPlaceType mbRadius = case mbPlaceType of
-  Just Domain.Types.TicketPlace.Parking -> parkingPlacesNear auth mbLat mbLon mbRadius
+getTicketPlacesV2 auth@(_, merchantId) mbLat mbLon mbPlaceType mbRadius mbZoneCode = case mbPlaceType of
+  Just Domain.Types.TicketPlace.Parking -> parkingPlacesNear auth mbLat mbLon mbRadius mbZoneCode
   _ -> do
     merchantOpCity <- CQM.getDefaultMerchantOperatingCity merchantId
     context <- TicketRule.getCurrentContext 330 Nothing Nothing
@@ -3116,9 +3117,9 @@ getTicketPlacesV2 auth@(_, merchantId) mbLat mbLon mbPlaceType mbRadius = case m
             parkingZones = Nothing
           }
 
--- | Live parking clusters in the rider's city with their open zones as map pins; with lat and lon, only zones within radiusMeters (default 2 km), nearest cluster first.
-parkingPlacesNear :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Maybe Double -> Maybe Double -> Maybe Int -> Environment.Flow [API.Types.UI.TicketService.TicketPlaceResp]
-parkingPlacesNear (mbPersonId, merchantId) mbLat mbLon mbRadius = do
+-- | Live parking clusters in the rider's city with their open zones as map pins; with lat and lon, only zones within radiusMeters (default 2 km), nearest cluster first. With a zone number: only the open zone that has it, at any distance.
+parkingPlacesNear :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Maybe Double -> Maybe Double -> Maybe Int -> Maybe Kernel.Prelude.Text -> Environment.Flow [API.Types.UI.TicketService.TicketPlaceResp]
+parkingPlacesNear (mbPersonId, merchantId) mbLat mbLon mbRadius mbZoneCode = do
   cityId <- case mbPersonId of
     Just personId -> (.merchantOperatingCityId) <$> (QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId))
     Nothing -> (.id) <$> CQM.getDefaultMerchantOperatingCity merchantId
@@ -3127,18 +3128,23 @@ parkingPlacesNear (mbPersonId, merchantId) mbLat mbLon mbRadius = do
     (Nothing, Nothing) -> pure Nothing
     _ -> throwError $ InvalidRequest "lat and lon must be given together"
   let radius = maybe 2000 (min 10000 . max 100) mbRadius
+      -- With a zone number, only that zone is wanted, wherever it is: the distance does not narrow it down.
+      wantedCode = T.strip <$> mbZoneCode
+      inScope zoneCode distanceMeters = case wantedCode of
+        Just code -> zoneCode == Just code
+        Nothing -> maybe True (<= radius) distanceMeters
   clusters <- filter (\p -> isParkingPlace p && p.status == Domain.Types.TicketPlace.Active) <$> QTicketPlace.getTicketPlaces cityId
   withPins <- forM clusters $ \cluster -> do
     zones <- filter (\z -> z.bookingMode == Domain.Types.TicketService.TimeWindow && not z.isClosed) <$> QTicketService.getTicketServicesByPlaceId cluster.id.getId
     let pins =
           sortOn
             (.distanceMeters)
-            [ ParkingZonePin {serviceId = z.id, name = z.service, lat, lon, distanceMeters, geomGeoJson = z.geomGeoJson}
+            [ ParkingZonePin {serviceId = z.id, name = z.service, lat, lon, distanceMeters, geomGeoJson = z.geomGeoJson, zoneCode = z.zoneCode}
               | z <- zones,
                 Just lat <- [z.lat <|> cluster.lat],
                 Just lon <- [z.lon <|> cluster.lon],
                 let distanceMeters = (\o -> round (getHighPrecMeters (distanceBetweenInMeters o (LatLong lat lon)))) <$> origin,
-                maybe True (<= radius) distanceMeters
+                inScope z.zoneCode distanceMeters
             ]
     pure (cluster, pins)
   pure

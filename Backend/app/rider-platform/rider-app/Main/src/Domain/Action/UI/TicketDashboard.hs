@@ -4,6 +4,7 @@ import qualified API.Types.Dashboard.AppManagement.Tickets as Tickets
 import qualified AWS.S3 as S3
 import Control.Applicative ((<|>))
 import Control.Monad.Extra (concatMapM)
+import Data.Char (isDigit)
 import Data.List (nubBy)
 import qualified Data.Map as Map
 import qualified Data.Text as T
@@ -206,7 +207,8 @@ getTicketPlaceDashboardDetails placeId _requestorId _requestorRole = do
           lat = svc.lat,
           lon = svc.lon,
           geomGeoJson = svc.geomGeoJson,
-          isClosed = Just svc.isClosed
+          isClosed = Just svc.isClosed,
+          zoneCode = svc.zoneCode
         }
 
     toBusinessHourDetails :: DBusinessHour.BusinessHour -> BusinessHourDetails
@@ -367,7 +369,9 @@ updateTicketService existingService serviceDetails = do
       DTicketService.lat = serviceDetails.lat <|> existingService.lat,
       DTicketService.lon = serviceDetails.lon <|> existingService.lon,
       DTicketService.geomGeoJson = serviceDetails.geomGeoJson <|> existingService.geomGeoJson,
-      DTicketService.isClosed = fromMaybe existingService.isClosed serviceDetails.isClosed
+      DTicketService.isClosed = fromMaybe existingService.isClosed serviceDetails.isClosed,
+      -- A zone's number is fixed once set (a legacy zone with none may be given one); a different one is refused in 'validateZoneCodeUnchanged'.
+      DTicketService.zoneCode = existingService.zoneCode <|> (serviceDetails.zoneCode >>= nonBlank)
     }
 
 createTicketService :: (Id Merchant.Merchant, Id MOCity.MerchantOperatingCity) -> TicketServiceDetails -> Id DTicketPlace.TicketPlace -> Flow DTicketService.TicketService
@@ -401,7 +405,8 @@ createTicketService (merchantId, merchantOpCityId) serviceDetails placeId = do
         DTicketService.maxDurationMinutes = serviceDetails.maxDurationMinutes,
         DTicketService.lat = serviceDetails.lat,
         DTicketService.lon = serviceDetails.lon,
-        DTicketService.geomGeoJson = serviceDetails.geomGeoJson
+        DTicketService.geomGeoJson = serviceDetails.geomGeoJson,
+        DTicketService.zoneCode = serviceDetails.zoneCode >>= nonBlank
       }
 
 updateBusinessHour :: DBusinessHour.BusinessHour -> BusinessHourDetails -> DBusinessHour.BusinessHour
@@ -543,6 +548,36 @@ validateParkingService :: DTicketService.TicketService -> Environment.Flow ()
 validateParkingService svc = when (svc.bookingMode == DTicketService.TimeWindow) $ do
   whenJust svc.maxDurationMinutes $ \m -> unless (m > 0) $ throwError $ InvalidRequest "maxDurationMinutes must be positive"
 
+nonBlank :: Text -> Maybe Text
+nonBlank t = let t' = T.strip t in if T.null t' then Nothing else Just t'
+
+-- | A zone number is exactly 4 digits (leading zeros allowed).
+isValidZoneCode :: Text -> Bool
+isValidZoneCode code = T.length code == 4 && T.all isDigit code
+
+-- | A parking zone's number is 4 digits and unique among the parking zones of its merchant operating city, so a rider can pick the zone by typing it.
+validateZoneCode :: DTicketPlace.TicketPlace -> DTicketService.TicketService -> Environment.Flow ()
+validateZoneCode place svc = whenJust svc.zoneCode $ \code -> do
+  unless (place.placeType == DTicketPlace.Parking) $ throwError $ InvalidRequest "A zone number is only for a parking zone"
+  unless (isValidZoneCode code) $ throwError $ InvalidRequest "zoneCode must be exactly 4 digits"
+  clusters <- filter (\p -> p.placeType == DTicketPlace.Parking) <$> QTicketPlace.getTicketPlaces place.merchantOperatingCityId
+  zones <- concatMapM (QTicketService.getTicketServicesByPlaceId . (.id.getId)) clusters
+  when (any (\z -> z.zoneCode == Just code && z.id /= svc.id) zones) $
+    throwError $ InvalidRequest $ "Zone number " <> code <> " is already used by another parking zone in this city"
+
+-- | A new parking zone must come with its number (the API field itself stays optional, other place types have none).
+requireZoneCodeForNewParkingZone :: DTicketPlace.TicketPlace -> DTicketService.TicketService -> Environment.Flow ()
+requireZoneCodeForNewParkingZone place svc =
+  when (place.placeType == DTicketPlace.Parking && isNothing svc.zoneCode) $
+    throwError $ InvalidRequest "zoneCode is required to create a parking zone"
+
+-- | A zone's number cannot be changed once it is set.
+validateZoneCodeUnchanged :: DTicketService.TicketService -> TicketServiceDetails -> Environment.Flow ()
+validateZoneCodeUnchanged existing details =
+  whenJust (existing.zoneCode) $ \stored ->
+    whenJust (details.zoneCode >>= nonBlank) $ \sent ->
+      when (sent /= stored) $ throwError $ InvalidRequest "A zone's number cannot be changed once it is set"
+
 -- | A duration tariff's shape is checked when the request is parsed; its amounts and rates must not be negative.
 validateDurationTariff :: ServicePeopleCategoryDetails -> Environment.Flow ()
 validateDurationTariff spc = whenJust spc.durationTariff $ \tariff ->
@@ -581,13 +616,17 @@ postUpsertTicketPlaceDashboardDetails (merchantId, merchantOpCityId) placeDetail
     case mbExistingService of
       Just existingService -> do
         -- Update existing service
+        validateZoneCodeUnchanged existingService serviceDetails
         let updatedService = updateTicketService existingService serviceDetails
         validateParkingService updatedService
+        validateZoneCode ticketPlace updatedService
         QTicketService.updateByPrimaryKey updatedService
       Nothing -> do
         -- Create new service
         newService <- createTicketService (merchantId, merchantOpCityId) serviceDetails ticketPlace.id
         validateParkingService newService
+        requireZoneCodeForNewParkingZone ticketPlace newService
+        validateZoneCode ticketPlace newService
         QTicketService.create newService
 
   -- Update or create business hours
