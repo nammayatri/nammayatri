@@ -53,7 +53,9 @@ data PassPurchaseSelection = PassPurchaseSelection
     destinationStopCode :: Maybe Text,
     tripCount :: Maybe Int,
     validityDays :: Maybe Int,
-    roundTrip :: Maybe Bool
+    roundTrip :: Maybe Bool,
+    -- | One Pass only: the amount to top up the purse by, chosen from the pass's configured tiers.
+    topUpAmount :: Maybe HighPrecMoney
   }
   deriving (Generic, Show)
 
