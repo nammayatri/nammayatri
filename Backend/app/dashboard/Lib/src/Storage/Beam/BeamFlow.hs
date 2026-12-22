@@ -34,6 +34,8 @@ import qualified Storage.Beam.PersonTier as BeamPT
 import qualified Storage.Beam.RegistrationToken as BeamRT
 import qualified Storage.Beam.Role as BeamR
 import qualified Storage.Beam.RoleCapability as BeamRC
+import qualified Storage.Beam.S2sApiKey as BeamS2SK
+import qualified Storage.Beam.S2sClient as BeamS2SC
 import qualified Storage.Beam.Transaction as BeamT
 
 type BeamFlow m r =
@@ -61,5 +63,7 @@ type BeamFlow' =
     HasSchemaName BeamRT.RegistrationTokenT,
     HasSchemaName BeamR.RoleT,
     HasSchemaName BeamRC.RoleCapabilityT,
+    HasSchemaName BeamS2SC.S2sClientT,
+    HasSchemaName BeamS2SK.S2sApiKeyT,
     HasSchemaName BeamT.TransactionT
   )
