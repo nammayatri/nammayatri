@@ -379,10 +379,10 @@ listUnverifiedDashboardAccounts mbFromDate mbToDate mbMobileNumber mbStatus mbLi
 -- | Merchant-scoped dashboard-person search backing
 -- @GET /direct-dashboard/{merchantId}/{city}/.../person/list@.
 --
--- The merchant short-id and operating city come from the route path. We resolve
--- the requested dashboard merchant and its logical pair through @merchant_pair@
--- (so NAMMA_YATRI pulls in NAMMA_YATRI_PARTNER and vice versa) and list the
--- dashboard persons holding @merchant_access@ to either merchant in that city.
+-- The merchant short-id comes from the route path. We resolve the requested
+-- dashboard merchant and its logical pair through @merchant_pair@ (so NAMMA_YATRI
+-- pulls in NAMMA_YATRI_PARTNER and vice versa) and list the dashboard persons
+-- holding @merchant_access@ to either merchant, in any city.
 -- Mirrors the unscoped @/admin/person/list@ response shape, so the per-person
 -- merchant/city access columns are populated identically. Runs entirely against
 -- atlas_dashboard via 'runInDashboardDb'.
@@ -390,12 +390,11 @@ listMerchantScopedPersons ::
   forall m r.
   RegistrationFlow m r =>
   Text ->
-  City.City ->
   Maybe Text ->
   Maybe Int ->
   Maybe Int ->
   m CommonPerson.ListPersonRes
-listMerchantScopedPersons merchantShortId city mbSearchStringRaw mbLimit mbOffset = runInDashboardDb $ do
+listMerchantScopedPersons merchantShortId mbSearchStringRaw mbLimit mbOffset = runInDashboardDb $ do
   merchant <- merchantByShortId merchantShortId
   mbPair <- QDashboardMerchantPair.findByMerchantId merchant.id
   let pairIds = maybe [] (\pair -> catMaybes [pair.bapMerchantId, pair.bppMerchantId]) mbPair
@@ -403,9 +402,8 @@ listMerchantScopedPersons merchantShortId city mbSearchStringRaw mbLimit mbOffse
   let mbSearchString = (T.strip <$> mbSearchStringRaw) >>= \s -> if T.null s then Nothing else Just s
   mbSearchStrDBHash <- traverse (getDbHash . T.toLower) mbSearchString
   rows <-
-    QDashboardPerson.findAllByMerchantsAndCityWithLimitOffset
+    QDashboardPerson.findAllByMerchantsWithLimitOffset
       merchantIds
-      city
       mbSearchString
       mbSearchStrDBHash
       (toInteger <$> mbLimit)

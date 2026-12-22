@@ -402,21 +402,20 @@ processGroup group =
    in (person, role, merchantIds, cities)
 
 -- Merchant-scoped person search. A person is in scope when they hold a merchant_access
--- row for one of the given merchants in the given operating city; callers pass the
+-- row for one of the given merchants, in any operating city; callers pass the
 -- requested merchant together with its logical pair (resolved via merchant_pair), so a
 -- primary merchant and its _PARTNER side return one combined list. The left join still
 -- collects every access each person holds, so availableMerchants/cities match the
 -- unscoped findAllWithLimitOffset exactly. Search clause is identical to the unscoped one.
-findAllByMerchantsAndCityWithLimitOffset ::
+findAllByMerchantsWithLimitOffset ::
   BeamFlow m r =>
   [Id Merchant.Merchant] ->
-  City.City ->
   Maybe Text ->
   Maybe DbHash ->
   Maybe Integer ->
   Maybe Integer ->
   m [(Person, Role, [ShortId Merchant.Merchant], [City.City])]
-findAllByMerchantsAndCityWithLimitOffset merchantIds city mbSearchString mbSearchStrDBHash mbLimit mbOffset = do
+findAllByMerchantsWithLimitOffset merchantIds mbSearchString mbSearchStrDBHash mbLimit mbOffset = do
   dbConf <- getReplicaBeamConfig
   res <- L.runDB dbConf $
     L.findRows $
@@ -436,7 +435,6 @@ findAllByMerchantsAndCityWithLimitOffset merchantIds city mbSearchString mbSearc
                             B.guard_'
                               ( BeamMA.personId access B.==?. BeamP.id person
                                   B.&&?. B.sqlBool_ (BeamMA.merchantId access `B.in_` (B.val_ . getId <$> merchantIds))
-                                  B.&&?. BeamMA.operatingCity access B.==?. B.val_ city
                               )
                             pure access
                         )
