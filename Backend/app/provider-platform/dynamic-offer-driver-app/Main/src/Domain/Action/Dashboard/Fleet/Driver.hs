@@ -4691,17 +4691,13 @@ postDriverFleetVehicleChangeFleetOwner merchantShortId opCity rcNo req = do
   rc <- RCQuery.findLastVehicleRCWrapper rcNo >>= fromMaybeM (RCNotFound rcNo)
   currentFleetOwnerId <- rc.fleetOwnerId & fromMaybeM VehicleNotPartOfFleet
   SGuard.guardOnboardingAction transporterConfig (SGuard.ActorFleet newFleetOwner.id) SGuard.ChangeFleetOwner (SGuard.TargetVehicle rcNo)
-  -- Resolve the linked driver BEFORE the removal unlinks it; used only for the diagnostic
-  -- log inside the analytics helpers (the counters themselves key off the fleet owner id).
-  mbLinkedDriverId <- fmap (.driverId) . listToMaybe <$> DRCAE.findAllActiveAssociationByRCId rc.id
+  mbActiveAssoc <- DAQuery.findActiveAssociationByRC rc.id True
   void $ postDriverFleetRemoveVehicle merchantShortId opCity currentFleetOwnerId rcNo Nothing
   linkRCToFleet transporterConfig newFleetOwner.id rc
-  -- Neither postDriverFleetRemoveVehicle nor linkRCToFleet touches analytics, so without this
-  -- the old owner keeps counting a vehicle it no longer has and the new owner never counts it.
-  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ do
-    let logDriverId = fromMaybe newFleetOwner.id mbLinkedDriverId
-    Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig (Just currentFleetOwnerId) logDriverId
-    Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig (Just newFleetOwner.id.getId) logDriverId
+  whenJust mbActiveAssoc $ \activeAssoc ->
+    when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ do
+      Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig (Just currentFleetOwnerId) activeAssoc.driverId
+      Analytics.incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig (Just newFleetOwner.id.getId) activeAssoc.driverId
   pure Success
 
 validateNewFleetOwner :: Text -> Flow DP.Person
