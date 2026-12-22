@@ -20,6 +20,7 @@ import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
 import Kernel.Types.Common (Meters, Seconds (..))
 import Kernel.Types.Id
+import qualified Storage.Clickhouse.ZoneLiveBooking as CHZoneBooking
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 
 data SearchRequestT f = SearchRequestT
@@ -28,11 +29,11 @@ data SearchRequestT f = SearchRequestT
     providerId :: C f (Id DM.Merchant),
     transactionId :: C f (Maybe Text),
     area :: C f (Maybe Text),
-    autoAssignEnabled :: C f (Maybe Bool),
+    autoAssignEnabled :: C f (Maybe Text),
     driverIdForSearch :: C f (Maybe Text),
     estimatedDistance :: C f (Maybe Meters),
     estimatedDuration :: C f (Maybe Int),
-    isScheduled :: C f (Maybe Bool),
+    isScheduled :: C f (Maybe Text),
     pickupZoneGateId :: C f (Maybe Text),
     riderId :: C f (Maybe Text),
     startTime :: C f (Maybe UTCTime),
@@ -65,16 +66,19 @@ type SearchRequest = SearchRequestT Identity
 
 $(TH.mkClickhouseInstances ''SearchRequestT 'SELECT_FINAL_MODIFIER)
 
+-- | The city's searches picked up at this zone (the match runs in ClickHouse, see
+-- 'CHZoneBooking.pickupAreaPatterns'), created since @since@, newest first, at most @limit@.
 findAllByCitySince ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Id DMOC.MerchantOperatingCity ->
+  Text ->
   UTCTime ->
   Int ->
   m ([QSRLite.SearchRequestLite], Bool)
-findAllByCitySince merchantOpCityId since limit =
+findAllByCitySince merchantOpCityId pickupZoneId since limit =
   -- Whether the raw read reached @limit@ is taken before incomplete rows are dropped, so a dropped row
   -- cannot hide that the read was cut.
-  fmap (\rows -> (mapMaybe toSearchRequestLite rows, length rows >= limit)) . CH.findAll $
+  fmap (\rows -> (mapMaybe toSearchRequestLite rows, length rows >= limit)) . (CHZoneBooking.orThrow "search requests" =<<) . CH.findAllEither $
     CH.select $
       CH.orderBy_ (\searchRequest _ -> CH.desc searchRequest.createdAt) $
         CH.limit_ limit $
@@ -82,6 +86,7 @@ findAllByCitySince merchantOpCityId since limit =
             ( \searchRequest ->
                 searchRequest.merchantOperatingCityId CH.==. Just merchantOpCityId
                   CH.&&. searchRequest.createdAt >=. since
+                  CH.&&. foldr1 (CH.||.) [CH.ifNull_ searchRequest.area (CH.valColumn "") `CH.like_` p | p <- CHZoneBooking.pickupAreaPatterns pickupZoneId]
             )
             (CH.all_ @CH.APP_SERVICE_CLICKHOUSE searchRequestTTable)
 
@@ -93,13 +98,13 @@ toSearchRequestLite row = do
   pure
     QSRLite.SearchRequestLite
       { QSRLite.area = A.decodeStrict . TE.encodeUtf8 =<< row.area,
-        QSRLite.autoAssignEnabled = row.autoAssignEnabled,
+        QSRLite.autoAssignEnabled = CHZoneBooking.readFlag =<< row.autoAssignEnabled,
         QSRLite.createdAt = row.createdAt,
         QSRLite.driverIdForSearch = Id <$> row.driverIdForSearch,
         QSRLite.estimatedDistance = row.estimatedDistance,
         QSRLite.estimatedDuration = Seconds <$> row.estimatedDuration,
         QSRLite.id = row.id,
-        QSRLite.isScheduled = fromMaybe False row.isScheduled,
+        QSRLite.isScheduled = fromMaybe False (CHZoneBooking.readFlag =<< row.isScheduled),
         QSRLite.pickupZoneGateId = row.pickupZoneGateId,
         QSRLite.pickupArea = Nothing,
         QSRLite.pickupGateId = Nothing,
