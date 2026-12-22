@@ -17,6 +17,7 @@ helperApiPrefix: plan
 apis:
   - POST: # SendMessageToDriverViaDashboardAPI
       endpoint: /{driverId}/sendSms
+      s2sAccessible: true
       auth: ApiAuthV2
       params:
         driverId: Id Driver
@@ -55,7 +56,7 @@ types:
     - subscribed: Maybe Bool
     - derive: "'HideSecrets"
   DriverFeeInfoToUpdate:
-    - driverFeeId: Text
+    - driverFeeId: "!Text"
     - mkManualDue: Maybe Bool
     - mkAutoPayDue: Maybe Bool
     - mkCleared: Maybe Bool
@@ -66,9 +67,9 @@ types:
     - sgstWithCurrency: Maybe PriceAPIEntity
     - cgstWithCurrency: Maybe PriceAPIEntity
   InvoiceInfoToUpdate:
-    - invoiceId: Text
-    - driverFeeId: Maybe Text
-    - invoiceStatus: Maybe Text
+    - invoiceId: "!Text"
+    - driverFeeId: "Maybe !Text"
+    - invoiceStatus: "Maybe !Text"
   SendSmsReq:
     - channel: MediaChannel
     - messageKey: Maybe MessageKey

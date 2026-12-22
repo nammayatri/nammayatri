@@ -228,6 +228,7 @@ apis:
         capability: city-operations.driver_block.read
   - POST: # UnblockDriverAPI
       endpoint: /{driverId}/unblock
+      s2sAccessible: true
       auth: ApiAuthV2
       params:
         driverId: Id Driver
@@ -332,6 +333,7 @@ apis:
         type: ClearOnRideStuckDriversRes
   - POST: # SendDummyRideRequestToDriverViaDashboardAPI
       endpoint: /{driverId}/sendDummyNotification # TODO: refactor to sendDummyRideRequestToDriver
+      s2sAccessible: true
       auth: ApiAuthV2
       params:
         driverId: Id Driver

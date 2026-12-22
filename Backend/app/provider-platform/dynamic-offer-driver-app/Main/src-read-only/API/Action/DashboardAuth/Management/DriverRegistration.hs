@@ -17,7 +17,7 @@ import qualified Domain.Action.DashboardAuth.Management.DriverRegistration
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortBy, sortOn)
+import EulerHS.Prelude
 import qualified Kernel.External.Payout.Interface.Types
 import qualified Kernel.External.Verification.Interface.Types
 import qualified Kernel.External.Verification.Types
@@ -142,7 +142,7 @@ type GetDriverRegistrationUnderReviewDrivers =
     :> API.Types.ProviderPlatform.Management.DriverRegistration.GetDriverRegistrationUnderReviewDrivers
 
 type GetDriverRegistrationDocumentsInfo =
-  DashboardUserAuth
+  DashboardUserAuthS2S
     'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_MANAGEMENT/DRIVER_REGISTRATION/GET_DRIVER_REGISTRATION_DOCUMENTS_INFO"
     :> API.Types.ProviderPlatform.Management.DriverRegistration.GetDriverRegistrationDocumentsInfo

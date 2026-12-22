@@ -43,6 +43,7 @@ apis:
         type: RideListRes
   - GET: # RideListAPI
       endpoint: /list
+      s2sAccessible: true
       query:
         limit: Int
         offset: Int
@@ -158,6 +159,7 @@ apis:
         actorInfo: requestorId
   - POST: # MultipleRideCancelAPI
       endpoint: /cancel
+      s2sAccessible: true
       name: PostRideCancelMultiple
       auth: ApiAuthV2
       request:
@@ -171,6 +173,7 @@ apis:
         actorInfo: requestorId
   - GET: # RideInfoAPI
       endpoint: /{rideId}/info
+      s2sAccessible: true
       appServerHandler: custom
       auth: ApiAuthV2
       query:

@@ -215,6 +215,7 @@ apis:
         type: UnderReviewDriversListResponse
   - GET: # DriverDocumentInfoAPI
       endpoint: /{driverId}/documents/info
+      s2sAccessible: true
       auth: ApiAuthV2
       params:
         driverId: Id Driver

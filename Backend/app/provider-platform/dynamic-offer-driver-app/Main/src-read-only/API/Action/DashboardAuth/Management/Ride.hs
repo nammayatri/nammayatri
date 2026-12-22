@@ -15,7 +15,7 @@ import qualified Domain.Action.DashboardAuth.Management.Ride
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortBy, sortOn)
+import EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
@@ -31,15 +31,19 @@ type API = "ride" :> (GetRideAgentList :<|> GetRideList :<|> GetRideListV2 :<|> 
 
 type GetRideAgentList = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_AGENT_LIST" :> API.Types.ProviderPlatform.Management.Ride.GetRideAgentList
 
-type GetRideList = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_LIST" :> API.Types.ProviderPlatform.Management.Ride.GetRideList
+type GetRideList = DashboardUserAuthS2S 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_LIST" :> API.Types.ProviderPlatform.Management.Ride.GetRideList
 
 type GetRideListV2 = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_LIST_V2" :> API.Types.ProviderPlatform.Management.Ride.GetRideListV2
 
 type PostRideEndMultiple = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/POST_RIDE_END_MULTIPLE" :> API.Types.ProviderPlatform.Management.Ride.PostRideEndMultiple
 
-type PostRideCancelMultiple = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/POST_RIDE_CANCEL_MULTIPLE" :> API.Types.ProviderPlatform.Management.Ride.PostRideCancelMultiple
+type PostRideCancelMultiple =
+  DashboardUserAuthS2S
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/RIDE/POST_RIDE_CANCEL_MULTIPLE"
+    :> API.Types.ProviderPlatform.Management.Ride.PostRideCancelMultiple
 
-type GetRideInfo = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_INFO" :> API.Types.ProviderPlatform.Management.Ride.GetRideInfo
+type GetRideInfo = DashboardUserAuthS2S 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_INFO" :> API.Types.ProviderPlatform.Management.Ride.GetRideInfo
 
 type GetRideFinanceInfo = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_FINANCE_INFO" :> API.Types.ProviderPlatform.Management.Ride.GetRideFinanceInfo
 
