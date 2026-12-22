@@ -84,7 +84,7 @@ data RiderJobType
   | SendRideInvoiceEmail
   | FinaliseShuttleSessions
   | FavouriteBusCardStart
-  | FavouriteBusCardTick
+  | FavouriteBusRouteTick
   | FRFSTripCancel
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
@@ -139,7 +139,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SFinaliseShuttleSessions jobData = AnyJobInfo <$> restoreJobInfo SFinaliseShuttleSessions jobData
   restoreAnyJobInfo SSendRideInvoiceEmail jobData = AnyJobInfo <$> restoreJobInfo SSendRideInvoiceEmail jobData
   restoreAnyJobInfo SFavouriteBusCardStart jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusCardStart jobData
-  restoreAnyJobInfo SFavouriteBusCardTick jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusCardTick jobData
+  restoreAnyJobInfo SFavouriteBusRouteTick jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusRouteTick jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -581,14 +581,14 @@ instance JobInfoProcessor 'FavouriteBusCardStart
 
 type instance JobContent 'FavouriteBusCardStart = FavouriteBusCardStartJobData
 
--- | Updates one running card every few seconds until its hour is over. `startedAt` names the run, so a tick left over
--- from an earlier run (or after the favourite was edited or deleted) stops by itself.
-data FavouriteBusCardTickJobData = FavouriteBusCardTickJobData
-  { savedLocationId :: Id DSRL.SavedReqLocation,
-    startedAt :: UTCTime
+data FavouriteBusRouteTickJobData = FavouriteBusRouteTickJobData
+  { merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    integratedBppConfigId :: Id DIntegratedBPPConfig.IntegratedBPPConfig,
+    routeCode :: Text,
+    chainId :: Text
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
-instance JobInfoProcessor 'FavouriteBusCardTick
+instance JobInfoProcessor 'FavouriteBusRouteTick
 
-type instance JobContent 'FavouriteBusCardTick = FavouriteBusCardTickJobData
+type instance JobContent 'FavouriteBusRouteTick = FavouriteBusRouteTickJobData

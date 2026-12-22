@@ -32,6 +32,8 @@ import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificati
 import Storage.ConfigPilot.Config.DocumentVerificationStagesConfig (DocumentVerificationStagesConfigDimensions (..))
 import Storage.ConfigPilot.Config.DriverPoolConfig (DriverPoolConfigDimensions (..))
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
+import Storage.ConfigPilot.Config.FinanceAccountConfig (FinanceAccountConfigDimensions (..))
+import qualified Storage.ConfigPilot.Config.FinanceAccountConfig as FACC
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.GoHomeConfig (GoHomeConfigDimensions (..))
 import Storage.ConfigPilot.Config.IssueConfig (IssueConfigDimensions (..))
@@ -111,6 +113,9 @@ returnConfigs logicDomain merchantOpCityId merchantId opCity = do
     LYT.DRIVER_CONFIG LYT.LeaderBoardConfig -> do
       lbCfg <- getConfigList (LeaderBoardConfigsDimensions {merchantOperatingCityId = merchantOpCityId.getId, leaderBoardType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON lbCfg}
+    LYT.DRIVER_CONFIG LYT.FinanceAccountConfig -> do
+      facCfg <- getConfigList (FinanceAccountConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, counterpartyType = Nothing})
+      return LYT.TableDataResp {configs = map A.toJSON facCfg}
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       reminderCfg <- getConfigList (ReminderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON reminderCfg}
@@ -189,6 +194,9 @@ returnDBConfigs logicDomain merchantOpCityId merchantId opCity = do
     LYT.DRIVER_CONFIG LYT.LeaderBoardConfig -> do
       lbCfg <- getConfigFromDB (LeaderBoardConfigsDimensions {merchantOperatingCityId = merchantOpCityId.getId, leaderBoardType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON lbCfg}
+    LYT.DRIVER_CONFIG LYT.FinanceAccountConfig -> do
+      facCfg <- getConfigFromDB (FinanceAccountConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, counterpartyType = Nothing})
+      return LYT.TableDataResp {configs = map A.toJSON facCfg}
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       reminderCfg <- getConfigFromDB (ReminderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON reminderCfg}
@@ -261,6 +269,16 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
       handleConfigUpdateViaJson (\mocId' -> SQTANC.findAllByMerchantOperatingCityId (cast mocId')) (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.TagActionNotificationConfig)) SQTANC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.DRIVER_CONFIG LYT.FleetOwnerDocumentVerificationConfig -> do
       handleConfigUpdateViaJson (\mocId' -> SQFODVC.findAllByMerchantOpCityId Nothing Nothing mocId') (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.FleetOwnerDocumentVerificationConfig)) SQFODVC.updateByPrimaryKey (cast merchantOpCityId)
+    LYT.DRIVER_CONFIG LYT.FinanceAccountConfig -> do
+      -- The runtime reads the stored rows through the finance kernel (its own per-merchant cache), never through
+      -- Config Pilot, so conclude stores the rows as the concluded version leaves them (other configs store the
+      -- previous base and apply the promoted version when read), and each changed row clears the kernel's cache.
+      concludedLogics <- map (.logic) <$> LTSCADLE.findByDomainAndVersion concludeReq.domain concludeReq.version
+      configs <- FACC.findAllForCity (cast merchantOpCityId)
+      let configWrapper = convertToConfigWrapper configs
+      patchedConfigs <- applyLogicsToConfig concludedLogics configWrapper
+      mapM_ FACC.updateAndClearCache =<< getConfigsToUpdateViaJson configWrapper patchedConfigs
+      DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.FinanceAccountConfig)
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       handleConfigUpdateViaJson SQRMC.findAllByMerchantOpCityId (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.ReminderConfig)) SQRMC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.DRIVER_CONFIG LYT.RideEditChargeConfig -> do
@@ -280,8 +298,11 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
         (map (\cfg -> LYT.Config {config = cfg, extraDimensions = Nothing, identifier = 0}) configs)
 
     applyPatchToConfig :: forall b m. (FromJSON b, MonadFlow m, ToJSON b) => [LYT.Config b] -> m [LYT.Config b]
-    applyPatchToConfig configWrapper = do
-      patchedConfigs <- mapM (LYTU.runLogics baseLogics) configWrapper
+    applyPatchToConfig = applyLogicsToConfig baseLogics
+
+    applyLogicsToConfig :: forall b m. (FromJSON b, MonadFlow m, ToJSON b) => [A.Value] -> [LYT.Config b] -> m [LYT.Config b]
+    applyLogicsToConfig logics configWrapper = do
+      patchedConfigs <- mapM (LYTU.runLogics logics) configWrapper
       mapM
         ( \resp ->
             case (A.fromJSON (resp.result) :: A.Result (LYT.Config b)) of

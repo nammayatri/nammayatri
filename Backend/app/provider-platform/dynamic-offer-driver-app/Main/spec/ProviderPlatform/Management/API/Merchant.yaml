@@ -851,6 +851,7 @@ types:
     - rideEvidenceConfig: Maybe RideEvidenceConfigItem
     - manualTollChargeConfig: Maybe ManualTollChargeConfigItem
     - currency: Maybe Currency
+    - timeDiffFromUtc: Maybe Seconds
     - createdAt: UTCTime
     - updatedAt: UTCTime
   MerchantCommonConfigUpdateReq:

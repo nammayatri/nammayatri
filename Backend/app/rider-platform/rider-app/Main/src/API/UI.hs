@@ -20,6 +20,7 @@ import qualified API.Action.UI.Dispatcher as Dispatcher
 import qualified API.Action.UI.EditLocation as EditLocation
 import qualified API.Action.UI.EstimateBP as EstimateBP
 import qualified API.Action.UI.FRFSTicketService as FRFSTicketService
+import qualified API.Action.UI.FavouriteBus as FavouriteBus
 import qualified API.Action.UI.FavouriteDriver as FavouriteDriver
 import qualified API.Action.UI.File as File
 import qualified API.Action.UI.FinanceInvoice as FinanceInvoice
@@ -72,7 +73,6 @@ import qualified API.UI.CancellationReason as CancellationReason
 import qualified API.UI.ChangeServiceTier as ChangeServiceTier
 import qualified API.UI.Confirm as Confirm
 import qualified API.UI.Disability as Disability
-import qualified API.UI.FavouriteBus as FavouriteBus
 import qualified API.UI.FeedbackForm as FeedbackForm
 import qualified API.UI.FleetSync as FleetSync
 import qualified API.UI.Frontend as Frontend

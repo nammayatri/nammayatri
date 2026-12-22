@@ -3707,9 +3707,13 @@ listScheduledBookings ::
   Maybe Day ->
   Maybe DTC.TripCategory ->
   Maybe LatLong ->
+  Maybe Text ->
   Flow ScheduledBookingRes
-listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc = do
+listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc mbClientFeatures = do
   driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  -- Saved here, on the request that needs it, so a shared run is listed only for an app that says it can show one.
+  SClientFeatures.saveClientFeatures driver mbClientFeatures
+  let showsSharedRuns = SClientFeatures.hasClientFeature SClientFeatures.SHARED_ROUTE_REQUESTS ((SClientFeatures.parseClientFeatures <$> mbClientFeatures) <|> driver.clientFeatures)
   driverInfo <- runInReplica $ QDriverInformation.findById personId >>= fromMaybeM DriverInfoNotFound
   let isDriverOnline = driverInfo.mode `elem` [Just DriverInfo.ONLINE, Just DriverInfo.SILENT]
   mbDLoc' <- case (mbDLoc, isDriverOnline) of
@@ -3742,7 +3746,7 @@ listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset 
             let availableServiceTiers = (.serviceTierType) <$> availableServiceTierItems
             now <- getCurrentTime
             let driverActiveTags = LYT.getTagNameValue . Yudhishthira.removeTagExpiry <$> Yudhishthira.filterExpiredTags' now (fromMaybe [] driver.driverTag)
-                tripCategory = maybe possibleScheduledTripCategories (: []) mbTripCategory
+                tripCategory = maybe (possibleScheduledTripCategories <> [DTC.SharedRoute DTC.OnDemandStaticOffer | showsSharedRuns]) (: []) mbTripCategory
                 limit = fromMaybe 10 mbLimit
                 offset = fromMaybe 0 mbOffset
                 safelimit = toInteger transporterConfig.recentScheduledBookingsSafeLimit

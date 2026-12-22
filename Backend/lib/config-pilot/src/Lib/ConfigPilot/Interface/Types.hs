@@ -115,6 +115,7 @@ data SConfigType (cfg :: ConfigType) where
   SRideFeedbackConfig :: SConfigType 'RideFeedbackConfig
   SFleetConfig :: SConfigType 'FleetConfig
   SRideEditChargeConfig :: SConfigType 'RideEditChargeConfig
+  SFinanceAccountConfig :: SConfigType 'FinanceAccountConfig
 
 deriving instance Show (SConfigType cfg)
 

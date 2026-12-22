@@ -514,7 +514,7 @@ pushNotificationType = \case
   RiderPush_FavBus_Live -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
-  RiderPush_FavBus_Arriving -> Just Notification.BUS_REMINDER
+  RiderPush_FavBus_Arriving -> Just Notification.FAV_BUS_ARRIVING
   RiderPush_Frfs_TripCancelledByOperatorOnline -> Just Notification.CANCELLED_PRODUCT
   RiderPush_Frfs_TripCancelledByOperatorPass -> Just Notification.CANCELLED_PRODUCT
   RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just Notification.CANCELLED_PRODUCT

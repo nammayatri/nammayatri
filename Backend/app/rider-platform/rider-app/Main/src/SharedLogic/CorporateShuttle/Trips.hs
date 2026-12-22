@@ -89,7 +89,7 @@ import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.CancellationReason as SCR
-import Domain.Types.Extra.CancellationReason (CancellationReasonCode (..), getCancellationReasonCode)
+import Domain.Types.Extra.CancellationReason (CancellationReasonCode (..))
 import qualified Domain.Types.Location as DL
 import Domain.Types.LocationAddress (LocationAddress (..))
 import qualified Domain.Types.LocationMapping as DLM
@@ -236,7 +236,7 @@ loadRows timeDiff searches = do
           Just seat -> listToMaybe . sortOn (Down . (.createdAt)) . filter ((/= DRide.CANCELLED) . (.status)) <$> QRide.findAllByRBId seat.booking.id
         -- a cancelled seat's reason: a no-show ops marked reads NO_SHOW
         noShow <- case mbSeat of
-          Just seat | seat.booking.status == DRB.CANCELLED -> maybe False ((== Just noShowReason) . (.reasonCode)) <$> QBCR.findByRideBookingId seat.booking.id
+          Just seat | seat.booking.status == DRB.CANCELLED -> maybe False ((== Just Seats.noShowReason) . (.reasonCode)) <$> QBCR.findByRideBookingId seat.booking.id
           _ -> pure False
         pure (sr, mbSeat, mbRide, noShow)
   seats <- concat <$> mapM (DU.mapConcurrently seatOf) (chunksOf16 searches)
@@ -720,9 +720,6 @@ data SentRuns = SentRuns
   }
 
 -- | The reason on a seat's cancellation when ops marked the rider a no-show.
-noShowReason :: CancellationReasonCode
-noShowReason = CancellationReasonCode "NO_SHOW"
-
 -- | Ops mark riders of a date and session as no-shows: each one's confirmed seat is cancelled as any booking is, the
 -- customer at fault with the reason NO_SHOW; the trip reads NO_SHOW from it. The run goes on without them.
 markNoShows :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> Flow ()
@@ -732,7 +729,7 @@ markNoShows cityId date session personIds = do
   forM_ [row | row <- rows, row.trip.personId `elem` personIds, row.trip.status == DShuttleTrip.CONFIRMED] $ \row ->
     whenJust row.seat $ \seat -> do
       mbRide <- QRide.findActiveByRBId seat.booking.id
-      Seats.cancelSeatAs seat.booking mbRide SBCR.ByMerchant (Just SBCR.CustomerAtFault) (Just (getCancellationReasonCode noShowReason))
+      Seats.noShowSeat seat.booking mbRide SBCR.ByMerchant
 
 -- | The rider's trips from now on (a month ahead), for a form change to place them afresh.
 findAllOpenByPersonId :: Id DP.Person -> UTCTime -> Flow [DShuttleTrip.ShuttleTrip]

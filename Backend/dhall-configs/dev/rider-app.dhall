@@ -336,7 +336,7 @@ let RiderJobType =
       | FinaliseShuttleSessions
       | FRFSTripCancel
       | FavouriteBusCardStart
-      | FavouriteBusCardTick
+      | FavouriteBusRouteTick
       >
 
 let jobRetryOnExceptionMapx =
@@ -392,7 +392,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
       , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
-      , { mapKey = RiderJobType.FavouriteBusCardTick, mapValue = False }
+      , { mapKey = RiderJobType.FavouriteBusRouteTick, mapValue = False }
       ]
 
 let LocationTrackingeServiceConfig =

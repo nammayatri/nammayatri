@@ -628,6 +628,7 @@ data MerchantCommonConfigRes = MerchantCommonConfigRes
     rideEvidenceConfig :: Kernel.Prelude.Maybe RideEvidenceConfigItem,
     manualTollChargeConfig :: Kernel.Prelude.Maybe ManualTollChargeConfigItem,
     currency :: Kernel.Prelude.Maybe Kernel.Types.Common.Currency,
+    timeDiffFromUtc :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }

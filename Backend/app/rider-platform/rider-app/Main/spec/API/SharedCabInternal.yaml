@@ -20,6 +20,7 @@ types:
     fare: HighPrecMoney
     mobileNumber: "Maybe !Text"
     mobileCountryCode: "Maybe !Text"
+    consentToShareMobileNumber: Maybe Bool # the rider's choice in the rider app to share their number with the driver; what decides whether the driver platform shows the number
 
 apis:
   - GET:

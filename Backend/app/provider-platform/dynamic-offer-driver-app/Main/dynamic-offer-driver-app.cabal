@@ -212,6 +212,7 @@ library
       Dashboard.ProviderPlatform.Management.Message
       Dashboard.ProviderPlatform.Management.Ride
       Dashboard.ProviderPlatform.Management.RSFReconciliation
+      Dashboard.ProviderPlatform.Management.ZoneLiveBookings
       Dashboard.ProviderPlatform.Operator.Driver
       Dashboard.ProviderPlatform.Operator.Registration
       Domain.Action.Beckn.Cancel
@@ -783,6 +784,7 @@ library
       SharedLogic.FareCalculator
       SharedLogic.FarePolicy
       SharedLogic.FareProduct
+      SharedLogic.Finance.AccountConfigRules
       SharedLogic.Finance.B2CQRCode
       SharedLogic.Finance.EInvoice
       SharedLogic.Finance.GstBreakdown
@@ -1078,6 +1080,7 @@ library
       Storage.ConfigPilot.Config.DocumentVerificationStagesConfig
       Storage.ConfigPilot.Config.DriverPoolConfig
       Storage.ConfigPilot.Config.Exophone
+      Storage.ConfigPilot.Config.FinanceAccountConfig
       Storage.ConfigPilot.Config.FleetConfig
       Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig
       Storage.ConfigPilot.Config.GoHomeConfig
@@ -2783,6 +2786,7 @@ test-suite driver-app-test
       ClientFeaturesTests
       CollectPaymentTests
       DLNumberTests
+      FinanceAccountConfigRulesTests
       GstBreakdownTests
       MgMetricsTimeWindowTests
       NavigationRouteChecksTests
