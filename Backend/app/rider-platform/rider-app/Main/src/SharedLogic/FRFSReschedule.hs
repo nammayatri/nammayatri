@@ -641,7 +641,7 @@ completeReschedule oldBookingId stagingBookingId isDashboard = do
               (FRFSPassTicketStatistics.bookingUsage stagingBooking newQuantity)
     logInfo $ "FRFSReschedule:completeReschedule committed oldBookingId=" <> oldBookingId.getId <> " stagingBookingId=" <> stagingBookingId.getId
     when isDashboard $
-      void . withTryCatch "completeReschedule:notifyOps" $ Notify.notifyFrfsRescheduledByOps oldBooking
+      void . withTryCatch "completeReschedule:notifyOps" $ Notify.notifyFrfsRescheduledByOps oldBooking stagingBooking
   whenJust oldBooking.overrideAppliedEntityId $ \entityId -> do
     void . withTryCatch "completeReschedule:releaseWindow" $ do
       mbRider <- QPerson.findById oldBooking.riderId
