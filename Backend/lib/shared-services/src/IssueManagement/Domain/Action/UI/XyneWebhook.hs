@@ -524,9 +524,13 @@ maxXyneIssuesPageSize = 100
 -- per-issue/nested response. 'senderEmail' stays 'Nothing' — there's no
 -- reliable email data to attach per message.
 --
--- @mbChannelId@ (Xyne's channel) limits the feed to issues from the cities
--- whose XyneSpaces config carries that channel, so each Xyne channel only
--- pulls its own cities. The cities come from 'listXyneChannelCities', which
+-- @mbChannelId@ (Xyne's channel) limits the feed to that channel's issues,
+-- so each Xyne channel only pulls its own: the issues stored with that
+-- channel (special ride tickets), and the issues with no channel stored on
+-- them from the cities whose usual channel it is. An issue keeps the channel
+-- stored on it even if the city's config changes later. An issue whose
+-- category has its own channel is still returned under the city's usual
+-- channel. The cities come from 'listXyneChannelCities', which
 -- reads the same config the response uses for 'channelId'. A failure while
 -- reading that config fails the request, so the caller retries the page
 -- instead of taking an empty page as the end of the window. The filter is
@@ -551,16 +555,12 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
   unless (mbAuthHeader == Just ("Bearer " <> bearerToken)) $
     throwError $ AuthBlocked "Invalid Authorization header"
   let cappedLimit = min maxXyneIssuesPageSize (fromMaybe maxXyneIssuesPageSize mbLimit)
-  mbMocIds <- forM mbChannelId $ \channelId -> do
-    when (T.null (T.strip channelId)) $ throwError $ InvalidRequest "channelId must not be empty"
-    mocIds <- findMocIdsForChannel channelId
-    when (null mocIds) $ logWarning $ "Xyne issues feed: no city has XyneSpaces channelId " <> channelId
-    pure mocIds
-  case mbMocIds of
-    Just [] -> pure []
-    _ -> do
-      issueReports <- QIR.findAllCreatedAfter mbMocIds mbSince mbEndDate (Just cappedLimit) mbOffset
-      concat <$> mapM safeToXyneInboundReqs issueReports
+  mbChannelFilter <- forM (T.strip <$> mbChannelId) $ \channelId -> do
+    when (T.null channelId) $ throwError $ InvalidRequest "channelId must not be empty"
+    usualCityIds <- findMocIdsForChannel channelId
+    pure QIR.XyneFeedChannelFilter {channelId = channelId, usualCityIds = usualCityIds}
+  issueReports <- QIR.findAllCreatedAfter mbChannelFilter mbSince mbEndDate (Just cappedLimit) mbOffset
+  concat <$> mapM safeToXyneInboundReqs issueReports
   where
     -- Matching a channel walks every city's config, and Xyne pages through a
     -- window with one request per page, so the match is kept in Redis for a
@@ -586,7 +586,7 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
     toXyneInboundReqs issue = do
       mbCategory <- maybe (pure Nothing) (`CQIC.findById` identifier) issue.categoryId
       defaultChannelId <- resolveDefaultChannelId issue
-      let channelId = fromMaybe defaultChannelId (mbCategory >>= (.xyneChannelId))
+      let channelId = fromMaybe defaultChannelId (DUI.issueXyneChannelId issue mbCategory)
           subject = maybe issue.description (.category) mbCategory
       chatMessages <- QCM.findChatMessagesAfter issue.id Nothing Nothing
       liveReqs <- forM chatMessages $ \chatMessage -> do
@@ -657,6 +657,7 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
                 Common.BOT -> "Auto Reply"
                 Common.USER -> customerName,
             senderEmail = Nothing,
+            assignedToEmail = Nothing,
             additionalFormFields = Just (buildHistoricalFormFields chatDetail)
           }
 
@@ -678,6 +679,7 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
           externalId = Just $ DUI.xyneLiveMessageExternalId (Id item.messageId) issue.id,
           senderName = Just senderName,
           senderEmail = Nothing,
+          assignedToEmail = Nothing,
           additionalFormFields = Just (buildFormFields item)
         }
     buildFormFields item =
