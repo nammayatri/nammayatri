@@ -2766,6 +2766,7 @@ test-suite driver-app-test
   other-modules:
       ClientFeaturesTests
       CollectPaymentTests
+      EmergencyContactAddedTests
       MgMetricsTimeWindowTests
       NavigationGuidePointsTests
       NavigationTilesTests

@@ -497,6 +497,7 @@ data DriverPushKey
   | -- Safety (sent to the driver's emergency contacts)
     DriverPush_Safety_SosResolvedSafe
   | DriverPush_Safety_LiveTrackingStopped
+  | DriverPush_Safety_EmergencyContactAdded
   | -- Dashboard config alerts
     DriverPush_ConfigAlert DAlertType.AlertRequestType DAA.DashboardAccessType
   | -- Alerts a bus trip raises to its fleet owner (the bell row and the push), by alert type
@@ -630,7 +631,8 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Prepaid_BalanceUpdated,
            DriverPush_Prepaid_LowBalance,
            DriverPush_Safety_SosResolvedSafe,
-           DriverPush_Safety_LiveTrackingStopped
+           DriverPush_Safety_LiveTrackingStopped,
+           DriverPush_Safety_EmergencyContactAdded
          ]
       <> [ DriverPush_ConfigAlert requestType audience
            | requestType <- [minBound .. maxBound],
@@ -754,6 +756,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Prepaid_LowBalance -> Nothing
     DriverPush_Safety_SosResolvedSafe -> Just "SOS_RESOLVED_SAFE"
     DriverPush_Safety_LiveTrackingStopped -> Just "LIVE_TRACKING_STOPPED"
+    DriverPush_Safety_EmergencyContactAdded -> Nothing
     DriverPush_ConfigAlert requestType audience -> Just ("CONFIG_ALERT_" <> configAlertRequestText requestType <> "_" <> keyName audience)
     DriverPush_FleetAlert _ -> Nothing
 
@@ -842,6 +845,7 @@ pushNotificationType = \case
   DriverPush_Prepaid_LowBalance -> Just FCM.DRIVER_UNSUBSCRIBED
   DriverPush_Safety_SosResolvedSafe -> Just FCM.SOS_RESOLVED
   DriverPush_Safety_LiveTrackingStopped -> Just FCM.SOS_RESOLVED
+  DriverPush_Safety_EmergencyContactAdded -> Just FCM.EMERGENCY_CONTACT_ADDED
   DriverPush_City_Updated -> Just FCM.NEW_MESSAGE
   DriverPush_City_PlanRequired -> Just FCM.NEW_MESSAGE
   DriverPush_City_DocumentRequired -> Just FCM.NEW_MESSAGE
