@@ -1138,8 +1138,9 @@ businessEmailVerifyHitsCountKey personId = "BAP:Registration:businessEmail:verif
 buildPersonAPIEntity :: (EsqDBFlow m r, EncFlow m r, CacheFlow m r, MonadFlow m) => SP.Person -> m Person.PersonAPIEntity
 buildPersonAPIEntity person = do
   decPerson <- decrypt person
-  customerDisability <- B.runInReplica $ PDisability.findByPersonId person.id
-  let tag = customerDisability <&> (.tag)
+  tag <- case person.hasDisability of
+    Just True -> B.runInReplica $ fmap (.tag) <$> PDisability.findByPersonId person.id
+    _ -> return Nothing
   safetySettings <- Lib.findSafetySettingsWithFallback (cast person.id) (Lib.getDefaultSafetySettings (cast person.id) (Just $ SLP.riderPersonToSafetySettingsPersonDefaults person))
   isSafetyCenterDisabled <- SLP.checkSafetyCenterDisabled person safetySettings
   return $ Person.makePersonAPIEntity decPerson tag isSafetyCenterDisabled safetySettings
