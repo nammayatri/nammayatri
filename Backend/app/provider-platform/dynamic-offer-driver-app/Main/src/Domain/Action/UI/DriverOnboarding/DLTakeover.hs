@@ -82,7 +82,12 @@ takeoverDL ::
   API.DLTakeoverReq ->
   Flow APISuccess
 takeoverDL (personId, merchantId, merchantOpCityId) req = do
-  let dlNumber = T.strip req.driverLicenseNumber
+  requestStarted <- getCurrentTime
+  requestTimeout <- asks (.incomingAPIResponseTimeout)
+  pollInterval <- asks (.idfyDLPollIntervalSeconds)
+  -- Leave one poll interval for completing the takeover or returning pending.
+  let pollDeadline = addUTCTime (fromIntegral requestTimeout - fromIntegral pollInterval) requestStarted
+      dlNumber = T.strip req.driverLicenseNumber
   rateLimitOptions <- asks (.externalServiceRateLimitOptions)
   checkSlidingWindowLimitWithOptions (takeoverHitsKey personId dlNumber) rateLimitOptions
   dlConfig <- DL.findDLConfig personId merchantOpCityId (fromMaybe CAR req.vehicleCategory)
@@ -101,7 +106,7 @@ takeoverDL (personId, merchantId, merchantOpCityId) req = do
     withTakeoverLock dlNumber $ do
       refuseIfOtherApprovedLicense personA dlNumber
       refuseIfNoOtherHolder personA dlNumber
-      plan <- prepareTakeover personA merchantOpCityId dlConfig transporterConfig dlNumber req
+      plan <- prepareTakeover pollDeadline personA merchantOpCityId dlConfig transporterConfig dlNumber req
       -- The previous holders' own DL uploads must not run at the same time: their locks too (refuse, never wait).
       foldr (\personB -> withDocumentOperationLock "DL" personB.id.getId) (applyTakeover personA dlConfig transporterConfig dlNumber req plan) plan.previousHolders
   pure Success
@@ -159,6 +164,7 @@ takeoverLockTTLSeconds = 180
 -- | The checks and lookups. Writes nothing of the driver's documents: only failed-attempt counts and the
 --   provider's and the face compare's own records.
 prepareTakeover ::
+  UTCTime ->
   Person.Person ->
   Id DMOC.MerchantOperatingCity ->
   DVC.DocumentVerificationConfig ->
@@ -166,7 +172,7 @@ prepareTakeover ::
   Text ->
   API.DLTakeoverReq ->
   Flow TakeoverPlan
-prepareTakeover personA merchantOpCityId dlConfig transporterConfig dlNumber req = do
+prepareTakeover pollDeadline personA merchantOpCityId dlConfig transporterConfig dlNumber req = do
   dlImage1 <- DL.getValidOwnDlImage personA.id req.dlImageId1
   dlImage2 <- mapM (DL.getValidOwnDlImage personA.id) req.dlImageId2
   selfieRow <- ImageQuery.findByPersonIdImageTypeAndValidationStatus personA.id DVC.ProfilePhoto DImage.APPROVED
@@ -179,7 +185,7 @@ prepareTakeover personA merchantOpCityId dlConfig transporterConfig dlNumber req
     compareFaces personA dlNumber req.dlImageId1 selfieImageId dlImage1 req.selfieImage
   -- The provider check counts its own failed attempts, as in the DL upload.
   providerDL <-
-    DL.verifyDLNow personA merchantOpCityId dlConfig dlNumber req.driverDateOfBirth req.dateOfIssue req.vehicleCategory
+    DL.verifyDLNow pollDeadline personA merchantOpCityId dlConfig dlNumber req.driverDateOfBirth req.dateOfIssue req.vehicleCategory
       >>= fromMaybeM DLInvalid
   -- The provider must answer for the license that was typed (a format difference is fine): B is unlinked by
   -- the number the provider gives, so a different license must never get that far.

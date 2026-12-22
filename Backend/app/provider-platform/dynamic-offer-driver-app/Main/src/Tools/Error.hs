@@ -1989,6 +1989,8 @@ data DLTakeoverError
     DLAlreadyLinkedWithTakeover Bool
   | -- | No other driver holds the license: it is uploaded the usual way, with all of that upload's checks.
     DLTakeoverNoClash
+  | -- | The DL provider gave no answer in time (Idfy still checking, or its source down): try again later.
+    DLTakeoverVerificationPending
   deriving (Eq, Show, IsBecknAPIError)
 
 instance IsBaseError DLTakeoverError where
@@ -1996,22 +1998,26 @@ instance IsBaseError DLTakeoverError where
     DLTakeoverSelfieRejected -> Just "Selfie Could Not Be Verified. Please Retake Your Selfie."
     DLAlreadyLinkedWithTakeover _ -> Just "Driver License Is Already Linked With Another Driver."
     DLTakeoverNoClash -> Just "This Driver License Is Not Linked With Another Driver. Please Upload It Again."
+    DLTakeoverVerificationPending -> Just "Driver License Check Is Taking Longer Than Usual. Please Try Again In A Few Minutes."
 
 instance IsHTTPError DLTakeoverError where
   toErrorCode = \case
     DLTakeoverSelfieRejected -> "SELFIE_REJECTED"
     DLAlreadyLinkedWithTakeover _ -> "DL_ALREADY_LINKED"
     DLTakeoverNoClash -> "DL_TAKEOVER_NO_CLASH"
+    DLTakeoverVerificationPending -> "DL_TAKEOVER_VERIFICATION_PENDING"
   toHttpCode = \case
     DLTakeoverSelfieRejected -> E400
     DLAlreadyLinkedWithTakeover _ -> E400
     DLTakeoverNoClash -> E400
+    DLTakeoverVerificationPending -> E400
 
 instance IsAPIError DLTakeoverError where
   toPayload = \case
     DLAlreadyLinkedWithTakeover takeoverAllowed -> object ["takeoverAllowed" .= takeoverAllowed]
     DLTakeoverSelfieRejected -> Null
     DLTakeoverNoClash -> Null
+    DLTakeoverVerificationPending -> Null
 
 instanceExceptionWithParent 'HTTPException ''DLTakeoverError
 

@@ -460,12 +460,11 @@ data ProviderDL = ProviderDL
     dob :: Maybe Text
   }
 
--- | Check the license with the city's DL provider and wait for the answer. Nothing unless the provider says
---   VALID and gives a license number: MoRTH answers INVALID for a license it has no validity for, still echoing
---   the typed number, so any other answer counts as a failed attempt (a Morth miss is counted when recorded). A
---   provider that only answers later through its webhook is refused: the caller can't wait for it.
+-- | Keep takeover verification separate from the upload webhook. Only an explicit
+--   provider miss counts as a failed async attempt.
 verifyDLNow ::
-  OnboardingFlow m r =>
+  (OnboardingFlow m r, HasField "idfyDLPollIntervalSeconds" r Int, HasField "idfyDLPollTimeoutSeconds" r Int) =>
+  UTCTime ->
   Person.Person ->
   Id DMOC.MerchantOperatingCity ->
   DocumentVerificationConfig ->
@@ -474,27 +473,87 @@ verifyDLNow ::
   Maybe UTCTime ->
   Maybe VehicleCategory ->
   m (Maybe ProviderDL)
-verifyDLNow person merchantOpCityId config dlNumber dob dateOfIssue mbVehicleCategory = do
-  result <-
-    Verification.verifyDL person.merchantId merchantOpCityId $
-      Verification.VerifyDLReq {dlNumber, dateOfBirth = dob, driverId = person.id.getId, returnState = Just True, applicantMobile = Nothing}
+verifyDLNow pollDeadline person merchantOpCityId config dlNumber dob dateOfIssue mbVehicleCategory = do
+  let req = Verification.VerifyDLReq {dlNumber, dateOfBirth = dob, driverId = person.id.getId, returnState = Just True, applicantMobile = Nothing}
+  result <- Verification.verifyDL person.merchantId merchantOpCityId req
   case result.verifyDLResp of
-    VerificationIntTypes.AsyncDLResp _ -> throwError $ DocumentVerificationInProgress "DL"
+    VerificationIntTypes.AsyncDLResp asyncResp -> case asyncResp.requestor of
+      VT.Idfy -> do
+        timeoutSeconds <- asks (.idfyDLPollTimeoutSeconds)
+        idfyDeadline <- addUTCTime (fromIntegral timeoutSeconds) <$> getCurrentTime
+        awaitDL (min idfyDeadline pollDeadline) VT.Idfy Nothing asyncResp.requestId >>= \case
+          Just output -> finishAsync "id_found" output
+          Nothing | listToMaybe result.remPriorityList == Just VT.HyperVergeRCDL -> do
+            now <- getCurrentTime
+            when (now >= pollDeadline) $ throwError DLTakeoverVerificationPending
+            let submit = Verification.getServiceConfig merchantOpCityId VT.HyperVergeRCDL >>= flip Verification.verifyDL' req
+            withTryCatch "verifyDLNow:hyperVergeFallback" submit >>= \case
+              Right (VerificationIntTypes.AsyncDLResp hv) | hv.requestor == VT.HyperVergeRCDL -> pollHyperVerge hv.requestId
+              _ -> throwError DLTakeoverVerificationPending
+          Nothing -> throwError DLTakeoverVerificationPending
+      VT.HyperVergeRCDL -> pollHyperVerge asyncResp.requestId
+      _ -> throwError DLTakeoverVerificationPending
     VerificationIntTypes.SyncDLResp resp -> do
       now <- getCurrentTime
       encryptedDL <- encrypt dlNumber
       recordMorthDLResult person config encryptedDL dateOfIssue dob mbVehicleCategory now resp
       let found = resp.response.status == Just "VALID"
       when (isJust resp.response.status && not found) $ recordDlFailedAttempt config person.id
-      pure $
-        (guard found *> resp.response.licenseNumber) <&> \licenseNumber ->
-          ProviderDL
-            { licenseNumber,
-              expiry = resp.response.t_validity_to <|> resp.response.nt_validity_to <|> Just "2099-12-12",
-              covs = resp.response.covs,
-              driverName = resp.response.driverName,
-              dob = resp.response.dob
-            }
+      pure $ guard found *> providerDLFrom (Just "2099-12-12") resp.response
+  where
+    awaitDL = awaitTakeoverDL merchantOpCityId
+    pollHyperVerge requestId = do
+      output <- awaitDL pollDeadline VT.HyperVergeRCDL (Just "checkDL") requestId >>= fromMaybeM DLTakeoverVerificationPending
+      finishAsync "success" output
+    finishAsync foundStatus output = case output.status of
+      Just "id_not_found" -> Nothing <$ recordDlFailedAttempt config person.id
+      Just status | status == foundStatus -> pure $ providerDLFrom Nothing output
+      _ -> throwError DLTakeoverVerificationPending
+
+-- | A provider's answer as a license it found; Nothing without a license number. The expiry is the provider's
+--   validity date, else @fallbackExpiry@: MoRTH's answers use a far date, as the DL upload does; Idfy's use none, so
+--   an Idfy answer without a validity date is never VALID (the DL upload saves no license for one either).
+providerDLFrom :: Maybe Text -> VerificationIntTypes.DLVerificationOutputInterface -> Maybe ProviderDL
+providerDLFrom fallbackExpiry output =
+  output.licenseNumber <&> \licenseNumber ->
+    ProviderDL
+      { licenseNumber,
+        expiry = output.t_validity_to <|> output.nt_validity_to <|> fallbackExpiry,
+        covs = output.covs,
+        driverName = output.driverName,
+        dob = output.dob
+      }
+
+-- | Stop polling when the deadline passes or IDfy reports that its source is down.
+awaitTakeoverDL ::
+  (OnboardingFlow m r, HasField "idfyDLPollIntervalSeconds" r Int) =>
+  Id DMOC.MerchantOperatingCity ->
+  UTCTime ->
+  VT.VerificationService ->
+  Maybe Text ->
+  Text ->
+  m (Maybe VerificationIntTypes.DLVerificationOutputInterface)
+awaitTakeoverDL merchantOpCityId deadline provider workflowId requestId = do
+  intervalSeconds <- asks (.idfyDLPollIntervalSeconds)
+  let waitForPoll = do
+        now <- getCurrentTime
+        let remaining = diffUTCTime deadline now
+        threadDelay $ ceiling (max 0 (min remaining (fromIntegral intervalSeconds)) * 1000000)
+        poll
+      poll = do
+        now <- getCurrentTime
+        if now >= deadline
+          then Nothing <$ logWarning ("verifyDLNow: no " <> show provider <> " answer in time for requestId=" <> requestId)
+          else
+            withTryCatch "verifyDLNow:getTask" (Verification.getTask merchantOpCityId provider (VerificationIntTypes.GetTaskReq workflowId requestId) noUpdate) >>= \case
+              Right (VerificationIntTypes.DLResp output)
+                | provider == VT.Idfy && output.status == Just "source_down" -> pure Nothing
+                | "still being processed" `T.isInfixOf` fromMaybe "" output.message -> waitForPoll
+                | otherwise -> pure (Just output)
+              _ -> waitForPoll
+  if provider == VT.HyperVergeRCDL then poll else waitForPoll
+  where
+    noUpdate _ _ _ = pure ()
 
 -- | Save a license the provider confirmed, as verifyDLFlow does with a provider's answer.
 saveProviderDL :: OnboardingFlow m r => Person.Person -> DocumentVerificationConfig -> ProviderDL -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Text -> Maybe UTCTime -> Maybe VehicleCategory -> m ()
