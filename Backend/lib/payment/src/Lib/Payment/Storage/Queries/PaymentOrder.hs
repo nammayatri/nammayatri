@@ -113,7 +113,9 @@ updateStatusToExpired orderId = do
     [ Se.Set BeamPO.status Payment.CLIENT_AUTH_TOKEN_EXPIRED,
       Se.Set BeamPO.updatedAt now
     ]
-    [Se.Is BeamPO.id $ Se.Eq $ getId orderId]
+    [ Se.Is BeamPO.id $ Se.Eq $ getId orderId,
+      Se.Is BeamPO.status $ Se.Not $ Se.In [Payment.CHARGED, Payment.AUTO_REFUNDED]
+    ]
 
 updateStatus :: BeamFlow m r => Id DOrder.PaymentOrder -> Text -> Payment.TransactionStatus -> m ()
 updateStatus orderId paymentServiceOrderId status = do
