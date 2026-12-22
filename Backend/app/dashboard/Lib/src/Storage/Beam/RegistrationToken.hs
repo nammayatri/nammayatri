@@ -39,7 +39,8 @@ data RegistrationTokenT f = RegistrationTokenT
     merchantId :: B.C f (Maybe Text),
     operatingCity :: B.C f (Maybe City),
     createdAt :: B.C f Time.UTCTime,
-    enabled :: B.C f Bool
+    enabled :: B.C f Bool,
+    expiresAt :: B.C f (Maybe Time.UTCTime)
   }
   deriving (Generic, B.Beamable)
 

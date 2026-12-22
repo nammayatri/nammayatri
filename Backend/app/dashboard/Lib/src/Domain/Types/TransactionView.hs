@@ -128,6 +128,8 @@ nullaryEndpoints =
     ("DASHBOARD_USER/ROLE_ASSIGN", "DashboardUserRoleAssign"),
     ("DASHBOARD_USER/FORCE_PASSWORD_RESET", "DashboardUserForcePasswordReset"),
     ("DASHBOARD_USER/RESET_PASSWORD_VIA_EMAIL", "DashboardUserResetPasswordViaEmail"),
+    ("DASHBOARD_USER/API_KEY_CREATE", "DashboardUserApiKeyCreate"),
+    ("DASHBOARD_USER/API_KEY_REVOKE", "DashboardUserApiKeyRevoke"),
     ("UNKNOWN_ENDPOINT", "UnknownEndpoint")
   ]
 

@@ -16,7 +16,7 @@
 module Domain.Action.Dashboard.Registration where
 
 import qualified Data.HashMap.Strict as HM
-import Data.List (groupBy, sortOn)
+import Data.List (groupBy, partition, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Person as DP
@@ -811,6 +811,11 @@ verify2FASetup Verify2FASetupReq {..} = do
 -- added alongside them, so the person can be logged in from several places at
 -- once (used for fleet owners). The token carries no merchant/city; URL +
 -- merchant_access govern access on every request.
+--
+-- The wipe ends sessions only. An API key of the person is kept: an
+-- integration that calls with it must not break because somebody logged in to
+-- the same account. A key ends when it expires, when a super admin revokes it,
+-- or with everything else the person holds (logout, password change, delete).
 generateToken ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
@@ -822,8 +827,11 @@ generateToken ::
 generateToken allowMultiSession personId = do
   regToken <- buildRegistrationToken personId
   unless allowMultiSession $ do
-    Auth.cleanCachedTokens personId
-    QR.deleteAllByPersonId personId
+    (apiKeys, sessions) <- partition DR.isApiKey <$> QR.findAllByPersonId personId
+    Auth.clearTokenCache sessions
+    if null apiKeys
+      then QR.deleteAllByPersonId personId
+      else for_ sessions $ \session -> QR.deleteById session.id
   QR.create regToken
   pure $ regToken.token
 
@@ -899,7 +907,8 @@ buildRegistrationToken personId = do
         token = token,
         personId = personId,
         createdAt = now,
-        enabled = True
+        enabled = True,
+        expiresAt = Nothing
       }
 
 buildAndCreateAuthTransaction ::

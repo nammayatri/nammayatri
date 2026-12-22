@@ -145,15 +145,20 @@ checkTokenActivityInRedis token currentTime = do
     whenJust mbLastActivity $ \lastActivity -> do
       let timeDiff = diffUTCTime currentTime lastActivity
       when (timeDiff > fromIntegral (getSeconds inactivityTimeout)) $ do
-        -- When token is expired due to inactivity, delete it from database first
         mbToken <- QR.findByToken token
-        whenJust mbToken $ \regToken ->
-          QR.deleteById regToken.id
+        -- An API key has no inactivity timeout: an integration may be quiet for
+        -- longer than an operator's session is allowed to be. The token row is
+        -- read only here, once the timeout has passed, so a request that is
+        -- within the timeout costs no extra read.
+        unless (maybe False DR.isApiKey mbToken) $ do
+          -- When token is expired due to inactivity, delete it from database first
+          whenJust mbToken $ \regToken ->
+            QR.deleteById regToken.id
 
-        -- Clean up Redis keys (common for both cases)
-        cleanCachedToken token
-        -- Throw token expired error
-        Utils.throwError TokenExpired
+          -- Clean up Redis keys (common for both cases)
+          cleanCachedToken token
+          -- Throw token expired error
+          Utils.throwError TokenExpired
 
     -- Update activity timestamp (happens for both new and existing activities)
     updateTokenActivityInRedis token currentTime
@@ -190,9 +195,14 @@ validateToken ::
   m DR.RegistrationToken
 validateToken sr = do
   unless (sr.enabled) $ Utils.throwError UserDisabled
-  registrationTokenExpiry <- asks (.registrationTokenExpiry)
-  let nominal = realToFrac . daysToSeconds $ registrationTokenExpiry
-  expired <- Utils.isExpired nominal sr.createdAt
+  -- An API key carries its own expiry; a session lives for the configured
+  -- time from its creation.
+  expired <- case sr.expiresAt of
+    Just expiresAt -> (> expiresAt) <$> getCurrentTime
+    Nothing -> do
+      registrationTokenExpiry <- asks (.registrationTokenExpiry)
+      let nominal = realToFrac . daysToSeconds $ registrationTokenExpiry
+      Utils.isExpired nominal sr.createdAt
   when expired $ do
     QR.deleteById sr.id
     Utils.throwError TokenExpired

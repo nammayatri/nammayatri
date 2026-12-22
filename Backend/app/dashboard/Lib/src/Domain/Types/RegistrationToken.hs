@@ -27,6 +27,18 @@ data RegistrationToken = RegistrationToken
     token :: Text,
     personId :: Id DP.Person,
     createdAt :: UTCTime,
-    enabled :: Bool
+    enabled :: Bool,
+    -- | Set only on an API key: the key is valid until this instant. A login
+    -- session leaves it empty and lives for @registrationTokenExpiry@ from
+    -- 'createdAt', subject to the inactivity timeout.
+    expiresAt :: Maybe UTCTime
   }
   deriving (Generic, Show)
+
+-- | An API key is issued by a super admin for a machine integration (see
+-- 'Domain.Action.Dashboard.Person.createApiKey'). It is sent in the same
+-- @token@ header as a session and resolves to its person the same way; it
+-- differs only in carrying its own expiry, being exempt from the inactivity
+-- timeout, and surviving the person's logins.
+isApiKey :: RegistrationToken -> Bool
+isApiKey = isJust . (.expiresAt)

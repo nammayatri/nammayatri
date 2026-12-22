@@ -84,6 +84,7 @@ instance ToTType' BeamRT.RegistrationToken RegistrationToken where
         personId = getId personId,
         createdAt = createdAt,
         enabled = enabled,
+        expiresAt = expiresAt,
         -- Backward-compat sentinels so pre-refactor pods can still deserialize
         -- these columns (they expect NOT NULL) while both binaries coexist
         -- during a rolling deploy. Always @Just@ -- never Nothing/NULL -- or the

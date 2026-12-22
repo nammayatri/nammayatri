@@ -107,6 +107,16 @@ type API =
              :> DashboardAuth 'DASHBOARD_ADMIN
              :> ReqBody '[JSON] DPerson.ForcePasswordResetReq
              :> Post '[JSON] DPerson.ForcePasswordResetRes
+           -- SUPER_ADMIN only (checked in the handler)
+           :<|> DashboardAuth 'DASHBOARD_ADMIN
+             :> Capture "personId" (Id DP.Person)
+             :> "apiKey"
+             :> ReqBody '[JSON] DPerson.CreateApiKeyReq
+             :> Post '[JSON] DPerson.CreateApiKeyRes
+           :<|> DashboardAuth 'DASHBOARD_ADMIN
+             :> Capture "personId" (Id DP.Person)
+             :> "apiKey"
+             :> Delete '[JSON] APISuccess
        )
     :<|> "user"
       :> ( "profile"
@@ -160,6 +170,8 @@ handler =
                :<|> changeMobileByAdmin
            )
       :<|> forcePasswordReset
+      :<|> createApiKey
+      :<|> revokeApiKeys
   )
     :<|> ( profile
              :<|> updateProfile
@@ -240,6 +252,14 @@ changePasswordByAdmin tokenInfo personId req =
 forcePasswordReset :: DashboardLoginFlow r => TokenInfo -> DPerson.ForcePasswordResetReq -> FlowHandlerR r DPerson.ForcePasswordResetRes
 forcePasswordReset tokenInfo =
   withDashboardDbFlowHandlerAPI . DPerson.forcePasswordReset tokenInfo
+
+createApiKey :: DashboardLoginFlow r => TokenInfo -> Id DP.Person -> DPerson.CreateApiKeyReq -> FlowHandlerR r DPerson.CreateApiKeyRes
+createApiKey tokenInfo personId req =
+  withDashboardDbFlowHandlerAPI $ DPerson.createApiKey tokenInfo personId req
+
+revokeApiKeys :: DashboardLoginFlow r => TokenInfo -> Id DP.Person -> FlowHandlerR r APISuccess
+revokeApiKeys tokenInfo personId =
+  withDashboardDbFlowHandlerAPI $ DPerson.revokeApiKeys tokenInfo personId
 
 changeMobileByAdmin :: DashboardLoginFlow r => TokenInfo -> Id DP.Person -> DPerson.ChangeMobileNumberByAdminReq -> FlowHandlerR r APISuccess
 changeMobileByAdmin tokenInfo personId req =
