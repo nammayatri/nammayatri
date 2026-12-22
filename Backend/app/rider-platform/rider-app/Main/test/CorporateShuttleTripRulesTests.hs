@@ -50,7 +50,8 @@ noSettings =
       extraRidePercent = Nothing,
       loneRideExtraMinutes = Nothing,
       morningLeadMinutes = Nothing,
-      farthestPickupMeters = Nothing,
+      maxWalkMetersCap = Nothing,
+      extraRidePercentCap = Nothing,
       testMode = Nothing
     }
 

@@ -115,7 +115,8 @@ RiderConfig:
       extraRidePercent: Maybe Int # 30: how much longer than driving straight there anyone rides, in percent of that drive
       loneRideExtraMinutes: Maybe Int # 15: how much longer anyone may ride so that someone alone can share
       morningLeadMinutes: Maybe Int # 30: the traffic to the office is the one this long before the first slot
-      farthestPickupMeters: Maybe Int # 1500: how far from someone's home their pickup is looked for
+      maxWalkMetersCap: Maybe Int # 1000: the furthest ops may let a rider walk when they place them past maxWalkMeters (a plan's suggestions)
+      extraRidePercentCap: Maybe Int # 60: the most ops may raise extraRidePercent to when they place a rider (a plan's suggestions)
       testMode: Maybe Bool # false: allows short test windows and resetting a session from the control centre; never on in production
     ParkingConfig:
       derive: "Eq"
