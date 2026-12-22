@@ -62,7 +62,7 @@ import Data.Ord (Down (..))
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import Data.Time (Day, DayOfWeek, TimeOfDay (..), addDays, dayOfWeek, defaultTimeLocale, diffDays, formatTime, utctDay)
+import Data.Time (Day, DayOfWeek, TimeOfDay (..), addDays, dayOfWeek, defaultTimeLocale, diffDays, diffUTCTime, formatTime, utctDay)
 import qualified Domain.Action.UI.Registration as Registration
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.Merchant as DMerchant
@@ -1687,7 +1687,8 @@ finaliseRoutes cityId date session only = do
         written <- writeAllInParallel (\(rider, leg) -> writeTrip merchantOperatingCity date session (Id.Id rider) (confirmed leg)) (Map.toList legs)
         case only of
           Just codes -> do
-            Redis.setExp (partKey cityId date session) True sessionTtl
+            -- until the session's first shuttle leaves: by then the job has finalised it, or it can no longer be
+            Redis.setExp (partKey cityId date session) True (maybe sessionTtl (\leaves -> max 60 (round (diffUTCTime leaves now))) departure)
             logEvent merchantOperatingCity date session "FINALISED" Nothing (show (Map.size legs) <> " riders sent early on " <> show codes) Nothing
           Nothing -> do
             plan <- fromMaybe [] <$> planFromRows cityId date session
