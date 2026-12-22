@@ -16,6 +16,7 @@ module SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.Sen
   ( sendSearchRequestToDrivers,
     buildSearchRequestForDriver,
     attemptPriorityDirectAssign,
+    silentAssignSupportedForTrip,
   )
 where
 
@@ -875,6 +876,14 @@ addLanguageToDictionary transporterConfig searchReq dict dPoolRes = do
               pure $ M.insert language searchReq dict
     else return dict
 
+-- | Silent assign accepts through acceptDynamicOfferDriverRequest, so it only fits trips whose manual
+-- accept takes that path too (respondQuote's EstimateBased branch). On a quote-based trip the BAP has no
+-- estimate for the on_select, rejects it, and the quote saved before the call stays Active.
+silentAssignSupportedForTrip :: DTC.TripCategory -> Bool
+silentAssignSupportedForTrip tripCategory = case DTC.tripCategoryToPricingPolicy tripCategory of
+  DTC.EstimateBased _ -> True
+  DTC.QuoteBased _ -> False
+
 -- | Before broadcast, try to silently direct-assign one AutoAssign#<tier>-tagged driver nearest-first; on success returns [], else the batch unchanged.
 attemptPriorityDirectAssign ::
   forall m r c.
@@ -904,17 +913,19 @@ attemptPriorityDirectAssign ::
   UTCTime ->
   [SDP.DriverPoolWithActualDistResult] ->
   m [SDP.DriverPoolWithActualDistResult]
-attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolCfg batchNum transporterConfig coinConfigCache fleetConfigs localTime batch = do
-  mgEligiblePriority <- filterM mgAllowsSilentAssignM sortedPriority
-  if null mgEligiblePriority
-    then pure batch
-    else do
-      now <- getCurrentTime
-      let validTill = fromIntegral driverPoolCfg.singleBatchProcessTime `addUTCTime` now
-      quoteRespondCoolDown <- asks (.quoteRespondCoolDown)
-      assigned <- tryAssign validTill quoteRespondCoolDown mgEligiblePriority
-      -- On success return [] -- broadcasting the remainder would still notify for an already-taken ride.
-      pure $ if assigned then [] else batch
+attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolCfg batchNum transporterConfig coinConfigCache fleetConfigs localTime batch
+  | not (silentAssignSupportedForTrip searchTry.tripCategory) = pure batch
+  | otherwise = do
+    mgEligiblePriority <- filterM mgAllowsSilentAssignM sortedPriority
+    if null mgEligiblePriority
+      then pure batch
+      else do
+        now <- getCurrentTime
+        let validTill = fromIntegral driverPoolCfg.singleBatchProcessTime `addUTCTime` now
+        quoteRespondCoolDown <- asks (.quoteRespondCoolDown)
+        assigned <- tryAssign validTill quoteRespondCoolDown mgEligiblePriority
+        -- On success return [] -- broadcasting the remainder would still notify for an already-taken ride.
+        pure $ if assigned then [] else batch
   where
     tripQuoteDetailsHashMap = HashMap.fromList $ (\tqd -> (tqd.vehicleServiceTier, tqd)) <$> tripQuoteDetails
     mgAllowsSilentAssignM dp = do
