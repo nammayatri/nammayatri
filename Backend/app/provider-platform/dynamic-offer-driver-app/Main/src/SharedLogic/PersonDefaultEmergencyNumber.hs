@@ -8,11 +8,15 @@
 module SharedLogic.PersonDefaultEmergencyNumber
   ( DriverEmergencyContactEntity (..),
     getDriverDefaultEmergencyNumbers,
+    selectNewlyAddedContacts,
+    maxAddedAsEmergencyContactNotificationsPerSave,
+    capAddedAsEmergencyContactNotifications,
     notifyEmergencyContactsWithKey,
     sendSmsToAllEmergencyContacts,
   )
 where
 
+import Data.List (nubBy)
 import qualified Data.Text as T
 import Domain.Types.EmptyDynamicParam
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -62,13 +66,31 @@ getDriverDefaultEmergencyNumbers personId = do
           contactPersonId = cast <$> pden.contactPersonId
         }
 
+-- | The contacts in a saved list whose mobile number was not saved before, each number once.
+selectNewlyAddedContacts :: [Text] -> [DriverEmergencyContactEntity] -> [DriverEmergencyContactEntity]
+selectNewlyAddedContacts previousMobileNumbers =
+  nubBy (\a b -> a.mobileNumber == b.mobileNumber) . filter (\contact -> contact.mobileNumber `notElem` previousMobileNumbers)
+
+-- | At most this many contacts get the "added as emergency contact" push or SMS per save (the rider app allows 3 contacts).
+maxAddedAsEmergencyContactNotificationsPerSave :: Int
+maxAddedAsEmergencyContactNotificationsPerSave = 3
+
+-- | The first 'maxAddedAsEmergencyContactNotificationsPerSave' contacts, in request order, and how many were left out.
+capAddedAsEmergencyContactNotifications :: [DriverEmergencyContactEntity] -> ([DriverEmergencyContactEntity], Int)
+capAddedAsEmergencyContactNotifications contacts =
+  let (recipients, dropped) = splitAt maxAddedAsEmergencyContactNotificationsPerSave contacts
+   in (recipients, length dropped)
+
 data SosNotificationEntityData = SosNotificationEntityData
   { sosId :: Maybe Text,
     notificationKey :: Maybe Text
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
+-- | Pushes each contact who is a driver of the same city with a device token and a push row, else sends the SMS
+-- (when useSmsAsBackup). smsLabel names that SMS in the logs ("SOS" for the SOS flows).
 notifyEmergencyContactsInternal ::
+  Text ->
   Person.Person ->
   Notification.Category ->
   Maybe Text ->
@@ -78,7 +100,7 @@ notifyEmergencyContactsInternal ::
   Maybe (Id SafetyDSos.Sos) ->
   (Person.Person -> Flow (Maybe (Text, Text))) ->
   Flow ()
-notifyEmergencyContactsInternal person notificationType mbNotificationKey mbBuildSmsReq useSmsAsBackup emergencyContacts mbSosId getBodyAndTitle = do
+notifyEmergencyContactsInternal smsLabel person notificationType mbNotificationKey mbBuildSmsReq useSmsAsBackup emergencyContacts mbSosId getBodyAndTitle = do
   void $
     mapM_
       ( \emergencyContact ->
@@ -99,7 +121,7 @@ notifyEmergencyContactsInternal person notificationType mbNotificationKey mbBuil
       emergencyContacts
   where
     sendMessageToContact emergencyContact = when useSmsAsBackup $ case mbBuildSmsReq of
-      Just buildSmsReq -> sendMessageToEmergencyContact person emergencyContact buildSmsReq
+      Just buildSmsReq -> sendMessageToEmergencyContact smsLabel person emergencyContact buildSmsReq
       Nothing -> pure ()
 
 sendNotificationToEmergencyContact ::
@@ -129,10 +151,11 @@ sendNotificationToEmergencyContact senderPersonId recipientPerson body title not
           }
   runWithServiceConfigForProviders recipientPerson.merchantOperatingCityId recipientPerson.clientId recipientPerson.clientDevice notificationData EulerHS.id (clearDeviceToken recipientPerson.id)
 
-sendMessageToEmergencyContact :: Person.Person -> DriverEmergencyContactEntity -> (Text -> Sms.SendSMSReq) -> Flow ()
-sendMessageToEmergencyContact person emergencyContact buildSmsReq = do
+-- | smsLabel names the SMS in the logs, e.g. "SOS" logs "Sending SOS SMS to emergency contact: ...".
+sendMessageToEmergencyContact :: Text -> Person.Person -> DriverEmergencyContactEntity -> (Text -> Sms.SendSMSReq) -> Flow ()
+sendMessageToEmergencyContact smsLabel person emergencyContact buildSmsReq = do
   let contactPhoneNumber = emergencyContact.mobileCountryCode <> emergencyContact.mobileNumber
-  logDebug $ "Sending SOS SMS to emergency contact: " <> emergencyContact.name <> " (" <> contactPhoneNumber <> ") for person: " <> person.id.getId
+  logDebug $ "Sending " <> smsLabel <> " SMS to emergency contact: " <> emergencyContact.name <> " (" <> contactPhoneNumber <> ") for person: " <> person.id.getId
   Sms.sendSMS person.merchantId person.merchantOperatingCityId (buildSmsReq contactPhoneNumber)
     >>= Sms.checkSmsResult
 
@@ -156,6 +179,7 @@ fetchNotificationTemplate merchantOperatingCityId notificationKey recipientPerso
       return Nothing
 
 notifyEmergencyContactsWithKey ::
+  Text ->
   Person.Person ->
   DriverPushKey ->
   Notification.Category ->
@@ -165,18 +189,19 @@ notifyEmergencyContactsWithKey ::
   [DriverEmergencyContactEntity] ->
   Maybe (Id SafetyDSos.Sos) ->
   Flow ()
-notifyEmergencyContactsWithKey person notificationKey notificationType templateVariables mbBuildSmsReq useSmsAsBackup emergencyContacts mbSosId =
-  notifyEmergencyContactsInternal person notificationType (Just (legacyOrKeyName notificationKey)) mbBuildSmsReq useSmsAsBackup emergencyContacts mbSosId $ \contactPersonEntity ->
+notifyEmergencyContactsWithKey smsLabel person notificationKey notificationType templateVariables mbBuildSmsReq useSmsAsBackup emergencyContacts mbSosId =
+  notifyEmergencyContactsInternal smsLabel person notificationType (Just (legacyOrKeyName notificationKey)) mbBuildSmsReq useSmsAsBackup emergencyContacts mbSosId $ \contactPersonEntity ->
     fetchNotificationTemplate person.merchantOperatingCityId notificationKey contactPersonEntity templateVariables
 
 sendSmsToAllEmergencyContacts ::
+  Text ->
   Person.Person ->
   (Text -> Sms.SendSMSReq) ->
   [DriverEmergencyContactEntity] ->
   Flow ()
-sendSmsToAllEmergencyContacts person buildSmsReq emergencyContacts =
+sendSmsToAllEmergencyContacts smsLabel person buildSmsReq emergencyContacts =
   forM_ emergencyContacts $ \contact -> do
-    result <- withTryCatch "sendSmsToAllEmergencyContacts" $ sendMessageToEmergencyContact person contact buildSmsReq
+    result <- withTryCatch "sendSmsToAllEmergencyContacts" $ sendMessageToEmergencyContact smsLabel person contact buildSmsReq
     case result of
-      Left err -> logError $ "Failed to send SOS SMS to contact " <> contact.name <> " (" <> contact.mobileNumber <> "): " <> show err
+      Left err -> logError $ "Failed to send " <> smsLabel <> " SMS to contact " <> contact.name <> " (" <> contact.mobileNumber <> "): " <> show err
       Right _ -> pure ()
