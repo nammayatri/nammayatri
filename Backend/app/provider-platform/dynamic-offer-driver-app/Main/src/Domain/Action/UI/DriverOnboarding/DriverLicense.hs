@@ -98,7 +98,7 @@ import qualified Tools.Utils as Utils
 import qualified Tools.Verification as Verification
 
 data DriverDLReq = DriverDLReq
-  { driverLicenseNumber :: Maybe Text, -- mandatory unless the city's config has no such field
+  { driverLicenseNumber :: Maybe Text, -- mandatory unless the city's configDrivenDocumentDetails is on and its config has no such field
     operatingCity :: Text,
     driverDateOfBirth :: UTCTime,
     vehicleCategory :: Maybe VehicleCategory,
@@ -143,10 +143,11 @@ isDLNumberFormatValid :: OnboardingFlow m r => DTC.TransporterConfig -> DTO.Docu
 isDLNumberFormatValid transporterConfig documentVerificationConfig normalizedDLNumber =
   validateByRegex "DL" transporterConfig documentVerificationConfig normalizedDLNumber (pure True)
 
--- | Whether a license can't be registered without its number: the city asks for it, or checks the license by it.
-isDLNumberNeeded :: DocumentVerificationConfig -> Bool
-isDLNumberNeeded config =
-  config.doStrictVerifcation || config.checkExtraction
+-- | Whether a license can't be registered without its number: the city doesn't follow its config for it
+--   (configDrivenDocumentDetails), asks for it, or checks the license by it.
+isDLNumberNeeded :: Maybe Bool -> DocumentVerificationConfig -> Bool
+isDLNumberNeeded configDriven config =
+  configDriven /= Just True || config.doStrictVerifcation || config.checkExtraction
     || maybe True (any ((== Just "driverLicenseNumber") . (.requestKey))) config.documentFields
 
 verifyDL ::
@@ -158,13 +159,14 @@ verifyDL ::
   (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   DriverDLReq ->
   m DriverDLRes
-verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityId) req@DriverDLReq {driverLicenseNumber = mbDriverLicenseNumber, ..} = do
+verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityId) req@DriverDLReq {driverLicenseNumber = mbDriverLicenseNumber, dateOfExpiry = typedExpiry, ..} = do
   let isDashboard = verifyBy == DPan.DASHBOARD
   externalServiceRateLimitOptions <- asks (.externalServiceRateLimitOptions)
   checkSlidingWindowLimitWithOptions (makeVerifyDLHitsCountKey $ fromMaybe personId.getId mbDriverLicenseNumber) externalServiceRateLimitOptions
   now <- getCurrentTime
   documentVerificationConfig <- findDLConfig personId merchantOpCityId (fromMaybe CAR req.vehicleCategory)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  keptExpiry <- either (throwError . InvalidRequest) pure $ documentExpiryToKeep transporterConfig.configDrivenDocumentDetails now typedExpiry
   unless isDashboard $ assertDlFailedAttemptsWithinLimit documentVerificationConfig personId
   let regexRules = getRegexRulesFromDocumentConfig documentVerificationConfig
       hasRegexRules = not (null regexRules)
@@ -184,7 +186,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
         throwError (InvalidRequest "DL number format is not valid")
       pure dlNumber
     Nothing -> do
-      when (isDLNumberNeeded documentVerificationConfig) $
+      when (isDLNumberNeeded transporterConfig.configDrivenDocumentDetails documentVerificationConfig) $
         throwError (InvalidRequest "driverLicenseNumber is required")
       -- A license the driver already has keeps its number, so this upload is matched to it.
       Query.findByDriverId personId >>= maybe (pure $ standInDLNumber personId.getId) (decrypt . (.licenseNumber))
@@ -241,7 +243,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
         -- Reuse the category-aware documentVerificationConfig resolved above (was a category-agnostic lookup).
         dlFaceOutcome <- runDocFaceMatch person documentVerificationConfig imageId1 Nothing (Just driverLicenseNumber)
         when (dlFaceOutcome == FMFail) $ throwError FaceMatchFailed
-  let mbExpiryText = Just $ maybe "2099-12-12" (T.pack . show . utctDay) dateOfExpiry
+  let mbExpiryText = Just $ maybe "2099-12-12" (T.pack . show . utctDay) keptExpiry
   let runBody = do
         when (isNameCompareRequired transporterConfig verifyBy) $
           validateDocument merchantId merchantOpCityId person.id nameOnTheCard dateOfBirth Nothing DTO.DriverLicense DriverDocument {panNumber = decryptedPanNumber, aadhaarNumber = decryptedAadhaarNumber, dlNumber = decryptedDlNumber, gstNumber = Nothing}
@@ -283,7 +285,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
               throwError $ DocumentAlreadyValidated "DL"
             runDlFaceMatch
             if addsPendingVersion
-              then pure (Just driverLicense {Domain.documentImageId1 = imageId1, Domain.documentImageId2 = imageId2, Domain.driverDob = Just driverDateOfBirth, Domain.licenseExpiry = fromMaybe driverLicense.licenseExpiry dateOfExpiry})
+              then pure (Just driverLicense {Domain.documentImageId1 = imageId1, Domain.documentImageId2 = imageId2, Domain.driverDob = Just driverDateOfBirth, Domain.licenseExpiry = fromMaybe driverLicense.licenseExpiry keptExpiry})
               else
                 Nothing
                   <$ if documentVerificationConfig.doStrictVerifcation

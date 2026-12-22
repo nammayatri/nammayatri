@@ -113,6 +113,7 @@ data TransporterConfigT f = TransporterConfigT
     coinExpireTime :: B.C f Kernel.Types.Common.Seconds,
     coinFeature :: B.C f Kernel.Prelude.Bool,
     communicationChannelCharLimits :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    configDrivenDocumentDetails :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     considerDriversForSearch :: B.C f Kernel.Prelude.Bool,
     considerSpecialZoneRideChargesInFreeTrial :: B.C f Kernel.Prelude.Bool,
     considerSpecialZoneRidesForPlanCharges :: B.C f Kernel.Prelude.Bool,

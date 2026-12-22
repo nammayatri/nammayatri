@@ -4,6 +4,7 @@ module SharedLogic.DriverOnboarding.DocumentIdentifier
     normalizeDocumentIdentifier,
     standInDLNumber,
     shownDLNumber,
+    documentExpiryToKeep,
   )
 where
 
@@ -35,3 +36,11 @@ standInDLNumberPrefix = "NO_DL_NUMBER-"
 -- | The license number to show: empty when the driver gave none.
 shownDLNumber :: Text -> Text
 shownDLNumber dlNumber = if standInDLNumberPrefix `T.isPrefixOf` dlNumber then "" else dlNumber
+
+-- | The expiry date a licence or registration request keeps: none unless the city keeps typed details
+--   (configDrivenDocumentDetails), and a date that has passed is refused.
+documentExpiryToKeep :: Maybe Bool -> UTCTime -> Maybe UTCTime -> Either Text (Maybe UTCTime)
+documentExpiryToKeep configDriven now mbExpiry
+  | configDriven /= Just True = Right Nothing
+  | Just expiry <- mbExpiry, expiry <= now = Left "dateOfExpiry must be a future date"
+  | otherwise = Right mbExpiry

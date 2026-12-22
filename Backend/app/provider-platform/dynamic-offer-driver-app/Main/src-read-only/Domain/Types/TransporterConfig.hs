@@ -122,6 +122,7 @@ data TransporterConfig = TransporterConfig
     coinExpireTime :: Kernel.Prelude.NominalDiffTime,
     coinFeature :: Kernel.Prelude.Bool,
     communicationChannelCharLimits :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CommunicationChannelCharLimits,
+    configDrivenDocumentDetails :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     considerDriversForSearch :: Kernel.Prelude.Bool,
     considerSpecialZoneRideChargesInFreeTrial :: Kernel.Prelude.Bool,
     considerSpecialZoneRidesForPlanCharges :: Kernel.Prelude.Bool,

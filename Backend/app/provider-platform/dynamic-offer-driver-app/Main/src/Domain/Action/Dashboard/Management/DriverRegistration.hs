@@ -1012,8 +1012,8 @@ convertValidationStatus = \case
   Common.AUTO_DECLINED -> API.Types.UI.DriverOnboardingV2.AUTO_DECLINED
   Common.NEEDS_REVIEW -> API.Types.UI.DriverOnboardingV2.NEEDS_REVIEW
 
-mkRCApproveDetails :: Id Common.Image -> Text -> Maybe DriverVehicleDetails -> Common.RCApproveDetails
-mkRCApproveDetails imageId vehicleNumberPlate mbVehicleDetails =
+mkRCApproveDetails :: Id Common.Image -> Text -> Maybe DriverVehicleDetails -> Maybe UTCTime -> Common.RCApproveDetails
+mkRCApproveDetails imageId vehicleNumberPlate mbVehicleDetails mbFitnessExpiry =
   Common.RCApproveDetails
     { documentImageId = imageId,
       vehicleNumberPlate = Just vehicleNumberPlate,
@@ -1024,7 +1024,7 @@ mkRCApproveDetails imageId vehicleNumberPlate mbVehicleDetails =
       vehicleModelYear = (.vehicleModelYear) =<< mbVehicleDetails,
       vehicleDoors = (.vehicleDoors) =<< mbVehicleDetails,
       vehicleSeatBelts = (.vehicleSeatBelts) =<< mbVehicleDetails,
-      fitnessExpiry = Nothing,
+      fitnessExpiry = mbFitnessExpiry,
       permitExpiry = Nothing
     }
 
@@ -1081,13 +1081,15 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let autoApprove = mbAutoApprove == Just True && transporterConfig.autoApproveOnAdminUpload == Just True
-  mbApproveDetails <- registerDocument merchant merchantOpCityId autoApprove
+  -- The expiry dates were checked on registering; they are approved only where the city keeps them.
+  let keptExpiry mbExpiry = guard (transporterConfig.configDrivenDocumentDetails == Just True) >> mbExpiry
+  mbApproveDetails <- registerDocument merchant merchantOpCityId autoApprove keptExpiry
   case (autoApprove, mbApproveDetails) of
     (True, Just approveDetails) -> void $ postDriverRegistrationDocumentsUpdate merchantShortId opCity (Common.Approve approveDetails)
     _ -> refreshOnboardingFlags (cast driverId_)
   pure Success
   where
-    registerDocument merchant merchantOpCityId autoApprove =
+    registerDocument merchant merchantOpCityId autoApprove keptExpiry =
       case metadata of
         Common.DLData dlReq -> do
           void $ registerDL merchant merchantOpCityId autoApprove dlReq
@@ -1096,11 +1098,11 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
               { documentImageId = dlReq.imageId1,
                 driverLicenseNumber = dlReq.driverLicenseNumber,
                 driverDateOfBirth = Just dlReq.driverDateOfBirth,
-                dateOfExpiry = dlReq.dateOfExpiry
+                dateOfExpiry = keptExpiry dlReq.dateOfExpiry
               }
         Common.RCData rcReq -> do
           void $ registerRC merchant merchantOpCityId autoApprove rcReq
-          pure . Just . Common.RC $ mkRCApproveDetails rcReq.imageId rcReq.vehicleRegistrationCertNumber (castVehicleDetails <$> rcReq.vehicleDetails)
+          pure . Just . Common.RC $ mkRCApproveDetails rcReq.imageId rcReq.vehicleRegistrationCertNumber (castVehicleDetails <$> rcReq.vehicleDetails) (keptExpiry rcReq.dateOfExpiry)
         Common.AadhaarData aadhaarReq -> void (registerAadhaar merchant merchantOpCityId aadhaarReq) >> pure Nothing
         Common.PanData panReq -> void (registerPan merchant merchantOpCityId panReq) >> pure Nothing
         Common.GSTData gstReq -> void (registerGst merchant merchantOpCityId gstReq) >> pure Nothing
@@ -3624,7 +3626,7 @@ postDriverRegistrationAddVehicles merchantShortId opCity driverId mbAutoApprove 
           then
             void $
               postDriverRegistrationDocumentsUpdate merchantShortId opCity $
-                Common.Approve (Common.RC (mkRCApproveDetails (cast imageId) vehicleReq.registrationNo mbVehicleDetails))
+                Common.Approve (Common.RC (mkRCApproveDetails (cast imageId) vehicleReq.registrationNo mbVehicleDetails Nothing))
           else refreshOnboardingFlags personId
   unprocessedEntities <-
     foldlM

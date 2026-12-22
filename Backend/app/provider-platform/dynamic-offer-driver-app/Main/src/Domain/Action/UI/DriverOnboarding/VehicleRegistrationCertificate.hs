@@ -151,7 +151,7 @@ data DriverRCReq = DriverRCReq
     udinNumber :: Maybe Text, -- For TTEN certificate validation (TOTO)
     operatingCity :: Text,
     dateOfRegistration :: Maybe UTCTime, -- updatable
-    dateOfExpiry :: Maybe UTCTime, -- kept with the details the driver typed (vehicleDetails)
+    dateOfExpiry :: Maybe UTCTime, -- the fitness expiry; kept only where the city's configDrivenDocumentDetails is on
     vehicleCategory :: Maybe DVC.VehicleCategory,
     vehicleClass :: Maybe Text,
     airConditioned :: Maybe Bool,
@@ -234,7 +234,23 @@ verifyRC ::
   Bool ->
   Maybe (Id Person.Person) ->
   Flow DriverRCRes
-verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req bulkUpload mbFleetOwnerId = do
+verifyRC isDashboard autoApproved mbMerchant ids@(_, _, merchantOpCityId) req bulkUpload mbFleetOwnerId = do
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  now <- getCurrentTime
+  keptExpiry <- either (throwError . InvalidRequest) pure $ documentExpiryToKeep transporterConfig.configDrivenDocumentDetails now req.dateOfExpiry
+  verifyRCWithKeptExpiry isDashboard autoApproved mbMerchant ids req {dateOfExpiry = keptExpiry} bulkUpload mbFleetOwnerId
+
+-- | 'verifyRC' once the request's expiry date is the one the city keeps.
+verifyRCWithKeptExpiry ::
+  Bool ->
+  Bool ->
+  Maybe DM.Merchant ->
+  (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
+  DriverRCReq ->
+  Bool ->
+  Maybe (Id Person.Person) ->
+  Flow DriverRCRes
+verifyRCWithKeptExpiry isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req bulkUpload mbFleetOwnerId = do
   externalServiceRateLimitOptions <- asks (.externalServiceRateLimitOptions)
   checkSlidingWindowLimitWithOptions (makeVerifyRCHitsCountKey req.vehicleRegistrationCertNumber) externalServiceRateLimitOptions
 

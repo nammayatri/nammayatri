@@ -438,7 +438,7 @@ postDriverFleetAddVehicleHelper isBulkUpload callerMayAutoApprove merchantShortI
     whenJust (fmap cast mbPlaceholderImageId <|> req.imageId) $ \imageId ->
       void $
         DRegistration.postDriverRegistrationDocumentsUpdate merchantShortId opCity $
-          Common.Approve (Common.RC (DRegistration.mkRCApproveDetails imageId req.registrationNo mbVehicleDetails))
+          Common.Approve (Common.RC (DRegistration.mkRCApproveDetails imageId req.registrationNo mbVehicleDetails Nothing))
   pure Success
 
 mapInspectionHubRequestStatusToDashboard :: Maybe DOHR.RequestStatus -> DC.VerificationStatus

@@ -266,6 +266,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.coinExpireTime (Kernel.Utils.Common.nominalDiffTimeToSeconds coinExpireTime),
       Se.Set Beam.coinFeature coinFeature,
       Se.Set Beam.communicationChannelCharLimits (Data.Aeson.toJSON <$> communicationChannelCharLimits),
+      Se.Set Beam.configDrivenDocumentDetails configDrivenDocumentDetails,
       Se.Set Beam.considerDriversForSearch considerDriversForSearch,
       Se.Set Beam.considerSpecialZoneRideChargesInFreeTrial considerSpecialZoneRideChargesInFreeTrial,
       Se.Set Beam.considerSpecialZoneRidesForPlanCharges considerSpecialZoneRidesForPlanCharges,

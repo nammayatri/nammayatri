@@ -28,6 +28,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
+import SharedLogic.DriverOnboarding.DocumentIdentifier (shownDLNumber)
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformationExtra as QDI
@@ -76,7 +77,7 @@ generateToken (personId, merchantId, merchantOpCityId) = do
   driverLicense <-
     QDL.findByDriverId personId
       >>= fromMaybeM (InvalidRequest "Driver license is required for Aarokya token generation")
-  dlNumber <- decrypt driverLicense.licenseNumber
+  dlNumber <- shownDLNumber <$> decrypt driverLicense.licenseNumber
   -- Aadhaar is the preferred source for address / DOB / gender: it is the driver's
   -- own identity document, structured, and provider-agnostic. Only a VALID record is
   -- trusted; anything else is ignored and we fall back to the other sources.
