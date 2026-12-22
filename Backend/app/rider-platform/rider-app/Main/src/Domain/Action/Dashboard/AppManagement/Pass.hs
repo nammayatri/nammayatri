@@ -68,6 +68,7 @@ import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import qualified SharedLogic.EntityValueLog as SEntityValueLog
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.PassRestore as PassRestore
 import qualified SharedLogic.Payment as SPayment
 import qualified Storage.CachedQueries.Merchant as QM
@@ -431,6 +432,8 @@ terminatedRefundStatuses =
 ensureRefundable :: Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> Environment.Flow ()
 ensureRefundable payment = do
   when (payment.amount <= 0) $ throwError (InvalidRequest "This pass was not paid for, there is nothing to refund")
+  unspent <- OnePass.grantUnspent payment
+  unless unspent $ throwError (InvalidRequest "This One Pass has points already spent or on hold, it can be refunded only while its points are unused")
   order <- QPaymentOrder.findById payment.orderId >>= fromMaybeM (PaymentOrderNotFound payment.orderId.getId)
   unless (order.status == Payment.CHARGED) $
     throwError (InvalidRequest $ "Only a charged payment can be refunded, this one is " <> show order.status)
@@ -462,6 +465,15 @@ applyTermination :: Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> DE
 applyTermination payment logEntry = do
   now <- getCurrentTime
   today <- FRFSPassOverride.localTripDayForCity payment.merchantOperatingCityId now
+  -- A points purse is shared across every live term of this purchasedPassId; terminating just this
+  -- one would leave its granted points spendable through a sibling term with no ledger debit to
+  -- match. Refuse rather than silently leave the purse wrong -- there is no pro-rata purse debit
+  -- implemented yet.
+  isPointsBased <- FRFSPassOverride.isPointsTerm payment
+  when isPointsBased $ do
+    siblings <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus Nothing Nothing payment.purchasedPassId [Domain.Types.PurchasedPass.Active, Domain.Types.PurchasedPass.PreBooked] today
+    when (any ((/= payment.id) . (.id)) siblings) $
+      throwError (InvalidRequest "This pass shares a One Pass purse with another live term. Terminating one alone would not reconcile the shared balance; resolve the other live term(s) of this purse first.")
   let endDate = Data.Time.addDays (-1) today
       startDate = min payment.startDate endDate
   mbBenefit <- fmap DPassOverrideConfig.entryBenefit <$> paymentEntry payment

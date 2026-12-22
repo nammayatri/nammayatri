@@ -4,6 +4,7 @@ import qualified BecknV2.FRFS.Enums as Spec
 import Domain.Types.FRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBookingStatus
 import qualified Domain.Types.JourneyLeg as DJL
+import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.Prelude
@@ -110,6 +111,29 @@ findAllByRiderId limit offset riderId mbVehicleCategory mbOverrideEntityId = do
     (Se.Desc Beam.createdAt)
     limit
     offset
+
+-- | Pass-funded bookings in this city that changed recently, for the One Pass sweep.
+--
+-- Driven off the booking rather than off the ledger: a booking's own status is what decides whether
+-- a reservation should be settled or released, and reading it needs no new finance-kernel query.
+-- Bounded by @changedAfter@ and a limit so one sweep cannot walk the whole table.
+findPassFundedChangedAfter ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Id MerchantOperatingCity ->
+  UTCTime ->
+  Maybe Int ->
+  m [FRFSTicketBooking]
+findPassFundedChangedAfter merchantOperatingCityId changedAfter limit =
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
+          Se.Is Beam.overrideType $ Se.Eq (Just PassOverride),
+          Se.Is Beam.updatedAt $ Se.GreaterThanOrEq changedAfter
+        ]
+    ]
+    (Se.Asc Beam.updatedAt)
+    limit
+    (Just 0)
 
 findAllByProviderNameAndCreatedAtAfterAndStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Text -> UTCTime -> DFRFSTicketBookingStatus.FRFSTicketBookingStatus -> m [FRFSTicketBooking]
 findAllByProviderNameAndCreatedAtAfterAndStatus providerName createdAtAfter status = do

@@ -70,6 +70,7 @@ import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import SharedLogic.JobScheduler
 import qualified SharedLogic.JobScheduler as JobScheduler
 import SharedLogic.Offer
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.RiderPayment.Refund as Refund
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
@@ -149,7 +150,9 @@ orderStatusHandler ::
     HasField "ltsHedisEnv" r Redis.HedisEnv,
     HasField "isMetroTestTransaction" r Bool,
     HasField "blackListedJobs" r [Text],
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    Redis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r
   ) =>
   Id DMOC.MerchantOperatingCity ->
   FulfillmentStatusHandler m ->
@@ -194,7 +197,9 @@ orderStatusHandlerWithRefunds ::
     HasField "ltsHedisEnv" r Redis.HedisEnv,
     HasField "isMetroTestTransaction" r Bool,
     HasField "blackListedJobs" r [Text],
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    Redis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r
   ) =>
   FulfillmentStatusHandler m ->
   DOrder.PaymentServiceType ->
@@ -375,7 +380,9 @@ refundStatusHandler ::
     MonadMask m,
     HasBAPMetrics m r,
     CallFRFSBPP.BecknAPICallFlow m r,
-    HasRequestId r
+    HasRequestId r,
+    Redis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r
   ) =>
   DOrder.PaymentOrder ->
   DOrder.PaymentServiceType ->
@@ -457,50 +464,56 @@ refundStatusHandler paymentOrder paymentServiceType = do
         )
         bookingPayments
 
+    isSolePendingCreator purchasedPass purchasedPassPayment
+      | purchasedPass.status /= DPurchasedPass.Pending = pure False
+      | purchasedPass.startDate /= purchasedPassPayment.startDate || purchasedPass.endDate /= purchasedPassPayment.endDate = pure False
+      | otherwise = do
+        siblings <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+        pure $ length (filter (\p -> p.startDate == purchasedPassPayment.startDate && p.endDate == purchasedPassPayment.endDate) siblings) == 1
+
     passesRefundStatusHandler ::
       ( EsqDBFlow m r,
         CacheFlow m r,
         MonadFlow m,
         EsqDBReplicaFlow m r,
         ServiceFlow m r,
-        EncFlow m r
+        EncFlow m r,
+        Redis.HedisFlow m r,
+        FinanceBeamFlow.BeamFlow m r,
+        Finance.HasActorInfo m r
       ) =>
       DRefunds.Refunds ->
       m ()
     passesRefundStatusHandler refund = do
       purchasedPassPayment <- QPurchasedPassPayment.findOneByPaymentOrderId paymentOrder.id >>= fromMaybeM (PurchasedPassPaymentNotFound paymentOrder.id.getId)
       purchasedPass <- QPurchasedPass.findById purchasedPassPayment.purchasedPassId >>= fromMaybeM (PurchasedPassNotFound purchasedPassPayment.purchasedPassId.getId)
+      rollBackParent <- isSolePendingCreator purchasedPass purchasedPassPayment
       case refund.status of
         Payment.REFUND_SUCCESS -> do
           QPurchasedPassPayment.updateStatusByOrderId DPurchasedPass.Refunded paymentOrder.id
-          when (purchasedPass.status == DPurchasedPass.Pending && purchasedPass.startDate == purchasedPassPayment.startDate && purchasedPass.endDate == purchasedPassPayment.endDate) $ do
-            QPurchasedPass.updateStatusById DPurchasedPass.Refunded purchasedPass.id
+          when rollBackParent $ QPurchasedPass.updateStatusById DPurchasedPass.Refunded purchasedPass.id
+          -- Only on an actual refund: reversing on initiation would let a since-failed refund take the points too.
+          void . withTryCatch "passesRefundStatusHandler:reverseGrant" $ OnePass.reverseGrant purchasedPassPayment "FRFS pass payment refunded"
         Payment.REFUND_FAILURE -> do
           QPurchasedPassPayment.updateStatusByOrderId DPurchasedPass.RefundFailed paymentOrder.id
-          when (purchasedPass.status == DPurchasedPass.Pending && purchasedPass.startDate == purchasedPassPayment.startDate && purchasedPass.endDate == purchasedPassPayment.endDate) $ do
-            QPurchasedPass.updateStatusById DPurchasedPass.RefundFailed purchasedPass.id
+          when rollBackParent $ QPurchasedPass.updateStatusById DPurchasedPass.RefundFailed purchasedPass.id
         Payment.REFUND_PENDING -> do
           QPurchasedPassPayment.updateStatusByOrderId DPurchasedPass.RefundPending paymentOrder.id
-          when (purchasedPass.status == DPurchasedPass.Pending && purchasedPass.startDate == purchasedPassPayment.startDate && purchasedPass.endDate == purchasedPassPayment.endDate) $ do
-            QPurchasedPass.updateStatusById DPurchasedPass.RefundPending purchasedPass.id
+          when rollBackParent $ QPurchasedPass.updateStatusById DPurchasedPass.RefundPending purchasedPass.id
         Payment.MANUAL_REVIEW -> do
           QPurchasedPassPayment.updateStatusByOrderId DPurchasedPass.RefundInitiated paymentOrder.id
-          when (purchasedPass.status == DPurchasedPass.Pending && purchasedPass.startDate == purchasedPassPayment.startDate && purchasedPass.endDate == purchasedPassPayment.endDate) $ do
-            QPurchasedPass.updateStatusById DPurchasedPass.RefundInitiated purchasedPass.id
+          when rollBackParent $ QPurchasedPass.updateStatusById DPurchasedPass.RefundInitiated purchasedPass.id
         _ ->
           case refund.isApiCallSuccess of
             Nothing -> do
               QPurchasedPassPayment.updateStatusByOrderId DPurchasedPass.RefundPending paymentOrder.id
-              when (purchasedPass.status == DPurchasedPass.Pending && purchasedPass.startDate == purchasedPassPayment.startDate && purchasedPass.endDate == purchasedPassPayment.endDate) $ do
-                QPurchasedPass.updateStatusById DPurchasedPass.RefundPending purchasedPass.id
+              when rollBackParent $ QPurchasedPass.updateStatusById DPurchasedPass.RefundPending purchasedPass.id
             Just True -> do
               QPurchasedPassPayment.updateStatusByOrderId DPurchasedPass.RefundInitiated paymentOrder.id
-              when (purchasedPass.status == DPurchasedPass.Pending && purchasedPass.startDate == purchasedPassPayment.startDate && purchasedPass.endDate == purchasedPassPayment.endDate) $ do
-                QPurchasedPass.updateStatusById DPurchasedPass.RefundInitiated purchasedPass.id
+              when rollBackParent $ QPurchasedPass.updateStatusById DPurchasedPass.RefundInitiated purchasedPass.id
             Just False -> do
               QPurchasedPassPayment.updateStatusByOrderId DPurchasedPass.RefundFailed paymentOrder.id
-              when (purchasedPass.status == DPurchasedPass.Pending && purchasedPass.startDate == purchasedPassPayment.startDate && purchasedPass.endDate == purchasedPassPayment.endDate) $ do
-                QPurchasedPass.updateStatusById DPurchasedPass.RefundFailed purchasedPass.id
+              when rollBackParent $ QPurchasedPass.updateStatusById DPurchasedPass.RefundFailed purchasedPass.id
 
     parkingBookingRefundStatusHandler ::
       ( EsqDBFlow m r,
@@ -536,7 +549,9 @@ initiateRefundWithPaymentStatusRespSync ::
     HasBAPMetrics m r,
     HasField "blackListedJobs" r [Text],
     CallFRFSBPP.BecknAPICallFlow m r,
-    HasRequestId r
+    HasRequestId r,
+    Redis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r
   ) =>
   Id Person.Person ->
   Id DOrder.PaymentOrder ->

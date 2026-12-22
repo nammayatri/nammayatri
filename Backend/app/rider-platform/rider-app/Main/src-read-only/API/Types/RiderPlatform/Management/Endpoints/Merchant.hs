@@ -54,6 +54,7 @@ data JobName
   | CashRideCashbackPayoutTrigger
   | SendLegalPolicyNotificationTrigger
   | FinaliseShuttleSessionsTrigger
+  | OnePassSweepTrigger
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
