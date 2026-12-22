@@ -3039,6 +3039,8 @@ linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorA
   when (isJust checkAssoc) $ throwError (InvalidRequest "Driver already associated with fleet")
   -- Read before endDriverAssociations below ends any link the driver has to another fleet.
   wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig person.id
+  -- When the type changes, the onboarding-type push tells the driver which fleet they joined.
+  wasFleetDriver <- SOnboardingComms.isFleetDriver person.id
 
   SOnboardingComms.guardFleetMovesDriver transporterConfig requestorActor person
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
@@ -3060,6 +3062,9 @@ linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorA
       ( \driverInfo -> do
           DDriverMode.incrementFleetOperatorStatusKeyForDriver DP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
       )
+  when wasFleetDriver $
+    fork "Driver added to fleet notification" $
+      SOnboardingComms.notifyOnDriverFleetLink merchantOpCityId person fleetOwnerId
   when wasIndividual $
     fork "Fleet subscription activated notification" $
       SA.notifyOnFleetSubscriptionActivated merchantOpCityId person fleetOwnerId

@@ -20,6 +20,8 @@ module SharedLogic.DriverOnboarding.OnboardingComms
     notifyOnFleetOwnerChange,
     UnlinkInitiator (..),
     notifyOnDriverFleetUnlink,
+    notifyOnDriverFleetLink,
+    isFleetDriver,
     notifyOnVehicleFleetUnlink,
     notifyFlagChanges,
   )
@@ -72,6 +74,9 @@ fleetOwnerDriverLeftKey = DriverPush_FleetOwner_DriverLeft
 
 driverRemovedFromFleetKey :: DriverPushKey
 driverRemovedFromFleetKey = DriverPush_Driver_RemovedFromFleet
+
+driverAddedToFleetKey :: DriverPushKey
+driverAddedToFleetKey = DriverPush_Driver_AddedToFleet
 
 driverLeftFleetKey :: DriverPushKey
 driverLeftFleetKey = DriverPush_Driver_LeftFleet
@@ -166,8 +171,12 @@ notifyOnOnboardingAsChange driver onboardingAs = do
   mbDriverInfo <- QDIExtra.findById (cast driver.id)
   mbFleetOwner <- findActiveFleetOwner driver.id
   when (maybe False (.enabled) mbDriverInfo || isJust mbFleetOwner) $ do
-    driverParams <- dynamicParams driver
-    TN.notifyDriverOnMerchantPN merchantOpCityId driver driverOnboardingAsChangedKey Notification.DRIVER_NOTIFY driverParams entityData
+    case (onboardingAs, mbFleetOwner) of
+      -- A driver who became a fleet driver with a fleet is told which fleet, in place of the type change.
+      (DI.FLEET_DRIVER, Just fleetOwner) -> notifyOnDriverFleetLink merchantOpCityId driver fleetOwner.id.getId
+      _ -> do
+        driverParams <- dynamicParams driver
+        TN.notifyDriverOnMerchantPN merchantOpCityId driver driverOnboardingAsChangedKey Notification.DRIVER_NOTIFY driverParams entityData
     whenJust mbFleetOwner $ \fleetOwner -> do
       fleetOwnerParams <- dynamicParams fleetOwner
       TN.notifyFleetOwnerOnMerchantPN merchantOpCityId fleetOwner fleetOwnerDriverOnboardingAsChangedKey Notification.DRIVER_NOTIFY fleetOwnerParams entityData
@@ -219,6 +228,33 @@ notifyOnDriverFleetUnlink merchantOpCityId driver fleetOwnerId initiator = do
   TN.notifyDriverOnMerchantPN merchantOpCityId driver driverKey Notification.DRIVER_NOTIFY dynamicParams entityData
   whenJust mbFleetOwner $ \fleetOwner ->
     TN.notifyFleetOwnerOnMerchantPN merchantOpCityId fleetOwner fleetOwnerKey Notification.DRIVER_UNLINK_FROM_FLEET dynamicParams entityData
+
+-- | Whether the driver is a fleet driver already: setting FLEET_DRIVER again changes nothing and sends no push,
+--   so a caller linking such a driver sends 'notifyOnDriverFleetLink' itself.
+isFleetDriver :: OnboardingFlow m r => Id DP.Person -> m Bool
+isFleetDriver driverId = (== Just DI.FLEET_DRIVER) . ((.onboardingAs) =<<) <$> QDIExtra.findById (cast driverId)
+
+-- | Tells the driver which fleet they were added to. With no row for the city, the English text below is sent.
+notifyOnDriverFleetLink :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> DP.Person -> Text -> m ()
+notifyOnDriverFleetLink merchantOpCityId driver fleetOwnerId = do
+  mbFleetOwner <- QPerson.findById (Id fleetOwnerId)
+  driverNo <- maybe (pure "unknown") decrypt driver.mobileNumber
+  let driverName = mkDriverName driver
+      fleetOwnerName = maybe "" mkDriverName mbFleetOwner
+      dynamicParams =
+        [ ("driverName", driverName),
+          ("driverNo", driverNo),
+          ("fleetOwnerName", fleetOwnerName)
+        ]
+      entityData =
+        TN.OnboardingChangeEntityData
+          { driverId = driver.id.getId,
+            driverName = driverName,
+            fleetOwnerId = Just fleetOwnerId,
+            onboardingAs = Just (show DI.FLEET_DRIVER)
+          }
+  -- Sent only to merchants that have a DRIVER_ADDED_TO_FLEET row: no built-in fallback text.
+  TN.notifyDriverOnMerchantPN merchantOpCityId driver driverAddedToFleetKey Notification.DRIVER_NOTIFY dynamicParams entityData
 
 notifyOnVehicleFleetUnlink :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> Text -> Maybe Text -> [DP.Person] -> m ()
 notifyOnVehicleFleetUnlink merchantOpCityId vehicleNo mbFleetOwnerId drivers = do

@@ -436,6 +436,7 @@ data DriverPushKey
   | DriverPush_FleetOwner_DriverUnlinked
   | DriverPush_FleetOwner_DriverLeft
   | DriverPush_Driver_RemovedFromFleet
+  | DriverPush_Driver_AddedToFleet
   | DriverPush_Driver_LeftFleet
   | DriverPush_FleetOwner_VehicleUnlinked
   | DriverPush_Driver_VehicleUnlinked
@@ -581,6 +582,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_FleetOwner_DriverUnlinked,
            DriverPush_FleetOwner_DriverLeft,
            DriverPush_Driver_RemovedFromFleet,
+           DriverPush_Driver_AddedToFleet,
            DriverPush_Driver_LeftFleet,
            DriverPush_FleetOwner_VehicleUnlinked,
            DriverPush_Driver_VehicleUnlinked,
@@ -706,6 +708,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_FleetOwner_DriverUnlinked -> Just "DRIVER_UNLINK_FROM_FLEET"
     DriverPush_FleetOwner_DriverLeft -> Just "FLEET_OWNER_DRIVER_LEFT"
     DriverPush_Driver_RemovedFromFleet -> Just "DRIVER_REMOVED_FROM_FLEET"
+    DriverPush_Driver_AddedToFleet -> Just "DRIVER_ADDED_TO_FLEET"
     DriverPush_Driver_LeftFleet -> Just "DRIVER_LEFT_FLEET"
     DriverPush_FleetOwner_VehicleUnlinked -> Just "FLEET_OWNER_VEHICLE_UNLINKED"
     DriverPush_Driver_VehicleUnlinked -> Just "FLEET_VEHICLE_UNLINKED"
@@ -834,6 +837,7 @@ pushNotificationType = \case
   DriverPush_FleetOwner_DriverLeft -> Just FCM.DRIVER_UNLINK_FROM_FLEET
   DriverPush_FleetOwner_DriverDeclinedInvite -> Just FCM.DRIVER_UNLINK_FROM_FLEET
   DriverPush_Driver_RemovedFromFleet -> Just FCM.DRIVER_NOTIFY
+  DriverPush_Driver_AddedToFleet -> Just FCM.DRIVER_NOTIFY
   DriverPush_Driver_LeftFleet -> Just FCM.DRIVER_NOTIFY
   DriverPush_Driver_DeclinedFleetInvite -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_VehicleUnlinked -> Just FCM.DRIVER_NOTIFY
