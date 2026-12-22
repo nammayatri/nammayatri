@@ -315,7 +315,7 @@ getTicketPlacesServices _ placeId mbDate mbDuration mbStart mbSubPlaceId = do
               peopleCategories,
               inclusionPoints = serviceCategory.inclusionPoints,
               isClosed = isClosed || serviceCategory.isClosed || null peopleCategories,
-              vehicleType = categoryVehicleType serviceCategory <$ mbParking
+              vehicleType = serviceCategory.vehicleType
             },
           serviceCategory.remainingActions
         )
@@ -498,14 +498,6 @@ holdingWindows categoryId hold now rows = mapMaybe (\r -> (,) <$> r.startTime <*
   where
     holdsCapacity r = r.serviceCategoryId == Just categoryId && (r.status /= DTB.Pending || r.createdAt > addUTCTime (negate hold) now)
 
--- | A parking category's vehicle type: a bay of a slot-level zone carries it, otherwise the category's name is the vehicle type.
-categoryVehicleType :: Domain.Types.ServiceCategory.ServiceCategory -> Text
-categoryVehicleType category = fromMaybe category.name category.vehicleType
-
--- | The bay's name, when the category is a bay of a slot-level zone.
-categorySlotName :: Domain.Types.ServiceCategory.ServiceCategory -> Maybe Text
-categorySlotName category = category.name <$ category.vehicleType
-
 -- | A zone's vehicle types: each category under its business hour, with the people category that carries its tariff.
 parkingVehicleTypes ::
   Domain.Types.TicketService.TicketService ->
@@ -673,12 +665,18 @@ resolveTimeWindow merchantOperatingCityId visitDate ticketService req now = do
   when (any (TWB.overlaps start end) (mapMaybe window plateBookings)) $
     throwError $ InvalidRequest "This vehicle already has a booking for the selected time"
 
-  -- anySlot: the first free bay by name with the same vehicle type and tariff under the same business hour; an extension keeps its bay
-  let candidates
-        | req.anySlot == Just True && isNothing extension =
-          sortOn (.name) [c | (h, c, p) <- vehicleTypes, h == req.businessHourId, p == peopleCategoryId, categoryVehicleType c == categoryVehicleType requestedCategory]
-        | otherwise = [requestedCategory]
-      hold = TWB.parkingHoldSeconds (riderConfig.parkingConfig >>= (.holdSeconds))
+  -- anySlot: the first open, free bay by name with the same vehicle type and tariff under the same business hour; an extension keeps its bay
+  ruleContext <- TicketRule.getCurrentContext (tz.getSeconds `div` 60) (Just visitDate) Nothing
+  let bayOpen c = do
+        let ruled = TicketRule.processEntity ruleContext c
+        if ruled.isClosed
+          then pure False
+          else not . maybe False (elem req.businessHourId . (.businessHours)) <$> QSO.findBySplDayAndEntityIdAndDate Domain.Types.SpecialOccasion.Closed c.id.getId (Just visitDate)
+  candidates <-
+    if req.anySlot == Just True && isNothing extension && isJust requestedCategory.vehicleType
+      then filterM bayOpen $ sortOn (.name) [c | (h, c, p) <- vehicleTypes, h == req.businessHourId, p == peopleCategoryId, c.vehicleType == requestedCategory.vehicleType]
+      else pure [requestedCategory]
+  let hold = TWB.parkingHoldSeconds (riderConfig.parkingConfig >>= (.holdSeconds))
   rows <- QTicketBookingService.findTimeWindowOverlapping ticketService.id start end
   bookedCategory <-
     TWB.firstWithRoom start end [(c, c.availableSeats, holdingWindows c.id hold now rows) | c <- candidates]
@@ -995,8 +993,8 @@ parkingStaysOf booking place = do
                 serviceId = root.ticketServiceId,
                 zoneName = zone.service,
                 categoryId = root.serviceCategoryId,
-                vehicleType = categoryVehicleType <$> category,
-                slotName = categorySlotName =<< category,
+                vehicleType = (.vehicleType) =<< category,
+                categoryName = (.name) <$> category,
                 vehicleNumber,
                 startTime,
                 endTime,
@@ -1107,7 +1105,7 @@ getTicketBookingsDetails (mbPersonId, merchantId') shortId_ = do
             noteInfo = ticketService.note,
             vehicleNumber = Nothing,
             vehicleType = Nothing,
-            slotName = Nothing,
+            categoryName = Nothing,
             startTime = Nothing,
             paymentMethod = Nothing,
             ..
@@ -1242,7 +1240,7 @@ getTicketPlaceBookings (mbPersonId, _merchantId') placeId mbLimit mbOffset booki
                 noteInfo = ticketService.note,
                 vehicleNumber = Nothing,
                 vehicleType = Nothing,
-                slotName = Nothing,
+                categoryName = Nothing,
                 startTime = Nothing,
                 paymentMethod = Nothing
               }
@@ -1396,8 +1394,8 @@ getParkingPlaceBookings place mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry = do
                   ticketServiceName = zone.service,
                   ticketServiceShortId = root.shortId.getShortId,
                   vehicleNumber = root.vehicleNumber,
-                  vehicleType = categoryVehicleType <$> category,
-                  slotName = categorySlotName =<< category,
+                  vehicleType = (.vehicleType) =<< category,
+                  categoryName = (.name) <$> category,
                   verificationCount = root.verificationCount
                 }
             ],
