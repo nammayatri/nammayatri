@@ -462,6 +462,15 @@ applyTermination :: Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> DE
 applyTermination payment logEntry = do
   now <- getCurrentTime
   today <- FRFSPassOverride.localTripDayForCity payment.merchantOperatingCityId now
+  -- A points purse is shared across every live term of this purchasedPassId; terminating just this
+  -- one would leave its granted points spendable through a sibling term with no ledger debit to
+  -- match. Refuse rather than silently leave the purse wrong -- there is no pro-rata purse debit
+  -- implemented yet.
+  isPointsBased <- isJust <$> FRFSPassOverride.pointsConfigForPayment payment
+  when isPointsBased $ do
+    siblings <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus Nothing Nothing payment.purchasedPassId [Domain.Types.PurchasedPass.Active, Domain.Types.PurchasedPass.PreBooked] today
+    when (any ((/= payment.id) . (.id)) siblings) $
+      throwError (InvalidRequest "This pass shares a One Pass purse with another live term. Terminating one alone would not reconcile the shared balance; resolve the other live term(s) of this purse first.")
   let endDate = Data.Time.addDays (-1) today
       startDate = min payment.startDate endDate
   mbBenefit <- fmap DPassOverrideConfig.entryBenefit <$> paymentEntry payment

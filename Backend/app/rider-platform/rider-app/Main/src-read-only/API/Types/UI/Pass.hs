@@ -14,6 +14,7 @@ import qualified Domain.Types.PassDetails
 import qualified Domain.Types.PassType
 import qualified Domain.Types.PurchasedPass
 import qualified Domain.Types.PurchasedPassPayment
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Domain.Types.MediaFile
 import qualified Kernel.External.Payment.Interface
@@ -55,14 +56,27 @@ data FrfsOverrideConfigAPIEntity = FrfsOverrideConfigAPIEntity
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data OnePassAPIEntity = OnePassAPIEntity
+  { applicableVehicleTypes :: [BecknV2.FRFS.Enums.VehicleCategory],
+    availablePoints :: Kernel.Types.Common.HighPrecMoney,
+    grantedPoints :: Kernel.Types.Common.HighPrecMoney,
+    maxFarePerTicket :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
+    maxLegsPerJourney :: Kernel.Prelude.Int,
+    maxSavedJourneys :: Kernel.Prelude.Int,
+    maxTicketsPerBooking :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    savedJourneys :: [SavedJourneyAPIEntity]
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PassAPIEntity = PassAPIEntity
   { amount :: Kernel.Types.Common.HighPrecMoney,
     autoApply :: Kernel.Prelude.Bool,
     benefit :: Data.Maybe.Maybe Domain.Types.Pass.Benefit,
-    benefitDescription :: Data.Text.Text,
+    benefitDescription :: Domain.Types.TranslationKey.TranslatedText,
     code :: Data.Text.Text,
     dayCountRecommendations :: Data.Maybe.Maybe [Kernel.Prelude.Int],
-    description :: Data.Maybe.Maybe Data.Text.Text,
+    description :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     documentsRequired :: [Domain.Types.Pass.PassDocumentType],
     dynamicDayCount :: Data.Maybe.Maybe Kernel.Prelude.Bool,
     eligibility :: Kernel.Prelude.Bool,
@@ -76,7 +90,7 @@ data PassAPIEntity = PassAPIEntity
     minDaysToSuggestRenewal :: Data.Maybe.Maybe Kernel.Prelude.Int,
     minFare :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     minTripsAllowingOverlap :: Data.Maybe.Maybe Kernel.Prelude.Int,
-    name :: Data.Maybe.Maybe Data.Text.Text,
+    name :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     offer :: Data.Maybe.Maybe SharedLogic.Offer.CumulativeOfferResp,
     originalAmount :: Kernel.Types.Common.HighPrecMoney,
     referenceNumber :: Data.Maybe.Maybe Kernel.Prelude.Int,
@@ -112,7 +126,7 @@ data PassCalculateFareResp = PassCalculateFareResp
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data PassCategoryAPIEntity = PassCategoryAPIEntity {description :: Data.Text.Text, id :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory, name :: Data.Text.Text}
+data PassCategoryAPIEntity = PassCategoryAPIEntity {description :: Domain.Types.TranslationKey.TranslatedText, id :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory, name :: Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -132,6 +146,7 @@ data PassSelectReq = PassSelectReq
     roundTrip :: Data.Maybe.Maybe Kernel.Prelude.Bool,
     sourceStopCode :: Data.Maybe.Maybe Data.Text.Text,
     startDate :: Data.Time.Day,
+    topUpAmount :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     tripCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
     validityDays :: Data.Maybe.Maybe Kernel.Prelude.Int
   }
@@ -150,12 +165,12 @@ data PassSwitchDeviceIdReq = PassSwitchDeviceIdReq {deviceId :: Data.Maybe.Maybe
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassTypeAPIEntity = PassTypeAPIEntity
-  { catchline :: Data.Maybe.Maybe Data.Text.Text,
-    description :: Data.Maybe.Maybe Data.Text.Text,
+  { catchline :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
+    description :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     id :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
-    name :: Data.Maybe.Maybe Data.Text.Text,
+    name :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     passEnum :: Data.Maybe.Maybe Domain.Types.PassType.PassEnum,
-    title :: Data.Text.Text
+    title :: Domain.Types.TranslationKey.TranslatedText
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -186,6 +201,8 @@ data PurchasedPassAPIEntity = PurchasedPassAPIEntity
     isPreferredSourceAndDestinationSet :: Kernel.Prelude.Bool,
     lastVerifiedVehicleNumber :: Data.Maybe.Maybe Data.Text.Text,
     maxPhotoChangeConfigCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    neverExpires :: Kernel.Prelude.Bool,
+    onePass :: Data.Maybe.Maybe OnePassAPIEntity,
     overlappingPasses :: [PurchasedPassTransactionAPIEntity],
     passEntity :: PassDetailsAPIEntity,
     passNumber :: Data.Text.Text,
@@ -241,9 +258,9 @@ data RefundAPIEntity = RefundAPIEntity
 
 data RoutePassAPIEntity = RoutePassAPIEntity
   { destinationStopCode :: Data.Maybe.Maybe Data.Text.Text,
-    destinationStopName :: Data.Maybe.Maybe Data.Text.Text,
+    destinationStopName :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     sourceStopCode :: Data.Maybe.Maybe Data.Text.Text,
-    sourceStopName :: Data.Maybe.Maybe Data.Text.Text
+    sourceStopName :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -259,6 +276,33 @@ data RoutePassConfigAPIEntity = RoutePassConfigAPIEntity
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data SavedJourneyAPIEntity = SavedJourneyAPIEntity {id :: Data.Text.Text, label :: Data.Text.Text, legs :: [SavedJourneyLegAPIEntity]}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SavedJourneyLegAPIEntity = SavedJourneyLegAPIEntity
+  { fromStopCode :: Data.Text.Text,
+    fromStopName :: Data.Maybe.Maybe Data.Text.Text,
+    sequenceNumber :: Kernel.Prelude.Int,
+    toStopCode :: Data.Text.Text,
+    toStopName :: Data.Maybe.Maybe Data.Text.Text,
+    vehicleType :: BecknV2.FRFS.Enums.VehicleCategory
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SavedJourneyLegReq = SavedJourneyLegReq {fromStopCode :: Data.Text.Text, sequenceNumber :: Kernel.Prelude.Int, toStopCode :: Data.Text.Text, vehicleType :: BecknV2.FRFS.Enums.VehicleCategory}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SavedJourneyReq = SavedJourneyReq {id :: Data.Text.Text, label :: Data.Text.Text, legs :: [SavedJourneyLegReq]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data SetPassPrefSrcAndDestReq = SetPassPrefSrcAndDestReq {prefDest :: Data.Text.Text, prefSrc :: Data.Text.Text}
   deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SetSavedJourneysReq = SetSavedJourneysReq {journeys :: [SavedJourneyReq]}
+  deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

@@ -1,5 +1,6 @@
 imports:
   Text: Data.Text
+  TranslatedText: Domain.Types.TranslationKey
   Maybe: Data.Maybe
   PassCategory: Domain.Types.PassCategory
   PassType: Domain.Types.PassType
@@ -30,16 +31,16 @@ module: Pass
 types:
   PassCategoryAPIEntity:
     id: Id PassCategory
-    name: Text
-    description: Text
+    name: TranslatedText
+    description: TranslatedText
     derive: "Show"
 
   PassTypeAPIEntity:
     id: Id PassType
-    name: Maybe Text
-    catchline: Maybe Text
-    title: Text
-    description: Maybe Text
+    name: Maybe TranslatedText
+    catchline: Maybe TranslatedText
+    title: TranslatedText
+    description: Maybe TranslatedText
     passEnum: Maybe PassEnum
     derive: "Show"
 
@@ -53,10 +54,10 @@ types:
     derive: "Show"
 
   RoutePassAPIEntity:
-    sourceStopCode: Maybe Text
-    destinationStopCode: Maybe Text
-    sourceStopName: Maybe Text
-    destinationStopName: Maybe Text
+    sourceStopCode: "Maybe !Text"
+    destinationStopCode: "Maybe !Text"
+    sourceStopName: Maybe TranslatedText
+    destinationStopName: Maybe TranslatedText
     derive: "Show"
 
   PassCalculateFareReq:
@@ -94,7 +95,7 @@ types:
     originalAmount: HighPrecMoney
     savings: Maybe HighPrecMoney
     benefit: Maybe Benefit
-    benefitDescription: Text
+    benefitDescription: TranslatedText
     vehicleServiceTierType: "[ServiceTierType]"
     vehicleType: VehicleCategory
     maxTrips: Maybe Int
@@ -103,9 +104,9 @@ types:
     frfsCancelLimit: Maybe Int
     documentsRequired: "[PassDocumentType]"
     eligibility: Bool
-    name: Maybe Text
-    description: Maybe Text
-    code: Text
+    name: Maybe TranslatedText
+    description: Maybe TranslatedText
+    code: "!Text"
     offer: Maybe CumulativeOfferResp
     autoApply: Bool
     minFare: Maybe HighPrecMoney
@@ -150,6 +151,7 @@ types:
     tripCount: Maybe Int
     validityDays: Maybe Int
     roundTrip: Maybe Bool
+    topUpAmount: Maybe HighPrecMoney
 
   PassSwitchDeviceIdReq:
     deviceId: Maybe Text
@@ -157,13 +159,13 @@ types:
 
   PurchasedPassAPIEntity:
     id: Id PurchasedPass
-    passNumber: Text
+    passNumber: "!Text"
     passEntity: PassDetailsAPIEntity
     tripsLeft: Maybe Int
     availableTripCount: Maybe Int
     unlimitedTripCount: Bool
     purchasedPassPaymentId: Maybe (Id PurchasedPassPayment)
-    lastVerifiedVehicleNumber: Maybe Text
+    lastVerifiedVehicleNumber: "Maybe !Text"
     isAutoVerified: Bool
     status: StatusType
     purchaseDate: Day
@@ -173,14 +175,16 @@ types:
     maxPhotoChangeConfigCount: Maybe Int
     startDate: Day
     expiryDate: Day
+    neverExpires: Bool
     deviceMismatch: Bool
     deviceSwitchAllowed: Bool
-    profilePicture: Maybe Text
+    profilePicture: "Maybe !Text"
     passPhotoMediaId: Maybe (Id MediaFile)
     futureRenewals: [PurchasedPassTransactionAPIEntity]
     overlappingPasses: [PurchasedPassTransactionAPIEntity]
     isPreferredSourceAndDestinationSet: Bool
     routePass: Maybe RoutePassAPIEntity
+    onePass: Maybe OnePassAPIEntity
     derive: "Show"
 
   PassDetailsAPIEntity:
@@ -193,7 +197,7 @@ types:
     id: Id Refunds
     amount: HighPrecMoney
     status: RefundStatus
-    arn: Maybe Text
+    arn: "Maybe !Text"
     completedAt: Maybe UTCTime
     updatedAt: UTCTime
     createdAt: UTCTime
@@ -202,8 +206,8 @@ types:
   PurchasedPassTransactionAPIEntity:
     id: Id PurchasedPassPayment
     purchasedPassPaymentId: Id PurchasedPassPayment
-    passName: Maybe Text
-    passCode: Text
+    passName: "Maybe !Text"
+    passCode: "!Text"
     createdAt: UTCTime
     startDate: Day
     endDate: Day
@@ -248,6 +252,51 @@ types:
     imeiNumber: Text
     derive: "Show"
 
+
+  # What the purse holds, plus the limits the client needs to keep its journey editor honest.
+  OnePassAPIEntity:
+    availablePoints: HighPrecMoney
+    # Credited in total across every purchase of this pass, so the client can show "x of y left"
+    # without adding up the terms itself.
+    grantedPoints: HighPrecMoney
+    savedJourneys: "[SavedJourneyAPIEntity]"
+    maxSavedJourneys: Int
+    maxLegsPerJourney: Int
+    maxFarePerTicket: Maybe HighPrecMoney
+    maxTicketsPerBooking: Maybe Int
+    applicableVehicleTypes: "[VehicleCategory]"
+    derive: "Show"
+
+  SavedJourneyAPIEntity:
+    id: "!Text"
+    label: "!Text"
+    legs: "[SavedJourneyLegAPIEntity]"
+    derive: "Show"
+
+  # No route code and no service tier: a stop pair can be served by several routes, and a bus leg's
+  # tier comes from the vehicle the rider boards. Both are resolved at booking time.
+  SavedJourneyLegAPIEntity:
+    sequenceNumber: Int
+    fromStopCode: "!Text"
+    fromStopName: "Maybe !Text"
+    toStopCode: "!Text"
+    toStopName: "Maybe !Text"
+    vehicleType: VehicleCategory
+    derive: "Show"
+
+  SetSavedJourneysReq:
+    journeys: "[SavedJourneyReq]"
+
+  SavedJourneyReq:
+    id: Text
+    label: Text
+    legs: "[SavedJourneyLegReq]"
+
+  SavedJourneyLegReq:
+    sequenceNumber: Int
+    fromStopCode: Text
+    toStopCode: Text
+    vehicleType: VehicleCategory
 
 apis:
   - GET:
@@ -391,5 +440,20 @@ apis:
         purchasedPassId: Id PurchasedPass
       request:
         type: SetPassPrefSrcAndDestReq
+      response:
+        type: APISuccess
+
+  # The purse's own detail rides along on PurchasedPassAPIEntity.onePass, not a separate GET -- the
+  # list is always fetched first to learn a purchasedPassId at all.
+  #
+  # Replaced whole, so add, rename, reorder and delete are one write and two devices editing cannot
+  # interleave into a list neither of them meant.
+  - POST:
+      endpoint: /onePass/{purchasedPassId}/savedJourneys
+      auth: TokenAuth
+      params:
+        purchasedPassId: Id PurchasedPass
+      request:
+        type: SetSavedJourneysReq
       response:
         type: APISuccess

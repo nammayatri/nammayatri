@@ -40,6 +40,7 @@ import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.MultimodalPreferences as DMP
 import qualified Domain.Types.Person as DPerson
+import qualified Domain.Types.PurchasedPassPayment as Fields
 import qualified Domain.Types.Ride as Fields
 import qualified Domain.Types.RideStatus as DTaxiRide
 import qualified Domain.Types.RiderConfig
@@ -388,7 +389,15 @@ loadJourneyPassCandidates personId journeyId legs
       candidates <- FRFSPassOverride.loadPassCandidates person Nothing tripDay
       -- Purses read once per journey, not once per leg: every leg filters this same list.
       balances <- OnePass.purseBalancesFor person (FRFSPassOverride.pointsPassIds candidates)
-      pure . Just $ FRFSPassOverride.withPointsBalances balances candidates
+      let withBalances = FRFSPassOverride.withPointsBalances balances candidates
+          legSearchIds = mapMaybe (fmap Id . (.legSearchId)) legs
+
+      fmap Just . forM withBalances $ \candidate ->
+        if FRFSPassOverride.isPointsCandidate candidate
+          then do
+            held <- OnePass.heldPointsForSearches candidate.payment.id legSearchIds
+            pure candidate {FRFSPassOverride.purseBalance = fmap (+ held) candidate.purseBalance}
+          else pure candidate
 
 getLegInfo ::
   JL.GetStateFlow m r c =>
@@ -759,12 +768,11 @@ startJourney riderId confirmElements forcedBookedLegOrder journey mbEnableOffer 
           -- trimmed to the legs that fit, because a rider holding tickets for legs 1 and 3 of a
           -- three-leg journey is worse off than one told to pick fewer legs. A pre-flight check
           -- only -- the reservation taken per leg at confirm is the real gate.
-          -- Read off LegInfo rather than the pass option: a purse always covers the whole fare, so
-          -- the API entity carries no cost of its own and only this check needs one.
-          let pointsRequired = sum [legCost.pointsCost | plan <- legsUsingPass, legCost <- plan.legInfo.onePassLegCosts, legCost.purchasedPassPaymentId == paymentId]
           mbAvailablePoints <- OnePass.availablePointsForTermId paymentId
-          whenJust mbAvailablePoints $ \availablePoints ->
-            when (pointsRequired > availablePoints) $
+          whenJust mbAvailablePoints $ \availablePoints -> do
+            pointsRequired <- sum <$> mapM legPointsCost legsUsingPass
+            alreadyHeld <- OnePass.heldPointsForSearches paymentId (map (Id . (.searchId) . (.legInfo)) legsUsingPass)
+            when (pointsRequired > availablePoints + alreadyHeld) $
               throwError . InvalidRequest $
                 "This pass has "
                   <> show availablePoints
@@ -772,6 +780,18 @@ startJourney riderId confirmElements forcedBookedLegOrder journey mbEnableOffer 
                   <> show pointsRequired
                   <> ", purchasedPassPaymentId="
                   <> paymentId.getId
+
+    legPointsCost plan = case plan.legInfo.pricingId of
+      Nothing -> pure 0
+      Just pricingId -> do
+        quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId (Id pricingId)
+        pure $
+          sum
+            [ category.price.amount * fromIntegral selection.quantity
+              | selection <- plan.categorySelection,
+                category <- quoteCategories,
+                category.id == selection.quoteCategoryId
+            ]
 
     validateOneLeg paymentId plan =
       case find (\option -> option.purchasedPassPaymentId == paymentId) plan.legInfo.applicablePasses of

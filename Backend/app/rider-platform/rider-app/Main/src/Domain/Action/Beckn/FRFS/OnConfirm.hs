@@ -152,17 +152,17 @@ validateRequest DOrder {..} = do
       logInfo $ "booking is expired: " <> show booking
       merchantOperatingCity <- QMerchOpCity.findById booking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound booking.merchantOperatingCityId.getId)
       bapConfig <- getOneConfig (BecknConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId, merchantId = merchantId.getId, domain = Just (show Spec.FRFS), vehicleCategory = Just (frfsVehicleCategoryToBecknVehicleCategory booking.vehicleType), becknProtocol = Nothing}) (Just (maybeToList <$> CQBC.findByMerchantIdDomainVehicleAndMerchantOperatingCityIdWithFallback merchantOperatingCity.id merchantId (show Spec.FRFS) (frfsVehicleCategoryToBecknVehicleCategory booking.vehicleType))) >>= fromMaybeM (InternalError $ "Beckn Config not found for merchantId:- " <> merchantId.getId)
-      -- Kept, and it is not dead: validateRequest has no status guard at all, so a replayed
-      -- on_confirm for a booking that already reached CONFIRMED -- and therefore already debited --
-      -- lands here once validTill has passed and gets marked FAILED. The release is guarded on
-      -- CONFIRMED internally, so it is a no-op on the ordinary pre-confirm expiry.
+      -- validateRequest has no status guard at all, so a replayed on_confirm for a booking that
+      -- already reached CONFIRMED -- and therefore already debited -- can land here once validTill
+      -- has passed. reverseRedemption voids a still-pending hold exactly as releaseRedemption did,
+      -- but also credits back a settled one instead of silently losing the rider's points.
       void $ QTBooking.updateBPPOrderIdAndStatusById (Just bppOrderId) Booking.FAILED booking.id
       -- Guarded like markFRFSBookingStatus: this path has no status guard, so a replayed on_confirm
       -- on an already-FAILED booking re-runs it and would count the same failure twice.
       unless (booking.status == Booking.FAILED) $
         Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show Booking.FAILED) "expired_on_confirm_validate"
       void $ withTryCatch "onConfirmValidate:releaseTrip" (FRFSPassOverride.releasePassOverrideTripOnFailure booking)
-      void $ withTryCatch "onConfirmValidate:releaseRedemption" (OnePass.releaseRedemption booking "FRFS confirm was rejected")
+      void $ withTryCatch "onConfirmValidate:reverseRedemption" (OnePass.reverseRedemption booking "FRFS confirm was rejected")
       when (isNothing booking.parentBookingId) $
         whenJust mbBookingPayment $ \bookingPayment ->
           void $ SPayment.markRefundPendingAndSyncOrderStatus merchantId booking.riderId bookingPayment.paymentOrderId
@@ -205,12 +205,10 @@ onConfirmFailure bapConfig ticketBooking = do
   unless (isJust mbBookingPayment || isFree) $
     throwError (FRFSTicketBookingPaymentNotFound ticketBooking.id.getId)
   void $ FRFSUtils.markFRFSBookingStatus Booking.FAILED "on_confirm_failure" ticketBooking
-  -- The only release left in the codebase, and it is guarded on CONFIRMED for a reason: this is
-  -- the one path where a failure can arrive AFTER a successful on_confirm already debited the
-  -- pass. Everywhere else is pre-CONFIRMED, where nothing has been spent. ticketBooking still
-  -- holds the pre-FAILED status read above, so the guard sees the status that matters.
+  -- This is the one path where a failure can arrive AFTER a successful on_confirm already debited
+  -- the pass; reverseRedemption credits that settled hold back instead of just voiding a pending one.
   void $ withTryCatch "onConfirmFailure:releaseTrip" (FRFSPassOverride.releasePassOverrideTripOnFailure ticketBooking)
-  void $ withTryCatch "onConfirmFailure:releaseRedemption" (OnePass.releaseRedemption ticketBooking "FRFS confirm failed")
+  void $ withTryCatch "onConfirmFailure:reverseRedemption" (OnePass.reverseRedemption ticketBooking "FRFS confirm failed")
   case ticketBooking.parentBookingId of
     Just parentId ->
       logInfo $

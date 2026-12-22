@@ -20,14 +20,18 @@ module SharedLogic.OnePass
     purseBalancesFor,
     availablePointsForTermId,
     hasReservationForSearch,
+    heldPointsForSearches,
     terminalWithoutTicketStatuses,
 
     -- * Redemption, reached from a booking
+    HoldError (..),
+    reserveForSearches,
     termForBooking,
     settleRedemption,
     settleRedemptionForBooking,
     releaseRedemption,
     reverseRedemption,
+    reverseGrant,
   )
 where
 
@@ -36,6 +40,7 @@ import qualified Domain.Types.FRFSSearch as DFRFSSearch
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBookingStatus
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
+import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPPP
@@ -44,8 +49,10 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
+import Lib.Finance.Error.Types (FinanceError)
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
+import SharedLogic.Finance.PassPoints (HoldError (..))
 import qualified SharedLogic.Finance.PassPoints as PassPoints
 import Storage.Beam.Payment ()
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
@@ -125,6 +132,27 @@ termForBooking booking =
     Nothing -> pure Nothing
     Just entityId -> QPurchasedPassPayment.findByPrimaryKey (Id entityId)
 
+reserveForSearches ::
+  (OnePassFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  [(Id DFRFSSearch.FRFSSearch, HighPrecMoney)] ->
+  m (Either HoldError ())
+reserveForSearches term legs = do
+  ensureGranted term
+  void <$> PassPoints.holdForSearches term legs
+
+-- | A term's grant can fail silently and never be retried. Retried here, safe to repeat since the
+-- kernel's own reference-id idempotency makes an already-landed grant a no-op.
+ensureGranted :: (OnePassFlow m r, Finance.HasActorInfo m r) => DPPP.PurchasedPassPayment -> m ()
+ensureGranted term
+  | not (PassPoints.isTermGranted term.status) = pure ()
+  | otherwise =
+    FRFSPassOverride.pointsConfigForPayment term >>= \case
+      Nothing -> pure ()
+      Just pointsConfig ->
+        void . withTryCatch "OnePass:ensureGranted" $
+          PassPoints.grantPoints term (DPassOverrideConfig.grantedPoints pointsConfig)
+
 -- | Commit the points a booking reserved, now that its ticket exists.
 --
 -- Takes the term id the spend path resolved rather than re-reading it off the booking: the caller is
@@ -155,19 +183,34 @@ releaseRedemption ::
 releaseRedemption booking reason = withBookingTerm booking $ \term -> PassPoints.voidHold term booking.searchId reason
 
 -- | Credit back the points a booking spent, because its ticket went away. Voids instead when the
--- redemption was only reserved.
+-- redemption was only reserved. Returns the ledger's refusal rather than swallowing it; see
+-- 'PassPoints.reverseSettled'.
 reverseRedemption ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
-  m ()
-reverseRedemption booking reason = withBookingTerm booking $ \term -> PassPoints.reverseSettled term booking.searchId reason
+  m (Either FinanceError ())
+reverseRedemption booking reason =
+  termForBooking booking >>= maybe (pure (Right ())) (\term -> PassPoints.reverseSettled term booking.searchId reason)
+
+-- | Claw back a refunded term's grant. A safe no-op for any non-points term, since it never had a purse.
+reverseGrant ::
+  (OnePassFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Text ->
+  m (Either FinanceError ())
+reverseGrant = PassPoints.reverseGrant
 
 withBookingTerm :: (CacheFlow m r, EsqDBFlow m r) => DFRFSTicketBooking.FRFSTicketBooking -> (DPPP.PurchasedPassPayment -> m ()) -> m ()
 withBookingTerm booking f = termForBooking booking >>= maybe (pure ()) f
 
 hasReservationForSearch :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> Id DFRFSSearch.FRFSSearch -> m Bool
 hasReservationForSearch = PassPoints.hasReservationForSearch
+
+heldPointsForSearches :: (OnePassFlow m r) => Id DPPP.PurchasedPassPayment -> [Id DFRFSSearch.FRFSSearch] -> m HighPrecMoney
+heldPointsForSearches termId searchIds =
+  QPurchasedPassPayment.findByPrimaryKey termId
+    >>= maybe (pure 0) (\term -> PassPoints.heldAmountForSearches term searchIds)
 
 -- | Booking states that ended with no ticket, so the points reserved for them are owed back. Shared
 -- by the booking handler and the sweep so they cannot disagree.

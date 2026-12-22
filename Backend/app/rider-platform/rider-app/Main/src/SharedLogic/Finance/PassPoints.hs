@@ -28,10 +28,12 @@ module SharedLogic.Finance.PassPoints
     HoldError (..),
     holdForSearches,
     hasReservationForSearch,
+    heldAmountForSearches,
     liveRedemption,
     settleHold,
     voidHold,
     reverseSettled,
+    reverseGrant,
   )
 where
 
@@ -283,33 +285,42 @@ holdForSearches term legs
               then do
                 logInfo $ "PassPoints:holdForSearches every leg already reserved passId=" <> term.purchasedPassId.getId
                 pure (Right alreadyHeld)
-              else do
-                spendable <- uncachedAvailablePoints term.merchantOperatingCityId pointsAcc
-                if spendable < required
-                  then do
-                    logInfo $ "PassPoints:holdForSearches insufficient passId=" <> term.purchasedPassId.getId <> " available=" <> show spendable <> " required=" <> show required
-                    pure . Left $ HoldShortOfPoints spendable required
-                  else do
-                    placed <- placeHolds pointsAcc creditAcc needed
-                    invalidateAvailablePointsCache term.purchasedPassId
-                    case placed of
-                      Left err -> pure (Left err)
-                      Right entries -> do
-                        logInfo $ "PassPoints:holdForSearches passId=" <> term.purchasedPassId.getId <> " legs=" <> show (length entries) <> " amount=" <> show required
-                        pure . Right $ alreadyHeld <> entries
+              else
+                QFAccount.findById pointsAcc.id >>= \case
+                  Nothing -> pure (Left (HoldRejected (AccountError AccountNotFound pointsAcc.id.getId)))
+                  Just currentPointsAcc -> do
+                    spendable <- uncachedAvailablePoints term.merchantOperatingCityId currentPointsAcc
+                    if spendable < required
+                      then do
+                        logInfo $ "PassPoints:holdForSearches insufficient passId=" <> term.purchasedPassId.getId <> " available=" <> show spendable <> " required=" <> show required
+                        pure . Left $ HoldShortOfPoints spendable required
+                      else do
+                        placed <- placeHolds pointsAcc creditAcc needed
+                        invalidateAvailablePointsCache term.purchasedPassId
+                        case placed of
+                          Left err -> pure (Left err)
+                          Right entries -> do
+                            logInfo $ "PassPoints:holdForSearches passId=" <> term.purchasedPassId.getId <> " legs=" <> show (length entries) <> " amount=" <> show required
+                            pure . Right $ alreadyHeld <> entries
   where
     placeHolds pointsAcc creditAcc needed = go [] needed
       where
         go placed [] = pure (Right (reverse placed))
         go placed ((searchId, amount) : rest) =
-          LedgerService.createEntry (redemptionInput pointsAcc creditAcc searchId amount) >>= \case
-            Right entry -> go (entry : placed) rest
-            Left err -> do
+          try @_ @SomeException (LedgerService.createEntry (redemptionInput pointsAcc creditAcc searchId amount)) >>= \case
+            Right (Right entry) -> go (entry : placed) rest
+            Right (Left err) -> do
               logError $ "PassPoints:holdForSearches refused, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show err
-              forM_ placed $ \entry ->
-                void . withTryCatch "PassPoints:holdForSearches:rollback" $
-                  LedgerService.voidEntry entry.id "One Pass selection could not be reserved in full"
+              rollback placed
               pure (Left (HoldRejected err))
+            Left exc -> do
+              logError $ "PassPoints:holdForSearches threw, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show exc
+              rollback placed
+              throwM exc
+
+        rollback placed = forM_ placed $ \entry ->
+          void . withTryCatch "PassPoints:holdForSearches:rollback" $
+            LedgerService.voidEntry entry.id "One Pass selection could not be reserved in full"
 
     redemptionInput pointsAcc creditAcc searchId amount =
       LedgerEntryInput
@@ -368,36 +379,58 @@ hasReservationForSearch ::
   m Bool
 hasReservationForSearch term searchId = isJust <$> liveHold term searchId
 
+heldAmountForSearches ::
+  (BeamFlow.BeamFlow m r) =>
+  DPPP.PurchasedPassPayment ->
+  [Id DFRFSSearch.FRFSSearch] ->
+  m HighPrecMoney
+heldAmountForSearches term searchIds =
+  findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+    Nothing -> pure 0
+    Just pointsAcc -> sum <$> mapM (fmap (maybe 0 (.amount)) . findHold pointsAcc.id) searchIds
+
 -- | Spend a leg's reservation now that its ticket exists. A no-op once settled, so a replayed
 -- @on_confirm@ costs nothing.
 settleHold ::
-  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
   Id DFRFSSearch.FRFSSearch ->
   m ()
 settleHold term searchId =
-  liveHold term searchId >>= \case
-    Nothing -> logError $ "PassPoints:settleHold nothing live to settle, ticket issued without points passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId
-    Just (_, entry)
-      | entry.status == SETTLED -> logInfo $ "PassPoints:settleHold already settled searchId=" <> searchId.getId <> " entryId=" <> entry.id.getId
-    Just (pointsAcc, entry) -> do
-      -- settleEntry does not re-run the negative-balance gate; the hold was checked against the
-      -- available figure, so this should never fire.
-      when (pointsAcc.balance < entry.amount) $
-        logError $ "PassPoints:settleHold settling past the purse balance passId=" <> term.purchasedPassId.getId <> " balance=" <> show pointsAcc.balance <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
-      LedgerService.settleEntry entry.id
-      invalidateAvailablePointsCache term.purchasedPassId
-      logInfo $ "PassPoints:settleHold passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
+  FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
+    liveHold term searchId >>= \case
+      Nothing -> logError $ "PassPoints:settleHold nothing live to settle, ticket issued without points passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId
+      Just (_, entry)
+        | entry.status == SETTLED -> logInfo $ "PassPoints:settleHold already settled searchId=" <> searchId.getId <> " entryId=" <> entry.id.getId
+      Just (pointsAcc, entry) -> do
+        -- settleEntry does not re-run the negative-balance gate; the hold was checked against the
+        -- available figure, so this should never fire.
+        when (pointsAcc.balance < entry.amount) $
+          logError $ "PassPoints:settleHold settling past the purse balance passId=" <> term.purchasedPassId.getId <> " balance=" <> show pointsAcc.balance <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
+        LedgerService.settleEntry entry.id
+        invalidateAvailablePointsCache term.purchasedPassId
+        logInfo $ "PassPoints:settleHold passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
 
--- | Release a leg's reservation because no ticket was issued. A settled redemption needs
--- 'reverseSettled' instead.
+-- | Release a leg's reservation; a settled one needs 'reverseSettled'. Takes the same owner lock as
+-- 'settleHold' so a concurrent settle can't land in the gap and get overwritten to VOIDED.
 voidHold ::
-  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
   Id DFRFSSearch.FRFSSearch ->
   Text ->
   m ()
 voidHold term searchId reason =
+  FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
+    voidHoldLocked term searchId reason
+
+-- | 'voidHold''s body, for callers that already hold the owner lock (namely 'reverseSettled').
+voidHoldLocked ::
+  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Id DFRFSSearch.FRFSSearch ->
+  Text ->
+  m ()
+voidHoldLocked term searchId reason =
   liveHold term searchId >>= \case
     Nothing -> logInfo $ "PassPoints:voidHold nothing reserved searchId=" <> searchId.getId
     Just (_, entry)
@@ -409,23 +442,78 @@ voidHold term searchId reason =
 
 -- | Credit back a settled redemption whose ticket went away, as a reversing entry so the history shows
 -- both. Only reserved, it is voided instead. Idempotent on the kernel's leg rule.
+--
+-- Returns the ledger's own refusal rather than swallowing it, so a caller with retry state (a
+-- pending-refund marker) knows not to clear it on a failed reversal.
 reverseSettled ::
-  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
   Id DFRFSSearch.FRFSSearch ->
   Text ->
-  m ()
+  m (Either FinanceError ())
 reverseSettled term searchId reason =
-  liveHold term searchId >>= \case
-    Nothing -> logInfo $ "PassPoints:reverseSettled nothing to reverse searchId=" <> searchId.getId
-    Just (_, entry)
-      | entry.status /= SETTLED -> voidHold term searchId reason
-    Just (_, entry) -> do
-      result <- LedgerService.createReversal entry.id reason
-      invalidateAvailablePointsCache term.purchasedPassId
-      case result of
-        Left err -> logError $ "PassPoints:reverseSettled refused passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show err
-        Right reversal -> logInfo $ "PassPoints:reverseSettled passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
+  FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
+    liveHold term searchId >>= \case
+      Nothing -> do
+        logInfo $ "PassPoints:reverseSettled nothing to reverse searchId=" <> searchId.getId
+        pure (Right ())
+      Just (_, entry)
+        | entry.status /= SETTLED -> Right <$> voidHoldLocked term searchId reason
+      Just (_, entry) -> do
+        result <- LedgerService.createReversal entry.id reason
+        invalidateAvailablePointsCache term.purchasedPassId
+        case result of
+          Left err -> do
+            logError $ "PassPoints:reverseSettled refused passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show err
+            pure (Left err)
+          Right reversal -> do
+            logInfo $ "PassPoints:reverseSettled passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
+            pure (Right ())
+
+-- | The purse's grant among one term's entries that is neither voided nor reversed -- mirrors
+-- 'liveRedemption', but a grant moves money INTO the purse, so it's the 'toAccountId' side.
+liveGrant :: Id Account -> [LedgerEntry] -> Maybe LedgerEntry
+liveGrant pointsAccountId entries =
+  find (\entry -> entry.toAccountId == pointsAccountId && entry.status /= VOIDED && isNothing entry.reversalOf && entry.id `notElem` reversed) entries
+  where
+    reversed = [originalId | entry <- entries, entry.status /= VOIDED, Just originalId <- [entry.reversalOf]]
+
+findGrant ::
+  (BeamFlow.BeamFlow m r) =>
+  Id Account ->
+  Id DPPP.PurchasedPassPayment ->
+  m (Maybe LedgerEntry)
+findGrant pointsAccountId termId =
+  liveGrant pointsAccountId <$> LedgerService.getEntriesByReference onePassGrantRefType termId.getId
+
+-- | Credit a refunded term's grant back out of the purse. The kernel's own allow_negative_balance
+-- floor refuses this if the purse can no longer afford it (already spent).
+reverseGrant ::
+  (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Text ->
+  m (Either FinanceError ())
+reverseGrant term reason =
+  FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
+    findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+      Nothing -> do
+        logInfo $ "PassPoints:reverseGrant no purse, nothing to reverse termId=" <> term.id.getId
+        pure (Right ())
+      Just pointsAcc ->
+        findGrant pointsAcc.id term.id >>= \case
+          Nothing -> do
+            logInfo $ "PassPoints:reverseGrant nothing to reverse termId=" <> term.id.getId
+            pure (Right ())
+          Just entry -> do
+            result <- LedgerService.createReversal entry.id reason
+            invalidateAvailablePointsCache term.purchasedPassId
+            case result of
+              Left err -> do
+                logError $ "PassPoints:reverseGrant refused termId=" <> term.id.getId <> " err=" <> show err
+                pure (Left err)
+              Right reversal -> do
+                logInfo $ "PassPoints:reverseGrant termId=" <> term.id.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
+                pure (Right ())
 
 -- | Logs when the (RideCredit, RIDER) finance_account_config seed row is missing for this city, which
 -- would let a direct adjustment take the purse negative. Holds never consult this config.

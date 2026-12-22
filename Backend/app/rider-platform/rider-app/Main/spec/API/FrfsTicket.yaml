@@ -178,6 +178,7 @@ types:
     tripId: Maybe Text
     seatIds: Maybe [(Id Seat)]
     platformType: Maybe PlatformType
+    crisSdkResponse: Maybe CrisSdkResponse
 
   FRFSPassInstantBookResp:
     booking: Maybe FRFSTicketBookingStatusAPIRes

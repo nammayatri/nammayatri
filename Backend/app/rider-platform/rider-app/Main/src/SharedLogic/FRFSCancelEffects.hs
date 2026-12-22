@@ -36,8 +36,13 @@ releaseCancelledBooking refundTrip decrementTicketsBooked booking mbPerson quant
       -- One Pass: the points, not a trip, come back. A no-op for every other kind of pass, and
       -- 'reverseRedemption' itself picks a reversal or a plain release by the entry's own state, so a
       -- cancellation landing before the settle is handled too.
-      void . withTryCatch "FRFSCancelEffects:reverseRedemption" $
-        OnePass.reverseRedemption booking "FRFS booking cancelled"
+      void . withTryCatch "FRFSCancelEffects:reverseRedemption" $ do
+        FRFSPassOverride.claimPendingPointsRefund booking.searchId
+        result <- OnePass.reverseRedemption booking "FRFS booking cancelled"
+        -- Only on success: a refused reversal must stay marked, so a replayed cancel retries it.
+        case result of
+          Left _ -> pure ()
+          Right () -> FRFSPassOverride.clearPendingPointsRefund booking.searchId
     void . withTryCatch "FRFSCancelEffects:releaseBookedTrip" $
       whenJust mbPerson $ \person ->
         FRFSPassOverride.releaseBookedTrip person (Id entityId) booking.id.getId (fromMaybe booking.createdAt booking.startTime)

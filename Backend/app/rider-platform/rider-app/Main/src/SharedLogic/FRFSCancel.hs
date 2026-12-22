@@ -32,6 +32,7 @@ import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSSeatBooking as SeatBooking
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.MessageBuilder as MessageBuilder
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.Payment as SPayment
 import qualified Storage.CachedQueries.PartnerOrgConfig as CQPOC
 import qualified Storage.Queries.FRFSQuoteCategory as QFRFSQuoteCategory
@@ -94,9 +95,22 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
             void $ SPayment.markRefundPendingAndSyncOrderStatus booking.merchantId booking.riderId paymentBooking.paymentOrderId
         whenJust booking.overrideAppliedEntityId $ \entityId -> do
           FRFSPassOverride.refundPassOverrideTrip booking (Id entityId) fareParameters.totalQuantity
-          creditOwed <- isJust <$> FRFSPassOverride.benefitForOverrideAppliedEntity (Just entityId)
-          released <- FRFSPassOverride.hasReleasedTrip booking.searchId
-          when (creditOwed && not released) $ throwError (InternalError $ "Pass trip credit failed for bookingId-" <> booking.id.getId)
+          mbPayment <- FRFSPassOverride.paymentForOverrideAppliedEntity (Just entityId)
+          isPointsBased <- maybe (pure False) (fmap isJust . FRFSPassOverride.pointsConfigForPayment) mbPayment
+          -- Not releaseCancelledBooking True: that would re-run refundPassOverrideTrip (called just
+          -- above) and release the ticket statistics a second time. Only the ledger reversal is owed here.
+          -- Marker claimed/cleared like releaseCancelledBooking's own reversal, so a failed one stays
+          -- flagged for OnePassSweep.
+          if isPointsBased
+            then void . withTryCatch "frfsOperatorCancel:reverseRedemption" $ do
+              FRFSPassOverride.claimPendingPointsRefund booking.searchId
+              OnePass.reverseRedemption booking "FRFS booking operator-cancelled" >>= \case
+                Left _ -> pure ()
+                Right () -> FRFSPassOverride.clearPendingPointsRefund booking.searchId
+            else do
+              creditOwed <- isJust <$> FRFSPassOverride.benefitForOverrideAppliedEntity (Just entityId)
+              released <- FRFSPassOverride.hasReleasedTrip booking.searchId
+              when (creditOwed && not released) $ throwError (InternalError $ "Pass trip credit failed for bookingId-" <> booking.id.getId)
         markTicketsAndRecon DFRFSTicket.COUNTER_CANCELLED booking
         void $ QTBooking.updateOperatorCancellationById False (Just operatorCancellation.reason) (Just operatorCancellation.operationId) booking.id
         void $ Redis.del (FRFSUtils.makecancelledTtlKey booking.id)
@@ -137,7 +151,7 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
   unless (isOperatorCancel cancelMode) $ do
     refundOwed <-
       if booking.status == DFRFSTicketBooking.CANCELLED || (booking.status == DFRFSTicketBooking.COUNTER_CANCELLED && isJust booking.cancellationOperationId)
-        then FRFSPassOverride.hasPendingTripRefund booking.searchId
+        then (||) <$> FRFSPassOverride.hasPendingTripRefund booking.searchId <*> FRFSPassOverride.hasPendingPointsRefund booking.searchId
         else pure (not isCounterCancellation)
     FRFSCancelEffects.releaseCancelledBooking
       (refundOwed && booking.status `notElem` [DFRFSTicketBooking.NEW, DFRFSTicketBooking.APPROVED, DFRFSTicketBooking.PAYMENT_PENDING, DFRFSTicketBooking.CONFIRMING, DFRFSTicketBooking.FAILED])
