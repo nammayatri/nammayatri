@@ -20,15 +20,19 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.DriverFee as Beam
 import Storage.Queries.DriverFeeExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverFee.DriverFee -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverFee.DriverFee -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.DriverFee.DriverFee] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.DriverFee.DriverFee] -> m ()
 createMany = traverse_ create
 
 findAllFeeByTypeServiceStatusAndDriver ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.Plan.ServiceNames -> Kernel.Types.Id.Id Domain.Types.Person.Driver -> [Domain.Types.DriverFee.FeeType] -> [Domain.Types.DriverFee.DriverFeeStatus] -> m [Domain.Types.DriverFee.DriverFee])
+  Domain.Types.Plan.ServiceNames ->
+  Kernel.Types.Id.Id Domain.Types.Person.Driver ->
+  [Domain.Types.DriverFee.FeeType] ->
+  [Domain.Types.DriverFee.DriverFeeStatus] ->
+  m [Domain.Types.DriverFee.DriverFee]
 findAllFeeByTypeServiceStatusAndDriver serviceName driverId feeType status = do
   findAllWithKV
     [ Se.And
@@ -40,37 +44,45 @@ findAllFeeByTypeServiceStatusAndDriver serviceName driverId feeType status = do
         ]
     ]
 
-updateAmountPaidByCoins :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ())
+updateAmountPaidByCoins :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ()
 updateAmountPaidByCoins amountPaidByCoin id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.amountPaidByCoin amountPaidByCoin, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateAutopayPaymentStageById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Domain.Types.DriverFee.AutopayPaymentStage -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ())
+  Kernel.Prelude.Maybe Domain.Types.DriverFee.AutopayPaymentStage ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee ->
+  m ()
 updateAutopayPaymentStageById autopayPaymentStage stageUpdatedAt id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.autopayPaymentStage autopayPaymentStage, Se.Set Beam.stageUpdatedAt stageUpdatedAt, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateBillNumberById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ())
+updateBillNumberById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ()
 updateBillNumberById billNumber id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.billNumber billNumber, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateFeeType :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverFee.FeeType -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ())
+updateFeeType :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverFee.FeeType -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ()
 updateFeeType feeType id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.feeType feeType, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateFeeWithoutDiscount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ())
+updateFeeWithoutDiscount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ()
 updateFeeWithoutDiscount feeWithoutDiscount id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.feeWithoutDiscount feeWithoutDiscount, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateNotificationRetryCountById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ())
+updateNotificationRetryCountById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ()
 updateNotificationRetryCountById notificationRetryCount id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.notificationRetryCount notificationRetryCount, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateOfferAndPlanDetails ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Plan.Plan) -> Kernel.Prelude.Maybe Domain.Types.Plan.PaymentMode -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Plan.Plan) ->
+  Kernel.Prelude.Maybe Domain.Types.Plan.PaymentMode ->
+  Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee ->
+  m ()
 updateOfferAndPlanDetails offerId planOfferTitle planId planMode id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -82,15 +94,15 @@ updateOfferAndPlanDetails offerId planOfferTitle planId planMode id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateRetryCount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ())
+updateRetryCount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m ()
 updateRetryCount schedulerTryCount id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.schedulerTryCount schedulerTryCount, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m (Maybe Domain.Types.DriverFee.DriverFee))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee -> m (Maybe Domain.Types.DriverFee.DriverFee)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverFee.DriverFee -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverFee.DriverFee -> m ()
 updateByPrimaryKey (Domain.Types.DriverFee.DriverFee {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -120,6 +132,7 @@ updateByPrimaryKey (Domain.Types.DriverFee.DriverFee {..}) = do
       Se.Set Beam.notificationRetryCount notificationRetryCount,
       Se.Set Beam.numRides numRides,
       Se.Set Beam.offerId offerId,
+      Se.Set Beam.oldDuesDiscountAmount oldDuesDiscountAmount,
       Se.Set Beam.overlaySent overlaySent,
       Se.Set Beam.payBy payBy,
       Se.Set Beam.perRideBaseAmount perRideBaseAmount,

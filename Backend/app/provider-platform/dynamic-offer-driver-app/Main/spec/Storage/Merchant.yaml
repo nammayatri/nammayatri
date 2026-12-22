@@ -1155,6 +1155,15 @@ TransporterConfig:
       percentageRate: Maybe Double
       feeBearer: Maybe PayoutChargeBearer
       derive': Generic, Show, ToJSON, FromJSON, ToSchema, Read, Eq
+    # A one-off campaign on old subscription dues ("clear your dues from before <duesBefore> by <validTill>
+    # and get discountPercentage% off"): an unpaid fee whose ride day is before duesBefore is taken at
+    # discountPercentage% off, fee and GST alike (never a cancellation penalty), when it is collected or
+    # shown, until validTill (no deadline when absent). See SharedLogic.Finance.OldDuesDiscount.
+    OldDuesDiscount:
+      duesBefore: UTCTime
+      discountPercentage: Double
+      validTill: Maybe UTCTime
+      derive': Generic, Show, ToJSON, FromJSON, ToSchema, Read, Eq
     # Money-movement policy (payout enablement, instant eligibility, minimums, per-day
     # cap, redeemable cutoff, topup enablement) lives in finance_account_config keyed on
     # the account class — see docs/backend/design/finance-kernel-unification-plan.md §3.
@@ -1680,6 +1689,7 @@ TransporterConfig:
     autoApproveOnAdminUpload: Maybe Bool
     isGstPanLinkCheckRequired: Maybe Bool
     invoiceConfig: Maybe InvoiceConfig
+    oldDuesDiscount: Maybe OldDuesDiscount # Old-dues discount campaign; absent = dues are collected in full.
     enableCourtRecordCheck: Maybe Bool # Gates the Idfy Court Record Check (CRC) on driver-inspection approval. Enabled per-merchant (e.g. MSIL).
     sendMembershipIdInProfile: Maybe Bool
     stclConfig: Maybe StclConfig # STCL membership tunables. Any field left as Nothing falls back to defaults in Domain.Action.UI.StclMembership.
@@ -1811,6 +1821,8 @@ TransporterConfig:
       taxConfig: Maybe Value
     invoiceConfig:
       invoiceConfig: Maybe Value
+    oldDuesDiscount:
+      oldDuesDiscount: Maybe Value
     knowledgeCenterSopTypes:
       knowledgeCenterSopTypes: Maybe Value
 
@@ -1902,6 +1914,7 @@ TransporterConfig:
     subscriptionConfig: Just . Data.Aeson.toJSON|I
     taxConfig: Just . Data.Aeson.toJSON|I
     invoiceConfig: Data.Aeson.toJSON <$> invoiceConfig|E
+    oldDuesDiscount: Data.Aeson.toJSON <$> oldDuesDiscount|E
     knowledgeCenterSopTypes: Just . Data.Aeson.toJSON|I
     feedbackNotificationConfig: Data.Aeson.toJSON <$> feedbackNotificationConfig|E
     vehicleCategoryExcludedFromVerification:
@@ -2054,6 +2067,9 @@ TransporterConfig:
     invoiceConfig:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x ->
       Just x; Data.Aeson.Error _ -> Nothing) =<< invoiceConfig|E
+    oldDuesDiscount:
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x ->
+      Just x; Data.Aeson.Error _ -> Nothing) =<< oldDuesDiscount|E
     knowledgeCenterSopTypes:
       Storage.Queries.Transformers.TransporterConfig.parseKnowledgeCenterSopTypesConfig
       merchantOperatingCityId|IM
@@ -2161,6 +2177,7 @@ TransporterConfig:
     feedbackNotificationConfig: json
     taxConfig: json
     invoiceConfig: json
+    oldDuesDiscount: json
     knowledgeCenterSopTypes: json
     vehicleCategoryExcludedFromVerification: "text[]"
     minBaseFare: double precision

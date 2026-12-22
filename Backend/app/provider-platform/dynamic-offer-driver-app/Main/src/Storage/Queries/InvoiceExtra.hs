@@ -1,5 +1,6 @@
 module Storage.Queries.InvoiceExtra where
 
+import qualified Data.List as DL
 import Data.Time (UTCTime (UTCTime, utctDay), secondsToDiffTime)
 import qualified Domain.Types.DriverFee as DF
 import qualified Domain.Types.Invoice as Domain
@@ -222,6 +223,32 @@ updateInvoiceStatusByDriverFeeIdsAndMbPaymentMode status driverFeeIds paymentMod
     ( [Se.Is BeamI.driverFeeId $ Se.In (getId <$> driverFeeIds)]
         <> paymentModeCheck
     )
+
+-- | Retire the open payment-link orders (manual and mandate-setup) that hold any of these fees: every row of
+--   each such order, its other fees' rows too, so the next payment creates a new order instead of reusing one
+--   made for an amount that has since changed.
+inactivateActivePaymentLinkOrdersOfFees :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id DF.DriverFee] -> m ()
+inactivateActivePaymentLinkOrdersOfFees driverFeeIds = do
+  heldBy <-
+    findAllWithKV
+      [ Se.And
+          [ Se.Is BeamI.driverFeeId $ Se.In (getId <$> driverFeeIds),
+            Se.Is BeamI.invoiceStatus $ Se.Eq Domain.ACTIVE_INVOICE,
+            Se.Is BeamI.paymentMode $ Se.In [Domain.MANUAL_INVOICE, Domain.MANDATE_SETUP_INVOICE]
+          ]
+      ]
+  let orderIds = DL.nub $ (\(invoice :: Domain.Invoice) -> invoice.id.getId) <$> heldBy
+  unless (null orderIds) $ do
+    now <- getCurrentTime
+    updateWithKV
+      [ Se.Set BeamI.invoiceStatus Domain.INACTIVE,
+        Se.Set BeamI.updatedAt now
+      ]
+      [ Se.And
+          [ Se.Is BeamI.id $ Se.In orderIds,
+            Se.Is BeamI.invoiceStatus $ Se.Eq Domain.ACTIVE_INVOICE
+          ]
+      ]
 
 findAllActiveByDriverFeeIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id DF.DriverFee] -> m [Domain.Invoice]
 findAllActiveByDriverFeeIds driverFeeIds =

@@ -46,6 +46,7 @@ data DriverFee = DriverFee
     notificationRetryCount :: Kernel.Prelude.Int,
     numRides :: Kernel.Prelude.Int,
     offerId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    oldDuesDiscountAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     overlaySent :: Kernel.Prelude.Bool,
     payBy :: Kernel.Prelude.UTCTime,
     perRideBaseAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
@@ -127,7 +128,10 @@ data RefundInfo = RefundInfo
   }
   deriving (Generic, Eq, Show)
 
-data RefundedBy = PAYOUT | REFUNDS_API deriving (Read, Show, Eq, Generic, FromJSON, ToJSON, ToSchema, ToParamSchema, Ord)
+data RefundedBy
+  = PAYOUT
+  | REFUNDS_API
+  deriving (Read, Show, Eq, Generic, FromJSON, ToJSON, ToSchema, ToParamSchema, Ord)
 
 data SpecialZoneRideCharge = SpecialZoneRideCharge {platformFee :: Kernel.Types.Common.HighPrecMoney, rideCount :: Kernel.Prelude.Int}
   deriving (Generic, Eq, Show, ToJSON, FromJSON, ToSchema)

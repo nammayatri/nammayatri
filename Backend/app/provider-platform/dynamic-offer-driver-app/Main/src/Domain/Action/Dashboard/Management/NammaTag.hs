@@ -163,6 +163,7 @@ import SharedLogic.DriverPool.Config (Config (..))
 import SharedLogic.DriverPool.Types
 import SharedLogic.DynamicPricing
 import qualified SharedLogic.Finance.AccountConfigRules as SFAR
+import qualified SharedLogic.Finance.OldDuesDiscount as OldDuesDiscount
 import qualified SharedLogic.Finance.Wallet as Wallet
 import qualified SharedLogic.Finance.WalletAccount as WalletAccount
 import qualified SharedLogic.KaalChakra.Chakras as Chakras
@@ -1320,6 +1321,8 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       cfg :: DTT.TransporterConfig <- parseConfigData req.configData
       existing <- SQTC.findByMerchantOpCityId merchantOpCityId
       when (isJust existing) $ throwError $ InvalidRequest "TransporterConfig already exists for this merchantOperatingCityId"
+      let campaignErrors = OldDuesDiscount.oldDuesDiscountErrors cfg.oldDuesDiscount
+      unless (null campaignErrors) $ throwError $ InvalidRequest (Text.intercalate "; " campaignErrors)
       SQTC.create cfg
       invalidateConfigInMem LYT.TransporterConfig
     LYT.PayoutConfig -> do
@@ -1552,6 +1555,7 @@ transporterConfigPatchErrors merchantOpCityId rules = do
             walletErrors
               <> BEWindow.eventsWindowSizeErrors current.eventsWindowSize patched.eventsWindowSize
               <> BLowRating.lowRatingThresholdErrors current.lowRatingThreshold patched.lowRatingThreshold
+              <> (if patched.oldDuesDiscount /= current.oldDuesDiscount then OldDuesDiscount.oldDuesDiscountErrors patched.oldDuesDiscount else [])
         _ -> pure []
 
 -- { os :: DeviceType,

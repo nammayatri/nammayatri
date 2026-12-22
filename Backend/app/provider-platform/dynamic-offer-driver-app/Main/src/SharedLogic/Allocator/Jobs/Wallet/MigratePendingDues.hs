@@ -34,6 +34,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Scheduler
 import SharedLogic.Allocator
+import SharedLogic.Finance.ApplyOldDuesDiscount (applyOldDuesDiscount)
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
 import SharedLogic.Finance.WalletFloor (WalletFloorOfflineFlow)
 import qualified SharedLogic.Finance.WalletFloor as WalletFloor
@@ -101,14 +102,28 @@ migratePendingDuesToWallet Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId)
             -- failed -> moved next run). A link payment's marker lasts manualPaymentInProgressTtl.
               ReSchedule <$> getRescheduledTime (if null candidates then 3600 else fromIntegral DDF.manualPaymentInProgressTtl)
         else do
+          -- A due the city's old-dues discount campaign covers is discounted first, and moved at that amount. A due
+          -- whose debit already began (a run stopped part way) keeps the amounts it was being debited at.
+          debitStarted <- filterM (WalletSubscription.walletDebitStarted transporterConfig) fees
+          let startedIds = (.id) <$> debitStarted
+          discounted <- applyOldDuesDiscount transporterConfig (filter ((`notElem` startedIds) . (.id)) fees)
+          let feesToMove = (\fee -> fromMaybe fee (DL.find ((== fee.id) . (.id)) discounted)) <$> fees
           -- One fee's failed debit must not stop the batch: it stays pending and is tried again next run.
-          moved <- fmap catMaybes . forM fees $ \fee ->
+          moved <- fmap catMaybes . forM feesToMove $ \fee ->
             withTryCatch "debitDriverFeeFromWallet:migration" (WalletSubscription.debitDriverFeeFromWallet transporterConfig WalletSubscription.MigratedDues fee) >>= \case
               Left err -> do
                 logError $ "Wallet dues migration: debit of fee " <> fee.id.getId <> " failed, retried next run: " <> show err
                 pure Nothing
               Right () -> pure (Just fee)
-          logInfo $ "Wallet dues migration for city " <> merchantOpCityId.getId <> ": moved " <> show (length moved) <> " of " <> show (length fees) <> " fees, amount " <> show (sum (feeTotal <$> moved))
+          let discounts = mapMaybe (.oldDuesDiscountAmount) moved
+          logInfo $
+            "Wallet dues migration for city " <> merchantOpCityId.getId <> ": moved " <> show (length moved) <> " of " <> show (length fees) <> " fees, amount "
+              <> show (sum (feeTotal <$> moved))
+              <> "; "
+              <> show (length discounts)
+              <> " of them at the old-dues discount, "
+              <> show (sum discounts)
+              <> " taken off"
           forM_ (DL.nub $ (.driverId) <$> moved) $ \driverId -> do
             mbDriver <- QPerson.findById (cast driverId)
             whenJust mbDriver $ \driver -> do

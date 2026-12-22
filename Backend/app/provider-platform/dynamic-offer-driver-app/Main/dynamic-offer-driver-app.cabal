@@ -786,6 +786,7 @@ library
       SharedLogic.FarePolicy
       SharedLogic.FareProduct
       SharedLogic.Finance.AccountConfigRules
+      SharedLogic.Finance.ApplyOldDuesDiscount
       SharedLogic.Finance.B2CQRCode
       SharedLogic.Finance.EInvoice
       SharedLogic.Finance.GstBreakdown
@@ -794,6 +795,7 @@ library
       SharedLogic.Finance.LedgerAdjustment
       SharedLogic.Finance.LedgerAdjustmentCast
       SharedLogic.Finance.OfferPayout
+      SharedLogic.Finance.OldDuesDiscount
       SharedLogic.Finance.PostActions
       SharedLogic.Finance.PostpaidFeeInvoice
       SharedLogic.Finance.Prepaid
@@ -2792,6 +2794,7 @@ test-suite driver-app-test
       MgMetricsTimeWindowTests
       NavigationRouteChecksTests
       NavigationTilesTests
+      OldDuesDiscountTests
       RideEditChargeTests
       StopChangeTests
       UniqueFieldsTests

@@ -1460,6 +1460,7 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId fleetOwnerId
         billNumber = Nothing,
         schedulerTryCount = 0,
         feeWithoutDiscount = Nothing, -- Only for NY rn
+        oldDuesDiscountAmount = Nothing,
         overlaySent = False,
         amountPaidByCoin = Nothing,
         planId = plan <&> (.id),

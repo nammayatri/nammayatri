@@ -80,6 +80,9 @@ DriverFee:
     stageUpdatedAt : Maybe UTCTime
     amountPaidByCoin : Maybe HighPrecMoney
     feeWithoutDiscount : Maybe HighPrecMoney
+    # Amount (fee + GST) taken off an old due by the city's transporterConfig.oldDuesDiscount campaign; set once,
+    # when the fee is discounted (SharedLogic.Finance.OldDuesDiscount). Nothing = never discounted.
+    oldDuesDiscountAmount : Maybe HighPrecMoney
     overlaySent : Bool
     specialZoneRideCount : Int
     specialZoneAmount : HighPrecMoney
@@ -178,6 +181,7 @@ DriverFee:
     platformFee: numeric(30,2)
     cgst: numeric(30,2)
     sgst: numeric(30,2)
+    oldDuesDiscountAmount: numeric(30,2)
     status: character varying(255)
     offerId: character varying(100)
     planId: text

@@ -297,6 +297,7 @@ data TransporterConfigT f = TransporterConfigT
     notificationRetryEligibleErrorCodes :: B.C f [Kernel.Prelude.Text],
     notificationRetryTimeGap :: B.C f Kernel.Types.Common.Seconds,
     numOfCancellationsAllowed :: B.C f Kernel.Prelude.Int,
+    oldDuesDiscount :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     onboardingDocsCountLimit :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     onboardingRetryTimeInHours :: B.C f Kernel.Prelude.Int,
     onboardingTryLimit :: B.C f Kernel.Prelude.Int,

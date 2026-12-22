@@ -44,6 +44,7 @@ data DriverFeeT f = DriverFeeT
     notificationRetryCount :: B.C f Kernel.Prelude.Int,
     numRides :: B.C f Kernel.Prelude.Int,
     offerId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    oldDuesDiscountAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     overlaySent :: B.C f Kernel.Prelude.Bool,
     payBy :: B.C f Kernel.Prelude.UTCTime,
     perRideBaseAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),

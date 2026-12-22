@@ -104,3 +104,8 @@ ALTER TABLE atlas_driver_offer_bpp.driver_fee ADD COLUMN daily_base_amount doubl
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.driver_fee ADD COLUMN fleet_owner_id character varying(36) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_fee ADD COLUMN old_dues_discount_amount numeric(30,2) ;

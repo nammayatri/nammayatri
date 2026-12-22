@@ -31,6 +31,7 @@ module SharedLogic.Finance.WalletSubscription
     resolveWalletOwner,
     debitDriverFeeFromWallet,
     walletDebitIncomplete,
+    walletDebitStarted,
     debitBehaviourPenaltyFromWallet,
     creditWalletForPaidDriverFees,
   )
@@ -148,6 +149,18 @@ walletDebitIncomplete transporterConfig fee = do
   (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents taxRegime fee
   let (feeAmount, gstAmount, penaltyAmount) = feeDebitAmounts fee
   pure $ (feeAmount > 0 && feeMissing) || (gstAmount > 0 && gstMissing) || (penaltyAmount > 0 && penaltyMissing)
+
+-- | True when any of a fee's debit components is already in the ledger: a debit began, perhaps without
+--   finishing, at the amounts the fee had then, so the fee must keep those amounts until it is cleared.
+walletDebitStarted ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, BeamFlow m r) =>
+  DTC.TransporterConfig ->
+  DDF.DriverFee ->
+  m Bool
+walletDebitStarted transporterConfig fee = do
+  let taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
+  (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents taxRegime fee
+  pure $ not (feeMissing && gstMissing && penaltyMissing)
 
 -- | Debit one fee (platform fee → SellerRevenue, GST → GovtIndirect, any folded penalty →
 --   OwnerExpense), then mark it CLEARED (collected_by = WALLET). The ledger entries (reference =
