@@ -33,6 +33,7 @@ import Domain.Types.MerchantMessage
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.MerchantServiceConfig (ServiceName)
 import qualified Domain.Types.Message as DMessage
+import qualified Domain.Types.MorthVerification as DMV
 import Domain.Types.Overlay
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as Plan
@@ -137,6 +138,7 @@ data AllocatorJobType
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
   | CompleteStaleNudgeRide
+  | RetryMorthVerification
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -232,6 +234,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
   restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
+  restoreAnyJobInfo SRetryMorthVerification jobData = AnyJobInfo <$> restoreJobInfo SRetryMorthVerification jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -453,6 +456,16 @@ data RetryDocumentVerificationJobData = RetryDocumentVerificationJobData
 instance JobInfoProcessor 'RetryDocumentVerification
 
 type instance JobContent 'RetryDocumentVerification = RetryDocumentVerificationJobData
+
+-- | Check a licence or RC again after MoRTH was down when the driver submitted it.
+newtype RetryMorthVerificationJobData = RetryMorthVerificationJobData
+  { morthVerificationId :: Id DMV.MorthVerification
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'RetryMorthVerification
+
+type instance JobContent 'RetryMorthVerification = RetryMorthVerificationJobData
 
 data OrderAndNotificationStatusUpdateJobData = OrderAndNotificationStatusUpdateJobData
   { merchantId :: Id DM.Merchant,

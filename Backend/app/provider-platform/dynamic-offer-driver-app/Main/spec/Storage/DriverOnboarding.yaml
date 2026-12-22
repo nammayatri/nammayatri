@@ -2001,6 +2001,15 @@ MorthVerification:
     message: Maybe Text
     statusCode: Maybe Int
     morthResponse: Maybe Text
+    # Set only on a request waiting for a retry because MoRTH was down
+    documentImageId1: Maybe (Id Image)
+    documentImageId2: Maybe (Id Image)
+    imageExtractionValidation: Maybe ImageExtractionValidation
+    retryCount: Maybe Int
+    airConditioned: Maybe Bool
+    oxygen: Maybe Bool
+    ventilator: Maybe Bool
+    nameOnCard: Maybe Text
   constraints:
     id: PrimaryKey
     driverId: SecondaryKey
@@ -2027,6 +2036,13 @@ MorthVerification:
       kvFunction: findAllWithKV
       where:
         and: [driverId, docType]
+    findLatestByDriverIdAndDocType:
+      kvFunction: findAllWithOptionsKV
+      where:
+        and: [driverId, docType]
+      orderBy:
+        field: createdAt
+        order: desc
     findLatestByDriverIdAndDocTypeAndDocumentNumber:
       kvFunction: findAllWithOptionsKV
       where:
@@ -2034,6 +2050,14 @@ MorthVerification:
     findByRequestId:
       kvFunction: findOneWithKV
       where: requestId
+    updateStatusById:
+      kvFunction: updateWithKV
+      params: [status]
+      where: id
+    updateRetryCountById:
+      kvFunction: updateWithKV
+      params: [retryCount]
+      where: id
     deleteByPersonId:
       kvFunction: deleteWithKV
       where: driverId

@@ -53,6 +53,7 @@ import SharedLogic.Allocator.Jobs.AggregatedCommissionInvoiceCreation.Aggregated
 import SharedLogic.Allocator.Jobs.Cautio.InstallationStatus (installationStatus)
 import SharedLogic.Allocator.Jobs.CheckBetterDriverSearchProximity (checkBetterDriverSearchProximity)
 import SharedLogic.Allocator.Jobs.CongestionCharge.CongestionChargeAvg
+import SharedLogic.Allocator.Jobs.Document.MorthVerificationRetry (retryMorthVerificationJob)
 import SharedLogic.Allocator.Jobs.Document.VerificationRetry
 import SharedLogic.Allocator.Jobs.DriverFeeUpdates.BadDebtCalculationScheduler
 import SharedLogic.Allocator.Jobs.DriverFeeUpdates.DriverFee
@@ -163,6 +164,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env badDebtCalculation
           & putJobHandlerInListWrapper flowRt env sendManualPaymentLink
           & putJobHandlerInListWrapper flowRt env retryDocumentVerificationJob
+          & putJobHandlerInListWrapper flowRt env retryMorthVerificationJob
           & putJobHandlerInListWrapper flowRt env sendDriverReferralPayoutJobData
           & putJobHandlerInListWrapper flowRt env coinAutoWithdrawJobHandler
           & putJobHandlerInListWrapper flowRt env sendScheduledRideNotificationsToDriver

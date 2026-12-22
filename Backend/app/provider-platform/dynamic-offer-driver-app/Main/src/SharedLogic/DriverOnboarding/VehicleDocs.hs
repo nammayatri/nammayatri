@@ -23,6 +23,7 @@ import qualified Domain.Types.HyperVergeVerification as HV
 import qualified Domain.Types.IdfyVerification as IV
 import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MorthVerification as MV
 import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan as Plan
@@ -58,6 +59,7 @@ import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.HyperVergeVerification as HVQuery
 import qualified Storage.Queries.IdfyVerification as IVQuery
 import qualified Storage.Queries.Image as IQuery
+import qualified Storage.Queries.MorthVerification as MVQuery
 import qualified Storage.Queries.OperationHubRequestsExtra as QOHRE
 import qualified Storage.Queries.ReviewRequestExtra as QRRE
 import qualified Storage.Queries.Vehicle as QVehicle
@@ -490,7 +492,8 @@ fetchInprogressVehicleDocuments entityImagesInfo allDocumentVerificationConfigs 
       -- Driver inspection or status handler
       inprogressVehicleIdfy <- listToMaybe <$> IVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing person.id (IV.docTypeToText DVC.VehicleRegistrationCertificate)
       inprogressVehicleHV <- listToMaybe <$> HVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing person.id DVC.VehicleRegistrationCertificate
-      pure $ getLatestVerificationRecord inprogressVehicleIdfy inprogressVehicleHV
+      inprogressVehicleMorth <- listToMaybe <$> MVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing person.id DVC.VehicleRegistrationCertificate
+      pure $ getLatestVerificationRecord inprogressVehicleIdfy inprogressVehicleHV inprogressVehicleMorth
     IQuery.VehicleRCEntity _rc -> do
       -- Vehicle inspection
       -- Inprogress rc doc for Vehicle inspection case not required, because we already have processed rc
@@ -875,7 +878,8 @@ checkIfUnderProgress entityImagesInfo docType = do
       let driverId = person.id
       mbVerificationReqIdfy <- listToMaybe <$> IVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId (IV.docTypeToText docType)
       mbVerificationReqHV <- listToMaybe <$> HVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId docType
-      pure $ getLatestVerificationRecord mbVerificationReqIdfy mbVerificationReqHV
+      mbVerificationReqMorth <- listToMaybe <$> MVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId docType
+      pure $ getLatestVerificationRecord mbVerificationReqIdfy mbVerificationReqHV mbVerificationReqMorth
     IQuery.VehicleRCEntity _rc -> do
       -- Vehicle inspection: docType: VehicleRegistrationCertificate
       -- Inprogress rc doc for Vehicle inspection case not required, because we already have processed rc
@@ -1039,15 +1043,22 @@ inProgressMetadataFor driverId docType
   | otherwise = do
     mbIdfy <- listToMaybe <$> IVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId (IV.docTypeToText docType)
     mbHV <- listToMaybe <$> HVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId docType
-    maybe (pure Nothing) mkInProgressMetadata (getLatestVerificationRecord mbIdfy mbHV)
+    mbMorth <- listToMaybe <$> MVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId docType
+    maybe (pure Nothing) mkInProgressMetadata (getLatestVerificationRecord mbIdfy mbHV mbMorth)
 
-getLatestVerificationRecord :: Maybe IV.IdfyVerification -> Maybe HV.HyperVergeVerification -> Maybe SDO.VerificationReqRecord
-getLatestVerificationRecord mbIdfyVerificationReq mbHvVerificationReq = do
-  case (mbIdfyVerificationReq <&> (.createdAt), mbHvVerificationReq <&> (.createdAt)) of
-    (Just idfyCreatedAt, Just hvCreatedAt) -> if idfyCreatedAt > hvCreatedAt then (SDO.makeIdfyVerificationReqRecord =<< mbIdfyVerificationReq) <|> (SDO.makeHVVerificationReqRecord <$> mbHvVerificationReq) else SDO.makeHVVerificationReqRecord <$> mbHvVerificationReq
-    (Nothing, Just _) -> SDO.makeHVVerificationReqRecord <$> mbHvVerificationReq
-    (Just _, Nothing) -> SDO.makeIdfyVerificationReqRecord =<< mbIdfyVerificationReq
-    (Nothing, Nothing) -> Nothing
+-- | The newest of the providers' latest rows for a document.
+getLatestVerificationRecord :: Maybe IV.IdfyVerification -> Maybe HV.HyperVergeVerification -> Maybe MV.MorthVerification -> Maybe SDO.VerificationReqRecord
+getLatestVerificationRecord mbIdfyVerificationReq mbHvVerificationReq mbMorthVerificationReq =
+  foldl' newer Nothing $
+    catMaybes
+      [ SDO.makeHVVerificationReqRecord <$> mbHvVerificationReq,
+        SDO.makeIdfyVerificationReqRecord =<< mbIdfyVerificationReq,
+        SDO.makeMorthVerificationReqRecord =<< mbMorthVerificationReq
+      ]
+  where
+    newer :: Maybe SDO.VerificationReqRecord -> SDO.VerificationReqRecord -> Maybe SDO.VerificationReqRecord
+    newer Nothing record = Just record
+    newer (Just latest) record = Just $ if record.createdAt > latest.createdAt then record else latest
 
 -- Convert CommonDriverOnboardingDocuments to CommonDocumentItem
 
