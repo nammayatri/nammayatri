@@ -804,7 +804,7 @@ rideStartedReqHandler ::
   ) =>
   ValidatedRideStartedReq ->
   m ()
-rideStartedReqHandler ValidatedRideStartedReq {..} = withSeatRideOnce booking ride "start" (== DRide.COMPLETED) $ \live -> do
+rideStartedReqHandler ValidatedRideStartedReq {..} = withSeatRideOnce booking ride "start" (== DRide.COMPLETED) (pure ()) $ \live -> do
   let BookingDetails {..} = bookingDetails
   fork "ride start geohash frequencyUpdater" $ do
     case tripStartLocation of
@@ -957,7 +957,7 @@ rideCompletedReqHandler ::
   ) =>
   ValidatedRideCompletedReq ->
   m ()
-rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatRideOnce booking req.ride "complete" (const False) $ \ride -> do
+rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatRideOnce booking req.ride "complete" (const False) recordPayment $ \ride -> do
   let BookingDetails {..} = bookingDetails
   fork "ride end geohash frequencyUpdater" $ do
     case tripEndLocation of
@@ -1081,8 +1081,7 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
   now <- getCurrentTime
   rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.END_TIME}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updRide (fromMaybe now rideEndTime))
-  when (isJust paymentStatus && booking.paymentStatus /= Just DRB.PAID) $ QRB.updatePaymentStatus booking.id (fromJust paymentStatus)
-  whenJust paymentUrl $ QRB.updatePaymentUrl booking.id
+  recordPayment
   QRide.updateMultiple updRide.id updRide
   -- A completed ride returns the deposit; only a fee-bearing cancellation keeps it.
   void $ withTryCatch "rideCompleted:unwindCharges" $ Charge.unwind booking
@@ -1170,6 +1169,10 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
       EarlyRideEndSafetyCheck.notifyIfRideEndedEarly riderConfig person booking updRide tripEndLocation
   EditLocationThrottle.clearBookingEditAttempts booking.id
   where
+    -- what the callback says of the payment, kept when the seat has already completed ('withSeatRideOnce')
+    recordPayment = do
+      when (isJust paymentStatus && booking.paymentStatus /= Just DRB.PAID) $ QRB.updatePaymentStatus booking.id (fromJust paymentStatus)
+      whenJust paymentUrl $ QRB.updatePaymentUrl booking.id
     buildFareBreakup :: MonadFlow m => Id DRide.Ride -> DFareBreakup -> m DFareBreakup.FareBreakup
     buildFareBreakup rideId DFareBreakup {..} = do
       guid <- generateGUID
@@ -2047,15 +2050,17 @@ withSeatRideLock booking bppRideId action
 -- repeat that was already admitted after a failed attempt runs it again (a repeat that comes later is turned away by the
 -- callback's own validation once the ride's status has moved on). The action gets the seat's ride read again under the
 -- lock, as the request's copy is older than the wait for the lock; the step is skipped, and not marked, when that ride's
--- status is one for which it is no longer valid (`isStale`).
-withSeatRideOnce :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> DRide.Ride -> Text -> (DRide.RideStatus -> Bool) -> (DRide.Ride -> m ()) -> m ()
-withSeatRideOnce booking ride step isStale action
+-- status is one for which it is no longer valid (`isStale`). What a skipped repeat still has to record is `onRepeat`.
+withSeatRideOnce :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> DRide.Ride -> Text -> (DRide.RideStatus -> Bool) -> m () -> (DRide.Ride -> m ()) -> m ()
+withSeatRideOnce booking ride step isStale onRepeat action
   | Trip.hasSharedRouteTrip booking.tripCategory = withSeatRideLock booking ride.bppRideId $ do
     let doneKey = seatRideDoneKey step booking.id ride.bppRideId
     done :: Maybe Bool <- Redis.get doneKey
     current <- fromMaybe ride <$> QRide.findById ride.id
     if isJust done || isStale current.status
-      then logInfo $ "seat " <> booking.id.getId <> " ride " <> ride.id.getId <> " (" <> show current.status <> ") needs no " <> step <> ", repeat ignored"
+      then do
+        logInfo $ "seat " <> booking.id.getId <> " ride " <> ride.id.getId <> " (" <> show current.status <> ") needs no " <> step <> ", repeat ignored"
+        onRepeat
       else do
         action current
         Redis.setExp doneKey True 86400
