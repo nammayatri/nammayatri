@@ -531,7 +531,8 @@ buildMerchantConfig merchantId merchantOpCityId _mbPersonId = do
         counterPartyUrl = merchant.driverOfferBaseUrl,
         counterPartyApiKey = merchant.driverOfferApiKey,
         sensitiveWords = riderConfig.sensitiveWords,
-        sensitiveWordsForExactMatch = riderConfig.sensitiveWordsForExactMatch
+        sensitiveWordsForExactMatch = riderConfig.sensitiveWordsForExactMatch,
+        enforceUploadFileTypeCheck = False
       }
 
 findLatestBookingByRiderId :: Id Common.Person -> Flow (Maybe Common.Booking)

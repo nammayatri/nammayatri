@@ -62,6 +62,7 @@ library
       Email.OTP.API
       Email.OTP.Types
       FileManagement.Common.UI.File
+      FileManagement.Common.UploadContentCheck
       FileManagement.Domain.Action.UI.File
       IssueManagement.API.Beckn.Issue
       IssueManagement.API.UI.Issue
@@ -329,6 +330,7 @@ test-suite shared-services-tests
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      UploadContentCheckTests
       Paths_shared_services
   hs-source-dirs:
       test/AppAttestation

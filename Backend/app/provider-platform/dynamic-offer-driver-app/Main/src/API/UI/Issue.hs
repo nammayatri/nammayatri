@@ -394,7 +394,8 @@ buildMerchantConfig _merchantId merchantOpCityId _mbPersonId = do
         counterPartyUrl = appBackendBapInternal.url,
         counterPartyApiKey = appBackendBapInternal.apiKey,
         sensitiveWords = Nothing,
-        sensitiveWordsForExactMatch = Nothing
+        sensitiveWordsForExactMatch = Nothing,
+        enforceUploadFileTypeCheck = fromMaybe False transporterConfig.enforceUploadFileTypeCheck
       }
 
 issueReportDriverList :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Language -> Maybe Common.IssueListType -> Maybe Int -> Maybe Int -> FlowHandler Common.IssueReportListRes

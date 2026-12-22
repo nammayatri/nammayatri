@@ -339,7 +339,8 @@ data MerchantConfig = MerchantConfig
     counterPartyUrl :: BaseUrl,
     counterPartyApiKey :: Text,
     sensitiveWords :: Maybe [Text],
-    sensitiveWordsForExactMatch :: Maybe [Text]
+    sensitiveWordsForExactMatch :: Maybe [Text],
+    enforceUploadFileTypeCheck :: Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

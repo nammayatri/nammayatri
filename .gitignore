@@ -10,6 +10,7 @@ result-*
 .envrc
 ## Data directory used by services
 /data
+Backend/data/
 
 # Backend ignores
 dist-newstyle
