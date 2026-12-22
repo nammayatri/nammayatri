@@ -11,6 +11,7 @@
 module SharedLogic.CorporateShuttle.Planning
   ( -- * Config
     plannerConfigOf,
+    stopWaitSeconds,
     fleetLimits,
     plannerProblems,
     sessionReplanConfigOf,
@@ -72,6 +73,10 @@ import qualified Tools.Maps as Maps
 -- | What the planner goes by, from the city's corporateShuttleConfig: its vehicles (the largest is the shuttle the planner
 -- fills, the smallest the auto it fills with who is left), and its optional planner block (a value the block leaves out
 -- is the library's default).
+-- | How long the shuttle waits at each stop, in seconds (planner.stopWaitSec, or the library's default).
+stopWaitSeconds :: DRC.CorporateShuttleConfig -> Int
+stopWaitSeconds = round . (.stopSecs) . plannerConfigOf
+
 plannerConfigOf :: DRC.CorporateShuttleConfig -> RP.PlannerConfig
 plannerConfigOf cfg =
   RP.PlannerConfig

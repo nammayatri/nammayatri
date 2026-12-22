@@ -20,6 +20,8 @@ module SharedLogic.SharedRoute.Passengers
     runSeatFor,
     unlessRun,
     stopCodeOf,
+    sameStop,
+    matchesStop,
     seatPickup,
     seatDrop,
     ridesOnRun,
@@ -41,7 +43,9 @@ import qualified Domain.Types.Trip as Trip
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (decrypt)
+import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Types.Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Getter (OwnershipCheckEnabledKey (..))
 import qualified Safety.Domain.Types.SafetySettings as Fields
@@ -77,6 +81,16 @@ unlessRun what booking standIn act
 -- | A stop's code: the rider platform and the driver platform both keep it in the Location's address extras.
 stopCodeOf :: DL.Location -> Maybe Text
 stopCodeOf location = DLA.extras location.address
+
+-- | By code when both carry one; else within 30 m (the points come from the same plan, the tolerance only absorbs
+-- coordinate rounding on the way through the driver platform and back).
+sameStop :: DL.Location -> DL.Location -> Bool
+sameStop a = matchesStop (stopCodeOf a) (LatLong a.lat a.lon)
+
+matchesStop :: Maybe Text -> LatLong -> DL.Location -> Bool
+matchesStop code point location = case (code, stopCodeOf location) of
+  (Just a, Just b) -> a == b
+  _ -> getHighPrecMeters (distanceBetweenInMeters point (LatLong location.lat location.lon)) <= 30
 
 seatPickup :: DRB.Booking -> DL.Location
 seatPickup seat = seat.fromLocation

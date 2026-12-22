@@ -80,6 +80,8 @@ import Lib.JourneyModule.Types (GetStateFlow)
 import qualified Lib.JourneyModule.Utils as JMU
 import qualified SharedLogic.Booking as SB
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
+import SharedLogic.CorporateShuttle.Planning (stopWaitSeconds)
 import qualified SharedLogic.CorporateShuttle.Sessions as Sessions
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.LocationMapping as SLM
@@ -202,6 +204,7 @@ withSharedRun booking entity
           QR.findActiveByRBId booking.id >>= \case
             Just ride -> Just . filter (\(p :: SharedCabAPI.SharedRunPassenger) -> p.ticketBookingId /= booking.id.getId) <$> Passengers.runPassengers ride.bppRideId
             Nothing -> pure Nothing
+        stopWaitSec <- fmap stopWaitSeconds <$> SShuttleConfig.findShuttleConfig booking.merchantOperatingCityId
         let shown :: DShuttleTrip.ShuttleTrip = fromMaybe trip tripView.viewTrip
         pure
           entity
@@ -233,7 +236,8 @@ withSharedRun booking entity
                         ],
                       officeName = shown.officeName,
                       plan = shown.chosenPlan,
-                      passengers
+                      passengers,
+                      stopWaitSec
                     }
             }
 

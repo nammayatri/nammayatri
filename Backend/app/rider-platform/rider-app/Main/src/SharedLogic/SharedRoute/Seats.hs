@@ -77,10 +77,9 @@ import Environment
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import Kernel.Types.Id
-import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
-import SharedLogic.SharedRoute.Passengers (ridesOnRun, seatDrop, seatEnded, seatPickup, stopCodeOf)
+import SharedLogic.SharedRoute.Passengers (matchesStop, ridesOnRun, sameStop, seatDrop, seatEnded, seatPickup, stopCodeOf)
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingPartiesLink as QBPL
@@ -156,16 +155,6 @@ seatBoardsAt stop seat = sameStop stop (seatPickup seat)
 -- | The seat gets off at this stop of the run.
 seatAlightsAt :: DL.Location -> DRB.Booking -> Bool
 seatAlightsAt stop seat = maybe False (sameStop stop) (seatDrop seat)
-
--- | By code when both carry one; else within 30 m (the points come from the same plan, the tolerance only absorbs
--- coordinate rounding on the way through the driver platform and back).
-sameStop :: DL.Location -> DL.Location -> Bool
-sameStop a = matchesStop (stopCodeOf a) (LatLong a.lat a.lon)
-
-matchesStop :: Maybe Text -> LatLong -> DL.Location -> Bool
-matchesStop code point location = case (code, stopCodeOf location) of
-  (Just a, Just b) -> a == b
-  _ -> getHighPrecMeters (distanceBetweenInMeters point (LatLong location.lat location.lon)) <= 30
 
 -- | The seats of this seat's run boarding at the stop with this code (or at this point, when a code is missing): what
 -- the location service's stop detection names.
@@ -295,6 +284,8 @@ data Concern
     Boarding
   | -- | the seats whose ride is in progress
     OnBoard
+  | -- | the seats still waiting for the run, whichever stop they board at
+    Waiting
   | -- | every active seat, with its ride on the run's ride when it has one
     Everyone
   | -- | the seats without a ride on the run's ride; with the activation flag, those whose ride is still UPCOMING too
@@ -315,6 +306,7 @@ audience concern booking mbRide mbBppRideId
     concerned mbSeatRide = case concern of
       Boarding -> maybe False seatWaiting mbSeatRide
       OnBoard -> maybe False ((== DRide.INPROGRESS) . (.status)) mbSeatRide
+      Waiting -> maybe False seatWaiting mbSeatRide
       Everyone -> True
       Unassigned activated -> maybe True (\ride -> activated && ride.status == DRide.UPCOMING) mbSeatRide
 

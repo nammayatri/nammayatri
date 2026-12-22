@@ -261,7 +261,10 @@ data SharedRunAPIEntity = SharedRunAPIEntity
     -- | FR or DR: the plan the session was confirmed on
     plan :: Maybe Text,
     -- | once the run has its ride (a driver): the other riders on it, every seat ride on the run's BPP ride but this one
-    passengers :: Maybe [SharedCabAPI.SharedRunPassenger]
+    passengers :: Maybe [SharedCabAPI.SharedRunPassenger],
+    -- | how long the shuttle waits at a stop before leaving (the planner's stopWaitSec): the rider's waiting time at
+    -- their pickup, in place of a fare's free waiting time, with no waiting charge after it
+    stopWaitSec :: Maybe Int
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
