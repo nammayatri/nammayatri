@@ -478,6 +478,7 @@ types:
     - imageId1: Id Image
     - imageId2: Maybe (Id Image)
     - dateOfIssue: Maybe UTCTime
+    - dateOfExpiry: Maybe UTCTime
     - accessType: Maybe DashboardAccessType
     - derive: "'HideSecrets"
   VerifyBankAccountReq:

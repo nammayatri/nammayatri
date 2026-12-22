@@ -1096,7 +1096,7 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
               { documentImageId = dlReq.imageId1,
                 driverLicenseNumber = Just dlReq.driverLicenseNumber,
                 driverDateOfBirth = Just dlReq.driverDateOfBirth,
-                dateOfExpiry = Nothing
+                dateOfExpiry = dlReq.dateOfExpiry
               }
         Common.RCData rcReq -> do
           void $ registerRC merchant merchantOpCityId autoApprove rcReq
@@ -2031,6 +2031,10 @@ approveAndUpdateDL merchantId merchantOpCityId req = do
         whenJust licenseNumber $ \numberToApprove ->
           unless ((numberToApprove & hash) == (dl.licenseNumber & hash)) $
             throwError (InvalidRequest "DL number can't be changed on approve; unlink the current licence and upload the new number")
+        mbVersionMetadata <- SDocVersion.findVersionMetadata imageId
+        let mbVersionExpiry = case mbVersionMetadata >>= (.metadata) of
+              Just (DDVM.DLMetadata dlMetadata) -> dlMetadata.dateOfExpiry
+              _ -> Nothing
         -- Approving the current version keeps the row's images; an older version re-points both.
         let (imageId1', mbImageId2')
               | imageId `elem` (dl.documentImageId1 : maybeToList dl.documentImageId2) = (dl.documentImageId1, dl.documentImageId2)
@@ -2041,7 +2045,7 @@ approveAndUpdateDL merchantId merchantOpCityId req = do
                   DDL.documentImageId2 = mbImageId2',
                   DDL.licenseNumber = fromMaybe dl.licenseNumber licenseNumber,
                   DDL.driverDob = req.driverDateOfBirth <|> dl.driverDob,
-                  DDL.licenseExpiry = fromMaybe dl.licenseExpiry req.dateOfExpiry,
+                  DDL.licenseExpiry = fromMaybe dl.licenseExpiry (req.dateOfExpiry <|> mbVersionExpiry),
                   DDL.verificationStatus = VALID,
                   DDL.rejectReason = Nothing,
                   DDL.rejectReasonKey = Nothing,
