@@ -14,6 +14,8 @@
 
 module Tools.Servant.HeaderAuth where
 
+import qualified Data.Text.Encoding as TE
+import Data.Text.Encoding.Error (lenientDecode)
 import Data.Typeable (typeRep)
 import GHC.Base (Symbol)
 import GHC.TypeLits (KnownSymbol, symbolVal)
@@ -28,7 +30,7 @@ import Kernel.Utils.Servant.HeaderAuth (VerificationMethod (..), addResponse401,
 import Kernel.Utils.Servant.Server
 import Network.HTTP.Types (decodePathSegments)
 import Network.Wai (Request (..))
-import Servant hiding (ResponseHeader (..))
+import Servant hiding (ResponseHeader (..), throwError)
 import Servant.Client
 import qualified Servant.OpenApi as S
 import qualified Servant.OpenApi.Internal as S
@@ -77,6 +79,21 @@ guardVerification check (VerificationActionWithPayload verify) =
   VerificationActionWithPayload $ \payload pathSegments token -> do
     check payload pathSegments token
     verify payload pathSegments token
+
+-- | 'guardVerification' for the S2S action, taking the same token-only check shape. An x-api-key is
+-- not a lookup token, so the guard (e.g. the issue-lookup whitelist) runs only when a token is
+-- present and no key — letting both app servers pass their existing 'issueLookupCheck' unchanged.
+guardVerificationS2S ::
+  Monad m =>
+  (VerificationPayloadType verify -> [Text] -> Text -> m ()) ->
+  VerificationActionWithPayloadS2S verify m ->
+  VerificationActionWithPayloadS2S verify m
+guardVerificationS2S check (VerificationActionWithPayloadS2S verify) =
+  VerificationActionWithPayloadS2S $ \payload pathSegments mbApiKey mbToken mbXff -> do
+    case (mbApiKey, mbToken) of
+      (Nothing, Just token) -> check payload pathSegments token
+      _ -> pure ()
+    verify payload pathSegments mbApiKey mbToken mbXff
 
 -- -- | This server part implementation accepts token in @token@header,
 -- -- verifies it and puts @'VerificationResult'@to your endpoint.
@@ -149,4 +166,95 @@ instance
       & addResponse401
     where
       headerName = toText $ symbolVal (Proxy @header)
+      methodName = show $ typeRep (Proxy @verify)
+
+-- | Server-to-server variant of 'HeaderAuthWithPayload': reads x-api-key / token /
+-- x-forwarded-for and hands all three to the verifier. Distinct combinator so only opted-in
+-- endpoints accept a key; a request with neither x-api-key nor token is rejected.
+data HeaderAuthS2SWithPayload (verify :: Type) (payload :: Type)
+
+-- | Receives the payload, path segments, then the optional headers x-api-key, token,
+-- x-forwarded-for (raw), in that order.
+data VerificationActionWithPayloadS2S verify m = VerificationMethodWithPayload verify =>
+  VerificationActionWithPayloadS2S
+  { runVerifyMethodWithPayloadS2S ::
+      VerificationPayloadType verify ->
+      [Text] ->
+      Maybe Text ->
+      Maybe Text ->
+      Maybe Text ->
+      m (VerificationResult verify)
+  }
+
+instance
+  ( HasServer api ctx,
+    HasEnvEntry r ctx,
+    HasContextEntry ctx (VerificationActionWithPayloadS2S verify (FlowR r)),
+    VerificationMethodWithPayload verify,
+    VerificationPayload (VerificationPayloadType verify) payload,
+    HasLog r,
+    HasCoreMetrics r
+  ) =>
+  HasServer (HeaderAuthS2SWithPayload verify payload :> api) ctx
+  where
+  type
+    ServerT (HeaderAuthS2SWithPayload verify payload :> api) m =
+      VerificationResult verify -> ServerT api m
+
+  route _ ctx subserver =
+    route (Proxy @api) ctx $
+      subserver `addAuthCheck` withRequest authCheck
+    where
+      authCheck :: Request -> DelayedIO (VerificationResult verify)
+      authCheck req = runFlowRDelayedIO env . apiHandler $ do
+        let hdrs = requestHeaders req
+            dec = TE.decodeUtf8With lenientDecode
+            mbApiKey = dec <$> lookup "x-api-key" hdrs
+            mbToken = dec <$> lookup "token" hdrs
+            mbXff = dec <$> lookup "x-forwarded-for" hdrs
+        when (isNothing mbApiKey && isNothing mbToken) $ throwError (MissingHeader "token")
+        -- See HeaderAuthWithPayload: rawPathInfo, not pathInfo, because the router
+        -- has already consumed pathInfo by the time this auth check runs.
+        verifyMethod
+          (toPayloadType (Proxy @payload))
+          (decodePathSegments (rawPathInfo req))
+          mbApiKey
+          mbToken
+          mbXff
+      env = getEnvEntry ctx
+      VerificationActionWithPayloadS2S verifyMethod = getContextEntry ctx :: VerificationActionWithPayloadS2S verify (FlowR r)
+
+  hoistServerWithContext _ ctxp hst serv =
+    hoistServerWithContext (Proxy @api) ctxp hst . serv
+
+-- | Generated Haskell clients authenticate with a session token; external S2S
+-- callers use their own HTTP client, so the client view mirrors the token path.
+instance
+  (HasClient m api) =>
+  HasClient m (HeaderAuthS2SWithPayload verify payload :> api)
+  where
+  type Client m (HeaderAuthS2SWithPayload verify payload :> api) = RegToken -> Client m api
+
+  clientWithRoute mp _ req =
+    clientWithRoute
+      mp
+      (Proxy @(Header "token" Text :> api))
+      req
+      . Just
+
+  hoistClientMonad mp _ hst cli = hoistClientMonad mp (Proxy @api) hst . cli
+
+instance
+  ( S.HasOpenApi api,
+    VerificationMethodWithPayload verify,
+    Typeable verify
+  ) =>
+  S.HasOpenApi (HeaderAuthS2SWithPayload verify payload :> api)
+  where
+  toOpenApi _ =
+    S.toOpenApi (Proxy @api)
+      & addSecurityRequirement methodName (verificationDescription @verify) "x-api-key"
+      & S.addDefaultResponse400 "x-api-key"
+      & addResponse401
+    where
       methodName = show $ typeRep (Proxy @verify)

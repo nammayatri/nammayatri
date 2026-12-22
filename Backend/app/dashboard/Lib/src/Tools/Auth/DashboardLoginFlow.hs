@@ -16,6 +16,7 @@ module Tools.Auth.DashboardLoginFlow
     DashboardLoginFlow',
     withDashboardDbFlowHandlerAPI,
     dashboardLoginVerifyAction,
+    dashboardLoginVerifyS2SAction,
   )
 where
 
@@ -30,10 +31,12 @@ import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.Flow (FlowR)
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions)
 import Kernel.Utils.Common
+import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Storage.Beam.BeamFlow (BeamFlow)
+import Tools.Auth.ApiAuth (dashboardApiHitsCountKey)
 import qualified Tools.Auth.Common as Common
-import Tools.Auth.Dashboard (VerifyDashboard, verifyDashboardAction)
-import Tools.Servant.HeaderAuth (VerificationActionWithPayload (..))
+import Tools.Auth.Dashboard (TokenInfo (..), VerifyDashboard, VerifyDashboardS2S, verifyDashboardAction, verifyDashboardS2S)
+import Tools.Servant.HeaderAuth (VerificationActionWithPayload (..), VerificationActionWithPayloadS2S (..))
 
 -- | 'DashboardLoginFlow'' pinned to the one monad every mount uses it at.
 -- Every call site instantiates @m@ as @FlowR r@, so the flow-monad argument is
@@ -114,3 +117,23 @@ dashboardLoginVerifyAction =
     VerificationActionWithPayload verify ->
       VerificationActionWithPayload $ \payload pathSegments token ->
         inDashboardDbIfConfigured (verify payload pathSegments token)
+
+-- | S2S sibling of 'dashboardLoginVerifyAction': resolves the api-key / token against the dashboard
+-- database, then applies the same per-person sliding-window limit as the generated S2S path (so a
+-- leaked key cannot enumerate a PII endpoint unthrottled).
+dashboardLoginVerifyS2SAction ::
+  ( Common.AuthFlow m r,
+    Redis.HedisFlow m r,
+    EncFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int],
+    HasFlowEnv m r '["dashboardApiRateLimitOptions" ::: APIRateLimitOptions],
+    L.MonadFlow m,
+    MonadMask m
+  ) =>
+  VerificationActionWithPayloadS2S VerifyDashboardS2S m
+dashboardLoginVerifyS2SAction =
+  VerificationActionWithPayloadS2S $ \payload pathSegments mbApiKey mbToken mbXff -> do
+    tokenInfo <- inDashboardDbIfConfigured (verifyDashboardS2S payload pathSegments mbApiKey mbToken mbXff)
+    rateLimitOptions <- asks (.dashboardApiRateLimitOptions)
+    checkSlidingWindowLimitWithOptions (dashboardApiHitsCountKey tokenInfo.personId) rateLimitOptions
+    pure tokenInfo

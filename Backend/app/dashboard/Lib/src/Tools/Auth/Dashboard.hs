@@ -12,7 +12,7 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Tools.Auth.Dashboard (DashboardAuth, VerifyDashboard, verifyDashboardAction, TokenInfo (..), module Reexport) where
+module Tools.Auth.Dashboard (DashboardAuth, DashboardAuthS2S, VerifyDashboard, VerifyDashboardS2S, verifyDashboardAction, verifyDashboardS2S, TokenInfo (..), module Reexport) where
 
 import Data.Singletons.TH
 import qualified Domain.Types.Person as DP
@@ -30,6 +30,7 @@ import Storage.Beam.BeamFlow
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Role as QRole
 import qualified Tools.Auth.Common as Common
+import qualified Tools.Auth.Verify as Verify
 import Tools.Error
 import Tools.Servant.HeaderAuth
 
@@ -39,8 +40,18 @@ instance
   where
   getSanitizedUrl _ = getSanitizedUrl (Proxy :: Proxy sub)
 
+instance
+  SanitizedUrl (sub :: Type) =>
+  SanitizedUrl (DashboardAuthS2S r :> sub)
+  where
+  getSanitizedUrl _ = getSanitizedUrl (Proxy :: Proxy sub)
+
 -- | Performs token verification with checking api access level.
 type DashboardAuth at = HeaderAuthWithPayload "token" VerifyDashboard (DashboardPayload at)
+
+-- | S2S sibling of 'DashboardAuth': also accepts a static x-api-key (resolved to a MERCHANT_SERVER
+-- service account), else falls back to the usual operator session. Same 'TokenInfo' result.
+type DashboardAuthS2S at = HeaderAuthS2SWithPayload VerifyDashboardS2S (DashboardPayload at)
 
 data VerifyDashboard
 
@@ -88,6 +99,44 @@ verifyDashboard requiredAccessType _pathSegments token = do
   logInfo "[Auth.verifyDashboard] verifyPerson done"
   void $ verifyDashboardAccess requiredAccessType personId
   pure TokenInfo {personId, token}
+
+instance VerificationMethod VerifyDashboardS2S where
+  type VerificationResult VerifyDashboardS2S = TokenInfo
+  verificationDescription =
+    "Verifies a dashboard S2S static api-key (or an operator session) and dashboard access."
+
+instance VerificationMethodWithPayload VerifyDashboardS2S where
+  type VerificationPayloadType VerifyDashboardS2S = DRole.DashboardAccessType
+
+-- | An x-api-key takes the static-key path (resolved to a MERCHANT_SERVER service account); else a
+-- token is the usual operator session. The handler still enforces its own capability/scope.
+verifyDashboardS2S ::
+  ( Common.AuthFlow m r,
+    Redis.HedisFlow m r,
+    EncFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  DRole.DashboardAccessType ->
+  [Text] ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Text ->
+  m TokenInfo
+verifyDashboardS2S requiredAccessType pathSegments mbApiKey mbToken mbXff =
+  case mbApiKey of
+    Just apiKey -> do
+      -- A key authenticates as a MERCHANT_SERVER service account, so it may only be accepted on a
+      -- DASHBOARD_USER-tier S2S route; a higher tier (admin/fleet) must never be satisfied by a key.
+      unless (requiredAccessType == DRole.DASHBOARD_USER) $ throwError AccessDenied
+      -- resolveS2SKeyPerson runs the key/client checks, the credential gates and the MERCHANT_SERVER
+      -- assertion (shared with verifyDashboardS2SUser), returning the service-account person.
+      person <- Verify.resolveS2SKeyPerson apiKey mbXff
+      pure TokenInfo {personId = person.id, token = ""}
+    Nothing -> case mbToken of
+      Just token -> verifyDashboard requiredAccessType pathSegments token
+      Nothing -> throwError $ InvalidToken "missing token / x-api-key"
+
+data VerifyDashboardS2S
 
 instance
   forall (at :: DRole.DashboardAccessType).
