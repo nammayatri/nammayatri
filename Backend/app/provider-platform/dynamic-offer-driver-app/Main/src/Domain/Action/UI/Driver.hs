@@ -214,6 +214,8 @@ import qualified Domain.Types.VendorFee as Fields
 import Environment
 import EulerHS.Prelude hiding (decodeUtf8, id, state)
 import qualified EulerHS.Prelude as Prelude
+import EulerHS.Types (base64Decode)
+import qualified FileManagement.Common.UploadContentCheck as UploadContentCheck
 import qualified IssueManagement.Common.UI.Issue as Issue
 import qualified IssueManagement.Domain.Action.UI.Issue as Issue
 import qualified IssueManagement.Domain.Types.MediaFile as Domain
@@ -2866,6 +2868,8 @@ driverPhotoUpload (driverId, merchantId, merchantOpCityId) DriverPhotoUploadReq 
   person <- runInReplica $ QPerson.findById driverId >>= fromMaybeM (PersonNotFound (getId driverId))
   imageExtension <- validateContentType
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  imageBytes <- fromMaybeM (InvalidRequest "Failed to decode base64 image") $ base64Decode image
+  UploadContentCheck.checkUploadContent (fromMaybe False transporterConfig.enforceUploadFileTypeCheck) "driverPhotoUpload" fileType imageBytes
   mbRc <-
     case rcNo of
       Just rcNumber -> runInReplica $ QRC.findLastVehicleRCWrapper rcNumber

@@ -27,6 +27,7 @@ import Test.Tasty
 import Test.Tasty.HUnit
 import qualified Truecaller.Client as Truecaller
 import qualified Truecaller.Types as Truecaller
+import UploadContentCheckTests (uploadContentCheckTests)
 import Prelude
 
 main :: IO ()
@@ -42,7 +43,8 @@ main = do
         appAttestTests fixture,
         wireFormatTests,
         configTests,
-        truecallerTests
+        truecallerTests,
+        uploadContentCheckTests
       ]
 
 truecallerTests :: TestTree

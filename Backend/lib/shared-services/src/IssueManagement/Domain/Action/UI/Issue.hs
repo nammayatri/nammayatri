@@ -15,6 +15,7 @@ import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import qualified EulerHS.Language as L
 import EulerHS.Prelude (withFile)
 import EulerHS.Types (base64Encode)
+import qualified FileManagement.Common.UploadContentCheck as UploadContentCheck
 import GHC.IO.Handle (hFileSize)
 import GHC.IO.IOMode (IOMode (..))
 import IssueManagement.Common as Reexport
@@ -500,7 +501,7 @@ issueMediaUpload' ::
   m Common.IssueMediaUploadRes
 issueMediaUpload' (personId, merchantId, merchantOperatingCityId) issueHandle req domain identifier = do
   config <- issueHandle.findMerchantConfig merchantId merchantOperatingCityId (Just personId)
-  mediaUploadToS3 config.mediaFileSizeUpperLimit config.mediaFileUrlPattern req domain identifier
+  mediaUploadToS3 config.enforceUploadFileTypeCheck config.mediaFileSizeUpperLimit config.mediaFileUrlPattern req domain identifier
 
 -- | Core S3 media upload extracted from 'issueMediaUpload''. Parameterized by
 -- the media size limit and URL pattern, so callers can reuse the exact upload
@@ -514,18 +515,21 @@ mediaUploadToS3 ::
     MonadReader r m,
     HasField "s3Env" r (S3.S3Env m)
   ) =>
+  Bool ->
   Int ->
   Text ->
   Common.IssueMediaUploadReq ->
   Text ->
   Text ->
   m Common.IssueMediaUploadRes
-mediaUploadToS3 mediaFileSizeUpperLimit mediaFileUrlPattern Common.IssueMediaUploadReq {..} domain identifier = do
+mediaUploadToS3 enforceUploadFileTypeCheck mediaFileSizeUpperLimit mediaFileUrlPattern Common.IssueMediaUploadReq {..} domain identifier = do
   contentType <- validateContentType fileType reqContentType
   fileSize <- L.runIO $ withFile file ReadMode hFileSize
   when (fileSize > fromIntegral mediaFileSizeUpperLimit) $
     throwError $ FileSizeExceededError (show fileSize)
-  mediaFile <- L.runIO $ base64Encode <$> BS.readFile file
+  rawFile <- L.runIO $ BS.readFile file
+  UploadContentCheck.checkUploadContent enforceUploadFileTypeCheck ("mediaUploadToS3:" <> domain) fileType rawFile
+  let mediaFile = base64Encode rawFile
   filePath <- S3.createFilePath (domain <> "/") identifier fileType contentType
   let fileUrl =
         mediaFileUrlPattern
@@ -600,7 +604,9 @@ issueMediaUpload (personId, merchantId) issueHandle Common.IssueMediaUploadReq {
   fileSize <- L.runIO $ withFile file ReadMode hFileSize
   when (fileSize > fromIntegral config.mediaFileSizeUpperLimit) $
     throwError $ FileSizeExceededError (show fileSize)
-  mediaFile <- L.runIO $ base64Encode <$> BS.readFile file
+  rawFile <- L.runIO $ BS.readFile file
+  UploadContentCheck.checkUploadContent config.enforceUploadFileTypeCheck "issueMediaUpload" fileType rawFile
+  let mediaFile = base64Encode rawFile
   filePath <- S3.createFilePath "issue-media/" ("driver-" <> personId.getId) fileType contentType
   let fileUrl =
         config.mediaFileUrlPattern

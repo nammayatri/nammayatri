@@ -19,12 +19,15 @@ where
 
 import qualified "this" API.Types.ProviderPlatform.Management.MediaFileDocument as Common
 import AWS.S3 as S3
+import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Environment
+import qualified FileManagement.Common.UploadContentCheck as UploadContentCheck
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as QMF
+import qualified IssueManagement.Utils.RemoteFile as RemoteFile
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Beckn.Context as Context
@@ -126,11 +129,31 @@ mediaFileDocumentConfirm merchantShortId opCity _requestorId req = do
       catch (S3.delete (T.unpack s3Path)) $ \(err :: SomeException) -> logWarning $ "Unable to delete oversize file: " <> show err
       throwError $ InvalidRequest errMessage
 
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  when (fromMaybe False transporterConfig.enforceUploadFileTypeCheck) $ do
+    mbContentPrefix <- fetchObjectPrefix s3Path
+    whenJust (mbContentPrefix >>= UploadContentCheck.uploadContentProblem mediaFile._type) $ \problem -> do
+      QMF.updateStatusAndHashById DMF.FAILED Nothing fileId
+      catch (S3.delete (T.unpack s3Path)) $ \(err :: SomeException) -> logWarning $ "Unable to delete rejected file: " <> show err
+      throwError $ InvalidRequest (UploadContentCheck.problemMessage problem)
+
   QMF.updateStatusAndHashById DMF.CONFIRMED (Just fileHash) fileId
   pure Success
   where
     makeConfirmMediaHitsCountKey :: Id DMF.MediaFile -> Text
     makeConfirmMediaHitsCountKey mediaFileId = "ConfirmMediaFile:Hits:" <> mediaFileId.getId <> ":hitsCount"
+
+fetchObjectPrefix :: Text -> Flow (Maybe BS.ByteString)
+fetchObjectPrefix s3Path =
+  readPrefix `catch` \(_ :: SomeException) -> do
+    logError $ "Could not read inspection media for the content check, s3Path=" <> s3Path
+    throwError $ InternalError "Could not verify the uploaded file; please try again."
+  where
+    readPrefix = do
+      url <- S3.generateDownloadUrl (T.unpack s3Path) (Seconds 60)
+      if "http" `T.isPrefixOf` url
+        then Just <$> RemoteFile.fetchRemoteFilePrefix url 64
+        else pure Nothing
 
 checkVideoFileSize ::
   (CacheFlow m r, MonadFlow m, EsqDBFlow m r) =>

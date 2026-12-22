@@ -702,7 +702,7 @@ issueChatUpload merchantShortId opCity issueHandle req identifier = do
         CUSTOMER -> "operator-customer"
         DRIVER -> "operator-driver"
         IGM -> "operator-driver"
-  UIR.mediaUploadToS3 config.mediaFileSizeUpperLimit config.mediaFileUrlPattern req "issue-media" identifierPath
+  UIR.mediaUploadToS3 config.enforceUploadFileTypeCheck config.mediaFileSizeUpperLimit config.mediaFileUrlPattern req "issue-media" identifierPath
 
 ticketStatusCallBack ::
   ( Esq.EsqDBReplicaFlow m r,

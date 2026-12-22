@@ -31,6 +31,7 @@ import qualified Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import EulerHS.Types (base64Encode)
+import qualified FileManagement.Common.UploadContentCheck as UploadContentCheck
 import GHC.IO.Handle (hFileSize)
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as MFQuery
@@ -336,7 +337,9 @@ uploadMedia sosId personId SOSVideoUploadReq {..} = do
   fileSize <- L.runIO $ withFile payload ReadMode hFileSize
   when (fileSize > fromIntegral transporterConfig.mediaFileSizeUpperLimit) $
     throwError $ FileSizeExceededError (show fileSize)
-  mediaFile <- L.runIO $ base64Encode <$> BS.readFile payload
+  rawFile <- L.runIO $ BS.readFile payload
+  UploadContentCheck.checkUploadContent (fromMaybe False transporterConfig.enforceUploadFileTypeCheck) "sosUploadMedia" fileType rawFile
+  let mediaFile = base64Encode rawFile
   filePath <- S3.createFilePath "/sos/" ("sos-" <> getId sosId) fileType fileExtension
   mediaFileId <- generateGUID
   now <- getCurrentTime
