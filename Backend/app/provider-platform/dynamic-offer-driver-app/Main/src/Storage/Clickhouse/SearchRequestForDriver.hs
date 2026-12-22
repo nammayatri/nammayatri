@@ -15,10 +15,13 @@
 
 module Storage.Clickhouse.SearchRequestForDriver where
 
+import Data.Either (fromRight)
 import qualified Data.HashMap.Strict as HM
 import Data.Hashable (Hashable)
 import qualified Data.List.NonEmpty as NE
+import qualified Data.Text as T
 import Data.Time.Calendar (Day)
+import Data.Time.Clock (addUTCTime)
 import qualified Domain.Types.Common as DI
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -32,6 +35,7 @@ import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
 import qualified Kernel.Types.Common as Common
 import Kernel.Types.Id
+import Storage.Clickhouse.ColumnValues (ColumnValues, columnValues)
 
 data SearchRequestForDriverT f = SearchRequestForDriverT
   { id :: C f (Id DSRD.SearchRequestForDriver),
@@ -46,7 +50,17 @@ data SearchRequestForDriverT f = SearchRequestForDriverT
     vehicleCategory :: C f (Maybe DVC.VehicleCategory),
     requestId :: C f (Id DSR.SearchRequest),
     searchTryId :: C f (Id DST.SearchTry),
-    createdAt :: C f CH.DateTime --,
+    createdAt :: C f CH.DateTime,
+    -- The fields below are expressions, for select_ only.
+    -- the driver's answer, empty when there is none, or notShown
+    outcome :: C f Text,
+    -- 1 when the request was pulled while the driver's app still kept it hidden, 0 otherwise
+    pulledWhileHidden :: C f Int,
+    -- orders the copies of a request, the latest highest
+    copyOrder :: C f Text,
+    -- one tuple, because desc on two columns would sort the first one ascending
+    sentOrder :: C f Text,
+    values :: C f ColumnValues
   }
   deriving (Generic)
 
@@ -71,8 +85,67 @@ searchRequestForDriverTTable =
       vehicleCategory = "vehicle_category",
       requestId = "search_request_id",
       searchTryId = "search_try_id",
-      createdAt = "created_at"
+      createdAt = "created_at",
+      outcome = fromString $ "multiIf(" <> answered <> ", ifNull(response, ''), " <> autoAccepted <> ", '" <> T.unpack notShown <> "', '')",
+      -- The app shows the popup keep_hidden_for_seconds after the request is sent. Times are in whole
+      -- seconds, so a pull up to a second after that counts too: about the time the push takes.
+      pulledWhileHidden = fromString $ "if(ifNull(response, '') = 'Pulled' AND updated_at BETWEEN created_at AND created_at + toInt64OrZero(" <> optionalColumn "keep_hidden_for_seconds" <> "), 1, 0)",
+      -- The copies share created_at, so updated_at tells the latest. Within one second, an undone
+      -- auto-accept (no answer, Inactive) comes after the accept, and an answer after no answer.
+      copyOrder = fromString $ "(ifNull(updated_at, created_at), multiIf(" <> answered <> ", 1, " <> autoAccepted <> " AND " <> optionalColumn "status" <> " = 'inactive', 2, 0))",
+      sentOrder = "(created_at, id)",
+      values =
+        columnValues
+          [ "search_request_id",
+            "search_try_id",
+            "response",
+            "rendered_at",
+            "responded_at",
+            "search_request_valid_till",
+            "start_time",
+            "trip_estimated_distance",
+            "trip_estimated_duration",
+            "actual_distance_to_pickup",
+            "display_distance_to_pickup",
+            "duration_to_pickup",
+            "display_duration_to_pickup",
+            "distance_unit",
+            "base_fare",
+            "base_fare_amount",
+            "driver_min_extra_fee",
+            "driver_min_extra_fee_amount",
+            "driver_max_extra_fee",
+            "driver_max_extra_fee_amount",
+            "driver_step_fee",
+            "driver_step_fee_amount",
+            "driver_default_step_fee",
+            "driver_default_step_fee_amount",
+            "commission_charges",
+            "currency",
+            "vehicle_service_tier",
+            "vehicle_service_tier_name",
+            "vehicle_category",
+            "air_conditioned",
+            "parcel_type",
+            "parcel_quantity",
+            "middle_stop_count",
+            "is_favourite",
+            "is_safety_plus",
+            "is_forward_request",
+            "is_auto_accepted"
+          ]
     }
+  where
+    answered = "ifNull(response, '') != ''"
+    autoAccepted = optionalColumn "is_auto_accepted" <> " IN ('true', '1')"
+    -- Lower-case text of a column that some ClickHouse tables don't have (BT), empty there.
+    optionalColumn :: String -> String
+    optionalColumn column =
+      "lower(trim(BOTH '\"' FROM JSONExtractRaw(formatRowNoNewline('JSONEachRow', COLUMNS('^(id|" <> column <> ")$')), '" <> column <> "')))"
+
+-- | The outcome of an auto-accept that failed: the driver was never shown the request.
+notShown :: Text
+notShown = "NotShown"
 
 type SearchRequestForDriver = SearchRequestForDriverT Identity
 
@@ -271,31 +344,102 @@ findSearchRequestStatsByDay ::
   UTCTime ->
   UTCTime ->
   m [(Day, Maybe DI.SearchRequestForDriverResponse, Int)]
-findSearchRequestStatsByDay driverId from to = do
-  CH.findAll $
-    CH.select_
-      ( \(srfdId, day, response) -> do
-          CH.groupBy (day, response) $ \(dayAgg, responseAgg) -> do
-            let cnt = CH.count_ (CH.distinct srfdId)
-            (dayAgg, responseAgg, cnt)
-      )
-      $ CH.selectModifierOverride CH.NO_SELECT_MODIFIER $
-        CH.emptyFilter $
-          CH.subSelect_ $
-            CH.select_
-              ( \srfd -> do
-                  CH.groupBy srfd.id $ \idAgg -> do
-                    let dayAgg = flip CH.argMax srfd.createdAt $ CH.toDate srfd.createdAt
-                        responseAgg = flip CH.argMax srfd.createdAt srfd.response
-                    (idAgg, dayAgg, responseAgg)
-              )
-              $ CH.filter_
-                ( \srfd ->
-                    srfd.driverId CH.==. driverId
-                      CH.&&. srfd.createdAt >=. CH.DateTime from
-                      CH.&&. srfd.createdAt <=. CH.DateTime to
+findSearchRequestStatsByDay driverId from to =
+  map (\(day, response, cnt, _) -> (day, response, cnt)) . fromRight [] <$> findSearchRequestStatsByDayEither driverId from to
+
+-- | Same as findSearchRequestStatsByDay, but a ClickHouse failure is returned instead of an empty list.
+-- Each request counts once, with the answer in its latest copy, and not at all if it was never
+-- shown. The last number is how many of them were pulled while still hidden. The copies are merged
+-- before the window is applied, see copyTolerance.
+findSearchRequestStatsByDayEither ::
+  CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
+  Id DP.Person ->
+  UTCTime ->
+  UTCTime ->
+  m (Either Text [(Day, Maybe DI.SearchRequestForDriverResponse, Int, Int)])
+findSearchRequestStatsByDayEither driverId from to = do
+  rows <-
+    CH.findAllEither $
+      CH.select_
+        ( \(srfdId, day, outcome, _, pulledWhileHidden) -> do
+            CH.groupBy (day, outcome) $ \(dayAgg, outcomeAgg) -> do
+              let cnt = CH.count_ (CH.distinct srfdId)
+                  hiddenCnt = CH.sum_ pulledWhileHidden
+              (dayAgg, outcomeAgg, cnt, hiddenCnt)
+        )
+        $ CH.selectModifierOverride CH.NO_SELECT_MODIFIER $
+          CH.filter_
+            ( \(_, _, outcome, sentAt, _) ->
+                sentAt >=. CH.DateTime from
+                  CH.&&. sentAt <=. CH.DateTime to
+                  CH.&&. outcome CH.!=. notShown
+            )
+            $ CH.subSelect_ $
+              CH.select_
+                ( \srfd -> do
+                    CH.groupBy srfd.id $ \idAgg -> do
+                      let dayAgg = flip CH.argMax srfd.createdAt $ CH.toDate srfd.createdAt
+                          outcomeAgg = CH.argMax srfd.outcome srfd.copyOrder
+                          sentAtAgg = CH.argMax srfd.createdAt srfd.createdAt
+                          -- any copy: a later one can have a newer updated_at than the pull
+                          pulledWhileHiddenAgg = CH.argMax srfd.pulledWhileHidden srfd.pulledWhileHidden
+                      (idAgg, dayAgg, outcomeAgg, sentAtAgg, pulledWhileHiddenAgg)
                 )
-                (CH.all_ @CH.APP_SERVICE_CLICKHOUSE searchRequestForDriverTTable)
+                $ CH.selectModifierOverride CH.NO_SELECT_MODIFIER $
+                  CH.filter_
+                    ( \srfd ->
+                        srfd.driverId CH.==. driverId
+                          CH.&&. srfd.createdAt >=. CH.DateTime (addUTCTime (negate copyTolerance) from)
+                          CH.&&. srfd.createdAt <=. CH.DateTime (addUTCTime copyTolerance to)
+                    )
+                    (CH.all_ @CH.APP_SERVICE_CLICKHOUSE searchRequestForDriverTTable)
+  pure $ fmap (\(day, outcome, cnt, hiddenCnt) -> (day, readMaybe $ T.unpack outcome, cnt, hiddenCnt)) <$> rows
+
+-- | Some copies of a request differ in created_at by a second, so FINAL can't merge them. A query
+-- over a window reads this far past its edges, merges the copies and then applies the window: a
+-- request is then in one window only, with its answer.
+copyTolerance :: NominalDiffTime
+copyTolerance = 60
+
+-- | One page of the requests sent to the driver at or after `from` and before `to`, newest first:
+-- id, time sent, the values of its latest copy and pulledWhileHidden. Auto-accepts that failed are
+-- left out. The copies are merged before the window is applied, see copyTolerance.
+findRideRequestsPage ::
+  CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
+  Id DP.Person ->
+  UTCTime ->
+  UTCTime ->
+  Int ->
+  Int ->
+  m (Either Text [(Id DSRD.SearchRequestForDriver, CH.DateTime, ColumnValues, Int)])
+findRideRequestsPage driverId from to limit offset =
+  CH.findAllEither $
+    CH.select_ (\(srfdId, sentAt, values, _, _, pulledWhileHidden) -> CH.notGrouped (srfdId, sentAt, values, pulledWhileHidden)) $
+      CH.limit_ limit $
+        CH.offset_ offset $
+          CH.orderBy_ (\(_, _, _, sentOrder, _, _) _ -> CH.desc sentOrder) $
+            CH.selectModifierOverride CH.NO_SELECT_MODIFIER $
+              CH.filter_ (\(_, sentAt, _, _, outcome, _) -> sentAt >=. CH.DateTime from CH.&&. sentAt CH.<. CH.DateTime to CH.&&. outcome CH.!=. notShown) $
+                CH.subSelect_ $
+                  CH.select_
+                    ( \srfd ->
+                        CH.groupBy srfd.id $ \idAgg -> do
+                          let sentAtAgg = CH.argMax srfd.createdAt srfd.createdAt
+                              valuesAgg = CH.argMax srfd.values srfd.copyOrder
+                              sentOrderAgg = CH.argMax srfd.sentOrder srfd.sentOrder
+                              outcomeAgg = CH.argMax srfd.outcome srfd.copyOrder
+                              -- any copy: a later one can have a newer updated_at than the pull
+                              pulledWhileHiddenAgg = CH.argMax srfd.pulledWhileHidden srfd.pulledWhileHidden
+                          (idAgg, sentAtAgg, valuesAgg, sentOrderAgg, outcomeAgg, pulledWhileHiddenAgg)
+                    )
+                    $ CH.selectModifierOverride CH.NO_SELECT_MODIFIER $
+                      CH.filter_
+                        ( \srfd ->
+                            srfd.driverId CH.==. driverId
+                              CH.&&. srfd.createdAt >=. CH.DateTime (addUTCTime (negate copyTolerance) from)
+                              CH.&&. srfd.createdAt CH.<. CH.DateTime (addUTCTime copyTolerance to)
+                        )
+                        (CH.all_ @CH.APP_SERVICE_CLICKHOUSE searchRequestForDriverTTable)
 
 findByDriverIdForInfo ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>

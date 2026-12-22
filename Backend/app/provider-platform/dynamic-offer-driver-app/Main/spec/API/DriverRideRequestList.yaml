@@ -1,0 +1,121 @@
+imports:
+  Currency: Kernel.Types.Common
+  DistanceUnit: Kernel.Types.Common
+  Meters: Kernel.Types.Common
+  Seconds: Kernel.Types.Common
+  HighPrecMoney: Kernel.Types.Common
+  ParcelType: Domain.Types.ParcelType
+  PaymentMode: Domain.Types.Extra.MerchantPaymentMethod
+  SearchRequest: Domain.Types.SearchRequest
+  SearchRequestForDriver: Domain.Types.SearchRequestForDriver
+  SearchTry: Domain.Types.SearchTry
+  ServiceTierType: Domain.Types.Common
+  TripCategory: Domain.Types.Trip
+  VehicleCategory: Domain.Types.VehicleCategory
+
+module: DriverRideRequestList
+
+# Driver-app endpoint: the ride requests THIS driver (from the token) received, newest first. A
+# request is in the window when it was sent at or after `from` and before `to`; the window is at
+# most 30 days, and `from` at most 90 days old. An auto-accept that failed is left out, because the
+# driver never saw it. Read from ClickHouse, so a new request or answer
+# shows up after a short delay.
+apis:
+  - GET:
+      endpoint: /driver/rideRequests/list
+      auth: TokenAuth PROVIDER_TYPE
+      mandatoryQuery:
+        - from: UTCTime
+        - to: UTCTime
+      query:
+        # 1 to 100, 20 when omitted.
+        - limit: Int
+        # Requests to skip, 0 when omitted.
+        - offset: Int
+      response:
+        type: DriverRideRequestListResp
+
+types:
+  DriverRideRequestListResp:
+    - recordType: NewType
+    - requests: "[RideRequestEntity]"
+
+  RideRequestStatus:
+    # WITHDRAWN: another driver took it or the customer cancelled. PENDING: no answer yet, sent in
+    # the last 10 minutes. EXPIRED: no answer, sent before that.
+    - enum: "ACCEPTED, REJECTED, WITHDRAWN, PENDING, EXPIRED"
+
+  # Every Maybe field is empty when ClickHouse has no value for it.
+  RideRequestEntity:
+    - id: Id SearchRequestForDriver
+    - searchRequestId: Maybe (Id SearchRequest)
+    - searchTryId: Maybe (Id SearchTry)
+    - status: RideRequestStatus
+    # True for a WITHDRAWN request that was taken back while the app still kept it hidden, so the
+    # driver never saw it. A request the app dropped for another reason is not marked.
+    - notShown: Bool
+    - sentAt: UTCTime
+    - shownAt: Maybe UTCTime
+    - respondedAt: Maybe UTCTime
+    - validTill: Maybe UTCTime
+    - rideStartTime: Maybe UTCTime
+    - tripDistance: Maybe Meters
+    - tripDuration: Maybe Seconds
+    - distanceToPickup: Maybe Meters
+    - durationToPickup: Maybe Seconds
+    # The unit the city shows distances in; the distances here are always in meters.
+    - distanceUnit: Maybe DistanceUnit
+    # The full fare, before commission, payment charges and tax. The request popup shows the fare
+    # after them, so don't label this as the fare the driver was offered.
+    - baseFare: Maybe HighPrecMoney
+    - driverMinExtraFee: Maybe HighPrecMoney
+    - driverMaxExtraFee: Maybe HighPrecMoney
+    - driverStepFee: Maybe HighPrecMoney
+    - driverDefaultStepFee: Maybe HighPrecMoney
+    - commissionCharges: Maybe HighPrecMoney
+    - currency: Maybe Currency
+    - vehicleServiceTier: Maybe ServiceTierType
+    - vehicleServiceTierName: "Maybe !Text" # as configured for the city, not translated
+    - vehicleCategory: Maybe VehicleCategory
+    - airConditioned: Maybe Bool
+    - parcelType: Maybe ParcelType
+    - parcelQuantity: Maybe Int
+    - middleStopCount: Maybe Int
+    - isFavourite: Maybe Bool
+    - isSafetyPlus: Maybe Bool
+    - isForwardRequest: Maybe Bool
+    - isAutoAccepted: Maybe Bool
+    # The tolls are empty when the request popup shows none: for autos and bikes, for rental,
+    # intercity and ambulance trips, and when the vehicle or trip type is unknown.
+    - tollCharges: Maybe HighPrecMoney
+    - tollNames: "Maybe [!Text]"
+    - tripCategory: Maybe TripCategory
+    - roundTrip: Maybe Bool
+    - returnTime: Maybe UTCTime
+    - isScheduled: Maybe Bool
+    - numberOfLuggages: Maybe Int
+    - numberOfCheckInBags: Maybe Int
+    - numberOfCabinBags: Maybe Int
+    - paymentMode: Maybe PaymentMode
+    - specialLocationTag: "Maybe !Text"
+    - specialLocationName: "Maybe !Text"
+    # The special zone the trip was priced for: Pickup_<special location id>[_Gate_<gate id>] and
+    # Drop_<special location id>. A trip between two zones may have only one of them.
+    - pickupArea: "Maybe !Text"
+    - dropArea: "Maybe !Text"
+    - pickup: Maybe RideRequestLocation
+    - drop: Maybe RideRequestLocation
+
+  # For a request that wasn't accepted, only area and city are filled, and address is made of them.
+  RideRequestLocation:
+    - lat: Maybe Double
+    - lon: Maybe Double
+    # The parts below joined with commas.
+    - address: "Maybe !Text"
+    - door: "Maybe !Text"
+    - building: "Maybe !Text"
+    - street: "Maybe !Text"
+    - area: "Maybe !Text"
+    - areaCode: "Maybe !Text"
+    - city: "Maybe !Text"
+    - state: "Maybe !Text"
