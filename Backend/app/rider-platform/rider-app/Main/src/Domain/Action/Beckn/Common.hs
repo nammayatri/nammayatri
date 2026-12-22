@@ -590,9 +590,6 @@ rideAssignedReqHandler req = do
           withLongRetry $ CallBPP.callTrack booking ride
       Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
   where
-    withSeatRideLock booking bppRideId' action
-      | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id bppRideId') 60 50000 action
-      | otherwise = action
     notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
       rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
       forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
@@ -807,14 +804,14 @@ rideStartedReqHandler ::
   ) =>
   ValidatedRideStartedReq ->
   m ()
-rideStartedReqHandler ValidatedRideStartedReq {..} = do
+rideStartedReqHandler ValidatedRideStartedReq {..} = withSeatRideOnce booking ride "start" (== DRide.COMPLETED) $ \live -> do
   let BookingDetails {..} = bookingDetails
   fork "ride start geohash frequencyUpdater" $ do
     case tripStartLocation of
       Just location -> frequencyUpdator booking.merchantId location Nothing TripStart Nothing
       Nothing -> return ()
   let updRideForStartReq =
-        ride{DRide.status = DRide.INPROGRESS,
+        live{DRide.status = DRide.INPROGRESS,
              DRide.rideStartTime,
              DRide.rideEndTime = Nothing,
              DRide.endOtp = endOtp_,
@@ -960,7 +957,7 @@ rideCompletedReqHandler ::
   ) =>
   ValidatedRideCompletedReq ->
   m ()
-rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
+rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatRideOnce booking req.ride "complete" (const False) $ \ride -> do
   let BookingDetails {..} = bookingDetails
   fork "ride end geohash frequencyUpdater" $ do
     case tripEndLocation of
@@ -2038,6 +2035,35 @@ driverArrivalStatusLockKey rideId = "Ride:DriverArrivalStatus:Lock:" <> rideId
 -- | A shared-route seat's ride on a BPP ride is looked up and made under this lock ('rideAssignedReqHandler').
 seatRideLockKey :: Id DRB.Booking -> Id DRide.BPPRide -> Text
 seatRideLockKey bookingId bppRideId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId <> ":" <> bppRideId.getId
+
+-- | Runs the action under the seat's ride lock when the booking is a shared-route seat, otherwise as it is.
+withSeatRideLock :: (MonadFlow m, CacheFlow m r) => DRB.Booking -> Id DRide.BPPRide -> m a -> m a
+withSeatRideLock booking bppRideId action
+  | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id bppRideId) 60 50000 action
+  | otherwise = action
+
+-- | Under the seat's ride lock, runs the action once per step ("start", "complete") for a shared-route seat: a run's
+-- callback and the stop events can both reach the same seat. A step is marked done only when the action returned, so a
+-- repeat that was already admitted after a failed attempt runs it again (a repeat that comes later is turned away by the
+-- callback's own validation once the ride's status has moved on). The action gets the seat's ride read again under the
+-- lock, as the request's copy is older than the wait for the lock; the step is skipped, and not marked, when that ride's
+-- status is one for which it is no longer valid (`isStale`).
+withSeatRideOnce :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> DRide.Ride -> Text -> (DRide.RideStatus -> Bool) -> (DRide.Ride -> m ()) -> m ()
+withSeatRideOnce booking ride step isStale action
+  | Trip.hasSharedRouteTrip booking.tripCategory = withSeatRideLock booking ride.bppRideId $ do
+    let doneKey = seatRideDoneKey step booking.id ride.bppRideId
+    done :: Maybe Bool <- Redis.get doneKey
+    current <- fromMaybe ride <$> QRide.findById ride.id
+    if isJust done || isStale current.status
+      then logInfo $ "seat " <> booking.id.getId <> " ride " <> ride.id.getId <> " (" <> show current.status <> ") needs no " <> step <> ", repeat ignored"
+      else do
+        action current
+        Redis.setExp doneKey True 86400
+  | otherwise = action ride
+
+-- | Set once a seat's ride has gone through a step ('withSeatRideOnce').
+seatRideDoneKey :: Text -> Id DRB.Booking -> Id DRide.BPPRide -> Text
+seatRideDoneKey step bookingId bppRideId = "SharedRoute:SeatRide:Done:" <> step <> ":" <> bookingId.getId <> ":" <> bppRideId.getId
 
 createRecentLocationForTaxi :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DRB.Booking -> m ()
 createRecentLocationForTaxi booking = do
