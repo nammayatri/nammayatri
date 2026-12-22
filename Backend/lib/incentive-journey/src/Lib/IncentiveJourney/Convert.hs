@@ -47,6 +47,7 @@ toEvalMilestone milestone =
       specialLocationIds = milestone.specialLocationIds,
       vehicleCategory = show <$> milestone.vehicleCategory,
       serviceTierType = show <$> milestone.serviceTierType,
+      tripCategory = milestone.tripCategory,
       timeBounds = milestone.timeBounds,
       rewardSpec =
         IJ.RewardSpec

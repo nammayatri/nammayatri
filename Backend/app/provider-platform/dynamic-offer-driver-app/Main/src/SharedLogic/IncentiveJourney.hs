@@ -56,6 +56,7 @@ import Domain.Types.Plan (Plan (..), PlanBaseAmount (..))
 import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (TranslationKey (IncentiveJourney_RewardType))
 import qualified Domain.Types.TransporterConfig as DTC
+import qualified Domain.Types.Trip as DTrip
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DTV
 import qualified Environment
@@ -452,10 +453,12 @@ evaluateDriverJourney ::
   Maybe Text ->
   Maybe Text ->
   Maybe Text ->
+  Bool ->
+  DTrip.TripCategory ->
   UTCTime ->
   IncentiveMetrics.RideIncentiveDeltas ->
   m ()
-evaluateDriverJourney driverId merchantId merchantOpCityId transporterConfig vehCategory mbServiceTier _mbEntityId mbPickupSpecialLocationId mbDropSpecialLocationId timeBoundReferenceUtc rideDeltas = do
+evaluateDriverJourney driverId merchantId merchantOpCityId transporterConfig vehCategory mbServiceTier _mbEntityId mbPickupSpecialLocationId mbDropSpecialLocationId isSpotRide tripCategory timeBoundReferenceUtc rideDeltas = do
   ijHandle <-
     mkDriverEvaluateHandle
       driverId
@@ -475,7 +478,9 @@ evaluateDriverJourney driverId merchantId merchantOpCityId transporterConfig veh
             mbPickupSpecialLocationId = mbPickupSpecialLocationId,
             mbDropSpecialLocationId = mbDropSpecialLocationId,
             mbRideVehicleCategory = Just (show vehCategory),
-            mbRideServiceTierType = show <$> mbServiceTier
+            mbRideServiceTierType = show <$> mbServiceTier,
+            isSpotRide = isSpotRide,
+            mbRideTripCategory = Just tripCategory
           }
   IJ.evaluateIncentiveJourneys ijHandle input
 

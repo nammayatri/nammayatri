@@ -32,6 +32,7 @@ data IncentiveJourneyMilestoneT f = IncentiveJourneyMilestoneT
     serviceTierType :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     specialLocationIds :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     timeBounds :: B.C f (Kernel.Prelude.Maybe Kernel.Types.TimeBound.TimeBound),
+    tripCategory :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     updatedAt :: B.C f Kernel.Prelude.UTCTime,
     vehicleCategory :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

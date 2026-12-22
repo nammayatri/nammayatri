@@ -34,6 +34,7 @@ data IncentiveJourneyMilestone = IncentiveJourneyMilestone
     serviceTierType :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
     specialLocationIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     timeBounds :: Kernel.Prelude.Maybe Kernel.Types.TimeBound.TimeBound,
+    tripCategory :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     updatedAt :: Kernel.Prelude.UTCTime,
     vehicleCategory :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.Common.Merchant),
@@ -41,9 +42,20 @@ data IncentiveJourneyMilestone = IncentiveJourneyMilestone
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data MilestoneAreaType = Default | Pickup | Drop | PickupDrop deriving (Generic, Show, Read, Eq, Ord, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data MilestoneAreaType
+  = Default
+  | Pickup
+  | Drop
+  | PickupDrop
+  deriving (Generic, Show, Read, Eq, Ord, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data MilestoneConditionOperator = GTE | GT | EQ | LTE | LT deriving (Generic, Show, Read, Eq, Ord, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data MilestoneConditionOperator
+  = GTE
+  | GT
+  | EQ
+  | LTE
+  | LT
+  deriving (Generic, Show, Read, Eq, Ord, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data MilestoneConditionType
   = RideCompleted

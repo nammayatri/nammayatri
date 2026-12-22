@@ -189,6 +189,7 @@ data EvalMilestone = EvalMilestone
     -- | Shown VehicleCategory / ServiceTierType; Nothing = any.
     vehicleCategory :: Maybe Text,
     serviceTierType :: Maybe Text,
+    tripCategory :: Maybe Text,
     timeBounds :: Maybe TB.TimeBound,
     rewardSpec :: RewardSpec
   }

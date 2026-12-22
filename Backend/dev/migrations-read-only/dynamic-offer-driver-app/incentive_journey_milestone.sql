@@ -28,3 +28,8 @@ CREATE INDEX CONCURRENTLY incentive_journey_milestone_idx_journey_id ON atlas_dr
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.incentive_journey_milestone ADD COLUMN evaluation json  default NULL;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.incentive_journey_milestone ADD COLUMN trip_category text  default NULL;

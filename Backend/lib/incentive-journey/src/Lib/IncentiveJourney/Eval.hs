@@ -12,6 +12,7 @@ module Lib.IncentiveJourney.Eval
   )
 where
 
+import qualified Domain.Types.Trip as DTC
 import Kernel.Prelude
 import Lib.IncentiveJourney.Condition
 import Lib.IncentiveJourney.Reward
@@ -36,6 +37,8 @@ evaluateMilestonesInOrder ::
   Maybe Text ->
   Maybe Text ->
   Maybe Text ->
+  Bool ->
+  Maybe DTC.TripCategory ->
   MilestoneStore m ->
   [EvalMilestone] ->
   m ()
@@ -52,11 +55,13 @@ evaluateMilestonesInOrderWith ::
   Maybe Text ->
   Maybe Text ->
   Maybe Text ->
+  Bool ->
+  Maybe DTC.TripCategory ->
   MilestoneStore m ->
   [EvalMilestone] ->
   m ()
-evaluateMilestonesInOrderWith _ _ _ _ _ _ _ _ _ [] = pure ()
-evaluateMilestonesInOrderWith localTime dispatch ctx deltas mbPickup mbDrop mbVehCat mbServiceTier store (milestone : rest) = do
+evaluateMilestonesInOrderWith _ _ _ _ _ _ _ _ _ _ _ [] = pure ()
+evaluateMilestonesInOrderWith localTime dispatch ctx deltas mbPickup mbDrop mbVehCat mbServiceTier isSpotRide mbTripCategory store (milestone : rest) = do
   mbExisting <- store.loadStats milestone
   let prevValue = maybe 0 (.currentValue) mbExisting
       -- Target already met on an earlier ride, including rows left InProgress before RewardPending existed.
@@ -78,11 +83,12 @@ evaluateMilestonesInOrderWith localTime dispatch ctx deltas mbPickup mbDrop mbVe
           if not (Window.isWithinTimeBound localTime milestone.timeBounds)
             || not (rideMatchesVehicleFilter milestone mbVehCat mbServiceTier)
             || not (rideMatchesLocationFilter milestone mbPickup mbDrop)
+            || not (rideMatchesTripCategoryFilter milestone isSpotRide mbTripCategory)
             then pure ()
             else applyRide prevValue
   where
     continueRest =
-      evaluateMilestonesInOrderWith localTime dispatch ctx deltas mbPickup mbDrop mbVehCat mbServiceTier store rest
+      evaluateMilestonesInOrderWith localTime dispatch ctx deltas mbPickup mbDrop mbVehCat mbServiceTier isSpotRide mbTripCategory store rest
 
     -- Do not add this ride to a milestone that already met its target.
     -- The ride still counts on the next milestone, whether or not this retry pays.

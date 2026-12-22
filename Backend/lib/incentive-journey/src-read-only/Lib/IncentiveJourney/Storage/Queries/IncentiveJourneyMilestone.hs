@@ -19,28 +19,33 @@ import qualified Lib.IncentiveJourney.Storage.Beam.IncentiveJourneyMilestone as 
 import Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestoneExtra as ReExport
 import qualified Sequelize as Se
 
-create :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone -> m ())
+create :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone -> m ()
 create = createWithKV
 
-createMany :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone] -> m ())
+createMany :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone] -> m ()
 createMany = traverse_ create
 
 findById ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone -> m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone))
+  Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone ->
+  m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByJourneyId ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourney.IncentiveJourney -> m [Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone])
+  Maybe Int ->
+  Maybe Int ->
+  Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourney.IncentiveJourney ->
+  m [Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone]
 findByJourneyId limit offset journeyId = do findAllWithOptionsKV [Se.Is Beam.journeyId $ Se.Eq (Kernel.Types.Id.getId journeyId)] (Se.Desc Beam.order) limit offset
 
 findByPrimaryKey ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone -> m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone))
+  Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone ->
+  m (Maybe Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone -> m ())
+updateByPrimaryKey :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone -> m ()
 updateByPrimaryKey (Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.IncentiveJourneyMilestone {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -60,6 +65,7 @@ updateByPrimaryKey (Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone.
       Se.Set Beam.serviceTierType (Kernel.Prelude.fmap (Data.Text.pack . Kernel.Prelude.show) serviceTierType),
       Se.Set Beam.specialLocationIds specialLocationIds,
       Se.Set Beam.timeBounds timeBounds,
+      Se.Set Beam.tripCategory tripCategory,
       Se.Set Beam.updatedAt _now,
       Se.Set Beam.vehicleCategory (Kernel.Prelude.fmap (Data.Text.pack . Kernel.Prelude.show) vehicleCategory),
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId),
