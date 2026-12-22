@@ -127,4 +127,6 @@ handler transporterId req = withDynamicLogLevel "bpp-status-domain" $ do
           assignedServiceTierType = Nothing
           assignedServiceTierName = Nothing
           betterDriverAbortRadiusMeters = Nothing
+      -- The AC offer goes only with the ride-assigned callback.
+      let acUpgradeOffer = Nothing
       pure $ RideAssignedReq DRideAssignedReq {vehicleAge = rideDetails.vehicleAge, ..}

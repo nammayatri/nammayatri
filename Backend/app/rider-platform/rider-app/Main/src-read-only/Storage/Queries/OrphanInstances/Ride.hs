@@ -37,7 +37,9 @@ instance FromTType' Beam.Ride Domain.Types.Ride.Ride where
     pure $
       Just
         Domain.Types.Ride.Ride
-          { allowedEditLocationAttempts = allowedEditLocationAttempts,
+          { acUpgradeCharge = acUpgradeCharge,
+            acUpgradeOffer = acUpgradeOffer,
+            allowedEditLocationAttempts = allowedEditLocationAttempts,
             allowedEditPickupLocationAttempts = allowedEditPickupLocationAttempts,
             assignedServiceTierName = assignedServiceTierName,
             backendAppVersion = backendAppVersion,
@@ -142,7 +144,9 @@ instance FromTType' Beam.Ride Domain.Types.Ride.Ride where
 instance ToTType' Beam.Ride Domain.Types.Ride.Ride where
   toTType' (Domain.Types.Ride.Ride {..}) = do
     Beam.RideT
-      { Beam.allowedEditLocationAttempts = allowedEditLocationAttempts,
+      { Beam.acUpgradeCharge = acUpgradeCharge,
+        Beam.acUpgradeOffer = acUpgradeOffer,
+        Beam.allowedEditLocationAttempts = allowedEditLocationAttempts,
         Beam.allowedEditPickupLocationAttempts = allowedEditPickupLocationAttempts,
         Beam.assignedServiceTierName = assignedServiceTierName,
         Beam.backendAppVersion = backendAppVersion,

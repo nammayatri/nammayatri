@@ -24,7 +24,9 @@ import qualified SharedLogic.Type
 import Tools.Beam.UtilsTH
 
 data RideT f = RideT
-  { allowedEditLocationAttempts :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+  { acUpgradeCharge :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    acUpgradeOffer :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    allowedEditLocationAttempts :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     allowedEditPickupLocationAttempts :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     assignedServiceTierName :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     backendAppVersion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

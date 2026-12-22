@@ -5,6 +5,7 @@ module API.UI
   )
 where
 
+import qualified API.Action.UI.AcUpgrade as AcUpgrade
 import qualified API.Action.UI.AssetManifest as AssetManifest
 import qualified API.Action.UI.AttractionRecommend as AttractionRecommend
 import qualified API.Action.UI.BBPS as BBPS
@@ -178,6 +179,7 @@ type API =
            :<|> CustomerReferral.API
            :<|> DeletedPerson.API
            :<|> EditLocation.API
+           :<|> AcUpgrade.API
            :<|> SocialLogin.API
            :<|> EstimateBP.API
            :<|> FavouriteDriver.API
@@ -324,6 +326,7 @@ handler =
     :<|> CustomerReferral.handler
     :<|> DeletedPerson.handler
     :<|> EditLocation.handler
+    :<|> AcUpgrade.handler
     :<|> SocialLogin.handler
     :<|> EstimateBP.handler
     :<|> FavouriteDriver.handler

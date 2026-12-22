@@ -565,6 +565,76 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
           orderCreatedAt = Nothing,
           orderUpdatedAt = Nothing
         }
+  OU.AcUpgradeBuildReq OU.DAcUpgradeReq {..} -> do
+    isValueAddNP <- CQVAN.isValueAddNP booking.bapId
+    now <- getCurrentTime
+    let statusCode = case updateType of
+          OU.SOFT_UPDATE -> show EventEnum.SOFT_UPDATE
+          OU.CONFIRM_UPDATE -> show EventEnum.CONFIRM_UPDATE
+        -- The fare preview says how long the request stays valid (rider confirm + driver answer).
+        secondsLeft = max 0 (floor (diffUTCTime bookingUpdateReq.validTill now)) :: Int
+        acUpgradeTags =
+          [ Tag.getFullTagGroup
+              Tag.AC_UPGRADE_DETAILS
+              [Tag.getFullTag Tag.AC_UPGRADE_CHARGE (Just . T.pack $ show acUpgradeCharge)]
+          ]
+    pure $
+      Spec.Order
+        { orderDocuments = Nothing,
+          orderId = Just booking.id.getId,
+          orderItems = Nothing,
+          orderFulfillments =
+            Just
+              [ Spec.Fulfillment
+                  { fulfillmentId = Just rideId,
+                    fulfillmentAgent = Nothing,
+                    fulfillmentCustomer = Nothing,
+                    fulfillmentState =
+                      Just $
+                        Spec.FulfillmentState
+                          { fulfillmentStateDescriptor =
+                              Just $
+                                Spec.Descriptor
+                                  { descriptorLongDesc = Nothing,
+                                    descriptorCode = Just $ show EventEnum.AC_UPGRADE,
+                                    descriptorName = Nothing,
+                                    descriptorShortDesc = Nothing
+                                  }
+                          },
+                    fulfillmentStops = Nothing,
+                    fulfillmentTags = Nothing,
+                    fulfillmentType = Nothing,
+                    fulfillmentVehicle = Nothing
+                  }
+              ],
+          orderBilling = Nothing,
+          orderCancellation = Nothing,
+          orderCancellationTerms = Nothing,
+          orderPayments = Nothing,
+          orderProvider = Nothing,
+          orderQuote =
+            Just $
+              Spec.Quotation
+                { quotationBreakup = Utils.mkQuotationBreakup isValueAddNP fareParams,
+                  quotationPrice =
+                    Just $
+                      Spec.Price
+                        { priceComputedValue = Just $ show bookingUpdateReq.estimatedFare,
+                          priceCurrency = Just (show fareParams.currency),
+                          priceMaximumValue = Nothing,
+                          priceMinimumValue = Nothing,
+                          priceOfferedValue = Nothing,
+                          priceValue = Just $ show bookingUpdateReq.estimatedFare
+                        },
+                  quotationTtl = case updateType of
+                    OU.SOFT_UPDATE -> Just (Utils.computeTtlISO8601 secondsLeft)
+                    OU.CONFIRM_UPDATE -> Nothing
+                },
+          orderTags = Just acUpgradeTags,
+          orderStatus = Just statusCode,
+          orderCreatedAt = Just booking.createdAt,
+          orderUpdatedAt = Just booking.updatedAt
+        }
   OU.AddBaggageBuildReq OU.DAddBaggageReq {..} -> do
     isValueAddNP <- CQVAN.isValueAddNP outerBooking.bapId
     let addBaggageTags =

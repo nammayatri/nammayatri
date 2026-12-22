@@ -135,6 +135,7 @@ updateFareParameters FareParameters {..} id_ = do
       Se.Set BeamFP.rideEditCharge rideEditCharge,
       Se.Set BeamFP.fareRoundOff fareRoundOff,
       Se.Set BeamFP.minimumFareAddition minimumFareAddition,
+      Se.Set BeamFP.acUpgradeCharge acUpgradeCharge,
       Se.Set BeamFP.updatedAt (Just now)
     ]
     [Se.Is BeamFP.id (Se.Eq id_.getId)]
@@ -267,6 +268,7 @@ instance FromTType' BeamFP.FareParameters FareParameters where
                 rideEditCharge = rideEditCharge,
                 fareRoundOff = fareRoundOff,
                 minimumFareAddition = minimumFareAddition,
+                acUpgradeCharge = acUpgradeCharge,
                 bufferedFare = bufferedFare,
                 rideTaxCgst = rideTaxCgst,
                 rideTaxSgst = rideTaxSgst,
@@ -372,6 +374,7 @@ instance ToTType' BeamFP.FareParameters FareParameters where
         BeamFP.rideEditCharge = rideEditCharge,
         BeamFP.fareRoundOff = fareRoundOff,
         BeamFP.minimumFareAddition = minimumFareAddition,
+        BeamFP.acUpgradeCharge = acUpgradeCharge,
         BeamFP.bufferedFare = bufferedFare,
         BeamFP.rideTaxCgst = rideTaxCgst,
         BeamFP.rideTaxSgst = rideTaxSgst,

@@ -4,6 +4,7 @@ imports:
   ServiceTierType: Domain.Types.Common
   BookingUpdateRequestChangeType: Domain.Types.BookingUpdateRequest
   Value: Data.Aeson
+  RideStatus: Domain.Types.Ride
 
 # The charge added to the fare when a rider edits a ride in progress (stops or destination) and the route
 # distance changes: a slab on the distance changed, compared with the distance the driver accepted, gives a
@@ -24,6 +25,36 @@ RideEditChargeConfig:
       percentage: Double
       derive': "Generic, Show, Eq, ToJSON, FromJSON, ToSchema"
 
+    # The AC upgrade rule: a rider on a non-AC tier whose driver's car has AC asks to turn AC on, and pays a fee
+    # once the driver accepts. Kept in its own column, never as a changeTypes value: an old pod decodes an unknown
+    # changeTypes value by falling back to [STOPS], which would start charging stop edits on that row.
+    AcUpgradeChargeType:
+      enum: "FLAT,SLAB"
+      derive: "HttpInstance"
+
+    # A slab covers [minDistanceMeters, maxDistanceMeters) of the distance left to travel; no maxDistanceMeters means no end.
+    AcUpgradeChargeSlab:
+      minDistanceMeters: Int
+      maxDistanceMeters: Maybe Int
+      charge: HighPrecMoney
+      derive': "Generic, Show, Eq, ToJSON, FromJSON, ToSchema"
+
+    AcUpgradeChargeRule:
+      enabled: Bool
+      # Trip categories as shown (e.g. OneWay_OneWayOnDemandDynamicOffer).
+      tripCategories: "[Text]"
+      allowedRideStatuses: "[RideStatus]"
+      chargeType: AcUpgradeChargeType
+      flatCharge: Maybe HighPrecMoney
+      slabs: "[AcUpgradeChargeSlab]"
+      maxCharge: Maybe HighPrecMoney
+      # The highest driverInfo.airConditionScore still counted as working AC.
+      acScoreThreshold: Double
+      maxAttemptsPerRide: Int
+      # How long the driver has to answer; none means the transporter config's editLocTimeThreshold.
+      requestTimeoutSeconds: Maybe Int
+      derive': "Generic, Show, Eq, ToJSON, FromJSON, ToSchema"
+
   fields:
     id: Id RideEditChargeConfig
     merchantId: Id Merchant
@@ -33,20 +64,24 @@ RideEditChargeConfig:
     changeTypes: "[BookingUpdateRequestChangeType]"
     slabs: "[RideEditChargeSlab]"
     maxCharge: Maybe HighPrecMoney
+    acUpgradeCharge: Maybe AcUpgradeChargeRule
     createdAt: UTCTime
     updatedAt: UTCTime
 
   beamType:
     changeTypes: Maybe Value
     slabs: Maybe Value
+    acUpgradeCharge: Maybe Value
 
   fromTType:
     changeTypes: fromMaybe [Domain.Types.BookingUpdateRequest.STOPS] (Kernel.Utils.JSON.valueToMaybe =<< changeTypes)|E
     slabs: fromMaybe [] (Kernel.Utils.JSON.valueToMaybe =<< slabs)|E
+    acUpgradeCharge: Kernel.Utils.JSON.valueToMaybe =<< acUpgradeCharge|E
 
   toTType:
     changeTypes: Just $ Data.Aeson.toJSON changeTypes|E
     slabs: Just $ Data.Aeson.toJSON slabs|E
+    acUpgradeCharge: Data.Aeson.toJSON <$> acUpgradeCharge|E
 
   constraints:
     id: PrimaryKey
@@ -55,6 +90,7 @@ RideEditChargeConfig:
     vehicleServiceTier: character varying (255)
     changeTypes: json
     slabs: json
+    acUpgradeCharge: json
 
   default:
     enabled: "false"

@@ -49,6 +49,7 @@ module Domain.Action.Beckn.OnUpdate
     ParcelImageFileUploadReq (..),
     ChangeServiceTierReq (..),
     AddBaggageReq (..),
+    AcUpgradeUpdateReq (..),
     ValidatedBookingReallocationReq (..),
     ValidatedEstimateRepetitionReq (..),
     ValidatedQuoteRepetitionReq (..),
@@ -70,9 +71,11 @@ module Domain.Action.Beckn.OnUpdate
     ValidatedParcelImageFileUploadReq (..),
     ValidatedChangeServiceTierReq (..),
     ValidatedAddBaggageReq (..),
+    ValidatedAcUpgradeUpdateReq (..),
   )
 where
 
+import qualified BecknV2.OnDemand.Enums as Enums
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, sortOn)
 import qualified Data.Text as Text
@@ -124,6 +127,7 @@ import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
+import SharedLogic.AcUpgradeLock (acUpgradeChargeOnBooking, dropAcUpgradeOnReallocation, withAcUpgradeLock, withoutAcUpgrade)
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.JobScheduler
@@ -191,6 +195,7 @@ data OnUpdateReq
   | OUParcelImageFileUploadReq ParcelImageFileUploadReq
   | OUChangeServiceTierReq ChangeServiceTierReq
   | OUAddBaggageReq AddBaggageReq
+  | OUAcUpgradeUpdateReq AcUpgradeUpdateReq
 
 data ValidatedOnUpdateReq
   = OUValidatedScheduledRideAssignedReq Common.ValidatedRideAssignedReq
@@ -221,6 +226,7 @@ data ValidatedOnUpdateReq
   | OUValidatedParcelImageFileUploadReq ValidatedParcelImageFileUploadReq
   | OUValidatedChangeServiceTierReq ValidatedChangeServiceTierReq
   | OUValidatedAddBaggageReq ValidatedAddBaggageReq
+  | OUValidatedAcUpgradeUpdateReq ValidatedAcUpgradeUpdateReq
 
 data BookingReallocationReq = BookingReallocationReq
   { bppBookingId :: Id DRB.BPPBooking,
@@ -567,6 +573,28 @@ data AddBaggageReq = AddBaggageReq
     transactionId :: Text
   }
 
+-- | The provider's answer to a rider's AC upgrade (the request's id is the message id): the fee and the fare it makes,
+-- as a fare preview, or once the driver accepted ('isConfirmed').
+data AcUpgradeUpdateReq = AcUpgradeUpdateReq
+  { bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
+    isConfirmed :: Bool,
+    fare :: Price,
+    acUpgradeCharge :: HighPrecMoney,
+    fareBreakups :: [Common.DFareBreakup],
+    validTill :: Maybe UTCTime
+  }
+
+data ValidatedAcUpgradeUpdateReq = ValidatedAcUpgradeUpdateReq
+  { bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
+    isConfirmed :: Bool,
+    fare :: Price,
+    acUpgradeCharge :: HighPrecMoney,
+    fareBreakups :: [Common.DFareBreakup],
+    validTill :: Maybe UTCTime,
+    booking :: DRB.Booking,
+    ride :: Maybe DRide.Ride
+  }
+
 data ValidatedAddBaggageReq = ValidatedAddBaggageReq
   { booking :: DRB.Booking,
     numberOfLuggages :: Int,
@@ -722,8 +750,20 @@ onUpdate' = \case
           return $ merchant.scheduleRideBufferTime `addUTCTime` now < booking.startTime
         else return False
     let newQuote = quote{DQuote.id = Id quoteId_, DQuote.createdAt = now, DQuote.updatedAt = now}
-        newBooking = booking{DRB.id = bookingId, DRB.quoteId = Just (Id quoteId_), DRB.status = SRB.CONFIRMED, DRB.isScheduled = newIsScheduled, DRB.bppBookingId = Just newBppBookingId, DRB.startTime = max now booking.startTime, DRB.createdAt = now, DRB.updatedAt = now}
+        newBooking0 = booking{DRB.id = bookingId, DRB.quoteId = Just (Id quoteId_), DRB.status = SRB.CONFIRMED, DRB.isScheduled = newIsScheduled, DRB.bppBookingId = Just newBppBookingId, DRB.startTime = max now booking.startTime, DRB.createdAt = now, DRB.updatedAt = now}
         flowStatus = if newIsScheduled then DPFS.IDLE else DPFS.WAITING_FOR_DRIVER_ASSIGNMENT {bookingId = bookingId, validTill = addUTCTime 180 now, fareProductType = Just $ STB.getFareProductType booking.bookingDetails, tripCategory = booking.tripCategory}
+    -- The provider made the new booking without the AC fee (the new driver's car may have no AC): so does the rider.
+    -- The fee comes off the fare it is part of, so both are read here: an edit saved since the booking was loaded may
+    -- have changed them. Only when the booking is AC, so its fare has the fee in it.
+    mbFareWithoutAc <- withAcUpgradeLock booking.id $ do
+      latestRide <- QRide.findById ride.id <&> fromMaybe ride
+      latestBooking <- QRB.findById booking.id <&> fromMaybe booking
+      if latestBooking.isAirConditioned == Just True
+        then fmap (withoutAcUpgrade latestBooking) <$> acUpgradeChargeOnBooking latestBooking latestRide
+        else pure Nothing
+    let newBooking = case mbFareWithoutAc of
+          Just withoutAc -> newBooking0 {DRB.estimatedFare = withoutAc.estimatedFare, DRB.estimatedTotalFare = withoutAc.estimatedTotalFare, DRB.isAirConditioned = withoutAc.isAirConditioned}
+          Nothing -> newBooking0
     void $ SQQ.createQuote newQuote
     -- make all the booking parties inactive during rellocation
     oldBookingParties <- QBPL.findAllActiveByBookingId booking.id
@@ -800,6 +840,10 @@ onUpdate' = \case
         )
         fareBreakupsBUR
     SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) fareBreakups
+    -- A slab AC fee follows the edit's distance: the ride keeps the fee the new fare lines carry.
+    whenJust ride $ \ride' -> whenJust ride'.acUpgradeCharge $ \_ ->
+      whenJust (find ((== show Enums.AC_UPGRADE_CHARGE) . (.description)) fareBreakups) $ \acLine ->
+        QRide.updateAcUpgradeById ride'.acUpgradeOffer (Just acLine.amount.amount) ride'.id
     estimatedFare <- bookingUpdateRequest.estimatedFare & fromMaybeM (InternalError "Estimated fare not found for bookingUpdateRequestId")
     QRB.updateMultipleById True estimatedFare estimatedFare (convertHighPrecMetersToDistance bookingUpdateRequest.distanceUnit <$> bookingUpdateRequest.estimatedDistance) bookingUpdateRequest.bookingId
     whenJust finalDiscountAmount $ \finalDiscount -> QBUR.updateDiscountAmountById (mfilter (> 0) (Just finalDiscount)) bookingUpdateRequest.id
@@ -827,19 +871,24 @@ onUpdate' = \case
     mbRide <- QRide.findActiveByRBId booking.id
     whenJust mbRide $ \ride -> QRide.updateTalkedWithDriver (Just True) ride.id
   OUValidatedEditDestError ValidatedEditDestErrorReq {..} -> do
+    let isAcUpgrade = bookingUpdateReqDetails.changeType == Just DBUR.AC_UPGRADE
+    -- A refusal that holds for the rest of the ride (e.g. no attempts left, or a slab fee once the ride started): the
+    -- ride stops offering AC, so the rider isn't shown an option that can only be refused.
+    when (isAcUpgrade && errorCode `elem` finalAcRefusals) $
+      whenJust ride $ \ride' -> QRide.updateAcUpgradeById Nothing ride'.acUpgradeCharge ride'.id
     if bookingUpdateReqDetails.status == DBUR.SOFT
       then do
         mbPerson <- runInReplica $ QPerson.findById booking.riderId
-        (title, body) <- maybe (pure (errorCode, errorMessage)) (\person -> Notify.editDestErrorContent person errorCode errorMessage) mbPerson
+        (title, body) <- maybe (pure (errorCode, errorMessage)) (\person -> Notify.editDestErrorContent isAcUpgrade person errorCode errorMessage) mbPerson
         QBUR.updateErrorObjById (Just DBUR.ErrorObj {errorCode = title, errorMessage = body}) bookingUpdateReqId
       else do
         -- The driver's answer after the rider confirmed: keep it on the request so the app can read it
         -- without depending on the push below.
         mbPerson <- runInReplica $ QPerson.findById booking.riderId
-        (title, body) <- maybe (pure (errorCode, errorMessage)) (\person -> Notify.editDestErrorContent person errorCode errorMessage) mbPerson
+        (title, body) <- maybe (pure (errorCode, errorMessage)) (\person -> Notify.editDestErrorContent isAcUpgrade person errorCode errorMessage) mbPerson
         QBUR.updateErrorObjById (Just DBUR.ErrorObj {errorCode = title, errorMessage = body}) bookingUpdateReqId
         QBUR.updateBppStatusById (Just $ bppStatusFromEditDestError errorCode) bookingUpdateReqId
-        Notify.notifyOnTripUpdate booking ride (Just (errorCode, errorMessage))
+        Notify.notifyOnTripUpdate booking ride (Just (isAcUpgrade, errorCode, errorMessage))
   OUValidatedDestinationReachedReq ValidatedDestinationReachedReq {..} -> do
     QRide.updateDestinationReachedAt (Just destinationReachedTime) ride.id
     whenJust mbReturnOtp $ \otp -> QRide.updateReturnOtp (Just otp) ride.id
@@ -916,6 +965,46 @@ onUpdate' = \case
       newBreakups <- traverse (Common.buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) fareBreakups
       SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) newBreakups
     Notify.notifyOnServiceTierChange booking newVehicleServiceTier mbServiceTierName
+  OUValidatedAcUpgradeUpdateReq ValidatedAcUpgradeUpdateReq {..} ->
+    withAcUpgradeLock booking.id $ do
+      -- Read again under the lock: a reallocation, the app's "unanswered" mark or a repeat of this callback may have
+      -- come in since it was checked. A repeat is acknowledged and changes nothing.
+      current <- QBUR.findById bookingUpdateRequestId >>= fromMaybeM (InternalError $ "BookingUpdateRequest not found with Id:-" <> bookingUpdateRequestId.getId)
+      currentRide <- QRide.findActiveByRBId booking.id
+      -- The ride it was checked for is still the booking's active ride: after a reallocation the booking may have no
+      -- active ride, and a late callback must not apply to it.
+      let sameRide = isJust currentRide && ((.id) <$> currentRide) == ((.id) <$> ride)
+          stillOpen
+            | isConfirmed = current.status `elem` [DBUR.CONFIRM, DBUR.SOFT] && current.bppStatus `notElem` [Just DBUR.DRIVER_ACCEPTED, Just DBUR.DRIVER_REJECTED]
+            | otherwise = current.status == DBUR.SOFT
+      if not (sameRide && stillOpen)
+        then logInfo $ "AC upgrade update for " <> bookingUpdateRequestId.getId <> " skipped: already applied, or the ride changed"
+        else
+          if not isConfirmed
+            then do
+              -- The fare preview: the app shows the fee and the new fare from the request before the rider confirms.
+              breakups <- traverse (Common.buildFareBreakupV2 bookingUpdateRequestId.getId DFareBreakup.BOOKING_UPDATE_REQUEST) fareBreakups
+              SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) breakups
+              QBUR.updateMultipleById Nothing Nothing (Just fare.amount) Nothing Nothing Nothing Nothing bookingUpdateRequestId
+              QBUR.updateAcUpgradeChargeById (Just acUpgradeCharge) bookingUpdateRequestId
+              whenJust validTill $ \validTill' -> QBUR.updateValidTillById (Just validTill') bookingUpdateRequestId
+            else do
+              -- The driver accepted: the booking takes the provider's fare and fare lines (the AC fee among them) and is AC
+              -- from now on; the ride keeps the fee and no longer offers the upgrade.
+              unless (null fareBreakups) $ do
+                newBreakups <- traverse (Common.buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) fareBreakups
+                SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) newBreakups
+              QEBooking.updateAcUpgradeFare booking.id fare.amount True
+              whenJust ride $ \ride' -> QRide.updateAcUpgradeById Nothing (Just acUpgradeCharge) ride'.id
+              QBUR.updateAcUpgradeChargeById (Just acUpgradeCharge) bookingUpdateRequestId
+              when (current.status == DBUR.SOFT) $ QBUR.updateStatusById DBUR.CONFIRM bookingUpdateRequestId
+              -- An accept that came just after the app marked the request unanswered.
+              QBUR.updateErrorObjById Nothing bookingUpdateRequestId
+              -- Last: once it is saved, a repeat of this callback is skipped, so a write that failed before it is retried.
+              QBUR.updateBppStatusById (Just DBUR.DRIVER_ACCEPTED) bookingUpdateRequestId
+              -- The accept is saved: a failed push (e.g. no push row for the city) must not fail the callback, or the
+              -- provider would take it for an accept that never arrived.
+              void . withTryCatch "acUpgrade:notifyOnTripUpdate" $ Notify.notifyOnTripUpdate booking ride Nothing
   OUValidatedAddBaggageReq ValidatedAddBaggageReq {..} -> do
     logInfo $ "Add baggage confirmed for booking: " <> booking.id.getId <> " to count: " <> show numberOfLuggages <> ", newFare: " <> show newEstimatedFare
     whenJust newEstimatedFare $ \fare ->
@@ -956,6 +1045,7 @@ validatedBooking = \case
   OUValidatedParcelImageFileUploadReq req -> req.booking
   OUValidatedChangeServiceTierReq req -> req.booking
   OUValidatedAddBaggageReq req -> req.booking
+  OUValidatedAcUpgradeUpdateReq req -> req.booking
 
 -- | The driver left the run's booking; the booking waits for the next driver (the BPP searches again on the same
 -- booking). For a shared-route run, every seat.
@@ -973,7 +1063,26 @@ bookingReallocated booking ride reallocationSource = do
   SharedCancel.releaseCancellationLock booking.transactionId
   -- the booking is reused: the departed ride's fare goes back, the booking's deposit stays
   Charge.unwind booking
+  void $ dropAcUpgradeOnReallocation booking ride
   Notify.notifyOnBookingReallocated booking
+
+-- | AC refusals that hold for the rest of the ride; the others (a pending request, a declined or unanswered ask, an
+-- expired price, a new driver) leave the offer up.
+finalAcRefusals :: [Text]
+finalAcRefusals =
+  map
+    show
+    [ Enums.NOT_ENABLED,
+      Enums.TIER_ALREADY_AC_OR_UNKNOWN,
+      Enums.TRIP_NOT_SUPPORTED,
+      Enums.RIDE_STATUS_NOT_ALLOWED,
+      Enums.VEHICLE_HAS_NO_AC,
+      Enums.AC_RESTRICTED,
+      Enums.DRIVER_APP_NOT_SUPPORTED,
+      Enums.NO_ATTEMPTS_LEFT,
+      Enums.PAYMENT_NOT_SUPPORTED,
+      Enums.MULTIMODAL_NOT_SUPPORTED
+    ]
 
 -- | What a callback does on a shared-route run: the seats it concerns, and what the run owes once they have it; or
 -- nobody, with the reason (the run's stops, and everything about a single ride's destination, are followed through the
@@ -1193,6 +1302,26 @@ validateRequest = \case
   OUChangeServiceTierReq ChangeServiceTierReq {..} -> do
     booking <- runInReplica $ QRB.findByBPPBookingId bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> bppBookingId.getId)
     return $ OUValidatedChangeServiceTierReq ValidatedChangeServiceTierReq {..}
+  OUAcUpgradeUpdateReq AcUpgradeUpdateReq {..} -> do
+    -- Not from a replica: the checks below need the request's latest status.
+    bookingUpdateRequest <- QBUR.findById bookingUpdateRequestId >>= fromMaybeM (InternalError $ "BookingUpdateRequest not found with Id:-" <> bookingUpdateRequestId.getId)
+    unless (bookingUpdateRequest.changeType == Just DBUR.AC_UPGRADE) $ throwError (InvalidRequest $ "BookingUpdateRequest " <> bookingUpdateRequestId.getId <> " is not an AC upgrade")
+    booking <- QRB.findById bookingUpdateRequest.bookingId >>= fromMaybeM (BookingDoesNotExist bookingUpdateRequest.bookingId.getId)
+    when (booking.status == DRB.COMPLETED || booking.status == DRB.CANCELLED) $ throwError $ RideInvalidStatus "Can't upgrade a completed or cancelled booking to AC."
+    ride <- QRide.findActiveByRBId booking.id
+    -- A late callback must not undo what came after it: a preview only while the request is unconfirmed, an accept
+    -- only for a confirmed request the driver didn't decline (the app's own "unanswered" mark gives way to a real
+    -- accept, and a repeated accept is acknowledged and skipped when applied), and neither for a request made before
+    -- the ride's current driver was assigned.
+    let declined = bookingUpdateRequest.bppStatus == Just DBUR.DRIVER_REJECTED
+        -- The rider's confirm call may have failed after the provider got it, putting the request back in preview.
+        sentOrPreview = bookingUpdateRequest.status `elem` [DBUR.CONFIRM, DBUR.SOFT]
+        stale
+          | isConfirmed = not sentOrPreview || declined
+          | otherwise = bookingUpdateRequest.status /= DBUR.SOFT
+        predatesRide = maybe False (\r -> bookingUpdateRequest.createdAt < r.createdAt) ride
+    when (stale || predatesRide) $ throwError (InvalidRequest $ "AC upgrade update for " <> bookingUpdateRequestId.getId <> " is out of date")
+    return $ OUValidatedAcUpgradeUpdateReq ValidatedAcUpgradeUpdateReq {..}
   OUAddBaggageReq AddBaggageReq {..} -> do
     booking <- runInReplica $ QRB.findByBPPBookingId bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> bppBookingId.getId)
     return $ OUValidatedAddBaggageReq ValidatedAddBaggageReq {..}
@@ -1280,6 +1409,8 @@ bppStatusFromEditDestError :: Text -> DBUR.BookingUpdateRequestBppStatus
 bppStatusFromEditDestError = \case
   "DECLINED_BY_DRIVER" -> DBUR.DRIVER_REJECTED
   "UNANSWERED_BY_DRIVER" -> DBUR.DRIVER_UNANSWERED
+  "AC_DECLINED_BY_DRIVER" -> DBUR.DRIVER_REJECTED
+  "AC_UNANSWERED_BY_DRIVER" -> DBUR.DRIVER_UNANSWERED
   _ -> DBUR.NOT_POSSIBLE
 
 applyStopsUpdated :: DRB.Booking -> DRide.Ride -> Int -> [UpdatedStop] -> Flow ()

@@ -60,6 +60,7 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
           govtChargesLabel <- UIInvoice.govtChargesTitle merchant booking
           rideEditChargeLabel <- UIInvoice.rideEditChargeTitle mbLanguage booking
           fareRoundOffLabel <- UIInvoice.fareRoundOffTitle mbLanguage booking
+          acUpgradeChargeLabel <- UIInvoice.acUpgradeChargeTitle mbLanguage booking
           let breakupItems =
                 [ ("BASE_FARE", "Base Fare"),
                   ("CUSTOMER_SELECTED_FARE", "Customer Selected Fare"),
@@ -89,7 +90,8 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                   ("RETURN_FEE", "Return Fee"),
                   ("BOOTH_CHARGE", "Booth Charge"),
                   ("SCHEDULING_CHARGE", "Scheduling Charge"),
-                  (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
+                  (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel),
+                  (show Enums.AC_UPGRADE_CHARGE, acUpgradeChargeLabel)
                 ]
                   <> UIInvoice.taxBreakupItems govtChargesLabel
                   <> [(show Enums.FARE_ROUND_OFF, fareRoundOffLabel)]

@@ -4,6 +4,7 @@ module SharedLogic.EditLocationThrottle
     decEditLocConfirmAttempts,
     decEditPickupAttempts,
     clearBookingEditAttempts,
+    decAcUpgradeAsks,
   )
 where
 
@@ -26,13 +27,19 @@ editLocAttemptsKey, editPickupAttemptsKey :: Id DB.Booking -> Text
 editLocAttemptsKey b = "BAP:BookingEditLocAttempts:" <> b.getId
 editPickupAttemptsKey b = "BAP:BookingEditPickupAttempts:" <> b.getId
 
-locConfirmField, locSoftField :: Text
+locConfirmField, locSoftField, acAskField :: Text
 locConfirmField = "location:CONFIRM"
 locSoftField = "location:SOFT"
+acAskField = "acUpgrade:ASK"
 
-locSoftLimit, locTtl, pickupTtl :: Int
+locSoftLimit, acAskLimit, locTtl, pickupTtl :: Int
 locSoftLimit = 10
+
+-- | AC asks (fare previews) per booking, the same as edit previews: each adds a request and fare rows on both sides.
+acAskLimit = 10
+
 locTtl = 3 * 60 * 60
+
 pickupTtl = 60 * 60
 
 readLocField ::
@@ -48,7 +55,8 @@ readLocField bookingId field consumedBy initialBudget = do
     Just v -> pure v
     Nothing -> do
       burs <- B.runInReplica $ QBUR.findAllByBookingId bookingId
-      let r = max 0 (initialBudget - length (filter consumedBy burs))
+      -- AC requests have their own limit: they don't use up the rider's edits.
+      let r = max 0 (initialBudget - length (filter (\b -> b.changeType /= Just DBUR.AC_UPGRADE && consumedBy b) burs))
       Hedis.hSetExp (editLocAttemptsKey bookingId) field r locTtl
       pure r
 
@@ -80,6 +88,18 @@ decEditPickupAttempts bookingId threshold = do
       pure r
   when (remaining <= 0) $ throwError EditLocationAttemptsExhausted
   Hedis.setExp (editPickupAttemptsKey bookingId) (remaining - 1) pickupTtl
+
+-- | Counts an AC ask, confirmed or not, and refuses one past the limit. AC asks don't use up the rider's edits.
+decAcUpgradeAsks :: ThrottleFlow m r => Id DB.Booking -> m ()
+decAcUpgradeAsks bookingId = do
+  mbVal <- Hedis.hGet (editLocAttemptsKey bookingId) acAskField
+  remaining <- case mbVal of
+    Just v -> pure v
+    Nothing -> do
+      burs <- B.runInReplica $ QBUR.findAllByBookingId bookingId
+      pure $ max 0 (acAskLimit - length (filter (\b -> b.changeType == Just DBUR.AC_UPGRADE) burs))
+  when (remaining <= 0) $ throwError AcUpgradeTooManyAsks
+  Hedis.hSetExp (editLocAttemptsKey bookingId) acAskField (remaining - 1) locTtl
 
 clearBookingEditAttempts :: HedisFlow m env => Id DB.Booking -> m ()
 clearBookingEditAttempts bookingId = do

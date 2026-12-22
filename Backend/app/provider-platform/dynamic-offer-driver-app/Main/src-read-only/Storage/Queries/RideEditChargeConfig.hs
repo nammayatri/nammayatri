@@ -37,7 +37,8 @@ updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Type
 updateByPrimaryKey (Domain.Types.RideEditChargeConfig.RideEditChargeConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.changeTypes (Just $ Data.Aeson.toJSON changeTypes),
+    [ Se.Set Beam.acUpgradeCharge (Data.Aeson.toJSON <$> acUpgradeCharge),
+      Se.Set Beam.changeTypes (Just $ Data.Aeson.toJSON changeTypes),
       Se.Set Beam.enabled enabled,
       Se.Set Beam.maxCharge maxCharge,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
@@ -53,7 +54,8 @@ instance FromTType' Beam.RideEditChargeConfig Domain.Types.RideEditChargeConfig.
     pure $
       Just
         Domain.Types.RideEditChargeConfig.RideEditChargeConfig
-          { changeTypes = fromMaybe [Domain.Types.BookingUpdateRequest.STOPS] (Kernel.Utils.JSON.valueToMaybe =<< changeTypes),
+          { acUpgradeCharge = Kernel.Utils.JSON.valueToMaybe =<< acUpgradeCharge,
+            changeTypes = fromMaybe [Domain.Types.BookingUpdateRequest.STOPS] (Kernel.Utils.JSON.valueToMaybe =<< changeTypes),
             createdAt = createdAt,
             enabled = enabled,
             id = Kernel.Types.Id.Id id,
@@ -68,7 +70,8 @@ instance FromTType' Beam.RideEditChargeConfig Domain.Types.RideEditChargeConfig.
 instance ToTType' Beam.RideEditChargeConfig Domain.Types.RideEditChargeConfig.RideEditChargeConfig where
   toTType' (Domain.Types.RideEditChargeConfig.RideEditChargeConfig {..}) = do
     Beam.RideEditChargeConfigT
-      { Beam.changeTypes = Just $ Data.Aeson.toJSON changeTypes,
+      { Beam.acUpgradeCharge = Data.Aeson.toJSON <$> acUpgradeCharge,
+        Beam.changeTypes = Just $ Data.Aeson.toJSON changeTypes,
         Beam.createdAt = createdAt,
         Beam.enabled = enabled,
         Beam.id = Kernel.Types.Id.getId id,

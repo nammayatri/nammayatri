@@ -295,6 +295,7 @@ computeAirportPerKmFare merchantId merchantOpCityId gateLatLong pickupGateId cal
               addOnCharges = Nothing,
               negotiatedFareDelta = Nothing,
               rideEditCharge = Nothing,
+              acUpgradeCharge = Nothing,
               nightShiftCharge = Nothing,
               estimatedCongestionCharge = Nothing,
               isScheduled = False,

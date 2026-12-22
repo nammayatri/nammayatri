@@ -141,6 +141,8 @@ data RideAssignedInfo = RideAssignedInfo
     isTierUpgrade :: Bool,
     assignedServiceTierName :: Maybe Text,
     betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | The fee the driver's BPP offers for an AC upgrade on this ride (Nothing: not offered).
+    offeredAcUpgradeCharge :: Maybe HighPrecMoney,
     driverCallIdentity :: Maybe Text,
     bppInvoiceProviderInfo :: BPPInvoiceProviderInfo
   }

@@ -834,6 +834,7 @@ types:
     - rideEditChargeWithCurrency: Maybe PriceAPIEntity
     - fareRoundOffWithCurrency: Maybe PriceItemAPIEntity
     - minimumFareAdditionWithCurrency: Maybe PriceAPIEntity
+    - acUpgradeChargeWithCurrency: Maybe PriceAPIEntity
     - cardChargeWithCurrency: Maybe PriceAPIEntity
     - paymentProcessingFeeWithCurrency: Maybe PriceAPIEntity
     - paymentProcessingFeeTaxWithCurrency: Maybe PriceAPIEntity

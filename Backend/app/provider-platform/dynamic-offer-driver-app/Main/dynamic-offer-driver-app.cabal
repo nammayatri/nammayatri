@@ -620,6 +620,8 @@ library
       Lib.LocationUpdates
       Lib.Schema
       SharedLogic.ActiveDriversList
+      SharedLogic.AcUpgrade
+      SharedLogic.AcUpgradeFlow
       SharedLogic.AddOn
       SharedLogic.AirportEntryFee
       SharedLogic.Allocator
@@ -2797,6 +2799,7 @@ test-suite driver-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      AcUpgradeTests
       ClientFeaturesTests
       CollectPaymentTests
       EmergencyContactAddedTests

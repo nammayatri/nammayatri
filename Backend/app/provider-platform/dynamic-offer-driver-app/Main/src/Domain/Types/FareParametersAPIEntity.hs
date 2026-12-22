@@ -78,6 +78,7 @@ data FareParametersAPIEntity = FareParametersAPIEntity
     rideEditCharge :: Maybe HighPrecMoneyItem,
     fareRoundOff :: Maybe HighPrecMoneyItem,
     minimumFareAddition :: Maybe HighPrecMoneyItem,
+    acUpgradeCharge :: Maybe HighPrecMoneyItem,
     rideTaxCgst :: Maybe HighPrecMoneyItem,
     rideTaxSgst :: Maybe HighPrecMoneyItem,
     rideTaxIgst :: Maybe HighPrecMoneyItem,

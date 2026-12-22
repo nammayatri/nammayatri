@@ -33,6 +33,9 @@ data ClientFeature
   | -- | Shows a shared-route run among the scheduled requests (the Requests tab), so the list includes the runs
     -- an app that can't show one would otherwise get.
     SHARED_ROUTE_REQUESTS
+  | -- | Shows a rider's AC upgrade request (the AC_UPGRADE_REQUEST overlay) and answers it, so a rider may ask
+    -- this driver to turn the AC on for a fee.
+    AC_UPGRADE
   deriving stock (Show, Eq, Ord, Enum, Bounded)
 
 -- | The names in an @x-client-features@ header value, trimmed and without empty or repeated ones.
