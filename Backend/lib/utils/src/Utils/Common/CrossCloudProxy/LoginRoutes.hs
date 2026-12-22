@@ -29,20 +29,30 @@ module Utils.Common.CrossCloudProxy.LoginRoutes
     readUnverifiedIdToken,
     appSecretCodeOf,
     cloudOfAuthId,
+    cloudOfShortId,
+    cloudOfAnyId,
+    WebhookIdSource (..),
+    WebhookResolve (..),
+    WebhookCloudRule (..),
+    webhookIdOf,
+    webhookForwarderConfigId,
     cloudBaseUrlsFrom,
     firstCompleteOwner,
   )
 where
 
 import qualified Data.Aeson as A
+import qualified Data.Aeson.Key as AKey
+import qualified Data.Aeson.KeyMap as AKM
 import qualified Data.Aeson.Types as A
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.List as L
 import qualified Data.Map as Map
+import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TE
 import Kernel.Prelude
-import Kernel.Types.CloudTag (cloudCodeOfId)
+import Kernel.Types.CloudTag (cloudCodeOfId, cloudCodeOfShortId)
 import Kernel.Types.Version (CloudType (..), cloudTypeFromCode)
 import qualified Network.HTTP.Types as HttpTypes
 import qualified Network.Wai as Wai
@@ -171,9 +181,65 @@ readUnverifiedIdToken idToken = do
 appSecretCodeOf :: LBS.ByteString -> Maybe Text
 appSecretCodeOf getTokenBody = A.decode getTokenBody >>= A.parseMaybe (A.withObject "GetTokenReq" (A..: "appSecretCode"))
 
+cloudOfShortId :: Text -> Maybe CloudType
+cloudOfShortId shortId = cloudCodeOfShortId (dropGatewayPrefix "P-" (dropGatewayPrefix "test-" shortId)) >>= cloudTypeFromCode
+  where
+    dropGatewayPrefix prefix t = fromMaybe t (T.stripPrefix prefix t)
+
 -- | The cloud that created an id, from its cloud tag; 'Nothing' for an untagged id.
 cloudOfAuthId :: Text -> Maybe CloudType
 cloudOfAuthId authId = cloudCodeOfId authId >>= cloudTypeFromCode
+
+cloudOfAnyId :: Text -> Maybe CloudType
+cloudOfAnyId anyId = case cloudOfAuthId anyId of
+  Just cloud -> Just cloud
+  Nothing -> cloudOfShortId anyId
+
+-- | Where a webhook carries the identifier of the thing it is about.
+data WebhookIdSource
+  = FromBodyField [Text]
+  | FromQueryParam Text
+  | FromHeader Text
+  | NoIdentifier
+  deriving (Eq, Show)
+
+-- | How that identifier names the cloud that holds the thing: its own cloud tag, or
+-- a lookup of the thing (by the name the app registers) that returns the cloud it lives in.
+data WebhookResolve
+  = TaggedAny
+  | TaggedId
+  | -- | A short id whose last character is the cloud digit (ids from @generateShortId@)
+    TaggedShortId
+  | LookupEntity Text
+  | FixedCloud CloudType
+  deriving (Eq, Show)
+
+-- | Where a webhook's identifier is and how it names the cloud. The webhook is handled on
+-- that cloud, whichever cloud it arrived on.
+data WebhookCloudRule = WebhookCloudRule
+  { webhookIdSource :: WebhookIdSource,
+    webhookResolve :: WebhookResolve
+  }
+  deriving (Eq, Show)
+
+webhookIdOf :: WebhookIdSource -> Wai.Request -> Maybe A.Value -> Maybe Text
+webhookIdOf source req mbBody = case source of
+  FromBodyField path -> mbBody >>= digString path
+  FromQueryParam name -> case lookup (TE.encodeUtf8 name) (Wai.queryString req) of
+    Just (Just value) -> Just (TE.decodeUtf8With TE.lenientDecode value)
+    _ -> Nothing
+  FromHeader name -> TE.decodeUtf8With TE.lenientDecode <$> L.lookup (fromString (T.unpack name)) (Wai.requestHeaders req)
+  NoIdentifier -> Nothing
+  where
+    digString [] = \case
+      A.String text -> Just text
+      _ -> Nothing
+    digString (key : rest) = \case
+      A.Object obj -> AKM.lookup (AKey.fromText key) obj >>= digString rest
+      _ -> Nothing
+
+webhookForwarderConfigId :: Text
+webhookForwarderConfigId = "cross_cloud_webhook_forwarder"
 
 -- | Each cloud's URL, from the Cloud Switch rows (cities, then merchants). First complete row wins.
 cloudBaseUrlsFrom :: [(Maybe CloudType, Maybe BaseUrl)] -> [(CloudType, BaseUrl)]

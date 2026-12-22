@@ -14,6 +14,7 @@
 
 module App.CrossCloudProxy (crossCloudProxy) where
 
+import qualified API as DriverAPI
 import qualified API.UI as UI
 import qualified AppAttestation.KeyRegistry as Attestation
 import qualified Data.Aeson as A
@@ -45,7 +46,7 @@ import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 crossCloudProxy :: Http.Manager -> CCP.ForwardSigning -> Env -> Wai.Middleware
 crossCloudProxy manager forwardSigning env =
   case env.appEnv.cloudType of
-    Just podCloud | podCloud /= UNAVAILABLE -> CCP.crossCloudProxyMiddleware env.flowRuntime env.appEnv podCloud [UI.uiApiPrefix] manager forwardSigning resolveOwner (CCP.AuthRouting loadLoginRoutingConfig resolveAuthOwner resolveCloudOwner loadForwarderConfig)
+    Just podCloud | podCloud /= UNAVAILABLE -> CCP.crossCloudProxyMiddleware env.flowRuntime env.appEnv podCloud [UI.uiApiPrefix] manager forwardSigning resolveOwner (CCP.AuthRouting loadLoginRoutingConfig resolveAuthOwner resolveCloudOwner loadForwarderConfig loadWebhookForwarderConfig (CCP.cloudRuleFor DriverAPI.driverOfferAPI) resolveEntityCloud)
     _ -> identity
 
 resolveOwner :: Text -> Flow (Maybe (CloudType, BaseUrl))
@@ -112,6 +113,16 @@ ownerOfCity merchantId mocId =
       [ maybe (Nothing, Nothing) (\(moc :: DMOC.MerchantOperatingCity) -> (moc.cloudType, moc.cloudBaseUrl)) <$> CQMOC.findById mocId,
         maybe (Nothing, Nothing) (\(merchant :: DM.Merchant) -> (merchant.cloudType, merchant.cloudBaseUrl)) <$> CQM.findById merchantId
       ]
+
+-- | Webhook switch, cached 30s. A missing row = webhooks are handled where they arrive.
+loadWebhookForwarderConfig :: Flow (Maybe Text)
+loadWebhookForwarderConfig =
+  IM.withInMemCache [CQMOC.crossCloudProxyCacheKeyPrefix, CCP.webhookForwarderConfigId] 30 $
+    QSC.findById CCP.webhookForwarderConfigId
+
+-- | The cloud a named kind of thing lives in.
+resolveEntityCloud :: Text -> Text -> Flow (Maybe CloudType)
+resolveEntityCloud _entityKind _entityId = pure Nothing
 
 -- | This app's URL on a cloud, for @verify@ / @resend@ / @get-token@.
 resolveCloudOwner :: CloudType -> Flow (Maybe (CloudType, BaseUrl))
