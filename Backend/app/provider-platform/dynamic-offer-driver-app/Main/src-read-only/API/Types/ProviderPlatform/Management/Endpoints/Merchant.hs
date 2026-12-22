@@ -629,6 +629,8 @@ data MerchantCommonConfigRes = MerchantCommonConfigRes
     manualTollChargeConfig :: Kernel.Prelude.Maybe ManualTollChargeConfigItem,
     currency :: Kernel.Prelude.Maybe Kernel.Types.Common.Currency,
     timeDiffFromUtc :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
+    showGrossFares :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enableFleetOperatorDashboardAnalytics :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }

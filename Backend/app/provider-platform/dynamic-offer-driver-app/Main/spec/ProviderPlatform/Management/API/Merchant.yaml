@@ -852,6 +852,8 @@ types:
     - manualTollChargeConfig: Maybe ManualTollChargeConfigItem
     - currency: Maybe Currency
     - timeDiffFromUtc: Maybe Seconds
+    - showGrossFares: Maybe Bool
+    - enableFleetOperatorDashboardAnalytics: Maybe Bool
     - createdAt: UTCTime
     - updatedAt: UTCTime
   MerchantCommonConfigUpdateReq:
