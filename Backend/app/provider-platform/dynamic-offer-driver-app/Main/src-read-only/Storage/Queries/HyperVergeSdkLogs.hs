@@ -31,7 +31,10 @@ findAllByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kern
 findAllByDriverIdAndDocType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentType -> m [Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs])))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentType ->
+  m [Domain.Types.HyperVergeSdkLogs.HyperVergeSdkLogs]
 findAllByDriverIdAndDocType limit offset driverId docType = do
   findAllWithOptionsKV
     [ Se.And
@@ -46,7 +49,9 @@ findAllByDriverIdAndDocType limit offset driverId docType = do
 updateMerchantIdAndCityIdByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
 updateMerchantIdAndCityIdByDriverId merchantId merchantOperatingCityId driverId = do
   _now <- getCurrentTime
   updateWithKV

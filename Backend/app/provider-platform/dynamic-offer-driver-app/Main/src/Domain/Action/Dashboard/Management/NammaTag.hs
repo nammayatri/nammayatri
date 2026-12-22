@@ -97,6 +97,7 @@ import qualified Domain.Types.MerchantPushNotification as DTPN
 import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.Overlay as DTOVL
 import qualified Domain.Types.PayoutConfig as DTP
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.ReminderConfig as DRMC
 import qualified Domain.Types.RideEditChargeConfig as DRECC
 import qualified Domain.Types.RideFeedbackConfig as DRFCfg
@@ -106,6 +107,7 @@ import qualified Domain.Types.Translations as DTTR
 import qualified Domain.Types.TransporterConfig as DTT
 import Domain.Types.UiDriverConfig (UiDriverConfig (..))
 import qualified Domain.Types.UiDriverConfig as DTDC
+import qualified Domain.Types.VehicleCategory as DVehCat
 import qualified Domain.Types.Yudhishthira
 import qualified Environment
 import EulerHS.Prelude hiding (id)
@@ -170,6 +172,7 @@ import qualified SharedLogic.RideFeedback.Context as SRFC
 import qualified SharedLogic.RideFeedback.Selection as SRFS
 import qualified SharedLogic.RideFeedback.Validation as SRFV
 import Storage.Beam.SchedulerJob ()
+import qualified Storage.CachedQueries.DocumentVerificationConfig as CQDVC
 import qualified Storage.CachedQueries.DriverBlockReason as CQDBR
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CQMPN
@@ -182,7 +185,7 @@ import Storage.ConfigPilot.Config.DriverPoolConfig (DriverPoolConfigDimensions (
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.FinanceAccountConfig (FinanceAccountConfigDimensions (..))
 import qualified Storage.ConfigPilot.Config.FinanceAccountConfig as FACC
-import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
+import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..), fleetConfigsLiveInDvc)
 import Storage.ConfigPilot.Config.GoHomeConfig (GoHomeConfigDimensions (..))
 import Storage.ConfigPilot.Config.IssueConfig (IssueConfigDimensions (..))
 import Storage.ConfigPilot.Config.LeaderBoardConfigs (LeaderBoardConfigsDimensions (..))
@@ -672,7 +675,7 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
   when resp.isRuleUpdated $ case req.domain of
     LYT.DRIVER_CONFIG cfgType -> do
       TDL.deleteConfigHashKey (cast merchantOpCityId) req.domain
-      invalidateConfigInMem (TC.toCacheConfigType cfgType)
+      TC.invalidateConfigCaches cfgType
       logDebug $ "CP Log: Cleared Cache for " <> show cfgType
     _ -> pure ()
   pure resp
@@ -768,7 +771,7 @@ postNammaTagAppDynamicLogicUpsertLogicRollout merchantShortId opCity rolloutReq 
   forM_ rolloutReq $ \rolloutObj -> case rolloutObj.domain of
     LYT.DRIVER_CONFIG cfgType -> do
       TDL.deleteConfigHashKey (cast merchantOpCityId) rolloutObj.domain
-      invalidateConfigInMem (TC.toCacheConfigType cfgType)
+      TC.invalidateConfigCaches cfgType
       IM.refreshInMem (CADLR.experimentRunningInMemInfix (cast merchantOpCityId) rolloutObj.domain)
       logDebug $ "CP Log: Cleared Cache for " <> show cfgType
     _ -> pure ()
@@ -1147,7 +1150,7 @@ postNammaTagConfigPilotActionChange _merchantShortId _opCity req = do
   case domain of
     LYT.DRIVER_CONFIG cfgType -> do
       TDL.deleteConfigHashKey (cast merchantOpCityId) domain
-      invalidateConfigInMem (TC.toCacheConfigType cfgType)
+      TC.invalidateConfigCaches cfgType
       logDebug $ "CP Log: Cleared Cache for " <> show cfgType
     _ -> pure ()
   pure result
@@ -1210,7 +1213,7 @@ postNammaTagConfigPilotGetConfigWithDimensions _merchantShortId _opCity configTy
       cfg <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = mocId}) Nothing
       pure LYT.TableDataResp {configs = map A.toJSON (maybeToList cfg)}
     LYT.DocumentVerificationConfig -> do
-      cfgs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims, vehicleCategory = dimLookup "vehicleCategory" dims, onboardingType = dimLookup "onboardingType" dims}) (Just (SQDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId))
+      cfgs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims, vehicleCategory = dimLookup "vehicleCategory" dims, onboardingType = dimLookup "onboardingType" dims, role = dimLookup "role" dims}) Nothing
       pure LYT.TableDataResp {configs = map A.toJSON cfgs}
     LYT.GoHomeConfig -> do
       cfg <- getConfig (GoHomeConfigDimensions {merchantOperatingCityId = mocId}) Nothing
@@ -1351,10 +1354,14 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       SQMSUC.create cfg
       invalidateConfigInMem LYT.MerchantServiceUsageConfigDriver
     LYT.DocumentVerificationConfig -> do
-      cfg :: DDVC.DocumentVerificationConfig <- parseConfigData req.configData
+      cfg :: DDVC.DocumentVerificationConfig <- parseConfigData (withDefaultRole req.configData)
+      when (cfg.role /= DP.DRIVER && not (DFO.isFleetOnboardingType cfg.onboardingType)) $
+        throwError $ InvalidRequest "A non-DRIVER role needs a FleetOnboarding onboardingType"
+      when (cfg.role /= DP.DRIVER && cfg.vehicleCategory /= DVehCat.CAR) $
+        throwError $ InvalidRequest "Only CAR vehicleCategory is allowed for non-DRIVER roles"
       SQDVC.create cfg {DDVC.permitType = Just (fromMaybe DDVC.NONE cfg.permitType)}
-      invalidateConfigInMem LYT.DocumentVerificationConfig
-      invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
+      CQDVC.clearCache cfg.merchantOperatingCityId
+      TC.invalidateConfigCaches LYT.DocumentVerificationConfig
     LYT.GoHomeConfig -> do
       cfg :: DGHC.GoHomeConfig <- parseConfigData req.configData
       existing <- SQGHC.findByMerchantOpCityId merchantOpCityId
@@ -1407,6 +1414,8 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       invalidateConfigInMem LYT.ScheduledPayoutConfig
     LYT.FleetOwnerDocumentVerificationConfig -> do
       cfg :: DFODVC.FleetOwnerDocumentVerificationConfig <- parseConfigData req.configData
+      whenM (fleetConfigsLiveInDvc cfg.merchantOperatingCityId) $
+        throwError $ InvalidRequest "Fleet document configs of this city are in DocumentVerificationConfig; create the row there with its role."
       SQFODVC.create cfg
       invalidateConfigInMem LYT.FleetOwnerDocumentVerificationConfig
     LYT.TagActionNotificationConfig -> do
@@ -1436,6 +1445,9 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
     _ -> throwError $ InvalidRequest $ "Config type " <> show req.configType <> " is not supported for createRow"
   pure Kernel.Types.APISuccess.Success
   where
+    withDefaultRole :: A.Value -> A.Value
+    withDefaultRole (A.Object o) = A.Object (AKM.insertWith (\_ existing -> existing) "role" (A.String "DRIVER") o)
+    withDefaultRole other = other
     parseConfigData :: forall a m. (A.FromJSON a, MonadFlow m) => A.Value -> m a
     parseConfigData val = case A.fromJSON val of
       A.Success cfg -> pure cfg

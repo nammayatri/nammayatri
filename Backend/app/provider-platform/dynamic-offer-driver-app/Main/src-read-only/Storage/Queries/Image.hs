@@ -29,13 +29,13 @@ create = createWithKV
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.Image.Image] -> m ()
 createMany = traverse_ create
 
-addFailureReason :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Tools.Error.DriverOnboardingError -> (Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
+addFailureReason :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Tools.Error.DriverOnboardingError -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ()
 addFailureReason failureReason id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.failureReason failureReason, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Image.Image -> m ()
 deleteById id = do deleteWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-deleteByIdAndPerson :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Image.Image -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+deleteByIdAndPerson :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Image.Image -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 deleteByIdAndPerson id personId = do deleteWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id), Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]]
 
 deleteByIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Kernel.Types.Id.Id Domain.Types.Image.Image] -> m ()
@@ -62,7 +62,11 @@ findImagesByIds id = do findAllWithKV [Se.Is Beam.id $ Se.In (Kernel.Types.Id.ge
 findImagesByPersonAndType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Domain.Types.DocumentVerificationConfig.DocumentType -> m [Domain.Types.Image.Image]))))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  m [Domain.Types.Image.Image]
 findImagesByPersonAndType limit offset merchantId personId imageType = do
   findAllWithOptionsKV
     [ Se.And
@@ -75,17 +79,17 @@ findImagesByPersonAndType limit offset merchantId personId imageType = do
     limit
     offset
 
-updateDocumentExpiry :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
+updateDocumentExpiry :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ()
 updateDocumentExpiry documentExpiry id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.documentExpiry documentExpiry, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateDocumentVersionIdByIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> ([Kernel.Types.Id.Id Domain.Types.Image.Image] -> m ())
+updateDocumentVersionIdByIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> [Kernel.Types.Id.Id Domain.Types.Image.Image] -> m ()
 updateDocumentVersionIdByIds documentVersionId id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.documentVersionId documentVersionId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.In (Kernel.Types.Id.getId <$> id)]
 
-updateEncryptedDataKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
+updateEncryptedDataKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ()
 updateEncryptedDataKey encryptedDataKey id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.encryptedDataKey encryptedDataKey, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -93,7 +97,9 @@ updateEncryptedDataKey encryptedDataKey id = do
 updateMerchantIdAndCityIdByPersonId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
-  (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
 updateMerchantIdAndCityIdByPersonId merchantId merchantOperatingCityId personId = do
   _now <- getCurrentTime
   updateWithKV
@@ -103,18 +109,20 @@ updateMerchantIdAndCityIdByPersonId merchantId merchantOperatingCityId personId 
     ]
     [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]
 
-updateMetadata :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Domain.Types.Image.ImageMetadata -> (Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
+updateMetadata :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Domain.Types.Image.ImageMetadata -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ()
 updateMetadata metadata id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.metadata (Data.Aeson.toJSON <$> metadata), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateRcIdByIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> ([Kernel.Types.Id.Id Domain.Types.Image.Image] -> m ())
+updateRcIdByIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> [Kernel.Types.Id.Id Domain.Types.Image.Image] -> m ()
 updateRcIdByIds rcId id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.rcId rcId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.In (Kernel.Types.Id.getId <$> id)]
 
 updateVerificationStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Documents.VerificationStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  m ()
 updateVerificationStatus verificationStatus reviewerEmail workflowTransactionId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.reviewerEmail reviewerEmail, Se.Set Beam.updatedAt _now] [Se.Is Beam.workflowTransactionId $ Se.Eq workflowTransactionId]
@@ -122,7 +130,10 @@ updateVerificationStatus verificationStatus reviewerEmail workflowTransactionId 
 updateVerificationStatusAndExpiry ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Documents.VerificationStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Domain.Types.DocumentVerificationConfig.DocumentType -> (Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())))
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  Kernel.Types.Id.Id Domain.Types.Image.Image ->
+  m ()
 updateVerificationStatusAndExpiry verificationStatus documentExpiry imageType id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -136,7 +147,10 @@ updateVerificationStatusAndExpiry verificationStatus documentExpiry imageType id
 updateVerificationStatusAndFailureReasonByRcIdAndImageType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Documents.VerificationStatus ->
-  (Kernel.Prelude.Maybe Tools.Error.DriverOnboardingError -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Domain.Types.DocumentVerificationConfig.DocumentType -> m ())))
+  Kernel.Prelude.Maybe Tools.Error.DriverOnboardingError ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  m ()
 updateVerificationStatusAndFailureReasonByRcIdAndImageType verificationStatus failureReason rcId imageType = do
   _now <- getCurrentTime
   updateWithKV
@@ -150,7 +164,9 @@ updateVerificationStatusAndFailureReasonByRcIdAndImageType verificationStatus fa
 updateVerificationStatusAndFailureReasonForIds ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Documents.VerificationStatus ->
-  (Kernel.Prelude.Maybe Tools.Error.DriverOnboardingError -> ([Kernel.Types.Id.Id Domain.Types.Image.Image] -> m ()))
+  Kernel.Prelude.Maybe Tools.Error.DriverOnboardingError ->
+  [Kernel.Types.Id.Id Domain.Types.Image.Image] ->
+  m ()
 updateVerificationStatusAndFailureReasonForIds verificationStatus failureReason id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.failureReason failureReason, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.In (Kernel.Types.Id.getId <$> id)]
@@ -158,7 +174,8 @@ updateVerificationStatusAndFailureReasonForIds verificationStatus failureReason 
 updateVerificationStatusByIds ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Documents.VerificationStatus ->
-  ([Kernel.Types.Id.Id Domain.Types.Image.Image] -> m ())
+  [Kernel.Types.Id.Id Domain.Types.Image.Image] ->
+  m ()
 updateVerificationStatusByIds verificationStatus id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.updatedAt _now] [Se.And [Se.Is Beam.id $ Se.In (Kernel.Types.Id.getId <$> id)]]

@@ -10,6 +10,7 @@ import qualified Dashboard.Common.VehicleOwnership as DVO
 import Data.Aeson
 import Data.OpenApi (ToSchema (..))
 import qualified Data.Text as T
+import qualified Domain.Types.Person as DP
 import Kernel.Prelude
 import qualified Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Utils.TH
@@ -138,3 +139,9 @@ isFleetOnboardingType :: OnboardingType -> Bool
 isFleetOnboardingType = \case
   Individual {} -> False
   _ -> True
+
+isFleetRole :: DP.Role -> Bool
+isFleetRole = \case
+  DP.FLEET_OWNER -> True
+  DP.FLEET_BUSINESS -> True
+  _ -> False

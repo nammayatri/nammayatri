@@ -26,13 +26,17 @@ createMany = traverse_ create
 findAllByMerchantOpCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.DocumentOnboardingFlowConfig.DocumentOnboardingFlowConfig]))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.DocumentOnboardingFlowConfig.DocumentOnboardingFlowConfig]
 findAllByMerchantOpCityId limit offset merchantOperatingCityId = do findAllWithOptionsKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)] (Se.Asc Beam.order) limit offset
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.FleetOwnership.OnboardingType -> (Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.DocumentOnboardingFlowConfig.DocumentOnboardingFlowConfig)))
+  Domain.Types.FleetOwnership.OnboardingType ->
+  Domain.Types.VehicleCategory.VehicleCategory ->
+  m (Maybe Domain.Types.DocumentOnboardingFlowConfig.DocumentOnboardingFlowConfig)
 findByPrimaryKey merchantOperatingCityId onboardingType vehicleCategory = do
   findOneWithKV
     [ Se.And
