@@ -20,7 +20,7 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.Plan
 import qualified "this" Domain.Types.SubscriptionPurchase
 import qualified Environment
-import EulerHS.Prelude hiding (sortBy, sortOn)
+import EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
@@ -88,7 +88,7 @@ type PostSubscriptionSubscribePlanV2 =
     :> API.Types.Dashboard.AppManagement.Subscription.PostSubscriptionSubscribePlanV2
 
 type GetSubscriptionCurrentPlanV2 =
-  DashboardUserAuth
+  DashboardUserAuthS2S
     'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_APP_MANAGEMENT/SUBSCRIPTION/GET_SUBSCRIPTION_CURRENT_PLAN_V2"
     :> API.Types.Dashboard.AppManagement.Subscription.GetSubscriptionCurrentPlanV2

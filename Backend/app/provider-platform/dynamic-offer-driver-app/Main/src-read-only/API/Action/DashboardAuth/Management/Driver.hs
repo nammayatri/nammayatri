@@ -95,7 +95,7 @@ type GetDriverBlockReasonList =
     "PROVIDER_MANAGEMENT/DRIVER/GET_DRIVER_BLOCK_REASON_LIST"
     :> API.Types.ProviderPlatform.Management.Driver.GetDriverBlockReasonList
 
-type PostDriverUnblock = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/DRIVER/POST_DRIVER_UNBLOCK" :> API.Types.ProviderPlatform.Management.Driver.PostDriverUnblock
+type PostDriverUnblock = DashboardUserAuthS2S 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/DRIVER/POST_DRIVER_UNBLOCK" :> API.Types.ProviderPlatform.Management.Driver.PostDriverUnblock
 
 type GetDriverLocation = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/DRIVER/GET_DRIVER_LOCATION" :> API.Types.ProviderPlatform.Management.Driver.GetDriverLocation
 
@@ -136,7 +136,7 @@ type GetDriverClearStuckOnRide =
     :> API.Types.ProviderPlatform.Management.Driver.GetDriverClearStuckOnRide
 
 type PostDriverSendDummyNotification =
-  DashboardUserAuth
+  DashboardUserAuthS2S
     'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_MANAGEMENT/DRIVER/POST_DRIVER_SEND_DUMMY_NOTIFICATION"
     :> API.Types.ProviderPlatform.Management.Driver.PostDriverSendDummyNotification

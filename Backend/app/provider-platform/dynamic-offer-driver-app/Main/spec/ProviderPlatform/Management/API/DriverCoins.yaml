@@ -19,6 +19,7 @@ apis:
 - POST:
     # BulkUploadCoinsAPIV2
     endpoint: bulkUploadCoinsV2
+    s2sAccessible: true
     auditRequestBody: false
     auth: ApiAuthV2
     request:
@@ -28,6 +29,7 @@ apis:
 - GET:
     # CoinHistoryAPI
     endpoint: coinHistory/{driverId}
+    s2sAccessible: true
     auth: ApiAuthV2
     params:
       driverId: Id Driver

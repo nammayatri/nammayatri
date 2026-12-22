@@ -119,6 +119,7 @@ apis:
         type: PlanSubscribeRes
   - GET: # CurrentPlanV2
       endpoint: /{driverId}/{serviceName}
+      s2sAccessible: true
       name: GetSubscriptionCurrentPlanV2
       auth: ApiAuthV2
       params:
