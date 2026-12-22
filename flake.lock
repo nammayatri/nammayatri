@@ -911,11 +911,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796984233,
-        "narHash": "sha256-CECmot4G6JEZY1OBXby4W9XNvSargpRqUON9CeQLO+4=",
+        "lastModified": 1797850169,
+        "narHash": "sha256-1H3DmHW388HKtLbGTvCxLJfw5BPg5WLAq6igqgm+S+0=",
         "owner": "nammayatri",
         "repo": "euler-hs",
-        "rev": "f25a843d4b8413da42e261dfedd1018c4ab50474",
+        "rev": "113d26116e00b32bd104cf18a04dbc3b7c92b2bb",
         "type": "github"
       },
       "original": {
