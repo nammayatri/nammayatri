@@ -14,8 +14,10 @@
 
 module Tools.Auth.Common (verifyPerson, cacheVerifiedToken, cleanCachedTokens, cleanCachedToken, clearTokenCache, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
 
+import qualified Data.Text as T
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RegistrationToken as DR
+import qualified Domain.Types.Role as DRole
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.App
@@ -26,13 +28,44 @@ import qualified Kernel.Utils.Common as Utils
 import Storage.Beam.BeamFlow
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.RegistrationToken as QR
+import qualified Storage.Queries.Role as QRole
 import Tools.Error
+
+type TokenExpiryFlow m r =
+  ( BeamFlow m r,
+    HasFlowEnv m r '["registrationTokenExpiry" ::: Days, "longSessionRoles" ::: [Text], "longSessionTokenExpiry" ::: Days]
+  )
 
 type AuthFlow m r =
   ( BeamFlow m r,
     HasFlowEnv m r ["authTokenCacheExpiry" ::: Seconds, "registrationTokenExpiry" ::: Days, "registrationTokenInactivityTimeout" ::: Maybe Seconds],
+    HasFlowEnv m r '["longSessionRoles" ::: [Text], "longSessionTokenExpiry" ::: Days],
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   )
+
+isLongSessionRole ::
+  TokenExpiryFlow m r =>
+  Id DP.Person ->
+  m Bool
+isLongSessionRole personId = do
+  longSessionRoles <- asks (.longSessionRoles)
+  if null longSessionRoles
+    then pure False
+    else do
+      let normalized = map T.toLower longSessionRoles
+      mbPerson <- QPerson.findById personId
+      mbRole <- fmap join . mapM (QRole.findById . (.roleId)) $ mbPerson
+      pure $ maybe False (\role -> T.toLower role.name `elem` normalized) mbRole
+
+resolveTokenExpiryDays ::
+  TokenExpiryFlow m r =>
+  Id DP.Person ->
+  m Days
+resolveTokenExpiryDays personId = do
+  isLong <- isLongSessionRole personId
+  if isLong
+    then asks (.longSessionTokenExpiry)
+    else asks (.registrationTokenExpiry)
 
 -- | One token per person: the token resolves to a person id only. Merchant and
 -- city are no longer carried by the token -- they arrive with each request (URL
@@ -57,7 +90,7 @@ verifyPerson token = do
   case mbPersonId of
     Just personId -> do
       -- For cached tokens, check activity in Redis
-      checkTokenActivityInRedis token currentTime
+      checkTokenActivityInRedis token personId currentTime
       return personId
     Nothing -> do
       -- For tokens not in cache, verify from DB
@@ -74,7 +107,7 @@ verifyPerson token = do
               throwM e
           )
       let personId = sr.personId
-      checkTokenActivityInRedis token currentTime
+      checkTokenActivityInRedis token personId currentTime
       -- Add token back to Redis with fresh expiry
       cacheVerifiedToken token personId authTokenCacheExpiry
       return personId
@@ -132,31 +165,34 @@ tokenRevokedMarkerSecs = 300
 checkTokenActivityInRedis ::
   (AuthFlow m r, Redis.HedisFlow m r) =>
   RegToken ->
+  Id DP.Person ->
   UTCTime ->
   m ()
-checkTokenActivityInRedis token currentTime = do
+checkTokenActivityInRedis token personId currentTime = do
   mbInactivityTimeout <- asks (.registrationTokenInactivityTimeout)
   -- Skip activity tracking completely when timeout is not configured
   whenJust mbInactivityTimeout $ \inactivityTimeout -> do
-    key <- tokenActivityCacheKey token
-    mbLastActivity <- Redis.get key
+    isLong <- isLongSessionRole personId
+    unless isLong $ do
+      key <- tokenActivityCacheKey token
+      mbLastActivity <- Redis.get key
 
-    -- Check inactivity timeout with Redis data if we have previous activity
-    whenJust mbLastActivity $ \lastActivity -> do
-      let timeDiff = diffUTCTime currentTime lastActivity
-      when (timeDiff > fromIntegral (getSeconds inactivityTimeout)) $ do
-        -- When token is expired due to inactivity, delete it from database first
-        mbToken <- QR.findByToken token
-        whenJust mbToken $ \regToken ->
-          QR.deleteById regToken.id
+      -- Check inactivity timeout with Redis data if we have previous activity
+      whenJust mbLastActivity $ \lastActivity -> do
+        let timeDiff = diffUTCTime currentTime lastActivity
+        when (timeDiff > fromIntegral (getSeconds inactivityTimeout)) $ do
+          -- When token is expired due to inactivity, delete it from database first
+          mbToken <- QR.findByToken token
+          whenJust mbToken $ \regToken ->
+            QR.deleteById regToken.id
 
-        -- Clean up Redis keys (common for both cases)
-        cleanCachedToken token
-        -- Throw token expired error
-        Utils.throwError TokenExpired
+          -- Clean up Redis keys (common for both cases)
+          cleanCachedToken token
+          -- Throw token expired error
+          Utils.throwError TokenExpired
 
-    -- Update activity timestamp (happens for both new and existing activities)
-    updateTokenActivityInRedis token currentTime
+      -- Update activity timestamp (happens for both new and existing activities)
+      updateTokenActivityInRedis token currentTime
 
 -- Update token activity timestamp in Redis
 updateTokenActivityInRedis ::
@@ -172,9 +208,7 @@ updateTokenActivityInRedis token currentTime = do
   Redis.setExp key currentTime (fromIntegral ttl)
 
 verifyToken ::
-  ( BeamFlow m r,
-    HasFlowEnv m r '["registrationTokenExpiry" ::: Days]
-  ) =>
+  TokenExpiryFlow m r =>
   RegToken ->
   m DR.RegistrationToken
 verifyToken regToken = do
@@ -183,15 +217,13 @@ verifyToken regToken = do
     >>= validateToken
 
 validateToken ::
-  ( BeamFlow m r,
-    HasFlowEnv m r '["registrationTokenExpiry" ::: Days]
-  ) =>
+  TokenExpiryFlow m r =>
   DR.RegistrationToken ->
   m DR.RegistrationToken
 validateToken sr = do
   unless (sr.enabled) $ Utils.throwError UserDisabled
-  registrationTokenExpiry <- asks (.registrationTokenExpiry)
-  let nominal = realToFrac . daysToSeconds $ registrationTokenExpiry
+  expiryDays <- resolveTokenExpiryDays sr.personId
+  let nominal = realToFrac . daysToSeconds $ expiryDays
   expired <- Utils.isExpired nominal sr.createdAt
   when expired $ do
     QR.deleteById sr.id
