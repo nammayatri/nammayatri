@@ -19,6 +19,7 @@ import GHC.IO.Handle (hFileSize)
 import GHC.IO.IOMode (IOMode (..))
 import IssueManagement.Common as Reexport
 import qualified IssueManagement.Common.UI.Issue as Common
+import qualified IssueManagement.Common.XyneFormField as XyneFormField
 import qualified IssueManagement.Domain.Types.Issue.ChatMessage as DCM
 import qualified IssueManagement.Domain.Types.Issue.IssueApiIntegration as DAI
 import qualified IssueManagement.Domain.Types.Issue.IssueCategory as D
@@ -46,6 +47,7 @@ import qualified IssueManagement.Tools.LookupGuard as LookupGuard
 import qualified Kernel.Beam.Functions as B
 import Kernel.External.Encryption (DbHash, decrypt)
 import qualified Kernel.External.Ticket.Interface.Types as TIT
+import qualified Kernel.External.Ticket.Interface.XyneSpaces as XyneTicket
 import qualified Kernel.External.Ticket.Types as TicketTypes
 import Kernel.External.Types (Language (..))
 import Kernel.Prelude
@@ -152,7 +154,20 @@ data ServiceHandle m = ServiceHandle
     mbKapturePullTicket :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.KapturePullTicketReq -> m TIT.KapturePullTicketResp),
     mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool),
     mbSyncChatOnResolved :: Maybe (Id MerchantOperatingCity -> m Bool),
-    mbDriverPendingAsInProgress :: Maybe (Id MerchantOperatingCity -> m Bool)
+    mbDriverPendingAsInProgress :: Maybe (Id MerchantOperatingCity -> m Bool),
+    -- | The city's Xyne routing for tickets raised here. @Nothing@ (driver-app)
+    -- keeps every ticket in its usual channel, unassigned.
+    mbGetXyneTicketRouting :: Maybe (Id Merchant -> Id MerchantOperatingCity -> m XyneTicketRouting),
+    -- | The person's booking, for a ticket about a booking that has no ride
+    -- yet. Without it (driver-app) such a ticket is routed as a usual one.
+    mbFindBookingTicketInfo :: Maybe (Id Booking -> Id Person -> m (Maybe BookingTicketInfo))
+  }
+
+data XyneTicketRouting = XyneTicketRouting
+  { -- | Channel for tickets about special rides (see 'isSpecialRide' on 'Ride').
+    specialRideChannelId :: Maybe Text,
+    -- | Assignee of tickets that are closed as soon as they are created.
+    autoClosedAssigneeEmail :: Maybe Text
   }
 
 data IssueReportCreationContext = IssueReportCreationContext
@@ -850,7 +865,7 @@ createIssueReportWithContext creationContext args@(personId, _merchantId) mbLang
   -- the guard for the case it's meant to catch.
 
   let scheduledBookingTransactionId = creationContext >>= (.scheduledBookingTransactionId)
-      dedupKey = "IssueSubmitDedup:" <> personId.getId <> ":" <> maybe "" (.getId) categoryId <> ":" <> fromMaybe "" categoryName <> ":" <> maybe "" (.getId) optionId <> ":" <> maybe "" (.getId) rideId <> ":" <> maybe "" show createTicket <> ":" <> show (fromMaybe False isFeedback) <> ":" <> maybe "" (.getId) ticketBookingId <> ":" <> maybe "" (<> ":") scheduledBookingTransactionId <> T.take 200 description
+      dedupKey = "IssueSubmitDedup:" <> personId.getId <> ":" <> maybe "" (.getId) categoryId <> ":" <> fromMaybe "" categoryName <> ":" <> maybe "" (.getId) optionId <> ":" <> maybe "" (.getId) rideId <> ":" <> maybe "" show createTicket <> ":" <> show (fromMaybe False isFeedback) <> ":" <> maybe "" (.getId) ticketBookingId <> ":" <> maybe "" (.getId) bookingId <> ":" <> maybe "" (<> ":") scheduledBookingTransactionId <> T.take 200 description
   -- Atomic claim (SETNX-style): only the request that actually creates the
   -- key proceeds to do the work. A plain GET-then-SET has a race window —
   -- two requests that both arrive before either has written the cache can
@@ -944,6 +959,9 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
     return issueOption
   mbRide <- forM rideId \justRideId -> do
     B.runInReplica (issueHandle.findRideById justRideId merchantId) >>= fromMaybeM (RideNotFound justRideId.getId)
+  mbBookingInfo <- case (mbRide, bookingId, issueHandle.mbFindBookingTicketInfo) of
+    (Nothing, Just justBookingId, Just findBookingTicketInfo) -> B.runInReplica $ findBookingTicketInfo justBookingId personId
+    _ -> pure Nothing
   mbFRFSTicketBooking <- case (ticketBookingId, issueHandle.mbFindFRFSTicketBookingById) of
     (Just justTicketBookingId, Just findFRFSTicketBookingById) ->
       findFRFSTicketBookingById justTicketBookingId
@@ -952,7 +970,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
   uploadedMediaFiles <- forM mediaFiles $ \mediaFile ->
     CQMF.findById mediaFile identifier >>= fromMaybeM (FileDoesNotExist mediaFile.getId)
   person <- maybe (issueHandle.findPersonById personId >>= fromMaybeM (PersonNotFound personId.getId)) (pure . (.person)) creationContext
-  let defaultMocId = fromMaybe person.merchantOperatingCityId ((.merchantOperatingCityId) <$> mbRide <|> (.merchantOperatingCityId) <$> mbFRFSTicketBooking)
+  let defaultMocId = fromMaybe person.merchantOperatingCityId ((.merchantOperatingCityId) <$> mbRide <|> (.merchantOperatingCityId) <$> mbBookingInfo <|> (.merchantOperatingCityId) <$> mbFRFSTicketBooking)
       mocId = maybe defaultMocId (.merchantOperatingCityId) creationContext
   moCity <-
     issueHandle.findMOCityById mocId
@@ -1004,7 +1022,10 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
   mbSubCategoryOption <- maybe (pure Nothing) (`CQIO.findById` identifier) mbSubCategoryOptionId
   let mbIssueReportType = mbOption >>= (.label) >>= A.decode . A.encode
   processIssueReportTypeActions (personId, merchantId) mbIssueReportType mbRide (Just config) True identifier issueHandle
-  issueReport <- mkIssueReport mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel now
+  xyneRouting <- findXyneTicketRouting issueHandle merchantId mocId
+  let isAboutSpecialRide = maybe False (.isSpecialRide) mbRide || maybe False (.isSpecialRide) mbBookingInfo
+      mbSpecialRideChannelId = if isAboutSpecialRide then xyneRouting.specialRideChannelId else Nothing
+  issueReport <- mkIssueReport mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel mbSpecialRideChannelId now
   when hasSensitiveWords $
     fork "notify on slack" $ do
       slackConfig <- asks (.slackNotificationConfig)
@@ -1035,7 +1056,8 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
           [] -> (Nothing, Nothing, xyneDescriptionExternalId issueReport.id, [])
           ((chat, Left botMessage) : rest) -> (Just botMessage, Just "Auto Reply", xyneChatExternalId issueReport.id chat, rest)
           ((chat, Right userText) : rest) -> (Just userText, Nothing, xyneChatExternalId issueReport.id chat, rest)
-    ticket <- buildTicket issueReport categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity config now issueHandle uploadedMediaFiles mbTicketBody mbSenderName ticketExternalId ticketBotLabel
+    let ticketAssignee = if isFeedbackFlow then xyneRouting.autoClosedAssigneeEmail else Nothing
+    ticket <- buildTicket issueReport categoryText mbCategory mbSubCategoryOption mbRide mbBookingInfo mbRideInfoRes mbFRFSTicketBooking person moCity config now issueHandle uploadedMediaFiles mbTicketBody mbSenderName ticketExternalId ticketBotLabel ticketAssignee
     withTryCatch "createTicket:storeFormFields" (QIR.updateTicketFormFields issueReport.id (xyneTicketFormFields ticket)) >>= \case
       Left err -> logWarning $ "Could not store ticket form fields for issue " <> issueReport.id.getId <> ": " <> show err
       Right _ -> pure ()
@@ -1073,7 +1095,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
         logTagInfo "Create Ticket API failed - " $ show err
   pure $ Common.IssueReportRes {issueReportId = issueReport.id, issueReportShortId = issueReport.shortId, messages}
   where
-    mkIssueReport mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel now = do
+    mkIssueReport mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel mbSpecialRideChannelId now = do
       id <- generateGUID
       shortId <- generateShortId
       pure $
@@ -1096,6 +1118,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             ticketId = Nothing,
             additionalTicketIds = Nothing,
             ticketDisplayId = Nothing,
+            xyneChannelId = mbSpecialRideChannelId,
             ticketFormFields = Nothing,
             createdAt = now,
             updatedAt = now,
@@ -1187,8 +1210,8 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
               <> show moCity.city
               <> "\n"
 
-    buildTicket :: (EncFlow m r, BeamFlow m r) => D.IssueReport -> Text -> Maybe D.IssueCategory -> Maybe D.IssueOption -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> MerchantOperatingCity -> MerchantConfig -> UTCTime -> ServiceHandle m -> [D.MediaFile] -> Maybe Text -> Maybe Text -> Text -> Maybe Text -> m TIT.CreateTicketReq
-    buildTicket issue categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity merchantCfg now iHandle riderUploadedMediaFiles mbTicketBody mbSenderName ticketExternalId mbBotLabel = do
+    buildTicket :: (EncFlow m r, BeamFlow m r) => D.IssueReport -> Text -> Maybe D.IssueCategory -> Maybe D.IssueOption -> Maybe Ride -> Maybe BookingTicketInfo -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> MerchantOperatingCity -> MerchantConfig -> UTCTime -> ServiceHandle m -> [D.MediaFile] -> Maybe Text -> Maybe Text -> Text -> Maybe Text -> Maybe Text -> m TIT.CreateTicketReq
+    buildTicket issue categoryText mbCategory mbSubCategoryOption mbRide mbBookingInfo mbRideInfoRes mbFRFSTicketBooking person moCity merchantCfg now iHandle riderUploadedMediaFiles mbTicketBody mbSenderName ticketExternalId mbBotLabel mbAssigneeEmail = do
       info <- buildRideInfo moCity now mbRide mbRideInfoRes mbFRFSTicketBooking person iHandle
       phoneNumber <- mapM decrypt person.mobileNumber
       let merchantShortId = moCity.merchantShortId.getShortId
@@ -1220,11 +1243,20 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             rideDescription = Just info,
             becknIssueId,
             ticketContext = Just TIT.IssueTicket,
-            xyneChannelId = mbCategory >>= (.xyneChannelId),
+            xyneChannelId = issueXyneChannelId issue mbCategory,
             xyneExternalId = Just ticketExternalId,
-            xyneBotLabel = mbBotLabel,
+            xyneBotLabel = Nothing,
             xyneCustomerRating = Nothing,
-            xyneAirportType = mbRide >>= (.airportType)
+            xyneAirportType = Nothing,
+            xyneFormFields =
+              XyneFormField.xyneFormFields $
+                catMaybes
+                  [ XyneFormField.BotLabel <$> mbBotLabel,
+                    XyneFormField.AirportType <$> ((mbRide >>= (.airportType)) <|> (mbBookingInfo >>= (.airportType))),
+                    XyneFormField.IsScheduled <$> ((mbRide >>= (.isScheduled)) <|> ((.isScheduled) <$> mbBookingInfo)),
+                    XyneFormField.BookingId . (.id.getId) <$> mbBookingInfo
+                  ],
+            xyneAssignedToEmail = mbAssigneeEmail
           }
 
     buildRideInfo :: (BeamFlow m r, EncFlow m r) => MerchantOperatingCity -> UTCTime -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> ServiceHandle m -> m TIT.RideInfo
@@ -1573,9 +1605,8 @@ updateTicketStatus issueReport status merchantId merchantOperatingCityId issueHa
   case issueReport.ticketId of
     Nothing -> return ()
     Just ticketId -> do
-      mbCategoryChannelId <- case issueReport.categoryId of
-        Just cid -> ((.xyneChannelId) =<<) <$> CQIC.findById cid identifier
-        Nothing -> pure Nothing
+      mbCategory <- maybe (pure Nothing) (`CQIC.findById` identifier) issueReport.categoryId
+      let mbChannelId = issueXyneChannelId issueReport mbCategory
       now <- getCurrentTime
       ticketResponse <-
         withTryCatch
@@ -1583,7 +1614,7 @@ updateTicketStatus issueReport status merchantId merchantOperatingCityId issueHa
           -- issueDetails.issueId carries our IssueReport id as Xyne's threadId
           -- (see Kernel.External.Ticket.Interface.XyneSpaces.updateTicket);
           -- ticketId above is the provider's own opaque ticket id.
-          (issueHandle.updateTicket merchantId merchantOperatingCityId (issueReport.additionalTicketIds <|> Just ticketId) TIT.UpdateTicketReq {comment = comment, ticketId = ticketId, status = status, rideDescription = Nothing, issueDetails = Just TIT.UpdateIssueDetails {issueDescription = Nothing, issueId = Just issueReport.id.getId, mediaFiles = Nothing, subCategory = Nothing, vehicleCategory = Nothing, category = Nothing}, requesterId = Nothing, ticketContext = Nothing, name = Nothing, phoneNo = Nothing, xyneChannelId = mbCategoryChannelId, xyneExternalId = Just $ xyneStatusExternalId status issueReport.id now})
+          (issueHandle.updateTicket merchantId merchantOperatingCityId (issueReport.additionalTicketIds <|> Just ticketId) TIT.UpdateTicketReq {comment = comment, ticketId = ticketId, status = status, rideDescription = Nothing, issueDetails = Just TIT.UpdateIssueDetails {issueDescription = Nothing, issueId = Just issueReport.id.getId, mediaFiles = Nothing, subCategory = Nothing, vehicleCategory = Nothing, category = Nothing}, requesterId = Nothing, ticketContext = Nothing, name = Nothing, phoneNo = Nothing, xyneChannelId = mbChannelId, xyneExternalId = Just $ xyneStatusExternalId status issueReport.id now})
       case ticketResponse of
         Left err -> logTagInfo "Update Ticket API failed - " $ show err
         Right _ -> return ()
@@ -1596,7 +1627,7 @@ updateTicketStatus issueReport status merchantId merchantOperatingCityId issueHa
         void $
           withTryCatch
             "updateTicketStatus:xyne"
-            (syncStatus merchantId merchantOperatingCityId TIT.UpdateTicketStatusReq {xyneTicketId = xyneTicketId, status = status, xyneChannelId = mbCategoryChannelId})
+            (syncStatus merchantId merchantOperatingCityId TIT.UpdateTicketStatusReq {xyneTicketId = xyneTicketId, status = status, xyneChannelId = mbChannelId})
 
 -- | Best-effort CSAT sync to the ticket provider (XyneSpaces-only endpoint).
 -- Narrower than 'updateTicketStatus' by design: a satisfaction rating is a
@@ -2128,6 +2159,28 @@ createChatMessage personId issueReportId identifier issueHandle req = do
   forwardChatToTicketService issueReport identifier issueHandle req.text mediaIds (Just $ xyneLiveMessageExternalId msgId issueReport.id)
   toChatMessageItem identifier chatMsg
 
+-- | The Xyne channel for an issue: the special ride channel it was created
+-- in, else its category's channel. 'Nothing' is the city's usual channel.
+-- Create, chat, status and feed all use this, so one thread stays in one
+-- channel.
+issueXyneChannelId :: D.IssueReport -> Maybe D.IssueCategory -> Maybe Text
+issueXyneChannelId issueReport mbCategory = issueReport.xyneChannelId <|> (mbCategory >>= (.xyneChannelId))
+
+-- | The city's Xyne routing for a new ticket. Without one (driver-app), or if
+-- the lookup fails, the ticket stays in its usual channel, unassigned; it is
+-- still created.
+findXyneTicketRouting :: MonadFlow m => ServiceHandle m -> Id Merchant -> Id MerchantOperatingCity -> m XyneTicketRouting
+findXyneTicketRouting issueHandle merchantId mocId = case issueHandle.mbGetXyneTicketRouting of
+  Nothing -> pure noRouting
+  Just getRouting ->
+    withTryCatch "xyne:ticketRouting" (getRouting merchantId mocId) >>= \case
+      Right routing -> pure routing
+      Left err -> do
+        logError $ "Could not read the Xyne ticket routing for city " <> mocId.getId <> ", using the usual channel and no assignee: " <> show err
+        pure noRouting
+  where
+    noRouting = XyneTicketRouting {specialRideChannelId = Nothing, autoClosedAssigneeEmail = Nothing}
+
 -- Xyne dedup keys. The live push and the /internal/xyne/webhook/issues fetch must
 -- produce identical ids for the same message, so both go through these.
 xyneLiveMessageExternalId :: Id DCM.ChatMessage -> Id D.IssueReport -> Text
@@ -2142,40 +2195,7 @@ xyneChatExternalId :: Id D.IssueReport -> Chat -> Text
 xyneChatExternalId threadId chat = xyneHistoricalExternalId chat.chatId threadId chat.timestamp
 
 xyneTicketFormFields :: TIT.CreateTicketReq -> Map.Map Text Text
-xyneTicketFormFields req =
-  Map.fromList $
-    catMaybes $
-      [ nonEmpty "Category" req.category,
-        req.subCategory >>= nonEmpty "Sub Category",
-        req.name >>= nonEmpty "Customer Name",
-        req.phoneNo >>= nonEmpty "Customer Phone Number",
-        req.xyneBotLabel >>= nonEmpty "Bot Label",
-        (\rating -> ("Customer Rating", T.pack $ show rating)) <$> req.xyneCustomerRating,
-        req.xyneAirportType >>= nonEmpty "Airport Type"
-      ]
-        <> maybe [] rideFields req.rideDescription
-        <> mediaField req.mediaFiles
-  where
-    rideFields r =
-      [ nonEmpty "Ride ID" r.rideShortId,
-        nonEmpty "Ride City" r.rideCity,
-        nonEmpty "Ride Status" r.status,
-        r.rideType >>= nonEmpty "Ride Type",
-        nonEmpty "Vehicle Number" r.vehicleNo,
-        r.vehicleCategory >>= nonEmpty "Vehicle Category",
-        r.vehicleServiceTier >>= nonEmpty "Vehicle Service Tier",
-        Just ("Ride Created At", showTimeIst r.rideCreatedAt),
-        (\f -> ("Fare", T.pack $ show f)) <$> r.fare,
-        r.driverName >>= nonEmpty "Driver Name",
-        r.driverPhoneNo >>= nonEmpty "Driver Phone Number"
-      ]
-    nonEmpty k v =
-      let stripped = T.strip v
-       in if T.null stripped then Nothing else Just (k, stripped)
-    mediaField Nothing = []
-    mediaField (Just urls) =
-      let hosted = filter (not . ("data:" `T.isPrefixOf`)) urls
-       in if null hosted then [] else [Just ("Media URLs", T.intercalate ", " hosted)]
+xyneTicketFormFields = XyneTicket.buildCreateMetadata
 
 xyneDescriptionExternalId :: Id D.IssueReport -> Text
 xyneDescriptionExternalId threadId = "description|" <> threadId.getId
@@ -2216,6 +2236,7 @@ forwardChatToTicketService issueReport identifier issueHandle messageText mediaI
       mbCategory <- case issueReport.categoryId of
         Just cid -> CQIC.findById cid identifier
         Nothing -> pure Nothing
+      let mbXyneChannelId = issueXyneChannelId issueReport mbCategory
       mediaUrls <- fmap catMaybes . forM mediaIds $ \mfId -> do
         mbFile <- CQMF.findById mfId identifier
         traverse (mediaFileToTicketUri issueHandle) mbFile
@@ -2255,7 +2276,7 @@ forwardChatToTicketService issueReport identifier issueHandle messageText mediaI
                 ticketContext = Just TIT.IssueTicket,
                 name = mbSenderName,
                 phoneNo = mbSenderPhone,
-                xyneChannelId = mbCategory >>= (.xyneChannelId),
+                xyneChannelId = mbXyneChannelId,
                 xyneExternalId = mbExternalId
               }
       -- Prefer the targeted-service handle so we hit Xyne regardless of
@@ -2294,6 +2315,7 @@ forwardChatToTicketServiceAs senderLabel issueReport identifier issueHandle mess
       mbCategory <- case issueReport.categoryId of
         Just cid -> CQIC.findById cid identifier
         Nothing -> pure Nothing
+      let mbXyneChannelId = issueXyneChannelId issueReport mbCategory
       mediaUrls <- fmap catMaybes . forM mediaIds $ \mfId -> do
         mbFile <- CQMF.findById mfId identifier
         traverse (mediaFileToTicketUri issueHandle) mbFile
@@ -2319,7 +2341,7 @@ forwardChatToTicketServiceAs senderLabel issueReport identifier issueHandle mess
                 ticketContext = Just TIT.IssueTicket,
                 name = Just senderLabel,
                 phoneNo = Nothing,
-                xyneChannelId = mbCategory >>= (.xyneChannelId),
+                xyneChannelId = mbXyneChannelId,
                 xyneExternalId = mbExternalId
               }
       let call = case issueHandle.mbUpdateTicketOnService of
