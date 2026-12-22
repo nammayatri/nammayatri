@@ -705,7 +705,8 @@ in  { esqDBCfg
     , registrationTokenInactivityTimeout = None Integer
     , authTokenCacheKeyPrefix = "driver-app:dashboardAuthTokenCacheKey:"
     , passwordExpiryDays = None Integer
-    , dashboardApiRateLimitOptions = { limit = +300, limitResetTimeInSec = +60 }
+    , dashboardApiRateLimitOptions =
+      { limit = +3000, limitResetTimeInSec = +60 }
     , disableSignatureAuth = False
     , httpClientOptions = common.httpClientOptions
     , shortDurationRetryCfg = common.shortDurationRetryCfg
