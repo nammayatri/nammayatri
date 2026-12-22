@@ -894,7 +894,10 @@ rentalStopsVersionKey bookingId = "RentalStops:Version:BookingId-" <> bookingId.
 buildBookingAPIEntity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, ServiceFlow m r, ClickhouseFlow m r, BeamFlow m r, PaymentBeamFlow.BeamFlow m r, CoreMetrics m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasRequestId r) => Booking -> Id Person.Person -> Bool -> m BookingAPIEntity
 buildBookingAPIEntity booking personId dontNeedFareBreakup = do
   -- mbActiveRide <- runInReplica $ QRide.findActiveByRBId booking.id
-  mbRide <- runInReplica $ QRide.findOneByBookingId booking.id
+  -- While the BPP reallocates this same booking, its latest ride is the cancelled one: leave it out so
+  -- the app keeps the searching screen, as it did when reallocation made a new booking without a ride.
+  mbLatestRide <- runInReplica $ QRide.findOneByBookingId booking.id
+  let mbRide = mfilter (\r -> not (booking.status == AWAITING_REASSIGNMENT && r.status == DRide.CANCELLED)) mbLatestRide
   let mbActiveRide = (\r -> if r.status == DRide.CANCELLED then Nothing else Just r) =<< mbRide
   -- nightIssue <- runInReplica $ QIssue.findNightIssueByBookingId booking.id
   (fareBreakups, estimatedFareBreakups) <- if dontNeedFareBreakup then pure ([], []) else (\breakdown -> (breakdown.finalRows, breakdown.estimateRows)) <$> SFareBreakdown.buildFareBreakdown booking mbRide
