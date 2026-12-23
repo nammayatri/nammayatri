@@ -43,4 +43,6 @@ SELECT
     only_image_verification_status_lookup_required, "order", role, roles_allowed_to_upload_document_text, title, updated_at,
     fleet_type, 'CAR', '[]'::json, 'Infix', '{}'::text[]
 FROM atlas_driver_offer_bpp.fleet_owner_document_verification_config
+-- A fleet row with no role would be turned into DRIVER by the UPDATE on the next run.
+WHERE COALESCE(role, '') <> ''
 ON CONFLICT DO NOTHING;
