@@ -76,7 +76,7 @@ import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
 import Domain.Types.TranslationKey (storedText, textAsReceived)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
-import Domain.Utils (mapConcurrently)
+import Domain.Utils (mapConcurrently, mapConcurrentlyInChunks)
 import qualified Environment
 import qualified EulerHS.Prelude as EHS
 import qualified IssueManagement.Common.UI.Issue as IssueCommon
@@ -278,14 +278,13 @@ postMultimodalPassSelectUtil isDashboard (mbPersonId, merchantId) passId mbDevic
   when (pass.frfsPriceOverrideApplicable == Just True && isNothing mbOverrideEntry) $
     throwError (InvalidRequest "This pass is not available right now")
   let selection = fromMaybe (RoutePassPricing.PassPurchaseSelection Nothing Nothing Nothing Nothing Nothing Nothing) mbSelection
-  -- A purse's purchaseAmount/grantedPoints are otherwise the catalog's fixed pass.amount; a chosen
-  -- top-up tier overrides both for this one purchase, same role mbRouteTerm plays for a route pass.
-  (mbOverrideEntry', mbTopUpAmount) <- case mbOverrideEntry of
-    Just (FRFSPassOverride.PointsBenefit config) -> do
-      (config', amount) <- FRFSPassOverride.resolvePointsTopUp config selection.topUpAmount
-      pure (Just (FRFSPassOverride.PointsBenefit config'), amount)
-    other -> pure (other, Nothing)
-  mbRouteTerm <- case mbOverrideEntry' of
+  -- A purse's purchaseAmount is otherwise the catalog's fixed pass.amount; a chosen top-up amount
+  -- overrides it for this one purchase, same role mbRouteTerm plays for a route pass. The grant
+  -- itself is never a separate value -- always this amount times the pass's own pointsMultiplier.
+  mbTopUpAmount <- case mbOverrideEntry of
+    Just (FRFSPassOverride.PointsBenefit _) -> FRFSPassOverride.validateTopUpAmount selection.topUpAmount
+    _ -> pure Nothing
+  mbRouteTerm <- case mbOverrideEntry of
     Just (FRFSPassOverride.PassTicketBenefit config) -> Just <$> RoutePassPricing.resolveRoutePassTerm person pass config selection
     _ -> pure Nothing
   validityDays <- case mbRouteTerm of
@@ -294,7 +293,7 @@ postMultimodalPassSelectUtil isDashboard (mbPersonId, merchantId) passId mbDevic
 
   -- Use Redis lock to prevent race condition when purchasing pass
   let lockKey = mkPassPurchaseLockKey personId pass.passTypeId
-  Redis.whenWithLockRedisAndReturnValue lockKey 60 (purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry' mbRouteTerm mbTopUpAmount validityDays) >>= \case
+  Redis.whenWithLockRedisAndReturnValue lockKey 60 (purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm mbTopUpAmount validityDays) >>= \case
     Left _ -> do
       logError $ "Pass purchase already in progress for personId: " <> personId.getId <> " and passTypeId: " <> pass.passTypeId.getId
       throwError (InvalidRequest "Pass purchase already in progress, please try again")
@@ -324,7 +323,7 @@ purchasePassWithPayment ::
   Bool ->
   Maybe FRFSPassOverride.OverrideBenefitEntry ->
   Maybe RoutePassPricing.RoutePassTerm ->
-  -- | One Pass only: the chosen top-up tier's amount, resolved by 'FRFSPassOverride.resolvePointsTopUp'.
+  -- | One Pass only: the rider-chosen top-up amount, validated by 'FRFSPassOverride.validateTopUpAmount'.
   Maybe HighPrecMoney ->
   Maybe Int ->
   m PassAPI.PassSelectionAPIEntity
@@ -1500,7 +1499,7 @@ grantOnePassPointsIfApplicable term =
   FRFSPassOverride.pointsConfigForPayment term >>= \case
     Nothing -> pure ()
     Just pointsConfig ->
-      PassPoints.grantPoints term (DPassOverrideConfig.grantedPoints pointsConfig) >>= \case
+      PassPoints.grantPoints term (DPassOverrideConfig.pointsMultiplier pointsConfig) >>= \case
         Left err -> logError $ "Pass: One Pass grant refused termId=" <> term.id.getId <> " err=" <> show err
         Right _ -> pure ()
 
@@ -2639,7 +2638,11 @@ buildOnePassAPIEntity purchasedPass = do
   where
     termGrantedAmount term = do
       mbConfig <- FRFSPassOverride.pointsConfigForPayment term
-      pure $ fromMaybe term.amount (mbConfig >>= DPassOverrideConfig.grantedPoints)
+      -- Same clamp as PassPoints.grantPoints: a multiplier that isn't positive defaults to 1.
+      let multiplier = case mbConfig >>= DPassOverrideConfig.pointsMultiplier of
+            Just m | m > 0 -> m
+            _ -> 1
+      pure (term.amount * multiplier)
 
 -- ---------------------------------------------------------------------------
 -- Saved journeys
@@ -2701,7 +2704,9 @@ buildSavedJourneyAPIEntities purchasedPass = do
       stopNames <- resolveStopNames purchasedPass (concatMap legStopCodes journeys)
       pure (map (mkJourney stopNames) journeys)
   where
-    legStopCodes journey = concatMap (\leg -> [leg.fromStopCode, leg.toStopCode]) journey.legs
+    -- Each leg's own vehicle type, not the purse's: a multimodal purse's saved journeys can mix bus
+    -- and metro legs, each resolved against a different BPP config and stop-code namespace.
+    legStopCodes journey = concatMap (\leg -> [(leg.fromStopCode, leg.vehicleType), (leg.toStopCode, leg.vehicleType)]) journey.legs
 
     mkJourney stopNames journey =
       PassAPI.SavedJourneyAPIEntity
@@ -2714,30 +2719,38 @@ buildSavedJourneyAPIEntities purchasedPass = do
       PassAPI.SavedJourneyLegAPIEntity
         { sequenceNumber = leg.sequenceNumber,
           fromStopCode = leg.fromStopCode,
-          fromStopName = join (Map.lookup leg.fromStopCode stopNames),
+          fromStopName = join (Map.lookup (leg.fromStopCode, leg.vehicleType) stopNames),
           toStopCode = leg.toStopCode,
-          toStopName = join (Map.lookup leg.toStopCode stopNames),
+          toStopName = join (Map.lookup (leg.toStopCode, leg.vehicleType) stopNames),
           vehicleType = leg.vehicleType
         }
+
+-- | Chunked rather than one unbounded 'mapConcurrently': a purse at the saved-journeys cap can name
+-- up to 320 distinct (stop, mode) pairs, which would otherwise all fire at once.
+stopNameResolveChunkSize :: Int
+stopNameResolveChunkSize = 10
 
 resolveStopNames ::
   (EsqDBFlow m r, MonadFlow m, Forkable m, CacheFlow m r, CoreMetrics m, HasShortDurationRetryCfg r c) =>
   DPurchasedPass.PurchasedPass ->
-  [Text] ->
-  m (Map.Map Text (Maybe Text))
-resolveStopNames purchasedPass stopCodes = do
-  mbIntegratedBPPConfig <-
-    SIBC.findMaybeIntegratedBPPConfig
-      Nothing
-      purchasedPass.merchantOperatingCityId
-      (frfsVehicleCategoryToBecknVehicleCategory purchasedPass.vehicleType)
-      DIBC.MULTIMODAL
-  let stopName stopCode = case mbIntegratedBPPConfig of
+  [(Text, FRFSEnums.VehicleCategory)] ->
+  m (Map.Map (Text, FRFSEnums.VehicleCategory) (Maybe Text))
+resolveStopNames purchasedPass stopCodesWithType =
+  Map.fromList <$> mapConcurrentlyInChunks stopNameResolveChunkSize "resolveStopNames" resolveOne (nub stopCodesWithType)
+  where
+    resolveOne pair@(stopCode, vehicleType) = do
+      mbIntegratedBPPConfig <-
+        SIBC.findMaybeIntegratedBPPConfig
+          Nothing
+          purchasedPass.merchantOperatingCityId
+          (frfsVehicleCategoryToBecknVehicleCategory vehicleType)
+          DIBC.MULTIMODAL
+      name <- case mbIntegratedBPPConfig of
         Nothing -> pure Nothing
         Just integratedBPPConfig ->
           either (const Nothing) (fmap (.name))
             <$> withTryCatch "resolveStopNames" (OTPRest.getStationByGtfsIdAndStopCode stopCode integratedBPPConfig)
-  Map.fromList <$> mapConcurrently (\stopCode -> (stopCode,) <$> stopName stopCode) (nub stopCodes)
+      pure (pair, name)
 
 -- ---------------------------------------------------------------------------
 -- Shared

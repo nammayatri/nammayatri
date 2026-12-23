@@ -96,11 +96,17 @@ validateSavedJourneys journeys
     Left $ "Journey \"" <> bad.label <> "\" has more than " <> show maxLegsPerJourney <> " legs"
   | any (T.null . T.strip . (.label)) journeys =
     Left "A saved journey needs a name"
+  | Just bad <- List.find hasDuplicateSequence journeys =
+    Left $ "Journey \"" <> bad.label <> "\" has two legs with the same sequence number"
   | Just (journey, leg) <- firstBadLeg = Left (legProblem journey leg)
   | otherwise = Right journeys
   where
     ids = map (.id) journeys
     duplicateIds = List.nub [journeyId | journeyId <- ids, length (filter (== journeyId) ids) > 1]
+
+    hasDuplicateSequence journey =
+      let seqNos = map (.sequenceNumber) journey.legs
+       in length (List.nub seqNos) /= length seqNos
 
     firstBadLeg =
       listToMaybe

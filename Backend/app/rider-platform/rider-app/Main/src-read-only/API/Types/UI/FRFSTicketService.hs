@@ -224,7 +224,8 @@ data FRFSPassInstantBookReq = FRFSPassInstantBookReq
     serviceTier :: Data.Maybe.Maybe BecknV2.FRFS.Enums.ServiceTierType,
     sourceStopCode :: Data.Text.Text,
     tripId :: Data.Maybe.Maybe Data.Text.Text,
-    vehicleNumber :: Data.Maybe.Maybe Data.Text.Text
+    vehicleNumber :: Data.Maybe.Maybe Data.Text.Text,
+    vehicleType :: Data.Maybe.Maybe BecknV2.FRFS.Enums.VehicleCategory
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

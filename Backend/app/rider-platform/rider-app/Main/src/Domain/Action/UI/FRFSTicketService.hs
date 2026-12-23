@@ -2753,7 +2753,13 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
       throwError (InvalidRequest $ "This pass covers at most " <> show (fromMaybe 1 benefit.maxTicketQuantityPerOverride) <> " ticket(s) per booking")
   merchantOperatingCity <- CQMOC.findById payment.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist payment.merchantOperatingCityId.getId)
   let platformType = fromMaybe DIBC.MULTIMODAL req.platformType
-  integratedBPPConfig <- SIBC.findIntegratedBPPConfig Nothing merchantOperatingCity.id (frfsVehicleCategoryToBecknVehicleCategory passRow.vehicleType) platformType
+  -- A One Pass purse spans modes, so the mode comes from the request; a single-mode pass keeps its own.
+  mbPointsConfig <- FRFSPassOverride.pointsConfigForPayment payment
+  let coveredVehicleTypes = maybe [passRow.vehicleType] (.applicableVehicleTypes) mbPointsConfig
+      vehicleType = fromMaybe passRow.vehicleType req.vehicleType
+  unless (vehicleType `elem` coveredVehicleTypes) $
+    throwError (InvalidRequest $ "This pass cannot be used on " <> show vehicleType)
+  integratedBPPConfig <- SIBC.findIntegratedBPPConfig Nothing merchantOperatingCity.id (frfsVehicleCategoryToBecknVehicleCategory vehicleType) platformType
   when (FRFSPassOverride.isOndcConfig integratedBPPConfig) $
     throwError (InvalidRequest "Instant booking on a pass is not available for this operator")
   let recentWindow = max 1 (fromMaybe 300 integratedBPPConfig.passTicketOverlapWarningTime)
@@ -2761,7 +2767,7 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
     existingBookingResp recentWindow False >>= \case
       Just res -> pure res
       Nothing ->
-        Hedis.whenWithLockRedisAndReturnValue (PassInstantBook.lockKey req.purchasedPassPaymentId) 600 (existingBookingResp recentWindow True >>= maybe (instantBook personId merchantOperatingCity.city passRow quantity integratedBPPConfig recentWindow payment) pure) >>= \case
+        Hedis.whenWithLockRedisAndReturnValue (PassInstantBook.lockKey req.purchasedPassPaymentId) 600 (existingBookingResp recentWindow True >>= maybe (instantBook personId merchantOperatingCity.city passRow vehicleType quantity integratedBPPConfig recentWindow payment) pure) >>= \case
           Left _ -> pure $ instantBookResp Nothing [] False True
           Right res -> pure res
   when resp.isRecentBooking $ throwError (PassRecentTicketExists recentWindow)
@@ -2808,10 +2814,10 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
           | isJust mbInProgress && not insideLock -> pure . Just $ instantBookResp Nothing recentBookingIds False True
           | otherwise -> pure Nothing
 
-    instantBook personId city passRow quantity integratedBPPConfig recentWindow payment = do
+    instantBook personId city passRow vehicleType quantity integratedBPPConfig recentWindow payment = do
       attemptStartedAt <- getCurrentTime
       setInProgress Nothing attemptStartedAt
-      result <- withTryCatch "postFrfsPassInstantBook:bookNew" (bookNew personId city passRow quantity integratedBPPConfig recentWindow attemptStartedAt payment)
+      result <- withTryCatch "postFrfsPassInstantBook:bookNew" (bookNew personId city passRow vehicleType quantity integratedBPPConfig recentWindow attemptStartedAt payment)
       void $ Hedis.del inProgressKey
       case result of
         Left err -> throwM err
@@ -2836,8 +2842,7 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
                   ]
         && not (booking.status == DFRFSTicketBooking.CONFIRMING && addUTCTime 5 booking.validTill < now)
 
-    bookNew personId city passRow quantity integratedBPPConfig recentWindow attemptStartedAt payment = do
-      let vehicleType = passRow.vehicleType
+    bookNew personId city passRow vehicleType quantity integratedBPPConfig recentWindow attemptStartedAt payment = do
       mbVehicle <- forM req.vehicleNumber $ \vehicleNumber -> do
         mbLive <-
           if mbForceBook == Just True

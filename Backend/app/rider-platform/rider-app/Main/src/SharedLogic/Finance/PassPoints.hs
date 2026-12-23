@@ -24,6 +24,7 @@ module SharedLogic.Finance.PassPoints
     grantPoints,
     spendableStatuses,
     isTermSpendable,
+    grantedStatuses,
     isTermGranted,
     HoldError (..),
     holdForSearches,
@@ -181,52 +182,60 @@ purseAvailable merchantId personId merchantOperatingCityId purchasedPassId =
   findPointsAccount merchantId personId purchasedPassId
     >>= traverse (availablePoints merchantOperatingCityId purchasedPassId)
 
--- | Credit the purse with what the term was bought for. The amount is the term's own @amount@, never a
--- configured figure, so granted always equals paid. Idempotent on the term id; a renewal is a new term
--- and grants again into the same purse.
+-- | Credit the purse with the term's own @amount@ times the pass's points multiplier, so a grant is
+-- always a function of what was actually paid -- never an independently-settable figure. Idempotent
+-- on the term id; a renewal or top-up is a new term and grants again into the same purse.
 grantPoints ::
   (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  -- | The row's @granted_points@; 'Nothing' grants what the term was bought for.
+  -- | The row's @points_multiplier@; 'Nothing' or non-positive defaults to 1, granting what was paid.
   Maybe HighPrecMoney ->
   m (Either FinanceError LedgerEntry)
-grantPoints term mbGrantedPoints
+grantPoints term mbMultiplier
   | granted <= 0 = pure . Left . AccountError InsufficientBalance $ "One Pass term " <> term.id.getId <> " resolves to " <> show granted <> " points, nothing to grant"
   | otherwise =
     getOrCreatePointsAccount term.merchantId.getId term.personId term.purchasedPassId passPointsCurrency >>= \case
       Left err -> pure (Left err)
       Right pointsAcc ->
-        pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
-          Left err -> pure (Left err)
-          Right creditAcc -> do
-            warnIfPurseConfigPermissive term pointsAcc
-            result <-
-              LedgerService.createEntryWithBalanceUpdate
-                LedgerEntryInput
-                  { fromAccountId = creditAcc.id,
-                    toAccountId = pointsAcc.id,
-                    concernedIndividualId = Just term.personId.getId,
-                    amount = granted,
-                    currency = passPointsCurrency,
-                    entryType = LiabilityCreated,
-                    status = SETTLED,
-                    referenceType = onePassGrantRefType,
-                    referenceId = term.id.getId,
-                    entityReferenceId = Nothing,
-                    entityReferenceType = Nothing,
-                    metadata = Nothing,
-                    merchantId = term.merchantId.getId,
-                    merchantOperatingCityId = term.merchantOperatingCityId.getId,
-                    settlementStatus = Nothing,
-                    isOnline = Just True
-                  }
-            invalidateAvailablePointsCache term.purchasedPassId
-            case result of
-              Left err -> logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " err=" <> show err
-              Right entry -> logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " entryId=" <> entry.id.getId
-            pure result
+        -- Checked before the write lock below: once granted, every retry/sibling re-check is this
+        -- lock-free read instead of contending with every other grant on the shared Revenue account.
+        findGrant pointsAcc.id term.id >>= \case
+          Just existing -> pure (Right existing)
+          Nothing ->
+            pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
+              Left err -> pure (Left err)
+              Right creditAcc -> do
+                warnIfPurseConfigPermissive term pointsAcc
+                result <-
+                  LedgerService.createEntryWithBalanceUpdate
+                    LedgerEntryInput
+                      { fromAccountId = creditAcc.id,
+                        toAccountId = pointsAcc.id,
+                        concernedIndividualId = Just term.personId.getId,
+                        amount = granted,
+                        currency = passPointsCurrency,
+                        entryType = LiabilityCreated,
+                        status = SETTLED,
+                        referenceType = onePassGrantRefType,
+                        referenceId = term.id.getId,
+                        entityReferenceId = Nothing,
+                        entityReferenceType = Nothing,
+                        metadata = Nothing,
+                        merchantId = term.merchantId.getId,
+                        merchantOperatingCityId = term.merchantOperatingCityId.getId,
+                        settlementStatus = Nothing,
+                        isOnline = Just True
+                      }
+                invalidateAvailablePointsCache term.purchasedPassId
+                case result of
+                  Left err -> logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " err=" <> show err
+                  Right entry -> logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " entryId=" <> entry.id.getId
+                pure result
   where
-    granted = fromMaybe term.amount mbGrantedPoints
+    granted = term.amount * multiplier
+    multiplier = case mbMultiplier of
+      Just m | m > 0 -> m
+      _ -> 1
 
 spendableStatuses :: [DPurchasedPass.StatusType]
 spendableStatuses = [DPurchasedPass.Active, DPurchasedPass.PreBooked]
@@ -486,8 +495,8 @@ findGrant ::
 findGrant pointsAccountId termId =
   liveGrant pointsAccountId <$> LedgerService.getEntriesByReference onePassGrantRefType termId.getId
 
--- | Credit a refunded term's grant back out of the purse. The kernel's own allow_negative_balance
--- floor refuses this if the purse can no longer afford it (already spent).
+-- | Credit a refunded term's grant back out of the purse, unconditionally: a grant already spent
+-- takes the purse negative rather than being left unreversed and silently kept by the rider.
 reverseGrant ::
   (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
@@ -505,6 +514,11 @@ reverseGrant term reason =
             logInfo $ "PassPoints:reverseGrant nothing to reverse termId=" <> term.id.getId
             pure (Right ())
           Just entry -> do
+            when (pointsAcc.balance < entry.amount) $
+              logError $
+                "PassPoints:reverseGrant purse balance " <> show pointsAcc.balance <> " is short of the grant amount " <> show entry.amount
+                  <> " being reversed, the purse will go negative termId="
+                  <> term.id.getId
             result <- LedgerService.createReversal entry.id reason
             invalidateAvailablePointsCache term.purchasedPassId
             case result of

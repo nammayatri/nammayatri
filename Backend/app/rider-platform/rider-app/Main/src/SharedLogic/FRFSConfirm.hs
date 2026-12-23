@@ -336,7 +336,20 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                         Just startTime | startTime > now -> startTime
                         _ -> now
                   mbResolved <- resolvePassForFare rider quote.vehicleType passResolutionTime mbNewServiceTierType fareParameters mbPurchasedPassPaymentId quote
-                  reserveForPointsPass booking fareParameters mbResolved
+                  -- Computed now, before reserving below: releasing the old hold AFTER reserving the
+                  -- new one would void it right back out when both terms share one purse's account.
+                  let mbPassOption = snd <$> mbResolved
+                      resolvedType = DFRFSTicketBooking.PassOverride <$ mbPassOption
+                      resolvedAmount = (.overriddenTotalPrice.amount) <$> mbPassOption
+                      resolvedEntityId = (.purchasedPassPaymentId.getId) <$> mbPassOption
+                      (overrideType', overriddenAmount', overrideAppliedEntityId') =
+                        if isJust mbPassOption || passSelectionAuthoritative
+                          then (resolvedType, resolvedAmount, resolvedEntityId)
+                          else (booking.overrideType, booking.overriddenAmount, booking.overrideAppliedEntityId)
+                  when (overrideAppliedEntityId' /= booking.overrideAppliedEntityId && isJust booking.overrideAppliedEntityId) $
+                    void . withTryCatch "FRFSConfirm:releaseObsoletePurseHold" $
+                      OnePass.reverseRedemption booking "FRFS booking switched to a different pass"
+                  reserveForPointsPass False booking fareParameters mbResolved
                   -- Must run before the updates below: a throw after them leaves totalPrice at the
                   -- discounted fare on a booking that never received the pass.
                   whenJust (snd <$> mbResolved) $ \newPassOption -> do
@@ -353,23 +366,12 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                             Nothing -> logWarning $ "FRFSConfirm: could not resolve pass for overrideAppliedEntityId=" <> newEntityId <> " on reconfirm, skipping overlapping-booking cap"
                             Just (_, appliedPass) ->
                               FRFSPassOverride.checkOverlappingBookingLimit rider appliedPass (Id newEntityId) (maybe booking.id.getId (.getId) booking.parentBookingId) tripWindow
-                  let mbPassOption = snd <$> mbResolved
-                      resolvedType = DFRFSTicketBooking.PassOverride <$ mbPassOption
-                      resolvedAmount = (.overriddenTotalPrice.amount) <$> mbPassOption
-                      resolvedEntityId = (.purchasedPassPaymentId.getId) <$> mbPassOption
-                      (overrideType', overriddenAmount', overrideAppliedEntityId') =
-                        if isJust mbPassOption || passSelectionAuthoritative
-                          then (resolvedType, resolvedAmount, resolvedEntityId)
-                          else (booking.overrideType, booking.overriddenAmount, booking.overrideAppliedEntityId)
                   when (isJust booking.overrideType && isNothing overrideType') $
                     logWarning $
                       "FRFSConfirm: clearing pass override on reconfirm bookingId=" <> booking.id.getId
                         <> " previousPass="
                         <> show booking.overrideAppliedEntityId
                         <> " (no purchasedPassPaymentId supplied by an authoritative caller)"
-                  when (overrideAppliedEntityId' /= booking.overrideAppliedEntityId && isJust booking.overrideAppliedEntityId) $
-                    void . withTryCatch "FRFSConfirm:releaseObsoletePurseHold" $
-                      OnePass.reverseRedemption booking "FRFS booking switched to a different pass"
                   settleableAmount' <- FRFSPassOverride.settleableAmountFor overrideAppliedEntityId' quote.id totalPrice.amount
                   void $ QFRFSTicketBooking.updateBookingAuthCodeById mBookAuthCode booking.id
                   void $ QFRFSTicketBooking.updateQuoteBppItemIdRouteStationsAndServiceTierById quote.id quote.bppItemId quote.routeStationsJson mbNewServiceTierType booking.id
@@ -446,11 +448,14 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
 
     reserveForPointsPass ::
       (CallExternalBPP.FRFSConfirmFlow m r c) =>
+      -- | Whether a failed reserve may mark 'booking' FAILED: only true for a booking this very call
+      -- created (see 'failReservation'). An existing booking being reconfirmed is left as it was.
+      Bool ->
       DFRFSTicketBooking.FRFSTicketBooking ->
       FRFSUtils.FRFSFareParameters ->
       Maybe (FRFSPassOverride.ApplicablePass, FRFSPassOverride.PassOption) ->
       m ()
-    reserveForPointsPass booking fareParameters mbResolved =
+    reserveForPointsPass mayFailBooking booking fareParameters mbResolved =
       whenJust mbResolved $ \(applicablePass, _) ->
         when (FRFSPassOverride.isPointsPass applicablePass) $ do
           let term = applicablePass.purchasedPassPayment
@@ -463,10 +468,16 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
             OnePass.reserveForSearches term [(booking.searchId, required)] >>= \case
               Right () -> pure ()
               Left (OnePass.HoldShortOfPoints available required') ->
-                throwError (InvalidRequest $ "This pass has " <> show available <> " points left and this booking needs " <> show required' <> ", purchasedPassPaymentId=" <> term.id.getId)
+                failReservation mayFailBooking booking $ "This pass has " <> show available <> " points left and this booking needs " <> show required' <> ", purchasedPassPaymentId=" <> term.id.getId
               Left err -> do
                 logError $ "FRFSConfirm: could not reserve One Pass points termId=" <> term.id.getId <> " searchId=" <> booking.searchId.getId <> " err=" <> show err
-                throwError (InvalidRequest $ "This pass could not be used for this booking, purchasedPassPaymentId=" <> term.id.getId)
+                failReservation mayFailBooking booking $ "This pass could not be used for this booking, purchasedPassPaymentId=" <> term.id.getId
+    failReservation :: (CallExternalBPP.FRFSConfirmFlow m r c) => Bool -> DFRFSTicketBooking.FRFSTicketBooking -> Text -> m a
+    failReservation mayFailBooking booking reason = do
+      when mayFailBooking $ do
+        void $ QFRFSTicketBooking.updateFailureReasonById (Just reason) booking.id
+        void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_reserve_failed" booking
+      throwError (InvalidRequest reason)
 
     validateQuota :: Int -> Int -> Maybe Seat.Seat -> Either GenericError ()
     validateQuota fromIdx toIdx mbSeat =
@@ -635,7 +646,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
         FRFSPassOverride.checkOverlappingBookingLimit rider appliedPass paymentId parentOwnerId tripWindow
 
       QFRFSTicketBooking.create booking
-      reserveForPointsPass booking fareParameters mbResolved
+      reserveForPointsPass True booking fareParameters mbResolved
       Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show booking.status) "created"
 
       -- Update userBookedRouteShortName and userBookedBusServiceTierType from route_stations_json
@@ -719,29 +730,39 @@ postFrfsQuoteV2ConfirmUtil (mbPersonId, merchantId_) quote selectedQuoteCategori
           mRiderNamePass = rider.firstName <&> (\fName -> rider.lastName & maybe fName (\lName -> fName <> " " <> lName))
       mRiderNumberPass <- mapM decrypt rider.mobileNumber
       mbClaimed <- FRFSUtils.claimBookingForConfirm dConfirmRes.id validTillPass
+      let confirmPassCoveredInline claimedBooking = do
+            afterClaim <- withTryCatch "FRFSConfirm:passCoveredAfterClaim" $ do
+              let repricedBooking = claimedBooking {DFRFSTicketBooking.totalPrice = fareParameters.totalPrice}
+              void $ QFRFSTicketBooking.updateTotalPriceById fareParameters.totalPrice claimedBooking.id
+              void $ QFRFSTicketBooking.updateOnInitDone (Just True) claimedBooking.id
+              confirmResp <-
+                withTryCatch "FRFSConfirm:passCoveredBppConfirm" (CallExternalBPP.confirm merchant merchantOperatingCity bapConfig (mRiderNamePass, mRiderNumberPass) repricedBooking updatedQuoteCategories isSingleMode) >>= \case
+                  Right resp -> pure resp
+                  Left err -> pure (Left ("BPP confirm threw: " <> show err))
+              case confirmResp of
+                Left err -> do
+                  void $ QFRFSTicketBooking.updateFailureReasonById (Just err) claimedBooking.id
+                  void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_covered_bpp_confirm_failed" claimedBooking
+                Right _ -> pure ()
+            case afterClaim of
+              Right () -> pure ()
+              Left err -> do
+                logError $ "FRFSConfirm: pass-covered confirm failed after the claim bookingId=" <> claimedBooking.id.getId <> " err=" <> show err
+                void $ QFRFSTicketBooking.updateFailureReasonById (Just ("Pass confirm failed: " <> show err)) claimedBooking.id
+                void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_covered_confirm_failed_after_claim" claimedBooking
+            FRFSUtils.releasePaymentSuccessLock claimedBooking.id
       case mbClaimed of
         Nothing -> logInfo $ "FRFSConfirm: not claiming for inline confirm (already confirming, or a payment webhook holds the booking) bookingId=" <> dConfirmRes.id.getId
-        Just claimedBooking -> do
-          afterClaim <- withTryCatch "FRFSConfirm:passCoveredAfterClaim" $ do
-            let repricedBooking = claimedBooking {DFRFSTicketBooking.totalPrice = fareParameters.totalPrice}
-            void $ QFRFSTicketBooking.updateTotalPriceById fareParameters.totalPrice claimedBooking.id
-            void $ QFRFSTicketBooking.updateOnInitDone (Just True) claimedBooking.id
-            confirmResp <-
-              withTryCatch "FRFSConfirm:passCoveredBppConfirm" (CallExternalBPP.confirm merchant merchantOperatingCity bapConfig (mRiderNamePass, mRiderNumberPass) repricedBooking updatedQuoteCategories isSingleMode) >>= \case
-                Right resp -> pure resp
-                Left err -> pure (Left ("BPP confirm threw: " <> show err))
-            case confirmResp of
-              Left err -> do
-                void $ QFRFSTicketBooking.updateFailureReasonById (Just err) claimedBooking.id
-                void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_covered_bpp_confirm_failed" claimedBooking
-              Right _ -> pure ()
-          case afterClaim of
-            Right () -> pure ()
-            Left err -> do
-              logError $ "FRFSConfirm: pass-covered confirm failed after the claim bookingId=" <> claimedBooking.id.getId <> " err=" <> show err
-              void $ QFRFSTicketBooking.updateFailureReasonById (Just ("Pass confirm failed: " <> show err)) claimedBooking.id
-              void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_covered_confirm_failed_after_claim" claimedBooking
-          FRFSUtils.releasePaymentSuccessLock claimedBooking.id
+        -- Re-verified here too: a reconfirm can reach this inline path on stale 'noPaymentDue' state
+        -- whose hold has since been voided by something else (a race, a sweep, a term switch).
+        Just claimedBooking ->
+          withTryCatch "FRFSConfirm:passCoveredHoldStillLive" (FRFSPassConfirm.holdStillLive claimedBooking) >>= \case
+            Right True -> confirmPassCoveredInline claimedBooking
+            holdNotLive -> do
+              logError $ "FRFSConfirm: no live One Pass hold at inline confirm time, refusing to issue a free ticket bookingId=" <> claimedBooking.id.getId <> " result=" <> show holdNotLive
+              void $ QFRFSTicketBooking.updateFailureReasonById (Just "One Pass hold missing at confirm time") claimedBooking.id
+              void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_hold_missing" claimedBooking
+              FRFSUtils.releasePaymentSuccessLock claimedBooking.id
     else do
       mbCoveredJourneyBookings <-
         if confirmsWithoutPayment

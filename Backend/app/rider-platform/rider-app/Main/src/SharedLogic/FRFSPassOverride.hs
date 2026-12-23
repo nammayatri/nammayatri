@@ -6,7 +6,7 @@ module SharedLogic.FRFSPassOverride
     PointsBenefitConfig (..),
     entryPoints,
     pointsCoverageBenefit,
-    resolvePointsTopUp,
+    validateTopUpAmount,
     entryVehicleTypes,
     isPointsCandidate,
     isPointsPass,
@@ -19,6 +19,7 @@ module SharedLogic.FRFSPassOverride
     benefitForPayment,
     entryForPayment,
     pointsConfigForPayment,
+    isPointsTerm,
     entryFromPass,
     validateEntry,
     ApplicablePass (..),
@@ -60,6 +61,7 @@ module SharedLogic.FRFSPassOverride
     bookingTripDay,
     ticketQuantityForBooking,
     withinQuantityCap,
+    categorySelectionCost,
     ConsumeResult (..),
     remainingTrips,
     benefitFromPass,
@@ -141,6 +143,12 @@ passCoveredBankRef booking
 
 withinQuantityCap :: Int -> Maybe Int -> Bool
 withinQuantityCap totalQuantity mbCap = totalQuantity <= fromMaybe 1 mbCap
+
+-- | Price of a category selection against its quote's categories -- shared so two pre-booking
+-- affordability checks can never drift apart on the formula.
+categorySelectionCost :: [FRFSTicketServiceAPI.FRFSCategorySelectionReq] -> [Fields.FRFSQuoteCategory] -> HighPrecMoney
+categorySelectionCost selection quoteCategories =
+  sum [category.price.amount * fromIntegral sel.quantity | sel <- selection, category <- quoteCategories, category.id == sel.quoteCategoryId]
 
 data ApplicablePass = ApplicablePass
   { purchasedPassPayment :: DPPP.PurchasedPassPayment,
@@ -227,35 +235,35 @@ validatePoints :: PointsBenefitConfig -> Either Text PointsBenefitConfig
 validatePoints config
   | null config.applicableVehicleTypes =
     Left "points: applicable_vehicle_types is empty, so this pass could never buy a ticket"
-  | maybe False (<= 0) config.grantedPoints =
-    Left "points: granted_points must be positive"
+  | maybe False (<= 0) config.pointsMultiplier =
+    Left "points: points_multiplier must be positive"
   | maybe False (<= 0) config.maxFarePerTicket =
     Left "points: max_fare_per_ticket must be positive"
   | maybe False (<= 0) config.maxTicketsPerBooking =
     Left "points: max_tickets_per_booking must be positive"
-  | maybe False (any (\tier -> tier.amount <= 0 || tier.points <= 0)) config.topUpRecommendations =
-    Left "points: top_up_recommendations amounts and points must be positive"
-  | maybe False (\tiers -> length (nub (map (.amount) tiers)) /= length tiers) config.topUpRecommendations =
+  | maybe False (any (<= 0)) config.topUpRecommendations =
+    Left "points: top_up_recommendations amounts must be positive"
+  | maybe False (\amounts -> length (nub amounts) /= length amounts) config.topUpRecommendations =
     Left "points: top_up_recommendations amounts must be distinct"
-  | maybe False (\pct -> pct <= 0 || pct > 100) config.percentageCovered =
-    Left "points: percentage_covered must be in (0, 100]"
+  | maybe False (/= 100) config.percentageCovered =
+    -- The purse's own debit always reserves the full fare regardless of this value, so below 100 it
+    -- would drain the purse at full price while charging the rider a discounted one.
+    Left "points: percentage_covered must be 100 (partial coverage is not wired into the purse debit yet)"
+  | config.unlimitedTripCount == Just False =
+    -- A purse tracks no trip count of its own -- balance is its only meter -- so there is nothing
+    -- for a numeric trip cap to count against.
+    Left "points: unlimited_trip_count cannot be false, a purse has no trip count of its own to cap"
   | otherwise = Right config
 
 -- | A purse purchase/top-up at a rider-chosen amount, not the catalog's fixed price. No requested
--- amount leaves the catalog's own grant behaviour untouched (the existing first-purchase path).
--- With 'topUpRecommendations' configured, the amount must match one of its tiers exactly, so a
--- promotional tier's points value can only be reached by paying that tier's exact amount; with none
--- configured, any positive amount is accepted and granted 1:1 (today's un-tiered behaviour).
-resolvePointsTopUp :: MonadFlow m => PointsBenefitConfig -> Maybe HighPrecMoney -> m (PointsBenefitConfig, Maybe HighPrecMoney)
-resolvePointsTopUp config Nothing = pure (config, Nothing)
-resolvePointsTopUp config (Just requestedAmount) = do
+-- amount leaves the catalog's own grant behaviour untouched (the existing first-purchase path, a
+-- plain @amount &times; pointsMultiplier@ grant same as any other). 'topUpRecommendations' is a UI
+-- hint only -- any positive amount is accepted whether or not it matches one.
+validateTopUpAmount :: MonadFlow m => Maybe HighPrecMoney -> m (Maybe HighPrecMoney)
+validateTopUpAmount Nothing = pure Nothing
+validateTopUpAmount (Just requestedAmount) = do
   when (requestedAmount <= 0) $ throwError (InvalidRequest "topUpAmount must be positive")
-  case config.topUpRecommendations of
-    Nothing -> pure (config, Just requestedAmount)
-    Just [] -> pure (config, Just requestedAmount)
-    Just tiers -> case find (\tier -> tier.amount == requestedAmount) tiers of
-      Nothing -> throwError (InvalidRequest $ "This pass can only be topped up at one of its configured amounts: " <> show (map (.amount) tiers))
-      Just tier -> pure (config {grantedPoints = Just tier.points}, Just tier.amount)
+  pure (Just requestedAmount)
 
 validatePricing :: PassPricingConfig -> Either Text PassPricingConfig
 validatePricing pricing
@@ -314,11 +322,22 @@ entryForPayment payment pass = case payment.overrideBenefitConfigJson of
   Just config -> entryFromConfig ("paymentId=" <> payment.id.getId) (Just config)
   Nothing -> entryFromPass pass
 
--- | The One Pass config of a term, if its pass is a points purse.
+-- | The One Pass config of a term, only once it validates -- for callers that need its values (e.g.
+-- a grant's multiplier). 'Nothing' here does NOT mean "not points"; use 'isPointsTerm' for that.
 pointsConfigForPayment :: (CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> m (Maybe PointsBenefitConfig)
 pointsConfigForPayment payment = case payment.passId of
   Nothing -> pure Nothing
   Just passId -> CQPass.findById passId >>= maybe (pure Nothing) (fmap (entryPoints =<<) . entryForPayment payment)
+
+-- | Whether a term's pass is tagged as a points purse, read straight off the stored config with no
+-- validation gate -- so a row that fails 'validatePoints' still gets its purse settled/released.
+isPointsTerm :: (CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> m Bool
+isPointsTerm payment = case payment.passId of
+  Nothing -> pure False
+  Just passId ->
+    CQPass.findById passId <&> \case
+      Nothing -> False
+      Just pass -> maybe False (isJust . entryPoints) (firstEntry =<< (payment.overrideBenefitConfigJson <|> pass.overrideBenefitConfigJson))
 
 entryFromConfig :: (Log m, MonadFlow m) => Text -> Maybe OverrideBenefitConfig -> m (Maybe OverrideBenefitEntry)
 entryFromConfig ref = \case
@@ -1309,9 +1328,13 @@ refundPassOverrideTrip booking paymentId quantity = do
         Just entry
           | isJust (entryPoints entry) -> do
             logInfo $ "FRFSPassOverride:refundPassOverrideTrip One Pass booking, the caller reverses the redemption searchId=" <> searchId.getId
-            void . withTryCatch "FRFSPassOverride:releaseTickets:points" $ do
-              tripDay <- bookingTripDay booking
-              FRFSPassTicketStatistics.releaseTickets payment tripDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
+            -- The ledger reversal is idempotent on its own, but 'releaseTickets' is a separate stats
+            -- counter with no such protection -- a retried cancellation would double-release it.
+            firstRelease <- claimTripMarker "TripReleased" passMarkerTtl searchId
+            when firstRelease $
+              void . withTryCatch "FRFSPassOverride:releaseTickets:points" $ do
+                tripDay <- bookingTripDay booking
+                FRFSPassTicketStatistics.releaseTickets payment tripDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
         _ -> case mbBenefit of
           Nothing -> logWarning $ "FRFSPassOverride:refundPassOverrideTrip no benefit config, nothing to give back paymentId=" <> paymentId.getId
           Just benefit -> do

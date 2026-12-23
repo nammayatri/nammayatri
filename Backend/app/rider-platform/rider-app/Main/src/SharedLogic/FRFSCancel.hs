@@ -96,7 +96,7 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
         whenJust booking.overrideAppliedEntityId $ \entityId -> do
           FRFSPassOverride.refundPassOverrideTrip booking (Id entityId) fareParameters.totalQuantity
           mbPayment <- FRFSPassOverride.paymentForOverrideAppliedEntity (Just entityId)
-          isPointsBased <- maybe (pure False) (fmap isJust . FRFSPassOverride.pointsConfigForPayment) mbPayment
+          isPointsBased <- maybe (pure False) FRFSPassOverride.isPointsTerm mbPayment
           -- Not releaseCancelledBooking True: that would re-run refundPassOverrideTrip (called just
           -- above) and release the ticket statistics a second time. Only the ledger reversal is owed here.
           -- Marker claimed/cleared like releaseCancelledBooking's own reversal, so a failed one stays
