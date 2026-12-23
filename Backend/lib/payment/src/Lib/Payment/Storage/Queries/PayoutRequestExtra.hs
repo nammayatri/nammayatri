@@ -100,8 +100,8 @@ findAllByEntityRefId :: BeamFlow m r => Text -> m [PayoutRequest]
 findAllByEntityRefId entityRefId = findAllWithKV [Se.Is Beam.entityRefId $ Se.Eq (Just entityRefId)]
 
 -- | Wallet payouts of an offer amount: the only wallet payouts that name a booking.
-findOfferPayoutsByStatusInCity :: BeamFlow m r => Text -> [PayoutRequestStatus] -> Maybe Text -> Int -> Int -> m [PayoutRequest]
-findOfferPayoutsByStatusInCity merchantOperatingCityId statuses mbBeneficiaryId limit offset =
+findOfferPayoutsByStatusInCity :: BeamFlow m r => Text -> [PayoutRequestStatus] -> Maybe Text -> Maybe Text -> Int -> Int -> m [PayoutRequest]
+findOfferPayoutsByStatusInCity merchantOperatingCityId statuses mbBeneficiaryId mbBookingId limit offset =
   findAllWithOptionsKV
     [ Se.And
         ( [ Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOperatingCityId,
@@ -110,6 +110,7 @@ findOfferPayoutsByStatusInCity merchantOperatingCityId statuses mbBeneficiaryId 
             Se.Is Beam.entityRefId $ Se.Not (Se.Eq Nothing)
           ]
             <> [Se.Is Beam.beneficiaryId $ Se.Eq beneficiaryId | Just beneficiaryId <- [mbBeneficiaryId]]
+            <> [Se.Is Beam.entityRefId $ Se.Eq (Just bookingId) | Just bookingId <- [mbBookingId]]
         )
     ]
     (Se.Desc Beam.createdAt)

@@ -229,6 +229,7 @@ castBusinessType = \case
   DFOI.RENTAL_FLEET -> Payment.Individual
   DFOI.BUSINESS_FLEET -> Payment.Company
   DFOI.NORMAL_PRIVATE_VEHICLE_FLEET -> Payment.Individual
+  DFOI.DRIVER_PAID_FLEET -> Payment.Individual
 
 getPersonRegisterBankAccountStatus ::
   ( ServiceFlow m r,
