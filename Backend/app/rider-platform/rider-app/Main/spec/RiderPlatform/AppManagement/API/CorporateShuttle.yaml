@@ -279,12 +279,13 @@ types:
 
   # Plan these riders and nobody else, for ops to look at (nothing is saved: requests/decisions saves it). Each way they
   # have no stop: at a stop the routes have, else at a stop added to a route, else on a route of their own with the
-  # vehicles given. replan: instead, the routes these riders are on that way are planned again from nothing (everyone on
-  # them must be among the riders). No other route is changed either way.
+  # vehicles given.
+  # replan: instead, new routes are made for these riders both ways from nothing, in place of the routes only they are on;
+  # the other routes stay, without them. No other route is changed either way.
   ShuttleStopGimsCheckReq:
     personIds: "[Id Person]"
     vehicles: "Maybe [ShuttleVehicleCount]"
-    replan: Maybe ShuttleSession
+    replan: Maybe Bool
     derive: "'HideSecrets"
   # How many of a vehicle the new routes may use
   ShuttleVehicleCount:
@@ -357,7 +358,7 @@ types:
     allowAnyLocation: Maybe Bool
     derive: "'HideSecrets"
 
-  # Manual mode: one date and session's routes typed in by ops instead of planned. Each route's stops in any order (they
+  # Manual mode: runs typed in by ops, beside the session's planned trips. Each route's stops in any order (they
   # are driven in time order), each with the mobile numbers of the riders it picks up (morning) or drops (evening), and
   # the driver whose phone number is given drives it: their run is handed to them, never searched for.
   ShuttleManualRunsReq:
