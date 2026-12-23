@@ -8,6 +8,7 @@ import qualified BecknV2.FRFS.Enums as Spec
 import qualified BecknV2.OnDemand.Enums as BecknSpec
 import qualified BecknV2.OnDemand.Enums as Enums
 import Control.Monad.Extra (mapMaybeM)
+import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import Domain.Action.UI.EditLocation as DEditLocation
 import qualified Domain.Action.UI.Location as DLoc
@@ -123,6 +124,7 @@ import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import qualified Storage.Queries.JourneyLegMapping as QJourneyLegMapping
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.RouteDetails as QRouteDetails
 import Tools.Error
 import Tools.Maps as Maps
 import qualified Tools.MultiModal as TMultiModal
@@ -878,7 +880,12 @@ addAllLegs journey mbOldJourneyLegs newJourneyLegs blacklistedServiceTiers black
       case (journeyLeg.liveVehicleAvailableServiceTypes, journeyLeg.userBookedBusServiceTierType) of
         (Just (_ : _), _) -> pure journeyLeg
         (_, Just serviceTier) -> pure journeyLeg {DJourneyLeg.liveVehicleAvailableServiceTypes = Just [serviceTier]}
-        _ -> (\serviceTiers -> journeyLeg {DJourneyLeg.liveVehicleAvailableServiceTypes = serviceTiers}) <$> CFRFS.getBusServiceTiersForLeg journeyLeg
+        _ -> do
+          (serviceTiers, possibleRoutes) <- CFRFS.getBusServiceTiersForLeg journeyLeg
+          let tierRoutes = concatMap (.availableRoutesInfo) possibleRoutes
+          unless (null tierRoutes) $
+            QRouteDetails.updateAlternateShortNamesAndRouteIds (nub (map (.shortName) tierRoutes)) (Just (nub (map (.routeCode) tierRoutes))) journeyLeg.id.getId
+          pure journeyLeg {DJourneyLeg.liveVehicleAvailableServiceTypes = serviceTiers}
     upsertJourneyLegAction :: JL.SearchRequestFlow m r c => DJourneyLeg.JourneyLeg -> Text -> m ()
     upsertJourneyLegAction journeyLeg searchId = upsertJourneyLeg (journeyLeg {DJourneyLeg.legSearchId = Just searchId})
 
