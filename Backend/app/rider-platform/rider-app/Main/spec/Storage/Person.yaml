@@ -415,6 +415,11 @@ Person:
       where:
         and: [operatorBadgeToken, merchantId]
 
+    updateImeiNumber:
+      kvFunction: updateWithKV
+      params: [imeiNumber]
+      where: id
+
   extraOperations:
     - GENERATE_INDEXES
     - EXTRA_QUERY_FILE

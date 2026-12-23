@@ -442,3 +442,15 @@ DriverInformation:
       kvFunction: updateOneWithKV
       params: [driverBankAccountDetails]
       where: driverId
+    updateAadhaarNumber:
+      kvFunction: updateOneWithKV
+      params: [aadhaarNumber]
+      where: driverId
+    updatePanNumber:
+      kvFunction: updateOneWithKV
+      params: [panNumber]
+      where: driverId
+    updateDlNumber:
+      kvFunction: updateOneWithKV
+      params: [dlNumber]
+      where: driverId

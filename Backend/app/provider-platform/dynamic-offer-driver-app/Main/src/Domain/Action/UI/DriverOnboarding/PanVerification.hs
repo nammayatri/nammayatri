@@ -81,6 +81,7 @@ import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.IdfyVerification as IVQuery
 import qualified Storage.Queries.Image as ImageQuery
 import qualified Storage.Queries.Person as Person
+import qualified Tools.Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Utils
@@ -171,7 +172,7 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
             DPQuery.upsertPanRecord panCardDetails mdriverPanInformation
         case person.role of
           role | DCommon.checkFleetOwnerRole role -> do
-            encryptedPanNumber <- encrypt req.panNumber
+            encryptedPanNumber <- Tools.Encryption.encryptWithFallback req.panNumber
             QFOI.updatePanImage (Just encryptedPanNumber) (Just req.imageId) person.id
           Person.DRIVER -> do
             encryptedPanNumber <- encrypt req.panNumber
@@ -386,7 +387,7 @@ onVerifyPanHandler person imageId1 imageId2 output = do
       void $ withTryCatch "onVerifyPanHandler:dropImagesProcessingAccess" $ dropImagesProcessingAccess (imageId1 : maybeToList imageId2)
       case person.role of
         role | DCommon.checkFleetOwnerRole role -> do
-          QFOI.updatePanImage mEncryptedPanNumber (Just imageId1.getId) person.id
+          QFOI.updatePanImage (Tools.Encryption.encryptedHashedValueWithFallback <$> mEncryptedPanNumber) (Just imageId1.getId) person.id
         Person.DRIVER -> do
           DIQuery.updatePanNumber mEncryptedPanNumber person.id
         _ -> pure ()
@@ -555,7 +556,7 @@ verifyPanAadhaarLinkageIfAadhaarExists person merchantOpCityId mdriverPanCard = 
       mbAadhaarNumber <- case person.role of
         role | DCommon.checkFleetOwnerRole role -> do
           fleetOwnerInfo <- QFOI.findByPrimaryKey person.id >>= fromMaybeM (PersonNotFound person.id.getId)
-          traverse decrypt fleetOwnerInfo.aadhaarNumber
+          traverse Tools.Encryption.decryptWithFallback fleetOwnerInfo.aadhaarNumber
         _ -> do
           driverInfo <- DIQuery.findById person.id >>= fromMaybeM (PersonNotFound person.id.getId)
           traverse decrypt driverInfo.aadhaarNumber

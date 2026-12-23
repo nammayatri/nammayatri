@@ -143,7 +143,7 @@ import qualified Storage.Queries.Plan as QPlan
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SapJournalExtra as QSapJournalEntryBPP
 import qualified Storage.Queries.SubscriptionPurchase as QSubscriptionPurchase
-import Tools.Encryption (decryptWithDefault)
+import Tools.Encryption (decrypt, decryptWithFallback)
 import qualified Tools.Fields as Fields
 import "beckn-services" Tools.InvoicePdf (generateFinanceInvoicePdf)
 
@@ -322,7 +322,7 @@ getFinanceManagementSubscriptionPurchaseList merchantShortId opCity mbAmountMax 
           DSP.DRIVER -> do
             person <- QPerson.findById (Id subscription.ownerId) >>= fromMaybeM (PersonDoesNotExist subscription.ownerId)
             let dName = T.intercalate " " $ catMaybes [Just person.firstName, person.middleName, person.lastName]
-            dPhone <- decryptWithDefault person.mobileNumber Nothing
+            dPhone <- mapM decrypt person.mobileNumber
             -- Get fleet owner via FleetDriverAssociation (driver -> fleet owner)
             (fId, fName, fPhone) <- do
               mbFleetAssoc <- QFleetDriver.findByDriverId person.id True
@@ -330,14 +330,14 @@ getFinanceManagementSubscriptionPurchaseList merchantShortId opCity mbAmountMax 
                 Just fleetAssoc -> do
                   fPerson <- QPerson.findById (Id fleetAssoc.fleetOwnerId) >>= fromMaybeM (PersonDoesNotExist fleetAssoc.fleetOwnerId)
                   let fName' = T.intercalate " " $ catMaybes [Just fPerson.firstName, fPerson.middleName, fPerson.lastName]
-                  fPhone' <- decryptWithDefault fPerson.mobileNumber Nothing
+                  fPhone' <- mapM decrypt fPerson.mobileNumber
                   pure (Just fleetAssoc.fleetOwnerId, Just fName', fPhone')
                 Nothing -> pure (Nothing, Nothing, Nothing)
             pure (Just person.id.getId, Just dName, dPhone, fId, fName, fPhone)
           DSP.FLEET_OWNER -> do
             fPerson <- QPerson.findById (Id subscription.ownerId) >>= fromMaybeM (PersonDoesNotExist subscription.ownerId)
             let fName = T.intercalate " " $ catMaybes [Just fPerson.firstName, fPerson.middleName, fPerson.lastName]
-            fPhone <- decryptWithDefault fPerson.mobileNumber Nothing
+            fPhone <- mapM decrypt fPerson.mobileNumber
             pure (Nothing, Nothing, Nothing, Just subscription.ownerId, Just fName, fPhone)
 
       -- Get merchant operating city for geography
@@ -1263,7 +1263,7 @@ getFinanceManagementFinancePaymentSettlementList merchantShortId opCity mbFrom m
         Nothing -> pure Nothing
 
       driverMobileNo <- case mbDriver of
-        Just driver -> decryptWithDefault driver.mobileNumber Nothing
+        Just driver -> mapM decrypt driver.mobileNumber
         Nothing -> pure Nothing
 
       let driverName = mkFullName <$> mbDriver
@@ -1605,7 +1605,7 @@ getFinanceManagementFinancePaymentGatewayTransactionList merchantShortId opCity 
       case subscription.ownerType of
         DSP.DRIVER -> do
           mbDriver <- QPerson.findById (Id subscription.ownerId)
-          driverMobile <- maybe (pure Nothing) (\driver -> decryptWithDefault driver.mobileNumber Nothing) mbDriver
+          driverMobile <- maybe (pure Nothing) (\driver -> mapM decrypt driver.mobileNumber) mbDriver
           mbFleetAssoc <- case mbDriver of
             Just driver -> QFleetDriver.findByDriverId driver.id True
             Nothing -> pure Nothing
@@ -2014,7 +2014,7 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
           mbRecipientBid' <- case inv.issuedToType of
             FLEET_OWNER -> do
               mbFleet <- QFOI.findByPrimaryKey (Id inv.issuedToId)
-              pure $ mbFleet >>= (.businessLicenseNumberDec)
+              mapM decryptWithFallback (mbFleet >>= (.businessLicenseNumber))
             _ -> pure Nothing
           mbMerchant <- CQM.findById (Id inv.merchantId)
           pure (mbRecipientBid', mbMerchant >>= (.businessId), mbMerchant >>= (.vatNumber))

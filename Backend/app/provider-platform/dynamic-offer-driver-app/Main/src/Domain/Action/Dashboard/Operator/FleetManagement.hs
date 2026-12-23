@@ -339,7 +339,7 @@ findFleetOnNumber operator merchantId mobileCountryCode mobileNumberHash = do
 fleetsOnNumber :: Id Domain.Types.Merchant.Merchant -> Text -> DbHash -> Environment.Flow ([DP.Person], [FOI.FleetOwnerInformation])
 fleetsOnNumber merchantId mobileCountryCode mobileNumberHash = do
   owners <- QP.findAllByMobileNumberAndMerchantAndRoles mobileCountryCode mobileNumberHash merchantId [DP.FLEET_OWNER, DP.FLEET_BUSINESS]
-  contacts <- filter isSameCountry <$> QFOI.findAllByMerchantIdAndContactMobileNumber merchantId mobileNumberHash
+  contacts <- filter isSameCountry <$> QFOI.findAllByMerchantIdAndContactMobileNumber merchantId (Just mobileNumberHash)
   pure (owners, contacts)
   where
     -- A contact stored before country codes were required can have none.

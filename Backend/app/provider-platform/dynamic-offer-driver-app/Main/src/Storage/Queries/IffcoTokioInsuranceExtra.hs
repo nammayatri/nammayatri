@@ -5,7 +5,7 @@ import qualified Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.Prelude
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
 import qualified Storage.Beam.IffcoTokioInsurance as Beam
 import Storage.Queries.OrphanInstances.IffcoTokioInsurance ()
@@ -20,23 +20,3 @@ findLatestByDriverId ::
 findLatestByDriverId (Id driverId) = do
   results <- findAllWithKVAndConditionalDB [Se.Is Beam.driverId $ Se.Eq driverId] (Just (Se.Desc Beam.createdAt))
   pure $ listToMaybe results
-
--- | Update an entry by invoiceRequestNumber with async response values
-updateByInvoiceRequestNumber ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Text ->
-  Maybe Text ->
-  Maybe Text ->
-  Maybe Text ->
-  Domain.Types.IffcoTokioInsurance.IffcoTokioInsuranceStatus ->
-  m ()
-updateByInvoiceRequestNumber invoiceReqNum certNum declId iffcoSt insStatus = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.certificateNumber certNum,
-      Se.Set Beam.declarationId declId,
-      Se.Set Beam.iffcoStatus iffcoSt,
-      Se.Set Beam.insuranceStatus insStatus,
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.invoiceRequestNumber $ Se.Eq invoiceReqNum]

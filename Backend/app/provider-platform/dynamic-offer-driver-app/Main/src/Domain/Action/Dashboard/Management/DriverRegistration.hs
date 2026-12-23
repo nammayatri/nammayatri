@@ -208,6 +208,7 @@ import qualified Storage.Queries.VehiclePermit as QVPermit
 import qualified Storage.Queries.VehicleRegistrationCertificate as QRC
 import qualified TempAppCode.Types as Fields
 import qualified Tools.AadhaarVerification as AadhaarVerification
+import qualified Tools.Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.Notifications as Notify
@@ -2225,7 +2226,7 @@ upsertBusinessLicense docStatus req mId mOpCityId = do
         Nothing
       when (docStatus == VALID) $
         updateFleetOwnerInfoOnDocApproval person $ \personId ->
-          QFOIE.updateBusinessLicenseImageAndNumber (Just imageId.getId) (Just businessLicenseNumberEnc) personId
+          QFOI.updateBusinessLicenseImageAndNumber (Just imageId.getId) (Just $ Tools.Encryption.encryptedHashedValueWithFallback businessLicenseNumberEnc) personId
     Nothing -> whenCreateDocumentRequired mOpCityId (throwError (InternalError "Business License not found by image id")) $ do
       businessLicenseNumberEnc <- encrypt req.businessLicenseNumber
       now <- getCurrentTime
@@ -2256,7 +2257,7 @@ upsertBusinessLicense docStatus req mId mOpCityId = do
         Nothing
       when (docStatus == VALID) $
         updateFleetOwnerInfoOnDocApproval person $ \personId ->
-          QFOIE.updateBusinessLicenseImageAndNumber (Just imageId.getId) (Just businessLicenseNumberEnc) personId
+          QFOI.updateBusinessLicenseImageAndNumber (Just imageId.getId) (Just $ Tools.Encryption.encryptedHashedValueWithFallback businessLicenseNumberEnc) personId
 
 approveAndUpdatePan :: Common.PanApproveDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
 approveAndUpdatePan req mId mOpCityId = do
@@ -2324,7 +2325,7 @@ approveAndUpdatePan req mId mOpCityId = do
       deleteInvalidDocumentOfDriver DVC.PanCard driverId
       QPan.create pan
   updateFleetOwnerInfoOnDocApproval person $ \personId ->
-    QFOIE.updatePanImage (Just panNoEnc) (Just imageId.getId) personId
+    QFOI.updatePanImage (Just $ Tools.Encryption.encryptedHashedValueWithFallback panNoEnc) (Just imageId.getId) personId
   STds.materializeTdsRateFor person
 
 approveAndUpdateAadhaar :: Common.AadhaarApproveDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
@@ -2411,7 +2412,7 @@ approveAndUpdateAadhaar req mId mOpCityId = do
       deleteInvalidDocumentOfDriver DVC.AadhaarCard driverId
       QAadhaarCard.create aadhaarCard
   updateFleetOwnerInfoOnDocApproval person $ \personId ->
-    QFOIE.updateAadhaarImage (Just encryptedAadhaar) (Just imageId.getId) ((.getId) <$> mbImageId2) personId
+    QFOI.updateAadhaarImage (Just $ Tools.Encryption.encryptedHashedValueWithFallback encryptedAadhaar) (Just imageId.getId) ((.getId) <$> mbImageId2) personId
 
 approveAndUpdateCommonDocument :: Common.CommonDocumentApproveDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
 approveAndUpdateCommonDocument req _mId _mOpCityId = do
@@ -2443,7 +2444,7 @@ approveAndUpdateCommonDocument req _mId _mOpCityId = do
       DVC.BusinessLicense ->
         whenJust mbIdentifier $ \identifierNumber -> do
           encNumber <- encrypt identifierNumber
-          QFOIE.updateBusinessLicenseNumberById (Just encNumber) personId
+          QFOI.updateBusinessLicenseNumberById (Just $ Tools.Encryption.encryptedHashedValueWithFallback encNumber) personId
       DVC.TAXDetails ->
         QFOIE.updateVatNumberById mbIdentifier personId
       _ -> pure ()
@@ -3399,7 +3400,7 @@ upsertGST docStatus req merchantId merchantOperatingCityId = do
       QGstin.create gstin
   when (docStatus == VALID) $
     updateFleetOwnerInfoOnDocApproval person $ \personId ->
-      QFOIE.updateGstImage (Just gstEnc) (Just imageId.getId) personId
+      QFOI.updateGstImage (Just $ Tools.Encryption.encryptedHashedValueWithFallback gstEnc) (Just imageId.getId) personId
 
 convertVerifyOtp :: AadhaarVerificationResp -> Common.GenerateAadhaarOtpRes
 convertVerifyOtp AadhaarVerificationResp {..} = Common.GenerateAadhaarOtpRes {..}

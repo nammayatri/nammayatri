@@ -244,7 +244,7 @@ import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
-import Tools.Encryption (decryptWithDefault)
+import Tools.Encryption (decryptWithFallback)
 import Tools.Error (MerchantPaymentMethodError (..), TransporterError (TransporterConfigNotFound))
 import qualified Tools.Fields as Fields
 import Utils.Common.Text (nonBlank)
@@ -606,8 +606,7 @@ buildFinanceCtx booking ride mbDriver mbPanCard mbDriverInfo transporterConfig i
   (sName, sGSTIN, sVatNumber, sAddress, sId, hasCustomRate) <- case mbFinanceFleetOwnerId of
     Just fleetOwnerId -> do
       mbFleetInfo <- QFOI.findByPrimaryKey (Id fleetOwnerId)
-      -- The GSTIN lives in the encrypted column; gstNumberDec maps to the legacy plaintext column, which is always written as NULL.
-      mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))
+      mbFleetGstin <- mapM decryptWithFallback (mbFleetInfo >>= (.gstNumber))
       let customRate = mbFleetInfo >>= (.tdsRate) >>= \r -> if configDefaultTdsRate == Just r then Nothing else Just r
           formattedAddress = nonBlank (mbFleetInfo >>= (.stripeAddress) <&> formatStripeAddress) <|> nonBlank (mbFleetInfo >>= (.address))
       pure

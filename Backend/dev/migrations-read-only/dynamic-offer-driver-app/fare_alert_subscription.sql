@@ -9,3 +9,11 @@ ALTER TABLE atlas_driver_offer_bpp.fare_alert_subscription ADD COLUMN subscribed
 ALTER TABLE atlas_driver_offer_bpp.fare_alert_subscription ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.fare_alert_subscription ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.fare_alert_subscription ADD PRIMARY KEY ( id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.fare_alert_subscription ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.fare_alert_subscription ADD COLUMN email_hash bytea ;
+ALTER TABLE atlas_driver_offer_bpp.fare_alert_subscription ADD COLUMN email_encrypted character varying(255) ;

@@ -66,6 +66,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as Person
 import qualified Tools.AadhaarVerification as AadhaarVerification
+import qualified Tools.Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Utils
@@ -477,7 +478,7 @@ verifyAadhaar verifyBy mbMerchant (personId, merchantId, merchantOpCityId) req a
         whenJust mbAadhaarNumber $ \aadhaarNumber -> do
           case person.role of
             role | DCommon.checkFleetOwnerRole role -> do
-              encryptedAadhaarNumber <- encrypt aadhaarNumber
+              encryptedAadhaarNumber <- Tools.Encryption.encryptWithFallback aadhaarNumber
               QFOI.updateAadhaarImage (Just encryptedAadhaarNumber) (Just req.aadhaarFrontImageId) req.aadhaarBackImageId person.id
             Person.DRIVER -> do
               encryptedAadhaarNumber <- encrypt aadhaarNumber

@@ -68,6 +68,7 @@ import qualified Storage.CachedQueries.Plan as CQPlan
 import qualified Storage.Queries.DriverGstin as QDG
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
+import qualified Tools.Encryption
 import Tools.Error
 
 data PostpaidFeePaymentMode = PostpaidOnline | PostpaidCash | PostpaidWallet
@@ -222,7 +223,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
       merchantOperatingCity <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist person.merchantOperatingCityId.getId)
       mbFleetInfo <- if isFleetOwner then QFOI.findByPrimaryKey person.id else pure Nothing
       mbBuyerGstinRow <- QDG.findByDriverId person.id
-      fleetGstin <- maybe (pure Nothing) (mapM decrypt . (.gstNumber)) mbFleetInfo
+      fleetGstin <- maybe (pure Nothing) (mapM Tools.Encryption.decryptWithFallback . (.gstNumber)) mbFleetInfo
       buyerGstin <- traverse (decrypt . (.gstin)) mbBuyerGstinRow
       let gstinOfParty = fleetGstin <|> buyerGstin
       mbPanCard <- QPanCard.findByDriverId person.id

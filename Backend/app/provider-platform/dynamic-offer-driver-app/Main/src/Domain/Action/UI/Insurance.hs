@@ -20,6 +20,7 @@ import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDi
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.IffcoTokioInsurance as QIffco
 import qualified Storage.Queries.Ride as QRide
+import qualified Tools.Encryption
 import qualified Tools.Fields as Fields
 
 -- | GET /ui/insurance/{referenceId}
@@ -62,13 +63,14 @@ getDriverInsurance (personId, _merchantId, merchantOpCityId) = do
   mbInsurance <- QIffco.findLatestByDriverId personId
   case mbInsurance of
     Just ins
-      | ins.createdAt >= startOfToday && ins.createdAt < startOfTomorrow ->
+      | ins.createdAt >= startOfToday && ins.createdAt < startOfTomorrow -> do
+        certificateNumber <- mapM Tools.Encryption.decryptWithFallback ins.certificateNumber
         pure $
           SharedLogic.CallBAPInternal.InsuranceAPIEntity
             { certificateUrl = Nothing,
               message = fromMaybe "" ins.iffcoStatus,
               plan = Just "IffcoTokio",
               policyId = ins.declarationId,
-              policyNumber = ins.certificateNumber
+              policyNumber = certificateNumber
             }
     _ -> throwError $ InvalidRequest "No active insurance found for today"

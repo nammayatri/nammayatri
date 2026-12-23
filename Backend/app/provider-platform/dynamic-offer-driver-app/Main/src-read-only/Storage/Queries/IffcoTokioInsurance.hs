@@ -16,29 +16,71 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.IffcoTokioInsurance as Beam
 import Storage.Queries.IffcoTokioInsuranceExtra as ReExport
+import qualified Tools.Encryption
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance -> m ())
-create = createWithKV
+create :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance -> m ()
+create tbl = do
+  certificateNumber <- mapM Tools.Encryption.forceEncrypt tbl.certificateNumber
+  createWithKV (tbl{Domain.Types.IffcoTokioInsurance.certificateNumber = certificateNumber} :: Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance)
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance] -> m ())
+createMany :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance] -> m ()
 createMany = traverse_ create
 
-findAllByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance])
+findAllByCertificateNumber :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m [Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance]
+findAllByCertificateNumber certificateNumber = do
+  certificateNumberHash <- getDbHash certificateNumber
+  findAllWithKV [Se.Or [Se.Is Beam.certificateNumberHash $ Se.Eq (Kernel.Prelude.Just certificateNumberHash), Se.Is Beam.certificateNumber $ Se.Eq (Kernel.Prelude.Just certificateNumber)]]
+
+findAllByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance]
 findAllByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-findByInvoiceRequestNumber :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m (Maybe Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance))
+findByInvoiceRequestNumber :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m (Maybe Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance)
 findByInvoiceRequestNumber invoiceRequestNumber = do findOneWithKV [Se.Is Beam.invoiceRequestNumber $ Se.Eq invoiceRequestNumber]
+
+updateByInvoiceRequestNumber ::
+  (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Domain.Types.IffcoTokioInsurance.IffcoTokioInsuranceStatus ->
+  Kernel.Prelude.Text ->
+  m ()
+updateByInvoiceRequestNumber certificateNumber declarationId iffcoStatus insuranceStatus invoiceRequestNumber = do
+  ( certificateNumberEncrypted,
+    certificateNumberHash,
+    certificateNumberPlain
+    ) <-
+    Tools.Encryption.forceEncryptToTTypeMb certificateNumber
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.certificateNumberEncrypted certificateNumberEncrypted,
+      Se.Set Beam.certificateNumberHash certificateNumberHash,
+      Se.Set Beam.certificateNumber certificateNumberPlain,
+      Se.Set Beam.declarationId declarationId,
+      Se.Set Beam.iffcoStatus iffcoStatus,
+      Se.Set Beam.insuranceStatus insuranceStatus,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.invoiceRequestNumber $ Se.Eq invoiceRequestNumber]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance -> m (Maybe Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance))
+  Kernel.Types.Id.Id Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance ->
+  m (Maybe Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance -> m ())
+updateByPrimaryKey :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance -> m ()
 updateByPrimaryKey (Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance {..}) = do
+  ( certificateNumberEncrypted,
+    certificateNumberHash,
+    certificateNumberPlain
+    ) <-
+    Tools.Encryption.forceEncryptToTTypeMb certificateNumber
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.certificateNumber certificateNumber,
+    [ Se.Set Beam.certificateNumberEncrypted certificateNumberEncrypted,
+      Se.Set Beam.certificateNumberHash certificateNumberHash,
+      Se.Set Beam.certificateNumber certificateNumberPlain,
       Se.Set Beam.declarationId declarationId,
       Se.Set Beam.driverId (Kernel.Types.Id.getId driverId),
       Se.Set Beam.iffcoStatus iffcoStatus,

@@ -11,13 +11,14 @@ import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Storage.Beam.IffcoTokioInsurance as Beam
+import qualified Tools.Encryption
 
 instance FromTType' Beam.IffcoTokioInsurance Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance where
   fromTType' (Beam.IffcoTokioInsuranceT {..}) = do
     pure $
       Just
         Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance
-          { certificateNumber = certificateNumber,
+          { certificateNumber = Tools.Encryption.fromTTypeMbEncryptedHashedWithFallback certificateNumberEncrypted certificateNumberHash certificateNumber,
             createdAt = createdAt,
             declarationId = declarationId,
             driverId = Kernel.Types.Id.Id driverId,
@@ -32,8 +33,14 @@ instance FromTType' Beam.IffcoTokioInsurance Domain.Types.IffcoTokioInsurance.If
 
 instance ToTType' Beam.IffcoTokioInsurance Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance where
   toTType' (Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance {..}) = do
+    let ( certificateNumberEncrypted,
+          certificateNumberHash,
+          certificateNumberPlain
+          ) = Tools.Encryption.toTTypeMbEncryptedHashedWithFallback certificateNumber
     Beam.IffcoTokioInsuranceT
-      { Beam.certificateNumber = certificateNumber,
+      { Beam.certificateNumberEncrypted = certificateNumberEncrypted,
+        Beam.certificateNumberHash = certificateNumberHash,
+        Beam.certificateNumber = certificateNumberPlain,
         Beam.createdAt = createdAt,
         Beam.declarationId = declarationId,
         Beam.driverId = Kernel.Types.Id.getId driverId,

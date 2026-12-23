@@ -7,12 +7,15 @@ import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.IffcoTokioInsurance
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import Tools.Beam.UtilsTH
 
 data IffcoTokioInsuranceT f = IffcoTokioInsuranceT
-  { certificateNumber :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+  { certificateNumberEncrypted :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    certificateNumberHash :: B.C f (Kernel.Prelude.Maybe Kernel.External.Encryption.DbHash),
+    certificateNumber :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     declarationId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     driverId :: B.C f Kernel.Prelude.Text,
@@ -32,6 +35,6 @@ instance B.Table IffcoTokioInsuranceT where
 
 type IffcoTokioInsurance = IffcoTokioInsuranceT Identity
 
-$(enableKVPG ''IffcoTokioInsuranceT ['id] [['driverId], ['invoiceRequestNumber]])
+$(enableKVPG ''IffcoTokioInsuranceT ['id] [['certificateNumberHash], ['driverId], ['invoiceRequestNumber]])
 
 $(mkTableInstances ''IffcoTokioInsuranceT "iffco_tokio_insurance")

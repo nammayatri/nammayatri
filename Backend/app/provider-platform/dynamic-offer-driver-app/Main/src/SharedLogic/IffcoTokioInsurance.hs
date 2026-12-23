@@ -33,6 +33,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverLicense as QDL
 import qualified Storage.Queries.IffcoTokioInsurance as QIffco
 import qualified Storage.Queries.Person as QPerson
+import qualified Tools.Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
@@ -157,7 +158,7 @@ triggerIffcoTokioInsurance driverId merchantId merchantOpCityId = do
             Insurance.registerHomeDeclaration iffcoCfg req $ \case
               Left err -> do
                 logError $ "IffcoTokio async error for " <> invoiceReqNum <> ": " <> err
-                QIffco.updateByInvoiceRequestNumber invoiceReqNum Nothing Nothing Nothing DITI.FAILED
+                QIffco.updateByInvoiceRequestNumber Nothing Nothing Nothing DITI.FAILED invoiceReqNum
               Right asyncResp -> do
                 let insStatus =
                       if all
@@ -179,12 +180,13 @@ triggerIffcoTokioInsurance driverId merchantId merchantOpCityId = do
                     <> asyncResp.status
                     <> " insuranceStatus="
                     <> show insStatus
+                encryptedCertificateNumber <- Tools.Encryption.encryptWithFallback asyncResp.certificateNumber
                 QIffco.updateByInvoiceRequestNumber
-                  invoiceReqNum
-                  (Just asyncResp.certificateNumber)
+                  (Just encryptedCertificateNumber)
                   (Just asyncResp.declarationId)
                   (Just asyncResp.status)
                   insStatus
+                  invoiceReqNum
                 when (insStatus == DITI.INSURED) $
                   Notify.notifyDriver
                     merchantOpCityId

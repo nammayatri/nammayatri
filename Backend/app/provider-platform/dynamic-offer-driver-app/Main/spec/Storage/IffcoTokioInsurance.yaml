@@ -2,6 +2,7 @@ imports:
   Person: Domain.Types.Person
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  EncryptedHashedWithFallbackField: Kernel.External.Encryption
 
 IffcoTokioInsurance:
   tableName: iffco_tokio_insurance
@@ -17,14 +18,14 @@ IffcoTokioInsurance:
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     invoiceRequestNumber: Text
-    certificateNumber: Maybe Text
+    certificateNumber: Maybe (EncryptedHashedWithFallbackField e Text)
     declarationId: Maybe Text
     iffcoStatus: Maybe Text
     insuranceStatus: IffcoTokioInsuranceStatus
     createdAt: UTCTime
     updatedAt: UTCTime
-
-  derives: "Generic, Show, Eq"
+  encryptExisting:
+    - certificateNumber
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <IffcoTokioInsuranceStatus>
@@ -33,6 +34,7 @@ IffcoTokioInsurance:
     id: PrimaryKey
     invoiceRequestNumber: "!SecondaryKey"
     driverId: "!SecondaryKey"
+    certificateNumberHash: "!SecondaryKey"
 
   default:
     insuranceStatus: "'PENDING'"
@@ -48,6 +50,15 @@ IffcoTokioInsurance:
     findAllByDriverId:
       kvFunction: findAllWithKV
       where: driverId
+
+    findAllByCertificateNumber:
+      kvFunction: findAllWithKV
+      where: certificateNumber
+
+    updateByInvoiceRequestNumber:
+      kvFunction: updateOneWithKV
+      params: [certificateNumber, declarationId, iffcoStatus, insuranceStatus]
+      where: invoiceRequestNumber
 
   extraOperations:
     - EXTRA_QUERY_FILE
