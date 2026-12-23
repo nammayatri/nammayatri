@@ -1679,9 +1679,9 @@ finaliseRoutes cityId date session only = do
         (subscribed, chosen) <- sessionSubscribers merchantOperatingCity date session
         moved <- rescheduledTrips cityId date session
         let legs = Map.filter (\leg -> maybe True (leg.trip.routeCode `elem`) only) (Map.restrictKeys (baseLegs base date session chosen moved) subscribed)
-            -- a rider whose row for the date is cancelled stays off it
+            -- a rider whose row for the date is cancelled, or marked a no-show on a route sent early, stays off it
             confirmed leg t
-              | t.status == DShuttleTrip.CANCELLED = Nothing
+              | t.status `elem` [DShuttleTrip.CANCELLED, DShuttleTrip.NO_SHOW] = Nothing
               | otherwise = Just (withLeg (Just leg) t) {DShuttleTrip.status = DShuttleTrip.CONFIRMED}
         when (isJust only && Map.null legs) $ throwError (InvalidRequest "None of these routes has riders this session")
         written <- writeAllInParallel (\(rider, leg) -> writeTrip merchantOperatingCity date session (Id.Id rider) (confirmed leg)) (Map.toList legs)
@@ -1863,7 +1863,7 @@ publishGtfs merchantShortId opCity mbSubscribedOnly mbServiceDate req = do
   pure ShuttleAPI.ShuttleRoutesPublishResp {ShuttleAPI.fileName = folder <> ".zip", ShuttleAPI.gtfsZipBase64 = TE.decodeUtf8 (B64.encode (BL.toStrict (Zip.fromArchive archive)))}
 
 -- | The routes with ops' edits laid over them: each edited route through its pickup stops as edited (in ops' order, where
--- they were moved to, the riders of a stop taken out at the nearest stop kept), driven again, its trips leaving so as to
+-- they were moved to, the riders of a stop taken out off the route), driven again, its trips leaving so as to
 -- keep their slots, and running with the vehicle chosen. A stop moved is moved on every route that stops there: a stop
 -- code is one place; one renamed is renamed on all of them too. An edit names a route published and only its pickup stops; a vehicle is one of the city's (one with too
 -- few seats is ops' call: routeWarnings says so before it is saved).
@@ -1904,21 +1904,25 @@ withRouteEdits merchantOperatingCity edits plan = do
     let edit = Map.lookup route.routeCode byCode
         sts = moveAll (maybe route.stops (\(stops, _) -> fromMaybe route.stops (editedStops route stops)) edit)
         changed = map spot sts /= map spot route.stops
+        -- the riders of a stop taken out: off the route, back to the requests
+        staying = Set.fromList (concatMap (.stopRiders) sts)
+        takenOff = Set.fromList [rider | st <- route.stops, rider <- st.stopRiders, Set.notMember rider staying]
+        boarding = if Set.null takenOff then route.tripRiders else Map.filter (not . null) (Map.map (filter (`Set.notMember` takenOff)) route.tripRiders)
     driven <-
       if not changed
         then pure route
         else do
           pace <- paceOf planner merchantOperatingCity route
           (timed, shape, meters) <- retimeAt pace planner merchantOperatingCity sts
-          pure (routeThrough route timed shape meters route.tripRiders)
+          pure (routeThrough route timed shape meters boarding)
     let vehicle = edit >>= snd
         route' = renamed (driven {vehicleServiceTier = vehicle <|> driven.vehicleServiceTier})
     when (changed || isJust vehicle) $
       logInfo ("Corporate shuttle: " <> route.routeCode <> " with ops' edit" <> (if changed then ": stops " <> T.intercalate ", " (map (.stopCode) sts) else "") <> maybe "" ((", vehicle " <>) . show) vehicle)
-    pure (route', if changed then [mkTripRow merchantOperatingCity now route.routeCode row.tripId row.day (tripDeparture route' row.tripId) row.riders | row <- rows] else rows)
+    pure (route', if changed then [mkTripRow merchantOperatingCity now route.routeCode row.tripId row.day (tripDeparture route' row.tripId) (if Set.null takenOff then row.riders else length (Map.findWithDefault [] (row.tripId, row.day) boarding)) | row <- rows] else rows)
 
 -- | The route's stops as the edit has them: its pickup stops in ops' order, at their new places, the office where the
--- planner had it (first or last), and the riders of a stop left out at the nearest stop kept. Nothing when the edit has
+-- planner had it (first or last); a stop left out goes with its riders. Nothing when the edit has
 -- no stops (the route keeps its stops).
 editedStops :: PlannedRoute -> [(Text, Maybe (Double, Double))] -> Maybe [PlannedStop]
 editedStops route edit = do
@@ -1929,12 +1933,7 @@ editedStops route edit = do
   kept <- forM edit $ \(code, moved) -> do
     st <- find ((== code) . (.stopCode)) pickups
     pure (maybe st (movedTo st) moved)
-  let keptCodes = map (.stopCode) kept
-      apart a b = distanceBetweenInMeters (Maps.LatLong a.lat a.lon) (Maps.LatLong b.lat b.lon)
-      nearest st = (.stopCode) <$> listToMaybe (sortOn (apart st) kept)
-      moving = Map.fromListWith (<>) [(code, st.stopRiders) | st <- pickups, st.stopCode `notElem` keptCodes, Just code <- [nearest st]]
-      withMoved = [st {stopRiders = nubOrd (st.stopRiders <> Map.findWithDefault [] st.stopCode moving)} | st <- kept]
-  pure (if officeFirst then offices <> withMoved else withMoved <> offices)
+  pure (if officeFirst then offices <> kept else kept <> offices)
   where
     movedTo st (lat, lon) = st {lat, lon}
 
@@ -4249,15 +4248,20 @@ cancelRow :: DShuttleTrip.ShuttleTrip -> Maybe DShuttleTrip.ShuttleTrip
 cancelRow t = if t.status == DShuttleTrip.CANCELLED then Nothing else Just (withLeg Nothing t) {DShuttleTrip.status = DShuttleTrip.CANCELLED}
 
 -- | Before the plan is confirmed: riders off, trips cancelled for their riders, riders moved to a base trip and stop for the day.
+-- Some routes may be finalised already (finaliseRoutes): their riders have a seat, so they can be marked no-shows.
 replanOpen :: DMOC.MerchantOperatingCity -> ShuttleAPI.ShuttleRideChangesReq -> Maybe [Text] -> Environment.Flow ShuttleAPI.ShuttleRideChangesResp
 replanOpen merchantOperatingCity req off = do
   let cityId = merchantOperatingCity.id
       date = req.serviceDate
       session = req.session
-      refused = [what | (what, True) <- [("no-shows", not (null req.noShow)), ("trip times", not (null req.reschedules)), ("drivers", not (null req.crew)), ("guests", any (isNothing . (.personId)) req.placements)]]
+      refused = [what | (what, True) <- [("trip times", not (null req.reschedules)), ("drivers", not (null req.crew)), ("guests", any (isNothing . (.personId)) req.placements)]]
   unless (null refused) $ throwError (InvalidRequest ("Confirm the session's plan first: its " <> T.intercalate ", " refused <> " are set on its runs"))
   copy :: BaseCopy <- Redis.safeGet (baseCopyKey cityId) >>= fromMaybeM (InvalidRequest "The base is not saved from GIMS yet: a session's rides start from it")
   rows <- Trips.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId date session
+  let seatless = [rider | rider <- req.noShow, null [() | t <- rows, t.personId == rider, t.status `elem` [DShuttleTrip.CONFIRMED, DShuttleTrip.CANCELLED, DShuttleTrip.NO_SHOW]]]
+  unless (null seatless) $ do
+    names <- Riders.employeeNames seatless
+    throwError (InvalidRequest ("Only riders on a finalised trip can be marked a no-show. Mark these absent, or finalise their trip first: " <> T.intercalate ", " [Map.findWithDefault rider.getId rider names | rider <- seatless]))
   let rowOf = Map.fromList [(t.personId.getId, t) | t <- rows]
       baseTrip ref = find (\t -> t.routeCode == baseRouteCode ref.refRoute && maybe (Just (minutesToHHMM t.slot) == ref.refSlot) (\x -> x == t.tripId || baseTripId x == t.tripId) ref.refTrip) copy.copyTrips
       need ref = baseTrip ref & fromMaybeM (InvalidRequest ("The base has no trip " <> describeRef ref))
@@ -4274,10 +4278,11 @@ replanOpen merchantOperatingCity req off = do
       onCancelled = [t.personId.getId | t <- rows, maybe False (`elem` cancelled) t.tripId]
       leaving = filter (`Set.notMember` placedRiders) (Set.toList offRiders <> onCancelled)
   allInParallel (\rider -> changeTrip merchantOperatingCity date session (Id.Id rider) cancelRow) (nubOrd leaving)
+  Trips.markNoShows cityId date session req.noShow
   unless (null placements) $
     allInParallel (\(rider, _, _, leg) -> changeTrip merchantOperatingCity date session (Id.Id rider) (\t -> Just (withLeg (Just leg) t) {DShuttleTrip.status = DShuttleTrip.SCHEDULED})) placements
   when req.notify $ tellRiders merchantOperatingCity date session (Map.fromList [(rider, leg) | (rider, _, _, leg) <- placements])
-  logEvent merchantOperatingCity date session "RIDES_CHANGED" Nothing (show (length (nubOrd leaving)) <> " riders off, " <> show (length placements) <> " moved, " <> show (length cancelled) <> " trips cancelled") Nothing
+  logEvent merchantOperatingCity date session "RIDES_CHANGED" Nothing (show (length (nubOrd leaving)) <> " riders off, " <> show (length req.noShow) <> " no-shows, " <> show (length placements) <> " moved, " <> show (length cancelled) <> " trips cancelled") Nothing
   pure ShuttleAPI.ShuttleRideChangesResp {ShuttleAPI.failures = [], ShuttleAPI.newRiders = []}
 
 -- | Once the plan is confirmed: the plan changed in place and every rider's row on it, the runs re-sent as needed.
