@@ -133,7 +133,8 @@ data ParkingPlateOcrResp = ParkingPlateOcrResp {confidence :: Kernel.Prelude.May
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ParkingViolation = ParkingViolation
-  { createdAt :: Kernel.Prelude.UTCTime,
+  { clampingId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery),
+    createdAt :: Kernel.Prelude.UTCTime,
     currency :: Kernel.Types.Common.Currency,
     fineAmount :: Kernel.Types.Common.HighPrecMoney,
     id :: Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert,
@@ -177,6 +178,192 @@ data ParkingViolationRespondReq = ParkingViolationRespondReq {reason :: Kernel.P
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 instance Kernel.Types.HideSecrets.HideSecrets ParkingViolationRespondReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data RecoveryAgenciesResp = RecoveryAgenciesResp {agencies :: [RecoveryAgencyView]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryAgencyReq = RecoveryAgencyReq {agencyId :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets RecoveryAgencyReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data RecoveryAgencyView = RecoveryAgencyView {coversPlace :: Kernel.Prelude.Bool, id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, unrestricted :: Kernel.Prelude.Bool}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryAgentView = RecoveryAgentView {id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, phone :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryDetail = RecoveryDetail
+  { assignedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cancelReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    destinationLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    destinationLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    fee :: RecoveryFeeView,
+    payment :: RecoveryPaymentView,
+    photoViews :: [RecoveryPhotoView],
+    pickupLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    pickupLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    release :: Kernel.Prelude.Maybe RecoveryReleaseView,
+    request :: RecoverySummary,
+    timeline :: [RecoveryTimelineEntry],
+    violation :: Kernel.Prelude.Maybe ParkingViolation
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryFeeView = RecoveryFeeView
+  { parkingFine :: Kernel.Types.Common.HighPrecMoney,
+    storageDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    storageFeePerDay :: Kernel.Types.Common.HighPrecMoney,
+    total :: Kernel.Types.Common.HighPrecMoney,
+    towingFee :: Kernel.Types.Common.HighPrecMoney
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryFieldReq = RecoveryFieldReq {newPhotos :: [RecoveryPhotoReq], status :: Kernel.Prelude.Maybe VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets RecoveryFieldReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data RecoveryFieldResp = RecoveryFieldResp {photosAdded :: Kernel.Prelude.Int, request :: RecoverySummary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryListResp = RecoveryListResp {agents :: Kernel.Prelude.Maybe [RecoveryAgentView], requests :: [RecoverySummary], summary :: Dashboard.Common.Summary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryManageAction
+  = Accept
+  | Assign
+  | Cancel
+  | Pay
+  | Release
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+data RecoveryManageReq = RecoveryManageReq
+  { action :: RecoveryManageAction,
+    agentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    destinationLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    destinationLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    destinationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    payerName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    payerPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    paymentMethod :: Kernel.Prelude.Maybe RecoveryPaymentMethod,
+    reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiptNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverIdNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverIdType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverRelation :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    truckRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets RecoveryManageReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data RecoveryManageResp = RecoveryManageResp {orderResponse :: Kernel.Prelude.Maybe Kernel.External.Payment.Interface.Types.CreateOrderResp, request :: RecoverySummary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryPaymentMethod
+  = Online
+  | Cash
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+data RecoveryPaymentView = RecoveryPaymentView
+  { cashReceivedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    cashReceivedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    paymentOrderId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiptNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
+    waiveReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    waivedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryPhotoReq = RecoveryPhotoReq
+  { caption :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    mediaFileId :: Kernel.Prelude.Text,
+    stage :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryPhotoView = RecoveryPhotoView
+  { caption :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    capturedAt :: Kernel.Prelude.UTCTime,
+    capturedBy :: Kernel.Prelude.Text,
+    content :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    mediaFileId :: Kernel.Prelude.Text,
+    stage :: Kernel.Prelude.Text,
+    url :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryReleaseView = RecoveryReleaseView
+  { idNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    idType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    name :: Kernel.Prelude.Text,
+    phone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    relation :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryResp = RecoveryResp {request :: RecoverySummary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoverySummary = RecoverySummary
+  { agencyId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    agentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    createdAt :: Kernel.Prelude.UTCTime,
+    deliveredAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    destinationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    id :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
+    paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
+    placeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    recoveryType :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryType,
+    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus,
+    ticketPlaceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    totalFee :: Kernel.Types.Common.HighPrecMoney,
+    truckRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleNumber :: Kernel.Prelude.Text,
+    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryTimelineEntry = RecoveryTimelineEntry {label :: Kernel.Prelude.Text, time :: Kernel.Prelude.UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RecoveryWaiveReq = RecoveryWaiveReq {reason :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets RecoveryWaiveReq where
   hideSecrets = Kernel.Prelude.identity
 
 data SendVerifyOtpReq = SendVerifyOtpReq {mobileNumber :: Kernel.Prelude.Text, mobileCountryCode :: Kernel.Prelude.Text}
@@ -281,191 +468,6 @@ data TicketServiceStay = TicketServiceStay
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingAgenciesResp = TowingAgenciesResp {agencies :: [TowingAgencyView]}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingAgencyReq = TowingAgencyReq {agencyId :: Kernel.Prelude.Text}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets TowingAgencyReq where
-  hideSecrets = Kernel.Prelude.identity
-
-data TowingAgencyView = TowingAgencyView {coversPlace :: Kernel.Prelude.Bool, id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, unrestricted :: Kernel.Prelude.Bool}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingAgentView = TowingAgentView {id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, phone :: Kernel.Prelude.Text}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingDetail = TowingDetail
-  { assignedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    cancelReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    destinationLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    destinationLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    fee :: TowingFeeView,
-    payment :: TowingPaymentView,
-    photoViews :: [TowingPhotoView],
-    pickupLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    pickupLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    release :: Kernel.Prelude.Maybe TowingReleaseView,
-    request :: TowingSummary,
-    timeline :: [TowingTimelineEntry],
-    violation :: Kernel.Prelude.Maybe ParkingViolation
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingFeeView = TowingFeeView
-  { parkingFine :: Kernel.Types.Common.HighPrecMoney,
-    storageDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    storageFeePerDay :: Kernel.Types.Common.HighPrecMoney,
-    total :: Kernel.Types.Common.HighPrecMoney,
-    towingFee :: Kernel.Types.Common.HighPrecMoney
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingFieldReq = TowingFieldReq {newPhotos :: [TowingPhotoReq], status :: Kernel.Prelude.Maybe VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets TowingFieldReq where
-  hideSecrets = Kernel.Prelude.identity
-
-data TowingFieldResp = TowingFieldResp {photosAdded :: Kernel.Prelude.Int, request :: TowingSummary}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingListResp = TowingListResp {agents :: Kernel.Prelude.Maybe [TowingAgentView], requests :: [TowingSummary], summary :: Dashboard.Common.Summary}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingManageAction
-  = Accept
-  | Assign
-  | Cancel
-  | Pay
-  | Release
-  deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
-
-data TowingManageReq = TowingManageReq
-  { action :: TowingManageAction,
-    agentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    destinationLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    destinationLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    destinationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    payerName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    payerPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    paymentMethod :: Kernel.Prelude.Maybe TowingPaymentMethod,
-    reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    receiptNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    receiverIdNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    receiverIdType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    receiverName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    receiverPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    receiverRelation :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    truckRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.Text
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets TowingManageReq where
-  hideSecrets = Kernel.Prelude.identity
-
-data TowingManageResp = TowingManageResp {orderResponse :: Kernel.Prelude.Maybe Kernel.External.Payment.Interface.Types.CreateOrderResp, request :: TowingSummary}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingPaymentMethod
-  = Online
-  | Cash
-  deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
-
-data TowingPaymentView = TowingPaymentView
-  { cashReceivedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    cashReceivedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    paymentOrderId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    receiptNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
-    waiveReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    waivedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingPhotoReq = TowingPhotoReq
-  { caption :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    mediaFileId :: Kernel.Prelude.Text,
-    stage :: Kernel.Prelude.Text
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingPhotoView = TowingPhotoView
-  { caption :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    capturedAt :: Kernel.Prelude.UTCTime,
-    capturedBy :: Kernel.Prelude.Text,
-    content :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    mediaFileId :: Kernel.Prelude.Text,
-    stage :: Kernel.Prelude.Text,
-    url :: Kernel.Prelude.Maybe Kernel.Prelude.Text
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingReleaseView = TowingReleaseView
-  { idNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    idType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    name :: Kernel.Prelude.Text,
-    phone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    relation :: Kernel.Prelude.Maybe Kernel.Prelude.Text
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingResp = TowingResp {request :: TowingSummary}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingSummary = TowingSummary
-  { agencyId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    agentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    createdAt :: Kernel.Prelude.UTCTime,
-    deliveredAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    destinationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    id :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
-    paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
-    placeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus,
-    ticketPlaceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    totalFee :: Kernel.Types.Common.HighPrecMoney,
-    truckRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    vehicleNumber :: Kernel.Prelude.Text,
-    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingTimelineEntry = TowingTimelineEntry {label :: Kernel.Prelude.Text, time :: Kernel.Prelude.UTCTime}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data TowingWaiveReq = TowingWaiveReq {reason :: Kernel.Prelude.Text}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets TowingWaiveReq where
-  hideSecrets = Kernel.Prelude.identity
 
 type PostTicketsVerify =
   "tickets" :> Capture "personServiceId" (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
@@ -923,20 +925,20 @@ type GetTicketPlaceTowings =
          Kernel.Prelude.Bool
     :> Get
          ('[JSON])
-         TowingListResp
+         RecoveryListResp
 
 type GetTicketPlaceTowingAgencies =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing" :> "agencies"
     :> Get
          ('[JSON])
-         TowingAgenciesResp
+         RecoveryAgenciesResp
 
 type GetTicketPlaceTowing =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
     :> Capture
          "recoveryId"
          (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
-    :> Get ('[JSON]) TowingDetail
+    :> Get ('[JSON]) RecoveryDetail
 
 type PostTicketPlaceTowingManage =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
@@ -946,10 +948,10 @@ type PostTicketPlaceTowingManage =
     :> "manage"
     :> ReqBody
          ('[JSON])
-         TowingManageReq
+         RecoveryManageReq
     :> Post
          ('[JSON])
-         TowingManageResp
+         RecoveryManageResp
 
 type PostTicketPlaceTowingAgency =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
@@ -959,10 +961,10 @@ type PostTicketPlaceTowingAgency =
     :> "agency"
     :> ReqBody
          ('[JSON])
-         TowingAgencyReq
+         RecoveryAgencyReq
     :> Post
          ('[JSON])
-         TowingResp
+         RecoveryResp
 
 type PostTicketPlaceTowingField =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
@@ -972,10 +974,10 @@ type PostTicketPlaceTowingField =
     :> "field"
     :> ReqBody
          ('[JSON])
-         TowingFieldReq
+         RecoveryFieldReq
     :> Post
          ('[JSON])
-         TowingFieldResp
+         RecoveryFieldResp
 
 type PostTicketPlaceTowingWaiveFee =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
@@ -985,10 +987,72 @@ type PostTicketPlaceTowingWaiveFee =
     :> "waiveFee"
     :> ReqBody
          ('[JSON])
-         TowingWaiveReq
+         RecoveryWaiveReq
     :> Post
          ('[JSON])
-         TowingResp
+         RecoveryResp
+
+type GetTicketPlaceClampings =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "clamping"
+    :> QueryParam
+         "status"
+         VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus
+    :> QueryParam "vehicleNumber" Kernel.Prelude.Text
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> Get
+         ('[JSON])
+         RecoveryListResp
+
+type GetTicketPlaceClamping =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "clamping"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> Get ('[JSON]) RecoveryDetail
+
+type PostTicketPlaceClampingManage =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "clamping"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> "manage"
+    :> ReqBody
+         ('[JSON])
+         RecoveryManageReq
+    :> Post
+         ('[JSON])
+         RecoveryManageResp
+
+type PostTicketPlaceClampingField =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "clamping"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> "field"
+    :> ReqBody
+         ('[JSON])
+         RecoveryFieldReq
+    :> Post
+         ('[JSON])
+         RecoveryFieldResp
+
+type PostTicketPlaceClampingWaiveFee =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "clamping"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> "waiveFee"
+    :> ReqBody
+         ('[JSON])
+         RecoveryWaiveReq
+    :> Post
+         ('[JSON])
+         RecoveryResp
 
 data TicketsUserActionType
   = POST_TICKETS_VERIFY
@@ -1045,13 +1109,18 @@ data TicketsUserActionType
   | POST_TICKET_PLACE_TOWING_AGENCY
   | POST_TICKET_PLACE_TOWING_FIELD
   | POST_TICKET_PLACE_TOWING_WAIVE_FEE
+  | GET_TICKET_PLACE_CLAMPINGS
+  | GET_TICKET_PLACE_CLAMPING
+  | POST_TICKET_PLACE_CLAMPING_MANAGE
+  | POST_TICKET_PLACE_CLAMPING_FIELD
+  | POST_TICKET_PLACE_CLAMPING_WAIVE_FEE
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 $(mkHttpInstancesForEnum (''ParkingDutyAttendance))
 
-$(mkHttpInstancesForEnum (''TowingManageAction))
+$(mkHttpInstancesForEnum (''RecoveryManageAction))
 
-$(mkHttpInstancesForEnum (''TowingPaymentMethod))
+$(mkHttpInstancesForEnum (''RecoveryPaymentMethod))
 
 $(Data.Singletons.TH.genSingletons [(''TicketsUserActionType)])

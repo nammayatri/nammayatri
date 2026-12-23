@@ -1,4 +1,4 @@
-module Storage.Queries.VehicleRecoveryExtra (findBySource, findBySources, findByPaymentOrderId, findTowings) where
+module Storage.Queries.VehicleRecoveryExtra (findBySource, findBySources, findByPaymentOrderId, findRecoveries, findUnpaidByVehicleNumbers) where
 
 import Kernel.Beam.Functions (findAllWithKV, findAllWithOptionsKV, findOneWithKV)
 import Kernel.Prelude
@@ -43,10 +43,11 @@ findByPaymentOrderId ::
   m (Maybe DVR.VehicleRecovery)
 findByPaymentOrderId orderId = findOneWithKV [Se.Is Beam.paymentOrderId $ Se.Eq (Just orderId)]
 
--- | Towings of one city, newest first: of one parking place, or of every place when none is given; optionally of one status,
--- normalized plate, assigned agent and agency.
-findTowings ::
+-- | Recoveries of one type (towing or clamping) of one city, newest first: of one parking place, or of every place when none is given;
+-- optionally of one status, normalized plate, assigned agent and agency.
+findRecoveries ::
   BeamFlow m r =>
+  DVR.RecoveryType ->
   Text ->
   Maybe Text ->
   Maybe DVR.RecoveryStatus ->
@@ -56,10 +57,10 @@ findTowings ::
   Maybe Int ->
   Maybe Int ->
   m [DVR.VehicleRecovery]
-findTowings merchantOperatingCityId mbPlaceId mbStatus mbPlate mbAgentId mbAgencyId =
+findRecoveries recoveryType merchantOperatingCityId mbPlaceId mbStatus mbPlate mbAgentId mbAgencyId =
   findAllWithOptionsKV
     [ Se.And $
-        [ Se.Is Beam.recoveryType $ Se.Eq DVR.Towing,
+        [ Se.Is Beam.recoveryType $ Se.Eq recoveryType,
           Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOperatingCityId
         ]
           <> [Se.Is Beam.ticketPlaceId $ Se.Eq (Just placeId) | Just placeId <- [mbPlaceId]]
@@ -69,3 +70,18 @@ findTowings merchantOperatingCityId mbPlaceId mbStatus mbPlate mbAgentId mbAgenc
           <> [Se.Is Beam.agencyId $ Se.Eq (Just agencyId) | Just agencyId <- [mbAgencyId]]
     ]
     (Se.Desc Beam.createdAt)
+
+-- | Unsettled towings and clampings of these plates that are still open, newest first.
+findUnpaidByVehicleNumbers :: BeamFlow m r => [Text] -> m [DVR.VehicleRecovery]
+findUnpaidByVehicleNumbers [] = pure []
+findUnpaidByVehicleNumbers plates =
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Is Beam.vehicleNumber $ Se.In plates,
+          Se.Is Beam.paymentStatus $ Se.Eq DVR.Unpaid,
+          Se.Is Beam.status $ Se.In [DVR.Requested, DVR.Accepted, DVR.Assigned, DVR.EnRoute, DVR.OnSite, DVR.InTransit, DVR.Delivered, DVR.Clamped]
+        ]
+    ]
+    (Se.Desc Beam.createdAt)
+    (Just 50)
+    Nothing

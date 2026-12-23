@@ -734,9 +734,7 @@ syncOrderStatus fulfillmentHandler merchantId personId paymentOrder = do
       mocId = cast @DPayment.MerchantOperatingCity @DMOC.MerchantOperatingCity commonMerchantOperatingCityId
   ticketPlaceId <-
     case paymentServiceType of
-      DOrder.Normal -> do
-        ticketBooking <- QTB.findById (cast paymentOrder.id)
-        return $ ticketBooking <&> (.ticketPlaceId)
+      DOrder.Normal -> QTB.findById (cast paymentOrder.id) >>= maybe (towingPlaceOfOrder paymentOrder) (pure . Just . (.ticketPlaceId))
       DOrder.RideBooking -> return Nothing
       DOrder.ParkingBooking -> towingPlaceOfOrder paymentOrder
       _ -> return Nothing
@@ -744,10 +742,10 @@ syncOrderStatus fulfillmentHandler merchantId personId paymentOrder = do
   orderStatusHandler mocId fulfillmentHandler paymentServiceType paymentOrder orderStatusCall
 
 -- | The parking place of a towing's online payment, so that its status and refund calls go to the place's own payment account.
--- Only a ParkingBooking order that belongs to a towing has one; every other order keeps the account of its city.
+-- Only an order of a towing or clamping has one (Normal, or ParkingBooking for orders made before fines moved to Normal).
 towingPlaceOfOrder :: (VRBeamFlow.BeamFlow m r) => DOrder.PaymentOrder -> m (Maybe (Id DTP.TicketPlace))
 towingPlaceOfOrder paymentOrder
-  | paymentOrder.paymentServiceType == Just DOrder.ParkingBooking = (>>= fmap Id . (.ticketPlaceId)) <$> QVRE.findByPaymentOrderId paymentOrder.id.getId
+  | paymentOrder.paymentServiceType `elem` [Just DOrder.Normal, Just DOrder.ParkingBooking] = (>>= fmap Id . (.ticketPlaceId)) <$> QVRE.findByPaymentOrderId paymentOrder.id.getId
   | otherwise = pure Nothing
 
 -------------------------------------------------------------------------------------------------------

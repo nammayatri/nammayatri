@@ -27,6 +27,7 @@ import qualified Domain.Types.Alert.AlertRequestStatus as DARS
 import qualified Domain.Types.Alert.AlertRequestType as DART
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashMerchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified "lib-dashboard" Domain.Types.ParkingRole as PR
 import qualified "lib-dashboard" Domain.Types.Person as DDashPerson
 import qualified "lib-dashboard" Domain.Types.ResourceScope as DRS
 import qualified "lib-dashboard" Domain.Types.Role as DDashRole
@@ -54,9 +55,6 @@ import qualified "lib-dashboard" Storage.Queries.PersonResourceAccess as QPerson
 import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
 import qualified Storage.Queries.TicketService as QTicketService
 import System.Random (randomRIO)
-
-marshalRole :: Text
-marshalRole = "PARKING_MARSHAL"
 
 day :: NominalDiffTime
 day = 86400
@@ -142,7 +140,7 @@ marshalsOfPlace :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> Flow [Marsha
 marshalsOfPlace city place = do
   people <- runInDashboardDb $ do
     mbMerchant <- QDashboardMerchant.findByShortId (ShortId city.merchantShortId.getShortId)
-    mbRole <- QDashboardRole.findByName marshalRole
+    mbRole <- QDashboardRole.findByName (PR.roleName PR.Marshal)
     case (mbMerchant, mbRole) of
       (Just (merchant :: DDashMerchant.Merchant), Just (role :: DDashRole.Role)) -> do
         candidates <- QDashboardPerson.findAllByRole role.id
@@ -162,7 +160,7 @@ isMarshal :: Text -> Flow Bool
 isMarshal personId = runInDashboardDb $ do
   mbPerson <- QDashboardPerson.findById (Id personId)
   mbRole <- maybe (pure Nothing) (\(person :: DDashPerson.Person) -> QDashboardRole.findById person.roleId) mbPerson
-  pure $ ((\(role :: DDashRole.Role) -> role.name) <$> mbRole) == Just marshalRole
+  pure $ (PR.parkingRoleOf . (\(role :: DDashRole.Role) -> role.name) =<< mbRole) == Just PR.Marshal
 
 views :: DTP.TicketPlace -> [(DDA.DashboardAlert, DARD.ParkingDutyData)] -> Flow [API.ParkingDuty]
 views place rows = do

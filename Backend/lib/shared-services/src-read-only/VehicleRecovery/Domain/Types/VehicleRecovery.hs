@@ -97,11 +97,13 @@ data RecoveryStatus
   | Delivered
   | Closed
   | Cancelled
+  | Clamped
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
 
 data RecoveryType
   = Towing
   | BreakdownRecovery
+  | Clamping
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''RecoveryType))

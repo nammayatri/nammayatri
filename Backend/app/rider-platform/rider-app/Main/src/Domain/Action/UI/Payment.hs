@@ -348,9 +348,7 @@ juspayWebhookHandler merchantShortId mbCity mbServiceType mbPlaceId authData val
       person <- QP.findById (cast paymentOrder.personId) >>= fromMaybeM (InvalidRequest "Person not found")
       ticketPlaceId <-
         case paymentServiceType of
-          Payment.Normal -> do
-            ticketBooking <- QTB.findById (cast paymentOrder.id)
-            return $ ticketBooking <&> (.ticketPlaceId)
+          Payment.Normal -> QTB.findById (cast paymentOrder.id) >>= maybe (SPayment.towingPlaceOfOrder paymentOrder) (pure . Just . (.ticketPlaceId))
           Payment.ParkingBooking -> SPayment.towingPlaceOfOrder paymentOrder
           _ -> return Nothing
       let orderStatusCall = Payment.orderStatus (cast paymentOrder.merchantId) (cast mocId) ticketPlaceId paymentServiceType (Just paymentOrder.personId.getId) person.clientSdkVersion paymentOrder.isMockPayment

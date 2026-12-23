@@ -40,7 +40,7 @@ import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 import qualified VehicleRecovery.Domain.Types.VehicleRecovery
 
-type API = (PostTicketsVerify :<|> PostTicketsServices :<|> GetTicketsPlaces :<|> PostTicketsUpdate :<|> PostTicketsBookingsCancel :<|> PostTicketsServiceCancel :<|> GetTicketsBookingDetails :<|> PostTicketsTicketdashboardRegister :<|> PostTicketsTicketdashboardLoginAuth :<|> PostTicketsTicketdashboardLoginVerify :<|> GetTicketsTicketdashboardAgreement :<|> GetTicketsTicketdashboardUserInfo :<|> GetTicketsTicketdashboardFile :<|> PostTicketsTicketdashboardSendverifyotp :<|> GetTicketsTicketdashboardTicketplaceInfo :<|> PostTicketsTicketdashboardTicketplaceUpdate :<|> GetTicketsTicketdashboardTicketplaces :<|> GetTicketsTicketdashboardTicketplaceSubPlaces :<|> PostTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> GetTicketFleetVehicles :<|> GetTicketFleetVehiclesV2 :<|> PostTicketBookingsVerifyV2 :<|> PostTicketPlacesBook :<|> GetTicketPlaces :<|> GetTicketPlaceServices :<|> GetTicketBookingDetails :<|> GetTicketsDashboardBookingStatus :<|> GetAllTicketBookings :<|> PostTicketBookingCashCollect :<|> PostTicketPlacesDirectBook :<|> GetTicketPlaceBookings :<|> GetTicketServiceOccupancy :<|> GetTicketPlaceRevenue :<|> GetTicketCityRevenue :<|> PostTicketPlacePlateOcr :<|> PostTicketPlaceViolationMedia :<|> PostTicketPlaceViolations :<|> GetTicketPlaceViolations :<|> GetTicketPlaceViolation :<|> PostTicketPlaceViolationRespond :<|> GetTicketCityViolations :<|> PostTicketPlaceDuties :<|> GetTicketPlaceDuties :<|> GetTicketPlaceDutyOptions :<|> PostTicketPlaceDutyUpdate :<|> PostTicketPlaceDutyCheckIn :<|> PostTicketPlaceDutyCheckOut :<|> GetTicketPlaceTowings :<|> GetTicketPlaceTowingAgencies :<|> GetTicketPlaceTowing :<|> PostTicketPlaceTowingManage :<|> PostTicketPlaceTowingAgency :<|> PostTicketPlaceTowingField :<|> PostTicketPlaceTowingWaiveFee)
+type API = (PostTicketsVerify :<|> PostTicketsServices :<|> GetTicketsPlaces :<|> PostTicketsUpdate :<|> PostTicketsBookingsCancel :<|> PostTicketsServiceCancel :<|> GetTicketsBookingDetails :<|> PostTicketsTicketdashboardRegister :<|> PostTicketsTicketdashboardLoginAuth :<|> PostTicketsTicketdashboardLoginVerify :<|> GetTicketsTicketdashboardAgreement :<|> GetTicketsTicketdashboardUserInfo :<|> GetTicketsTicketdashboardFile :<|> PostTicketsTicketdashboardSendverifyotp :<|> GetTicketsTicketdashboardTicketplaceInfo :<|> PostTicketsTicketdashboardTicketplaceUpdate :<|> GetTicketsTicketdashboardTicketplaces :<|> GetTicketsTicketdashboardTicketplaceSubPlaces :<|> PostTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> GetTicketFleetVehicles :<|> GetTicketFleetVehiclesV2 :<|> PostTicketBookingsVerifyV2 :<|> PostTicketPlacesBook :<|> GetTicketPlaces :<|> GetTicketPlaceServices :<|> GetTicketBookingDetails :<|> GetTicketsDashboardBookingStatus :<|> GetAllTicketBookings :<|> PostTicketBookingCashCollect :<|> PostTicketPlacesDirectBook :<|> GetTicketPlaceBookings :<|> GetTicketServiceOccupancy :<|> GetTicketPlaceRevenue :<|> GetTicketCityRevenue :<|> PostTicketPlacePlateOcr :<|> PostTicketPlaceViolationMedia :<|> PostTicketPlaceViolations :<|> GetTicketPlaceViolations :<|> GetTicketPlaceViolation :<|> PostTicketPlaceViolationRespond :<|> GetTicketCityViolations :<|> PostTicketPlaceDuties :<|> GetTicketPlaceDuties :<|> GetTicketPlaceDutyOptions :<|> PostTicketPlaceDutyUpdate :<|> PostTicketPlaceDutyCheckIn :<|> PostTicketPlaceDutyCheckOut :<|> GetTicketPlaceTowings :<|> GetTicketPlaceTowingAgencies :<|> GetTicketPlaceTowing :<|> PostTicketPlaceTowingManage :<|> PostTicketPlaceTowingAgency :<|> PostTicketPlaceTowingField :<|> PostTicketPlaceTowingWaiveFee :<|> GetTicketPlaceClampings :<|> GetTicketPlaceClamping :<|> PostTicketPlaceClampingManage :<|> PostTicketPlaceClampingField :<|> PostTicketPlaceClampingWaiveFee)
 
 type PostTicketsVerify = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKETS_VERIFY" :> API.Types.Dashboard.AppManagement.Tickets.PostTicketsVerify
 
@@ -286,8 +286,34 @@ type PostTicketPlaceTowingWaiveFee =
     "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_WAIVE_FEE"
     :> API.Types.Dashboard.AppManagement.Tickets.PostTicketPlaceTowingWaiveFee
 
+type GetTicketPlaceClampings =
+  DashboardUserAuth
+    ('APP_BACKEND_MANAGEMENT)
+    "RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_CLAMPINGS"
+    :> API.Types.Dashboard.AppManagement.Tickets.GetTicketPlaceClampings
+
+type GetTicketPlaceClamping = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_CLAMPING" :> API.Types.Dashboard.AppManagement.Tickets.GetTicketPlaceClamping
+
+type PostTicketPlaceClampingManage =
+  DashboardUserAuth
+    ('APP_BACKEND_MANAGEMENT)
+    "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_MANAGE"
+    :> API.Types.Dashboard.AppManagement.Tickets.PostTicketPlaceClampingManage
+
+type PostTicketPlaceClampingField =
+  DashboardUserAuth
+    ('APP_BACKEND_MANAGEMENT)
+    "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_FIELD"
+    :> API.Types.Dashboard.AppManagement.Tickets.PostTicketPlaceClampingField
+
+type PostTicketPlaceClampingWaiveFee =
+  DashboardUserAuth
+    ('APP_BACKEND_MANAGEMENT)
+    "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_WAIVE_FEE"
+    :> API.Types.Dashboard.AppManagement.Tickets.PostTicketPlaceClampingWaiveFee
+
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
-handler merchantId city = postTicketsVerify merchantId city :<|> postTicketsServices merchantId city :<|> getTicketsPlaces merchantId city :<|> postTicketsUpdate merchantId city :<|> postTicketsBookingsCancel merchantId city :<|> postTicketsServiceCancel merchantId city :<|> getTicketsBookingDetails merchantId city :<|> postTicketsTicketdashboardRegister merchantId city :<|> postTicketsTicketdashboardLoginAuth merchantId city :<|> postTicketsTicketdashboardLoginVerify merchantId city :<|> getTicketsTicketdashboardAgreement merchantId city :<|> getTicketsTicketdashboardUserInfo merchantId city :<|> getTicketsTicketdashboardFile merchantId city :<|> postTicketsTicketdashboardSendverifyotp merchantId city :<|> getTicketsTicketdashboardTicketplaceInfo merchantId city :<|> postTicketsTicketdashboardTicketplaceUpdate merchantId city :<|> getTicketsTicketdashboardTicketplaces merchantId city :<|> getTicketsTicketdashboardTicketplaceSubPlaces merchantId city :<|> postTicketsTicketdashboardTicketplaceUpdateSubPlaces merchantId city :<|> getTicketFleetVehicles merchantId city :<|> getTicketFleetVehiclesV2 merchantId city :<|> postTicketBookingsVerifyV2 merchantId city :<|> postTicketPlacesBook merchantId city :<|> getTicketPlaces merchantId city :<|> getTicketPlaceServices merchantId city :<|> getTicketBookingDetails merchantId city :<|> getTicketsDashboardBookingStatus merchantId city :<|> getAllTicketBookings merchantId city :<|> postTicketBookingCashCollect merchantId city :<|> postTicketPlacesDirectBook merchantId city :<|> getTicketPlaceBookings merchantId city :<|> getTicketServiceOccupancy merchantId city :<|> getTicketPlaceRevenue merchantId city :<|> getTicketCityRevenue merchantId city :<|> postTicketPlacePlateOcr merchantId city :<|> postTicketPlaceViolationMedia merchantId city :<|> postTicketPlaceViolations merchantId city :<|> getTicketPlaceViolations merchantId city :<|> getTicketPlaceViolation merchantId city :<|> postTicketPlaceViolationRespond merchantId city :<|> getTicketCityViolations merchantId city :<|> postTicketPlaceDuties merchantId city :<|> getTicketPlaceDuties merchantId city :<|> getTicketPlaceDutyOptions merchantId city :<|> postTicketPlaceDutyUpdate merchantId city :<|> postTicketPlaceDutyCheckIn merchantId city :<|> postTicketPlaceDutyCheckOut merchantId city :<|> getTicketPlaceTowings merchantId city :<|> getTicketPlaceTowingAgencies merchantId city :<|> getTicketPlaceTowing merchantId city :<|> postTicketPlaceTowingManage merchantId city :<|> postTicketPlaceTowingAgency merchantId city :<|> postTicketPlaceTowingField merchantId city :<|> postTicketPlaceTowingWaiveFee merchantId city
+handler merchantId city = postTicketsVerify merchantId city :<|> postTicketsServices merchantId city :<|> getTicketsPlaces merchantId city :<|> postTicketsUpdate merchantId city :<|> postTicketsBookingsCancel merchantId city :<|> postTicketsServiceCancel merchantId city :<|> getTicketsBookingDetails merchantId city :<|> postTicketsTicketdashboardRegister merchantId city :<|> postTicketsTicketdashboardLoginAuth merchantId city :<|> postTicketsTicketdashboardLoginVerify merchantId city :<|> getTicketsTicketdashboardAgreement merchantId city :<|> getTicketsTicketdashboardUserInfo merchantId city :<|> getTicketsTicketdashboardFile merchantId city :<|> postTicketsTicketdashboardSendverifyotp merchantId city :<|> getTicketsTicketdashboardTicketplaceInfo merchantId city :<|> postTicketsTicketdashboardTicketplaceUpdate merchantId city :<|> getTicketsTicketdashboardTicketplaces merchantId city :<|> getTicketsTicketdashboardTicketplaceSubPlaces merchantId city :<|> postTicketsTicketdashboardTicketplaceUpdateSubPlaces merchantId city :<|> getTicketFleetVehicles merchantId city :<|> getTicketFleetVehiclesV2 merchantId city :<|> postTicketBookingsVerifyV2 merchantId city :<|> postTicketPlacesBook merchantId city :<|> getTicketPlaces merchantId city :<|> getTicketPlaceServices merchantId city :<|> getTicketBookingDetails merchantId city :<|> getTicketsDashboardBookingStatus merchantId city :<|> getAllTicketBookings merchantId city :<|> postTicketBookingCashCollect merchantId city :<|> postTicketPlacesDirectBook merchantId city :<|> getTicketPlaceBookings merchantId city :<|> getTicketServiceOccupancy merchantId city :<|> getTicketPlaceRevenue merchantId city :<|> getTicketCityRevenue merchantId city :<|> postTicketPlacePlateOcr merchantId city :<|> postTicketPlaceViolationMedia merchantId city :<|> postTicketPlaceViolations merchantId city :<|> getTicketPlaceViolations merchantId city :<|> getTicketPlaceViolation merchantId city :<|> postTicketPlaceViolationRespond merchantId city :<|> getTicketCityViolations merchantId city :<|> postTicketPlaceDuties merchantId city :<|> getTicketPlaceDuties merchantId city :<|> getTicketPlaceDutyOptions merchantId city :<|> postTicketPlaceDutyUpdate merchantId city :<|> postTicketPlaceDutyCheckIn merchantId city :<|> postTicketPlaceDutyCheckOut merchantId city :<|> getTicketPlaceTowings merchantId city :<|> getTicketPlaceTowingAgencies merchantId city :<|> getTicketPlaceTowing merchantId city :<|> postTicketPlaceTowingManage merchantId city :<|> postTicketPlaceTowingAgency merchantId city :<|> postTicketPlaceTowingField merchantId city :<|> postTicketPlaceTowingWaiveFee merchantId city :<|> getTicketPlaceClampings merchantId city :<|> getTicketPlaceClamping merchantId city :<|> postTicketPlaceClampingManage merchantId city :<|> postTicketPlaceClampingField merchantId city :<|> postTicketPlaceClampingWaiveFee merchantId city
 
 postTicketsVerify :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.UI.TicketService.TicketServiceVerificationResp
 postTicketsVerify merchantShortId opCity dashboardUser personServiceId ticketBookingShortId fleetOwnerId vehicleId =
@@ -664,7 +690,7 @@ postTicketPlaceDutyCheckOut merchantShortId opCity dashboardUser placeId dutyId 
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.postTicketPlaceDutyCheckOut merchantShortId opCity placeId dutyId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
     )
 
-getTicketPlaceTowings :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.TowingListResp
+getTicketPlaceTowings :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryListResp
 getTicketPlaceTowings merchantShortId opCity dashboardUser placeId status vehicleNumber agentId limit offset withAgents =
   withDashboardFlowHandlerAPI $
     ( do
@@ -672,7 +698,7 @@ getTicketPlaceTowings merchantShortId opCity dashboardUser placeId status vehicl
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.getTicketPlaceTowings merchantShortId opCity placeId status vehicleNumber agentId limit offset withAgents (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser))
     )
 
-getTicketPlaceTowingAgencies :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.TowingAgenciesResp
+getTicketPlaceTowingAgencies :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryAgenciesResp
 getTicketPlaceTowingAgencies merchantShortId opCity dashboardUser placeId =
   withDashboardFlowHandlerAPI $
     ( do
@@ -680,7 +706,7 @@ getTicketPlaceTowingAgencies merchantShortId opCity dashboardUser placeId =
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.getTicketPlaceTowingAgencies merchantShortId opCity placeId
     )
 
-getTicketPlaceTowing :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.TowingDetail
+getTicketPlaceTowing :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryDetail
 getTicketPlaceTowing merchantShortId opCity dashboardUser placeId recoveryId =
   withDashboardFlowHandlerAPI $
     ( do
@@ -688,7 +714,7 @@ getTicketPlaceTowing merchantShortId opCity dashboardUser placeId recoveryId =
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.getTicketPlaceTowing merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser))
     )
 
-postTicketPlaceTowingManage :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.TowingManageReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.TowingManageResp
+postTicketPlaceTowingManage :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.RecoveryManageReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryManageResp
 postTicketPlaceTowingManage merchantShortId opCity dashboardUser placeId recoveryId req =
   withDashboardFlowHandlerAPI $
     ( do
@@ -697,7 +723,7 @@ postTicketPlaceTowingManage merchantShortId opCity dashboardUser placeId recover
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.postTicketPlaceTowingManage merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
     )
 
-postTicketPlaceTowingAgency :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.TowingAgencyReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.TowingResp
+postTicketPlaceTowingAgency :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.RecoveryAgencyReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryResp
 postTicketPlaceTowingAgency merchantShortId opCity dashboardUser placeId recoveryId req =
   withDashboardFlowHandlerAPI $
     ( do
@@ -706,7 +732,7 @@ postTicketPlaceTowingAgency merchantShortId opCity dashboardUser placeId recover
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.postTicketPlaceTowingAgency merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
     )
 
-postTicketPlaceTowingField :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.TowingFieldReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.TowingFieldResp
+postTicketPlaceTowingField :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.RecoveryFieldReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryFieldResp
 postTicketPlaceTowingField merchantShortId opCity dashboardUser placeId recoveryId req =
   withDashboardFlowHandlerAPI $
     ( do
@@ -715,11 +741,54 @@ postTicketPlaceTowingField merchantShortId opCity dashboardUser placeId recovery
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.postTicketPlaceTowingField merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
     )
 
-postTicketPlaceTowingWaiveFee :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.TowingWaiveReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.TowingResp
+postTicketPlaceTowingWaiveFee :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.RecoveryWaiveReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryResp
 postTicketPlaceTowingWaiveFee merchantShortId opCity dashboardUser placeId recoveryId req =
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_WAIVE_FEE" dashboardUser (Kernel.Prelude.Just req)
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.postTicketPlaceTowingWaiveFee merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
+    )
+
+getTicketPlaceClampings :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryListResp
+getTicketPlaceClampings merchantShortId opCity dashboardUser placeId status vehicleNumber limit offset =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.getTicketPlaceClampings merchantShortId opCity placeId status vehicleNumber limit offset (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser))
+    )
+
+getTicketPlaceClamping :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryDetail
+getTicketPlaceClamping merchantShortId opCity dashboardUser placeId recoveryId =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.getTicketPlaceClamping merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser))
+    )
+
+postTicketPlaceClampingManage :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.RecoveryManageReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryManageResp
+postTicketPlaceClampingManage merchantShortId opCity dashboardUser placeId recoveryId req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_MANAGE" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.postTicketPlaceClampingManage merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
+    )
+
+postTicketPlaceClampingField :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.RecoveryFieldReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryFieldResp
+postTicketPlaceClampingField merchantShortId opCity dashboardUser placeId recoveryId req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_FIELD" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.postTicketPlaceClampingField merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
+    )
+
+postTicketPlaceClampingWaiveFee :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> API.Types.Dashboard.AppManagement.Tickets.RecoveryWaiveReq -> Environment.FlowHandler API.Types.Dashboard.AppManagement.Tickets.RecoveryResp
+postTicketPlaceClampingWaiveFee merchantShortId opCity dashboardUser placeId recoveryId req =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_WAIVE_FEE" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Tickets.postTicketPlaceClampingWaiveFee merchantShortId opCity placeId recoveryId (Kernel.Prelude.Just (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)) req
     )

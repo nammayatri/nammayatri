@@ -1,11 +1,14 @@
 -- | Parking towing is a vehicle_recovery row (recoveryType Towing). It is created when a Towing violation is approved and moves
 -- Requested -> Accepted -> Assigned -> EnRoute -> OnSite -> InTransit -> Delivered -> Closed, or to Cancelled before the vehicle is on site.
+-- A clamping is a row of recoveryType Clamping, created when a Clamping violation is approved: Requested -> Clamped (a marshal, with a
+-- Clamp photo) -> Closed (unclamped once the fine is paid or waived), or Cancelled before it is clamped. Its fee is the fine alone.
 -- The agency is chosen when the towing is created (the first agency that holds the cluster) or by the city manager, accepts it, and then
 -- gives it to one of its agents.
--- Who may call what is decided by the dashboard (one capability per route); this module only checks the state of the towing.
+-- Towing and clamping have their own routes and capabilities (parking_towing.*, parking_clamping.*); an agency or agent sees only its towings.
 module SharedLogic.Towing
   ( createFromViolation,
     isTowingViolation,
+    recoveryTypeOf,
     checkReady,
     getOfPlace,
     list,
@@ -17,6 +20,9 @@ module SharedLogic.Towing
     assign,
     cancel,
     pay,
+    payByRider,
+    isPayable,
+    amountDue,
     settlePayment,
     release,
     waive,
@@ -69,6 +75,7 @@ import Storage.Beam.DashboardAlert ()
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.Payment ()
 import Storage.Beam.VehicleRecovery ()
+import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TicketPlace as QTP
@@ -90,9 +97,21 @@ towingFees place = do
 
 -- | Whether the violation is one that gets a towing.
 isTowingViolation :: DDA.DashboardAlert -> Bool
-isTowingViolation alert = case alert.requestData of
-  DARD.VehicleViolation violation -> violation.violationType == DVV.Towing
-  _ -> False
+isTowingViolation alert = recoveryTypeOf alert == Just DVR.Towing
+
+-- | The recovery an approved violation gets: a towing or a clamping; Nothing for a warning.
+recoveryTypeOf :: DDA.DashboardAlert -> Maybe DVR.RecoveryType
+recoveryTypeOf alert = case alert.requestData of
+  DARD.VehicleViolation violation -> case violation.violationType of
+    DVV.Towing -> Just DVR.Towing
+    DVV.Clamping -> Just DVR.Clamping
+    DVV.Warning -> Nothing
+  _ -> Nothing
+
+-- | The status in which a recovery's fee is due, and the vehicle can be released once it is settled.
+feeDueStatus :: DVR.RecoveryType -> DVR.RecoveryStatus
+feeDueStatus DVR.Clamping = DVR.Clamped
+feeDueStatus _ = DVR.Delivered
 
 -- | For a Towing violation, reads what its towing needs (the city's fees), so that an approval fails before the violation is marked
 -- approved and not after, which would leave it approved with no towing.
@@ -102,22 +121,23 @@ checkReady place alert = when (isTowingViolation alert) $ void (towingFees place
 towingCreateLockKey :: Text -> Text
 towingCreateLockKey violationId = "Towing:create:violationId-" <> violationId
 
--- | Creates the towing of an approved Towing violation, once: a violation that already has one is left alone. One request at a time per
--- violation, so that two approvals at the same moment do not both find no towing and both create one.
+-- | Creates the towing or clamping of an approved violation, once: a violation that already has one is left alone. One request at a time
+-- per violation, so that two approvals at the same moment do not both find none and both create one.
 createFromViolation :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DDA.DashboardAlert -> Flow ()
-createFromViolation city place alert = case alert.requestData of
-  DARD.VehicleViolation violation | violation.violationType == DVV.Towing -> Redis.whenWithLockRedis (towingCreateLockKey alert.id.getId) 10 $ do
+createFromViolation city place alert = case (alert.requestData, recoveryTypeOf alert) of
+  (DARD.VehicleViolation violation, Just recoveryType) -> Redis.whenWithLockRedis (towingCreateLockKey alert.id.getId) 10 $ do
     mbExisting <- QVRE.findBySource DVR.ViolationRequest alert.id.getId
     when (isNothing mbExisting) $ do
-      (towingFee, storageFeePerDay) <- towingFees place
+      -- A clamping charges the fine alone and has no agency.
+      (towingFee, storageFeePerDay) <- if recoveryType == DVR.Towing then towingFees place else pure (0, 0)
       -- The first agency that holds the cluster; Nothing when none does, and then the city manager chooses one.
-      mbAgencyId <- TA.agencyForPlace city place
+      mbAgencyId <- if recoveryType == DVR.Towing then TA.agencyForPlace city place else pure Nothing
       recoveryId <- generateGUID
       now <- getCurrentTime
       QVR.create
         DVR.VehicleRecovery
           { id = recoveryId,
-            recoveryType = DVR.Towing,
+            recoveryType = recoveryType,
             sourceType = DVR.ViolationRequest,
             sourceId = alert.id.getId,
             ticketPlaceId = Just place.id.getId,
@@ -165,18 +185,19 @@ createFromViolation city place alert = case alert.requestData of
           }
   _ -> pure ()
 
--- | A towing of this place, or "not found" for any other recovery.
+-- | A towing (or clamping) of this place, or "not found" for any other recovery.
 getOfPlace :: DTP.TicketPlace -> Id DVR.VehicleRecovery -> Flow DVR.VehicleRecovery
 getOfPlace place recoveryId = do
-  recovery <- QVR.findByPrimaryKey recoveryId >>= fromMaybeM (InvalidRequest "Towing not found")
-  unless (recovery.recoveryType == DVR.Towing && recovery.ticketPlaceId == Just place.id.getId) $ throwError $ InvalidRequest "Towing not found"
+  let notFound = InvalidRequest "Recovery not found"
+  recovery <- QVR.findByPrimaryKey recoveryId >>= fromMaybeM notFound
+  unless (recovery.ticketPlaceId == Just place.id.getId) $ throwError notFound
   pure recovery
 
 -- | Towings of one place, or of every place of the city when no place is given (the tow agent's and the agency's "all my jobs").
 -- An agency lists only the towings given to it and an agent only its own, whatever is asked; any other caller may filter by agent.
 -- Each row carries its place's name, since a towing role may not read places.
-list :: Id DMOC.MerchantOperatingCity -> Maybe DTP.TicketPlace -> TA.TowingCaller -> Text -> Maybe DVR.RecoveryStatus -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Int -> Flow API.TowingListResp
-list cityId mbPlace caller requestorId mbStatus mbVehicleNumber mbAgentId mbLimit mbOffset = do
+list :: DVR.RecoveryType -> Id DMOC.MerchantOperatingCity -> Maybe DTP.TicketPlace -> TA.TowingCaller -> Text -> Maybe DVR.RecoveryStatus -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Int -> Flow API.RecoveryListResp
+list recoveryType cityId mbPlace caller requestorId mbStatus mbVehicleNumber mbAgentId mbLimit mbOffset = do
   let limit = max 1 . min 100 $ fromMaybe 50 mbLimit
       offset = max 0 $ fromMaybe 0 mbOffset
       plate = mfilter (not . T.null) $ TicketService.normalizePlate <$> mbVehicleNumber
@@ -184,19 +205,20 @@ list cityId mbPlace caller requestorId mbStatus mbVehicleNumber mbAgentId mbLimi
         TA.CallerAgency -> (mbAgentId, Just requestorId)
         TA.CallerAgent -> (Just requestorId, Nothing)
         TA.CallerStaff -> (mbAgentId, Nothing)
-  rows <- QVRE.findTowings cityId.getId ((.id.getId) <$> mbPlace) mbStatus plate mbAgentFilter mbAgencyFilter Nothing Nothing
+  rows <- QVRE.findRecoveries recoveryType cityId.getId ((.id.getId) <$> mbPlace) mbStatus plate mbAgentFilter mbAgencyFilter Nothing Nothing
   let page = take limit . drop offset $ rows
   names <- case mbPlace of
     Just place -> pure [(place.id.getId, place.name)]
     Nothing -> fmap catMaybes . forM (L.nub $ mapMaybe (.ticketPlaceId) page) $ \placeId ->
       fmap (\place -> (placeId, place.name)) <$> QTP.findById (Id placeId)
   let withName recovery = (toSummary recovery) {API.placeName = recovery.ticketPlaceId >>= (`L.lookup` names)}
-  pure API.TowingListResp {requests = map withName page, summary = Common.Summary {totalCount = length rows, count = length page}, agents = Nothing}
+  pure API.RecoveryListResp {requests = map withName page, summary = Common.Summary {totalCount = length rows, count = length page}, agents = Nothing}
 
-toSummary :: DVR.VehicleRecovery -> API.TowingSummary
+toSummary :: DVR.VehicleRecovery -> API.RecoverySummary
 toSummary recovery =
-  API.TowingSummary
+  API.RecoverySummary
     { id = recovery.id,
+      recoveryType = recovery.recoveryType,
       vehicleNumber = recovery.vehicleNumber,
       vehicleType = recovery.vehicleType,
       status = recovery.status,
@@ -212,7 +234,7 @@ toSummary recovery =
       placeName = Nothing
     }
 
-detail :: DVR.VehicleRecovery -> Flow API.TowingDetail
+detail :: DVR.VehicleRecovery -> Flow API.RecoveryDetail
 detail recovery = do
   now <- getCurrentTime
   -- ID documents are no longer photographed (only the encrypted ID number is kept); older ReleaseId photos are not served.
@@ -225,7 +247,7 @@ detail recovery = do
           pure path
     content <- maybe (pure Nothing) fetchPhoto mbPath
     pure
-      API.TowingPhotoView
+      API.RecoveryPhotoView
         { stage = photo.stage,
           mediaFileId = photo.mediaFileId,
           url = (.url) <$> mbMedia,
@@ -238,9 +260,9 @@ detail recovery = do
         }
   release' <- releaseView recovery
   violation <- traverse PV.withTowing . (>>= PV.toView) =<< QDA.findByPrimaryKey (Id recovery.sourceId)
-  let feeRunning = recovery.status == DVR.Delivered && recovery.paymentStatus == DVR.Unpaid
+  let feeRunning = recovery.status == feeDueStatus recovery.recoveryType && recovery.paymentStatus == DVR.Unpaid
   pure
-    API.TowingDetail
+    API.RecoveryDetail
       { request = toSummary recovery,
         pickupLat = recovery.pickupLat,
         pickupLon = recovery.pickupLon,
@@ -250,7 +272,7 @@ detail recovery = do
         cancelReason = recovery.cancelReason,
         fee = if feeRunning then currentFee recovery now else storedFee recovery,
         payment =
-          API.TowingPaymentView
+          API.RecoveryPaymentView
             { status = recovery.paymentStatus,
               paymentOrderId = recovery.paymentOrderId,
               cashReceivedBy = recovery.cashReceivedBy,
@@ -265,23 +287,23 @@ detail recovery = do
         violation = violation
       }
 
-timelineOf :: DVR.VehicleRecovery -> [API.TowingTimelineEntry]
+timelineOf :: DVR.VehicleRecovery -> [API.RecoveryTimelineEntry]
 timelineOf recovery =
   L.sortOn (.time) $
-    [API.TowingTimelineEntry {label = "Requested", time = recovery.createdAt}]
-      <> [API.TowingTimelineEntry {label = "Accepted", time = time} | Just time <- [recovery.acceptedAt]]
-      <> [API.TowingTimelineEntry {label = "Assigned", time = time} | Just time <- [recovery.assignedAt]]
-      <> [API.TowingTimelineEntry {label = "Delivered", time = time} | Just time <- [recovery.deliveredAt]]
-      <> [API.TowingTimelineEntry {label = "Closed", time = time} | Just time <- [recovery.closedAt]]
-      <> [API.TowingTimelineEntry {label = "Cancelled", time = time} | Just time <- [recovery.cancelledAt]]
-      <> [API.TowingTimelineEntry {label = "Photo: " <> photo.stage, time = photo.capturedAt} | photo <- recovery.photos]
+    [API.RecoveryTimelineEntry {label = "Requested", time = recovery.createdAt}]
+      <> [API.RecoveryTimelineEntry {label = "Accepted", time = time} | Just time <- [recovery.acceptedAt]]
+      <> [API.RecoveryTimelineEntry {label = "Assigned", time = time} | Just time <- [recovery.assignedAt]]
+      <> [API.RecoveryTimelineEntry {label = "Delivered", time = time} | Just time <- [recovery.deliveredAt]]
+      <> [API.RecoveryTimelineEntry {label = "Closed", time = time} | Just time <- [recovery.closedAt]]
+      <> [API.RecoveryTimelineEntry {label = "Cancelled", time = time} | Just time <- [recovery.cancelledAt]]
+      <> [API.RecoveryTimelineEntry {label = "Photo: " <> photo.stage, time = photo.capturedAt} | photo <- recovery.photos]
 
-releaseView :: DVR.VehicleRecovery -> Flow (Maybe API.TowingReleaseView)
+releaseView :: DVR.VehicleRecovery -> Flow (Maybe API.RecoveryReleaseView)
 releaseView recovery = forM recovery.releasedToName $ \name -> do
   phone <- masked recovery.releasedToPhoneEncrypted recovery.releasedToPhoneHash
   idNumber <- masked recovery.releasedToIdNumberEncrypted recovery.releasedToIdNumberHash
   pure
-    API.TowingReleaseView
+    API.RecoveryReleaseView
       { name = name,
         idType = recovery.releasedToIdType,
         relation = recovery.releasedToRelation,
@@ -298,10 +320,10 @@ masked (Just encryptedValue) (Just valueHash) = Just . ("****" <>) . T.takeEnd 4
 masked _ _ = pure Nothing
 
 -- | Storage is charged for each started day since the vehicle was delivered, and for at least one day.
-currentFee :: DVR.VehicleRecovery -> UTCTime -> API.TowingFeeView
+currentFee :: DVR.VehicleRecovery -> UTCTime -> API.RecoveryFeeView
 currentFee recovery now =
   let days = maybe 0 (\deliveredAt -> max 1 . ceiling $ diffUTCTime now deliveredAt / nominalDay) recovery.deliveredAt
-   in API.TowingFeeView
+   in API.RecoveryFeeView
         { towingFee = recovery.towingFee,
           parkingFine = recovery.parkingFine,
           storageFeePerDay = recovery.storageFeePerDay,
@@ -309,9 +331,9 @@ currentFee recovery now =
           total = recovery.towingFee + recovery.parkingFine + recovery.storageFeePerDay * fromIntegral days
         }
 
-storedFee :: DVR.VehicleRecovery -> API.TowingFeeView
+storedFee :: DVR.VehicleRecovery -> API.RecoveryFeeView
 storedFee recovery =
-  API.TowingFeeView
+  API.RecoveryFeeView
     { towingFee = recovery.towingFee,
       parkingFine = recovery.parkingFine,
       storageFeePerDay = recovery.storageFeePerDay,
@@ -360,12 +382,12 @@ assignAgency city place recovery agencyLoginId = do
           }
 
 -- | The agencies the city manager can choose from for a towing of this place.
-agencies :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> Flow API.TowingAgenciesResp
+agencies :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> Flow API.RecoveryAgenciesResp
 agencies city place = do
   choices <- TA.agenciesOfPlace city place
   pure
-    API.TowingAgenciesResp
-      { agencies = [API.TowingAgencyView {id = choice.agencyId, name = choice.agencyName, coversPlace = choice.coversPlace, unrestricted = choice.unrestricted} | choice <- choices]
+    API.RecoveryAgenciesResp
+      { agencies = [API.RecoveryAgencyView {id = choice.agencyId, name = choice.agencyName, coversPlace = choice.coversPlace, unrestricted = choice.unrestricted} | choice <- choices]
       }
 
 -- | An agency sees and works only the towings given to it, an agent only its own; any other caller is not narrowed.
@@ -379,7 +401,7 @@ checkVisible caller requestorId recovery = do
 
 -- | Hands an accepted towing to one of the agency's agents, with the truck and the yard it goes to. The agent can be changed until the
 -- first field step.
-assign :: DVR.VehicleRecovery -> Text -> API.TowingManageReq -> Flow DVR.VehicleRecovery
+assign :: DVR.VehicleRecovery -> Text -> API.RecoveryManageReq -> Flow DVR.VehicleRecovery
 assign recovery requestorId req = do
   unless (recovery.agencyId == Just requestorId) $ throwError $ InvalidRequest "Only the agency of this towing can assign its agent"
   unless (recovery.status `elem` [DVR.Accepted, DVR.Assigned]) $ throwError $ InvalidRequest "An agent can be assigned after the agency has accepted the towing, and until the first field step"
@@ -400,17 +422,19 @@ assign recovery requestorId req = do
         DVR.destinationLon = req.destinationLon
       }
 
-cancel :: DVR.VehicleRecovery -> API.TowingManageReq -> Flow DVR.VehicleRecovery
+cancel :: DVR.VehicleRecovery -> API.RecoveryManageReq -> Flow DVR.VehicleRecovery
 cancel recovery req = do
-  unless (recovery.status `elem` [DVR.Requested, DVR.Accepted, DVR.Assigned, DVR.EnRoute]) $ throwError $ InvalidRequest "A towing can be cancelled only before the vehicle is on site"
+  if recovery.recoveryType == DVR.Clamping
+    then unless (recovery.status == DVR.Requested) $ throwError $ InvalidRequest "A clamping can be cancelled only before the vehicle is clamped"
+    else unless (recovery.status `elem` [DVR.Requested, DVR.Accepted, DVR.Assigned, DVR.EnRoute]) $ throwError $ InvalidRequest "A towing can be cancelled only before the vehicle is on site"
   reason <- required "reason" req.reason
   now <- getCurrentTime
   save recovery {DVR.status = DVR.Cancelled, DVR.cancelledAt = Just now, DVR.cancelReason = Just (T.strip reason)}
 
 -- | Settles the fee of a delivered towing: in cash (recorded here), or online (an order the payer pays, settled by the payment webhook).
-pay :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DVR.VehicleRecovery -> Text -> API.TowingManageReq -> Flow (DVR.VehicleRecovery, Maybe Payment.CreateOrderResp)
+pay :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DVR.VehicleRecovery -> Text -> API.RecoveryManageReq -> Flow (DVR.VehicleRecovery, Maybe Payment.CreateOrderResp)
 pay city place recovery requestorId req = do
-  unless (recovery.status == DVR.Delivered) $ throwError $ InvalidRequest "The fee can be paid only after the vehicle is delivered"
+  unless (recovery.status == feeDueStatus recovery.recoveryType) $ throwError $ InvalidRequest ("The fee can be paid only once the vehicle is " <> show (feeDueStatus recovery.recoveryType))
   unless (recovery.paymentStatus == DVR.Unpaid) $ throwError $ InvalidRequest "The fee is already settled"
   method <- req.paymentMethod & fromMaybeM (InvalidRequest "paymentMethod is required")
   now <- getCurrentTime
@@ -430,15 +454,14 @@ pay city place recovery requestorId req = do
     API.Online -> (\(updated, order) -> (updated, Just order)) <$> payOnline city place recovery now req
 
 -- | Online payment, the way the on-spot booking takes it: the payer is found or created from the phone number, and the order is of the
--- ParkingBooking type, paid on the place's own payment account when it has one. The order of an earlier try is reused while it can still be paid, as the on-spot booking has one order per
+-- Normal type, as ticket bookings are, paid on the place's own payment account when it has one. The order of an earlier try is reused while it can still be paid, as the on-spot booking has one order per
 -- booking, so a payment on an older link still finds its towing; the fee stays as it was when that order was made. A new order is made
 -- for the current total only when there is none or the payment library calls it expired (the rule every service shares). The order has
 -- the gateway's configured validity, so the framework refunds a payment that lands after it. The webhook finds the towing by the order id.
-payOnline :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DVR.VehicleRecovery -> UTCTime -> API.TowingManageReq -> Flow (DVR.VehicleRecovery, Payment.CreateOrderResp)
+payOnline :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DVR.VehicleRecovery -> UTCTime -> API.RecoveryManageReq -> Flow (DVR.VehicleRecovery, Payment.CreateOrderResp)
 payOnline city place recovery now req = do
   payerPhone <- required "payerPhone" req.payerPhone
   let merchantId = city.merchantId
-      total = (currentFee recovery now).total
   payerId <-
     TicketService.findOrCreatePersonForDirectBooking merchantId $
       TicketAPI.DirectTicketBookingReq
@@ -451,6 +474,38 @@ payOnline city place recovery now req = do
           visitDate = DT.utctDay now
         }
   person <- QPerson.findById payerId >>= fromMaybeM (PersonNotFound payerId.getId)
+  orderFor city place recovery now person
+
+-- | What is due now: the fine, and for a towing its fee and the storage so far; once settled, what was settled.
+amountDue :: DVR.VehicleRecovery -> UTCTime -> HighPrecMoney
+amountDue recovery now = if recovery.paymentStatus == DVR.Unpaid then (currentFee recovery now).total else recovery.totalFee
+
+-- | The fine is due and unpaid: the vehicle is clamped, or the towed vehicle is at the yard.
+isPayable :: DVR.VehicleRecovery -> Bool
+isPayable recovery = recovery.status == feeDueStatus recovery.recoveryType && recovery.paymentStatus == DVR.Unpaid
+
+-- | The rider app's payment of its own fine, as the logged-in person. An order started at the parking for another payer is not
+-- replaced while it can still be paid, so its link keeps working and the fine has one live order.
+payByRider :: DP.Person -> DVR.VehicleRecovery -> Flow Payment.CreateOrderResp
+payByRider person recovery = do
+  unless (isPayable recovery) $ throwError $ InvalidRequest ("The fine can be paid only once the vehicle is " <> show (feeDueStatus recovery.recoveryType) <> ", and only once")
+  placeId <- recovery.ticketPlaceId & fromMaybeM (InvalidRequest "This fine has no parking place")
+  place <- QTP.findById (Id placeId) >>= fromMaybeM (InvalidRequest "Parking place not found")
+  city <- CQMOC.findById place.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound place.merchantOperatingCityId.getId)
+  now <- getCurrentTime
+  mbOpen <- openOrder recovery
+  whenJust mbOpen $ \order ->
+    when (order.personId /= cast person.id && maybe True (> now) order.validTill) $
+      throwError $ InvalidRequest "A payment for this fine was started at the parking: pay that link, or try again once it expires"
+  snd <$> orderFor city place recovery now person
+
+orderFor :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DVR.VehicleRecovery -> UTCTime -> DP.Person -> Flow (DVR.VehicleRecovery, Payment.CreateOrderResp)
+-- Staff and the rider app take the same lock, so a fine never gets two orders at once.
+orderFor city place recovery0 now person = Redis.withWaitAndLockRedis ("Towing:order:" <> recovery0.id.getId) 10 50000 $ do
+  recovery <- QVR.findByPrimaryKey recovery0.id >>= fromMaybeM (InvalidRequest "Recovery not found")
+  unless (isPayable recovery) $ throwError $ InvalidRequest "The fee is already settled"
+  let merchantId = city.merchantId
+      total = (currentFee recovery now).total
   personEmail <- mapM decrypt person.email
   personPhone <- person.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
   (newOrderId :: Text) <- generateGUID
@@ -458,7 +513,7 @@ payOnline city place recovery now req = do
   staticCustomerId <- SLUtils.getStaticCustomerId person personPhone
   nwAddress <- asks (.nwAddress)
   udf1 <- SLUtils.getPersonUdf1 person
-  offerBasket <- Payment.mkOfferBasket merchantId city.id (Just place.id) Payment.ParkingBooking total 1
+  offerBasket <- Payment.mkOfferBasket merchantId city.id (Just place.id) Payment.Normal total 1
   let createOrderReqFor orderId =
         Payment.CreateOrderReq
           { orderId = orderId,
@@ -488,13 +543,13 @@ payOnline city place recovery now req = do
             udf3 = Nothing
           }
   let commonMerchantId = cast @DM.Merchant @DPayment.Merchant merchantId
-      commonPersonId = cast @DP.Person @DPayment.Person payerId
-      createOrderCall = Payment.createOrder merchantId city.id (Just place.id) Payment.ParkingBooking (Just person.id.getId) person.clientSdkVersion Nothing
+      commonPersonId = cast @DP.Person @DPayment.Person person.id
+      createOrderCall = Payment.createOrder merchantId city.id (Just place.id) Payment.Normal (Just person.id.getId) person.clientSdkVersion Nothing
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
   -- The gateway's configured order validity, as the FRFS orders pass it: the order gets a validTill, and the payment framework refunds a
   -- payment that lands after it or that no longer matches a towing.
-  mbPaymentOrderValidity <- Payment.getPaymentOrderValidity merchantId city.id (Just place.id) Payment.ParkingBooking
-  let createOrderWithId orderId = DPayment.createOrderService commonMerchantId (Just $ cast city.id) commonPersonId mbPaymentOrderValidity Nothing Payment.ParkingBooking isMetroTestTransaction (createOrderReqFor orderId) createOrderCall False Nothing False
+  mbPaymentOrderValidity <- Payment.getPaymentOrderValidity merchantId city.id (Just place.id) Payment.Normal
+  let createOrderWithId orderId = DPayment.createOrderService commonMerchantId (Just $ cast city.id) commonPersonId mbPaymentOrderValidity Nothing Payment.Normal isMetroTestTransaction (createOrderReqFor orderId) createOrderCall False Nothing False
   mbOpenOrder <- openOrder recovery
   -- Nothing back from the payment library means that the open order has expired, by the library's own rule (the same for every service).
   mbReused <- join <$> traverse (createOrderWithId . (.id.getId)) mbOpenOrder
@@ -545,38 +600,41 @@ settlePayment recovery paymentStatusResp = do
     Payment.CANCELLED -> pure (DPayment.FulfillmentFailed, Just recovery.id.getId, Nothing)
     _ -> pure (DPayment.FulfillmentPending, Just recovery.id.getId, Nothing)
 
--- | Hands the vehicle to its owner: the fee must be paid or waived, and who collected it is recorded (phone and ID number encrypted).
-release :: DVR.VehicleRecovery -> API.TowingManageReq -> Flow DVR.VehicleRecovery
+-- | Hands the vehicle to its owner (for a clamping: removes the clamp): the fee must be paid or waived, and who collected it is recorded
+-- (phone and ID number encrypted). A clamped vehicle is at the owner's side, so its ID and relation are optional.
+release :: DVR.VehicleRecovery -> API.RecoveryManageReq -> Flow DVR.VehicleRecovery
 release recovery req = do
-  unless (recovery.status == DVR.Delivered) $ throwError $ InvalidRequest "A vehicle can be released only after it is delivered"
+  unless (recovery.status == feeDueStatus recovery.recoveryType) $ throwError $ InvalidRequest ("A vehicle can be released only once it is " <> show (feeDueStatus recovery.recoveryType))
   unless (recovery.paymentStatus `elem` [DVR.Paid, DVR.Waived]) $ throwError $ InvalidRequest "The fee must be paid or waived before the vehicle is released"
   -- A photo of the vehicle before it is released, with where it was taken. The receiver's ID is not photographed: only its number is kept, encrypted.
   let located stage = any (\photo -> photo.stage == stage && isJust photo.lat && isJust photo.lon) recovery.photos
   unless (located "ReleaseVehicle") $ throwError $ InvalidRequest "A photo of the vehicle before release, with its location, is required"
   name <- required "receiverName" req.receiverName
   phone <- required "receiverPhone" req.receiverPhone
-  idType <- required "receiverIdType" req.receiverIdType
-  idNumber <- required "receiverIdNumber" req.receiverIdNumber
-  relation <- required "receiverRelation" req.receiverRelation
+  let needsId = recovery.recoveryType /= DVR.Clamping
+      receiverDetail label value = if needsId then Just <$> required label value else pure (mfilter (not . T.null) (T.strip <$> value))
+  idType <- receiverDetail "receiverIdType" req.receiverIdType
+  idNumber <- receiverDetail "receiverIdNumber" req.receiverIdNumber
+  relation <- receiverDetail "receiverRelation" req.receiverRelation
   encPhone <- encryptText phone
-  encIdNumber <- encryptText idNumber
+  encIdNumber <- traverse encryptText idNumber
   now <- getCurrentTime
   save
     recovery
       { DVR.status = DVR.Closed,
         DVR.closedAt = Just now,
         DVR.releasedToName = Just (T.strip name),
-        DVR.releasedToIdType = Just (T.strip idType),
-        DVR.releasedToRelation = Just (T.strip relation),
+        DVR.releasedToIdType = T.strip <$> idType,
+        DVR.releasedToRelation = T.strip <$> relation,
         DVR.releasedToPhoneEncrypted = Just (unEncrypted encPhone.encrypted),
         DVR.releasedToPhoneHash = Just encPhone.hash,
-        DVR.releasedToIdNumberEncrypted = Just (unEncrypted encIdNumber.encrypted),
-        DVR.releasedToIdNumberHash = Just encIdNumber.hash
+        DVR.releasedToIdNumberEncrypted = unEncrypted . (.encrypted) <$> encIdNumber,
+        DVR.releasedToIdNumberHash = (.hash) <$> encIdNumber
       }
 
-waive :: DVR.VehicleRecovery -> Text -> API.TowingWaiveReq -> Flow DVR.VehicleRecovery
+waive :: DVR.VehicleRecovery -> Text -> API.RecoveryWaiveReq -> Flow DVR.VehicleRecovery
 waive recovery requestorId req = do
-  unless (recovery.status == DVR.Delivered && recovery.paymentStatus == DVR.Unpaid) $ throwError $ InvalidRequest "Only the unpaid fee of a delivered towing can be waived"
+  unless (recovery.status == feeDueStatus recovery.recoveryType && recovery.paymentStatus == DVR.Unpaid) $ throwError $ InvalidRequest ("Only an unpaid fee can be waived, once the vehicle is " <> show (feeDueStatus recovery.recoveryType))
   reason <- required "reason" (Just req.reason)
   now <- getCurrentTime
   save
@@ -587,26 +645,41 @@ waive recovery requestorId req = do
         DVR.waiveReason = Just (T.strip reason)
       }
 
-fieldSteps :: [(DVR.RecoveryStatus, DVR.RecoveryStatus)]
-fieldSteps =
+-- | The steps the field work moves a recovery through, the photo stages it takes, and the photos each step needs.
+fieldSteps :: DVR.RecoveryType -> [(DVR.RecoveryStatus, DVR.RecoveryStatus)]
+fieldSteps DVR.Clamping = [(DVR.Requested, DVR.Clamped)]
+fieldSteps _ =
   [ (DVR.Assigned, DVR.EnRoute),
     (DVR.EnRoute, DVR.OnSite),
     (DVR.OnSite, DVR.InTransit),
     (DVR.InTransit, DVR.Delivered)
   ]
 
--- | A field step: moves the status one step, adds photos (uploaded through the violations media route of the place), or both. Only the
--- assigned agent, or the person who assigned the towing, may do it. At least 1 Pickup photo is needed before InTransit and at least
--- 1 Yard photo before Delivered.
-field :: DTP.TicketPlace -> TA.TowingCaller -> DVR.VehicleRecovery -> Text -> API.TowingFieldReq -> Flow (DVR.VehicleRecovery, Int)
+photoStages :: DVR.RecoveryType -> [Text]
+photoStages DVR.Clamping = ["Clamp", "ReleaseVehicle", "Other"]
+photoStages _ = ["Pickup", "Yard", "ReleaseVehicle", "Other"]
+
+-- | The photo stage a step needs at least one photo of.
+stepPhoto :: DVR.RecoveryStatus -> Maybe Text
+stepPhoto DVR.InTransit = Just "Pickup"
+stepPhoto DVR.Delivered = Just "Yard"
+stepPhoto DVR.Clamped = Just "Clamp"
+stepPhoto _ = Nothing
+
+-- | A field step: moves the status one step, adds photos (uploaded through the violations media route of the place), or both. A towing
+-- is moved only by its assigned agent or the person who assigned it; a clamping by anyone the dashboard lets in (the cluster's
+-- marshals and managers), who is then recorded as its agent. At least 1 Pickup photo is needed before InTransit, 1 Yard photo before
+-- Delivered and 1 Clamp photo before Clamped.
+field :: DTP.TicketPlace -> TA.TowingCaller -> DVR.VehicleRecovery -> Text -> API.RecoveryFieldReq -> Flow (DVR.VehicleRecovery, Int)
 field place caller recovery requestorId req = do
-  -- Other staff (the city manager) may add photos, as ParkWise lets anyone upload evidence, but cannot move the towing on.
-  let mayAddPhotos = caller == TA.CallerStaff && isNothing req.status
-  unless (Just requestorId `elem` [recovery.agentId, recovery.assignedBy] || mayAddPhotos) $ throwError $ InvalidRequest "Only the assigned agent can update this towing"
+  -- Other staff (the city manager) may add photos to a towing, as ParkWise lets anyone upload evidence, but cannot move it on.
+  let isClamping = recovery.recoveryType == DVR.Clamping
+      mayAddPhotos = caller == TA.CallerStaff && isNothing req.status
+  unless (isClamping || Just requestorId `elem` [recovery.agentId, recovery.assignedBy] || mayAddPhotos) $ throwError $ InvalidRequest "Only the assigned agent can update this towing"
   unless (isJust req.status || not (null req.newPhotos)) $ throwError $ InvalidRequest "Send a status, photos, or both"
   now <- getCurrentTime
   forM_ req.newPhotos $ \photo -> do
-    unless (photo.stage `elem` ["Pickup", "Yard", "ReleaseVehicle", "Other"]) $ throwError $ InvalidRequest "stage must be Pickup, Yard, ReleaseVehicle or Other"
+    unless (photo.stage `elem` photoStages recovery.recoveryType) $ throwError $ InvalidRequest ("stage must be one of " <> T.intercalate ", " (photoStages recovery.recoveryType))
     mbMedia <- mediaFileOf photo.mediaFileId
     unless (maybe False (PV.mediaOfPlace place.id) (mbMedia >>= (.s3FilePath))) $ throwError $ InvalidRequest "Photo not found"
   let added =
@@ -624,15 +697,16 @@ field place caller recovery requestorId req = do
       photos = recovery.photos <> added
       photosOf stage = length (filter ((== stage) . (.stage)) photos)
   forM_ req.status $ \next -> do
-    unless ((recovery.status, next) `elem` fieldSteps) $ throwError $ InvalidRequest ("A towing that is " <> show recovery.status <> " cannot move to " <> show next)
-    when (next == DVR.InTransit && photosOf "Pickup" < 1) $ throwError $ InvalidRequest "At least 1 Pickup photo is required before InTransit"
-    when (next == DVR.Delivered && photosOf "Yard" < 1) $ throwError $ InvalidRequest "At least 1 Yard photo is required before Delivered"
+    unless ((recovery.status, next) `elem` fieldSteps recovery.recoveryType) $ throwError $ InvalidRequest ("A " <> show recovery.recoveryType <> " that is " <> show recovery.status <> " cannot move to " <> show next)
+    forM_ (stepPhoto next) $ \stage ->
+      when (photosOf stage < 1) $ throwError $ InvalidRequest ("At least 1 " <> stage <> " photo is required before " <> show next)
   updated <-
     save
       recovery
         { DVR.status = fromMaybe recovery.status req.status,
           DVR.photos = photos,
-          DVR.deliveredAt = if req.status == Just DVR.Delivered then Just now else recovery.deliveredAt
+          DVR.deliveredAt = if req.status == Just DVR.Delivered then Just now else recovery.deliveredAt,
+          DVR.agentId = if isClamping && req.status == Just DVR.Clamped then Just requestorId else recovery.agentId
         }
   pure (updated, length added)
 

@@ -19,6 +19,7 @@ import qualified Kernel.Types.Id
 import qualified Lib.Payment.Domain.Types.PaymentOrder
 import Servant
 import Tools.Auth
+import qualified VehicleRecovery.Domain.Types.VehicleRecovery
 
 data MarshalPersonReq = MarshalPersonReq
   { email :: Kernel.Prelude.Maybe Data.Text.Text,
@@ -57,6 +58,21 @@ data ParkingBookingResponse = ParkingBookingResponse
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ParkingExtendReq = ParkingExtendReq {durationMinutes :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingFineResp = ParkingFineResp
+  { amount :: Kernel.Types.Common.HighPrecMoney,
+    createdAt :: Kernel.Prelude.UTCTime,
+    payable :: Kernel.Prelude.Bool,
+    paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
+    placeId :: Kernel.Prelude.Maybe Data.Text.Text,
+    placeName :: Kernel.Prelude.Maybe Data.Text.Text,
+    recoveryId :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
+    recoveryType :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryType,
+    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus,
+    vehicleNumber :: Data.Text.Text
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
