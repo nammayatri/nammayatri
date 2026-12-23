@@ -1307,7 +1307,7 @@ postDriverFleetRemoveDriver merchantShortId opCity requestorId driverId mbFleetO
             ensureRequestorHoldsDriver mbNewOperator personId =<< SA.checkFleetDriverAssociationIgnoringActive (Id entityId) personId
           -- The vehicle goes only if the driver was in this fleet; a pending invite doesn't make it the fleet's.
           when (isJust mbActive) $
-            DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig personId
+            DomainRC.endFleetRCAssociationsAndRemoveVehicle transporterConfig entityId personId
           FDV.endFleetDriverAssociation entityId personId
           whenJust mbNewOperator $ linkDriverToNewOperator merchant merchantOpCity transporterConfig personId
           pure mbActive

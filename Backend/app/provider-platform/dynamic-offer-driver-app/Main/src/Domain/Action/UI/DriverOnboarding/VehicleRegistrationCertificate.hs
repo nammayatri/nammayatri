@@ -29,6 +29,7 @@ module Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate
     removeVehicle,
     deactivateRC,
     endAllRCAssociationsAndRemoveVehicle,
+    endFleetRCAssociationsAndRemoveVehicle,
     deleteRC,
     getAllLinkedRCs,
     LinkedRC (..),
@@ -988,6 +989,26 @@ endAllRCAssociationsAndRemoveVehicle transporterConfig driverId = do
   when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ do
     rcs <- RCQuery.findAllById (map (.rcId) activeAssocs)
     forM_ rcs $ \rc ->
+      Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
+
+-- | Ends only the driver's links to this fleet's RCs, for a driver leaving the fleet. The driver's own RCs stay
+-- linked, and the vehicle goes (and the driver goes offline) only if the active RC is the fleet's.
+endFleetRCAssociationsAndRemoveVehicle :: OnboardingFlow m r => DTC.TransporterConfig -> Text -> Id Person.Person -> m ()
+endFleetRCAssociationsAndRemoveVehicle transporterConfig fleetOwnerId driverId = do
+  linkedAssocs <- DAQuery.findAllLinkedByDriverId driverId
+  linkedRcs <- RCQuery.findAllById (map (.rcId) linkedAssocs)
+  let fleetRcs = filter (\rc -> rc.fleetOwnerId == Just fleetOwnerId) linkedRcs
+      activeRcIds = map (.rcId) (filter (.isRcActive) linkedAssocs)
+      activeFleetRcs = filter (\rc -> rc.id `elem` activeRcIds) fleetRcs
+      removesVehicle = not (null activeFleetRcs)
+  when removesVehicle $ removeVehicle False driverId -- throws RCVehicleOnRide rather than unlinking under a live ride
+  forM_ fleetRcs $ \rc -> DAQuery.endAssociationForRC driverId rc.id
+  when removesVehicle $ do
+    now <- getCurrentTime
+    processingChangeOffline driverId transporterConfig
+    DIQuery.updateActivityWithDriverFlowStatus False (Just DCommon.OFFLINE) (Just DDFS.OFFLINE) Nothing (Just now) (cast driverId)
+  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $
+    forM_ activeFleetRcs $ \rc ->
       Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
 
 removeVehicle :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Bool -> Id Person.Person -> m ()
