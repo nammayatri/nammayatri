@@ -218,7 +218,6 @@ login ::
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
-    HasFlowEnv m r '["is2faMandatory" ::: Bool],
     HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text],
     EncFlow m r
   ) =>
@@ -347,7 +346,6 @@ generateLoginRes ::
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
-    HasFlowEnv m r '["is2faMandatory" ::: Bool],
     HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text],
     EncFlow m r
   ) =>
@@ -363,11 +361,7 @@ generateLoginRes loginMethod device person merchant otp city = do
   mode <- resolve2FAMode person
   -- Master switch: when 2FA is not mandatory, skip the second factor and mint the token
   -- straight away. The resolved mode is still reported for client display.
-  is2faMandatory <- asks (.is2faMandatory)
-  (outcome, msg) <-
-    if is2faMandatory
-      then check2FA person mode otp merchant city
-      else pure (Authorized, "Logged in successfully")
+  (outcome, msg) <- check2FA person mode otp merchant city
   (token, otherSessions) <-
     if outcome == Authorized
       then startSession (NewLogin loginMethod) device person merchant
