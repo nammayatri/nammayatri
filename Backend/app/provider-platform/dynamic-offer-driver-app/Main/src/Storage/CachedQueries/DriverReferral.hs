@@ -19,23 +19,23 @@ getNextRefferalCode :: (CacheFlow m r, EsqDBFlow m r) => m Integer
 getNextRefferalCode =
   Hedis.safeGet makeLastRefferalCodeKey >>= \case
     Just (_ :: Integer) -> do
-      Hedis.incr makeLastRefferalCodeKey
+      Hedis.incr Hedis.StrictCounter makeLastRefferalCodeKey
     Nothing -> do
       lastReferralCode <- Queries.getLastRefferalCode
       cacheLastRefferalCode lastReferralCode
-      Hedis.incr makeLastRefferalCodeKey
+      Hedis.incr Hedis.StrictCounter makeLastRefferalCodeKey
 
 -- this can assign duplicate referralCodes to drivers, but after the first 1000 drivers....then it will start rolling.
 -- so ideally this should be used with a filterring criteria of limiting to few drivers somehow (maybe vicinity or something)
 getDynamicRefferalCode :: (CacheFlow m r, EsqDBFlow m r) => m Integer
 getDynamicRefferalCode = do
-  count <- Hedis.incr makeLastDynamicRefferalCodeKey
+  count <- Hedis.incr Hedis.ApproxCounter makeLastDynamicRefferalCodeKey
   pure $ mod count 1000
 
 cacheLastRefferalCode :: (CacheFlow m r) => Integer -> m ()
 cacheLastRefferalCode referralCode = do
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  _ <- Hedis.incrby makeLastRefferalCodeKey referralCode
+  _ <- Hedis.incrby Hedis.StrictCounter makeLastRefferalCodeKey referralCode
   Hedis.expire makeLastRefferalCodeKey expTime
 
 makeLastDynamicRefferalCodeKey :: Text

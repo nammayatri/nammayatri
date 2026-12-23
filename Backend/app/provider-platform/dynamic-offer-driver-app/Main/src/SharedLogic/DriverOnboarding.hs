@@ -811,7 +811,7 @@ allowGetTaskAttempt requestId = do
   -- SET NX EX before INCR: the TTL is established atomically with key creation, so a crash between
   -- the two calls can never leave a counter without expiry (= this requestId blocked forever).
   void $ Redis.setNxExpire key getTaskAttemptWindow (0 :: Int)
-  attempts <- Redis.incr key
+  attempts <- Redis.incr Redis.ApproxCounter key
   pure (attempts <= getTaskAttemptLimit)
 
 getTaskAttemptLimit :: Integer

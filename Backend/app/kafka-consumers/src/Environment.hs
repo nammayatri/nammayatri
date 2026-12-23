@@ -247,7 +247,7 @@ buildAppEnv :: AppCfg -> ConsumerType -> IO AppEnv
 buildAppEnv AppCfg {..} consumerType = do
   hostname <- map T.pack <$> lookupEnv "POD_NAME"
   version <- lookupDeploymentVersion
-  hedisEnv <- connectHedis hedisCfg id
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg id
   (ltsHedisEnv, peerLTSHedisEnvs) <- connectHedisStandaloneClouds ltsRedisCfgs id
   ltsReplicaHedisEnv <-
     case ltsReplicaRedisCfg of
@@ -258,7 +258,7 @@ buildAppEnv AppCfg {..} consumerType = do
             putStrLn $ "ERROR: Failed to connect to LTS replica hedis: " ++ Kernel.Prelude.show e
             pure Nothing
           Right env -> pure (Just env)
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg id
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg id
   let requestId = Nothing
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   let sessionId = Nothing

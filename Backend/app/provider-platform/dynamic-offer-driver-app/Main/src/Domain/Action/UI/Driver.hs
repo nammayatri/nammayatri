@@ -3125,7 +3125,7 @@ resendOtp (personId, merchantId, merchantOpCityId) req = do
     let sender = fromMaybe smsCfg.sender mbSender
     Sms.sendSMS merchantId merchantOpCityId (Sms.SendSMSReq message altphoneNumber sender templateId messageType)
       >>= Sms.checkSmsResult
-  updAttempts <- Redis.decrby (makeAlternateNumberAttemptsKey personId) 1
+  updAttempts <- Redis.decrby Redis.ApproxCounter (makeAlternateNumberAttemptsKey personId) 1
   let updAttempt = fromIntegral updAttempts
   return $ ResendAuth {auth = otpCode, attemptsLeft = updAttempt}
 

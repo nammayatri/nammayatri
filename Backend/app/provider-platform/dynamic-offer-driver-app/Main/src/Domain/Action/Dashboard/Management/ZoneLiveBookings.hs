@@ -985,6 +985,6 @@ recordWrongOtp bookingId requestorId = do
     -- window that ended between the two calls, where incr made a new counter.
     countTry key = do
       void $ Redis.setNxExpire key windowSeconds (0 :: Integer)
-      tries <- Redis.incr key
+      tries <- Redis.incr Redis.ApproxCounter key
       when (tries == 1) $ Redis.expire key windowSeconds
       pure tries

@@ -854,7 +854,7 @@ googleUnitsKey trafficFor = (.unitsKey) <$> (trafficFor True <|> trafficFor Fals
 -- | Counts what a plan bills, to look at: nothing is held back by it.
 countUnits :: Text -> Int -> Environment.Flow ()
 countUnits unitsKey units = do
-  void $ Redis.incrby unitsKey (fromIntegral units)
+  void $ Redis.incrby Redis.ApproxCounter unitsKey (fromIntegral units)
   Redis.expire unitsKey (24 * 3600)
 
 -- | The drives between pairs of points with the traffic, from Google (googleRoutes).

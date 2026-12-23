@@ -379,7 +379,7 @@ postAuthEmailVerifyV2 authId mbPackage req =
   Redis.safeGet (pendingEmailAuthKey authId) >>= \case
     Just (pending :: PendingEmailAuth) -> do
       sessionCfg <- asks (.smsCfg.sessionConfig)
-      attemptsUsed <- Redis.incr (pendingEmailAuthAttemptsKey authId)
+      attemptsUsed <- Redis.incr Redis.ApproxCounter (pendingEmailAuthAttemptsKey authId)
       when (attemptsUsed == 1) $ Redis.expire (pendingEmailAuthAttemptsKey authId) (sessionCfg.authExpiry * 60)
       when (attemptsUsed > fromIntegral pending.pendingMaxAttempts) $ throwError (AuthBlocked "Too many incorrect attempts")
       otpHash <- getDbHash req.otp

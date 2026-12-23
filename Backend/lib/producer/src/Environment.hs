@@ -112,13 +112,13 @@ data AppEnv = AppEnv
 buildAppEnv :: AppCfg -> ProducerType -> IO AppEnv
 buildAppEnv AppCfg {..} producerType = do
   let modifierFunc = (show producerType <>)
-  hedisEnv <- connectHedis hedisCfg modifierFunc
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg modifierFunc
   version <- lookupDeploymentVersion
   hostname <- map T.pack <$> lookupEnv "POD_NAME"
   coreMetrics <- registerCoreMetricsContainer
   loggerEnv <- prepareLoggerEnv loggerConfig hostname
   kafkaProducerTools <- buildKafkaProducerTools kafkaProducerCfg secondaryKafkaProducerCfg
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg modifierFunc
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg modifierFunc
   let requestId = Nothing
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   let sessionId = Nothing

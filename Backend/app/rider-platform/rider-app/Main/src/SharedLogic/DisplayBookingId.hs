@@ -66,7 +66,7 @@ mkCounterKey merchantAbbrev dateStr =
 -- | Increment and get the counter value (TTL = 2 days)
 incrementDailyCounter :: (MonadFlow m, Redis.HedisFlow m r) => Text -> m Integer
 incrementDailyCounter key = do
-  counter <- Redis.incr key
+  counter <- Redis.incr Redis.StrictCounter key
   Redis.expire key (2 * 24 * 60 * 60)
   pure counter
 

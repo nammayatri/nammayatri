@@ -58,7 +58,7 @@ bumpCacheVersion merchantOpCityId = Hedis.runInMultiCloudRedisWrite $
     let key = makeCacheVersionKey merchantOpCityId
     nowMs <- round <$> getCurrentTimestamp
     void $ Hedis.setNx key (nowMs :: Integer)
-    void $ Hedis.incr key
+    void $ Hedis.incr Hedis.ApproxCounter key
 
 makeCacheVersionKey :: Id MerchantOperatingCity -> Text
 makeCacheVersionKey merchantOpCityId = "driver-offer:CachedQueries:FareProduct:CacheVersion:MerchantOpCityId-" <> getId merchantOpCityId

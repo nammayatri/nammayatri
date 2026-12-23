@@ -20,7 +20,7 @@ import Domain.Types.ServerName
 import Kernel.External.Encryption (EncTools (..))
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config
-import Kernel.Storage.Hedis (HedisCfg, HedisCloudCfg, HedisEnv, connectHedis, connectHedisCluster, connectHedisClusterClouds, disconnectHedis)
+import Kernel.Storage.Hedis (HedisCfg, HedisCloudCfg, HedisEnv, connectHedisCluster, connectHedisClusterClouds, connectHedisMigrationSecondary, disconnectHedis)
 import qualified Kernel.Storage.InMem as IM
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Tools.Slack.Internal
@@ -175,8 +175,8 @@ buildAppEnv authTokenCacheKeyPrefix AppCfg {..} = do
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   let sessionId = Nothing
   let kafkaProducerForART = Just kafkaProducerTools
-  hedisEnv <- connectHedis hedisCfg modifierFunc
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg nonCriticalModifierFunc
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg modifierFunc
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg nonCriticalModifierFunc
   (localHedisClusterEnv, peerHedisClusterEnvs) <- connectHedisClusterClouds hedisClusterCfgs modifierFunc
   hedisClusterEnv <-
     if cutOffHedisCluster
