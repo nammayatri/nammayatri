@@ -145,6 +145,7 @@ import qualified Storage.Queries.SubscriptionPurchaseExtra as QSPE
 import qualified Storage.Queries.Vehicle as QVeh
 import qualified Storage.Queries.VendorFeeExtra as QVF
 import qualified Storage.Queries.WalletTransaction as QWalletTransaction
+import qualified Tools.Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.Notifications
@@ -790,7 +791,7 @@ processSubscriptionPurchasePayment merchantId person subscriptionPurchase = do
         merchantOperatingCity <- CQMOC.findById latestPurchase.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist latestPurchase.merchantOperatingCityId.getId)
         mbFleetInfo <- if isFleetOwner then QFOI.findByPrimaryKey person.id else pure Nothing
         mbBuyerGstinRow <- QDG.findByDriverId person.id
-        fleetGstin <- maybe (pure Nothing) (mapM decrypt . (.gstNumber)) mbFleetInfo
+        fleetGstin <- maybe (pure Nothing) (mapM Tools.Encryption.decryptWithFallback . (.gstNumber)) mbFleetInfo
         buyerGstin <- traverse (decrypt . (.gstin)) mbBuyerGstinRow
         let gstinOfParty = fleetGstin <|> buyerGstin
         let issuedByAddress = Just $ fromMaybe (show merchant.city <> ", " <> show merchant.state <> ", " <> show merchant.country) merchantOperatingCity.address

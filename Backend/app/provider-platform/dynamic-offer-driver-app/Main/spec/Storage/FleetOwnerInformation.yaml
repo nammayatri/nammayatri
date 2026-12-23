@@ -3,6 +3,7 @@ imports:
   Person: Domain.Types.Person
   FleetType : Domain.Types.FleetOwnership
   EncryptedHashedField: Kernel.External.Encryption
+  EncryptedHashedWithFallbackField: Kernel.External.Encryption
   DbHash: Kernel.External.Encryption
   Value: Data.Aeson
   Address: Kernel.External.Payment.Stripe.Types
@@ -23,21 +24,17 @@ FleetOwnerInformation:
     blocked: Bool
     verified: Bool
     isEligibleForSubscription: Bool
-    gstNumber: Maybe (EncryptedHashedField e Text)
-    gstNumberDec: Maybe Text # for backward compatibilty
+    gstNumber: Maybe (EncryptedHashedWithFallbackField e Text)
     vatNumber: Maybe Text
-    panNumber: Maybe (EncryptedHashedField e Text)
-    panNumberDec: Maybe Text # for backward compatibilty
+    panNumber: Maybe (EncryptedHashedWithFallbackField e Text)
     tdsRate: Maybe Double
     fleetType: FleetType
     gstImageId : Maybe Text
     panImageId: Maybe Text
-    aadhaarNumber: Maybe (EncryptedHashedField e Text)
-    aadhaarNumberDec: Maybe Text # for backward compatibilty
+    aadhaarNumber: Maybe (EncryptedHashedWithFallbackField e Text)
     aadhaarFrontImageId: Maybe Text
     aadhaarBackImageId: Maybe Text
-    businessLicenseNumber : Maybe (EncryptedHashedField e Text)
-    businessLicenseNumberDec: Maybe Text # for backward compatibilty
+    businessLicenseNumber : Maybe (EncryptedHashedWithFallbackField e Text)
     businessLicenseImageId : Maybe Text
     stripeIdNumber: Maybe (EncryptedHashedField e Text) # required for Stripe connected account, can have different format depending on country
     referredByOperatorId: Maybe Text
@@ -75,6 +72,11 @@ FleetOwnerInformation:
     contactMobileCountryCode: Maybe Text # who the fleet itself can be reached on: payments, payouts and alerts read these. Not a login and not a lookup key; empty means fall back to the owner's own phone and email.
     contactMobileNumber: Maybe (EncryptedHashedField e Text)
     contactEmail: Maybe (EncryptedHashedField e Text)
+  encryptExisting:
+    - gstNumber
+    - panNumber
+    - aadhaarNumber
+    - businessLicenseNumber
 
   excludedFields: [merchantOperatingCityId]
   default:
@@ -90,67 +92,11 @@ FleetOwnerInformation:
     isEligibleForSubscription: Maybe Bool
     stripeAddress: Maybe Value
 
-  beamFields:
-    gstNumber:
-      gstNumberEncrypted: Maybe Text
-      gstNumberHash: Maybe DbHash
-    gstNumberDec:
-      gstNumber: Maybe Text
-    panNumber:
-      panNumberEncrypted: Maybe Text
-      panNumberHash: Maybe DbHash
-    panNumberDec:
-      panNumber: Maybe Text
-    aadhaarNumber:
-      aadhaarNumberEncrypted: Maybe Text
-      aadhaarNumberHash: Maybe DbHash
-    aadhaarNumberDec:
-      aadhaarNumber: Maybe Text
-    businessLicenseNumber:
-      businessLicenseNumberEncrypted: Maybe Text
-      businessLicenseNumberHash: Maybe DbHash
-    businessLicenseNumberDec:
-      businessLicenseNumber: Maybe Text
-    stripeIdNumber:
-      stripeIdNumberEncrypted: Maybe Text
-      stripeIdNumberHash: Maybe DbHash
-    contactMobileNumber:
-      contactMobileNumberEncrypted: Maybe Text
-      contactMobileNumberHash: Maybe DbHash
-    contactEmail:
-      contactEmailEncrypted: Maybe Text
-      contactEmailHash: Maybe DbHash
-
   fromTType:
-    gstNumber: Tools.Encryption.mkEncryptedItem gstNumberEncrypted gstNumberHash|E
-    panNumber: Tools.Encryption.mkEncryptedItem panNumberEncrypted panNumberHash|E
-    aadhaarNumber: Tools.Encryption.mkEncryptedItem aadhaarNumberEncrypted aadhaarNumberHash|E
-    businessLicenseNumber: Tools.Encryption.mkEncryptedItem businessLicenseNumberEncrypted businessLicenseNumberHash|E
-    stripeIdNumber: Tools.Encryption.mkEncryptedItem stripeIdNumberEncrypted stripeIdNumberHash|E
-    contactMobileNumber: Tools.Encryption.mkEncryptedItem contactMobileNumberEncrypted contactMobileNumberHash|E
-    contactEmail: Tools.Encryption.mkEncryptedItem contactEmailEncrypted contactEmailHash|E
     isEligibleForSubscription: fromMaybe True isEligibleForSubscription | E
     stripeAddress: stripeAddress >>= Kernel.Utils.JSON.valueToMaybe|E
 
   toTType:
-      gstNumber: Nothing|E
-      gstNumberEncrypted: Tools.Encryption.mkFieldEncrypted
-      gstNumberHash: Tools.Encryption.mkFieldHash
-      panNumber: Nothing|E
-      panNumberEncrypted: Tools.Encryption.mkFieldEncrypted
-      panNumberHash: Tools.Encryption.mkFieldHash
-      aadhaarNumber: Nothing|E
-      aadhaarNumberEncrypted: Tools.Encryption.mkFieldEncrypted
-      aadhaarNumberHash: Tools.Encryption.mkFieldHash
-      businessLicenseNumber: Nothing|E
-      businessLicenseNumberEncrypted: Tools.Encryption.mkFieldEncrypted
-      businessLicenseNumberHash: Tools.Encryption.mkFieldHash
-      stripeIdNumberEncrypted: Tools.Encryption.mkFieldEncrypted
-      stripeIdNumberHash: Tools.Encryption.mkFieldHash
-      contactMobileNumberEncrypted: Tools.Encryption.mkFieldEncrypted
-      contactMobileNumberHash: Tools.Encryption.mkFieldHash
-      contactEmailEncrypted: Tools.Encryption.mkFieldEncrypted
-      contactEmailHash: Tools.Encryption.mkFieldHash
       isEligibleForSubscription: Just isEligibleForSubscription | E
       stripeAddress: Kernel.Prelude.fmap toJSON
 
@@ -205,20 +151,102 @@ FleetOwnerInformation:
       kvFunction: updateOneWithKV
       params: [latestScheduledCommissionAggregationPeriodEnd]
       where: fleetOwnerPersonId
+    updateAadhaarImage:
+      kvFunction: updateOneWithKV
+      params: [aadhaarNumber, aadhaarFrontImageId, aadhaarBackImageId]
+      where: fleetOwnerPersonId
+    updateBusinessLicenseImageAndNumber:
+      kvFunction: updateOneWithKV
+      params: [businessLicenseImageId, businessLicenseNumber]
+      where: fleetOwnerPersonId
+    updateGstImage:
+      kvFunction: updateOneWithKV
+      params: [gstNumber, gstImageId]
+      where: fleetOwnerPersonId
+    updatePanImage:
+      kvFunction: updateOneWithKV
+      params: [panNumber, panImageId]
+      where: fleetOwnerPersonId
+    updateBusinessLicenseNumberById:
+      kvFunction: updateOneWithKV
+      params: [businessLicenseNumber]
+      where: fleetOwnerPersonId
+    updateFleetOwnerInfo:
+      kvFunction: updateOneWithKV
+      fullObjectAsParam: True
+      params:
+        - stripeIdNumber
+        - stripeAddress
+        - fleetDob
+        - fleetName
+        - fleetType
+        - businessLicenseNumber
+        - vatNumber
+        - address
+        - addressState
+        - addressDocumentType
+        - contactMobileCountryCode
+        - contactMobileNumber
+        - contactEmail
+      where: fleetOwnerPersonId
+    updateFleetOwnerOnboarding:
+      kvFunction: updateWithKV
+      fullObjectAsParam: True
+      params:
+        - aadhaarBackImageId
+        - aadhaarFrontImageId
+        - aadhaarNumber
+        - blocked
+        - businessLicenseImageId
+        - businessLicenseNumber
+        - enabled
+        - fleetType
+        - gstImageId
+        - gstNumber
+        - vatNumber
+        - merchantId
+        - panImageId
+        - panNumber
+        - tdsRate
+        - referredByOperatorId
+        - registeredAt
+        - verified
+        - createdAt
+        - fleetName
+        - address
+        - addressState
+        - addressDocumentType
+      where: fleetOwnerPersonId
+    # A merchant's fleets that have this phone number as their own contact. Several fleets can share one.
+    findAllByMerchantIdAndContactMobileNumber:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantId, contactMobileNumberHash|B]
+    # Set the contact a fleet is reached on and nothing else. A handover uses it to move the contact to the
+    # new admin when they ask for that.
+    updateContact:
+      kvFunction: updateOneWithKV
+      params: [contactMobileCountryCode, contactMobileNumber, contactEmail]
+      where: fleetOwnerPersonId
+    # Name a fleet and set the contact it is reached on, which is what payments, payouts and alerts read
+    # ('SharedLogic.FleetContact'). The phone and the e-mail are optional; an empty one falls back to the
+    # owner's own.
+    updateFleetNameAndContact:
+      kvFunction: updateOneWithKV
+      params: [fleetName, contactMobileCountryCode, contactMobileNumber, contactEmail]
+      where: fleetOwnerPersonId
 
   excludedDefaultQueries:
     - updateByPrimaryKey
 
   sqlType:
     referredByOperatorId: character varying (36)
-    gstNumberEncrypted: character varying (255)
-    gstNumberHash: bytea
-    panNumberEncrypted: character varying (255)
-    panNumberHash: bytea
-    aadhaarNumberEncrypted: character varying (255)
-    aadhaarNumberHash: bytea
-    businessLicenseNumberEncrypted: character varying (255)
-    businessLicenseNumberHash: bytea
+    gstNumberEncrypted: character varying (255) # avoid unnecessary migration
+    panNumberEncrypted: character varying (255) # avoid unnecessary migration
+    aadhaarNumberEncrypted: character varying (255) # avoid unnecessary migration
+    businessLicenseNumberEncrypted: character varying (255) # avoid unnecessary migration
+    stripeIdNumberEncrypted: text # avoid unnecessary migration
+    stripeIdNumberHash: text # avoid unnecessary migration
     stripeAddress: json
     fleetName: character varying (255)
     contactMobileCountryCode: character varying (8)

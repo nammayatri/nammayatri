@@ -120,6 +120,7 @@ import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Storage.Queries.VehicleRegistrationCertificate as QRC
 import qualified Storage.Queries.VehicleRegistrationCertificateExtra as VRCExtra
 import Text.Regex.Posix ((=~))
+import qualified Tools.Encryption
 import Tools.Error
 import qualified Tools.Ticket as TT
 import qualified Tools.Verification as Verification
@@ -1550,9 +1551,9 @@ getDriverDocumentInfo person = do
   case person.role of
     role | isFleetRole role -> do
       res <- FOI.findByPrimaryKey person.id >>= fromMaybeM (PersonNotFound person.id.getId)
-      decryptedPanNumber <- mapM decrypt res.panNumber
-      decryptedAadhaarNumber <- mapM decrypt res.aadhaarNumber
-      decryptedGstNumber <- mapM decrypt res.gstNumber
+      decryptedPanNumber <- mapM Tools.Encryption.decryptWithFallback res.panNumber
+      decryptedAadhaarNumber <- mapM Tools.Encryption.decryptWithFallback res.aadhaarNumber
+      decryptedGstNumber <- mapM Tools.Encryption.decryptWithFallback res.gstNumber
       return (res.blocked, DriverDocument decryptedPanNumber decryptedAadhaarNumber Nothing decryptedGstNumber)
     _ -> do
       res <- DIQuery.findById person.id >>= fromMaybeM (PersonNotFound person.id.getId)

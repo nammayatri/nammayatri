@@ -6,7 +6,6 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
 import qualified Kernel.Types.Common
 import Kernel.Types.Id
@@ -15,7 +14,6 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.FleetOwnerInformation as Beam
 import Storage.Queries.OrphanInstances.FleetOwnerInformation ()
 import Storage.Queries.OrphanInstances.Person ()
-import qualified Tools.Encryption as Encryption
 import qualified Tools.Error
 
 updateEnableCashRideForFleetOwners :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe Bool -> [Id DP.Person] -> m ()
@@ -77,76 +75,6 @@ findByPersonIdAndEnabledAndVerified mbEnabled mbVerified fleetOwnerPersonId = do
           <> [Se.Is Beam.verified $ Se.Eq (fromJust mbVerified) | isJust mbVerified]
     ]
 
-updateAadhaarImage ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Maybe (EncryptedHashed Text) ->
-  Maybe Text ->
-  Maybe Text ->
-  Kernel.Types.Id.Id DP.Person ->
-  m ()
-updateAadhaarImage aadhaarNumber aadhaarFrontImageId aadhaarBackImageId fleetOwnerPersonId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.aadhaarNumber Nothing,
-      Se.Set Beam.aadhaarNumberEncrypted (Encryption.mkFieldEncrypted aadhaarNumber),
-      Se.Set Beam.aadhaarNumberHash (Encryption.mkFieldHash aadhaarNumber),
-      Se.Set Beam.aadhaarFrontImageId aadhaarFrontImageId,
-      Se.Set Beam.aadhaarBackImageId aadhaarBackImageId,
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
-
-updateBusinessLicenseImageAndNumber ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Maybe Text ->
-  Maybe (EncryptedHashed Text) ->
-  Kernel.Types.Id.Id DP.Person ->
-  m ()
-updateBusinessLicenseImageAndNumber businessLicenseImageId businessLicenseNumber fleetOwnerPersonId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.businessLicenseImageId businessLicenseImageId,
-      Se.Set Beam.businessLicenseNumber Nothing,
-      Se.Set Beam.businessLicenseNumberEncrypted (Encryption.mkFieldEncrypted businessLicenseNumber),
-      Se.Set Beam.businessLicenseNumberHash (Encryption.mkFieldHash businessLicenseNumber),
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
-
-updateFleetOwnerGstNumberAndEnabledStatus ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Maybe (EncryptedHashed Text) ->
-  Bool ->
-  Kernel.Types.Id.Id DP.Person ->
-  m ()
-updateFleetOwnerGstNumberAndEnabledStatus gstNumber enabled fleetOwnerPersonId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.gstNumber Nothing,
-      Se.Set Beam.gstNumberEncrypted (Encryption.mkFieldEncrypted gstNumber),
-      Se.Set Beam.gstNumberHash (Encryption.mkFieldHash gstNumber),
-      Se.Set Beam.enabled enabled,
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
-
-updateGstImage ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Maybe (EncryptedHashed Text) ->
-  Maybe Text ->
-  Kernel.Types.Id.Id DP.Person ->
-  m ()
-updateGstImage gstNumber gstImageId fleetOwnerPersonId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.gstNumber Nothing,
-      Se.Set Beam.gstNumberEncrypted (Encryption.mkFieldEncrypted gstNumber),
-      Se.Set Beam.gstNumberHash (Encryption.mkFieldHash gstNumber),
-      Se.Set Beam.gstImageId gstImageId,
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
-
 updateFleetName ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Text ->
@@ -159,108 +87,6 @@ updateFleetName fleetName fleetOwnerPersonId = do
       Se.Set Beam.updatedAt _now
     ]
     [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
-
-updatePanImage ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Maybe (EncryptedHashed Text) ->
-  Maybe Text ->
-  Kernel.Types.Id.Id DP.Person ->
-  m ()
-updatePanImage panNumber panImageId fleetOwnerPersonId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.panNumber Nothing,
-      Se.Set Beam.panNumberEncrypted (Encryption.mkFieldEncrypted panNumber),
-      Se.Set Beam.panNumberHash (Encryption.mkFieldHash panNumber),
-      Se.Set Beam.panImageId panImageId,
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
-
-updateFleetOwnerInfo ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Domain.Types.FleetOwnerInformation.FleetOwnerInformation ->
-  m ()
-updateFleetOwnerInfo fleetOwnerInfo = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.stripeIdNumberEncrypted (Encryption.mkFieldEncrypted fleetOwnerInfo.stripeIdNumber),
-      Se.Set Beam.stripeIdNumberHash (Encryption.mkFieldHash fleetOwnerInfo.stripeIdNumber),
-      Se.Set Beam.stripeAddress (fmap toJSON fleetOwnerInfo.stripeAddress),
-      Se.Set Beam.fleetDob fleetOwnerInfo.fleetDob,
-      Se.Set Beam.fleetName fleetOwnerInfo.fleetName,
-      Se.Set Beam.fleetType fleetOwnerInfo.fleetType,
-      Se.Set Beam.businessLicenseNumberEncrypted (Encryption.mkFieldEncrypted fleetOwnerInfo.businessLicenseNumber),
-      Se.Set Beam.businessLicenseNumberHash (Encryption.mkFieldHash fleetOwnerInfo.businessLicenseNumber),
-      Se.Set Beam.businessLicenseNumber Nothing,
-      Se.Set Beam.vatNumber fleetOwnerInfo.vatNumber,
-      Se.Set Beam.address fleetOwnerInfo.address,
-      Se.Set Beam.addressState fleetOwnerInfo.addressState,
-      Se.Set Beam.addressDocumentType fleetOwnerInfo.addressDocumentType,
-      Se.Set Beam.contactMobileCountryCode fleetOwnerInfo.contactMobileCountryCode,
-      Se.Set Beam.contactMobileNumberEncrypted (Encryption.mkFieldEncrypted fleetOwnerInfo.contactMobileNumber),
-      Se.Set Beam.contactMobileNumberHash (Encryption.mkFieldHash fleetOwnerInfo.contactMobileNumber),
-      Se.Set Beam.contactEmailEncrypted (Encryption.mkFieldEncrypted fleetOwnerInfo.contactEmail),
-      Se.Set Beam.contactEmailHash (Encryption.mkFieldHash fleetOwnerInfo.contactEmail),
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerInfo.fleetOwnerPersonId)]
-
-updateByPrimaryKey ::
-  (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Domain.Types.FleetOwnerInformation.FleetOwnerInformation ->
-  m ()
-updateByPrimaryKey fleetOwnerInfo = do
-  gstNumber' <- Encryption.encryptWithDefault fleetOwnerInfo.gstNumber fleetOwnerInfo.gstNumberDec
-  panNumber' <- Encryption.encryptWithDefault fleetOwnerInfo.panNumber fleetOwnerInfo.panNumberDec
-  aadhaarNumber' <- Encryption.encryptWithDefault fleetOwnerInfo.aadhaarNumber fleetOwnerInfo.aadhaarNumberDec
-  businessLicenseNumber' <- Encryption.encryptWithDefault fleetOwnerInfo.businessLicenseNumber fleetOwnerInfo.businessLicenseNumberDec
-  updateByPrimaryKey'
-    fleetOwnerInfo{Domain.Types.FleetOwnerInformation.gstNumber = gstNumber',
-                   Domain.Types.FleetOwnerInformation.panNumber = panNumber',
-                   Domain.Types.FleetOwnerInformation.aadhaarNumber = aadhaarNumber',
-                   Domain.Types.FleetOwnerInformation.businessLicenseNumber = businessLicenseNumber'
-                  }
-  where
-    -- don't use directly without backfilling
-    updateByPrimaryKey' :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetOwnerInformation.FleetOwnerInformation -> m ()
-    updateByPrimaryKey' (Domain.Types.FleetOwnerInformation.FleetOwnerInformation {..}) = do
-      _now <- getCurrentTime
-      updateWithKV
-        [ Se.Set Beam.aadhaarBackImageId aadhaarBackImageId,
-          Se.Set Beam.aadhaarFrontImageId aadhaarFrontImageId,
-          Se.Set Beam.aadhaarNumberEncrypted (Encryption.mkFieldEncrypted aadhaarNumber),
-          Se.Set Beam.aadhaarNumberHash (Encryption.mkFieldHash aadhaarNumber),
-          Se.Set Beam.aadhaarNumber Nothing,
-          Se.Set Beam.blocked blocked,
-          Se.Set Beam.businessLicenseImageId businessLicenseImageId,
-          Se.Set Beam.businessLicenseNumberEncrypted (Encryption.mkFieldEncrypted businessLicenseNumber),
-          Se.Set Beam.businessLicenseNumberHash (Encryption.mkFieldHash businessLicenseNumber),
-          Se.Set Beam.businessLicenseNumber Nothing,
-          Se.Set Beam.enabled enabled,
-          Se.Set Beam.fleetType fleetType,
-          Se.Set Beam.gstImageId gstImageId,
-          Se.Set Beam.gstNumberEncrypted (Encryption.mkFieldEncrypted gstNumber),
-          Se.Set Beam.gstNumberHash (Encryption.mkFieldHash gstNumber),
-          Se.Set Beam.gstNumber Nothing,
-          Se.Set Beam.vatNumber vatNumber,
-          Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
-          Se.Set Beam.panImageId panImageId,
-          Se.Set Beam.panNumberEncrypted (Encryption.mkFieldEncrypted panNumber),
-          Se.Set Beam.panNumberHash (Encryption.mkFieldHash panNumber),
-          Se.Set Beam.panNumber Nothing,
-          Se.Set Beam.tdsRate tdsRate,
-          Se.Set Beam.referredByOperatorId referredByOperatorId,
-          Se.Set Beam.registeredAt registeredAt,
-          Se.Set Beam.verified verified,
-          Se.Set Beam.createdAt createdAt,
-          Se.Set Beam.updatedAt _now,
-          Se.Set Beam.fleetName fleetName,
-          Se.Set Beam.address address,
-          Se.Set Beam.addressState addressState,
-          Se.Set Beam.addressDocumentType addressDocumentType
-        ]
-        [Se.And [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]]
 
 findEligibleFleetOwnersForScheduledPayout ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
@@ -441,21 +267,6 @@ updateFleetOwnerDowngradeStatus disableEnabled disableVerified fleetOwnerPersonI
     )
     [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
 
-updateBusinessLicenseNumberById ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r, EncFlow m r) =>
-  Maybe (EncryptedHashed Text) ->
-  Kernel.Types.Id.Id DP.Person ->
-  m ()
-updateBusinessLicenseNumberById businessLicenseNumber fleetOwnerPersonId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.businessLicenseNumberEncrypted (Encryption.mkFieldEncrypted businessLicenseNumber),
-      Se.Set Beam.businessLicenseNumberHash (Encryption.mkFieldHash businessLicenseNumber),
-      Se.Set Beam.businessLicenseNumber Nothing,
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
-
 -- | A page of a merchant's fleet owners in a stable order, read straight from the database rather
 -- than the key-value store. The fleet scope backfill pages through them with this.
 findAllByMerchantIdPaged ::
@@ -466,57 +277,3 @@ findAllByMerchantIdPaged ::
   m [Domain.Types.FleetOwnerInformation.FleetOwnerInformation]
 findAllByMerchantIdPaged merchantId limit offset =
   findAllWithOptionsDb [Se.Is Beam.merchantId (Se.Eq (getId merchantId))] (Se.Asc Beam.fleetOwnerPersonId) (Just limit) (Just offset)
-
--- | A merchant's fleets that have this phone number as their own contact. Several fleets can share one.
-findAllByMerchantIdAndContactMobileNumber ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
-  Id DM.Merchant ->
-  DbHash ->
-  m [Domain.Types.FleetOwnerInformation.FleetOwnerInformation]
-findAllByMerchantIdAndContactMobileNumber merchantId mobileNumberHash =
-  findAllWithKV [Se.And [Se.Is Beam.merchantId $ Se.Eq (getId merchantId), Se.Is Beam.contactMobileNumberHash $ Se.Eq (Just mobileNumberHash)]]
-
--- | Set the contact a fleet is reached on and nothing else. A handover uses it to move the contact to the
--- new admin when they ask for that.
-updateContact ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Maybe Text ->
-  Maybe (EncryptedHashed Text) ->
-  Maybe (EncryptedHashed Text) ->
-  Kernel.Types.Id.Id DP.Person ->
-  m ()
-updateContact contactMobileCountryCode contactMobileNumber contactEmail fleetOwnerPersonId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.contactMobileCountryCode contactMobileCountryCode,
-      Se.Set Beam.contactMobileNumberEncrypted (Encryption.mkFieldEncrypted contactMobileNumber),
-      Se.Set Beam.contactMobileNumberHash (Encryption.mkFieldHash contactMobileNumber),
-      Se.Set Beam.contactEmailEncrypted (Encryption.mkFieldEncrypted contactEmail),
-      Se.Set Beam.contactEmailHash (Encryption.mkFieldHash contactEmail),
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
-
--- | Name a fleet and set the contact it is reached on, which is what payments, payouts and alerts read
--- ('SharedLogic.FleetContact'). The phone and the e-mail are optional; an empty one falls back to the
--- owner's own.
-updateFleetNameAndContact ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Maybe Text ->
-  Maybe Text ->
-  Maybe (EncryptedHashed Text) ->
-  Maybe (EncryptedHashed Text) ->
-  Kernel.Types.Id.Id DP.Person ->
-  m ()
-updateFleetNameAndContact fleetName contactMobileCountryCode contactMobileNumber contactEmail fleetOwnerPersonId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.fleetName fleetName,
-      Se.Set Beam.contactMobileCountryCode contactMobileCountryCode,
-      Se.Set Beam.contactMobileNumberEncrypted (Encryption.mkFieldEncrypted contactMobileNumber),
-      Se.Set Beam.contactMobileNumberHash (Encryption.mkFieldHash contactMobileNumber),
-      Se.Set Beam.contactEmailEncrypted (Encryption.mkFieldEncrypted contactEmail),
-      Se.Set Beam.contactEmailHash (Encryption.mkFieldHash contactEmail),
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]

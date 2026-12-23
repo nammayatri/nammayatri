@@ -57,6 +57,7 @@ import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
+import qualified Tools.Encryption
 import qualified Tools.Fields as Fields
 import "beckn-services" Tools.InvoicePdf (generateFinanceInvoicePdf)
 import qualified Utils.QRCode.Encoder as QREncoder
@@ -64,7 +65,8 @@ import qualified Utils.QRCode.Encoder as QREncoder
 -- | What rendering + storing an invoice PDF needs. Satisfied by both the app's and
 --   the allocator's 'Flow', so the PDF can be materialised from a scheduler job.
 type InvoicePdfFlow m r =
-  ( MonadFlow m,
+  ( EncFlow m r,
+    MonadFlow m,
     CacheFlow m r,
     EsqDBFlow m r,
     ClickhouseFlow m r,
@@ -112,7 +114,7 @@ renderInvoicePdfBase64 inv = do
       mbRecipientBid' <- case inv.issuedToType of
         FLEET_OWNER -> do
           mbFleet <- QFOI.findByPrimaryKey (Id inv.issuedToId)
-          pure $ mbFleet >>= (.businessLicenseNumberDec)
+          mapM Tools.Encryption.decryptWithFallback (mbFleet >>= (.businessLicenseNumber))
         _ -> pure Nothing
       mbMerchant <- CQM.findById (Id inv.merchantId)
       pure (mbRecipientBid', mbMerchant >>= (.businessId), mbMerchant >>= (.vatNumber))

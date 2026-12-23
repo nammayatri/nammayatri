@@ -11,6 +11,7 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.UpgradedTier
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption
 import qualified Kernel.External.Maps
 import qualified Kernel.External.Maps.Types
 import Kernel.Prelude
@@ -49,6 +50,20 @@ incrementReferralCountByPersonId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) 
 incrementReferralCountByPersonId totalReferred driverId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.totalReferred totalReferred, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
+
+updateAadhaarNumber ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashed Kernel.Prelude.Text) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
+updateAadhaarNumber aadhaarNumber driverId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.aadhaarNumberEncrypted (aadhaarNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.aadhaarNumberHash (aadhaarNumber <&> hash),
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 updateAadhaarVerifiedState :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateAadhaarVerifiedState aadhaarVerified driverId = do
@@ -94,6 +109,20 @@ updateDailyCancellationRateBlockingCooldown :: (EsqDBFlow m r, MonadFlow m, Cach
 updateDailyCancellationRateBlockingCooldown dailyCancellationRateBlockingCooldown driverId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.dailyCancellationRateBlockingCooldown dailyCancellationRateBlockingCooldown, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
+
+updateDlNumber ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashed Kernel.Prelude.Text) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
+updateDlNumber dlNumber driverId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.dlNumberEncrypted (dlNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.dlNumberHash (dlNumber <&> hash),
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 updateDriverAddress ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
@@ -177,6 +206,20 @@ updateLastACStatusCheckedAt :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Ke
 updateLastACStatusCheckedAt lastACStatusCheckedAt driverId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.lastACStatusCheckedAt lastACStatusCheckedAt, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
+
+updatePanNumber ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashed Kernel.Prelude.Text) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
+updatePanNumber panNumber driverId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.panNumberEncrypted (panNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.panNumberHash (panNumber <&> hash),
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 updatePayoutRegAmountRefunded :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updatePayoutRegAmountRefunded payoutRegAmountRefunded driverId = do

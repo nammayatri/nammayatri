@@ -125,6 +125,20 @@ updateHasDisability hasDisability id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.hasDisability hasDisability, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateImeiNumber ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashed Kernel.Prelude.Text) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
+updateImeiNumber imeiNumber id = do
+  _now <- getCurrentTime
+  updateWithKV
+    [ Se.Set Beam.imeiNumberEncrypted (imeiNumber <&> unEncrypted . encrypted),
+      Se.Set Beam.imeiNumberHash (imeiNumber <&> hash),
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateIsValidRating :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateIsValidRating isValidRating id = do
   _now <- getCurrentTime

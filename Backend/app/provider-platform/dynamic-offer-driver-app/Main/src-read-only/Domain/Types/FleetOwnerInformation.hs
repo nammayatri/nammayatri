@@ -18,13 +18,13 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
+import qualified Tools.Encryption
 import qualified Tools.Error
 
 data FleetOwnerInformationE e = FleetOwnerInformation
   { aadhaarBackImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     aadhaarFrontImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    aadhaarNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
-    aadhaarNumberDec :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    aadhaarNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     addressDocumentType :: Kernel.Prelude.Maybe Domain.Types.DriverInformation.AddressDocumentType,
     addressState :: Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.IndianState,
@@ -33,8 +33,7 @@ data FleetOwnerInformationE e = FleetOwnerInformation
     blockReasonFlag :: Kernel.Prelude.Maybe Tools.Error.BlockReasonFlag,
     blocked :: Kernel.Prelude.Bool,
     businessLicenseImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    businessLicenseNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
-    businessLicenseNumberDec :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    businessLicenseNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     contactEmail :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
     contactMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     contactMobileNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
@@ -49,8 +48,7 @@ data FleetOwnerInformationE e = FleetOwnerInformation
     fleetOwnerPersonId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     fleetType :: Domain.Types.FleetOwnership.FleetType,
     gstImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    gstNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
-    gstNumberDec :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    gstNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     initiatedBy :: Kernel.Prelude.Maybe Domain.Types.InitiatedBy.InitiatedBy,
     isBlockedForReferralPayout :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isBlockedForScheduledPayout :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -60,8 +58,7 @@ data FleetOwnerInformationE e = FleetOwnerInformation
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
     panImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    panNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
-    panNumberDec :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    panNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     paymentPending :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     payoutRegAmountRefunded :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     payoutRegistrationOrderId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -84,9 +81,9 @@ data FleetOwnerInformationE e = FleetOwnerInformation
   }
   deriving (Generic)
 
-type FleetOwnerInformation = FleetOwnerInformationE ('AsEncrypted)
+type FleetOwnerInformation = FleetOwnerInformationE 'AsEncrypted
 
-type DecryptedFleetOwnerInformation = FleetOwnerInformationE ('AsUnencrypted)
+type DecryptedFleetOwnerInformation = FleetOwnerInformationE 'AsUnencrypted
 
 instance EncryptedItem FleetOwnerInformation where
   type Unencrypted FleetOwnerInformation = (DecryptedFleetOwnerInformation, HashSalt)
@@ -103,7 +100,6 @@ instance EncryptedItem FleetOwnerInformation where
         { aadhaarBackImageId = aadhaarBackImageId entity,
           aadhaarFrontImageId = aadhaarFrontImageId entity,
           aadhaarNumber = aadhaarNumber_,
-          aadhaarNumberDec = aadhaarNumberDec entity,
           address = address entity,
           addressDocumentType = addressDocumentType entity,
           addressState = addressState entity,
@@ -113,7 +109,6 @@ instance EncryptedItem FleetOwnerInformation where
           blocked = blocked entity,
           businessLicenseImageId = businessLicenseImageId entity,
           businessLicenseNumber = businessLicenseNumber_,
-          businessLicenseNumberDec = businessLicenseNumberDec entity,
           contactEmail = contactEmail_,
           contactMobileCountryCode = contactMobileCountryCode entity,
           contactMobileNumber = contactMobileNumber_,
@@ -129,7 +124,6 @@ instance EncryptedItem FleetOwnerInformation where
           fleetType = fleetType entity,
           gstImageId = gstImageId entity,
           gstNumber = gstNumber_,
-          gstNumberDec = gstNumberDec entity,
           initiatedBy = initiatedBy entity,
           isBlockedForReferralPayout = isBlockedForReferralPayout entity,
           isBlockedForScheduledPayout = isBlockedForScheduledPayout entity,
@@ -140,7 +134,6 @@ instance EncryptedItem FleetOwnerInformation where
           merchantOperatingCityId = merchantOperatingCityId entity,
           panImageId = panImageId entity,
           panNumber = panNumber_,
-          panNumberDec = panNumberDec entity,
           paymentPending = paymentPending entity,
           payoutRegAmountRefunded = payoutRegAmountRefunded entity,
           payoutRegistrationOrderId = payoutRegistrationOrderId entity,
@@ -174,7 +167,6 @@ instance EncryptedItem FleetOwnerInformation where
           { aadhaarBackImageId = aadhaarBackImageId entity,
             aadhaarFrontImageId = aadhaarFrontImageId entity,
             aadhaarNumber = aadhaarNumber_,
-            aadhaarNumberDec = aadhaarNumberDec entity,
             address = address entity,
             addressDocumentType = addressDocumentType entity,
             addressState = addressState entity,
@@ -184,7 +176,6 @@ instance EncryptedItem FleetOwnerInformation where
             blocked = blocked entity,
             businessLicenseImageId = businessLicenseImageId entity,
             businessLicenseNumber = businessLicenseNumber_,
-            businessLicenseNumberDec = businessLicenseNumberDec entity,
             contactEmail = contactEmail_,
             contactMobileCountryCode = contactMobileCountryCode entity,
             contactMobileNumber = contactMobileNumber_,
@@ -200,7 +191,6 @@ instance EncryptedItem FleetOwnerInformation where
             fleetType = fleetType entity,
             gstImageId = gstImageId entity,
             gstNumber = gstNumber_,
-            gstNumberDec = gstNumberDec entity,
             initiatedBy = initiatedBy entity,
             isBlockedForReferralPayout = isBlockedForReferralPayout entity,
             isBlockedForScheduledPayout = isBlockedForScheduledPayout entity,
@@ -211,7 +201,6 @@ instance EncryptedItem FleetOwnerInformation where
             merchantOperatingCityId = merchantOperatingCityId entity,
             panImageId = panImageId entity,
             panNumber = panNumber_,
-            panNumberDec = panNumberDec entity,
             paymentPending = paymentPending entity,
             payoutRegAmountRefunded = payoutRegAmountRefunded entity,
             payoutRegistrationOrderId = payoutRegistrationOrderId entity,
@@ -256,8 +245,8 @@ data PayoutVpaStatus
   | VERIFIED_BY_USER
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''DriverAutoPayStatus))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DriverAutoPayStatus)
 
-$(mkHttpInstancesForEnum (''DriverAutoPayStatus))
+$(mkHttpInstancesForEnum ''DriverAutoPayStatus)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''PayoutVpaStatus))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PayoutVpaStatus)
