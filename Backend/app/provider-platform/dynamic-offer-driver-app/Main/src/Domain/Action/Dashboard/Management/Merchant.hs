@@ -1337,6 +1337,7 @@ castDDocumentType = \case
   DVC.ChallanStatus -> Common.ChallanStatus
   DVC.ApplicantAadhaar -> Common.ApplicantAadhaar
   DVC.DriverAadhaar -> Common.DriverAadhaar
+  DVC.RCTakeoverPhoto -> Common.RCTakeoverPhoto
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentUpdate ::
@@ -1464,6 +1465,7 @@ castDocumentType = \case
   Common.ChallanStatus -> DVC.ChallanStatus
   Common.ApplicantAadhaar -> DVC.ApplicantAadhaar
   Common.DriverAadhaar -> DVC.DriverAadhaar
+  Common.RCTakeoverPhoto -> DVC.RCTakeoverPhoto
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentCreate ::

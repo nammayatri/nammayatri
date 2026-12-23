@@ -337,6 +337,7 @@ createDriverRCAssociationIfPossible transporterConfig driverId rc = do
             associatedTill = end,
             errorMessage = Nothing,
             takeoverVerifyResponse = Nothing,
+            takeoverVerifyStatus = Nothing,
             consent = True,
             consentTimestamp = now,
             isRcActive = False,
@@ -1029,6 +1030,7 @@ castDocumentType = \case
   Domain.Types.DocumentVerificationConfig.ChallanStatus -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ChallanStatus
   Domain.Types.DocumentVerificationConfig.ApplicantAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ApplicantAadhaar
   Domain.Types.DocumentVerificationConfig.DriverAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.DriverAadhaar
+  Domain.Types.DocumentVerificationConfig.RCTakeoverPhoto -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.RCTakeoverPhoto
 
 -- Shared document-onboarding helpers (moved from Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate):
 -- these are used across RC, PAN, Aadhaar, DL, GST and Idfy webhook flows.
