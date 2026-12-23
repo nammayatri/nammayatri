@@ -89,6 +89,12 @@ RiderConfig:
       # vehicle's service tier (the driver platform has a SharedRoute fare product per tier)
       vehicles: "Maybe [ShuttleVehicle]"
       planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
+      etaNotifications: Maybe ShuttleEtaNotificationConfig
+
+    ShuttleEtaNotificationConfig:
+      derive: "Eq"
+      thresholdsMinutes: "[Int]" # example [15, 10, 5]
+      checkIntervalSec: Maybe Int # how often the ETA is checked
     # Corporate shuttle: a vehicle its routes run with: a ride-hailing service tier, the riders it seats and the fewest it
     # runs with.
     ShuttleVehicle:

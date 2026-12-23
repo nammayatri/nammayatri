@@ -29,7 +29,8 @@ cfg =
       allowNewStops = True,
       -- the planner's defaults: a 6-seat shuttle that runs with 4, a 3-seat auto that runs with 2
       vehicles = Just [DRC.ShuttleVehicle {serviceTier = DVST.AUTO_RICKSHAW, seats = 3, minRiders = 2, count = Nothing}, DRC.ShuttleVehicle {serviceTier = DVST.SUV, seats = 6, minRiders = 4, count = Nothing}],
-      planner = Nothing
+      planner = Nothing,
+      etaNotifications = Nothing
     }
 
 -- a planner block with nothing in it
@@ -122,6 +123,9 @@ tests =
       testCase "planner settings nobody could ride by are refused" $
         R.configProblems cfg {DRC.planner = Just noSettings {DRC.maxWalkMeters = Just 0}}
           @?= ["planner.maxWalkMeters must be from 50 to 2000"],
+      testCase "ETA thresholds out of range and a too short check interval are refused" $
+        R.configProblems cfg {DRC.etaNotifications = Just DRC.ShuttleEtaNotificationConfig {thresholdsMinutes = [10, 0], checkIntervalSec = Just 10}}
+          @?= ["etaNotifications.thresholdsMinutes must each be from 1 to 120", "etaNotifications.checkIntervalSec must be at least 15"],
       testCase "a form with no pause is never paused" $
         S.pausedOn (day 3) (form Nothing Nothing) @?= False,
       testCase "a pause covers its first and last dates only" $ do
