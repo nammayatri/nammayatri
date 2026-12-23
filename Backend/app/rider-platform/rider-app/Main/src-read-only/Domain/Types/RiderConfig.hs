@@ -53,10 +53,6 @@ data RiderConfig = RiderConfig
     boostSearchPreSelectionServiceTierConfig :: [Domain.Types.Extra.RiderConfig.VehicleServiceTierOrderConfig],
     busApproachingNotificationTiers :: Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType],
     busBookingAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    busCardLiveEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    busCardScheduleEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    busCardSecondPushDelaySecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    busCardTickIntervalSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     busFareCachingAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     busScanRouteCalculationEnabledModes :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     busTicketAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -128,11 +124,7 @@ data RiderConfig = RiderConfig
     externalSOSConfig :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ExternalSOSConfig,
     fareCacheInterCitySearchLocations :: Kernel.Prelude.Maybe [Domain.Types.RentalsIntercityCache.IntercitySearchLocation],
     fareCacheRentalsConfig :: Kernel.Prelude.Maybe [Domain.Types.RentalsIntercityCache.RentalsConfig],
-    favouriteBusArrivalAlertMinSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    favouriteBusArrivalAlertSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    favouriteBusCardEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    favouriteBusMaxArrivalAlerts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    favouriteBusMaxWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    favouriteBusConfig :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.FavouriteBusConfig,
     feedbackAlertRatingThreshold :: Kernel.Prelude.Int,
     filterWalkAndUnspecifiedTransitModes :: Kernel.Prelude.Bool,
     flowStatusCancellationInfoWindowSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
@@ -166,7 +158,6 @@ data RiderConfig = RiderConfig
     manualChargeApprovalMinCustomerVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     maxAllowedPublicTransportLegs :: Kernel.Prelude.Int,
     maxAlternateRouteVehicles :: Kernel.Prelude.Int,
-    maxFavouriteBusRoutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxLiveVehiclesPerRoute :: Kernel.Prelude.Int,
     maxNearbyBuses :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxNumberOfLuggages :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -343,6 +334,23 @@ data ExternalSOSTriggerSource
   = FRONTEND
   | DASHBOARD
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data FavouriteBusConfig = FavouriteBusConfig
+  { arrivalAlertMinSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    arrivalAlertSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    cardEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    liveEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxArrivalAlerts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxRoutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxShardsPerRoute :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    pushConcurrency :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    routeBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    scheduleEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    secondPushDelaySecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    tickIntervalSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data ParkingConfig = ParkingConfig
   { advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
