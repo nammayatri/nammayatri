@@ -442,7 +442,7 @@ remapBreakupTitle title
   | title == show Enums.DRIVER_ALLOWANCE = Just "DRIVER_BATA"
   | isJust taxTarget = taxTarget
   | isJust (Enums.gateFeeBreakupItemName title) = Just "ADD_ONS"
-  | title `elem` [show Enums.SERVICE_CHARGE, show Enums.EXTRA_TIME_FARE, show Enums.RIDE_STOP_CHARGES, show Enums.PER_STOP_CHARGES, show Enums.LUGGAGE_CHARGE, show Enums.AIRPORT_CONVENIENCE_FEE, show Enums.RETURN_FEE, show Enums.BOOTH_CHARGE, show Enums.PLATFORM_FEE, show Enums.DRIVER_SELECTED_FARE, show Enums.ADD_ON_CHARGES, show Enums.PAYMENT_CHARGE] = Just "ADD_ONS"
+  | title `elem` [show Enums.SERVICE_CHARGE, show Enums.EXTRA_TIME_FARE, show Enums.RIDE_STOP_CHARGES, show Enums.PER_STOP_CHARGES, show Enums.LUGGAGE_CHARGE, show Enums.AIRPORT_CONVENIENCE_FEE, show Enums.RETURN_FEE, show Enums.BOOTH_CHARGE, show Enums.PLATFORM_FEE, show Enums.DRIVER_SELECTED_FARE, show Enums.ADD_ON_CHARGES, show Enums.PAYMENT_CHARGE, show Enums.FARE_ROUND_OFF] = Just "ADD_ONS"
   | title == show Enums.NEGOTIATED_FARE_DELTA = Just "NEGOTIATED_FARE_DELTA"
   | otherwise = Nothing
   where

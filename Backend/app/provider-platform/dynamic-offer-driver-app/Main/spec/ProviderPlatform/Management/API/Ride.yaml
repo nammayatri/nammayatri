@@ -21,6 +21,7 @@ imports:
   Lib.Payment.Domain.Types.PayoutRequest: payment
   TagNameValue: Lib.Yudhishthira.Types
   SosStatus: Safety.Domain.Types.Sos
+  PriceItemAPIEntity: Kernel.Types.Common
 
 module: Ride
 
@@ -752,14 +753,14 @@ types:
   RideFinanceInfoChargeGroup:
     - key: "!Text"
     - title: TranslatedText
-    - estimated: Maybe PriceAPIEntity
-    - actual: Maybe PriceAPIEntity
+    - estimated: Maybe PriceItemAPIEntity
+    - actual: Maybe PriceItemAPIEntity
     - rows: [RideFinanceInfoChargeRow]
   RideFinanceInfoChargeRow:
     - key: "!Text"
     - title: TranslatedText
-    - estimated: Maybe PriceAPIEntity
-    - actual: Maybe PriceAPIEntity
+    - estimated: Maybe PriceItemAPIEntity
+    - actual: Maybe PriceItemAPIEntity
   RideFinanceInfoFare:
     # Fare at booking before the offer discount
     - fareBeforeDiscountEstimated: PriceAPIEntity
@@ -831,6 +832,7 @@ types:
     - returnFeeChargeWithCurrency: Maybe PriceAPIEntity
     - boothChargeWithCurrency: Maybe PriceAPIEntity
     - rideEditChargeWithCurrency: Maybe PriceAPIEntity
+    - fareRoundOffWithCurrency: Maybe PriceItemAPIEntity
     - cardChargeWithCurrency: Maybe PriceAPIEntity
     - paymentProcessingFeeWithCurrency: Maybe PriceAPIEntity
     - paymentProcessingFeeTaxWithCurrency: Maybe PriceAPIEntity

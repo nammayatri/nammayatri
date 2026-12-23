@@ -121,6 +121,7 @@ data FareParameters = FareParameters
     -- Part of the fare sum and its own RIDE_EDIT_CHARGE breakup line; no ride tax, commission or discount on it.
     -- Otherwise it counts as the driver's ride earnings: card payment fee, TDS and the prepaid ride debit apply.
     rideEditCharge :: Maybe HighPrecMoney,
+    fareRoundOff :: Maybe HighPrecMoney,
     rideTaxCgst :: Maybe HighPrecMoney,
     rideTaxSgst :: Maybe HighPrecMoney,
     rideTaxIgst :: Maybe HighPrecMoney,

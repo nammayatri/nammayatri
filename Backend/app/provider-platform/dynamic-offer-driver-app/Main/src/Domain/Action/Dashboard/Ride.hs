@@ -1390,7 +1390,7 @@ chargeGroups language booking ride finalFareParams mbCancellationDues mbTranspor
     pairByKey estimatedLines actualLines = [(key, lineOf key estimatedLines, lineOf key actualLines) | key <- nub (map (.title) (estimatedLines <> actualLines))]
     lineOf key = find ((== key) . (.title))
     -- The card shows deductions as positive amounts.
-    amountOf line = PriceAPIEntity (if line._type == Deduction then negate line.price.amount else line.price.amount) line.price.currency
+    amountOf line = PriceItemAPIEntity (if line._type == Deduction then negate line.price.amount else line.price.amount) line.price.currency
     -- The label the earnings card read, else the key.
     titleOf key mbEstimated mbActual = textAsReceived (fromMaybe key ((mbActual <|> mbEstimated) >>= (.uiTranslation)))
 
@@ -1434,6 +1434,7 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       returnFeeChargeWithCurrency = flip PriceAPIEntity currency <$> returnFeeCharge,
       boothChargeWithCurrency = flip PriceAPIEntity currency <$> boothCharge,
       rideEditChargeWithCurrency = flip PriceAPIEntity currency <$> rideEditCharge,
+      fareRoundOffWithCurrency = (\roundOff -> PriceItemAPIEntity (HighPrecMoneyItem roundOff) currency) <$> fareRoundOff,
       cardChargeWithCurrency = flip PriceAPIEntity currency <$> (cardCharge >>= \card -> if isNothing card.onFare && isNothing card.fixed then Nothing else Just (fromMaybe 0 card.onFare + fromMaybe 0 card.fixed)),
       paymentProcessingFeeWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFee,
       paymentProcessingFeeTaxWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFeeTax,

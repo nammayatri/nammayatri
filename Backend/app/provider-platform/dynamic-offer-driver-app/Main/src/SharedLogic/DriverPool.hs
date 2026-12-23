@@ -1024,7 +1024,9 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
           snappedWaypoints = [],
           points = [],
           routeToken = Nothing,
-          trafficSegments = Nothing
+          trafficSegments = Nothing,
+          legDurations = Nothing,
+          legDistances = Nothing
         }
 
     makeDriverPoolWithActualDistResult (driverPoolRes, _, ghrId, mbPreferredSpecialLocId, driverGoHomePoolWithActualDistance) = do
@@ -1899,7 +1901,9 @@ refactorRoutesResp goHomeCfg (nearestDriverRes, route, ghrId, mbPreferredSpecial
           snappedWaypoints = route'.snappedWaypoints,
           boundingBox = route'.boundingBox,
           routeToken = route'.routeToken,
-          trafficSegments = route'.trafficSegments
+          trafficSegments = route'.trafficSegments,
+          legDurations = route'.legDurations,
+          legDistances = route'.legDistances
         }
 
     filterInitPoints (x1 : x2 : xs) = if highPrecMetersToMeters (distanceBetweenInMeters x1 x2) <= goHomeCfg.ignoreWaypointsTill then filterInitPoints (x1 : xs) else x1 : x2 : xs
