@@ -82,6 +82,7 @@ data PlanConfig = PlanConfig
   { arrivalAlertSecs :: Integer,
     arrivalAlertMinSecs :: Integer,
     maxArrivalAlerts :: Int,
+    arrivalAlertGapSecs :: Int,
     secondPushDelaySecs :: Int
   }
   deriving (Show, Eq)
@@ -110,7 +111,7 @@ planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = e
       card <- Map.lookup rider.stopCode cards
       let update = canUpdate rider && (runState.lastSentKey /= Just (cardKey card) || runState.lastSentWindowEnd /= Just rider.windowEnd)
           arriving =
-            if length runState.arrivingVehicles < cfg.maxArrivalAlerts
+            if length runState.arrivingVehicles < cfg.maxArrivalAlerts && maybe True (\sentAt -> diffUTCTime now sentAt >= fromIntegral cfg.arrivalAlertGapSecs) runState.lastArrivingAlertAt
               then find (\bus -> bus.vehicleNumber `notElem` runState.arrivingVehicles) (arrivingBuses cfg.arrivalAlertSecs cfg.arrivalAlertMinSecs card)
               else Nothing
           secondPush =
@@ -125,12 +126,13 @@ planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = e
       IOS -> isJust rider.activityToken
       ANDROID -> isJust rider.deviceToken
 
-nextRunState :: RiderAction -> Bool -> Bool -> Bool -> RunState
-nextRunState action updateSent arrivingSent secondSent =
+nextRunState :: UTCTime -> RiderAction -> Bool -> Bool -> Bool -> RunState
+nextRunState now action updateSent arrivingSent secondSent =
   RunState
     { lastSentKey = if updateSent then Just (cardKey action.card) else action.runState.lastSentKey,
       lastSentWindowEnd = if updateSent then Just action.rider.windowEnd else action.runState.lastSentWindowEnd,
       arrivingVehicles = action.runState.arrivingVehicles <> [bus.vehicleNumber | arrivingSent, Just bus <- [action.arriving]],
+      lastArrivingAlertAt = if arrivingSent then Just now else action.runState.lastArrivingAlertAt,
       secondPushSent = secondSent || action.runState.secondPushSent,
       startedAt = action.rider.startedAt
     }
