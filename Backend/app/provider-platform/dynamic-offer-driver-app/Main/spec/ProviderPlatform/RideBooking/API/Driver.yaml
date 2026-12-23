@@ -352,6 +352,7 @@ types:
   CourtRecordResult:
     - result: Maybe CRCVerificationResponse
     - errorMessage: Maybe TranslatedText
+    - hasStoredReport: Bool
   GetFeedbackListRes:
     - feedbacks: [DriverFeedbackAPIEntity]
   DriverFeedbackAPIEntity:
