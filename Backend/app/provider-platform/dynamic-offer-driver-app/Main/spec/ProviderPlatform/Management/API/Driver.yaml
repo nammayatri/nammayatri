@@ -122,6 +122,7 @@ apis:
         capability: city-operations.pii.read
   - GET: # DriverListAPI
       endpoint: /list
+      s2sAccessible: true
       auth: ApiAuthV2
       query:
         - limit: Int

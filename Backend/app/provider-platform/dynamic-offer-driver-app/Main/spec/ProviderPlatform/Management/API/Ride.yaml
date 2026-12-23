@@ -277,6 +277,7 @@ apis:
         capability: city-operations.ride.read
   - GET: # TicketRideListAPI
       endpoint: /kapture/list
+      s2sAccessible: true
       auth: ApiAuthV2
       query:
         - rideShortId: ShortId Ride
