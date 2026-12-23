@@ -92,8 +92,8 @@ routeInputs integratedBPPConfig riderConfig routeCode liveBuses = do
 computeCardStateFrom :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> RouteInputs -> Text -> m CardState
 computeCardStateFrom integratedBPPConfig riderConfig RouteInputs {routeCode, routeStops, tierNames, liveBuses} stopCode = do
   nowUnix <- floor . utcTimeToPOSIXSeconds <$> getCurrentTime
-  let liveThreshold = toInteger $ fromMaybe defaultLiveEtaThresholdSecs riderConfig.busCardLiveEtaThresholdSecs
-      scheduleThreshold = toInteger $ fromMaybe defaultScheduleEtaThresholdSecs riderConfig.busCardScheduleEtaThresholdSecs
+  let liveThreshold = toInteger $ fromMaybe defaultLiveEtaThresholdSecs (riderConfig.favouriteBusConfig >>= (.liveEtaThresholdSecs))
+      scheduleThreshold = toInteger $ fromMaybe defaultScheduleEtaThresholdSecs (riderConfig.favouriteBusConfig >>= (.scheduleEtaThresholdSecs))
   mbStation <- OTPRest.getStationByGtfsIdAndStopCode stopCode integratedBPPConfig
   let stopPosition = mbStation >>= \station -> LatLong <$> station.lat <*> station.lon
       distanceToStop b = (`distanceBetweenInMeters` LatLong b.busData.latitude b.busData.longitude) <$> stopPosition

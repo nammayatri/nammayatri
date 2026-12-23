@@ -108,5 +108,6 @@ buildSavedReqLocation CreateSavedReqLocationReq {..} now riderId = do
         reminderScheduleVersion = Nothing,
         reminderWindowMins = Nothing,
         notifyOnce = Nothing,
+        liveShard = Nothing,
         ..
       }

@@ -11,6 +11,7 @@ module SharedLogic.FavouriteBusLive.Plan
     nextRunState,
     stillEnding,
     sameRun,
+    openShards,
   )
 where
 
@@ -24,7 +25,7 @@ import qualified Domain.Types.SavedReqLocation as DSRL
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Version (Device (..), DeviceType (..))
-import SharedLogic.FavouriteBusCard (CardBus (..), CardState, arrivingBus, cardKey)
+import SharedLogic.FavouriteBusCard (CardBus (..), CardState, arrivingBuses, cardKey)
 import SharedLogic.FavouriteBusLive.Types
 
 mkLiveRider :: DP.Person -> DSRL.SavedReqLocation -> UTCTime -> Int -> Maybe LiveRider
@@ -110,7 +111,7 @@ planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = e
       let update = canUpdate rider && (runState.lastSentKey /= Just (cardKey card) || runState.lastSentWindowEnd /= Just rider.windowEnd)
           arriving =
             if length runState.arrivingVehicles < cfg.maxArrivalAlerts
-              then mfilter (\bus -> bus.vehicleNumber `notElem` runState.arrivingVehicles) (arrivingBus cfg.arrivalAlertSecs cfg.arrivalAlertMinSecs card)
+              then find (\bus -> bus.vehicleNumber `notElem` runState.arrivingVehicles) (arrivingBuses cfg.arrivalAlertSecs cfg.arrivalAlertMinSecs card)
               else Nothing
           secondPush =
             rider.platform == IOS
@@ -139,3 +140,6 @@ stillEnding now ended = maybe False (\current -> current.startedAt == ended.star
 
 sameRun :: LiveRider -> Maybe LiveRider -> Bool
 sameRun rider = maybe False (\current -> current.startedAt == rider.startedAt)
+
+openShards :: Int -> [Int] -> Map.Map Int Int -> [Int]
+openShards batchSize shards counts = filter (\shard -> Map.findWithDefault 0 shard counts < batchSize) shards
