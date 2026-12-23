@@ -16,28 +16,52 @@ import qualified Lib.Finance.Storage.Beam.BeamFlow
 import qualified Lib.Finance.Storage.Beam.StateTransition as Beam
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.StateTransition.StateTransition -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.StateTransition.StateTransition -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.StateTransition.StateTransition] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.StateTransition.StateTransition] -> m ()
 createMany = traverse_ create
 
 findByEntity ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Lib.Finance.Domain.Types.StateTransition.PaymentEntityType -> Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.StateTransition.StateTransition])
+  Lib.Finance.Domain.Types.StateTransition.PaymentEntityType ->
+  (Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.StateTransition.StateTransition])
 findByEntity entityType entityId = do findAllWithKV [Se.And [Se.Is Beam.entityType $ Se.Eq entityType, Se.Is Beam.entityId $ Se.Eq entityId]]
+
+findByEntityAndEvent ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Lib.Finance.Domain.Types.StateTransition.PaymentEntityType ->
+  (Kernel.Prelude.Text -> (Lib.Finance.Domain.Types.StateTransition.PaymentEvent -> m (Maybe Lib.Finance.Domain.Types.StateTransition.StateTransition)))
+findByEntityAndEvent entityType entityId event = do findOneWithKV [Se.And [Se.Is Beam.entityType $ Se.Eq entityType, Se.Is Beam.entityId $ Se.Eq entityId, Se.Is Beam.event $ Se.Eq event]]
+
+findByEntityTypeAndEventAndMocIdAndCreatedAtRange ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Lib.Finance.Domain.Types.StateTransition.PaymentEntityType ->
+  (Lib.Finance.Domain.Types.StateTransition.PaymentEvent -> (Kernel.Prelude.Text -> (Kernel.Prelude.UTCTime -> (Kernel.Prelude.UTCTime -> m [Lib.Finance.Domain.Types.StateTransition.StateTransition]))))
+findByEntityTypeAndEventAndMocIdAndCreatedAtRange entityType event merchantOperatingCityId fromTime toTime = do
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.entityType $ Se.Eq entityType,
+          Se.Is Beam.event $ Se.Eq event,
+          Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOperatingCityId,
+          Se.Is Beam.createdAt $ Se.GreaterThanOrEq fromTime,
+          Se.Is Beam.createdAt $ Se.LessThanOrEq toTime
+        ]
+    ]
 
 findById ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.StateTransition.StateTransition -> m (Maybe Lib.Finance.Domain.Types.StateTransition.StateTransition))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.StateTransition.StateTransition ->
+  m (Maybe Lib.Finance.Domain.Types.StateTransition.StateTransition)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.StateTransition.StateTransition -> m (Maybe Lib.Finance.Domain.Types.StateTransition.StateTransition))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.StateTransition.StateTransition ->
+  m (Maybe Lib.Finance.Domain.Types.StateTransition.StateTransition)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.StateTransition.StateTransition -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.StateTransition.StateTransition -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.StateTransition.StateTransition {..}) = do
   _now <- getCurrentTime
   updateWithKV
