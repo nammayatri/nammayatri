@@ -44,7 +44,7 @@ instance B.Table DriverExtraFeeBoundsT where
 
 type DriverExtraFeeBounds = DriverExtraFeeBoundsT Identity
 
-$(enableKVPG ''DriverExtraFeeBoundsT ['id] [['farePolicyId]])
+$(enableKVPG ''DriverExtraFeeBoundsT ['farePolicyId, 'startDistance] [['farePolicyId]])
 
 $(mkTableInstances ''DriverExtraFeeBoundsT "fare_policy_driver_extra_fee_bounds")
 
