@@ -30,6 +30,7 @@ where
 
 import qualified Data.List as DL
 import qualified Data.Time as DT
+import Database.Beam.Postgres (Postgres)
 import Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Merchant as DM
@@ -65,13 +66,20 @@ findAllByEntityId ::
 findAllByEntityId transporterConfig (PersonEntity person) = findAllByPersonId transporterConfig person.id
 findAllByEntityId transporterConfig (VehicleRCEntity rc) = findRecentByRcId transporterConfig rc.id
 
+-- | RC takeover photos are evidence, not onboarding documents: left out of the reads capped by
+--   onboardingDocsCountLimit, so repeated photo checks can't push real documents out.
+notTakeoverPhoto :: Se.Clause Postgres BeamI.ImageT
+notTakeoverPhoto = Se.Is BeamI.imageType $ Se.Not $ Se.Eq RCTakeoverPhoto
+
 findAllByPersonId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DTC.TransporterConfig -> Id Person -> m [DImage.Image]
 findAllByPersonId transporterConfig personId = do
   let onboardingDocsCountLimit = fromMaybe 50 transporterConfig.onboardingDocsCountLimit
   images <-
     findAllWithOptionsKV
       [ Se.And
-          [Se.Is BeamI.personId $ Se.Eq $ getId personId]
+          [ Se.Is BeamI.personId $ Se.Eq $ getId personId,
+            notTakeoverPhoto
+          ]
       ]
       (Se.Desc BeamI.createdAt)
       (Just onboardingDocsCountLimit)
@@ -87,7 +95,8 @@ findRecentByRcId transporterConfig rcId = do
   images <-
     findAllWithOptionsKV
       [ Se.And
-          [ Se.Is BeamI.rcId $ Se.Eq $ Just rcId.getId
+          [ Se.Is BeamI.rcId $ Se.Eq $ Just rcId.getId,
+            notTakeoverPhoto
           ]
       ]
       (Se.Desc BeamI.createdAt)

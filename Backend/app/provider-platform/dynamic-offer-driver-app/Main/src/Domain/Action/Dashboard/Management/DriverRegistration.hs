@@ -803,6 +803,7 @@ mapDocumentType Common.SpeedLimiter = DVC.SpeedLimiter
 mapDocumentType Common.ChallanStatus = DVC.ChallanStatus
 mapDocumentType Common.ApplicantAadhaar = DVC.ApplicantAadhaar
 mapDocumentType Common.DriverAadhaar = DVC.DriverAadhaar
+mapDocumentType Common.RCTakeoverPhoto = DVC.RCTakeoverPhoto
 
 postDriverRegistrationDocumentUpload :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Common.UploadDocumentReq -> Flow Common.UploadDocumentResp
 postDriverRegistrationDocumentUpload merchantShortId opCity driverId_ req = do
@@ -1631,6 +1632,7 @@ approveAndUpdateRC req merchantId merchantOpCityId = do
                       DRCA.associatedTill = convertTextToUTC (Just "2099-12-12"),
                       DRCA.errorMessage = Nothing,
                       DRCA.takeoverVerifyResponse = Nothing,
+                      DRCA.takeoverVerifyStatus = Nothing,
                       DRCA.consent = True,
                       DRCA.consentTimestamp = now,
                       DRCA.isRcActive = True,
