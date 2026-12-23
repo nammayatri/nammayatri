@@ -164,8 +164,10 @@ createRun merchant moc fareProduct origin spec mbDedicatedDriver key = do
   now <- getCurrentTime
   let firstStop = NE.head stops
       lastStop = NE.last stops
-      startTime = firstStop.time
-      endTime = lastStop.time
+      -- a run made after its time (the session was finalised late) starts now: with its own times it would be expired, and
+      -- cancelled for having no driver, as soon as it is made
+      startTime = max now firstStop.time
+      endTime = addUTCTime (diffUTCTime lastStop.time firstStop.time) startTime
       duration = Seconds (max 60 (roundToIntegral (diffUTCTime endTime startTime)))
       tripCategory = fareProduct.tripCategory
   locations <- forM stops (stopLocation merchant moc now)

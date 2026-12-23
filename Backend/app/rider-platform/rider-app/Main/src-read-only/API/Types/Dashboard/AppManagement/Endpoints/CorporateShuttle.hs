@@ -417,11 +417,7 @@ data ShuttleStopGimsCheckItem = ShuttleStopGimsCheckItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleStopGimsCheckReq = ShuttleStopGimsCheckReq
-  { personIds :: [Kernel.Types.Id.Id Domain.Types.Person.Person],
-    replan :: Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleSession,
-    vehicles :: Kernel.Prelude.Maybe [ShuttleVehicleCount]
-  }
+data ShuttleStopGimsCheckReq = ShuttleStopGimsCheckReq {personIds :: [Kernel.Types.Id.Id Domain.Types.Person.Person], replan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, vehicles :: Kernel.Prelude.Maybe [ShuttleVehicleCount]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
