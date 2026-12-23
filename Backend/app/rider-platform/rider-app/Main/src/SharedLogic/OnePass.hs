@@ -19,6 +19,7 @@ module SharedLogic.OnePass
     applicablePassesWithPoints,
     purseBalancesFor,
     availablePointsForTermId,
+    pointsConfigForTermId,
     hasReservationForSearch,
     heldPointsForSearches,
     terminalWithoutTicketStatuses,
@@ -36,6 +37,7 @@ module SharedLogic.OnePass
 where
 
 import qualified BecknV2.FRFS.Enums as Spec
+import Data.Time (addDays, utctDay)
 import qualified Domain.Types.FRFSSearch as DFRFSSearch
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBookingStatus
@@ -118,6 +120,15 @@ availablePointsForTermId termId =
   QPurchasedPassPayment.findByPrimaryKey termId
     >>= maybe (pure Nothing) (\term -> PassPoints.purseAvailable term.merchantId.getId term.personId term.merchantOperatingCityId term.purchasedPassId)
 
+-- | The points config behind one term; 'Nothing' for a non-existent term or a non-points one.
+pointsConfigForTermId ::
+  (CacheFlow m r, EsqDBFlow m r) =>
+  Id DPPP.PurchasedPassPayment ->
+  m (Maybe DPassOverrideConfig.PointsBenefitConfig)
+pointsConfigForTermId termId =
+  QPurchasedPassPayment.findByPrimaryKey termId
+    >>= maybe (pure Nothing) FRFSPassOverride.pointsConfigForPayment
+
 -- ---------------------------------------------------------------------------
 -- Redemption
 -- ---------------------------------------------------------------------------
@@ -141,17 +152,26 @@ reserveForSearches term legs = do
   ensureGranted term
   void <$> PassPoints.holdForSearches term legs
 
--- | A term's grant can fail silently and never be retried. Retried here, safe to repeat since the
--- kernel's own reference-id idempotency makes an already-landed grant a no-op.
+-- | How recently a sibling must have started to still be worth a grant retry, on startDate rather
+-- than endDate -- a long-validity term stays Active for months after any retry would have landed.
+grantRetryWindowDays :: Integer
+grantRetryWindowDays = 7
+
+-- | A term's grant can fail silently and never be retried. Retries 'term' itself unconditionally,
+-- plus every recent granted-status sibling, queried directly with no row cap to drop rows by.
 ensureGranted :: (OnePassFlow m r, Finance.HasActorInfo m r) => DPPP.PurchasedPassPayment -> m ()
-ensureGranted term
-  | not (PassPoints.isTermGranted term.status) = pure ()
-  | otherwise =
-    FRFSPassOverride.pointsConfigForPayment term >>= \case
+ensureGranted term = do
+  today <- utctDay <$> getCurrentTime
+  let cutoff = addDays (negate grantRetryWindowDays) today
+      forStatus status = QPurchasedPassPayment.findAllByPurchasedPassIdAndStatusStartDateGreaterThan Nothing Nothing term.purchasedPassId status cutoff
+  windowed <- concat <$> mapM forStatus PassPoints.grantedStatuses
+  let siblings = term : filter ((/= term.id) . (.id)) windowed
+  forM_ (filter (PassPoints.isTermGranted . (.status)) siblings) $ \t ->
+    FRFSPassOverride.pointsConfigForPayment t >>= \case
       Nothing -> pure ()
       Just pointsConfig ->
         void . withTryCatch "OnePass:ensureGranted" $
-          PassPoints.grantPoints term (DPassOverrideConfig.grantedPoints pointsConfig)
+          PassPoints.grantPoints t (DPassOverrideConfig.pointsMultiplier pointsConfig)
 
 -- | Commit the points a booking reserved, now that its ticket exists.
 --
@@ -183,15 +203,19 @@ releaseRedemption ::
 releaseRedemption booking reason = withBookingTerm booking $ \term -> PassPoints.voidHold term booking.searchId reason
 
 -- | Credit back the points a booking spent, because its ticket went away. Voids instead when the
--- redemption was only reserved. Returns the ledger's refusal rather than swallowing it; see
--- 'PassPoints.reverseSettled'.
+-- redemption was only reserved; a no-op for a non-points pass-covered booking, which has no purse.
 reverseRedemption ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m (Either FinanceError ())
 reverseRedemption booking reason =
-  termForBooking booking >>= maybe (pure (Right ())) (\term -> PassPoints.reverseSettled term booking.searchId reason)
+  termForBooking booking >>= \case
+    Nothing -> pure (Right ())
+    Just term ->
+      FRFSPassOverride.isPointsTerm term >>= \case
+        False -> pure (Right ())
+        True -> PassPoints.reverseSettled term booking.searchId reason
 
 -- | Claw back a refunded term's grant. A safe no-op for any non-points term, since it never had a purse.
 reverseGrant ::
@@ -201,8 +225,16 @@ reverseGrant ::
   m (Either FinanceError ())
 reverseGrant = PassPoints.reverseGrant
 
+-- | Only act when the term resolves to an actual points purse -- most pass-covered bookings are a
+-- trip-count or route-ticket benefit, which has no purse and nothing for 'PassPoints' to do.
 withBookingTerm :: (CacheFlow m r, EsqDBFlow m r) => DFRFSTicketBooking.FRFSTicketBooking -> (DPPP.PurchasedPassPayment -> m ()) -> m ()
-withBookingTerm booking f = termForBooking booking >>= maybe (pure ()) f
+withBookingTerm booking f =
+  termForBooking booking >>= \case
+    Nothing -> pure ()
+    Just term ->
+      FRFSPassOverride.isPointsTerm term >>= \case
+        False -> pure ()
+        True -> f term
 
 hasReservationForSearch :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> Id DFRFSSearch.FRFSSearch -> m Bool
 hasReservationForSearch = PassPoints.hasReservationForSearch

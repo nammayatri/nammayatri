@@ -800,6 +800,10 @@ startJourney riderId confirmElements forcedBookedLegOrder journey mbEnableOffer 
           -- only -- the reservation taken per leg at confirm is the real gate.
           mbAvailablePoints <- OnePass.availablePointsForTermId paymentId
           whenJust mbAvailablePoints $ \availablePoints -> do
+            mbPointsConfig <- OnePass.pointsConfigForTermId paymentId
+            when (length legsUsingPass > 1 && maybe False ((== Just False) . (.allowMultimodal)) mbPointsConfig) $
+              throwError . InvalidRequest $
+                "This pass cannot fund more than one leg of a journey, purchasedPassPaymentId=" <> paymentId.getId
             pointsRequired <- sum <$> mapM legPointsCost legsUsingPass
             alreadyHeld <- OnePass.heldPointsForSearches paymentId (map (Id . (.searchId) . (.legInfo)) legsUsingPass)
             when (pointsRequired > availablePoints + alreadyHeld) $
@@ -815,13 +819,7 @@ startJourney riderId confirmElements forcedBookedLegOrder journey mbEnableOffer 
       Nothing -> pure 0
       Just pricingId -> do
         quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId (Id pricingId)
-        pure $
-          sum
-            [ category.price.amount * fromIntegral selection.quantity
-              | selection <- plan.categorySelection,
-                category <- quoteCategories,
-                category.id == selection.quoteCategoryId
-            ]
+        pure $ FRFSPassOverride.categorySelectionCost plan.categorySelection quoteCategories
 
     validateOneLeg paymentId plan =
       case find (\option -> option.purchasedPassPaymentId == paymentId) plan.legInfo.applicablePasses of

@@ -15,7 +15,6 @@ module SharedLogic.FRFSPassConfirm
     confirmPassCoveredLegsOfJourney,
     confirmOne,
     holdStillLive,
-    returnPointsOnFailedConfirm,
   )
 where
 
@@ -32,7 +31,6 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import SharedLogic.FRFSFareCalculator (mkCategoryPriceItemFromQuoteCategories, mkFareParameters)
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
@@ -93,7 +91,7 @@ holdStillLive ::
   DFRFSTicketBooking.FRFSTicketBooking ->
   m Bool
 holdStillLive booking
-  -- A zero-fare leg was never held in the first place (holdForBooking refuses a non-positive
+  -- A zero-fare leg was never held in the first place (holdForSearches refuses a non-positive
   -- amount), so no live hold is the expected, not the suspicious, state.
   | booking.totalPrice.amount <= 0 = pure True
   | otherwise =
@@ -102,17 +100,7 @@ holdStillLive booking
       Just term ->
         FRFSPassOverride.isPointsTerm term >>= \case
           False -> pure True
-          True -> OnePass.hasReservationForBooking term booking.id
-
--- | Returned with the failure, so the rider does not wait for OnePassSweep; a no-op for any other pass.
-returnPointsOnFailedConfirm ::
-  (CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
-  DFRFSTicketBooking.FRFSTicketBooking ->
-  m ()
-returnPointsOnFailedConfirm booking =
-  withTryCatch "FRFSPassConfirm:reverseRedemption" (OnePass.reverseRedemption booking "FRFS pass-covered confirm failed") >>= \case
-    Right (Right ()) -> pure ()
-    failed -> logError $ "FRFSPassConfirm: points not returned on failed confirm, left to OnePassSweep bookingId=" <> booking.id.getId <> " result=" <> show failed
+          True -> OnePass.hasReservationForSearch term booking.searchId
 
 confirmOne ::
   ( CallExternalBPP.FRFSConfirmFlow m r c,
@@ -177,7 +165,6 @@ confirmOne booking = do
               Left err -> do
                 void $ QFRFSTicketBooking.updateFailureReasonById (Just err) latest.id
                 void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_leg_bpp_confirm_failed" latest
-                returnPointsOnFailedConfirm latest
               Right _ -> pure ()
 
           case afterClaim of
@@ -186,7 +173,6 @@ confirmOne booking = do
               logError $ "FRFSPassConfirm: leg failed after the claim bookingId=" <> latest.id.getId <> " err=" <> show err
               void $ QFRFSTicketBooking.updateFailureReasonById (Just ("Pass leg confirm failed: " <> show err)) latest.id
               void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_leg_confirm_failed_after_claim" latest
-              returnPointsOnFailedConfirm latest
           FRFSUtils.releasePaymentSuccessLock latest.id
         holdNotLive -> do
           logError $ "FRFSPassConfirm: no live One Pass hold at confirm time, refusing to issue a free ticket bookingId=" <> latest.id.getId <> " result=" <> show holdNotLive
