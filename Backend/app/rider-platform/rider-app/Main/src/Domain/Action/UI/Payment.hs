@@ -520,12 +520,14 @@ stripeWebhookAction paymentMode merchantOperatingCityId resp respDump = do
       DPayment.RefundWebhookData refundInfo -> do
         orderId <- (Id @DOrder.PaymentOrder <$>) $ refundInfo.orderId & fromMaybeM (InvalidRequest "orderId not found")
         refundsId <- (Id @DRefunds.Refunds <$>) $ refundInfo.refundsId & fromMaybeM (InvalidRequest "refundsId not found")
-        Redis.whenWithLockRedis (DRidePayment.refundRequestProccessingKey orderId) 60 $ do
+        lockRes <- Redis.whenWithLockRedisAndReturnValue (DRidePayment.refundRequestProccessingKey orderId) 60 $ do
           void $ DPayment.stripeWebhookService commonMerchantOperatingCityId resp respDump stripeWebhookData
           -- the gateway's answer lands through the kernel transfer of this attempt; the refund
           -- request, the ride, the invoice and the BPP follow it
           Refund.landAttempt Refund.fullAfterEffects refundsId refundInfo.status False
-        pure Ack
+        case lockRes of
+          Left _ -> throwError $ InternalError ("Concurrent refund webhook processing in progress for orderId: " <> orderId.getId)
+          Right _ -> pure Ack
       DPayment.OrderTxnWebhookData (_mbOrderShortId, orderTxn) -> do
         ackResp <- DPayment.stripeWebhookService commonMerchantOperatingCityId resp respDump stripeWebhookData
         whenJust _mbOrderShortId $ \orderShortId -> do
