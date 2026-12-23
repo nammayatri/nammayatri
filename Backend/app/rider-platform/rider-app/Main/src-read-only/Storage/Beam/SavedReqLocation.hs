@@ -27,6 +27,7 @@ data SavedReqLocationT f = SavedReqLocationT
     isMoved :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     kind :: B.C f (Kernel.Prelude.Maybe Domain.Types.SavedReqLocation.SavedReqLocationKind),
     lat :: B.C f Kernel.Prelude.Double,
+    liveShard :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     locationName :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     lon :: B.C f Kernel.Prelude.Double,
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
