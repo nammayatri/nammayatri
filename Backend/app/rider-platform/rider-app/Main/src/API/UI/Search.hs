@@ -379,7 +379,7 @@ prefetchTransitRoutes personId req' mbDepartureTime merchantOperatingCity cityRi
   transitServiceReq <- TMultiModal.getTransitServiceReq merchantOperatingCity.merchantId merchantOperatingCity.id
   case (transitServiceReq, lastMay searchDetails.stops) of
     (MultiModalTypes.OTPTransitConfig _, Just destinationStop) -> do
-      userPreferences <- awaitUserPreferences personId merchantOperatingCity.merchantId (Just userPreferencesPrefetch)
+      userPreferences <- JMU.measureLatency (awaitUserPreferences personId merchantOperatingCity.merchantId (Just userPreferencesPrefetch)) "prefetchTransitRoutes awaitUserPreferences"
       let transitRoutesReq =
             mkMultimodalTransitRoutesReq
               cityRiderConfig
@@ -388,7 +388,9 @@ prefetchTransitRoutes personId req' mbDepartureTime merchantOperatingCity cityRi
               mbDepartureTime
               (LatLngV2 {latitude = searchDetails.origin.gps.lat, longitude = searchDetails.origin.gps.lon})
               (LatLngV2 {latitude = destinationStop.gps.lat, longitude = destinationStop.gps.lon})
-      transitRoutes <- MultiModal.getTransitRoutes Nothing (Just merchantOperatingCity.id.getId) transitServiceReq transitRoutesReq
+      transitRoutes <- JMU.measureLatency (MultiModal.getTransitRoutes Nothing (Just merchantOperatingCity.id.getId) transitServiceReq transitRoutesReq) "prefetchTransitRoutes getTransitRoutes"
+      routeCount <- JMU.measureLatency (pure $! maybe 0 (\resp -> length resp.routes) transitRoutes) "prefetchTransitRoutes convertRoutes"
+      logInfo $ "[MMLatency] prefetchTransitRoutes routes=" <> show routeCount
       pure (Just (transitServiceReq, transitRoutesReq, transitRoutes))
     _ -> pure Nothing
 
