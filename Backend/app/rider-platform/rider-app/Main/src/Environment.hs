@@ -43,6 +43,7 @@ import qualified Domain.Types.Merchant as DM
 import "lib-dashboard" Domain.Types.ServerName (DataServer)
 import Email.Types (EmailServiceConfig)
 import EulerHS.Prelude (newEmptyTMVarIO, (+||), (||+))
+import InternalAuth.Types (InternalAuthService)
 import Kernel.External.BapHostRedirect (BapHostRedirectMap)
 import Kernel.External.Encryption (EncTools (..))
 import Kernel.External.Infobip.Types (InfoBIPConfig)
@@ -235,6 +236,7 @@ data AppCfg = AppCfg
     ltsCfg :: LocationTrackingeServiceConfig,
     locationTrackingServiceKey :: Text,
     locationTrackingServiceOldKeys :: [Text],
+    internalAuthServices :: [InternalAuthService],
     enforcingInternalAuth :: Bool,
     exotelCallbackKeys :: [Text],
     enforceSecurityChecks :: Bool,
@@ -412,6 +414,7 @@ data AppEnv = AppEnv
     ltsCfg :: LocationTrackingeServiceConfig,
     locationTrackingServiceKey :: Text,
     locationTrackingServiceOldKeys :: [Text],
+    internalAuthServices :: [InternalAuthService],
     enforcingInternalAuth :: Bool,
     exotelCallbackKeys :: [Text],
     enforceSecurityChecks :: Bool,

@@ -63,6 +63,7 @@ library
       Email.OTP.Types
       FileManagement.Common.UI.File
       FileManagement.Domain.Action.UI.File
+      InternalAuth.Types
       IssueManagement.API.Beckn.Issue
       IssueManagement.API.UI.Issue
       IssueManagement.Beckn.ACL.IGM.Utils

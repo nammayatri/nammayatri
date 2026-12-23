@@ -38,9 +38,9 @@ data InternalResp = InternalResp
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
 
-internalAuth :: Maybe RegToken -> Maybe Text -> Flow InternalResp
-internalAuth token apiKey = do
-  validKey <- SIA.isValidLtsKey "internalAuth" apiKey
+internalAuth :: Maybe RegToken -> Maybe Text -> Maybe Text -> Flow InternalResp
+internalAuth token apiKey mbServiceName = do
+  validKey <- SIA.isValidServiceKey "internalAuth" mbServiceName apiKey
   unless validKey $ do
     throwError $ InvalidRequest "Invalid API key"
   (driverId, currentMerchantId, merchantOpCityId) <- verifyPerson (fromMaybe "" token)

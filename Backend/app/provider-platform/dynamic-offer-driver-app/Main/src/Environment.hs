@@ -28,6 +28,7 @@ import qualified Domain.Types.RegistryMapFallback as Fields
 import "lib-dashboard" Domain.Types.ServerName (DataServer)
 import Email.Types (EmailServiceConfig)
 import EulerHS.Prelude
+import InternalAuth.Types (InternalAuthService)
 import Kernel.External.BapHostRedirect (BapHostRedirectMap)
 import Kernel.External.Encryption (EncTools)
 import qualified Kernel.External.Encryption as Fields
@@ -223,6 +224,7 @@ data AppCfg = AppCfg
     kvConfigUpdateFrequency :: Int,
     locationTrackingServiceKey :: Text,
     locationTrackingServiceOldKeys :: [Text],
+    internalAuthServices :: [InternalAuthService],
     enforcingInternalAuth :: Bool,
     exotelCallbackKeys :: [Text],
     enforceSecurityChecks :: Bool,
@@ -388,6 +390,7 @@ data AppEnv = AppEnv
     eventStreamMap :: [EventStreamMap],
     locationTrackingServiceKey :: Text,
     locationTrackingServiceOldKeys :: [Text],
+    internalAuthServices :: [InternalAuthService],
     enforcingInternalAuth :: Bool,
     exotelCallbackKeys :: [Text],
     enforceSecurityChecks :: Bool,

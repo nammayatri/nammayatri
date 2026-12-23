@@ -17,6 +17,7 @@ type API =
   "auth"
     :> ( Header "token" RegToken
            :> Header "api-key" Text
+           :> Header "x-service-name" Text
            :> Get '[JSON] Domain.InternalResp
            :<|> "getToken"
              :> Header "token" Text
@@ -31,8 +32,8 @@ handler =
   internalAuth
     :<|> getToken
 
-internalAuth :: Maybe RegToken -> Maybe Text -> FlowHandler Domain.InternalResp
-internalAuth token apiKey = withFlowHandlerAPI $ Domain.internalAuth token apiKey
+internalAuth :: Maybe RegToken -> Maybe Text -> Maybe Text -> FlowHandler Domain.InternalResp
+internalAuth token apiKey mbServiceName = withFlowHandlerAPI $ Domain.internalAuth token apiKey mbServiceName
 
 getToken :: Maybe Text -> Maybe Text -> Maybe Text -> Maybe (Id Merchant) -> FlowHandler Domain.CustomerAuthTokenResp
 getToken apiKey mobileNumber mobileCountryCode merchantId =

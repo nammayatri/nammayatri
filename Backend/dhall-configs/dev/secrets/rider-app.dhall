@@ -40,6 +40,11 @@ in  { dbUserId = "atlas_app_user"
     , clickHouseUsername = "default"
     , clickHousePassword = ""
     , locationTrackingServiceKey = "ae288466-2add-11ee-be56-0242ac120002"
+    , internalAuthServices =
+      [ { name = "voice-assistant-service"
+        , keys = [ "voice-assistant-service-dev-key" ]
+        }
+      ]
     , zendeskWebhookToken = "changeme-zendesk-webhook-token"
     , xyneDeskMetaVerifyToken = "changeme-xyne-desk-meta-verify-token"
     , xyneDeskFacebookAppSecret = "changeme-xyne-desk-facebook-app-secret"
