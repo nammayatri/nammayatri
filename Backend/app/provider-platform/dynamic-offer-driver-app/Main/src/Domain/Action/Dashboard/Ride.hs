@@ -1435,6 +1435,7 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       boothChargeWithCurrency = flip PriceAPIEntity currency <$> boothCharge,
       rideEditChargeWithCurrency = flip PriceAPIEntity currency <$> rideEditCharge,
       fareRoundOffWithCurrency = (\roundOff -> PriceItemAPIEntity (HighPrecMoneyItem roundOff) currency) <$> fareRoundOff,
+      minimumFareAdditionWithCurrency = flip PriceAPIEntity currency <$> minimumFareAddition,
       cardChargeWithCurrency = flip PriceAPIEntity currency <$> (cardCharge >>= \card -> if isNothing card.onFare && isNothing card.fixed then Nothing else Just (fromMaybe 0 card.onFare + fromMaybe 0 card.fixed)),
       paymentProcessingFeeWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFee,
       paymentProcessingFeeTaxWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFeeTax,
