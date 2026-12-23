@@ -1081,8 +1081,8 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
         then FC.calculateFareParameters params {SharedLogic.FareCalculator.vehicleAge = Just 100000} -- high value
         else return fareParamsMax
     return (fareParamsMin, fareParamsMax)
-  let businessDiscount = if isJust fullFarePolicy.businessDiscountPercentage then fullFarePolicy.businessDiscountPercentage >>= computeRideDiscount maxFareParams.fareParametersDetails maxFareParams.baseFare maxFareParams.congestionCharge maxFareParams.nightShiftCharge maxFareParams.stopCharges else Nothing
-  let personalDiscount = if isJust fullFarePolicy.personalDiscountPercentage then fullFarePolicy.personalDiscountPercentage >>= computeRideDiscount maxFareParams.fareParametersDetails maxFareParams.baseFare maxFareParams.congestionCharge maxFareParams.nightShiftCharge maxFareParams.stopCharges else Nothing
+  let businessDiscount = if isJust fullFarePolicy.businessDiscountPercentage then fullFarePolicy.businessDiscountPercentage >>= computeRideDiscount maxFareParams.fareParametersDetails maxFareParams.baseFare maxFareParams.congestionCharge maxFareParams.nightShiftCharge maxFareParams.stopCharges maxFareParams.minimumFareAddition else Nothing
+  let personalDiscount = if isJust fullFarePolicy.personalDiscountPercentage then fullFarePolicy.personalDiscountPercentage >>= computeRideDiscount maxFareParams.fareParametersDetails maxFareParams.baseFare maxFareParams.congestionCharge maxFareParams.nightShiftCharge maxFareParams.stopCharges maxFareParams.minimumFareAddition else Nothing
   estimateId <- Id <$> generateGUID
   now <- getCurrentTime
   void $
@@ -1554,10 +1554,10 @@ transformReserveRideEsttoEst DBppEstimate.BppEstimate {..} = do
   farePolicy <- QFPolicy.findFarePolicyFromDB (fromMaybe "" farePolicyId)
   fareParams <- QFP.findById (fromMaybe "" fareParamsId)
   let businessDiscount = case (farePolicy, fareParams) of
-        (Just farePolicy', Just params) -> if isJust farePolicy'.businessDiscountPercentage then farePolicy'.businessDiscountPercentage >>= computeRideDiscount params.fareParametersDetails params.baseFare params.congestionCharge params.nightShiftCharge params.stopCharges else Nothing
+        (Just farePolicy', Just params) -> if isJust farePolicy'.businessDiscountPercentage then farePolicy'.businessDiscountPercentage >>= computeRideDiscount params.fareParametersDetails params.baseFare params.congestionCharge params.nightShiftCharge params.stopCharges params.minimumFareAddition else Nothing
         _ -> Nothing
   let personalDiscount = case (farePolicy, fareParams) of
-        (Just farePolicy', Just params) -> if isJust farePolicy'.personalDiscountPercentage then farePolicy'.personalDiscountPercentage >>= computeRideDiscount params.fareParametersDetails params.baseFare params.congestionCharge params.nightShiftCharge params.stopCharges else Nothing
+        (Just farePolicy', Just params) -> if isJust farePolicy'.personalDiscountPercentage then farePolicy'.personalDiscountPercentage >>= computeRideDiscount params.fareParametersDetails params.baseFare params.congestionCharge params.nightShiftCharge params.stopCharges params.minimumFareAddition else Nothing
         _ -> Nothing
   return
     DEst.Estimate

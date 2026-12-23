@@ -122,7 +122,8 @@ data FarePolicyD (s :: DTC.UsageSafety) = FarePolicy
     driverCancellationNotAllowed :: Maybe Bool,
     negotiationFareMinTolerancePct :: Maybe Double,
     negotiationFareMaxTolerancePct :: Maybe Double,
-    luggageFitEnabled :: Maybe Bool
+    luggageFitEnabled :: Maybe Bool,
+    minimumFare :: Maybe HighPrecMoney
   }
   deriving (Generic, Show, ToSchema)
 
@@ -235,6 +236,7 @@ data FareChargeComponent
   | AirportEntryFeeComponent
   | AirportEntryFeeTaxComponent
   | FareRoundOffComponent
+  | MinimumFareAdditionComponent
   deriving stock (Show, Read, Eq, Ord, Enum, Bounded, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
@@ -440,7 +442,8 @@ data FullFarePolicyD (s :: DTC.UsageSafety) = FullFarePolicy
     negotiationFareMaxTolerancePct :: Maybe Double,
     -- Not stored: Just True only on the spot-ride copies made by addSpotRidePolicies.
     isDerived :: Maybe Bool,
-    luggageFitEnabled :: Maybe Bool
+    luggageFitEnabled :: Maybe Bool,
+    minimumFare :: Maybe HighPrecMoney
   }
   deriving (Generic, Show)
 
