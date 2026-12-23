@@ -409,7 +409,7 @@ jobs:
       # The config-sync S3 bucket only allows whitelisted IPs; fail fast with a clear message if this runner isn't one.
       - name: Check config-sync bucket access
         run: |
-          URL=https://backend-ny-config-sync.s3.ap-south-1.amazonaws.com/master_to_local/v21/master_to_local.zip
+          URL=https://backend-ny-config-sync.s3.ap-south-1.amazonaws.com/master_to_local/v23/master_to_local.zip
           CODE=$(curl -s -I -o /dev/null -w '%{http_code}' "$URL")
           echo "GET $URL -> HTTP $CODE"
           [ "$CODE" = 200 ] || { echo "Runner can't read the config-sync bucket (is its IP whitelisted?)"; exit 1; }
