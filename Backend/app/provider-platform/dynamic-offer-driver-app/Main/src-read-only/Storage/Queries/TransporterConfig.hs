@@ -448,6 +448,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.notificationRetryEligibleErrorCodes notificationRetryEligibleErrorCodes,
       Se.Set Beam.notificationRetryTimeGap (Kernel.Utils.Common.nominalDiffTimeToSeconds notificationRetryTimeGap),
       Se.Set Beam.numOfCancellationsAllowed numOfCancellationsAllowed,
+      Se.Set Beam.oldDuesDiscount (Data.Aeson.toJSON <$> oldDuesDiscount),
       Se.Set Beam.onboardingDocsCountLimit onboardingDocsCountLimit,
       Se.Set Beam.onboardingRetryTimeInHours onboardingRetryTimeInHours,
       Se.Set Beam.onboardingTryLimit onboardingTryLimit,

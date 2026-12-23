@@ -153,6 +153,7 @@ ensureAutopayRecharge transporterConfig person mbVariant balance = do
             billNumber = Nothing,
             schedulerTryCount = 0,
             feeWithoutDiscount = Nothing,
+            oldDuesDiscountAmount = Nothing,
             overlaySent = False,
             amountPaidByCoin = Nothing,
             notificationRetryCount = 0,

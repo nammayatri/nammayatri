@@ -304,6 +304,7 @@ data TransporterConfig = TransporterConfig
     notificationRetryEligibleErrorCodes :: [Kernel.Prelude.Text],
     notificationRetryTimeGap :: Kernel.Prelude.NominalDiffTime,
     numOfCancellationsAllowed :: Kernel.Prelude.Int,
+    oldDuesDiscount :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.OldDuesDiscount,
     onboardingDocsCountLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     onboardingRetryTimeInHours :: Kernel.Prelude.Int,
     onboardingTryLimit :: Kernel.Prelude.Int,
@@ -622,6 +623,9 @@ data ManualTollChargeConfig = ManualTollChargeConfig
     tripCategories :: Kernel.Prelude.Maybe [Kernel.Prelude.Text]
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
+
+data OldDuesDiscount = OldDuesDiscount {discountPercentage :: Kernel.Prelude.Double, duesBefore :: Kernel.Prelude.UTCTime, validTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime}
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Read, Eq)
 
 data PayoutChargeBearer
   = DRIVER_BEARER

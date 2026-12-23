@@ -45,7 +45,7 @@ import qualified Domain.Types.PlatformFeeSlab as Fields
 import Domain.Types.SubscriptionConfig
 import qualified Domain.Types.SubscriptionConfig as SubsConfig
 import qualified Domain.Types.SubscriptionPurchase as DSP
-import Domain.Types.TransporterConfig (TransporterConfig)
+import Domain.Types.TransporterConfig (OldDuesDiscount, TransporterConfig)
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleVariant as Vehicle
@@ -75,6 +75,8 @@ import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr, getPaymentModeAndVehicleCategoryKey, getStartTimeAndEndTimeRange, mkCachedKeyTotalRidesByDriverId, roundToHalf)
 import qualified SharedLogic.DriverPreferenceLocks as DPLocks
+import qualified SharedLogic.Finance.ApplyOldDuesDiscount as OldDuesDiscount
+import SharedLogic.Finance.OldDuesDiscount (activeOldDuesDiscount)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidBalanceByOwner, handleSubscriptionExpiry)
 import qualified SharedLogic.Finance.SubscriptionPurchase as SubscriptionPurchaseSvc
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
@@ -149,7 +151,10 @@ data PlanEntity = PlanEntity
     remainingPlanCreditLimit :: Maybe HighPrecMoney,
     planBaseAmount :: HighPrecMoney,
     -- | Payments and dues live on the Wallet page (the subscription is collected from the wallet).
-    isSubscriptionWalletManaged :: Maybe Bool
+    isSubscriptionWalletManaged :: Maybe Bool,
+    -- | The city's old-dues discount campaign (percentage, dues before which date, clear by which date), when it
+    --   is running and the driver has dues it discounted; for the app's "clear your old dues before …" offer.
+    oldDuesDiscountOffer :: Maybe OldDuesDiscount
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -245,6 +250,9 @@ data DriverDuesEntity = DriverDuesEntity
     maxRidesEligibleForCharge :: Maybe Int,
     coinDiscountAmount :: Maybe HighPrecMoney,
     coinDiscountAmountWithCurrency :: Maybe PriceAPIEntity,
+    -- What the old-dues discount took off this due (fee + GST); driverFeeAmount is already after it.
+    oldDuesDiscountAmount :: Maybe HighPrecMoney,
+    oldDuesDiscountAmountWithCurrency :: Maybe PriceAPIEntity,
     specialZoneRideCount :: Int,
     totalSpecialZoneCharges :: HighPrecMoney,
     totalSpecialZoneChargesWithCurrency :: PriceAPIEntity,
@@ -1098,6 +1106,7 @@ mkDriverFee driverId merchantId merchantOpCityId serviceName plan currency mbCur
         stageUpdatedAt = Nothing,
         billNumber = Nothing,
         feeWithoutDiscount = Nothing,
+        oldDuesDiscountAmount = Nothing,
         schedulerTryCount = 0,
         collectedAt = Nothing,
         overlaySent = False,
@@ -1378,7 +1387,8 @@ createMandateInvoiceAndOrder serviceName driverId merchantId merchantOpCityId pl
       >>= fromMaybeM (NoSubscriptionConfigForService merchantOpCityId.getId $ show serviceName)
   let allowDueAddition = subscriptionConfig.allowDueAddition
   let paymentServiceName = subscriptionConfig.paymentServiceName
-  driverManualDuesFees <- if allowDueAddition then QDF.findAllByStatusAndDriverIdWithServiceName driverId [DF.PAYMENT_OVERDUE] Nothing serviceName else return []
+  -- Overdue dues added to the mandate order are discounted first when the old-dues discount campaign covers them.
+  driverManualDuesFees <- if allowDueAddition then QDF.findAllByStatusAndDriverIdWithServiceName driverId [DF.PAYMENT_OVERDUE] Nothing serviceName >>= OldDuesDiscount.applyOldDuesDiscount transporterConfig else return []
   let currentDues = calculateDues driverManualDuesFees
   now <- getCurrentTime
   (driverRegisterationFee, invoice) <- getLatestMandateRegistrationFeeAndCheckIfEligible driverId serviceName currentDues now
@@ -1445,7 +1455,7 @@ getDriverServiceTiersIfNeeded driverId plans
 
 convertPlanToPlanEntity :: Id SP.Person -> UTCTime -> Bool -> Maybe DriverPlan -> Maybe SubscriptionConfig -> ServiceNames -> Maybe [DTC.ServiceTierType] -> Plan -> Flow PlanEntity
 convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan subscriptionConfig serviceNameParam mbDriverServiceTiers plan@Plan {..} = do
-  (dueDriverFees, pendingRegistrationDfee) <- case serviceNameParam of
+  (dueDriverFeesStored, pendingRegistrationDfee) <- case serviceNameParam of
     PREPAID_SUBSCRIPTION -> do
       pure ([], [])
     _ -> do
@@ -1453,6 +1463,8 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
       pendingRegistrationDfee' <- B.runInReplica $ QDF.findAllFeeByTypeServiceStatusAndDriver serviceNameParam driverId [DF.MANDATE_REGISTRATION] [DF.PAYMENT_PENDING]
       pure (dueDriverFees', pendingRegistrationDfee')
   transporterConfig_ <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  -- The driver's own dues are shown after the old-dues discount, which is taken here if they are old enough.
+  dueDriverFees <- if isCurrentPlanEntity then OldDuesDiscount.applyOldDuesDiscount transporterConfig_ dueDriverFeesStored else pure dueDriverFeesStored
   walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig_
   currency <- SMerchant.getCurrencyByMerchantOpCity merchantOpCityId
   paymentCurrency <- case currency of
@@ -1507,6 +1519,10 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
         planBaseAmount = getPlanAmount plan.planBaseAmount,
         airportRideSubscriptionByTier = driverTierAirportCharges,
         isSubscriptionWalletManaged = Just (serviceNameParam == YATRI_SUBSCRIPTION && walletSubscriptionCity),
+        oldDuesDiscountOffer =
+          if any (isJust . (.oldDuesDiscountAmount)) dueDriverFees
+            then activeOldDuesDiscount transporterConfig_.oldDuesDiscount now
+            else Nothing,
         ..
       }
   where
@@ -1708,6 +1724,8 @@ mkDueDriverFeeInfoEntity serviceName driverFees transporterConfig = do
               isCoinCleared = driverFee.status == DF.CLEARED_BY_YATRI_COINS,
               coinDiscountAmount = driverFee.amountPaidByCoin,
               coinDiscountAmountWithCurrency = flip PriceAPIEntity driverFee.currency <$> driverFee.amountPaidByCoin,
+              oldDuesDiscountAmount = driverFee.oldDuesDiscountAmount,
+              oldDuesDiscountAmountWithCurrency = flip PriceAPIEntity driverFee.currency <$> driverFee.oldDuesDiscountAmount,
               specialZoneRideCount = driverFee.specialZoneRideCount,
               totalSpecialZoneCharges = driverFee.specialZoneAmount,
               totalSpecialZoneChargesWithCurrency = PriceAPIEntity driverFee.specialZoneAmount driverFee.currency,

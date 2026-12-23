@@ -415,6 +415,7 @@ createCancellationPenaltyDriverFee paymentMode parentFee amount mbSplitOfDriverF
             currency = parentFee.currency,
             endTime = parentFee.endTime,
             feeWithoutDiscount = Nothing,
+            oldDuesDiscountAmount = Nothing,
             hasSibling = Nothing,
             notificationRetryCount = parentFee.notificationRetryCount,
             offerId = Nothing,

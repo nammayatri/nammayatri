@@ -996,6 +996,27 @@ updateCollectedPaymentStatus status volunteerId now mbVendorId (Id driverFeeId) 
     [Se.Is BeamDF.id (Se.Eq driverFeeId)]
   fork "set bad recovery date" $ do updateBadDebtRecoveryDate status [Id driverFeeId]
 
+-- | Take an old-dues discount off an unpaid fee: its discounted platform fee, cgst, sgst and govt charges and
+--   the amount taken off, in one write, only while the fee is unpaid and not yet discounted. Two callers on the
+--   same fee compute the same amounts from the same original row, so a race writes one result.
+updateOldDuesDiscount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DriverFee -> (HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney) -> HighPrecMoney -> UTCTime -> m ()
+updateOldDuesDiscount (Id driverFeeId) (feeAmount, cgstAmount, sgstAmount, govtChargesAmount) discountAmount now =
+  updateOneWithKV
+    [ Se.Set BeamDF.platformFee feeAmount,
+      Se.Set BeamDF.cgst cgstAmount,
+      Se.Set BeamDF.sgst sgstAmount,
+      Se.Set BeamDF.govtCharges $ roundToIntegral govtChargesAmount,
+      Se.Set BeamDF.govtChargesAmount $ Just govtChargesAmount,
+      Se.Set BeamDF.oldDuesDiscountAmount $ Just discountAmount,
+      Se.Set BeamDF.updatedAt now
+    ]
+    [ Se.And
+        [ Se.Is BeamDF.id $ Se.Eq driverFeeId,
+          Se.Is BeamDF.status $ Se.In [PAYMENT_PENDING, PAYMENT_OVERDUE],
+          Se.Is BeamDF.oldDuesDiscountAmount $ Se.Eq Nothing
+        ]
+    ]
+
 updateAllExecutionPendingToManualOverdueByDriverIdForServiceName :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> ServiceNames -> m ()
 updateAllExecutionPendingToManualOverdueByDriverIdForServiceName driverId serviceName = do
   updateWithKV

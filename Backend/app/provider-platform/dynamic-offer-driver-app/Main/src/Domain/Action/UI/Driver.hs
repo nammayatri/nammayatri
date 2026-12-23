@@ -318,6 +318,7 @@ import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.FareCalculator
 import qualified SharedLogic.FareCalculator as FC
 import SharedLogic.FarePolicy
+import qualified SharedLogic.Finance.ApplyOldDuesDiscount as OldDuesDiscount
 import qualified SharedLogic.Finance.PostpaidFeeInvoice as PostpaidFeeInvoice
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidAvailableBalanceByOwner, hasPrepaidCreditsValidAt)
 import qualified SharedLogic.Finance.Wallet as FWallet
@@ -3277,7 +3278,11 @@ clearDriverDues (personId, _merchantId, opCityId) serviceName clearSelectedReq m
     case invoiceRes of
       Left err -> logError $ "clearDriverDues: postpaid fee invoice step failed for driver " <> personId.getId <> ": " <> show err
       Right () -> pure ()
-  let dueDriverFees = filter (\fee -> not $ fee.id `elem` allPaidFeeNotMarkedCleared) dueDriverFees'
+  let unpaidDriverFees = filter (\fee -> not $ fee.id `elem` allPaidFeeNotMarkedCleared) dueDriverFees'
+  -- Only after the paid ones are settled above at the amount paid: the old-dues discount campaign then takes its
+  -- discount off the unpaid dues it covers, so the order is for what is owed after it.
+  mbTransporterConfigForDiscount <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = opCityId.getId}) Nothing
+  dueDriverFees <- maybe (pure unpaidDriverFees) (`OldDuesDiscount.applyOldDuesDiscount` unpaidDriverFees) mbTransporterConfigForDiscount
   ----------------------------------------------------------
   Redis.runInMasterCloudRedisCell $
     forM_ dueDriverFees $ \fee -> Redis.setExp (DDF.manualPaymentInProgressKey fee.id.getId) True DDF.manualPaymentInProgressTtl
@@ -3354,7 +3359,10 @@ data AutoPayInvoiceHistory = AutoPayInvoiceHistory
     rideTakenOn :: UTCTime,
     isCoinCleared :: Bool,
     coinDiscountAmount :: Maybe HighPrecMoney,
-    coinDiscountAmountWithCurrency :: Maybe PriceAPIEntity
+    coinDiscountAmountWithCurrency :: Maybe PriceAPIEntity,
+    -- What the old-dues discount took off (fee + GST); amount is already after it.
+    oldDuesDiscountAmount :: Maybe HighPrecMoney,
+    oldDuesDiscountAmountWithCurrency :: Maybe PriceAPIEntity
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -3369,6 +3377,9 @@ data ManualInvoiceHistory = ManualInvoiceHistory
     isCoinCleared :: Bool,
     coinDiscountAmount :: Maybe HighPrecMoney,
     coinDiscountAmountWithCurrency :: Maybe PriceAPIEntity,
+    -- What the old-dues discount took off the invoice's fees (fee + GST); amount is already after it.
+    oldDuesDiscountAmount :: Maybe HighPrecMoney,
+    oldDuesDiscountAmountWithCurrency :: Maybe PriceAPIEntity,
     paymentStatus :: INV.InvoiceStatus
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
@@ -3408,6 +3419,9 @@ mkManualPaymentEntity mapDriverFeeByDriverFeeId' manualInvoice = do
   allEntriesByInvoiceId <- QINV.findAllByInvoiceId manualInvoice.id
   allDriverFeeForInvoice <- QDF.findAllByDriverFeeIds (allEntriesByInvoiceId <&> (.driverFeeId))
   let amount = sum $ mapToAmount $ filter ((DDF.CLEARED_BY_YATRI_COINS /=) . (.status)) allDriverFeeForInvoice
+      invoiceOldDuesDiscount = case mapMaybe (.oldDuesDiscountAmount) allDriverFeeForInvoice of
+        [] -> Nothing
+        discounts -> Just (sum discounts)
   case mapDriverFeeByDriverFeeId' M.!? (manualInvoice.driverFeeId) of
     Just dfee ->
       return $
@@ -3423,7 +3437,9 @@ mkManualPaymentEntity mapDriverFeeByDriverFeeId' manualInvoice = do
               paymentStatus = manualInvoice.invoiceStatus,
               isCoinCleared = dfee.status == DDF.CLEARED_BY_YATRI_COINS,
               coinDiscountAmount = dfee.amountPaidByCoin,
-              coinDiscountAmountWithCurrency = flip PriceAPIEntity dfee.currency <$> dfee.amountPaidByCoin
+              coinDiscountAmountWithCurrency = flip PriceAPIEntity dfee.currency <$> dfee.amountPaidByCoin,
+              oldDuesDiscountAmount = invoiceOldDuesDiscount,
+              oldDuesDiscountAmountWithCurrency = flip PriceAPIEntity dfee.currency <$> invoiceOldDuesDiscount
             }
     Nothing -> return Nothing
   where
@@ -3449,7 +3465,9 @@ mkAutoPayPaymentEntity mapDriverFeeByDriverFeeId' transporterConfig autoInvoice 
                   rideTakenOn = dfee.startTime,
                   isCoinCleared = dfee.status == DDF.CLEARED_BY_YATRI_COINS,
                   coinDiscountAmount = dfee.amountPaidByCoin,
-                  coinDiscountAmountWithCurrency = flip PriceAPIEntity dfee.currency <$> (dfee.amountPaidByCoin)
+                  coinDiscountAmountWithCurrency = flip PriceAPIEntity dfee.currency <$> (dfee.amountPaidByCoin),
+                  oldDuesDiscountAmount = dfee.oldDuesDiscountAmount,
+                  oldDuesDiscountAmountWithCurrency = flip PriceAPIEntity dfee.currency <$> dfee.oldDuesDiscountAmount
                 }
     Nothing -> return Nothing
   where
@@ -3483,6 +3501,9 @@ data DriverFeeInfoEntity = DriverFeeInfoEntity
     isCoinCleared :: Bool,
     coinDiscountAmount :: Maybe HighPrecMoney,
     coinDiscountAmountWithCurrency :: Maybe PriceAPIEntity,
+    -- What the old-dues discount took off this due (fee + GST); driverFeeAmount is already after it.
+    oldDuesDiscountAmount :: Maybe HighPrecMoney,
+    oldDuesDiscountAmountWithCurrency :: Maybe PriceAPIEntity,
     specialZoneRideCount :: Int,
     totalSpecialZoneCharges :: HighPrecMoney,
     totalSpecialZoneChargesWithCurrency :: PriceAPIEntity,
@@ -3576,6 +3597,8 @@ mkDriverFeeInfoEntity driverFees invoiceStatus transporterConfig serviceName = d
               isCoinCleared = driverFee.status == DDF.CLEARED_BY_YATRI_COINS,
               coinDiscountAmount = driverFee.amountPaidByCoin,
               coinDiscountAmountWithCurrency = flip PriceAPIEntity driverFee.currency <$> driverFee.amountPaidByCoin,
+              oldDuesDiscountAmount = driverFee.oldDuesDiscountAmount,
+              oldDuesDiscountAmountWithCurrency = flip PriceAPIEntity driverFee.currency <$> driverFee.oldDuesDiscountAmount,
               specialZoneRideCount = driverFee.specialZoneRideCount,
               totalSpecialZoneCharges = driverFee.specialZoneAmount,
               totalSpecialZoneChargesWithCurrency = flip PriceAPIEntity driverFee.currency driverFee.specialZoneAmount,
@@ -3630,6 +3653,8 @@ data DriverFeeResp = DriverFeeResp
     feeWithoutDiscount :: Maybe HighPrecMoney,
     amountPaidByCoinWithCurrency :: Maybe PriceAPIEntity,
     feeWithoutDiscountWithCurrency :: Maybe PriceAPIEntity,
+    oldDuesDiscountAmount :: Maybe HighPrecMoney,
+    oldDuesDiscountAmountWithCurrency :: Maybe PriceAPIEntity,
     invoiceStatus :: Maybe INV.InvoiceStatus
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
@@ -3656,6 +3681,7 @@ getDownloadInvoiceData (personId, _merchantId, merchantOpCityId) from mbTo = do
             invoiceStatus = mbInvoice <&> (.invoiceStatus),
             amountPaidByCoinWithCurrency = flip PriceAPIEntity currency <$> amountPaidByCoin,
             feeWithoutDiscountWithCurrency = flip PriceAPIEntity currency <$> feeWithoutDiscount,
+            oldDuesDiscountAmountWithCurrency = flip PriceAPIEntity currency <$> oldDuesDiscountAmount,
             ..
           }
 
@@ -4177,6 +4203,7 @@ clearDriverFeeWithCreate (personId, merchantId, opCityId) serviceName (fee', mbC
             stageUpdatedAt = Nothing,
             billNumber = Nothing,
             feeWithoutDiscount = Nothing,
+            oldDuesDiscountAmount = Nothing,
             schedulerTryCount = 0,
             collectedAt = Nothing,
             overlaySent = False,

@@ -113,6 +113,7 @@ mkCancellationPenaltyFee now merchantId merchantOpCityId driverId penaltyAmount 
           billNumber = Nothing,
           schedulerTryCount = 0,
           feeWithoutDiscount = Nothing,
+          oldDuesDiscountAmount = Nothing,
           overlaySent = False,
           amountPaidByCoin = Nothing,
           planId = Nothing,
