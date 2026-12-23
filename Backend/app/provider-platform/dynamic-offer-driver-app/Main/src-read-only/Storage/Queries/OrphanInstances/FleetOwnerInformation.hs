@@ -6,6 +6,8 @@ module Storage.Queries.OrphanInstances.FleetOwnerInformation where
 import qualified Domain.Types.FleetOwnerInformation
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import Kernel.Types.Error
@@ -13,7 +15,6 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Kernel.Utils.JSON
 import qualified Storage.Beam.FleetOwnerInformation as Beam
-import qualified Tools.Encryption
 
 instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformation.FleetOwnerInformation where
   fromTType' (Beam.FleetOwnerInformationT {..}) = do
@@ -22,8 +23,7 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
         Domain.Types.FleetOwnerInformation.FleetOwnerInformation
           { aadhaarBackImageId = aadhaarBackImageId,
             aadhaarFrontImageId = aadhaarFrontImageId,
-            aadhaarNumber = Tools.Encryption.mkEncryptedItem aadhaarNumberEncrypted aadhaarNumberHash,
-            aadhaarNumberDec = aadhaarNumber,
+            aadhaarNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback aadhaarNumberEncrypted aadhaarNumberHash aadhaarNumber,
             address = address,
             addressDocumentType = addressDocumentType,
             addressState = addressState,
@@ -32,11 +32,10 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
             blockReasonFlag = blockReasonFlag,
             blocked = blocked,
             businessLicenseImageId = businessLicenseImageId,
-            businessLicenseNumber = Tools.Encryption.mkEncryptedItem businessLicenseNumberEncrypted businessLicenseNumberHash,
-            businessLicenseNumberDec = businessLicenseNumber,
-            contactEmail = Tools.Encryption.mkEncryptedItem contactEmailEncrypted contactEmailHash,
+            businessLicenseNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback businessLicenseNumberEncrypted businessLicenseNumberHash businessLicenseNumber,
+            contactEmail = EncryptedHashed <$> (Encrypted <$> contactEmailEncrypted) <*> contactEmailHash,
             contactMobileCountryCode = contactMobileCountryCode,
-            contactMobileNumber = Tools.Encryption.mkEncryptedItem contactMobileNumberEncrypted contactMobileNumberHash,
+            contactMobileNumber = EncryptedHashed <$> (Encrypted <$> contactMobileNumberEncrypted) <*> contactMobileNumberHash,
             dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown,
             disabledReasonFlag = disabledReasonFlag,
             docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
@@ -48,8 +47,7 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
             fleetOwnerPersonId = Kernel.Types.Id.Id fleetOwnerPersonId,
             fleetType = fleetType,
             gstImageId = gstImageId,
-            gstNumber = Tools.Encryption.mkEncryptedItem gstNumberEncrypted gstNumberHash,
-            gstNumberDec = gstNumber,
+            gstNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback gstNumberEncrypted gstNumberHash gstNumber,
             initiatedBy = initiatedBy,
             isBlockedForReferralPayout = isBlockedForReferralPayout,
             isBlockedForScheduledPayout = isBlockedForScheduledPayout,
@@ -59,8 +57,7 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
             merchantId = Kernel.Types.Id.Id merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id <$> merchantOperatingCityId,
             panImageId = panImageId,
-            panNumber = Tools.Encryption.mkEncryptedItem panNumberEncrypted panNumberHash,
-            panNumberDec = panNumber,
+            panNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback panNumberEncrypted panNumberHash panNumber,
             paymentPending = paymentPending,
             payoutRegAmountRefunded = payoutRegAmountRefunded,
             payoutRegistrationOrderId = payoutRegistrationOrderId,
@@ -70,7 +67,7 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
             referredByOperatorId = referredByOperatorId,
             registeredAt = registeredAt,
             stripeAddress = stripeAddress >>= Kernel.Utils.JSON.valueToMaybe,
-            stripeIdNumber = Tools.Encryption.mkEncryptedItem stripeIdNumberEncrypted stripeIdNumberHash,
+            stripeIdNumber = EncryptedHashed <$> (Encrypted <$> stripeIdNumberEncrypted) <*> stripeIdNumberHash,
             subscribed = subscribed,
             tdsRate = tdsRate,
             ticketPlaceId = ticketPlaceId,
@@ -84,12 +81,19 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
 
 instance ToTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformation.FleetOwnerInformation where
   toTType' (Domain.Types.FleetOwnerInformation.FleetOwnerInformation {..}) = do
+    let ( aadhaarNumberEncrypted,
+          aadhaarNumberHash,
+          aadhaarNumberPlain
+          ) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback aadhaarNumber
+    let (businessLicenseNumberEncrypted, businessLicenseNumberHash, businessLicenseNumberPlain) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback businessLicenseNumber
+    let (gstNumberEncrypted, gstNumberHash, gstNumberPlain) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback gstNumber
+    let (panNumberEncrypted, panNumberHash, panNumberPlain) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback panNumber
     Beam.FleetOwnerInformationT
       { Beam.aadhaarBackImageId = aadhaarBackImageId,
         Beam.aadhaarFrontImageId = aadhaarFrontImageId,
-        Beam.aadhaarNumberEncrypted = Tools.Encryption.mkFieldEncrypted aadhaarNumber,
-        Beam.aadhaarNumberHash = Tools.Encryption.mkFieldHash aadhaarNumber,
-        Beam.aadhaarNumber = Nothing,
+        Beam.aadhaarNumberEncrypted = aadhaarNumberEncrypted,
+        Beam.aadhaarNumberHash = aadhaarNumberHash,
+        Beam.aadhaarNumber = aadhaarNumberPlain,
         Beam.address = address,
         Beam.addressDocumentType = addressDocumentType,
         Beam.addressState = addressState,
@@ -98,14 +102,14 @@ instance ToTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformation.
         Beam.blockReasonFlag = blockReasonFlag,
         Beam.blocked = blocked,
         Beam.businessLicenseImageId = businessLicenseImageId,
-        Beam.businessLicenseNumberEncrypted = Tools.Encryption.mkFieldEncrypted businessLicenseNumber,
-        Beam.businessLicenseNumberHash = Tools.Encryption.mkFieldHash businessLicenseNumber,
-        Beam.businessLicenseNumber = Nothing,
-        Beam.contactEmailEncrypted = Tools.Encryption.mkFieldEncrypted contactEmail,
-        Beam.contactEmailHash = Tools.Encryption.mkFieldHash contactEmail,
+        Beam.businessLicenseNumberEncrypted = businessLicenseNumberEncrypted,
+        Beam.businessLicenseNumberHash = businessLicenseNumberHash,
+        Beam.businessLicenseNumber = businessLicenseNumberPlain,
+        Beam.contactEmailEncrypted = contactEmail <&> unEncrypted . encrypted,
+        Beam.contactEmailHash = contactEmail <&> hash,
         Beam.contactMobileCountryCode = contactMobileCountryCode,
-        Beam.contactMobileNumberEncrypted = Tools.Encryption.mkFieldEncrypted contactMobileNumber,
-        Beam.contactMobileNumberHash = Tools.Encryption.mkFieldHash contactMobileNumber,
+        Beam.contactMobileNumberEncrypted = contactMobileNumber <&> unEncrypted . encrypted,
+        Beam.contactMobileNumberHash = contactMobileNumber <&> hash,
         Beam.dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown,
         Beam.disabledReasonFlag = disabledReasonFlag,
         Beam.docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
@@ -117,9 +121,9 @@ instance ToTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformation.
         Beam.fleetOwnerPersonId = Kernel.Types.Id.getId fleetOwnerPersonId,
         Beam.fleetType = fleetType,
         Beam.gstImageId = gstImageId,
-        Beam.gstNumberEncrypted = Tools.Encryption.mkFieldEncrypted gstNumber,
-        Beam.gstNumberHash = Tools.Encryption.mkFieldHash gstNumber,
-        Beam.gstNumber = Nothing,
+        Beam.gstNumberEncrypted = gstNumberEncrypted,
+        Beam.gstNumberHash = gstNumberHash,
+        Beam.gstNumber = gstNumberPlain,
         Beam.initiatedBy = initiatedBy,
         Beam.isBlockedForReferralPayout = isBlockedForReferralPayout,
         Beam.isBlockedForScheduledPayout = isBlockedForScheduledPayout,
@@ -129,9 +133,9 @@ instance ToTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformation.
         Beam.merchantId = Kernel.Types.Id.getId merchantId,
         Beam.merchantOperatingCityId = Kernel.Types.Id.getId <$> merchantOperatingCityId,
         Beam.panImageId = panImageId,
-        Beam.panNumberEncrypted = Tools.Encryption.mkFieldEncrypted panNumber,
-        Beam.panNumberHash = Tools.Encryption.mkFieldHash panNumber,
-        Beam.panNumber = Nothing,
+        Beam.panNumberEncrypted = panNumberEncrypted,
+        Beam.panNumberHash = panNumberHash,
+        Beam.panNumber = panNumberPlain,
         Beam.paymentPending = paymentPending,
         Beam.payoutRegAmountRefunded = payoutRegAmountRefunded,
         Beam.payoutRegistrationOrderId = payoutRegistrationOrderId,
@@ -141,8 +145,8 @@ instance ToTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformation.
         Beam.referredByOperatorId = referredByOperatorId,
         Beam.registeredAt = registeredAt,
         Beam.stripeAddress = Kernel.Prelude.fmap toJSON stripeAddress,
-        Beam.stripeIdNumberEncrypted = Tools.Encryption.mkFieldEncrypted stripeIdNumber,
-        Beam.stripeIdNumberHash = Tools.Encryption.mkFieldHash stripeIdNumber,
+        Beam.stripeIdNumberEncrypted = stripeIdNumber <&> unEncrypted . encrypted,
+        Beam.stripeIdNumberHash = stripeIdNumber <&> hash,
         Beam.subscribed = subscribed,
         Beam.tdsRate = tdsRate,
         Beam.ticketPlaceId = ticketPlaceId,

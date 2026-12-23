@@ -72,6 +72,7 @@ import qualified Storage.Queries.IdfyVerification as IVQuery
 import qualified Storage.Queries.Image as ImageQuery
 import qualified Storage.Queries.Person as Person
 import qualified Tools.Auth.DashboardUser as DashboardUser
+import qualified Tools.Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Utils
@@ -163,7 +164,7 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
 
         case person.role of
           role | DCommon.checkFleetOwnerRole role -> do
-            gstin <- encrypt req.gstin
+            gstin <- Tools.Encryption.encryptWithFallback req.gstin
             QFOI.updateGstImage (Just gstin) (Just req.imageId) person.id
             -- GST upload is the first business-fleet signal; promote so later role-gated checks are correct (register API resets if individual).
             when promoteToBusinessFleet $ do
@@ -338,7 +339,7 @@ onVerifyGst verificationReq output serviceName = do
 onVerifyGstHandler :: Person.Person -> Id Image.Image -> Maybe (Id Image.Image) -> VT.GstVerificationResponse -> Flow ()
 onVerifyGstHandler person imageId1 imageId2 output = do
   logDebug $ "onVerifyGstHandler: " <> show output
-  mEncryptedGstinNumber <- encrypt `mapM` output.gstin
+  mEncryptedGstinNumber <- Tools.Encryption.encryptWithFallback `mapM` output.gstin
   let isActive = output.gstinStatus == Just "Active"
       isFleet = DCommon.checkFleetOwnerRole person.role
       mbLegalName = (\t -> if T.strip t == "" then Nothing else Just t) =<< output.legalName

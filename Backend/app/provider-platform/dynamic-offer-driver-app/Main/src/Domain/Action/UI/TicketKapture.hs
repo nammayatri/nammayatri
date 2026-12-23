@@ -25,7 +25,7 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import Storage.Beam.IssueManagement ()
 import qualified Storage.Queries.Person as QPerson
-import Tools.Encryption (decryptWithDefault)
+import Tools.Encryption (decrypt)
 import Tools.Ticket
 
 postKaptureCustomerLogin ::
@@ -42,7 +42,7 @@ postKaptureCustomerLogin (personId, _, _) ticketType = do
         >>= fromMaybeM (PersonNotFound personId.getId)
 
   mobileNumber <-
-    decryptWithDefault person.mobileNumber Nothing
+    mapM decrypt person.mobileNumber
       >>= fromMaybeM (PersonFieldNotPresent "mobileNumber")
 
   let email = fromMaybe "" person.email

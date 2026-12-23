@@ -17,7 +17,6 @@ import qualified Domain.Types.ServiceTierType as DVST
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (find, foldl, foldl', id, map, null)
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import qualified Kernel.External.Maps.Types as Maps
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -37,7 +36,6 @@ import qualified Storage.Queries.DriverBlockTransactions as QDBT
 import Storage.Queries.OrphanInstances.DriverInformation ()
 import Storage.Queries.OrphanInstances.FleetDriverAssociation ()
 import Storage.Queries.OrphanInstances.Person ()
-import qualified Tools.Encryption as Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -634,26 +632,6 @@ updateServicesEnabled driverIds services = do
     ]
     [Se.Is BeamDI.driverId (Se.In driverIds)]
 
-updateAadhaarNumber :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe (EncryptedHashed Text) -> Id Person.Driver -> m ()
-updateAadhaarNumber aadhaarNumber driverId = do
-  now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set BeamDI.aadhaarNumberEncrypted (Encryption.mkFieldEncrypted aadhaarNumber),
-      Se.Set BeamDI.aadhaarNumberHash (Encryption.mkFieldHash aadhaarNumber),
-      Se.Set BeamDI.updatedAt now
-    ]
-    [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
-
-updatePanNumber :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe (EncryptedHashed Text) -> Id Person.Driver -> m ()
-updatePanNumber panNumber driverId = do
-  now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set BeamDI.panNumberEncrypted (Encryption.mkFieldEncrypted panNumber),
-      Se.Set BeamDI.panNumberHash (Encryption.mkFieldHash panNumber),
-      Se.Set BeamDI.updatedAt now
-    ]
-    [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
-
 updateApproved :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Bool -> Id Person.Driver -> m ()
 updateApproved approved driverId = do
   now <- getCurrentTime
@@ -696,16 +674,6 @@ stampFirstVerifiedAtIfNull driverId = do
           Se.Is BeamDI.firstVerifiedAt $ Se.Eq Nothing
         ]
     ]
-
-updateDlNumber :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe (EncryptedHashed Text) -> Id Person.Driver -> m ()
-updateDlNumber dlNumber driverId = do
-  now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set BeamDI.dlNumberEncrypted (Encryption.mkFieldEncrypted dlNumber),
-      Se.Set BeamDI.dlNumberHash (Encryption.mkFieldHash dlNumber),
-      Se.Set BeamDI.updatedAt now
-    ]
-    [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
 
 updateOnlineDurationRefreshedAt :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person.Driver -> UTCTime -> m ()
 updateOnlineDurationRefreshedAt (Id driverId) onlineDurationRefreshedAt = do

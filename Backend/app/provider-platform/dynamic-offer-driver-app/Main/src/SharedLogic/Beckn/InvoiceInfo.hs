@@ -37,7 +37,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
-import Tools.Encryption (decryptWithDefault)
+import Tools.Encryption (decryptWithFallback)
 import qualified Tools.Fields as Fields
 
 data BPPInvoiceInfo = BPPInvoiceInfo
@@ -77,7 +77,7 @@ resolveBPPInvoiceInfoFor merchant booking mbDriver = do
       mbFleetOwnerInfo <- maybe (pure Nothing) (QFOI.findByPrimaryKey . Id . (.fleetOwnerId)) =<< QFDA.findByDriverId driver.id True
       pure $ mfilter (\fleetInfo -> QFDA.companyOwnershipOfFleet (Just fleetInfo) /= DFO.DriverOwned) mbFleetOwnerInfo
     Nothing -> pure Nothing
-  mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))
+  mbFleetGstin <- mapM decryptWithFallback (mbFleetInfo >>= (.gstNumber))
   pure $ case mbFleetInfo of
     Just fleetInfo ->
       BPPInvoiceInfo

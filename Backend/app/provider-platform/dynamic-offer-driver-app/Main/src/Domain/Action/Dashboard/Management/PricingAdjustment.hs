@@ -71,6 +71,7 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.FareAdjustment as QFA
 import qualified Storage.Queries.FareAlertSubscription as QFAS
 import qualified Storage.Queries.FareProductExtra as QFareProductExtra
+import qualified Tools.Encryption
 import qualified Tools.Fields as Fields
 
 resolveCity :: ShortId DM.Merchant -> Context.City -> Flow (DM.Merchant, DMOC.MerchantOperatingCity)
@@ -408,7 +409,10 @@ sendAdjustmentAlert :: DMOC.MerchantOperatingCity -> DFA.FareAdjustment -> DFA.F
 sendAdjustmentAlert merchantOpCity adjustment newStatus =
   fork "fare adjustment alert email" $ do
     subscriptions <- QFAS.findAllByMerchantOperatingCityId merchantOpCity.id
-    let recipients = [s.email | s <- subscriptions, s.alertType == DFAS.ADJUSTMENTS]
+    recipients <-
+      mapM
+        (Tools.Encryption.decryptWithFallback . (.email))
+        [s | s <- subscriptions, s.alertType == DFAS.ADJUSTMENTS]
     if null recipients
       then logInfo $ "fare adjustment " <> adjustment.id.getId <> " -> " <> show newStatus <> " but no ADJUSTMENTS subscribers in " <> show merchantOpCity.city
       else do
