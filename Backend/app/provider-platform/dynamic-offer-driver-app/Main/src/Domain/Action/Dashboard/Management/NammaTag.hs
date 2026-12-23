@@ -159,6 +159,7 @@ import qualified SharedLogic.BehaviourManagement.LowRating as BLowRating
 import qualified SharedLogic.BehaviourManagement.Packs as BPacks
 import qualified SharedLogic.BehaviourManagement.Visibility as BehaviorVisibility
 import SharedLogic.CancellationFault (FaultVerdict, FaultVerdictData)
+import SharedLogic.DriverOnboarding.DocConfigs (rejectTakeoverPhotoConfig)
 import SharedLogic.DriverPool.Config (Config (..))
 import SharedLogic.DriverPool.Types
 import SharedLogic.DynamicPricing
@@ -600,9 +601,15 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DMSUC.MerchantServiceUsageConfig)) req logicData
     LYT.DRIVER_CONFIG LYT.DocumentVerificationConfig -> do
       defaultConfig <- fromMaybeM (InvalidRequest "DocumentVerificationConfig config not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DDVC.DocumentVerificationConfig))
+      -- A rule can change a row's documentType: refuse one that turns any row of the city into an RC takeover
+      -- photo config, the same as create does.
+      cityErrors <- documentVerificationConfigPatchErrors merchantOpCityId defaultConfig req.rules
+      when (fromMaybe False req.shouldUpdateRule && not (null cityErrors)) $
+        throwError $ InvalidRequest (Text.intercalate "; " cityErrors)
       let configWrap = LYT.Config defaultConfig Nothing 1
       logicData :: (LYT.Config DDVC.DocumentVerificationConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
-      YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DDVC.DocumentVerificationConfig)) req logicData
+      verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DDVC.DocumentVerificationConfig)) req logicData
+      pure (verified :: LYT.AppDynamicLogicResp) {AppDynamicLogicResp.errors = verified.errors <> map Text.unpack cityErrors}
     LYT.DRIVER_CONFIG LYT.GoHomeConfig -> do
       defaultConfig <- fromMaybeM (InvalidRequest "GoHomeConfig config not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DGHC.GoHomeConfig))
       let configWrap = LYT.Config defaultConfig Nothing 1
@@ -1355,6 +1362,7 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       invalidateConfigInMem LYT.MerchantServiceUsageConfigDriver
     LYT.DocumentVerificationConfig -> do
       cfg :: DDVC.DocumentVerificationConfig <- parseConfigData (withDefaultRole req.configData)
+      rejectTakeoverPhotoConfig cfg.documentType
       when (cfg.role /= DP.DRIVER && not (DFO.isFleetOnboardingType cfg.onboardingType)) $
         throwError $ InvalidRequest "A non-DRIVER role needs a FleetOnboarding onboardingType"
       when (cfg.role /= DP.DRIVER && cfg.vehicleCategory /= DVehCat.CAR) $
@@ -1414,6 +1422,7 @@ postNammaTagConfigPilotCreateRow _merchantShortId _opCity configType req = do
       invalidateConfigInMem LYT.ScheduledPayoutConfig
     LYT.FleetOwnerDocumentVerificationConfig -> do
       cfg :: DFODVC.FleetOwnerDocumentVerificationConfig <- parseConfigData req.configData
+      rejectTakeoverPhotoConfig cfg.documentType
       whenM (fleetConfigsLiveInDvc cfg.merchantOperatingCityId) $
         throwError $ InvalidRequest "Fleet document configs of this city are in DocumentVerificationConfig; create the row there with its role."
       SQFODVC.create cfg
@@ -1468,6 +1477,22 @@ patchRideFeedbackCity merchantOpCityId rules = do
       A.Success (cfg :: LYT.Config DRFCfg.RideFeedbackConfig) -> Right cfg.config
       A.Error err -> Left (row.questionKey <> ": " <> Text.pack err)
   pure (rows, case partitionEithers patched of ([], ok) -> Right ok; (errs, _) -> Left errs)
+
+-- | The rows of a city that become an RC takeover photo config once @rules@ are applied on top of the base
+--   patch. With no stored rows, the default row is checked.
+documentVerificationConfigPatchErrors :: Id DMOC.MerchantOperatingCity -> DDVC.DocumentVerificationConfig -> [A.Value] -> Environment.Flow [Text]
+documentVerificationConfigPatchErrors merchantOpCityId defaultConfig rules = do
+  stored <- SQDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId
+  let rows = if null stored then [defaultConfig] else stored
+      domain = LYT.DRIVER_CONFIG LYT.DocumentVerificationConfig
+  mbBase <- CADLR.findBaseRolloutByMerchantOpCityAndDomain (cast merchantOpCityId) domain
+  baseLogics <- maybe (pure []) (\base -> map (.logic) <$> CADLE.findByDomainAndVersion domain base.version) mbBase
+  fmap concat . forM (zip [0 ..] rows) $ \(identifier, row) -> do
+    resp <- LYTU.runLogics (baseLogics <> rules) (LYT.Config row Nothing identifier)
+    pure $ case A.fromJSON resp.result of
+      A.Success (cfg :: LYT.Config DDVC.DocumentVerificationConfig)
+        | cfg.config.documentType == DDVC.RCTakeoverPhoto -> [show row.documentType <> ": RCTakeoverPhoto is not an onboarding document and can't have a config"]
+      _ -> []
 
 -- | What is wrong with each of a city's ride edit charge rows once @rules@ are applied on top of the base patch.
 rideEditChargePatchErrors :: Id DMOC.MerchantOperatingCity -> [A.Value] -> Environment.Flow [Text]

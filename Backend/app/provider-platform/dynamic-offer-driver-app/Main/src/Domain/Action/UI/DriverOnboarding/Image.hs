@@ -389,6 +389,8 @@ validateImageHandler ::
   ImageValidateRequest ->
   Flow ImageValidateResponse
 validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merchantOpCityId) req@ImageValidateRequest {..} = do
+  -- Written only by the RC takeover photo check, with its own verdict (SharedLogic.RCTakeoverVerification).
+  when (imageType == DVC.RCTakeoverPhoto) $ throwError (InvalidRequest "RCTakeoverPhoto can't be uploaded as a document")
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let merchantId = person.merchantId
   docConfigs <- case mbDocConfigs of
