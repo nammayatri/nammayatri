@@ -215,6 +215,7 @@ data DocumentType
   | ChallanStatus
   | ApplicantAadhaar
   | DriverAadhaar
+  | RCTakeoverPhoto
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 

@@ -803,6 +803,7 @@ mapDocumentType Common.SpeedLimiter = DVC.SpeedLimiter
 mapDocumentType Common.ChallanStatus = DVC.ChallanStatus
 mapDocumentType Common.ApplicantAadhaar = DVC.ApplicantAadhaar
 mapDocumentType Common.DriverAadhaar = DVC.DriverAadhaar
+mapDocumentType Common.RCTakeoverPhoto = DVC.RCTakeoverPhoto
 
 postDriverRegistrationDocumentUpload :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Common.UploadDocumentReq -> Flow Common.UploadDocumentResp
 postDriverRegistrationDocumentUpload merchantShortId opCity driverId_ req = do
@@ -1631,6 +1632,7 @@ approveAndUpdateRC req merchantId merchantOpCityId = do
                       DRCA.associatedTill = convertTextToUTC (Just "2099-12-12"),
                       DRCA.errorMessage = Nothing,
                       DRCA.takeoverVerifyResponse = Nothing,
+                      DRCA.takeoverVerifyStatus = Nothing,
                       DRCA.consent = True,
                       DRCA.consentTimestamp = now,
                       DRCA.isRcActive = True,
@@ -2794,6 +2796,10 @@ handleApproveRequest approveReq merchantId merchantOperatingCityId =
 -- so the caller receives an error response. withTryCatch ensures the error is logged.
 doApproveWithRevert :: [Id Common.Image] -> Flow () -> Flow ()
 doApproveWithRevert imageIds action = do
+  -- Refused before any write, so neither the approval nor this revert can change an RC takeover photo.
+  unless (null imageIds) $ do
+    images <- QImage.findImagesByIds (map (Id . (.getId)) imageIds)
+    when (Kernel.Prelude.any ((== DVC.RCTakeoverPhoto) . (.imageType)) images) $ throwError takeoverPhotoNotReviewable
   result <- withTryCatch "handleApproveRequest" action
   case result of
     Right () -> pure ()
@@ -2802,6 +2808,10 @@ doApproveWithRevert imageIds action = do
         QImage.updateVerificationStatusByIds (Just INVALID) (map (Id . (.getId)) imageIds)
         void $ withTryCatch "doApproveWithRevert:dropImagesProcessingAccess" $ dropImagesProcessingAccess (map (Id . (.getId)) imageIds)
       throwM err
+
+-- | RC takeover photos record which photo a takeover was approved on: Grid decides them, not a document reviewer.
+takeoverPhotoNotReviewable :: GenericError
+takeoverPhotoNotReviewable = InvalidRequest "An RC takeover photo is not a document and can't be approved or rejected"
 
 handleRejectRequest :: Common.RejectDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
 handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
@@ -2813,6 +2823,7 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
       image <- QImage.findById imageId >>= fromMaybeM (ImageNotFound imageId.getId)
       -- DL/RC status lives on the row: the document counts as rejected only if the row is left without an approved version.
       documentRejected <- case image.imageType of
+        DVC.RCTakeoverPhoto -> throwError takeoverPhotoNotReviewable
         DVC.DriverLicense -> rejectDriverLicenseImage image reason
         DVC.VehicleRegistrationCertificate -> rejectRcImage image reason
         _ -> True <$ rejectImageDocument imageRejectReq image

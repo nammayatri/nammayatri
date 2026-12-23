@@ -5,6 +5,8 @@ module Storage.Queries.ImageExtra
     findAllByEntityId,
     getPersonEntityId,
     findRecentByRcId,
+    findDocumentsByRcId,
+    deleteDocumentsByPersonId,
     getRcImagesInfoFromEntityImagesInfo,
     findAllByPersonId,
     findRecentByPersonIdAndImageType,
@@ -30,6 +32,7 @@ where
 
 import qualified Data.List as DL
 import qualified Data.Time as DT
+import Database.Beam.Postgres (Postgres)
 import Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Merchant as DM
@@ -65,13 +68,20 @@ findAllByEntityId ::
 findAllByEntityId transporterConfig (PersonEntity person) = findAllByPersonId transporterConfig person.id
 findAllByEntityId transporterConfig (VehicleRCEntity rc) = findRecentByRcId transporterConfig rc.id
 
+-- | RC takeover photos are evidence, not onboarding documents: left out of the reads capped by
+--   onboardingDocsCountLimit, so repeated photo checks can't push real documents out.
+notTakeoverPhoto :: Se.Clause Postgres BeamI.ImageT
+notTakeoverPhoto = Se.Is BeamI.imageType $ Se.Not $ Se.Eq RCTakeoverPhoto
+
 findAllByPersonId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DTC.TransporterConfig -> Id Person -> m [DImage.Image]
 findAllByPersonId transporterConfig personId = do
   let onboardingDocsCountLimit = fromMaybe 50 transporterConfig.onboardingDocsCountLimit
   images <-
     findAllWithOptionsKV
       [ Se.And
-          [Se.Is BeamI.personId $ Se.Eq $ getId personId]
+          [ Se.Is BeamI.personId $ Se.Eq $ getId personId,
+            notTakeoverPhoto
+          ]
       ]
       (Se.Desc BeamI.createdAt)
       (Just onboardingDocsCountLimit)
@@ -81,13 +91,23 @@ findAllByPersonId transporterConfig personId = do
     logWarning $ "Onboarding docs count limit reached. Some docs probably would be skipped: driverId: " <> show personId <> "; count: " <> show imagesCount
   pure images
 
+-- | An RC's document images: 'findAllByRcId' without RC takeover photos.
+findDocumentsByRcId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DReg.VehicleRegistrationCertificate -> m [DImage.Image]
+findDocumentsByRcId rcId = findAllWithKV [Se.And [Se.Is BeamI.rcId $ Se.Eq $ Just rcId.getId, notTakeoverPhoto]]
+
+-- | A person's document images: 'deleteByPersonId' without RC takeover photos, which record which photo a
+--   takeover was approved on.
+deleteDocumentsByPersonId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m ()
+deleteDocumentsByPersonId personId = deleteWithKV [Se.And [Se.Is BeamI.personId $ Se.Eq personId.getId, notTakeoverPhoto]]
+
 findRecentByRcId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DTC.TransporterConfig -> Id DReg.VehicleRegistrationCertificate -> m [DImage.Image]
 findRecentByRcId transporterConfig rcId = do
   let onboardingDocsCountLimit = fromMaybe 50 transporterConfig.onboardingDocsCountLimit
   images <-
     findAllWithOptionsKV
       [ Se.And
-          [ Se.Is BeamI.rcId $ Se.Eq $ Just rcId.getId
+          [ Se.Is BeamI.rcId $ Se.Eq $ Just rcId.getId,
+            notTakeoverPhoto
           ]
       ]
       (Se.Desc BeamI.createdAt)
@@ -381,5 +401,6 @@ getRcImagesInfoFromEntityImagesInfo entityImagesInfo rcId documentTypes = do
       rcImages <- findRecentByRcIdAndImageTypes entityImagesInfo.transporterConfig rcId documentTypes
       pure $ RcImagesInfo {rcId, rcImages, documentTypes}
 
+-- | An RC's document images. RC takeover photos are kept: they record which photo a takeover was approved on.
 deleteByRcId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DReg.VehicleRegistrationCertificate -> m ()
-deleteByRcId rcId = deleteWithKV [Se.Is BeamI.rcId $ Se.Eq (Just rcId.getId)]
+deleteByRcId rcId = deleteWithKV [Se.And [Se.Is BeamI.rcId $ Se.Eq (Just rcId.getId), notTakeoverPhoto]]
