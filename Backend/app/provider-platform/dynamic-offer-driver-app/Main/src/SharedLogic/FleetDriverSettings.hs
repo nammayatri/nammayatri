@@ -13,6 +13,7 @@ module SharedLogic.FleetDriverSettings
     reconcileAutoAssignAfterMgSync,
     onCampaignMembershipCleared,
     getDriverFleetAutoAssignConfig,
+    autoAssignConfigInHours,
   )
 where
 
@@ -40,6 +41,7 @@ import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
 import Storage.Beam.IncentiveJourney ()
@@ -87,6 +89,20 @@ getDriverFleetAutoAssignConfig driverId merchantOpCityId = do
     MgCampaign.CampaignMember {snapshot} -> pure $ MgCampaign.mgAutoAssignConfigFromSnapshot snapshot
     MgCampaign.UseNoCampaign ->
       QFDA.findByDriverId driverId True >>= maybe (pure Nothing) (\assoc -> QFDA.getFleetAutoAssignConfig assoc.fleetOwnerId merchantOpCityId)
+
+-- | 'getDriverFleetAutoAssignConfig' for locking the driver's auto-accept switch, from a driver already read: a
+-- campaign's config holds only inside its auto-assign hours, as its CampaignAutoAssign row does.
+autoAssignConfigInHours ::
+  (DPLocks.LockFlow m r, BeamFlow m r, EsqDBReplicaFlow m r) =>
+  Id MerchantOperatingCity ->
+  Person ->
+  m (Maybe DFC.AutoAssignConfig)
+autoAssignConfigInHours merchantOpCityId driver =
+  MgCampaign.resolveMgPerkSourceForPerson merchantOpCityId (Just driver) >>= \case
+    -- Not the merged perk source: it can carry the config of a campaign outside its auto-assign hours.
+    MgCampaign.CampaignMember {} -> DPLocks.campaignAutoAssignConfig merchantOpCityId driver
+    MgCampaign.UseNoCampaign ->
+      QFDA.findByDriverId driver.id True >>= maybe (pure Nothing) (\assoc -> QFDA.getFleetAutoAssignConfig assoc.fleetOwnerId merchantOpCityId)
 
 -- | Applies the driver's fleet settings to the driver and this vehicle, one after another on the same tags: auto-assign
 -- on the vehicle's auto-accept tiers when the fleet has it on by default (or 'forceAutoAssign', the fleet's per-driver

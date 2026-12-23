@@ -4,7 +4,7 @@ imports:
   PreferencePolicy: Domain.Types.DriverPreferencePolicy
 
 # A single driver-preference lock contributed by one "locker" (a fleet or a campaign; a campaign's auto-assign
-# lock can be its own CampaignAutoAssign row).
+# lock is its own CampaignAutoAssign row, applied in its auto-assign hours).
 # Resolution for a driver fetches all rows whose lockerId matches one of the driver's
 # fleet/campaign memberships, keeps the window-active ones, and merges them by `priority`
 # (highest wins per preference). Replaces the old embedded FleetConfig.preferencePolicy and
