@@ -27,7 +27,7 @@ createMany = traverse_ create
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> m (Maybe Domain.Types.TicketService.TicketService)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPlacesIdAndService :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> (Kernel.Prelude.Text -> m (Maybe Domain.Types.TicketService.TicketService))
+findByPlacesIdAndService :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> Kernel.Prelude.Text -> m (Maybe Domain.Types.TicketService.TicketService)
 findByPlacesIdAndService placesId service = do findOneWithKV [Se.And [Se.Is Beam.placesId $ Se.Eq placesId, Se.Is Beam.service $ Se.Eq service]]
 
 getTicketServicesByPlaceId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m [Domain.Types.TicketService.TicketService]
@@ -36,7 +36,8 @@ getTicketServicesByPlaceId placesId = do findAllWithKV [Se.Is Beam.placesId $ Se
 getTicketServicesByPlaceIdAndSubPlaceId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace) -> m [Domain.Types.TicketService.TicketService])
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace) ->
+  m [Domain.Types.TicketService.TicketService]
 getTicketServicesByPlaceIdAndSubPlaceId placesId subPlaceId = do findAllWithKV [Se.And [Se.Is Beam.placesId $ Se.Eq placesId, Se.Is Beam.subPlaceId $ Se.Eq (Kernel.Types.Id.getId <$> subPlaceId)]]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> m (Maybe Domain.Types.TicketService.TicketService)
@@ -50,6 +51,7 @@ updateByPrimaryKey (Domain.Types.TicketService.TicketService {..}) = do
       Se.Set Beam.allowFutureBooking allowFutureBooking,
       Se.Set Beam.bookingMode (Kernel.Prelude.Just bookingMode),
       Se.Set Beam.businessHours (Kernel.Types.Id.getId <$> businessHours),
+      Se.Set Beam.code code,
       Se.Set Beam.expiry expiry,
       Se.Set Beam.geomGeoJson geomGeoJson,
       Se.Set Beam.isClosed (Kernel.Prelude.Just isClosed),
