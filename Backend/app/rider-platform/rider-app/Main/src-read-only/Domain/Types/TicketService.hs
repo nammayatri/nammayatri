@@ -19,6 +19,7 @@ data TicketService = TicketService
     allowFutureBooking :: Kernel.Prelude.Bool,
     bookingMode :: Domain.Types.TicketService.BookingMode,
     businessHours :: [Kernel.Types.Id.Id Domain.Types.BusinessHour.BusinessHour],
+    code :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     expiry :: Domain.Types.TicketService.ExpiryType,
     geomGeoJson :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService,
@@ -59,6 +60,6 @@ data ExpiryType
 
 data OperationalDate = OperationalDate {eneDate :: Data.Time.Day, startDate :: Data.Time.Day} deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq, Ord)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BookingMode)
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''BookingMode))
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ExpiryType)
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''ExpiryType))

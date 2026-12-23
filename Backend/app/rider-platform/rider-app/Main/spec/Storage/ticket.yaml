@@ -203,6 +203,7 @@ TicketService:
     lon: Maybe Double
     geomGeoJson: Maybe Text
     vendorId: Maybe Text # the parking vendor whose own site books this zone; null when booked in the app
+    code: Maybe Text # parking: the 4-digit zone number shown on the sign and map pin; unique per merchant operating city
   types:
     BookingMode:
       enum: "DayVisit,TimeWindow"
