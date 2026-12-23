@@ -59,6 +59,7 @@ import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DRegist
 import qualified Domain.Types.FleetOwnership as DFO
 import qualified "lib-dashboard" Domain.Types.LoginDevice as DLD
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
+import qualified "lib-dashboard" Domain.Types.MerchantAccess as DAccessFields
 import qualified Domain.Types.MerchantPair as Fields
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "lib-dashboard" Domain.Types.Person.Type as DDashboardPersonE (PersonE (..))
@@ -153,10 +154,12 @@ dashboardPersonIdByMobile mobileNumber mobileCountryCode =
 
 -- | 'dashboardPersonIdByMobile' for the fleet login. The app server reuses this id for the fleet owner, so a
 -- number held by a dashboard user who is neither fleet owner nor operator (an admin, say) is refused.
-fleetLoginDashboardPersonId :: RegistrationFlow m r => Text -> Text -> m (Maybe Text)
-fleetLoginDashboardPersonId mobileNumber mobileCountryCode = runInDashboardDb $ do
+fleetLoginDashboardPersonId :: RegistrationFlow m r => Text -> Text -> Text -> m (Maybe Text)
+fleetLoginDashboardPersonId merchantShortId mobileNumber mobileCountryCode = runInDashboardDb $ do
   mbPerson <- QDashboardPerson.findByMobileNumber mobileNumber mobileCountryCode
-  whenJust mbPerson assertFleetLoginRole
+  whenJust mbPerson $ \person -> do
+    assertFleetLoginRole person
+    assertFleetLoginMerchant merchantShortId person
   pure $ (.id.getId) <$> mbPerson
 
 -- | Resolve a dashboard person's access type, falling back to their role row
@@ -173,6 +176,14 @@ assertFleetLoginAccessType accessType =
 
 assertFleetLoginRole :: BeamFlow m r => DDashboardPerson.Person -> m ()
 assertFleetLoginRole person = resolveDashboardAccessType person >>= assertFleetLoginAccessType
+
+-- | A phone number has one dashboard person across all merchants, so a number registered with another merchant
+-- has no access to this one and every request after its login would be denied.
+assertFleetLoginMerchant :: BeamFlow m r => Text -> DDashboardPerson.Person -> m ()
+assertFleetLoginMerchant merchantShortId person = do
+  merchantAccess <- QDashboardAccess.findAllMerchantAccessByPersonId person.id
+  unless (any ((== merchantShortId) . (.merchantShortId.getShortId)) merchantAccess) $
+    throwError (InvalidRequest "A user with this mobile number already belongs to another merchant.")
 
 -- | Create the dashboard-side fleet owner, mirroring
 -- @createFleetOwnerDashboardOnly@ as provider-dashboard called it after the
