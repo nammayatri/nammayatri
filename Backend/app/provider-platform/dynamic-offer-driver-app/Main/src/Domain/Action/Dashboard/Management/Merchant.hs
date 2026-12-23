@@ -430,6 +430,8 @@ mkMerchantCommonConfigRes cityCurrency tc@DTC.TransporterConfig {..} = do
       manualTollChargeConfig = mkManualTollChargeConfigItem <$> manualTollChargeConfig,
       rideEvidenceConfig = mkRideEvidenceConfigItem <$> rideEvidenceConfig,
       currency = Just cityCurrency,
+      timeDiffFromUtc = Just timeDiffFromUtc,
+      enableFleetOperatorDashboardAnalytics = Just analyticsConfig.enableFleetOperatorDashboardAnalytics,
       ..
     }
 
