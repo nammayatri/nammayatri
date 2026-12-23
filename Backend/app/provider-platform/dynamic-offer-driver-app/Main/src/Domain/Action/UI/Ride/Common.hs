@@ -914,7 +914,8 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
 
     mbRideEarningsVal <- case mfilter (const (not (isCancelled && cancelledRideAmount == 0))) mbEarningsLabels of
       Just earningsLabels -> do
-        Just <$> buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
+        earnings <- buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
+        pure . Just $ if showGrossFares then RideEarnings {fareBreakup = filter ((/= Deduction) . (._type)) earnings.fareBreakup, footnotes = earnings.footnotes} else earnings
       Nothing -> pure Nothing
     tierName <- translatedTierName (Just language) booking
     offerRedemptionMessage <- fixedPriceOfferMessage language booking ride
