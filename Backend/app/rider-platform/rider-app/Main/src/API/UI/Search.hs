@@ -348,7 +348,7 @@ maxConcurrentRouteBuilds :: Int
 maxConcurrentRouteBuilds = 4
 
 maxConcurrentJourneysFirstRouteBuilds :: Int
-maxConcurrentJourneysFirstRouteBuilds = 16
+maxConcurrentJourneysFirstRouteBuilds = 4
 
 isPTSearchReq :: DSearch.SearchReq -> Bool
 isPTSearchReq = \case
