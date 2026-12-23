@@ -435,7 +435,7 @@ getAvailableBusServiceTiers integratedBPPConfig merchantId merchantOperatingCity
 getBusServiceTiersForLeg ::
   (EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, MonadFlow m, CacheFlow m r, Hedis.HedisLTSFlowEnv r, HasKafkaProducer r, HasShortDurationRetryCfg r c) =>
   DJourneyLeg.JourneyLeg ->
-  m (Maybe [Spec.ServiceTierType])
+  m (Maybe [Spec.ServiceTierType], [RD.AvailableRoutesByTier])
 getBusServiceTiersForLeg journeyLeg =
   case (listToMaybe journeyLeg.routeDetails, listToMaybe (reverse journeyLeg.routeDetails)) of
     (Just firstRouteDetail, Just lastRouteDetail) ->
@@ -444,17 +444,17 @@ getBusServiceTiersForLeg journeyLeg =
           now <- getCurrentTime
           let routeCodes = mapMaybe (fmap gtfsIdtoDomainCode . (.routeGtfsId)) journeyLeg.routeDetails
           withTryCatch "getBusServiceTiersForLeg" (lookupServiceTiers startStationCode endStationCode routeCodes (fromMaybe now journeyLeg.fromArrivalTime)) >>= \case
-            Right serviceTiers@(_ : _) -> pure (Just serviceTiers)
-            Right [] -> pure Nothing
+            Right (serviceTiers@(_ : _), possibleRoutes) -> pure (Just serviceTiers, possibleRoutes)
+            Right ([], possibleRoutes) -> pure (Nothing, possibleRoutes)
             Left err -> do
               logError $ "Bus service tiers unavailable for journey leg " <> journeyLeg.id.getId <> ": " <> show err
-              pure Nothing
-        _ -> pure Nothing
-    _ -> pure Nothing
+              pure (Nothing, [])
+        _ -> pure (Nothing, [])
+    _ -> pure (Nothing, [])
   where
     lookupServiceTiers startStationCode endStationCode routeCodes arrivalTime = do
       integratedBPPConfig <- SIBC.findIntegratedBPPConfigFromAgency (journeyLeg.agency >>= (.gtfsId)) journeyLeg.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
-      fst <$> getAvailableBusServiceTiers integratedBPPConfig journeyLeg.merchantId journeyLeg.merchantOperatingCityId startStationCode endStationCode routeCodes arrivalTime
+      getAvailableBusServiceTiers integratedBPPConfig journeyLeg.merchantId journeyLeg.merchantOperatingCityId startStationCode endStationCode routeCodes arrivalTime
 
 getInfo :: (ServiceFlow m r, HasShortDurationRetryCfg r c, Hedis.HedisLTSFlowEnv r, HasField "cloudType" r (Maybe CloudType)) => Id FRFSSearch -> DJourneyLeg.JourneyLeg -> [DJourneyLeg.JourneyLeg] -> Maybe [FRFSPassOverride.PassCandidate] -> m (Maybe JT.LegInfo)
 getInfo searchId journeyLeg journeyLegs mbPassCandidates = do
