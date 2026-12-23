@@ -1183,7 +1183,7 @@
       "name": "Cleanup: Disable CJM (Dashboard)",
       "request": {
         "description": "Disables the CohortJourneyMapping so it does not affect other tests.",
-        "method": "POST",
+        "method": "PUT",
         "header": [
           {
             "key": "Content-Type",
