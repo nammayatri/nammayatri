@@ -61,6 +61,8 @@ module SharedLogic.MessageBuilder
     buildDocumentExpiryReminderMessage,
     BuildSOSAlertMessageReq (..),
     buildSOSAlertMessage,
+    BuildAddedAsEmergencyContactMessageReq (..),
+    buildAddedAsEmergencyContactMessage,
   )
 where
 
@@ -300,6 +302,24 @@ buildSOSAlertMessage merchantOperatingCityId req = do
     QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOperatingCityId messageKey Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show messageKey))
   buildSendSmsReq merchantMessage smsParams
+
+newtype BuildAddedAsEmergencyContactMessageReq = BuildAddedAsEmergencyContactMessageReq
+  { userName :: Text
+  }
+  deriving (Generic)
+
+-- | The SMS sent to a contact a driver adds as an emergency contact. Nothing when the city has no
+-- ADDED_AS_EMERGENCY_CONTACT row, so the row is the per-city switch. The row's json_data.var1 holds the app link.
+buildAddedAsEmergencyContactMessage ::
+  (BuildMessageFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
+  BuildAddedAsEmergencyContactMessageReq ->
+  m (Maybe SmsReqBuilder)
+buildAddedAsEmergencyContactMessage merchantOperatingCityId req = do
+  mbMerchantMessage <-
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOperatingCityId DMM.ADDED_AS_EMERGENCY_CONTACT Nothing Nothing Nothing
+  forM mbMerchantMessage $ \merchantMessage ->
+    buildSendSmsReq merchantMessage [("userName", req.userName), ("appUrl", fromMaybe "" merchantMessage.jsonData.var1)]
 
 data BuildGenericMessageReq = BuildGenericMessageReq {}
   deriving (Generic)

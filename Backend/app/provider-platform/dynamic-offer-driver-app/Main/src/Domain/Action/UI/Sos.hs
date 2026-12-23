@@ -291,7 +291,7 @@ postSosCreate (mbPersonId, _merchantId, _merchantOperatingCityId) req = do
   emergencyContacts <- SPDEN.getDriverDefaultEmergencyNumbers personId
   when (triggerShareRideAndNotifyContacts safetySettings) $
     fork "sendSmsToEmergencyContacts" $
-      SPDEN.sendSmsToAllEmergencyContacts person buildSmsReq emergencyContacts
+      SPDEN.sendSmsToAllEmergencyContacts "SOS" person buildSmsReq emergencyContacts
   return $ APISos.SosRes {sosId = sosId}
   where
     triggerShareRideAndNotifyContacts safetySettings = (fromMaybe safetySettings.notifySosWithEmergencyContacts req.notifyAllContacts) && req.flow == SafetyDSos.SafetyFlow
@@ -321,7 +321,7 @@ postSosMarkRideAsSafe (mbPersonId, _merchantId, _) sosId API.Types.UI.Sos.MarkAs
   result <- SafetySos.markSosAsSafe sosId safetyPersonId isEndLiveTracking isRideEnded
   void $ callUpdateTicket person result.updatedSos $ Just "Mark Ride as Safe"
   when result.shouldNotifyContacts $
-    SPDEN.notifyEmergencyContactsWithKey person (resolvedPushKey result.notificationKey) Notification.SOS_RESOLVED [("userName", driverGetName person)] Nothing False contactsToNotify Nothing
+    SPDEN.notifyEmergencyContactsWithKey "SOS" person (resolvedPushKey result.notificationKey) Notification.SOS_RESOLVED [("userName", driverGetName person)] Nothing False contactsToNotify Nothing
   pure Kernel.Types.APISuccess.Success
   where
     resolvedPushKey = \case
