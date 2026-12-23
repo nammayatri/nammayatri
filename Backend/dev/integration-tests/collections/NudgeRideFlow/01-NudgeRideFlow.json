@@ -836,7 +836,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n  \"ts\": \"{{$isoTimestamp}}\",\n  \"acc\": 5.0,\n  \"v\": 0.0\n}"
+          "raw": "[\n  {\n    \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n    \"ts\": \"{{$isoTimestamp}}\",\n    \"acc\": 5.0,\n    \"v\": 0.0\n  }\n]"
         },
         "url": {
           "raw": "{{baseUrl_lts}}/driver/location",
