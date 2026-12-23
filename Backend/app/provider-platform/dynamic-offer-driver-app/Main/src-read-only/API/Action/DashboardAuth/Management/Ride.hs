@@ -69,7 +69,7 @@ type GetRideSnappedRoute = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVI
 
 type GetRideKaptureList = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_KAPTURE_LIST" :> API.Types.ProviderPlatform.Management.Ride.GetRideKaptureList
 
-type GetRideFareBreakUp = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_FARE_BREAK_UP" :> API.Types.ProviderPlatform.Management.Ride.GetRideFareBreakUp
+type GetRideFareBreakUp = DashboardUserAuthS2S 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_FARE_BREAK_UP" :> API.Types.ProviderPlatform.Management.Ride.GetRideFareBreakUp
 
 type PostRideWaiverRideCancellationPenalty =
   DashboardUserAuth

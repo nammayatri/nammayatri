@@ -17,7 +17,7 @@ import qualified Domain.Action.DashboardAuth.Management.Ride
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortOn)
+import EulerHS.Prelude
 import qualified Kernel.External.Maps
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -33,7 +33,7 @@ type API = "ride" :> (GetRideList :<|> GetRideInfo :<|> CancellationChargesWaive
 
 type GetRideList = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_LIST" :> API.Types.RiderPlatform.Management.Ride.GetRideList
 
-type GetRideInfo = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_INFO" :> API.Types.RiderPlatform.Management.Ride.GetRideInfo
+type GetRideInfo = DashboardUserAuthS2S 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_INFO" :> API.Types.RiderPlatform.Management.Ride.GetRideInfo
 
 type CancellationChargesWaiveOff =
   DashboardUserAuth
@@ -57,7 +57,7 @@ type PostRideCancelMultiple = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_M
 
 type GetRideKaptureList = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_KAPTURE_LIST" :> API.Types.RiderPlatform.Management.Ride.GetRideKaptureList
 
-type GetRideFlowDebugBap = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_FLOW_DEBUG_BAP" :> API.Types.RiderPlatform.Management.Ride.GetRideFlowDebugBap
+type GetRideFlowDebugBap = DashboardUserAuthS2S 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_FLOW_DEBUG_BAP" :> API.Types.RiderPlatform.Management.Ride.GetRideFlowDebugBap
 
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = getRideList merchantId city :<|> getRideInfo merchantId city :<|> cancellationChargesWaiveOff merchantId city :<|> getShareRideInfo merchantId city :<|> getShareRideInfoByShortId merchantId city :<|> getRideTripRoute merchantId city :<|> getRidePickupRoute merchantId city :<|> postRideSyncMultiple merchantId city :<|> postRidePayoutOfferSync merchantId city :<|> postRideCancelMultiple merchantId city :<|> getRideKaptureList merchantId city :<|> getRideFlowDebugBap merchantId city
