@@ -162,7 +162,6 @@ createTestDashboardUser =
           { DM.id = Kernel.Types.Id.Id "merchant-123",
             DM.shortId = Kernel.Types.Id.ShortId "test-merchant",
             DM.serverNames = [],
-            DM.is2faMandatory = False,
             DM.defaultOperatingCity = Context.City "Delhi",
             DM.domain = Nothing,
             DM.website = Nothing,
