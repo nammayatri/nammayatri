@@ -336,7 +336,8 @@ data ExternalSOSTriggerSource
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data FavouriteBusConfig = FavouriteBusConfig
-  { arrivalAlertMinSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+  { arrivalAlertGapSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    arrivalAlertMinSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     arrivalAlertSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cardEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     liveEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

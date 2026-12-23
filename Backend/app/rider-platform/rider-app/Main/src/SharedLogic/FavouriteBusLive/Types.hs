@@ -52,6 +52,7 @@ data RunState = RunState
   { lastSentKey :: Maybe Text,
     lastSentWindowEnd :: Maybe UTCTime,
     arrivingVehicles :: [Text],
+    lastArrivingAlertAt :: Maybe UTCTime,
     secondPushSent :: Bool,
     startedAt :: UTCTime
   }
@@ -59,7 +60,7 @@ data RunState = RunState
 
 emptyRunState :: UTCTime -> RunState
 emptyRunState startedAt =
-  RunState {lastSentKey = Nothing, lastSentWindowEnd = Nothing, arrivingVehicles = [], secondPushSent = False, startedAt}
+  RunState {lastSentKey = Nothing, lastSentWindowEnd = Nothing, arrivingVehicles = [], lastArrivingAlertAt = Nothing, secondPushSent = False, startedAt}
 
 data BucketField
   = RiderField (Id DSRL.SavedReqLocation)

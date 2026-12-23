@@ -206,8 +206,8 @@ defaultArrivalAlertSecs = 600
 defaultMaxArrivalAlerts :: Int
 defaultMaxArrivalAlerts = 2
 
-sendArrivingIos :: FavouriteBusCardFlow m r => DP.Person -> CardAttributes -> CardBus -> m Bool
-sendArrivingIos person attributes bus =
+sendArrivingPush :: FavouriteBusCardFlow m r => DP.Person -> CardAttributes -> CardBus -> m Bool
+sendArrivingPush person attributes bus =
   sendKeyedPush person RiderPush_FavBus_Arriving (\r -> r {Notifications.notificationTypeForSound = Just Notification.FAV_BUS_ARRIVING}) (ReminderEntity attributes.routeCode attributes.stopCode LIVE (Just bus.vehicleNumber)) (arrivingPushParams attributes bus)
 
 startAndroid :: FavouriteBusCardFlow m r => DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> CardState -> m (Maybe UTCTime)
@@ -376,11 +376,9 @@ clearLiveRun rider = getCurrentTime >>= QSavedReqLocation.clearActivityStateIfRu
 endRequest :: Text -> Int -> FCMType.LiveActivityReq
 endRequest cardToken nowUnix = (mkRequest cardToken "end" Nothing (CardState NONE []) "10" nowUnix nowUnix) {FCMType.liveActivityStaleDate = Nothing}
 
-alertLive :: FavouriteBusCardFlow m r => CardAttributes -> LiveRider -> CardState -> CardBus -> m Bool
-alertLive attributes rider state bus = do
-  sent <- case rider.platform of
-    IOS -> withPerson rider False $ \person -> sendArrivingIos person attributes bus
-    ANDROID -> sendAndroidTo rider.merchantId rider.cityId rider.riderId rider.deviceToken rider.notificationToken (androidEntity "ARRIVING" (windowEndMs rider) attributes state)
+alertLive :: FavouriteBusCardFlow m r => CardAttributes -> LiveRider -> CardBus -> m Bool
+alertLive attributes rider bus = do
+  sent <- withPerson rider False $ \person -> sendArrivingPush person attributes bus
   when sent $ logInfo $ "FAV_BUS_ARRIVING_ALERT_SENT riderId=" <> rider.riderId.getId
   pure sent
 
