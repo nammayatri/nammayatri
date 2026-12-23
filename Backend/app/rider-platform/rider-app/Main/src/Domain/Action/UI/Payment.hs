@@ -34,6 +34,7 @@ where
 
 import Control.Applicative ((<|>))
 -- import Data.Aeson (defaultOptions, withObject, (.:?))
+import qualified Data.Aeson as A
 import Data.Aeson.Types ()
 import Data.OpenApi ()
 import qualified Data.Text
@@ -67,6 +68,8 @@ import qualified Kernel.External.Payment.Interface.Juspay as Juspay
 import qualified Kernel.External.Payment.Interface.Stripe as Stripe
 import qualified Kernel.External.Payment.Interface.Types as Payment
 import qualified Kernel.External.Payment.Stripe.Types.Common as Stripe
+import qualified Kernel.External.Payment.Stripe.Types.Webhook as StripeWebhookTypes
+import qualified Kernel.External.Payment.Stripe.Webhook as StripeWebhook
 import qualified Kernel.External.Payment.Types as Payment
 import Kernel.Prelude hiding (head)
 import Kernel.Storage.Esqueleto as Esq hiding (Value)
@@ -76,6 +79,7 @@ import Kernel.Tools.Logging (withDynamicLogLevel)
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Common hiding (id)
+import Kernel.Types.HideSecrets (hideSecrets)
 import Kernel.Types.Id
 import Kernel.Types.Servant (RawByteString (..))
 import Kernel.Utils.Common
@@ -448,23 +452,48 @@ stripeWebhookHandler' ::
   Maybe Text ->
   RawByteString ->
   Flow AckResponse
-stripeWebhookHandler' paymentMode merchantShortId mbCity mbServiceType mbPlaceId mbSigHeader rawBytes = withDynamicLogLevel "payment-mode" $ do
+stripeWebhookHandler' paymentMode merchantShortId mbCity mbServiceType mbPlaceId mbSigHeader rawBytes = withDynamicLogLevel "payment-mode" $ withLogTag "stripeWebhook" $ do
   logDebug $ "paymentMode|webhook|endpointMode=" <> show paymentMode
   let serviceName = case paymentMode of
         DMPM.LIVE -> Payment.Stripe
         DMPM.TEST -> Payment.StripeTest
   (paymentServiceConfig, merchantOperatingCity) <- fetchPaymentServiceConfig merchantShortId mbCity mbServiceType mbPlaceId serviceName
-  let checkDuplicatedEvent eventId =
-        isDuplicateStripeWebhookEvent
-          (stripePaymentWebhookEventDedupKey paymentMode eventId)
-          stripeWebhookEventDedupTtl7Days
-  let modeCheckedWebhookAction resp respDump =
-        if resp.livemode /= (paymentMode == DMPM.LIVE)
-          then do
-            logInfo $ "paymentMode|webhook|livemode mismatch, ignoring. endpointMode=" <> show paymentMode <> " eventLivemode=" <> show resp.livemode
-            pure Ack
-          else stripeWebhookAction paymentMode merchantOperatingCity.id resp respDump
-  Stripe.serviceEventWebhook paymentServiceConfig checkDuplicatedEvent modeCheckedWebhookAction mbSigHeader rawBytes
+  sigHeader <- mbSigHeader & fromMaybeM (InvalidRequest "Stripe-Signature header did not found")
+  case paymentServiceConfig of
+    Payment.StripeConfig cfg -> do
+      encryptedSecret <- cfg.webhookEndpointSecret & fromMaybeM (InternalError "STRIPE_WEBHOOK_SECRET_NOT_FOUND")
+      let tolerance = fromMaybe 300 cfg.webhookToleranceSeconds
+      StripeWebhook.verifyStripeWebhookSignature encryptedSecret tolerance sigHeader rawBytes
+    _ -> throwError (InternalError "NOT_STRIPE_CONFIG")
+  webhookReq <- case A.eitherDecode rawBytes.getRawByteString of
+    Right (req :: StripeWebhookTypes.WebhookReq) -> pure req
+    Left err -> do
+      logInfo $ "Stripe webhook parsing failed: " <> show err
+      throwError $ InvalidRequest "STRIPE_WEBHOOK_PARSING_FAILED"
+  withLogTag ("eventId-" <> webhookReq.id.getId) $ do
+    let dedupKey = stripePaymentWebhookEventDedupKey paymentMode webhookReq.id
+    isDuplicatedEvent <- isDuplicateStripeWebhookEvent dedupKey stripeWebhookEventDedupTtl7Days
+    if isDuplicatedEvent
+      then do
+        logInfo "Duplicated Stripe webhook event found; skipping"
+        pure Ack
+      else do
+        -- Run synchronously instead of shared-kernel's forked serviceEventWebhook so lock
+        -- contention and processing errors propagate before returning HTTP Ack, and release
+        -- the 7-day dedup claim on failure so Stripe retries can re-process the event.
+        result <- try @_ @SomeException $ do
+          resp <- Stripe.buildServiceEventResp webhookReq
+          let respDump = encodeToText $ hideSecrets @StripeWebhookTypes.WebhookReq webhookReq
+          if resp.livemode /= (paymentMode == DMPM.LIVE)
+            then do
+              logInfo $ "paymentMode|webhook|livemode mismatch, ignoring. endpointMode=" <> show paymentMode <> " eventLivemode=" <> show resp.livemode
+              pure Ack
+            else stripeWebhookAction paymentMode merchantOperatingCity.id resp respDump
+        case result of
+          Right ackResp -> pure ackResp
+          Left err -> do
+            Redis.del dedupKey
+            throwM err
 
 -- | TTL for Stripe webhook event deduplication (covers Stripe retry window with margin).
 stripeWebhookEventDedupTtl7Days :: Redis.ExpirationTime
