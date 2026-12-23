@@ -151,6 +151,5 @@ localOrderCall serviceReq =
         refunds = Nothing,
         payments = Nothing,
         fulfillments = Nothing,
-        customerId = Just serviceReq.customerId,
-        merchantTopUpAmount = Nothing
+        customerId = Just serviceReq.customerId
       }
