@@ -585,6 +585,7 @@ data FavouriteBusRouteTickJobData = FavouriteBusRouteTickJobData
   { merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
     integratedBppConfigId :: Id DIntegratedBPPConfig.IntegratedBPPConfig,
     routeCode :: Text,
+    shard :: Int,
     chainId :: Text
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)

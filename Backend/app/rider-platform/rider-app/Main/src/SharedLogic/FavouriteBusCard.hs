@@ -30,7 +30,7 @@ module SharedLogic.FavouriteBusCard
     pickScheduledBuses,
     PushKind (..),
     pushContent,
-    arrivingBus,
+    arrivingBuses,
     arrivingPushParams,
   )
 where
@@ -205,13 +205,11 @@ pushContent timeDiffFromUtc attributes state = case state.mode of
       T.pack . formatTime defaultTimeLocale "%-I:%M %p" . addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) $
         posixSecondsToUTCTime (fromInteger unix)
 
--- | The nearest live bus once it is within @alertSecs@ of the stop, unless already closer than @minSecs@. 0 turns it off.
-arrivingBus :: Integer -> Integer -> CardState -> Maybe CardBus
-arrivingBus alertSecs minSecs state
-  | state.mode /= LIVE || alertSecs <= 0 = Nothing
-  | otherwise = case state.buses of
-    bus : _ | Just eta <- bus.etaSeconds, eta <= alertSecs && eta >= minSecs -> Just bus
-    _ -> Nothing
+-- | Live buses within @alertSecs@ of the stop, unless already closer than @minSecs@. 0 turns it off.
+arrivingBuses :: Integer -> Integer -> CardState -> [CardBus]
+arrivingBuses alertSecs minSecs state
+  | state.mode /= LIVE || alertSecs <= 0 = []
+  | otherwise = [bus | bus <- state.buses, Just eta <- [bus.etaSeconds], eta <= alertSecs && eta >= minSecs]
 
 arrivingPushParams :: CardAttributes -> CardBus -> [(Text, Text)]
 arrivingPushParams attributes bus =

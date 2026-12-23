@@ -1102,3 +1102,8 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN nearest_waypoints_wait_ms integer 
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_max_arrival_alerts integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_config json ;

@@ -19,6 +19,7 @@ module SharedLogic.FavouriteBusCardSender
     startCard,
     endCard,
     mkRequest,
+    staleAfterSeconds,
     AndroidCardEntity (..),
     androidEntity,
     androidEndEntity,
@@ -37,7 +38,8 @@ module SharedLogic.FavouriteBusCardSender
   )
 where
 
-import Data.Aeson (Options (..), defaultOptions)
+import Data.Aeson (Options (..), Value (Object), defaultOptions)
+import qualified Data.Aeson.KeyMap as KM
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Domain.Types.Extra.RiderPreferences as RP
 import qualified Domain.Types.Merchant as DM
@@ -112,7 +114,7 @@ startIos riderConfig person row attributes state = case (row.activityStartedAt, 
     let windowEnd = unixSeconds now + cardWindowSeconds row
     (alertTitle, alertBody) <- startAlert riderConfig person attributes state
     let req =
-          (mkRequest startToken "start" (Just attributes) state "10" windowEnd)
+          (mkRequest startToken "start" (Just attributes) state "10" windowEnd (unixSeconds now))
             { FCMType.liveActivityAlertTitle = Just alertTitle,
               FCMType.liveActivityAlertBody = Just alertBody
             }
@@ -297,17 +299,25 @@ sendAndroidTo merchantId cityId personId deviceToken notificationToken entity = 
       logError $ "FAV_BUS_CARD_ANDROID_FAILED riderId=" <> personId.getId <> " err=" <> show err
       pure False
 
+staleAfterSeconds :: Int
+staleAfterSeconds = 4 * 60
+
+withUpdatedAt :: Int -> Value -> Value
+withUpdatedAt nowSecs = \case
+  Object content -> Object (KM.insert "updatedAtMs" (toJSON (toInteger nowSecs * 1000)) content)
+  other -> other
+
 -- | No alert, so updates are silent. The stale and dismissal dates are a safety net if the end push never arrives.
-mkRequest :: Text -> Text -> Maybe CardAttributes -> CardState -> Text -> Int -> FCMType.LiveActivityReq
-mkRequest token reqType mbAttributes state priority windowEnd =
+mkRequest :: Text -> Text -> Maybe CardAttributes -> CardState -> Text -> Int -> Int -> FCMType.LiveActivityReq
+mkRequest token reqType mbAttributes state priority windowEnd nowSecs =
   FCMType.LiveActivityReq
     { liveActivityToken = token,
       liveActivityReqType = reqType,
       liveActivityNotificationType = "BUS_REMINDER",
-      liveActivityContentState = Just (toJSON state),
+      liveActivityContentState = Just (withUpdatedAt nowSecs (toJSON state)),
       liveActivityAttributesType = cardAttributesType <$ mbAttributes,
       liveActivityAttributes = toJSON <$> mbAttributes,
-      liveActivityStaleDate = Just windowEnd,
+      liveActivityStaleDate = Just (min (nowSecs + staleAfterSeconds) windowEnd),
       liveActivityDismissalDate = Just windowEnd,
       liveActivityAlertTitle = Nothing,
       liveActivityAlertBody = Nothing,
@@ -333,8 +343,9 @@ updateLive attributes rider state = case rider.platform of
   IOS -> case rider.activityToken of
     Nothing -> pure PushFailed
     Just cardToken -> do
+      nowUnix <- unixSeconds <$> getCurrentTime
       let priority = if isUrgent state then "10" else "5"
-          req = mkRequest cardToken "update" Nothing state priority (unixSeconds rider.windowEnd)
+          req = mkRequest cardToken "update" Nothing state priority (unixSeconds rider.windowEnd) nowUnix
       sendTo rider.merchantId rider.cityId rider.riderId rider.deviceToken req >>= \case
         FCMType.LiveActivitySent -> pure PushSent
         FCMType.LiveActivityTokenUnregistered -> do
@@ -363,7 +374,7 @@ clearLiveRun :: FavouriteBusCardFlow m r => LiveRider -> m ()
 clearLiveRun rider = getCurrentTime >>= QSavedReqLocation.clearActivityStateIfRun rider.reminderId rider.startedAt
 
 endRequest :: Text -> Int -> FCMType.LiveActivityReq
-endRequest cardToken nowUnix = (mkRequest cardToken "end" Nothing (CardState NONE []) "10" nowUnix) {FCMType.liveActivityStaleDate = Nothing}
+endRequest cardToken nowUnix = (mkRequest cardToken "end" Nothing (CardState NONE []) "10" nowUnix nowUnix) {FCMType.liveActivityStaleDate = Nothing}
 
 alertLive :: FavouriteBusCardFlow m r => CardAttributes -> LiveRider -> CardState -> CardBus -> m Bool
 alertLive attributes rider state bus = do
