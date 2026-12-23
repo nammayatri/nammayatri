@@ -18,3 +18,16 @@ ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN merchant_operat
 ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD PRIMARY KEY ( id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN ventilator boolean ;
+ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN retry_count integer ;
+ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN oxygen boolean ;
+ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN name_on_card text ;
+ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN image_extraction_validation text ;
+ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN document_image_id2 character varying(36) ;
+ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN document_image_id1 character varying(36) ;
+ALTER TABLE atlas_driver_offer_bpp.morth_verification ADD COLUMN air_conditioned boolean ;

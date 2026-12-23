@@ -619,6 +619,7 @@ library
       SharedLogic.Allocator.Jobs.Cautio.InstallationStatus
       SharedLogic.Allocator.Jobs.CheckBetterDriverSearchProximity
       SharedLogic.Allocator.Jobs.CongestionCharge.CongestionChargeAvg
+      SharedLogic.Allocator.Jobs.Document.MorthVerificationRetry
       SharedLogic.Allocator.Jobs.Document.VerificationRetry
       SharedLogic.Allocator.Jobs.DriverFeeUpdates.BadDebtCalculationScheduler
       SharedLogic.Allocator.Jobs.DriverFeeUpdates.DriverFee
@@ -735,6 +736,7 @@ library
       SharedLogic.DriverOnboarding.DocConfigs
       SharedLogic.DriverOnboarding.DocumentIdentifier
       SharedLogic.DriverOnboarding.DocumentProtection
+      SharedLogic.DriverOnboarding.MorthRetry
       SharedLogic.DriverOnboarding.OnboardingComms
       SharedLogic.DriverOnboarding.OnboardingFlags.Checks
       SharedLogic.DriverOnboarding.OnboardingFlags.Flow

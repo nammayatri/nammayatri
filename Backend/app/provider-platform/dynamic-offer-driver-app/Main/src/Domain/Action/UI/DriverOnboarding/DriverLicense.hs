@@ -35,6 +35,8 @@ module Domain.Action.UI.DriverOnboarding.DriverLicense
     verifyDLNow,
     saveProviderDL,
     licenseStatus,
+    mkVerifyDLReq,
+    saveDLProviderAnswer,
   )
 where
 
@@ -80,6 +82,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
+import qualified SharedLogic.DriverOnboarding.MorthRetry as MorthRetry
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.ProfilePhoto (setProfilePhotoFromDL)
 import SharedLogic.DriverOnboardingDocumentVersion (saveDLVersionMetadata)
@@ -403,18 +406,43 @@ verifyDLFlow person merchantOpCityId documentVerificationConfig dlNumber driverD
             if isNothing dateOfIssue && documentVerificationConfig.checkExtraction
               then Domain.Success
               else Domain.Skipped
-      verifyDLResult <-
-        Verification.verifyDL person.merchantId merchantOpCityId $
-          Verification.VerifyDLReq {dlNumber, dateOfBirth = driverDateOfBirth, driverId = person.id.getId, returnState = Just True, applicantMobile = Nothing}
+          submission =
+            MorthRetry.DocSubmission
+              { person,
+                docType = DTO.DriverLicense,
+                documentNumber = encryptedDL,
+                imageId1,
+                imageId2,
+                imageExtractionValidation,
+                issueDateOnDoc = dateOfIssue,
+                driverDateOfBirth = Just driverDateOfBirth,
+                vehicleCategory = mbVehicleCategory,
+                nameOnCard = nameOnTheCard,
+                airConditioned = Nothing,
+                oxygen = Nothing,
+                ventilator = Nothing
+              }
+      Verification.verifyDLOrMorthDown merchantOpCityId (mkVerifyDLReq person dlNumber driverDateOfBirth) >>= \case
+        Verification.MorthDown -> MorthRetry.startMorthRetry submission
+        Verification.ProviderAnswered res -> saveDLProviderAnswer documentVerificationConfig submission driverDateOfBirth res.verifyDLResp
 
-      case verifyDLResult.verifyDLResp of
-        VerificationIntTypes.AsyncDLResp res -> case res.requestor of
-          VT.Idfy -> IVQuery.create =<< mkIdfyVerificationEntity person imageId1 imageId2 mbVehicleCategory driverDateOfBirth dateOfIssue nameOnTheCard res.requestId now imageExtractionValidation encryptedDL
-          VT.HyperVergeRCDL -> HVQuery.create =<< mkHyperVergeVerificationEntity person imageId1 imageId2 mbVehicleCategory driverDateOfBirth dateOfIssue nameOnTheCard res.requestId now imageExtractionValidation encryptedDL res.transactionId
-          _ -> throwError $ InternalError ("Service provider not configured to return DL verification async responses. Provider Name : " <> (show res.requestor))
-        VerificationIntTypes.SyncDLResp resp -> do
-          recordMorthDLResult person documentVerificationConfig encryptedDL dateOfIssue driverDateOfBirth mbVehicleCategory now resp
-          onVerifyDLHandler person resp.response.licenseNumber (resp.response.t_validity_to <|> resp.response.nt_validity_to <|> Just "2099-12-12") resp.response.covs resp.response.driverName resp.response.dob documentVerificationConfig imageId1 imageId2 nameOnTheCard dateOfIssue mbVehicleCategory
+mkVerifyDLReq :: Person.Person -> Text -> UTCTime -> Verification.VerifyDLReq
+mkVerifyDLReq person dlNumber dob =
+  Verification.VerifyDLReq {dlNumber, dateOfBirth = dob, driverId = person.id.getId, returnState = Just True, applicantMobile = Nothing}
+
+-- | Save what a DL provider said about a submitted license: its answer, or the request it will answer later.
+saveDLProviderAnswer :: OnboardingFlow m r => DocumentVerificationConfig -> MorthRetry.DocSubmission -> UTCTime -> VerificationIntTypes.VerifyDLResp -> m ()
+saveDLProviderAnswer documentVerificationConfig submission dob providerResp = do
+  now <- getCurrentTime
+  let MorthRetry.DocSubmission {person, documentNumber = encryptedDL, imageId1, imageId2, imageExtractionValidation, issueDateOnDoc = dateOfIssue, vehicleCategory = mbVehicleCategory, nameOnCard = nameOnTheCard} = submission
+  case providerResp of
+    VerificationIntTypes.AsyncDLResp res -> case res.requestor of
+      VT.Idfy -> IVQuery.create =<< mkIdfyVerificationEntity person imageId1 imageId2 mbVehicleCategory dob dateOfIssue nameOnTheCard res.requestId now imageExtractionValidation encryptedDL
+      VT.HyperVergeRCDL -> HVQuery.create =<< mkHyperVergeVerificationEntity person imageId1 imageId2 mbVehicleCategory dob dateOfIssue nameOnTheCard res.requestId now imageExtractionValidation encryptedDL res.transactionId
+      _ -> throwError $ InternalError ("Service provider not configured to return DL verification async responses. Provider Name : " <> (show res.requestor))
+    VerificationIntTypes.SyncDLResp resp -> do
+      recordMorthDLResult person documentVerificationConfig encryptedDL dateOfIssue dob mbVehicleCategory now resp
+      onVerifyDLHandler person resp.response.licenseNumber (resp.response.t_validity_to <|> resp.response.nt_validity_to <|> Just "2099-12-12") resp.response.covs resp.response.driverName resp.response.dob documentVerificationConfig imageId1 imageId2 nameOnTheCard dateOfIssue mbVehicleCategory
 
 -- | Remove the driver's license when it has another number than the given one, keeping the given upload's
 --   images. Like an unlink, but the photos of this upload stay.

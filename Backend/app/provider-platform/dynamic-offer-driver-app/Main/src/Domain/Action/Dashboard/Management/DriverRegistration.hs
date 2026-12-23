@@ -105,6 +105,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPushNotification as Fields
+import qualified Domain.Types.MorthVerification as Fields
 import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as DPlan
@@ -194,6 +195,7 @@ import qualified Storage.Queries.FleetOwnerInformationExtra as QFOIE
 import qualified Storage.Queries.HyperVergeVerificationExtra as HVQuery
 import qualified Storage.Queries.IdfyVerificationExtra as IDQuery
 import Storage.Queries.Image as QImage
+import qualified Storage.Queries.MorthVerification as QMorth
 import qualified Storage.Queries.OperationHubRequests as QOHR
 import qualified Storage.Queries.Person as QDriver
 import qualified Storage.Queries.Person as QPerson
@@ -610,7 +612,9 @@ getDocumentFor mbRequestorId merchantShortId opCity mbLanguage entityId mbDocTyp
         Nothing -> do
           mbIdfy <- IDQuery.findLatestPendingByDocTypeAndImage image.personId docType imageId
           mbHV <- HVQuery.findLatestPendingByDocTypeAndImage image.personId docType imageId
-          maybe (pure Nothing) VDocs.mkInProgressMetadata (VDocs.getLatestVerificationRecord mbIdfy mbHV)
+          mbLatestMorth <- listToMaybe <$> QMorth.findLatestByDriverIdAndDocType (Just 1) Nothing image.personId docType
+          let mbMorth = mfilter (\morth -> morth.documentImageId1 == Just imageId && morth.status == SDO.morthRetryingStatus) mbLatestMorth
+          maybe (pure Nothing) VDocs.mkInProgressMetadata (VDocs.getLatestVerificationRecord mbIdfy mbHV mbMorth)
 
     castVerificationStatus :: VerificationStatus -> Common.VerificationStatus
     castVerificationStatus = \case

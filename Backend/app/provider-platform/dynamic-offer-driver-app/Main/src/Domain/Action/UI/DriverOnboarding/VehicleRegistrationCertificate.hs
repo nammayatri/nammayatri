@@ -38,6 +38,7 @@ module Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate
     defaultAssociationEnd,
     mkHyperVergeVerificationEntity,
     mkMorthVerificationEntity,
+    saveRCProviderAnswer,
     validateRCResponse,
     VerificationReqRecord (..),
   )
@@ -103,6 +104,7 @@ import qualified SharedLogic.Analytics as Analytics
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
+import qualified SharedLogic.DriverOnboarding.MorthRetry as MorthRetry
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
 import qualified SharedLogic.FleetDriverSettings as FDS
@@ -439,14 +441,31 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
 
 verifyRCFlow :: Person.Person -> Id DMOC.MerchantOperatingCity -> Bool -> Text -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe UTCTime -> Maybe DVC.VehicleCategory -> Maybe Bool -> Maybe Bool -> Maybe Bool -> EncryptedHashedField 'AsEncrypted Text -> Domain.ImageExtractionValidation -> Maybe Text -> Maybe Text -> Maybe Text -> Flow ()
 verifyRCFlow person merchantOpCityId useCategoryBasedPriority rcNumber imageId mbImageId2 dateOfRegistration mbVehicleCategory mbAirConditioned mbOxygen mbVentilator encryptedRC imageExtractionValidation mbUdinNumber mbEngineNumber mbChassisNumber = do
+  let submission =
+        MorthRetry.DocSubmission
+          { person,
+            docType = ODC.VehicleRegistrationCertificate,
+            documentNumber = encryptedRC,
+            imageId1 = imageId,
+            imageId2 = mbImageId2,
+            imageExtractionValidation,
+            issueDateOnDoc = dateOfRegistration,
+            driverDateOfBirth = Nothing,
+            vehicleCategory = mbVehicleCategory,
+            nameOnCard = Nothing,
+            airConditioned = mbAirConditioned,
+            oxygen = mbOxygen,
+            ventilator = mbVentilator
+          }
+  Verification.verifyRCOrMorthDown merchantOpCityId useCategoryBasedPriority mbVehicleCategory Verification.VerifyRCReq {rcNumber = rcNumber, driverId = person.id.getId, token = Nothing, udinNo = mbUdinNumber, engineNumber = mbEngineNumber, chassisNumber = mbChassisNumber, applicantMobile = Nothing} >>= \case
+    Verification.MorthDown -> MorthRetry.startMorthRetry submission
+    Verification.ProviderAnswered verifyRes -> saveRCProviderAnswer submission verifyRes
+
+-- | Save what an RC provider said about a submitted RC: its answer, or the request it will answer later.
+saveRCProviderAnswer :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, CH.HasClickhouseEnv CH.ATLAS_KAFKA m, HasKafkaProducer r, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg), HasField "documentVault" r (Maybe DocumentVault)) => MorthRetry.DocSubmission -> Verification.RCRespWithRemPriorityList -> m ()
+saveRCProviderAnswer submission verifyRes = do
   now <- getCurrentTime
-  verifyRes <-
-    Verification.verifyRC person.merchantId
-      merchantOpCityId
-      useCategoryBasedPriority
-      Nothing
-      mbVehicleCategory
-      Verification.VerifyRCReq {rcNumber = rcNumber, driverId = person.id.getId, token = Nothing, udinNo = mbUdinNumber, engineNumber = mbEngineNumber, chassisNumber = mbChassisNumber, applicantMobile = Nothing}
+  let MorthRetry.DocSubmission {person, documentNumber = encryptedRC, imageId1 = imageId, imageId2 = mbImageId2, imageExtractionValidation, issueDateOnDoc = dateOfRegistration, vehicleCategory = mbVehicleCategory, airConditioned = mbAirConditioned, oxygen = mbOxygen, ventilator = mbVentilator} = submission
   case verifyRes.verifyRCResp of
     Verification.AsyncResp res -> do
       case res.requestor of
@@ -526,6 +545,14 @@ mkMorthVerificationEntity person requestId docType documentNumber status issueDa
         message,
         statusCode,
         morthResponse,
+        documentImageId1 = Nothing,
+        documentImageId2 = Nothing,
+        imageExtractionValidation = Nothing,
+        retryCount = Nothing,
+        airConditioned = Nothing,
+        oxygen = Nothing,
+        ventilator = Nothing,
+        nameOnCard = Nothing,
         merchantId = Just person.merchantId,
         merchantOperatingCityId = Just person.merchantOperatingCityId,
         createdAt = now,

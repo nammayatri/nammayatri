@@ -146,6 +146,7 @@ import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.HyperVergeVerification as HVQuery
 import qualified Storage.Queries.IdfyVerification as IVQuery
 import qualified Storage.Queries.Image as IQuery
+import qualified Storage.Queries.MorthVerification as MVQuery
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.RideExtra as QRideExtra
 import qualified Storage.Queries.Vehicle as QVehicle
@@ -1694,7 +1695,8 @@ checkIfInVerification driverId entityImagesInfo docType language = do
   let onboardingTryLimit = entityImagesInfo.transporterConfig.onboardingTryLimit
   idfyVerificationReq <- listToMaybe <$> IVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId (docTypeToText docType)
   hvVerificationReq <- listToMaybe <$> HVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId docType
-  let mbVerificationReqRecord = getLatestVerificationRecord idfyVerificationReq hvVerificationReq
+  morthVerificationReq <- listToMaybe <$> MVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId docType
+  let mbVerificationReqRecord = getLatestVerificationRecord idfyVerificationReq hvVerificationReq morthVerificationReq
   let images = IQuery.filterRecentByEntityIdAndImageType entityImagesInfo docType
   verificationStatusWithMessage onboardingTryLimit (length images) mbVerificationReqRecord entityImagesInfo.merchantOperatingCity.id language docType
 
