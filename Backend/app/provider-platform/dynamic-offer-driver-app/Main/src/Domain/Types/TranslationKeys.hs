@@ -501,6 +501,7 @@ data DriverPushKey
   | DriverPush_Driver_Referral
   | DriverPush_Referral_CustomerFirstRide
   | DriverPush_Referral_DriverFirstRide
+  | DriverPush_Referral_JoiningReward
   | DriverPush_Driver_FleetConsent
   | DriverPush_Driver_OperatorConsent
   | DriverPush_IssueBreach_ExtraFareMitigation
@@ -646,6 +647,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Driver_Referral,
            DriverPush_Referral_CustomerFirstRide,
            DriverPush_Referral_DriverFirstRide,
+           DriverPush_Referral_JoiningReward,
            DriverPush_Driver_FleetConsent,
            DriverPush_Driver_OperatorConsent,
            DriverPush_IssueBreach_ExtraFareMitigation,
@@ -770,6 +772,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Driver_Referral -> Just "REFERRAL_FLOW"
     DriverPush_Referral_CustomerFirstRide -> Nothing
     DriverPush_Referral_DriverFirstRide -> Nothing
+    DriverPush_Referral_JoiningReward -> Nothing
     DriverPush_Driver_FleetConsent -> Just "FLEET_CONSENT"
     DriverPush_Driver_OperatorConsent -> Just "OPERATOR_CONSENT"
     DriverPush_IssueBreach_ExtraFareMitigation -> Just "ISSUE_BREACH_EXTRA_FARE_MITIGATION"
@@ -908,6 +911,7 @@ pushNotificationType = \case
   DriverPush_City_DocumentRequired -> Just FCM.NEW_MESSAGE
   DriverPush_Referral_CustomerFirstRide -> Just FCM.REFERRAL_ACTIVATED
   DriverPush_Referral_DriverFirstRide -> Just FCM.REFERRAL_ACTIVATED
+  DriverPush_Referral_JoiningReward -> Just FCM.REFERRAL_ACTIVATED
   DriverPush_FleetAlert _ -> Just FCM.TRIGGER_FCM
   _ -> Nothing
 

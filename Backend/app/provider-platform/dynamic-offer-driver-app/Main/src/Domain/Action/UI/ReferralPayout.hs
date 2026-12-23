@@ -74,7 +74,8 @@ getPayoutReferralEarnings (mbPersonId, _merchantId, merchantOpCityId) fromDate t
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   earnings_ <- QDSE.findAllInRangeByDriverId_ personId fromDate toDate
   let totalCount ern = ern.referralCounts + ern.d2dReferralCounts
-      earnings = filter (\ern -> totalCount ern > 0) earnings_
+      -- A joining reward adds to d2dReferralEarnings without a referral count.
+      earnings = filter (\ern -> totalCount ern > 0 || ern.d2dReferralEarnings > 0) earnings_
   driverStats <- runInReplica $ QDriverStats.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   dInfo <- runInReplica $ DrInfo.findByPrimaryKey personId >>= fromMaybeM DriverInfoNotFound
   mbVehicle <- QVeh.findById personId
@@ -82,7 +83,7 @@ getPayoutReferralEarnings (mbPersonId, _merchantId, merchantOpCityId) fromDate t
   payoutConfig <- getOneConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Just vehicleCategory, isPayoutEnabled = Nothing}) Nothing >>= fromMaybeM (PayoutConfigNotFound (show vehicleCategory) merchantOpCityId.getId)
   let dailyEarnings = map parseDailyEarnings earnings
   mbRegistrationOrder <- maybe (return Nothing) QOrder.findById (Id <$> dInfo.payoutRegistrationOrderId)
-  let d2dEarnings = filter (\e -> e.d2dReferralCounts > 0) earnings
+  let d2dEarnings = filter (\e -> e.d2dReferralCounts > 0 || e.d2dReferralEarnings > 0) earnings
       d2cEarnings = filter (\e -> e.referralCounts > 0) earnings
       d2dDailyEarnings = map parseD2dDailyEarning d2dEarnings
       d2cDailyEarnings = map parseD2cDailyEarning d2cEarnings

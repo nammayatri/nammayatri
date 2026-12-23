@@ -34,6 +34,7 @@ data PayoutConfig = PayoutConfig
     referralProgramStartDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     referralRewardAmountPerRide :: Kernel.Types.Common.HighPrecMoney,
     referralRewardAmountPerRideForD2DPayout :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    referredDriverRewardAmountForD2DPayout :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     remark :: Kernel.Prelude.Text,
     thresholdPayoutAmountPerPerson :: Kernel.Types.Common.HighPrecMoney,
     timeDiff :: Kernel.Prelude.NominalDiffTime,
@@ -55,6 +56,6 @@ data VpaVerificationMode
   | API_BASED
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''D2DPayoutTypeEnum))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''D2DPayoutTypeEnum)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''VpaVerificationMode))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''VpaVerificationMode)

@@ -133,6 +133,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceCancellationCommissionTax,
     walletReferenceRideTax,
     walletReferenceD2DReferral,
+    walletReferenceD2DJoiningReward,
     walletReferenceAirportCashRecharge,
     walletReferenceAirportCashWithdrawal,
     walletReferenceAirportEntryFeeTax,
@@ -363,6 +364,10 @@ walletReferenceDiscounts = "Discounts"
 walletReferenceD2DReferral :: Text
 walletReferenceD2DReferral = "D2DReferral"
 
+-- | The new driver's own reward for joining through a driver's referral code.
+walletReferenceD2DJoiningReward :: Text
+walletReferenceD2DJoiningReward = "D2DJoiningReward"
+
 -- | Reference type for airport booth cash recharge (idempotent by referenceId; booth operator took amount)
 walletReferenceAirportCashRecharge :: Text
 walletReferenceAirportCashRecharge = "AirportCashRecharge"
@@ -489,6 +494,7 @@ walletCreditRefs =
     walletReferenceTopup,
     walletReferenceAirportCashRecharge,
     walletReferenceD2DReferral,
+    walletReferenceD2DJoiningReward,
     walletReferenceCustomerCancellationCharges,
     walletReferenceDriverCancellationCharges,
     walletReferenceCustomerCancellationTax Tax.GST,

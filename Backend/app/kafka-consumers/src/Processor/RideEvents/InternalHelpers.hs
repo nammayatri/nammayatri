@@ -66,6 +66,7 @@ import Kernel.Utils.Common
     getCurrentTime,
     getLocalCurrentTime,
     logError,
+    threadDelaySec,
   )
 import Kernel.Utils.Time (secondsFromTimeOfDay)
 import qualified "dynamic-offer-driver-app" Lib.DriverCoins.Coins as DC
@@ -75,7 +76,7 @@ import Lib.Finance.Domain.Types.LedgerEntry (LedgerEntryMetadata (..))
 import "dynamic-offer-driver-app" SharedLogic.FareCalculator (timeZoneIST)
 import "dynamic-offer-driver-app" SharedLogic.Finance.PostActions (PostActionsEnv)
 import "dynamic-offer-driver-app" SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
-import "dynamic-offer-driver-app" SharedLogic.Finance.Wallet (createWalletEntryDelta, walletReferenceD2DReferral)
+import "dynamic-offer-driver-app" SharedLogic.Finance.Wallet (createWalletEntryDelta, walletReferenceD2DJoiningReward, walletReferenceD2DReferral)
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.Merchant.LeaderBoardConfig as QLeaderConfig
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.Merchant.PayoutConfig as CPC
@@ -281,12 +282,14 @@ sendDriverToDriverReferralReward validRide ride _booking mbRiderDetails transpor
           QRide.updateReferralFlagReason mbFlagReason ride.id
           pure isValid
     when passedFraudCheck $ do
+      when (driverInfo.isBlockedForReferralPayout /= Just True) $ fork "Joining reward of referred driver" (rewardReferredDriver $ utctDay localTime)
       content <- buildMerchantPNContentWithFallback referringDriver.merchantOperatingCityId referringDriver.language DriverPush_Referral_DriverFirstRide [] ("Your referred driver has completed their first ride", "Congratulations!")
       sendNotificationToDriver referringDriver.merchantOperatingCityId FCM.SHOW Nothing FCM.REFERRAL_ACTIVATED content referringDriver referringDriver.deviceToken
       mbVehicle <- QV.findById referringDriverId
       let vehicleCategory = fromMaybe DVC.AUTO_CATEGORY ((.category) =<< mbVehicle)
       payoutConfig <- CPC.findByPrimaryKey referringDriver.merchantOperatingCityId vehicleCategory Nothing >>= fromMaybeM (PayoutConfigNotFound (show vehicleCategory) referringDriver.merchantOperatingCityId.getId)
-      when (payoutConfig.isPayoutEnabled && driverInfo.isBlockedForReferralPayout /= Just True) $ do
+      referringDriverInfo <- QDI.findById (cast referringDriverId) >>= fromMaybeM (PersonNotFound referringDriverId.getId)
+      when (payoutConfig.isPayoutEnabled && referringDriverInfo.isBlockedForReferralPayout /= Just True) $ do
         let totalPayoutCount = maybe 0 (\s -> s.referralCounts + s.d2dReferralCounts) mbDailyStats
             isMaxReferralExceeded = totalPayoutCount <= transporterConfig.maxPayoutReferralForADay
         when isMaxReferralExceeded $
@@ -294,6 +297,21 @@ sendDriverToDriverReferralReward validRide ride _booking mbRiderDetails transpor
             (updateReferralStatsForDriverToDriver referringDriverId mbDailyStats localTime payoutConfig referringDriver) ::
           m ()
   where
+    rewardReferredDriver :: Day -> m ()
+    rewardReferredDriver today = do
+      driver <- SQP.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+      mbVehicle <- QV.findById ride.driverId
+      let vehicleCategory = fromMaybe DVC.AUTO_CATEGORY ((.category) =<< mbVehicle)
+      payoutConfig <- CPC.findByPrimaryKey driver.merchantOperatingCityId vehicleCategory Nothing >>= fromMaybeM (PayoutConfigNotFound (show vehicleCategory) driver.merchantOperatingCityId.getId)
+      let amount = fromMaybe 0 payoutConfig.referredDriverRewardAmountForD2DPayout
+      when (payoutConfig.isPayoutEnabled && payoutConfig.d2dPayoutType == DPC.WALLET && amount > 0) $ do
+        -- The driver app writes this ride's daily stats just after publishing the event. Without a row the reward is still paid.
+        let findDailyStats = QDailyStats.findByDriverIdAndDate ride.driverId today
+        mbStats <- findDailyStats >>= maybe (threadDelaySec 5 >> findDailyStats) (pure . Just)
+        whenJust mbStats $ \stats ->
+          QDailyStats.updateD2dReferralStatsByDriverId (stats.d2dReferralEarnings + amount) stats.d2dActivatedValidRides DDS.Success ride.driverId today
+        creditReferralWallet amount driver.id (maybe "" (.id) mbStats) driver.id.getId D2DJoiningReward ride.currency driver.merchantId.getId driver.merchantOperatingCityId.getId
+
     updateReferralStatsForDriverToDriver referringDriverId mbDailyStats localTime payoutConfig referringDriver = do
       d2dRewardAmount <-
         case payoutConfig.d2dPayoutType of
@@ -371,7 +389,7 @@ sendDriverToDriverReferralReward validRide ride _booking mbRiderDetails transpor
 -- Wallet credit (shared between sendReferralFCM and sendDriverToDriverReferralReward)
 ------------------------------------------------------------
 
-data EarningsKey = D2CReferralEarnings | D2DReferralEarnings
+data EarningsKey = D2CReferralEarnings | D2DReferralEarnings | D2DJoiningReward
 
 creditReferralWallet ::
   ( CacheFlow m r,
@@ -397,7 +415,10 @@ creditReferralWallet amount driverId_ dailyStatsId refereeId earningKey currency
           Nothing -> (counterpartyDriver, driverId_.getId)
         (d2cReferralEarnings, d2dReferralEarnings) = case earningKey of
           D2CReferralEarnings -> (Just amount, Nothing)
-          D2DReferralEarnings -> (Nothing, Just amount)
+          _ -> (Nothing, Just amount)
+        isJoiningReward = case earningKey of
+          D2DJoiningReward -> True
+          _ -> False
     let metadata =
           LedgerEntryMetadata
             { subscriptionAllocations = Nothing,
@@ -416,7 +437,7 @@ creditReferralWallet amount driverId_ dailyStatsId refereeId earningKey currency
         currency
         merchantId
         merchantOperatingCityId
-        walletReferenceD2DReferral
+        (if isJoiningReward then walletReferenceD2DJoiningReward else walletReferenceD2DReferral)
         refereeId
         (Just metadata)
     case resp of
@@ -425,7 +446,11 @@ creditReferralWallet amount driverId_ dailyStatsId refereeId earningKey currency
         Redis.withWaitAndLockRedisWithTimeout ("Payout:Processing:DriverId" <> driverId_.getId) 3 3 50000 $
           QDailyStats.updatePayoutStatusById DDS.Failed dailyStatsId
       Right _ ->
-        pure ()
+        -- Not sent when the fleet owner's wallet was credited.
+        when (isJoiningReward && ownerId == driverId_.getId) $ do
+          driver <- SQP.findById driverId_ >>= fromMaybeM (PersonNotFound driverId_.getId)
+          content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Referral_JoiningReward [("rewardAmount", show amount), ("currency", show currency)] ("Congratulations!", "You have earned a joining reward of " <> show amount <> " " <> show currency <> " for completing your first ride")
+          sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.REFERRAL_ACTIVATED content driver driver.deviceToken
 
 ------------------------------------------------------------
 -- Leaderboard zscore
