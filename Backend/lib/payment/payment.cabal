@@ -37,6 +37,7 @@ library
       Lib.Payment.Offer.Counters
       Lib.Payment.Offer.Frequency
       Lib.Payment.Payment.History
+      Lib.Payment.Payout.Alert
       Lib.Payment.Payout.Bulk.Batch
       Lib.Payment.Payout.Bulk.Cycle
       Lib.Payment.Payout.Bulk.Resolve
@@ -199,6 +200,7 @@ test-suite payment-tests
       OfferCountersTests
       OfferFrequencyTests
       OfferMinAppVersionTests
+      PayoutAlertTests
       PayoutItemsTests
       PayoutRejectionTests
       Paths_payment
