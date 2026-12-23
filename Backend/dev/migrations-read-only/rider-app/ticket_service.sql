@@ -70,3 +70,8 @@ ALTER TABLE atlas_app.ticket_service ADD COLUMN booking_mode text  default 'DayV
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.ticket_service ADD COLUMN vendor_id text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.ticket_service ADD COLUMN code text ;

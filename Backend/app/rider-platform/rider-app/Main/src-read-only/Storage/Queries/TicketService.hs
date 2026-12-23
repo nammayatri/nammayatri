@@ -51,6 +51,7 @@ updateByPrimaryKey (Domain.Types.TicketService.TicketService {..}) = do
       Se.Set Beam.allowFutureBooking allowFutureBooking,
       Se.Set Beam.bookingMode (Kernel.Prelude.Just bookingMode),
       Se.Set Beam.businessHours (Kernel.Types.Id.getId <$> businessHours),
+      Se.Set Beam.code code,
       Se.Set Beam.expiry expiry,
       Se.Set Beam.geomGeoJson geomGeoJson,
       Se.Set Beam.isClosed (Kernel.Prelude.Just isClosed),

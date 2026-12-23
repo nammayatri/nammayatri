@@ -1550,6 +1550,7 @@ postMerchantTicketConfigUpsert merchantShortId opCity request = do
                 lon = Nothing,
                 geomGeoJson = Nothing,
                 vendorId = Nothing,
+                code = Nothing,
                 ..
               }
 

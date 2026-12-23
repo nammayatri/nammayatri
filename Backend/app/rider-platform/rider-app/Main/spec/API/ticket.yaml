@@ -75,7 +75,7 @@ types:
     isClosed: Bool
     inclusionPoints: "Maybe [!Text]"
     peopleCategories: [PeopleCategoriesResp]
-    vehicleType: Maybe Text # parking only; a bay's own name is in name
+    vehicleType: "Maybe !Text" # parking only; a bay's own name is in name
 
   PeopleCategoriesResp:
     id: Id ServicePeopleCategory
@@ -184,26 +184,26 @@ types:
     categories : [TicketBookingCategoryDetails]
     noteInfo: "Maybe !Text"
     # parking only (Nothing for every other kind of place): the stay behind this row
-    vehicleNumber: Maybe Text
-    vehicleType: Maybe Text
-    slotName: Maybe Text # the bay, in a slot-level zone
+    vehicleNumber: "Maybe !Text"
+    vehicleType: "Maybe !Text"
+    slotName: "Maybe !Text" # the bay, in a slot-level zone
     startTime: Maybe UTCTime
     paymentMethod: Maybe PaymentMethod
 
   TicketBookingCategoryDetails:
     id : Id TicketBookingServiceCategory
-    name: "!Text"
+    name : "!Text"
     bookedSeats: Int
     cancelledSeats: Maybe Int
     amount: HighPrecMoney
     amountToRefund: Maybe HighPrecMoney
     amountWithCurrency: PriceAPIEntity
-    serviceCategoryId: "Maybe (!Text)"
+    serviceCategoryId: "Maybe !Text"
     peopleCategories : [TicketBookingPeopleCategoryDetails]
 
   TicketBookingPeopleCategoryDetails:
     id : Id TicketBookingPeopleCategory
-    name: "!Text"
+    name : "!Text"
     pricePerUnit : HighPrecMoney
     pricePerUnitWithCurrency: PriceAPIEntity
     numberOfUnits : Int
@@ -300,6 +300,8 @@ types:
     lon: Double
     distanceMeters: Maybe Int
     geomGeoJson: "Maybe !Text"
+    zoneCode: "Maybe !Text" # the zone's 4-digit number, if it has one
+    isClosed: Maybe Bool # true only for a zone looked up by its number that is closed; the list never has closed zones
 
   TicketPlaceBookingList:
     - bookings: [API.Types.UI.TicketService.TicketBookingDetails]
@@ -470,6 +472,7 @@ apis:
         lat: Double
         lon: Double
         radiusMeters: Int
+        zoneCode: Text # Parking: only the open zone with this number in the rider's city, whatever its distance
       response:
         type: "[TicketPlaceResp]"
   - GET:
