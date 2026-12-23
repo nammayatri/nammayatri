@@ -265,6 +265,7 @@ data RiderPushKey
   | RiderPush_Shuttle_TripPlanned
   | RiderPush_Shuttle_StopApproved
   | RiderPush_Shuttle_StopRejected
+  | RiderPush_Shuttle_ArrivingInMinutes
   | RiderPush_Ticket_Cancelled
   | RiderPush_Pass_ExpiryReminder
   | RiderPush_FavBus_Live
@@ -372,6 +373,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Shuttle_TripPlanned,
            RiderPush_Shuttle_StopApproved,
            RiderPush_Shuttle_StopRejected,
+           RiderPush_Shuttle_ArrivingInMinutes,
            RiderPush_Ticket_Cancelled,
            RiderPush_Pass_ExpiryReminder,
            RiderPush_FavBus_Live,
@@ -478,6 +480,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Shuttle_TripPlanned -> Nothing
     RiderPush_Shuttle_StopApproved -> Nothing
     RiderPush_Shuttle_StopRejected -> Nothing
+    RiderPush_Shuttle_ArrivingInMinutes -> Nothing
     RiderPush_Ticket_Cancelled -> Just "TICKET_CANCELLED"
     RiderPush_Pass_ExpiryReminder -> Just "PASS_EXPIRY_REMINDER"
     RiderPush_FavBus_Live -> Just "FAV_BUS_REMINDER_LIVE"

@@ -493,7 +493,9 @@ trimRouteInfo betterRoute =
         -- Snapped waypoints and the bounding box describe the untrimmed route; a stale
         -- box would be worse than none.
         Maps.snappedWaypoints = [],
-        Maps.boundingBox = Nothing
+        Maps.boundingBox = Nothing,
+        Maps.legDurations = Nothing,
+        Maps.legDistances = Nothing
       }
   where
     scaledStaticDuration routeInfo = do

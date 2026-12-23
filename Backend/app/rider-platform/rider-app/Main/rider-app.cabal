@@ -754,6 +754,7 @@ library
       SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
       SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
       SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
+      SharedLogic.Scheduler.Jobs.SendPickupEtaNotification
       SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
       SharedLogic.Scheduler.Jobs.SettlementReportIngestion
       SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
@@ -765,6 +766,7 @@ library
       SharedLogic.Settlement
       SharedLogic.SharedRoute.Passengers
       SharedLogic.SharedRoute.Seats
+      SharedLogic.SharedRoute.StopEta
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
@@ -2309,6 +2311,7 @@ test-suite rider-app-test
       RiderPaymentTests
       SpecialRideTests
       StopDistanceTests
+      StopEtaTests
       TimeWindowBookingTests
       Paths_rider_app
   hs-source-dirs:

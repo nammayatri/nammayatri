@@ -35,6 +35,8 @@ configProblems cfg =
     <> ["vehicles: every vehicle runs with at least 1 rider and no more than its seats" | any (\v -> v.minRiders < 1 || v.minRiders > v.seats) vehicles]
     <> ["vehicles: how many there are must not be negative" | any (maybe False (< 0) . (.count)) vehicles]
     <> ["vehicles: at least one must be available" | not (null vehicles), all ((== Just 0) . (.count)) vehicles]
+    <> ["etaNotifications.thresholdsMinutes must each be from 1 to 120" | Just eta <- [cfg.etaNotifications], any (\t -> t < 1 || t > 120) eta.thresholdsMinutes]
+    <> ["etaNotifications.checkIntervalSec must be at least 15" | Just eta <- [cfg.etaNotifications], maybe False (< 15) eta.checkIntervalSec]
     <> plannerProblems cfg
   where
     vehicles = fromMaybe [] cfg.vehicles
