@@ -57,6 +57,9 @@ import Tools.Error (RiderError (RiderConfigDoesNotExist))
 defaultTickIntervalSecs :: Int
 defaultTickIntervalSecs = 30
 
+defaultArrivalAlertGapSecs :: Int
+defaultArrivalAlertGapSecs = 300
+
 tickInterval :: Maybe RiderConfig -> Time.NominalDiffTime
 tickInterval mbRiderConfig =
   fromIntegral . fromMaybe defaultTickIntervalSecs $ find (> 0) (mbRiderConfig >>= (.favouriteBusConfig) >>= (.tickIntervalSecs))
@@ -298,9 +301,10 @@ runAction riderConfig mbAttributes action = case mbAttributes of
   Nothing -> pure (PushFailed, action.runState)
   Just attributes -> do
     updateResult <- if action.update then attemptPush "update" action.rider.riderId PushFailed (updateLive attributes action.rider action.card) else pure PushFailed
-    arrivingSent <- maybe (pure False) (attemptPush "arriving" action.rider.riderId False . alertLive attributes action.rider action.card) action.arriving
+    arrivingSent <- maybe (pure False) (attemptPush "arriving" action.rider.riderId False . alertLive attributes action.rider) action.arriving
     secondSent <- if action.secondPush then attemptPush "secondPush" action.rider.riderId False (secondPushLive riderConfig attributes action.rider action.card) else pure False
-    pure (updateResult, nextRunState action (updateResult == PushSent) arrivingSent secondSent)
+    now <- getCurrentTime
+    pure (updateResult, nextRunState now action (updateResult == PushSent) arrivingSent secondSent)
 
 attemptPush :: FavouriteBusCardFlow m r => Text -> Id DP.Person -> a -> m a -> m a
 attemptPush name riderId fallback push =
@@ -332,5 +336,6 @@ planConfigOf riderConfig =
     { arrivalAlertSecs = toInteger $ fromMaybe defaultArrivalAlertSecs (riderConfig.favouriteBusConfig >>= (.arrivalAlertSecs)),
       arrivalAlertMinSecs = toInteger $ fromMaybe 0 (riderConfig.favouriteBusConfig >>= (.arrivalAlertMinSecs)),
       maxArrivalAlerts = fromMaybe defaultMaxArrivalAlerts (riderConfig.favouriteBusConfig >>= (.maxArrivalAlerts)),
+      arrivalAlertGapSecs = fromMaybe defaultArrivalAlertGapSecs (riderConfig.favouriteBusConfig >>= (.arrivalAlertGapSecs)),
       secondPushDelaySecs = fromMaybe defaultSecondPushDelaySecs (riderConfig.favouriteBusConfig >>= (.secondPushDelaySecs))
     }
