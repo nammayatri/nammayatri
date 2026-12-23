@@ -832,6 +832,18 @@
           {
             "key": "token",
             "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "SEDAN"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
           }
         ],
         "body": {
