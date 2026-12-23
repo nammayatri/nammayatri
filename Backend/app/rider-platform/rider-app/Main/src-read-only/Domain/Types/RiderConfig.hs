@@ -291,6 +291,7 @@ data CitizenReportLimits = CitizenReportLimits {perDay :: Kernel.Prelude.Maybe K
 
 data CorporateShuttleConfig = CorporateShuttleConfig
   { allowNewStops :: Kernel.Prelude.Bool,
+    etaNotifications :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttleEtaNotificationConfig,
     finaliseBeforeSec :: Kernel.Prelude.Int,
     planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
     requireSubscription :: Kernel.Prelude.Bool,
@@ -362,6 +363,9 @@ data ServiceTierSource
   = NANDI
   | QUOTES
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data ShuttleEtaNotificationConfig = ShuttleEtaNotificationConfig {checkIntervalSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int, thresholdsMinutes :: [Kernel.Prelude.Int]}
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data ShuttlePlannerConfig = ShuttlePlannerConfig
   { bufferMaxMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

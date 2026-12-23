@@ -2986,3 +2986,44 @@ notifyShuttleStopReviewed person approved stopCode stopName = do
             overlayNotificationData = Nothing
           }
   notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing
+
+-- | The shuttle ETA push's payload.
+data ShuttleArrivingData = ShuttleArrivingData
+  { notificationKey :: Text,
+    bookingId :: Id SRB.Booking,
+    etaMinutes :: Int
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+notifyShuttleArrivingInMinutes ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  SRB.Booking ->
+  Int ->
+  m ()
+notifyShuttleArrivingInMinutes booking etaMinutes = do
+  person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+  let merchantOperatingCityId = booking.merchantOperatingCityId
+      payload = ShuttleArrivingData {notificationKey = "SHUTTLE_ARRIVING", bookingId = booking.id, etaMinutes}
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Shuttle_ArrivingInMinutes
+      [("eta", show etaMinutes)]
+      ("Your shuttle is on its way", unwords ["It will reach your stop in about", show etaMinutes, "mins."])
+  let notificationData =
+        Notification.NotificationReq
+          { category = Notification.PASS_RELATED,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product person.id.getId payload,
+            body = body,
+            title = title,
+            dynamicParams = payload,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing
