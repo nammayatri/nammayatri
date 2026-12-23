@@ -43,14 +43,14 @@ claimShard integratedBppConfigId routeCode mbBatchSize mbMaxShards maxWindowSecs
     claimFirst [] = do
       let shard = shardLimit - 1
       logError $ "FAV_BUS_ROUTE_SHARDS_FULL route=" <> routeCode <> " shard=" <> show shard
-      void $ Redis.incrby (countKey shard) 1
+      void $ Redis.incrby Redis.StrictCounter (countKey shard) 1
       Redis.expire (countKey shard) ttl
       pure shard
     claimFirst (shard : rest) = do
-      taken <- Redis.incrby (countKey shard) 1
+      taken <- Redis.incrby Redis.StrictCounter (countKey shard) 1
       if taken <= toInteger batchSize
         then Redis.expire (countKey shard) ttl >> pure shard
-        else Redis.decrby (countKey shard) 1 >> claimFirst rest
+        else Redis.decrby Redis.StrictCounter (countKey shard) 1 >> claimFirst rest
 
 addLiveRider :: (MonadFlow m, Redis.HedisFlow m r) => Id DIBC.IntegratedBPPConfig -> Text -> Int -> Int -> LiveRider -> m ()
 addLiveRider integratedBppConfigId routeCode shard maxWindowSecs rider =
@@ -82,7 +82,7 @@ removeLiveRider integratedBppConfigId routeCode shard reminderId =
     let key = bucketKey integratedBppConfigId routeCode shard
     (existing :: Maybe LiveRider) <- Redis.hGet key (riderField reminderId)
     Redis.hDel key [riderField reminderId, runField reminderId]
-    when (isJust existing) $ void $ Redis.decrby (shardCountKey integratedBppConfigId routeCode shard) 1
+    when (isJust existing) $ void $ Redis.decrby Redis.StrictCounter (shardCountKey integratedBppConfigId routeCode shard) 1
 
 withRiderLock :: (MonadFlow m, Redis.HedisFlow m r) => Id DIBC.IntegratedBPPConfig -> Text -> Id DSRL.SavedReqLocation -> m a -> m a
 withRiderLock integratedBppConfigId routeCode reminderId =
