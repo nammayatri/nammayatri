@@ -463,6 +463,7 @@ isRiderOnlyConfigType = \case
   HotSpotConfig -> True
   MerchantPaymentMethod -> True
   CancellationReason -> True
+  CancellationReasonTemplate -> True
   IntegratedBPPConfig -> True
   PassCategory -> True
   TranslationRider -> True

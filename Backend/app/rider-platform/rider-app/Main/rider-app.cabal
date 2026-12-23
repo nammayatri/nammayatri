@@ -458,6 +458,7 @@ library
       Domain.Types.Extra.AssetRelease
       Domain.Types.Extra.Booking
       Domain.Types.Extra.CancellationReason
+      Domain.Types.Extra.CancellationReasonTemplate
       Domain.Types.Extra.FeedbackForm
       Domain.Types.Extra.FRFSCachedQuote
       Domain.Types.Extra.IntegratedBPPConfig
@@ -600,6 +601,7 @@ library
       SharedLogic.CallFRFSBPP
       SharedLogic.CallIGMBPP
       SharedLogic.Cancel
+      SharedLogic.CancellationReasonTemplate
       SharedLogic.Confirm
       SharedLogic.CorporateMembership
       SharedLogic.CorporateShuttle.Config
@@ -871,6 +873,7 @@ library
       Storage.Clickhouse.Sos
       Storage.ConfigPilot.Config.BecknConfig
       Storage.ConfigPilot.Config.CancellationReason
+      Storage.ConfigPilot.Config.CancellationReasonTemplate
       Storage.ConfigPilot.Config.Exophone
       Storage.ConfigPilot.Config.FRFSConfig
       Storage.ConfigPilot.Config.HotSpotConfig
@@ -902,6 +905,7 @@ library
       Storage.Queries.CachedRouteResponseExtra
       Storage.Queries.CallStatusExtra
       Storage.Queries.CancellationReasonExtra
+      Storage.Queries.CancellationReasonTemplateCurrent
       Storage.Queries.DisabilityExtra
       Storage.Queries.EDCMachineMappingExtra
       Storage.Queries.EntityValueLogExtra
@@ -1378,6 +1382,7 @@ library
       Domain.Types.CallbackRequest
       Domain.Types.CallStatus
       Domain.Types.CancellationReason
+      Domain.Types.CancellationReasonTemplate
       Domain.Types.Client
       Domain.Types.ClientPersonInfo
       Domain.Types.CrisRdsBalanceHistory
@@ -1563,6 +1568,7 @@ library
       Storage.Beam.CallbackRequest
       Storage.Beam.CallStatus
       Storage.Beam.CancellationReason
+      Storage.Beam.CancellationReasonTemplate
       Storage.Beam.Client
       Storage.Beam.ClientPersonInfo
       Storage.Beam.CrisRdsBalanceHistory
@@ -1753,6 +1759,7 @@ library
       Storage.Queries.CallbackRequest
       Storage.Queries.CallStatus
       Storage.Queries.CancellationReason
+      Storage.Queries.CancellationReasonTemplate
       Storage.Queries.Client
       Storage.Queries.ClientPersonInfo
       Storage.Queries.CrisRdsBalanceHistory
@@ -2299,6 +2306,7 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      CancellationReasonTemplateTests
       CollectedFarePayableTests
       CorporateShuttleLocalTimeTests
       CorporateShuttleTripRulesTests

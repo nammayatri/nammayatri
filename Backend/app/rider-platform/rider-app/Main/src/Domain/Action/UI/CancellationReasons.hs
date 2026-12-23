@@ -53,10 +53,10 @@ getCancellationReasonsForBooking booking mbLang = do
   let merchantOperatingCityId = booking.merchantOperatingCityId
       hasRideAssigned = isJust mbActiveRide
       isAC = fromMaybe False booking.isAirConditioned
-  configs <- CancelLogic.computeCancellationReasons (cast merchantOperatingCityId) hasRideAssigned isAC
-  forM configs $ \CancelLogic.CancellationReasonConfig {code, iconUrl} -> do
+  configs <- CancelLogic.computeCancellationReasons (cast merchantOperatingCityId) booking.vehicleServiceTierType hasRideAssigned isAC
+  forM configs $ \CancelLogic.ResolvedReason {code, iconUrl, fixes} -> do
     text <- translatedTextWithFallback (mkDefaultText code) <$> CQTranslations.findTextByKey (cast merchantOperatingCityId) mbLang (Untyped_Key code)
-    pure $ API.CancellationReasonEntity {code = code, iconUrl = iconUrl, text}
+    pure $ API.CancellationReasonEntity {code = code, iconUrl = iconUrl, text, fixes}
   where
     mkDefaultText :: Text -> Text
     mkDefaultText code' =

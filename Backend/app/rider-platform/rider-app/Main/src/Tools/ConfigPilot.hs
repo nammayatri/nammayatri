@@ -36,6 +36,7 @@ import qualified Storage.CachedQueries.RideRelatedNotificationConfig as CQRRN
 import qualified Storage.CachedQueries.UiRiderConfig as SCU
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
 import Storage.ConfigPilot.Config.CancellationReason (CancellationReasonDimensions (..))
+import Storage.ConfigPilot.Config.CancellationReasonTemplate (CancellationReasonTemplateDimensions (..))
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.FRFSConfig (FRFSConfigDimensions (..))
 import Storage.ConfigPilot.Config.HotSpotConfig (HotSpotConfigDimensions (..))
@@ -54,6 +55,8 @@ import qualified Storage.ConfigPilot.Config.RiderChargePolicy as CPRiderChargePo
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
+import qualified Storage.Queries.CancellationReasonTemplate as SQCRT
+import qualified Storage.Queries.CancellationReasonTemplateCurrent as SQCRTC
 import qualified Storage.Queries.HotSpotConfig as SQHSC
 import qualified Storage.Queries.MerchantPaymentMethod as SQMPM
 import qualified Storage.Queries.MerchantServiceConfig as SQMSC
@@ -110,6 +113,9 @@ returnConfigs cfgType merchantOpCityId merchantId opCity = do
     LYTU.RIDER_CONFIG LYTU.CancellationReason -> do
       crCfgs <- getConfigList (CancellationReasonDimensions {merchantOperatingCityId = merchantOpCityId.getId, cancellationStage = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON crCfgs}
+    LYTU.RIDER_CONFIG LYTU.CancellationReasonTemplate -> do
+      crtCfgs <- getConfigList (CancellationReasonTemplateDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleServiceTier = Nothing})
+      return LYTU.TableDataResp {configs = map A.toJSON crtCfgs}
     LYTU.RIDER_CONFIG LYTU.Translation -> do
       tlCfg <- getConfig (TranslationDimensions {merchantOperatingCityId = Just merchantOpCityId.getId, messageKey = "", language = Nothing}) (Just (listToMaybe <$> SQTL.findAllByMerchantOperatingCityId (cast merchantOpCityId)))
       return LYTU.TableDataResp {configs = map A.toJSON (maybeToList tlCfg)}
@@ -176,6 +182,9 @@ returnDBConfigs cfgType merchantOpCityId merchantId opCity = do
     LYTU.RIDER_CONFIG LYTU.CancellationReason -> do
       crCfgs <- getConfigFromDB (CancellationReasonDimensions {merchantOperatingCityId = merchantOpCityId.getId, cancellationStage = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON crCfgs}
+    LYTU.RIDER_CONFIG LYTU.CancellationReasonTemplate -> do
+      crtCfgs <- getConfigFromDB (CancellationReasonTemplateDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleServiceTier = Nothing})
+      return LYTU.TableDataResp {configs = map A.toJSON crtCfgs}
     LYTU.RIDER_CONFIG LYTU.Translation -> do
       tlCfg <- getConfigFromDB (TranslationDimensions {merchantOperatingCityId = Just merchantOpCityId.getId, messageKey = "", language = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON (maybeToList tlCfg)}
@@ -201,6 +210,8 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
       handleConfigUpdate (normalizeMaybeFetch CQR.findByMerchantOperatingCityId) (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.RiderConfig) >> invalidateConfigInMem LYTU.RiderConfig) CQR.updateByPrimaryKey (cast merchantOpCityId)
     LYTU.RIDER_CONFIG LYTU.PayoutConfigRider -> do
       handleConfigUpdate (\mocId' -> CQPC.findAllByMerchantOpCityId mocId' (Just [])) (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.PayoutConfigRider) >> invalidateConfigInMem LYTU.PayoutConfigRider) CQPC.updateByPrimaryKey (cast merchantOpCityId)
+    LYTU.RIDER_CONFIG LYTU.CancellationReasonTemplate -> do
+      handleConfigUpdateViaJson SQCRTC.findAllCurrent (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.CancellationReasonTemplate) >> invalidateConfigInMem LYTU.CancellationReasonTemplate) SQCRT.updateByPrimaryKey (cast merchantOpCityId)
     LYTU.RIDER_CONFIG LYTU.RideRelatedNotificationConfigRider -> do
       handleConfigUpdate (\mocId' -> CQRRN.findAllByMerchantOperatingCityId mocId' (Just [])) (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.RideRelatedNotificationConfigRider) >> invalidateConfigInMem LYTU.RideRelatedNotificationConfigRider) CQRRN.updateByPrimaryKey (cast merchantOpCityId)
     LYTU.RIDER_CONFIG LYTU.RiderChargePolicy -> do
