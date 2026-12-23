@@ -371,26 +371,21 @@ getFare riderId merchant merchantOperatingCity vehicleCategory serviecType route
           let endStationCode = (NE.last fareRouteDetails).endStopCode
           let selectedFareRouteCodes = mapMaybe (.routeCode) routeDetails
           (possibleServiceTiers, possibleRoutes) <- getAvailableBusServiceTiers integratedBPPConfig merchant.id merchantOperatingCity.id startStationCode endStationCode selectedFareRouteCodes arrivalTime
-          if null possibleRoutes
-            then do
-              logInfo $ "filterAvailableBuses: no bus schedule found from " <> startStationCode <> " to " <> endStationCode <> ", keeping the fares of every tier"
-              return ((Nothing, fares), Nothing)
-            else do
-              logDebug $ "filterAvailableBuses: selectedFareRouteCodes = " <> show selectedFareRouteCodes
-              logDebug $ "filterAvailableBuses: possibleRoutes count = " <> show (length possibleRoutes) <> ", details = " <> show (map (\r -> (r.serviceTier, map (.routeCode) r.availableRoutesInfo)) possibleRoutes)
-              let routeFilterResults =
-                    map
-                      ( \route ->
-                          let routeCodes = map (.routeCode) route.availableRoutesInfo
-                              passesFilter = all (\rd -> rd `elem` routeCodes) selectedFareRouteCodes
-                           in (route.serviceTier, routeCodes, passesFilter)
-                      )
-                      possibleRoutes
-              logDebug $ "filterAvailableBuses: route filter analysis = " <> show routeFilterResults
-              logDebug $ "filterAvailableBuses: final possibleServiceTiers = " <> show possibleServiceTiers
-              let filteredFares = filter (\fare -> fare.vehicleServiceTier.serviceTierType `elem` possibleServiceTiers) fares
-              logDebug $ "filterAvailableBuses: returning possibleServiceTiers = " <> show possibleServiceTiers <> ", filteredFares count = " <> show (length filteredFares)
-              return ((Just possibleServiceTiers, filteredFares), Just possibleRoutes)
+          logDebug $ "filterAvailableBuses: selectedFareRouteCodes = " <> show selectedFareRouteCodes
+          logDebug $ "filterAvailableBuses: possibleRoutes count = " <> show (length possibleRoutes) <> ", details = " <> show (map (\r -> (r.serviceTier, map (.routeCode) r.availableRoutesInfo)) possibleRoutes)
+          let routeFilterResults =
+                map
+                  ( \route ->
+                      let routeCodes = map (.routeCode) route.availableRoutesInfo
+                          passesFilter = all (\rd -> rd `elem` routeCodes) selectedFareRouteCodes
+                       in (route.serviceTier, routeCodes, passesFilter)
+                  )
+                  possibleRoutes
+          logDebug $ "filterAvailableBuses: route filter analysis = " <> show routeFilterResults
+          logDebug $ "filterAvailableBuses: final possibleServiceTiers = " <> show possibleServiceTiers
+          let filteredFares = filter (\fare -> fare.vehicleServiceTier.serviceTierType `elem` possibleServiceTiers) fares
+          logDebug $ "filterAvailableBuses: returning possibleServiceTiers = " <> show possibleServiceTiers <> ", filteredFares count = " <> show (length filteredFares)
+          return ((Just possibleServiceTiers, filteredFares), Just possibleRoutes)
         _ -> return ((Nothing, fares), Nothing)
 
     selectMinFare :: [FRFSFare] -> Maybe FRFSFare
@@ -435,7 +430,7 @@ getAvailableBusServiceTiers integratedBPPConfig merchantId merchantOperatingCity
 getBusServiceTiersForLeg ::
   (EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, MonadFlow m, CacheFlow m r, Hedis.HedisLTSFlowEnv r, HasKafkaProducer r, HasShortDurationRetryCfg r c) =>
   DJourneyLeg.JourneyLeg ->
-  m (Maybe [Spec.ServiceTierType], [RD.AvailableRoutesByTier])
+  m (Maybe ([Spec.ServiceTierType], [RD.AvailableRoutesByTier]))
 getBusServiceTiersForLeg journeyLeg =
   case (listToMaybe journeyLeg.routeDetails, listToMaybe (reverse journeyLeg.routeDetails)) of
     (Just firstRouteDetail, Just lastRouteDetail) ->
@@ -444,13 +439,12 @@ getBusServiceTiersForLeg journeyLeg =
           now <- getCurrentTime
           let routeCodes = mapMaybe (fmap gtfsIdtoDomainCode . (.routeGtfsId)) journeyLeg.routeDetails
           withTryCatch "getBusServiceTiersForLeg" (lookupServiceTiers startStationCode endStationCode routeCodes (fromMaybe now journeyLeg.fromArrivalTime)) >>= \case
-            Right (serviceTiers@(_ : _), possibleRoutes) -> pure (Just serviceTiers, possibleRoutes)
-            Right ([], possibleRoutes) -> pure (Nothing, possibleRoutes)
+            Right result -> pure (Just result)
             Left err -> do
               logError $ "Bus service tiers unavailable for journey leg " <> journeyLeg.id.getId <> ": " <> show err
-              pure (Nothing, [])
-        _ -> pure (Nothing, [])
-    _ -> pure (Nothing, [])
+              pure Nothing
+        _ -> pure Nothing
+    _ -> pure Nothing
   where
     lookupServiceTiers startStationCode endStationCode routeCodes arrivalTime = do
       integratedBPPConfig <- SIBC.findIntegratedBPPConfigFromAgency (journeyLeg.agency >>= (.gtfsId)) journeyLeg.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
