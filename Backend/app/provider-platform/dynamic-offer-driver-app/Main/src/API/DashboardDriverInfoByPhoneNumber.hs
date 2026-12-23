@@ -87,7 +87,7 @@ getDriverInfoByPhoneNumber ::
   FlowHandler Common.DriverInfoRes
 getDriverInfoByPhoneNumber merchantShortId tokenInfo mbMobileNumber mbMobileCountryCode = withFlowHandlerAPI' $ do
   -- Same authorization the proxy applied, keyed on the capability id.
-  void $ runInDashboardDb $ Verify.verifyAccessLevel "PROVIDER_RIDE_BOOKING/DRIVER/GET_DRIVER_INFO" tokenInfo.personId
+  void $ runInDashboardDb $ Verify.verifyAccessLevel "PROVIDER_RIDE_BOOKING/DRIVER/GET_DRIVER_INFO" tokenInfo.token tokenInfo.personId
   (merchant, isFleetOwner, accesses) <- runInDashboardDb $ do
     person <- QP.findById tokenInfo.personId >>= fromMaybeM (E.PersonNotFound tokenInfo.personId.getId)
     role <- QRole.findById person.roleId >>= fromMaybeM (E.RoleNotFound person.roleId.getId)

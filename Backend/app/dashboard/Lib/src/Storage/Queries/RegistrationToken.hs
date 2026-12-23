@@ -64,6 +64,10 @@ updateEnabledStatusByPersonId personId enabled =
 deleteById :: BeamFlow m r => Id RegistrationToken -> m ()
 deleteById registrationTokenId = deleteWithKV [Se.Is BeamRT.id $ Se.Eq $ getId registrationTokenId]
 
+deleteByIds :: BeamFlow m r => [Id RegistrationToken] -> m ()
+deleteByIds [] = pure ()
+deleteByIds ids = deleteWithKV [Se.Is BeamRT.id $ Se.In $ getId <$> ids]
+
 instance FromTType' BeamRT.RegistrationToken RegistrationToken where
   fromTType' BeamRT.RegistrationTokenT {..} = do
     -- Legacy merchantId / operatingCity columns are intentionally ignored: the

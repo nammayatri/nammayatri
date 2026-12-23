@@ -12,7 +12,7 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Tools.Auth.Common (verifyPerson, cacheVerifiedToken, cleanCachedTokens, cleanCachedToken, clearTokenCache, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
+module Tools.Auth.Common (verifyPerson, cacheVerifiedToken, cleanCachedTokens, cleanCachedToken, clearTokenCache, endSessions, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange, exemptApiKeyFromPasswordPolicy) where
 
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RegistrationToken as DR
@@ -221,6 +221,18 @@ cleanCachedTokens ::
   m ()
 cleanCachedTokens personId = QR.findAllByPersonId personId >>= clearTokenCache
 
+endSessions ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  [Id DP.Person] ->
+  m ()
+endSessions personIds = do
+  sessions <- filter (not . DR.isApiKey) <$> QR.findAllByPersonIds personIds
+  QR.deleteByIds ((.id) <$> sessions)
+  clearTokenCache sessions
+
 -- | Drop the Redis auth and activity entries for already-fetched tokens, so a caller handling
 -- many people can load all their tokens in one query instead of one per person.
 clearTokenCache ::
@@ -299,3 +311,16 @@ checkForcedPasswordChange person =
     if person.forcePasswordResetViaEmail == Just True
       then throwError PasswordResetEmailRequired
       else throwError PasswordChangeRequired
+
+exemptApiKeyFromPasswordPolicy ::
+  BeamFlow m r =>
+  RegToken ->
+  m () ->
+  m ()
+exemptApiKeyFromPasswordPolicy token check = do
+  result <- try @_ @PasswordPolicyError check
+  case result of
+    Right () -> pure ()
+    Left err -> do
+      isApiKey <- maybe False DR.isApiKey <$> QR.findByToken token
+      unless isApiKey $ throwM err

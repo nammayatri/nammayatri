@@ -60,7 +60,7 @@ verifyDashboardUser ::
   m VerifiedUser
 verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
   personId <- Common.verifyPerson token
-  person <- verifyPersonCredentials personId
+  person <- verifyPersonCredentials token personId
   -- One token per person: the token is identity-only, so the merchant and city
   -- being acted on come from the URL, not the token. resolveScopeFromUrl reads
   -- them from the fixed @direct-dashboard/{merchant}/{city}@ positions and
@@ -173,10 +173,11 @@ verifyAccessLevel ::
     HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
   ) =>
   Text ->
+  RegToken ->
   Id DP.Person ->
   m DP.Person
-verifyAccessLevel endpointId personId = do
-  person <- verifyPersonCredentials personId
+verifyAccessLevel endpointId token personId = do
+  person <- verifyPersonCredentials token personId
   -- Layer A only. This is a handler-level RBAC check with no request in scope,
   -- so there is no path to read a resource id from; Layer C is enforced on the
   -- servant auth path in 'verifyDashboardUser'.
@@ -191,11 +192,13 @@ verifyPersonCredentials ::
   ( BeamFlow m r,
     HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
   ) =>
+  RegToken ->
   Id DP.Person ->
   m DP.Person
-verifyPersonCredentials personId = do
+verifyPersonCredentials token personId = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  -- Unconditional: an admin-assigned password must not authorize anything at any tier.
-  Common.checkForcedPasswordChange person
-  maybe (pure ()) (\a -> when (a `elem` [DRole.DASHBOARD_ADMIN, DRole.DASHBOARD_USER]) $ Common.checkPasswordExpiry person) person.dashboardAccessType
+  Common.exemptApiKeyFromPasswordPolicy token $ do
+    -- Unconditional: an admin-assigned password must not authorize anything at any tier.
+    Common.checkForcedPasswordChange person
+    maybe (pure ()) (\a -> when (a `elem` [DRole.DASHBOARD_ADMIN, DRole.DASHBOARD_USER]) $ Common.checkPasswordExpiry person) person.dashboardAccessType
   pure person

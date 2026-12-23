@@ -52,7 +52,6 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import qualified SharedLogic.Transaction as STransaction
 import Storage.Beam.BeamFlow
 import qualified Storage.Queries.Person as QP
-import qualified Storage.Queries.RegistrationToken as QReg
 import qualified Storage.Queries.Transaction as QT
 import qualified Tools.Auth.Common as Auth
 import qualified Tools.InternalClient as InternalClient
@@ -167,9 +166,7 @@ resetPassword req = do
   -- a new password is never left in place next to sessions opened with the old one.
   -- Session rows are deleted before the Redis entries are cleared, as in forcePasswordReset.
   result <- try @_ @SomeException $ do
-    tokens <- QReg.findAllByPersonIds [personId]
-    QReg.deleteAllByPersonIds [personId]
-    Auth.clearTokenCache tokens
+    Auth.endSessions [personId]
     QP.updatePersonPassword personId newHash
   case result of
     Left err -> do

@@ -633,7 +633,7 @@ ptList ::
   m ListPTEmployeeRes
 ptList tokenInfo merchantShortId mbSearchStringRaw mbRoleName mbEntityShortId mbTokenNo mbLimit mbOffset = do
   -- DashboardAuth only checks the session, so Layer A is enforced here as the retired special-zone dashboard tree did.
-  actorPerson <- Verify.verifyAccessLevel (ApiAuth.showUserActionType DashAuth.DASHBOARD_USER_PT_LIST) tokenInfo.personId
+  actorPerson <- Verify.verifyAccessLevel (ApiAuth.showUserActionType DashAuth.DASHBOARD_USER_PT_LIST) tokenInfo.token tokenInfo.personId
   merchant <-
     QMerchant.findByShortId merchantShortId
       >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
@@ -929,8 +929,7 @@ changePassword tokenInfo req = do
   cancelResetLink tokenInfo.personId
   -- Cleanup: delete the person's (single, identity) auth token from cache and db
   -- to enforce re-authentication after a password change.
-  Auth.cleanCachedTokens tokenInfo.personId
-  QReg.deleteAllByPersonId tokenInfo.personId
+  Auth.endSessions [tokenInfo.personId]
   pure Success
 
 -- | Rate-limit bucket keyed on email. Deliberately shared with login (Registration.login) so an
@@ -1086,8 +1085,7 @@ changePasswordByAdmin tokenInfo personId req = do
   recordAdminActionOnPerson DT.DashboardUserPasswordResetByAdmin tokenInfo personId
   -- An admin reset is also the remedy for a compromised account, so any session established
   -- with the old credential must die with it.
-  Auth.cleanCachedTokens personId
-  QReg.deleteAllByPersonId personId
+  Auth.endSessions [personId]
   pure Success
 
 -- | SUPER_ADMIN only (DashboardAuth has no tier for it, so it is checked here). Forces the selected
@@ -1146,9 +1144,7 @@ forcePasswordReset tokenInfo req = do
     -- Sessions opened with the current password must not outlive the reset. Rows are deleted
     -- before the Redis entries are cleared, so a request that misses the cache after the clear
     -- can no longer find the token in the DB and re-cache it.
-    tokens <- QReg.findAllByPersonIds batch
-    QReg.deleteAllByPersonIds batch
-    Auth.clearTokenCache tokens
+    Auth.endSessions batch
     -- A reset link requested before the force reset must not survive it.
     cancelResetLinks batch
     -- This batch is complete, so tell its people now: a later batch failing must not leave them
@@ -1231,11 +1227,13 @@ createApiKey ::
 createApiKey tokenInfo personId req = do
   unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
   whenJust (listToMaybe $ apiKeyExpiryErrors req.expiryDays) $ throwError . InvalidRequest
-  void $ QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   -- A key is a long-lived credential that no person renews with a password or a second factor,
-  -- so it must not carry the widest access there is.
-  whenM (isSuperAdmin personId) $
-    throwError $ InvalidRequest "An API key cannot be issued for a super admin."
+  -- so it must not carry administrative access.
+  role <- QRole.findById person.roleId >>= fromMaybeM (RoleDoesNotExist person.roleId.getId)
+  targetTier <- adminTierOf personId
+  when (isAdminTier role.dashboardAccessType || targetTier /= DC.userTier) $
+    throwError $ InvalidRequest "An API key cannot be issued for an administrator."
   now <- getCurrentTime
   liveKeys <- filter (maybe False (> now) . (.expiresAt)) <$> QReg.findAllByPersonId personId
   when (length liveKeys >= maxApiKeysPerPerson) $
@@ -1534,7 +1532,7 @@ bulkUpsert ::
 bulkUpsert tokenInfo merchantShortId req = do
   let actorPersonId = tokenInfo.personId
   -- DashboardAuth only checks the session, so Layer A is enforced here as the retired special-zone dashboard tree did.
-  actorPerson <- Verify.verifyAccessLevel (ApiAuth.showUserActionType DashAuth.DASHBOARD_USER_BULK_CREATE) actorPersonId
+  actorPerson <- Verify.verifyAccessLevel (ApiAuth.showUserActionType DashAuth.DASHBOARD_USER_BULK_CREATE) tokenInfo.token actorPersonId
   let total = length req.persons
   when (total == 0) $
     throwError (InvalidRequest "persons array is empty")

@@ -16,7 +16,7 @@
 module Domain.Action.Dashboard.Registration where
 
 import qualified Data.HashMap.Strict as HM
-import Data.List (groupBy, partition, sortOn)
+import Data.List (groupBy, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Person as DP
@@ -815,7 +815,7 @@ verify2FASetup Verify2FASetupReq {..} = do
 -- The wipe ends sessions only. An API key of the person is kept: an
 -- integration that calls with it must not break because somebody logged in to
 -- the same account. A key ends when it expires, when a super admin revokes it,
--- or with everything else the person holds (logout, password change, delete).
+-- or when the person is deleted.
 generateToken ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
@@ -826,12 +826,7 @@ generateToken ::
   m Text
 generateToken allowMultiSession personId = do
   regToken <- buildRegistrationToken personId
-  unless allowMultiSession $ do
-    (apiKeys, sessions) <- partition DR.isApiKey <$> QR.findAllByPersonId personId
-    Auth.clearTokenCache sessions
-    if null apiKeys
-      then QR.deleteAllByPersonId personId
-      else for_ sessions $ \session -> QR.deleteById session.id
+  unless allowMultiSession $ Auth.endSessions [personId]
   QR.create regToken
   pure $ regToken.token
 
@@ -848,7 +843,7 @@ logout tokenInfo mbLogoutFromAllDevices = do
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   -- A person flagged allowMultiSession may hold several concurrent sessions, so logout ends
   -- only the token this request authenticated with. Everyone else is single-session, so wipe
-  -- all of their tokens (matching the login-time wipe). logoutFromAllDevices = true wipes all
+  -- all of their sessions (matching the login-time wipe). logoutFromAllDevices = true wipes all
   -- of them regardless of the flag.
   -- this function uses tokens from db, so should be called before transaction
   let logoutFromAllDevices = fromMaybe False mbLogoutFromAllDevices
@@ -857,9 +852,7 @@ logout tokenInfo mbLogoutFromAllDevices = do
     then do
       Auth.cleanCachedToken tokenInfo.token
       QR.deleteByToken tokenInfo.token
-    else do
-      Auth.cleanCachedTokens personId
-      QR.deleteAllByPersonId personId
+    else Auth.endSessions [personId]
   -- The token no longer names a merchant; audit the logout against the person's
   -- home merchant when it is set and configured to track login/logout.
   auditPersonHomeMerchant DT.DashboardUserLogout person
@@ -876,8 +869,7 @@ logoutAllMerchants tokenInfo = do
   let personId = tokenInfo.personId
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   -- this function uses tokens from db, so should be called before transaction
-  Auth.cleanCachedTokens personId
-  QR.deleteAllByPersonId person.id
+  Auth.endSessions [person.id]
   auditPersonHomeMerchant DT.DashboardUserLogout person
   pure $ LogoutRes "Logged out successfully from all servers"
 
@@ -1203,9 +1195,7 @@ setTwoFaMode tokenInfo req = do
       ticketHolders <- QP.findAllByRoleWithType @'PT.TicketDashboard role.id
       pure (defaultHolders <> ticketHolders)
     _ -> throwError $ InvalidRequest "Exactly one of email or roleName must be provided"
-  forM_ affected $ \person -> do
-    Auth.cleanCachedTokens person.id
-    QR.deleteAllByPersonId person.id
+  forM_ affected $ \person -> Auth.endSessions [person.id]
   pure Success
   where
     recordModeChange audit = do
@@ -1244,8 +1234,7 @@ adminResetTwoFa tokenInfo TwoFaAdminResetReq {..} = do
   QPK.deleteAllByPersonId target.id
   QP.updatePersonTwoFaMode target.id DRole.AUTHENTICATOR_APP
   -- Force logout across all sessions
-  Auth.cleanCachedTokens target.id
-  QR.deleteAllByPersonId target.id
+  Auth.endSessions [target.id]
   -- Audit log. Identity token carries no merchant; attribute to the admin's home merchant when set.
   STransaction.buildDashboardAuthTransaction (DT.DashboardTwoFactorAdminReset :: DT.Endpoint DashAuth.DashboardActionType) requestor.id requestor.merchantId >>= QT.createDashboardTransaction
   logInfo $ "2FA admin reset: requestor=" <> requestor.id.getId <> " target=" <> target.id.getId

@@ -57,7 +57,7 @@ listTransactions ::
 listTransactions tokenInfo mbSearchString mbLimit mbOffset mbRequestorId mbDriverId mbRideId mbEndpoint mbFrom mbTo = do
   -- DashboardAuth only checks the session, so Layer A is enforced here: the
   -- capability mapped to DASHBOARD_TRANSACTION_LIST in capability_endpoint.
-  void $ Verify.verifyAccessLevel (ApiAuth.showUserActionType DashAuth.DASHBOARD_TRANSACTION_LIST) tokenInfo.personId
+  void $ Verify.verifyAccessLevel (ApiAuth.showUserActionType DashAuth.DASHBOARD_TRANSACTION_LIST) tokenInfo.token tokenInfo.personId
   -- Unbounded scans of the audit table are expensive, so an absent range means
   -- the last 7 days rather than everything.
   (defaultedFrom, defaultedTo) <- case (mbFrom, mbTo) of

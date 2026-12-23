@@ -86,7 +86,7 @@ verifyDashboard requiredAccessType _pathSegments token = do
   logInfo "[Auth.verifyDashboard] START - Servant parsed request, beginning auth"
   personId <- Common.verifyPerson token
   logInfo "[Auth.verifyDashboard] verifyPerson done"
-  void $ verifyDashboardAccess requiredAccessType personId
+  void $ verifyDashboardAccess requiredAccessType token personId
   pure TokenInfo {personId, token}
 
 instance
@@ -101,14 +101,16 @@ verifyDashboardAccess ::
     HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
   ) =>
   DRole.DashboardAccessType ->
+  RegToken ->
   Id DP.Person ->
   m (Id DP.Person)
-verifyDashboardAccess requiredAccessType personId = do
+verifyDashboardAccess requiredAccessType token personId = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  -- Unconditional: an admin-assigned password must not authorize anything at any tier.
-  Common.checkForcedPasswordChange person
-  when (requiredAccessType `elem` [DRole.DASHBOARD_ADMIN, DRole.DASHBOARD_USER]) $ do
-    Common.checkPasswordExpiry person
+  Common.exemptApiKeyFromPasswordPolicy token $ do
+    -- Unconditional: an admin-assigned password must not authorize anything at any tier.
+    Common.checkForcedPasswordChange person
+    when (requiredAccessType `elem` [DRole.DASHBOARD_ADMIN, DRole.DASHBOARD_USER]) $ do
+      Common.checkPasswordExpiry person
   case requiredAccessType of
     DRole.DASHBOARD_ADMIN -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
