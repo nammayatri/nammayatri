@@ -13,7 +13,7 @@ DriverPreferenceLock:
 
   types:
     LockerType:
-      enum: "Fleet, Campaign"
+      enum: "Fleet, Campaign, City"
 
   fields:
     id: Id DriverPreferenceLock

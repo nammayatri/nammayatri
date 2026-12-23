@@ -341,3 +341,12 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"GetMerchantConfigOperatingCityWhiteListList","migration":"capability","param":"system-config.whitelist.read","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'system-config.whitelist.read', 'DASHBOARD', 'RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_OPERATING_CITY_WHITE_LIST_LIST' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetMerchantConfigDriverPreferencePolicy","migration":"capability","param":"city-operations.driver.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.driver.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_DRIVER_PREFERENCE_POLICY' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostMerchantConfigDriverPreferencePolicyUpdate","migration":"capability","param":"city-operations.driver.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.driver.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_DRIVER_PREFERENCE_POLICY_UPDATE' ) ON CONFLICT DO NOTHING;

@@ -757,8 +757,9 @@ endFleetDriverAssociation fleetOwnerId (Id driverId) = do
       [Se.And [Se.Is BeamFDVA.fleetOwnerId (Se.Eq fleetOwnerId), Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now), Se.Is BeamFDVA.driverId (Se.Eq driverId)]]
     mbDriverInfo <- QDIE.findById (Id driverId)
     let effective = effectiveEnableCashRide now (mbDriverInfo >>= ownValue . (.enableCashRide)) Nothing Nothing
+    -- The driver is now one with no fleet, whose cash ride a city may lock: their locks are worked out again on the next read.
     LTSSync.syncDriverPoolDataToLTS (Id driverId) $
-      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
+      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective), LTSSync.locksOutdated = LTSSync.Set (Just True)}
 
 findAllDriversByFleetOwnerIdByMode :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> DI.DriverMode -> Maybe Bool -> Integer -> Integer -> m [FleetDriverAssociation]
 findAllDriversByFleetOwnerIdByMode fleetOwnerId mode mbIsActive limitVal offsetVal = do
@@ -1203,8 +1204,9 @@ revokeFleetDriverAssociation associationId driverId fleetOwnerId = do
       [Se.And [Se.Is BeamFDVA.id $ Se.Eq associationId.getId, Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
     mbDriverInfo <- QDIE.findById driverId
     let effective = effectiveEnableCashRide now (mbDriverInfo >>= ownValue . (.enableCashRide)) Nothing Nothing
+    -- The driver is now one with no fleet, whose cash ride a city may lock: their locks are worked out again on the next read.
     LTSSync.syncDriverPoolDataToLTS (cast driverId) $
-      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
+      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective), LTSSync.locksOutdated = LTSSync.Set (Just True)}
 
 -- Mark the association ended (isActive=false, associatedTill=now). This UPDATE
 -- streams to ClickHouse (drainer -> Kafka) as the terminal history event; the

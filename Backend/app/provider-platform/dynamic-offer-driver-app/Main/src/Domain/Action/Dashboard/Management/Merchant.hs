@@ -52,6 +52,8 @@ module Domain.Action.Dashboard.Management.Merchant
     postMerchantConfigCommonUpdate,
     getMerchantConfigCalling,
     postMerchantConfigCallingUpdate,
+    getMerchantConfigDriverPreferencePolicy,
+    postMerchantConfigDriverPreferencePolicyUpdate,
     getMerchantConfigDriverPool,
     postMerchantConfigDriverPoolUpdate,
     postMerchantConfigDriverPoolCreate,
@@ -139,6 +141,7 @@ import qualified Domain.Types.ConditionalCharges as DAC
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.DriverIntelligentPoolConfig as DDIPC
 import qualified Domain.Types.DriverPoolConfig as DDPC
+import qualified Domain.Types.DriverPreferenceLock as DPL
 import qualified Domain.Types.Exophone as DExophone
 import qualified Domain.Types.Extra.TransporterConfig as DTCExtra
 import qualified Domain.Types.FarePolicy as DFarePolicy (FarePolicyD (..))
@@ -239,6 +242,7 @@ import qualified SharedLogic.Allocator.Jobs.Wallet.MigratePendingDues as WalletD
 import qualified SharedLogic.DashboardAlert as SDA
 import qualified SharedLogic.DriverFee as SDF
 import qualified SharedLogic.DriverOnboarding as SDO
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import SharedLogic.Finance.Prepaid (counterpartyDriver)
 import qualified SharedLogic.Finance.Wallet as Wallet
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isMinBalanceEnforced)
@@ -292,6 +296,7 @@ import qualified Storage.Queries.ConditionalCharges as QCC
 import qualified Storage.Queries.DocumentVerificationConfig as QDVC
 import qualified Storage.Queries.DriverIntelligentPoolConfig as QDIPC
 import qualified Storage.Queries.DriverPoolConfig as QDPC
+import qualified Storage.Queries.DriverPreferenceLock as QDPL
 import qualified Storage.Queries.Exophone as QExophone
 import qualified Storage.Queries.FarePolicy.DriverExtraFeeBounds as QFPEFB
 import qualified Storage.Queries.FarePolicy.FarePolicyAmbulanceDetailsSlab as QueriesFPAD
@@ -588,6 +593,25 @@ getMerchantConfigCalling merchantShortId opCity = do
         DTC.DualCall -> Common.DIRECT_CALLING_WITH_CONSENT
         DTC.AnonymousCall -> Common.CLOUD_CALLING
   pure Common.CallingConfigRes {mode, callingMode = config.callingMode}
+
+-- | What a city has set for its drivers' preferences: its rules, and from when they cover drivers (the row's creation:
+-- only drivers who joined at or after it). Nothing when the city has set none.
+getMerchantConfigDriverPreferencePolicy :: ShortId DM.Merchant -> Context.City -> Flow Common.CityDriverPreferencePolicyRes
+getMerchantConfigDriverPreferencePolicy merchantShortId opCity = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  mbRow <- QDPL.findByLockerTypeAndLockerId DPL.City merchantOpCityId.getId
+  pure Common.CityDriverPreferencePolicyRes {preferencePolicy = (.policy) <$> mbRow, rulesCoverDriversFrom = (.createdAt) <$> mbRow}
+
+-- | Sets a city's driver preference rules: checked like a fleet's, saved as the city's lock row, and the drivers they cover
+-- are marked to be rebuilt. An empty policy clears them.
+postMerchantConfigDriverPreferencePolicyUpdate :: ShortId DM.Merchant -> Context.City -> Common.UpdateCityDriverPreferencePolicyReq -> Flow APISuccess
+postMerchantConfigDriverPreferencePolicyUpdate merchantShortId opCity req = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  DPP.saveCityPreferencePolicy merchant.id merchantOpCityId req.preferencePolicy
+  logTagInfo "dashboard -> postMerchantConfigDriverPreferencePolicyUpdate : " (show merchantOpCityId)
+  pure Success
 
 postMerchantConfigCallingUpdate :: ShortId DM.Merchant -> Context.City -> Common.UpdateCallingConfigReq -> Flow APISuccess
 postMerchantConfigCallingUpdate merchantShortId opCity req = do

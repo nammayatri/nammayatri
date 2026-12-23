@@ -12,6 +12,7 @@ import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Vector
+import qualified Domain.Types.DriverPreferencePolicy
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
@@ -66,6 +67,13 @@ data CallingMode
   | FORCED_DIRECT_CALLING
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data CityDriverPreferencePolicyRes = CityDriverPreferencePolicyRes {preferencePolicy :: Kernel.Prelude.Maybe Domain.Types.DriverPreferencePolicy.PreferencePolicy, rulesCoverDriversFrom :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CityDriverPreferencePolicyRes where
+  hideSecrets = Kernel.Prelude.identity
 
 data CityListResp = CityListResp {supportedCities :: [Kernel.Types.Beckn.Context.City]}
   deriving stock (Generic)
@@ -915,6 +923,13 @@ data UpdateCallingConfigReq = UpdateCallingConfigReq {mode :: CallingMode}
 instance Kernel.Types.HideSecrets.HideSecrets UpdateCallingConfigReq where
   hideSecrets = Kernel.Prelude.identity
 
+data UpdateCityDriverPreferencePolicyReq = UpdateCityDriverPreferencePolicyReq {preferencePolicy :: Domain.Types.DriverPreferencePolicy.PreferencePolicy}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets UpdateCityDriverPreferencePolicyReq where
+  hideSecrets = Kernel.Prelude.identity
+
 data UpdateFPPerExtraKmRateReq = UpdateFPPerExtraKmRateReq {perExtraKmRate :: Kernel.Types.Common.HighPrecMoney, perExtraKmRateWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -1223,6 +1238,14 @@ type PostMerchantConfigCommonUpdate = "config" :> "common" :> "update" :> ReqBod
 type GetMerchantConfigCalling = "config" :> "calling" :> Get '[JSON] CallingConfigRes
 
 type PostMerchantConfigCallingUpdate = "config" :> "calling" :> "update" :> ReqBody '[JSON] UpdateCallingConfigReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
+type GetMerchantConfigDriverPreferencePolicy = "config" :> "driverPreferencePolicy" :> Get '[JSON] CityDriverPreferencePolicyRes
+
+type PostMerchantConfigDriverPreferencePolicyUpdate =
+  "config" :> "driverPreferencePolicy" :> "update" :> ReqBody '[JSON] UpdateCityDriverPreferencePolicyReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 type GetMerchantConfigDriverPool =
   "config" :> "driverPool" :> QueryParam "tripDistance" Kernel.Types.Common.Meters
@@ -1688,6 +1711,8 @@ data MerchantUserActionType
   | POST_MERCHANT_CONFIG_COMMON_UPDATE
   | GET_MERCHANT_CONFIG_CALLING
   | POST_MERCHANT_CONFIG_CALLING_UPDATE
+  | GET_MERCHANT_CONFIG_DRIVER_PREFERENCE_POLICY
+  | POST_MERCHANT_CONFIG_DRIVER_PREFERENCE_POLICY_UPDATE
   | GET_MERCHANT_CONFIG_DRIVER_POOL
   | POST_MERCHANT_CONFIG_DRIVER_POOL_UPDATE
   | POST_MERCHANT_CONFIG_DRIVER_POOL_CREATE

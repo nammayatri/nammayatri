@@ -15,12 +15,16 @@ module SharedLogic.DriverPreferencePolicy
     tierSelectedWith,
     lockCashRide,
     withLockedCashRide,
+    lockedCashRideFlag,
+    lockCashRideFlag,
     valueToSave,
     enforcePreferenceLocks,
     preferenceControls,
     isLockedOrHidden,
     managedByText,
     saveDriverPrefLock,
+    saveCityPreferencePolicy,
+    cityLockPriority,
     validatePreferencePolicy,
     validateCampaignPolicy,
     defaultCampaignLockPriority,
@@ -53,6 +57,7 @@ import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
+import qualified Kernel.Storage.InMem as IM
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
@@ -63,6 +68,7 @@ import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMapping as QUCM
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
+import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.DriverPool.LTSDataSync as LTSSync
 import SharedLogic.DriverPreferenceLocks
 import qualified SharedLogic.VehicleServiceTier as SVST
@@ -70,6 +76,7 @@ import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.DriverInformationExtra as QDIE
 import qualified Storage.Queries.DriverPreferenceLock as QDPL
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
@@ -178,9 +185,12 @@ enforcePreferenceLocks driver cityId update = do
         -- for every preference, so neither this case nor the app needs a per-preference branch for a new one.
         mbRule = lockOf preference
         lockMsg = if maybe False (.showToDriver) mbRule then mbRule >>= (.message) else Nothing
-        manager = if byCampaign then TK.ManagedByCampaign else TK.ManagedByFleet
-    -- Cash ride keeps main's code and text for a fleet driver.
-    when (preference == CashRide) $ throwError cashRideManagedByFleet
+        manager
+          | byCampaign = TK.ManagedByCampaign
+          | preference `elem` fleetPolicy.cityLocked = TK.ManagedByCity
+          | otherwise = TK.ManagedByFleet
+    -- Cash ride keeps main's code and text for a fleet driver. A driver with no fleet is held by their city.
+    when (preference == CashRide && isJust fleetPolicy.fleetAssociation) $ throwError cashRideManagedByFleet
     managedBy <- managedByText cityId driver manager
     throwError $ DriverPreferenceLocked (fromMaybe managedBy lockMsg)
   pure fleetPolicy
@@ -283,21 +293,66 @@ saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
               updatedAt = now
             }
     maybe (QDPL.create row) (const (QDPL.updateByPrimaryKey row)) mbExisting
+  -- A city's rules cover the drivers who joined after the row was first created ('cityRowCovering'). A new row covers none
+  -- yet. And only a lock or a hidden preference is applied when a driver is read: starting values are written once at
+  -- sign-up. So a city's drivers are marked only for an existing row, when it had or now has such a rule.
+  let savedPolicy = maybe (PreferencePolicy [] [] <$ mbExisting) Just mbNew
+      cityMarkSince = do
+        guard (lockerType == DPL.City)
+        existing <- mbExisting
+        guard (any appliesWhenRead (existing.policy : maybeToList savedPolicy))
+        pure existing.createdAt
   -- The locker's drivers have their pool data marked stale, so their next read works their locks out again. A
-  -- campaign's are marked once more 90 s later: other pods cache its controls for 60 s, so a read in between may
-  -- still have used the old ones.
+  -- campaign's or a city's are marked once more 90 s later: other pods cache a campaign's controls, and the city's row,
+  -- for 60 s, so a read in between may still have used the old ones.
   fork "saveDriverPrefLock:markDriversStale" $ do
-    markDriversStale
-    when (lockerType == DPL.Campaign) $ do
+    markDriversStale cityMarkSince
+    when (lockerType == DPL.Campaign || lockerType == DPL.City) $ do
       liftIO $ threadDelay (90 * 1000000)
-      markDriversStale
+      markDriversStale cityMarkSince
   where
-    markDriversStale = do
+    markDriversStale cityMarkSince = do
       driverIds <- case lockerType of
         DPL.Fleet -> map cast <$> QFDA.getActiveDriverIdsByFleetOwnerId lockerId
         DPL.Campaign -> map (\(member :: DUCM.UserCohortMapping) -> cast member.userId) <$> QUCM.findAllByCohortMappingId (Id lockerId)
-      forM_ driverIds $ \driverId ->
-        LTSSync.syncDriverPoolDataToLTS driverId LTSSync.emptyUpdate {LTSSync.locksOutdated = LTSSync.Set (Just True)}
+        -- A city's drivers are many: they are marked a batch at a time, below.
+        DPL.City -> pure []
+      forM_ driverIds markOutdated
+      whenJust cityMarkSince markCityDriversStale
+    markOutdated driverId =
+      LTSSync.syncDriverPoolDataToLTS driverId LTSSync.emptyUpdate {LTSSync.locksOutdated = LTSSync.Set (Just True)}
+    -- The city's drivers who joined at or after the given time, a batch at a time. Only those with a stored dispatch
+    -- summary are marked: marking one without logs an error, and a driver who never went online has none.
+    markCityDriversStale since = markFrom Nothing
+      where
+        markFrom mbLastId = do
+          ids <- QDIE.findDriverIdsByCityJoinedSince cityId since mbLastId cityMarkBatchSize
+          entries <- DPD.getDriverPoolDataBatch (map cast ids)
+          forM_ entries $ \entry -> markOutdated entry.driverId
+          when (length ids >= cityMarkBatchSize) $ whenJust (listToMaybe (reverse ids)) (markFrom . Just)
+
+-- | How many of a city's drivers are looked up and marked at a time.
+cityMarkBatchSize :: Int
+cityMarkBatchSize = 500
+
+-- | Saves what a city sets for its drivers: one lock row per city, below every fleet's and campaign's rules. The policy
+-- gets the same checks as a fleet's, and the pods forget their remembered row ('findCityLockRow') so the next read sees it.
+-- Changing a city's lock or hidden rules also marks the dispatch summaries of the drivers it covers, as a fleet's or a
+-- campaign's save does ('saveDriverPrefLock'); a starting value marks nobody.
+saveCityPreferencePolicy ::
+  PolicyFlow m r =>
+  Id DM.Merchant ->
+  Id MerchantOperatingCity ->
+  PreferencePolicy ->
+  m ()
+saveCityPreferencePolicy merchantId cityId policy = do
+  validatePreferencePolicy policy
+  saveDriverPrefLock merchantId cityId DPL.City cityId.getId cityLockPriority (Just policy)
+  IM.refreshInMem (cityLockCacheKey cityId)
+
+-- | Below a fleet's (10) and a campaign's (100), so their rule wins for the same preference.
+cityLockPriority :: Int
+cityLockPriority = 0
 
 validatePreferencePolicy :: MonadFlow m => PreferencePolicy -> m ()
 validatePreferencePolicy policy =

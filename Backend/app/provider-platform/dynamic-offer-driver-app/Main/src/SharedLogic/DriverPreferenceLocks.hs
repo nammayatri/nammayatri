@@ -1,4 +1,4 @@
--- | Which preferences a driver's fleet and campaigns lock, and what the driver's records look like with those locks
+-- | Which preferences a driver's fleet, campaigns and city lock, and what the driver's records look like with those locks
 -- applied. Dispatch, the driver GET APIs and the SET guard all read locks through here; nothing is written to the driver.
 --
 -- Kept apart from 'SharedLogic.DriverPreferencePolicy', which the pool-data builder can't import (import cycle).
@@ -23,13 +23,28 @@ module SharedLogic.DriverPreferenceLocks
     tierSelectedWith,
     lockCashRide,
     withLockedCashRide,
+    lockedCashRideFlag,
+    lockCashRideFlag,
+    cityCashRideStart,
+    cashRideStartFrom,
+    cityCashRideLockFor,
+    cityRowCovering,
+    appliesWhenRead,
+    mergeLocksByPriority,
+    resolveLocks,
+    LockInputs (..),
+    CampaignLocks (..),
+    noCampaignLocks,
     lockedToggle,
+    lockedToggleIn,
     lockedRule,
     acOnAllowed,
     AutoAssigned (..),
     autoAssignedTiers,
     tripTypesUnderLocks,
     driverLockers,
+    findCityLockRow,
+    cityLockCacheKey,
   )
 where
 
@@ -53,6 +68,7 @@ import qualified Domain.Types.TransporterConfig as Fields
 import qualified Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleServiceTier as DVST
 import Kernel.Prelude
+import qualified Kernel.Storage.InMem as IM
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
@@ -84,6 +100,9 @@ data DriverPreferenceLocks = DriverPreferenceLocks
     policy :: PreferencePolicy,
     -- | The preferences whose winning rule is a campaign's (not the fleet's).
     campaignLocked :: [DriverPreference],
+    -- | The preferences whose winning rule is the city's (no fleet or campaign rule for them). A fleet driver's cash ride
+    -- is never here: it is the fleet's.
+    cityLocked :: [DriverPreference],
     -- | When these locks next change on their own (UTC): a campaign lock window the driver is in closes, or one
     -- opens. Nothing when no campaign lock has a window ahead.
     recheckAt :: Maybe UTCTime
@@ -136,7 +155,31 @@ resolveDriverLocks driver mbDriverInfo cityId = do
   association <- activeFleetAssociation driver mbDriverInfo
   campaigns <- resolveCampaignLocks cityId driver.driverTag
   rows <- readLockRows (maybeToList ((.fleetOwnerId) <$> association) <> campaignLockerIds campaigns)
-  pure $ resolveLocks LockInputs {driverInfo = mbDriverInfo, association, campaigns, rows}
+  cityRow <- cityRowCovering ((.createdAt) <$> mbDriverInfo) <$> findCityLockRow cityId
+  pure $ resolveLocks LockInputs {driverInfo = mbDriverInfo, association, campaigns, rows, cityRow}
+
+-- | The city's own lock row, when ops set one. Most cities have none, so a missing row is cached too: each pod keeps the
+-- answer for 'cityLockInMemTtlSeconds', as it does a campaign's controls. Saving a city row must refresh 'cityLockCacheKey'.
+findCityLockRow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> m (Maybe DPL.DriverPreferenceLock)
+findCityLockRow cityId =
+  IM.withInMemCache [cityLockCacheKey cityId] cityLockInMemTtlSeconds $
+    QDPL.findByLockerTypeAndLockerId DPL.City cityId.getId
+
+cityLockCacheKey :: Id MerchantOperatingCity -> Text
+cityLockCacheKey cityId = "DriverPreferenceLock:City:" <> cityId.getId
+
+cityLockInMemTtlSeconds :: Seconds
+cityLockInMemTtlSeconds = 60
+
+-- | A city's rules cover only the drivers who joined after the city's row was first created: a driver who was already
+-- there is never affected. The row's creation time is used, not its last update, so editing the rules later does not
+-- reach back to earlier drivers. A driver whose join time is unknown is not covered.
+cityRowCovering :: Maybe UTCTime -> Maybe DPL.DriverPreferenceLock -> Maybe DPL.DriverPreferenceLock
+cityRowCovering mbJoined mbRow = do
+  joined <- mbJoined
+  row <- mbRow
+  guard (joined >= row.createdAt)
+  pure row
 
 -- | What resolving a driver's locks reads besides the driver, so a caller that already has it (or reads it for many
 -- drivers at once) does not read it again.
@@ -144,7 +187,10 @@ data LockInputs = LockInputs
   { driverInfo :: Maybe DI.DriverInformation,
     association :: Maybe DFDA.FleetDriverAssociation,
     campaigns :: CampaignLocks,
-    rows :: Map.Map (DPL.LockerType, Text) DPL.DriverPreferenceLock
+    rows :: Map.Map (DPL.LockerType, Text) DPL.DriverPreferenceLock,
+    -- | The lock row of the driver's city, only when it covers this driver ('cityRowCovering': they joined after the row
+    -- was created). The lowest priority: a fleet's or a campaign's rule for the same preference wins.
+    cityRow :: Maybe DPL.DriverPreferenceLock
   }
 
 readLockRows :: LockFlow m r => [Text] -> m (Map.Map (DPL.LockerType, Text) DPL.DriverPreferenceLock)
@@ -170,7 +216,7 @@ resolveLocks inputs =
       fleetRow = inputs.association >>= \assoc -> findLockRow DPL.Fleet assoc.fleetOwnerId
       openRows = mapMaybe (findLockRow DPL.Campaign . fst) campaigns.openCampaigns
       closedRows = mapMaybe (findLockRow DPL.Campaign . fst) campaigns.nextOpenings
-      rows = maybeToList fleetRow <> openRows
+      rows = maybeToList fleetRow <> openRows <> maybeToList inputs.cityRow
       locking found = [row.lockerId | row <- found, locksSomething row.policy]
       changes =
         [closesAt | (cjmId, closesAt) <- campaigns.openCampaigns, cjmId `elem` locking openRows]
@@ -180,8 +226,15 @@ resolveLocks inputs =
           fleetAssociation = inputs.association,
           policy = mergeLocksByPriority (isJust inputs.association) rows,
           campaignLocked = [rule.preference | (DPL.Campaign, rule) <- winningRules rows],
+          cityLocked = [rule.preference | (DPL.City, rule) <- winningRules rows, not (isJust inputs.association && rule.preference == CashRide)],
           recheckAt = if null changes then Nothing else Just (minimum changes)
         }
+
+-- | Whether a policy has anything that is applied when a driver is read (a lock, or a hidden preference), as opposed to only
+-- starting values, which are written once at sign-up. Saving a policy with nothing of this kind, over one with nothing of
+-- this kind, changes no driver's locks.
+appliesWhenRead :: PreferencePolicy -> Bool
+appliesWhenRead policy = not (null policy.hidden) || any (\rule -> rule.mode == Locked) policy.rules
 
 locksSomething :: PreferencePolicy -> Bool
 locksSomething policy = not (null policy.rules && null policy.hidden)
@@ -191,10 +244,16 @@ fleetDriverPolicy :: Maybe DPL.DriverPreferenceLock -> PreferencePolicy
 fleetDriverPolicy = mergeLocksByPriority True . maybeToList
 
 -- | For each preference the highest-priority row's rule wins. A fleet driver always keeps the implicit cash-ride lock
--- (dispatch reads cash ride from the fleet association, so a campaign can never govern it).
+-- (dispatch reads cash ride from the fleet association, so a campaign can never govern it). Nor can a city: a city's
+-- cash ride rule is left out for a fleet driver, or it would take the place of the fleet's implicit lock below.
 mergeLocksByPriority :: Bool -> [DPL.DriverPreferenceLock] -> PreferencePolicy
-mergeLocksByPriority inFleet rows = PreferencePolicy {hidden = mergedHidden, rules = winning <> cashRideLock}
+mergeLocksByPriority inFleet allRows = PreferencePolicy {hidden = mergedHidden, rules = winning <> cashRideLock}
   where
+    rows = if inFleet then map withoutCityCashRide allRows else allRows
+    withoutCityCashRide row
+      | row.lockerType == DPL.City =
+        row {DPL.policy = PreferencePolicy {hidden = row.policy.hidden, rules = filter ((/= CashRide) . (.preference)) row.policy.rules}}
+      | otherwise = row
     policies = map (.policy) (byPriority rows)
     mergedHidden = DL.nub (concatMap (.hidden) policies)
     cashRideLock =
@@ -279,7 +338,10 @@ hasCampaignTag :: Maybe [LYT.TagNameValueExpiry] -> Bool
 hasCampaignTag = maybe False (any MgCampaign.isIjCampaignTag)
 
 lockedToggle :: DriverPreferenceLocks -> DriverPreference -> Maybe Bool
-lockedToggle locks p = case lockedValueOf locks p of
+lockedToggle locks = lockedToggleIn locks.policy
+
+lockedToggleIn :: PreferencePolicy -> DriverPreference -> Maybe Bool
+lockedToggleIn policy p = case lockedValueIn policy p of
   Just (ToggleValue v) -> Just v
   _ -> Nothing
 
@@ -312,8 +374,9 @@ findAllWithPreferenceLocks drivers = do
   locksByDriver <- findAllPreferenceLocks Nothing drivers
   forM drivers $ \driver -> maybe (pure (lockedDriver driver)) (`applyPreferenceLocks` driver) (HashMap.lookup driver.person.id locksByDriver)
 
--- | The locks of each driver one may apply to (a fleet or campaign of theirs has a lock); the others are left out.
--- Each read is made once for all the drivers: their fleet links (unless the caller has them) and their lockers' lock rows.
+-- | The locks of each driver one may apply to (a fleet, a campaign or their city has a lock); the others are left out.
+-- Each read is made once for all the drivers: their fleet links (unless the caller has them), their lockers' lock rows
+-- and each city's lock row.
 findAllPreferenceLocks :: LockFlow m r => Maybe [DFDA.FleetDriverAssociation] -> [DriverRecords] -> m (HashMap.HashMap (Id DP.Person) DriverPreferenceLocks)
 findAllPreferenceLocks mbAssociations drivers = do
   associations <- case mbAssociations of
@@ -325,8 +388,13 @@ findAllPreferenceLocks mbAssociations drivers = do
       lockersOf (driver :: DriverRecords) = driverLockers ((.fleetOwnerId) <$> linkOf driver) driver.person.driverTag
   -- Every locker's rows in one read; a driver none of whose lockers locks anything is left out.
   rows <- readLockRows (concatMap lockersOf drivers)
+  -- Each city's own lock row, once per city however many drivers it has.
+  cityRows <- fmap (HashMap.fromList . catMaybes) . forM (DL.nub (map (\(driver :: DriverRecords) -> driver.person.merchantOperatingCityId) drivers)) $ \cityId ->
+    fmap (cityId,) <$> findCityLockRow cityId
   let locking = [row.lockerId | row <- Map.elems rows, locksSomething row.policy]
-      lockableDrivers = filter (any (`elem` locking) . lockersOf) drivers
+      cityRowOf (driver :: DriverRecords) = cityRowCovering (Just driver.driverInfo.createdAt) (HashMap.lookup driver.person.merchantOperatingCityId cityRows)
+      lockedByCity driver = maybe False (locksSomething . (.policy)) (cityRowOf driver)
+      lockableDrivers = filter (\driver -> any (`elem` locking) (lockersOf driver) || lockedByCity driver) drivers
   -- Each city's clock once, and each campaign's controls once, however many drivers share them.
   let campaignDrivers = filter (\driver -> hasCampaignTag driver.person.driverTag) lockableDrivers
   clocks <- fmap HashMap.fromList . forM (DL.nub (map (\driver -> driver.person.merchantOperatingCityId) campaignDrivers)) $ \cityId -> (cityId,) <$> cityClock cityId
@@ -344,7 +412,7 @@ findAllPreferenceLocks mbAssociations drivers = do
       fleetLinkOf (driver :: DriverRecords) = if driver.driverInfo.onboardingAs == Just DI.FLEET_DRIVER then linkOf driver else Nothing
   pure $
     HashMap.fromList
-      [ (driver.person.id, resolveLocks LockInputs {driverInfo = Just driver.driverInfo, association = fleetLinkOf driver, campaigns, rows})
+      [ (driver.person.id, resolveLocks LockInputs {driverInfo = Just driver.driverInfo, association = fleetLinkOf driver, campaigns, rows, cityRow = cityRowOf driver})
         | (driver, campaigns) <- campaignsByDriver
       ]
 
@@ -401,8 +469,8 @@ newtype LockPrefetch = LockPrefetch
 noPrefetch :: LockPrefetch
 noPrefetch = LockPrefetch {driverStats = Nothing}
 
--- | The driver's records with the locked values in place of the driver's own. Cash ride is not here: it lives on the
--- fleet association ('withLockedCashRide').
+-- | The driver's records with the locked values in place of the driver's own. A fleet driver's cash ride is not here: it
+-- lives on the fleet association ('withLockedCashRide'). An individual driver's is, on their driver information.
 applyPreferenceLocks :: LockFlow m r => DriverPreferenceLocks -> DriverRecords -> m LockedDriver
 applyPreferenceLocks locks records = fst <$> applyPreferenceLocksWith noPrefetch locks records
 
@@ -410,6 +478,60 @@ applyPreferenceLocks locks records = fst <$> applyPreferenceLocksWith noPrefetch
 -- that needs them too does not work them out again.
 applyPreferenceLocksWith :: LockFlow m r => LockPrefetch -> DriverPreferenceLocks -> DriverRecords -> m (LockedDriver, Maybe [(DVST.VehicleServiceTier, Bool)])
 applyPreferenceLocksWith prefetch locks records = do
+  (locked, served) <- applyTripAndTierLocks prefetch locks records
+  pure (withCashRideOnDriver locks locked, served)
+
+-- | The cash ride lock that governs a driver with no fleet: a city's. A fleet driver's cash ride is the fleet's, whose
+-- implicit lock sits on the fleet association, so none is returned for them.
+individualCashRideLock :: DriverPreferenceLocks -> Maybe Bool
+individualCashRideLock locks = if isNothing locks.fleetAssociation then lockedToggle locks CashRide else Nothing
+
+-- | A driver's own cash ride flag with the locks in place, for a read that has the locks but not the locked records.
+lockedCashRideFlag :: DriverPreferenceLocks -> Maybe Bool -> Maybe Bool
+lockedCashRideFlag locks own = maybe own Just (individualCashRideLock locks)
+
+-- | 'lockedCashRideFlag' for a read that has no locks yet: reads the city's lock row (remembered, so cheap). A driver in
+-- a fleet is not checked for here: 'Storage.Queries.FleetDriverAssociationExtra.effectiveEnableCashRide' ignores this flag
+-- while they have an active fleet link, and their cash ride is governed by the link ('lockCashRide'). Whether a driver is
+-- labelled a fleet driver is not asked: ending a link leaves the label, so a driver who left a fleet still gets the city's lock,
+-- as they do in dispatch.
+lockCashRideFlag ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  DI.DriverInformation ->
+  Id MerchantOperatingCity ->
+  Maybe Bool ->
+  m (Maybe Bool)
+lockCashRideFlag info cityId own = maybe own Just . cityCashRideLockFor (Just info.createdAt) <$> findCityLockRow cityId
+
+-- | The cash ride lock a city's row puts on a driver who joined at this time: its locked on/off value for cash ride, when
+-- the row covers the driver.
+cityCashRideLockFor :: Maybe UTCTime -> Maybe DPL.DriverPreferenceLock -> Maybe Bool
+cityCashRideLockFor mbJoined mbRow = cityRowCovering mbJoined mbRow >>= \row -> lockedToggleIn row.policy CashRide
+
+-- | What a new driver starts with for cash ride: the value of the city's starting-value rule for it, else on.
+cityCashRideStart :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> m Bool
+cityCashRideStart cityId = cashRideStartFrom <$> findCityLockRow cityId
+
+-- | 'cityCashRideStart' for a row already read: only a starting-value rule (not a lock) with an on/off value counts.
+cashRideStartFrom :: Maybe DPL.DriverPreferenceLock -> Bool
+cashRideStartFrom mbRow = fromMaybe True $ do
+  row <- mbRow
+  rule <- find (\rule -> rule.preference == CashRide && rule.mode == DefaultOnJoin) row.policy.rules
+  case rule.value of
+    Just (ToggleValue startsOn) -> Just startsOn
+    _ -> Nothing
+
+-- | The locked driver with an individual driver's locked cash ride on their driver information.
+withCashRideOnDriver :: DriverPreferenceLocks -> LockedDriver -> LockedDriver
+withCashRideOnDriver locks locked = case individualCashRideLock locks of
+  Nothing -> locked
+  Just allowed ->
+    let DriverRecords person info vehicle = locked.records
+     in locked {records = DriverRecords person (info {DI.enableCashRide = lockable (Just allowed)}) vehicle}
+
+-- | Everything 'applyPreferenceLocksWith' applies except cash ride: AC, auto-assign, area preference and trip types.
+applyTripAndTierLocks :: LockFlow m r => LockPrefetch -> DriverPreferenceLocks -> DriverRecords -> m (LockedDriver, Maybe [(DVST.VehicleServiceTier, Bool)])
+applyTripAndTierLocks prefetch locks records = do
   let person = records.person
       driverInfo = records.driverInfo
       vehicle = records.vehicle

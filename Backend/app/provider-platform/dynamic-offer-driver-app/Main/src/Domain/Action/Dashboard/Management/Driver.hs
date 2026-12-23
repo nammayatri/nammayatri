@@ -467,6 +467,8 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
   phoneNo <- mapM decrypt person.mobileNumber
   let mbFda = HM.lookup person.id fleetAssocByDriver
   mbLockedFda <- DPLocks.lockCashRide driverInformation mbFda
+  -- A driver with no fleet has their cash ride locked on their own flag: by their city.
+  cashRideFlag <- DPLocks.lockCashRideFlag driverInformation person.merchantOperatingCityId (ownValue driverInformation.enableCashRide)
   let mbActiveFda = mfilter (QFDA.isActiveFleetAssociation now) mbFda
       mbFleetOwnerCashRide = mbFda >>= \fda -> HM.lookup fda.fleetOwnerId fleetOwnerInfoById >>= (.enableCashRide)
       mbOnboardingFda
@@ -533,7 +535,7 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
         recentFleetInfo = mbRecentFleetInfo,
         hasActiveRc = HS.member person.id driversWithActiveRc,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInformation.disabledReasonFlag,
-        enableCashRide = Just $ QFDA.effectiveEnableCashRide now (ownValue driverInformation.enableCashRide) mbLockedFda mbFleetOwnerCashRide,
+        enableCashRide = Just $ QFDA.effectiveEnableCashRide now cashRideFlag mbLockedFda mbFleetOwnerCashRide,
         linkedVehicleInfo
       }
   where

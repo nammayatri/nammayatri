@@ -119,6 +119,7 @@ import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import SMS.OtpCountryRestriction (validateSmsOtpCountryCode)
 import qualified SharedLogic.AppAttestation as SAttestation
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import SharedLogic.IntegratedBPPConfig (findFirstIbppConfigByCityAndVehicle, getGimsBaseUrl)
 import qualified SharedLogic.OTP as SOTP
 import qualified SharedLogic.SocialLogin as SSL
@@ -604,6 +605,8 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
   merchantOperatingCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist merchantOpCityId.getId)
   mbPrepaidSubsConfig <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing DEP.PREPAID_SUBSCRIPTION
   let autoEnrollPrepaid = maybe False (fromMaybe False . (.autoEnrollNewDrivers)) mbPrepaidSubsConfig
+  -- Cash ride starts as the city's starting-value rule says, else on. The driver can change it afterwards.
+  startsWithCashRide <- DPLocks.cityCashRideStart merchantOpCityId
   let driverInfo =
         DriverInfo.DriverInformation
           { driverId = personId,
@@ -636,7 +639,7 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             enableForAirport = DriverInfo.ENABLED,
             airportBlockExpiryTime = Nothing,
             canSwitchToIntraCity = lockable True,
-            enableCashRide = lockable (Just True),
+            enableCashRide = lockable (Just startsWithCashRide),
             aadhaarVerified = False,
             blockedReason = Nothing,
             blockExpiryTime = Nothing,

@@ -352,7 +352,7 @@ data AcUsageMessage = Restricted | Working
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | Why a driver can't change a preference, when the lock has no message of its own for them: who manages it.
-data PreferenceLockMessage = ManagedByFleet | ManagedByCampaign
+data PreferenceLockMessage = ManagedByFleet | ManagedByCampaign | ManagedByCity
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The English text: the fallback when no translation row exists.
@@ -360,6 +360,7 @@ preferenceLockMessageText :: PreferenceLockMessage -> Text
 preferenceLockMessageText = \case
   ManagedByFleet -> "Your fleet manages this setting"
   ManagedByCampaign -> "Your campaign manages this setting"
+  ManagedByCity -> "Your city manages this setting"
 
 -- | Why a test ride request was not sent to the driver.
 data DummyRideSkipReason = DriverBlocked | DriverNotSubscribed | DriverOffline | DriverAlreadyOnRide | GpsIssue | UnknownReason

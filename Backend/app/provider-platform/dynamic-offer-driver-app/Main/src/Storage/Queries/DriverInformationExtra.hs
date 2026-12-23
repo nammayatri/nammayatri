@@ -828,6 +828,29 @@ findOnRideDriversWithRideStartedByMerchantOpCityIds merchantOpCityIds limitVal o
     (Just limitVal)
     (Just offsetVal)
 
+-- | The ids of a city's drivers who joined at or after the given time, a batch at a time: the next ones after the given last
+-- id, in id order. For marking the drivers a city's rules cover.
+findDriverIdsByCityJoinedSince ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
+  UTCTime ->
+  Maybe (Id Person.Person) ->
+  Int ->
+  m [Id Person.Person]
+findDriverIdsByCityJoinedSince cityId since mbLastId batchSize =
+  map (.driverId)
+    <$> findAllWithOptionsKV
+      [ Se.And
+          ( [ Se.Is BeamDI.merchantOperatingCityId $ Se.Eq (Just (getId cityId)),
+              Se.Is BeamDI.createdAt $ Se.GreaterThanOrEq since
+            ]
+              <> maybe [] (\lastId -> [Se.Is BeamDI.driverId $ Se.GreaterThan (getId lastId)]) mbLastId
+          )
+      ]
+      (Se.Asc BeamDI.driverId)
+      (Just batchSize)
+      Nothing
+
 updateOnRide :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) => Bool -> Id Person.Person -> m ()
 updateOnRide onRide driverId = do
   now <- getCurrentTime

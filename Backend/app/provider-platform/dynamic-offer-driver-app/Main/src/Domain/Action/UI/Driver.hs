@@ -1973,6 +1973,8 @@ makeDriverInformationRes :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBRep
 makeDriverInformationRes merchantOpCityId lockView DriverEntityRes {..} driverInfo merchant referralCode driverStats dghInfo personTags currentDues manualDues operatorReferral operatorId mbInactiveFda mbActiveFda mbFleetInfo = do
   -- The locks were worked out with the driver entity: reuse them (no vehicle means none were, so read the lock).
   mbLockedFda <- maybe (DPP.lockCashRide driverInfo mbActiveFda) (\(locks, _) -> pure (DPP.withLockedCashRide locks <$> mbActiveFda)) lockView.withLocks
+  -- A driver with no fleet has their cash ride locked on their own flag: by their city.
+  cashRideFlag <- maybe (DPP.lockCashRideFlag driverInfo merchantOpCityId (ownValue driverInfo.enableCashRide)) (\(locks, _) -> pure (DPP.lockedCashRideFlag locks (ownValue driverInfo.enableCashRide))) lockView.withLocks
   (activeFleet, fleetRequest, fleetOwnerName') <-
     if mbFleetInfo == Just True || driverInfo.onboardingAs == Just DriverInfo.FLEET_DRIVER
       then do
@@ -2135,7 +2137,7 @@ makeDriverInformationRes merchantOpCityId lockView DriverEntityRes {..} driverIn
           recentFleetInfo = activeFleet <|> fleetRequest <|> lastEndedFleet,
           fleetRequest = fleetRequest,
           fleetOwnerId = (.fleetOwnerId) <$> mbActiveFda,
-          enableCashRide = Just $ QFDA.effectiveEnableCashRide now (ownValue driverInfo.enableCashRide) mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
+          enableCashRide = Just $ QFDA.effectiveEnableCashRide now cashRideFlag mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
           onboardingAs = case activeFleet of
             Just _ -> Just DriverInfo.FLEET_DRIVER
             Nothing -> driverInfo.onboardingAs <|> merchantConfig.defaultOnboardingAs,
