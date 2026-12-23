@@ -67,7 +67,7 @@ type GetDriverAadhaarInfobyMobileNumber =
 
 type GetDriverLoginOtp = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/DRIVER/GET_DRIVER_LOGIN_OTP" :> API.Types.ProviderPlatform.Management.Driver.GetDriverLoginOtp
 
-type GetDriverList = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/DRIVER/GET_DRIVER_LIST" :> API.Types.ProviderPlatform.Management.Driver.GetDriverList
+type GetDriverList = DashboardUserAuthS2S 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/DRIVER/GET_DRIVER_LIST" :> API.Types.ProviderPlatform.Management.Driver.GetDriverList
 
 type GetDriverActivity = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/DRIVER/GET_DRIVER_ACTIVITY" :> API.Types.ProviderPlatform.Management.Driver.GetDriverActivity
 
