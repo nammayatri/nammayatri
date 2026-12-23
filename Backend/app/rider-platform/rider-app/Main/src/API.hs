@@ -21,6 +21,7 @@ where
 
 import qualified API.Action.UI.LegalPublishInternal as LegalPublishInternal
 import qualified API.Action.UI.RoutePolylinesInternal as RoutePolylinesInternal
+import qualified API.Action.UI.TripActualsInternal as TripActualsInternal
 import qualified API.Beckn as Beckn
 import qualified API.Beckn.FRFSSeller as BecknFRFSSeller
 import qualified API.Beckn.FRFSSeller.Onboarding as BecknFRFSSellerOnboarding
@@ -99,6 +100,7 @@ type MainAPI =
     :<|> Internal.API
     :<|> LegalPublishInternal.API
     :<|> RoutePolylinesInternal.API
+    :<|> TripActualsInternal.API
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
              :> QueryParam "city" Context.City
              :> "v2"
@@ -139,6 +141,7 @@ mainServer =
     :<|> Internal.handler
     :<|> LegalPublishInternal.handler
     :<|> RoutePolylinesInternal.handler
+    :<|> TripActualsInternal.handler
     :<|> juspayPayoutWebhookHandlerV2
     :<|> FRFSMetrics.handler
     :<|> MetaWhatsappWebhook.handler

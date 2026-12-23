@@ -1,0 +1,33 @@
+imports:
+  VehicleCategory: BecknV2.OnDemand.Enums
+  TripActualsPage: SharedLogic.External.Nandi.Types
+
+importPackageOverrides:
+  BecknV2.OnDemand.Enums: "beckn-spec"
+
+module: TripActualsInternal
+
+types: {}
+
+apis:
+  - GET:
+      endpoint: /internal/tripActuals
+      auth: NoAuth
+      headers:
+        x-internal-api-key: Text
+      mandatoryQuery:
+        gtfsId: Text
+        vehicleCategory: VehicleCategory
+        serviceDate: Text
+      query:
+        depotId: Text
+        routeId: Text
+        status: Text
+        onTimeWithinMinutes: Int
+        lateOnly: Bool
+        sortKey: Text
+        order: Text
+        page: Int
+        pageSize: Int
+      response:
+        type: TripActualsPage
