@@ -545,6 +545,8 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   -- The locks already read a fleet driver's link and their fleet's lock row: reuse them.
   mbActiveFda <- maybe (B.runInReplica $ QFleetDriver.findByDriverId person.id True) (pure . Just) (mbLocks >>= (.fleetAssociation))
   mbLockedFda <- maybe (DPLocks.lockCashRide info mbActiveFda) (\locks -> pure (DPLocks.withLockedCashRide locks <$> mbActiveFda)) mbLocks
+  -- A driver with no fleet has their cash ride locked on their own flag: by their city.
+  cashRideFlag <- maybe (DPLocks.lockCashRideFlag info person.merchantOperatingCityId (ownValue info.enableCashRide)) (\locks -> pure (DPLocks.lockedCashRideFlag locks (ownValue info.enableCashRide))) mbLocks
   now <- getCurrentTime
   mbActiveFleetOwnerInfo <- maybe (pure Nothing) (\fda -> B.runInReplica $ QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) mbActiveFda
   driverFleetType <- QFleetDriver.findDriverFleetType info
@@ -674,7 +676,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         courtRecord = courtRecord',
         approved = driverInfo.approved,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInfo.disabledReasonFlag,
-        enableCashRide = Just $ QFleetDriver.effectiveEnableCashRide now (ownValue info.enableCashRide) mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
+        enableCashRide = Just $ QFleetDriver.effectiveEnableCashRide now cashRideFlag mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
         specialLocWarriorInfo =
           Common.SpecialLocWarriorInfo
             { isSpecialLocWarrior = driverInfo.isSpecialLocWarrior,

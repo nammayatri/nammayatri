@@ -1,4 +1,5 @@
 imports:
+  PreferencePolicy: Domain.Types.DriverPreferencePolicy
   ExophoneReq: Dashboard.Common.Merchant
   FCMConfigUpdateReq: Dashboard.Common.Merchant
   MapsServiceConfigUpdateReq: Dashboard.Common.Merchant
@@ -107,6 +108,22 @@ apis:
         type: APISuccess
       migrate:
         capability: city-config.launch.write
+  - GET: # CityDriverPreferencePolicyAPI
+      endpoint: /config/driverPreferencePolicy
+      auth: ApiAuthV2
+      response:
+        type: CityDriverPreferencePolicyRes
+      migrate:
+        capability: city-operations.driver.write
+  - POST: # CityDriverPreferencePolicyUpdateAPI
+      endpoint: /config/driverPreferencePolicy/update
+      auth: ApiAuthV2
+      request:
+        type: UpdateCityDriverPreferencePolicyReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.driver.write
   - GET: # DriverPoolConfigAPI
       endpoint: /config/driverPool
       auth: ApiAuthV2
@@ -804,6 +821,13 @@ types:
     - callingMode: "Maybe !Text"
   UpdateCallingConfigReq:
     - mode: CallingMode
+    - derive: "'HideSecrets"
+  CityDriverPreferencePolicyRes:
+    - preferencePolicy: Maybe PreferencePolicy
+    - rulesCoverDriversFrom: Maybe UTCTime
+    - derive: "'HideSecrets"
+  UpdateCityDriverPreferencePolicyReq:
+    - preferencePolicy: PreferencePolicy
     - derive: "'HideSecrets"
   RideEvidenceConfigItem:
     - enabled: Maybe Bool
