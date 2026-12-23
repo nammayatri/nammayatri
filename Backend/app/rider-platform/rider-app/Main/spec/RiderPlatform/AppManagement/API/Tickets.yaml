@@ -481,7 +481,9 @@ apis:
         - status: AlertRequestStatus
         - from: UTCTime
         - to: UTCTime
+        - serviceId: Id TicketService
         - vehicleNumber: Text
+        - violationType: VehicleViolationType
         - limit: Int
         - offset: Int
       response:
@@ -528,6 +530,7 @@ apis:
         - from: UTCTime
         - to: UTCTime
         - vehicleNumber: Text
+        - violationType: VehicleViolationType
         - limit: Int
         - offset: Int
       response:

@@ -1102,9 +1102,6 @@ checkPrepaidGoOnlineEligibility personId transporterConfig ownerType ownerId mbC
   when (isNothing mbActivePurchase || availableBalance <= prepaidThreshold) $
     throwError (NoActivePrepaidPlan personId.getId)
 
-isSharedCabVehicle :: Vehicle -> Bool
-isSharedCabVehicle = (DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)
-
 setActivity ::
   ( BeamFlow m r,
     OnboardingFlow m r,
@@ -1227,7 +1224,7 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
             res <- withTryCatch "setActivity:sharedCabStandby" $ do
               mbVehicle <- QVehicle.findById personId
               whenJust mbVehicle $ \vehicle ->
-                when (isSharedCabVehicle vehicle) $
+                whenM (DPP.hasTierSelected vehicle DVST.SHARED_CAB) $
                   void $ LTF.sharedCabStandby personId (if isActive then Just vehicle.registrationNo else Nothing)
             either (\e -> logError $ "shared-cab standby failed for driver " <> personId.getId <> ": " <> show e) pure res
         pure APISuccess.Success

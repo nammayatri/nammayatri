@@ -4,7 +4,9 @@
 module API.Types.Dashboard.AppManagement.Endpoints.Tickets where
 
 import qualified "this" API.Types.UI.TicketService
+import qualified Dashboard.Common
 import qualified "shared-services" DashboardAlert.Domain.Types.DashboardAlert
+import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time
@@ -33,7 +35,102 @@ import Kernel.Types.Common
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
+import Kernel.Utils.TH
 import Servant
+import qualified VehicleRecovery.Domain.Types.VehicleRecovery
+
+data ParkingDuty = ParkingDuty
+  { assignedBy :: Kernel.Prelude.Text,
+    attendance :: ParkingDutyAttendance,
+    checkInAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    checkInLocation :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
+    checkInMediaFileId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile),
+    checkOutAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    createdAt :: Kernel.Prelude.UTCTime,
+    id :: Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert,
+    marshalId :: Kernel.Prelude.Text,
+    marshalName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    marshalPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    placeId :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace,
+    serviceId :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService,
+    shiftEnd :: Kernel.Prelude.UTCTime,
+    shiftStart :: Kernel.Prelude.UTCTime,
+    zoneName :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingDutyAssign = ParkingDutyAssign {marshalId :: Kernel.Prelude.Text, serviceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingDutyAssign where
+  hideSecrets = Kernel.Prelude.identity
+
+data ParkingDutyAttendance
+  = Upcoming
+  | NotFilled
+  | Present
+  | Late
+  | Leave
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+data ParkingDutyCheckInReq = ParkingDutyCheckInReq {location :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong, mediaFileId :: Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingDutyCheckInReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data ParkingDutyCheckOutReq = ParkingDutyCheckOutReq {location :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingDutyCheckOutReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data ParkingDutyCreateReq = ParkingDutyCreateReq {marshals :: [ParkingDutyAssign], shiftEnd :: Kernel.Prelude.UTCTime, shiftStart :: Kernel.Prelude.UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingDutyCreateReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data ParkingDutyMarshal = ParkingDutyMarshal {id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, phone :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingDutyOptions = ParkingDutyOptions {marshals :: [ParkingDutyMarshal], zones :: [ParkingDutyZone]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingDutyUpdateReq = ParkingDutyUpdateReq
+  { leave :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    serviceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService),
+    shiftEnd :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    shiftStart :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingDutyUpdateReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data ParkingDutyZone = ParkingDutyZone {id :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService, name :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingPlateOcrReq = ParkingPlateOcrReq {image :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingPlateOcrReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data ParkingPlateOcrResp = ParkingPlateOcrResp {confidence :: Kernel.Prelude.Maybe Kernel.Prelude.Double, plateNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ParkingViolation = ParkingViolation
   { createdAt :: Kernel.Prelude.UTCTime,
@@ -52,6 +149,7 @@ data ParkingViolation = ParkingViolation
     source :: Domain.Types.Alert.VehicleViolation.ViolationSource,
     status :: Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus,
     stayPaid :: Kernel.Prelude.Bool,
+    towingId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery),
     updatedAt :: Kernel.Prelude.UTCTime,
     vehicleNumber :: Kernel.Prelude.Text,
     vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -92,7 +190,8 @@ data TicketCategoryOccupancy = TicketCategoryOccupancy
     heldUnpaid :: Kernel.Prelude.Int,
     name :: Kernel.Prelude.Text,
     occupiedNow :: Kernel.Prelude.Int,
-    peopleCategoryId :: Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory
+    peopleCategoryId :: Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory,
+    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -183,6 +282,191 @@ data TicketServiceStay = TicketServiceStay
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data TowingAgenciesResp = TowingAgenciesResp {agencies :: [TowingAgencyView]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingAgencyReq = TowingAgencyReq {agencyId :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets TowingAgencyReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data TowingAgencyView = TowingAgencyView {coversPlace :: Kernel.Prelude.Bool, id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, unrestricted :: Kernel.Prelude.Bool}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingAgentView = TowingAgentView {id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, phone :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingDetail = TowingDetail
+  { assignedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cancelReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    destinationLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    destinationLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    fee :: TowingFeeView,
+    payment :: TowingPaymentView,
+    photoViews :: [TowingPhotoView],
+    pickupLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    pickupLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    release :: Kernel.Prelude.Maybe TowingReleaseView,
+    request :: TowingSummary,
+    timeline :: [TowingTimelineEntry],
+    violation :: Kernel.Prelude.Maybe ParkingViolation
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingFeeView = TowingFeeView
+  { parkingFine :: Kernel.Types.Common.HighPrecMoney,
+    storageDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    storageFeePerDay :: Kernel.Types.Common.HighPrecMoney,
+    total :: Kernel.Types.Common.HighPrecMoney,
+    towingFee :: Kernel.Types.Common.HighPrecMoney
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingFieldReq = TowingFieldReq {newPhotos :: [TowingPhotoReq], status :: Kernel.Prelude.Maybe VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets TowingFieldReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data TowingFieldResp = TowingFieldResp {photosAdded :: Kernel.Prelude.Int, request :: TowingSummary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingListResp = TowingListResp {agents :: Kernel.Prelude.Maybe [TowingAgentView], requests :: [TowingSummary], summary :: Dashboard.Common.Summary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingManageAction
+  = Accept
+  | Assign
+  | Cancel
+  | Pay
+  | Release
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+data TowingManageReq = TowingManageReq
+  { action :: TowingManageAction,
+    agentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    destinationLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    destinationLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    destinationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    payerName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    payerPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    paymentMethod :: Kernel.Prelude.Maybe TowingPaymentMethod,
+    reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiptNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverIdNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverIdType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiverRelation :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    truckRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets TowingManageReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data TowingManageResp = TowingManageResp {orderResponse :: Kernel.Prelude.Maybe Kernel.External.Payment.Interface.Types.CreateOrderResp, request :: TowingSummary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingPaymentMethod
+  = Online
+  | Cash
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+data TowingPaymentView = TowingPaymentView
+  { cashReceivedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    cashReceivedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    paymentOrderId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    receiptNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
+    waiveReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    waivedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingPhotoReq = TowingPhotoReq
+  { caption :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    mediaFileId :: Kernel.Prelude.Text,
+    stage :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingPhotoView = TowingPhotoView
+  { caption :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    capturedAt :: Kernel.Prelude.UTCTime,
+    capturedBy :: Kernel.Prelude.Text,
+    content :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    mediaFileId :: Kernel.Prelude.Text,
+    stage :: Kernel.Prelude.Text,
+    url :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingReleaseView = TowingReleaseView
+  { idNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    idType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    name :: Kernel.Prelude.Text,
+    phone :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    relation :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingResp = TowingResp {request :: TowingSummary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingSummary = TowingSummary
+  { agencyId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    agentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    createdAt :: Kernel.Prelude.UTCTime,
+    deliveredAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    destinationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    id :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
+    paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
+    placeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus,
+    ticketPlaceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    totalFee :: Kernel.Types.Common.HighPrecMoney,
+    truckRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleNumber :: Kernel.Prelude.Text,
+    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingTimelineEntry = TowingTimelineEntry {label :: Kernel.Prelude.Text, time :: Kernel.Prelude.UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TowingWaiveReq = TowingWaiveReq {reason :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets TowingWaiveReq where
+  hideSecrets = Kernel.Prelude.identity
+
 type PostTicketsVerify =
   "tickets" :> Capture "personServiceId" (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
     :> Capture
@@ -196,7 +480,7 @@ type PostTicketsVerify =
          "vehicleId"
          Kernel.Prelude.Text
     :> Post
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketServiceVerificationResp
 
 type PostTicketsServices =
@@ -205,30 +489,30 @@ type PostTicketsServices =
          "subPlaceId"
          (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace)
     :> Post
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketServiceResp]
 
-type GetTicketsPlaces = "places" :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace]
+type GetTicketsPlaces = "places" :> Get ('[JSON]) [Domain.Types.TicketPlace.TicketPlace]
 
-type PostTicketsUpdate = "update" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketBookingUpdateSeatsReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostTicketsUpdate = "update" :> ReqBody ('[JSON]) API.Types.UI.TicketService.TicketBookingUpdateSeatsReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostTicketsBookingsCancel = "bookings" :> "cancel" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketBookingCancelReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostTicketsBookingsCancel = "bookings" :> "cancel" :> ReqBody ('[JSON]) API.Types.UI.TicketService.TicketBookingCancelReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostTicketsServiceCancel = "service" :> "cancel" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketServiceCancelReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostTicketsServiceCancel = "service" :> "cancel" :> ReqBody ('[JSON]) API.Types.UI.TicketService.TicketServiceCancelReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetTicketsBookingDetails =
   "booking" :> Capture "ticketBookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking) :> "details"
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketBookingDetails
 
-type PostTicketsTicketdashboardRegister = "ticketdashboard" :> "register" :> ReqBody '[JSON] TicketDashboardRegisterReq :> Post '[JSON] TicketDashboardRegisterResp
+type PostTicketsTicketdashboardRegister = "ticketdashboard" :> "register" :> ReqBody ('[JSON]) TicketDashboardRegisterReq :> Post ('[JSON]) TicketDashboardRegisterResp
 
-type PostTicketsTicketdashboardLoginAuth = "ticketdashboard" :> "login" :> "auth" :> ReqBody '[JSON] TicketDashboardLoginReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostTicketsTicketdashboardLoginAuth = "ticketdashboard" :> "login" :> "auth" :> ReqBody ('[JSON]) TicketDashboardLoginReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostTicketsTicketdashboardLoginVerify = "ticketdashboard" :> "login" :> "verify" :> ReqBody '[JSON] TicketDashboardLoginReq :> Post '[JSON] TicketDashboardLoginResp
+type PostTicketsTicketdashboardLoginVerify = "ticketdashboard" :> "login" :> "verify" :> ReqBody ('[JSON]) TicketDashboardLoginReq :> Post ('[JSON]) TicketDashboardLoginResp
 
-type GetTicketsTicketdashboardAgreement = "ticketdashboard" :> "agreement" :> Capture "templateName" Kernel.Prelude.Text :> Get '[JSON] TicketDashboardAgreementTemplateResp
+type GetTicketsTicketdashboardAgreement = "ticketdashboard" :> "agreement" :> Capture "templateName" Kernel.Prelude.Text :> Get ('[JSON]) TicketDashboardAgreementTemplateResp
 
 type GetTicketsTicketdashboardUserInfo =
   "ticketdashboard" :> "user" :> "info" :> QueryParam "requestorId" Kernel.Prelude.Text
@@ -237,7 +521,7 @@ type GetTicketsTicketdashboardUserInfo =
          Domain.Types.MerchantOnboarding.RequestorRole
     :> QueryParam "requestorRole" Domain.Types.MerchantOnboarding.RequestorRole
     :> Get
-         '[JSON]
+         ('[JSON])
          TicketDashboardUserInfo
 
 type GetTicketsTicketdashboardFile =
@@ -245,9 +529,9 @@ type GetTicketsTicketdashboardFile =
     :> QueryParam
          "requestorRole"
          Domain.Types.MerchantOnboarding.RequestorRole
-    :> Get '[JSON] Domain.Types.MerchantOnboarding.GetFileResponse
+    :> Get ('[JSON]) Domain.Types.MerchantOnboarding.GetFileResponse
 
-type PostTicketsTicketdashboardSendverifyotp = "ticketdashboard" :> "sendverifyotp" :> ReqBody '[JSON] SendVerifyOtpReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostTicketsTicketdashboardSendverifyotp = "ticketdashboard" :> "sendverifyotp" :> ReqBody ('[JSON]) SendVerifyOtpReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetTicketsTicketdashboardTicketplaceInfo =
   "ticketdashboard" :> "ticketplace"
@@ -260,7 +544,7 @@ type GetTicketsTicketdashboardTicketplaceInfo =
          "requestorRole"
          Domain.Types.MerchantOnboarding.RequestorRole
     :> Get
-         '[JSON]
+         ('[JSON])
          Domain.Types.TicketDashboard.TicketPlaceDashboardDetails
 
 type PostTicketsTicketdashboardTicketplaceUpdate =
@@ -269,10 +553,10 @@ type PostTicketsTicketdashboardTicketplaceUpdate =
          "requestorRole"
          Domain.Types.MerchantOnboarding.RequestorRole
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          Domain.Types.TicketDashboard.TicketPlaceDashboardDetails
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type GetTicketsTicketdashboardTicketplaces =
@@ -281,7 +565,7 @@ type GetTicketsTicketdashboardTicketplaces =
          "requestorId"
          Kernel.Prelude.Text
     :> QueryParam "requestorRole" Domain.Types.MerchantOnboarding.RequestorRole
-    :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace]
+    :> Get ('[JSON]) [Domain.Types.TicketPlace.TicketPlace]
 
 type GetTicketsTicketdashboardTicketplaceSubPlaces =
   "ticketdashboard" :> "ticketplace"
@@ -289,7 +573,7 @@ type GetTicketsTicketdashboardTicketplaceSubPlaces =
          "ticketPlaceId"
          (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
     :> "subPlaces"
-    :> Get '[JSON] [Domain.Types.TicketSubPlace.TicketSubPlace]
+    :> Get ('[JSON]) [Domain.Types.TicketSubPlace.TicketSubPlace]
 
 type PostTicketsTicketdashboardTicketplaceUpdateSubPlaces =
   "ticketdashboard" :> "ticketplace"
@@ -297,9 +581,9 @@ type PostTicketsTicketdashboardTicketplaceUpdateSubPlaces =
          "ticketPlaceId"
          (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
     :> "updateSubPlaces"
-    :> ReqBody '[JSON] [Domain.Types.TicketSubPlace.TicketSubPlace]
+    :> ReqBody ('[JSON]) [Domain.Types.TicketSubPlace.TicketSubPlace]
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type GetTicketFleetVehicles =
@@ -318,7 +602,7 @@ type GetTicketFleetVehicles =
          "searchString"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketFleetVehicleResp]
 
 type GetTicketFleetVehiclesV2 =
@@ -338,7 +622,7 @@ type GetTicketFleetVehiclesV2 =
          "searchString"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketFleetVehicleResp]
 
 type PostTicketBookingsVerifyV2 =
@@ -349,20 +633,20 @@ type PostTicketBookingsVerifyV2 =
     :> "verify"
     :> "v2"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketServiceVerificationReq
     :> Post
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketServiceVerificationResp
 
 type PostTicketPlacesBook =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "book"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketBookingReq
-    :> Post '[JSON] Kernel.External.Payment.Interface.Types.CreateOrderResp
+    :> Post ('[JSON]) Kernel.External.Payment.Interface.Types.CreateOrderResp
 
-type GetTicketPlaces = "ticket" :> "places" :> QueryParam "placeType" Domain.Types.TicketPlace.PlaceType :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace]
+type GetTicketPlaces = "ticket" :> "places" :> QueryParam "placeType" Domain.Types.TicketPlace.PlaceType :> Get ('[JSON]) [Domain.Types.TicketPlace.TicketPlace]
 
 type GetTicketPlaceServices =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "services"
@@ -371,13 +655,13 @@ type GetTicketPlaceServices =
          Data.Time.Day
     :> QueryParam "subPlaceId" (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace)
     :> Get
-         '[JSON]
+         ('[JSON])
          [API.Types.UI.TicketService.TicketServiceResp]
 
 type GetTicketBookingDetails =
   "ticket" :> "booking" :> Capture "bookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketBookingDetails
 
 type GetTicketsDashboardBookingStatus =
@@ -386,27 +670,27 @@ type GetTicketsDashboardBookingStatus =
          "bookingShortId"
          (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
     :> "status"
-    :> Get '[JSON] Domain.Types.TicketBooking.BookingStatus
+    :> Get ('[JSON]) Domain.Types.TicketBooking.BookingStatus
 
 type GetAllTicketBookings =
   "ticket" :> "bookings" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
     :> QueryParam
          "status"
          Domain.Types.TicketBooking.BookingStatus
-    :> Get '[JSON] [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
+    :> Get ('[JSON]) [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
 
 type PostTicketBookingCashCollect =
   "ticket" :> "booking" :> Capture "bookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking) :> "cashCollect"
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostTicketPlacesDirectBook =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "directBook"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.DirectTicketBookingReq
-    :> Post '[JSON] API.Types.UI.TicketService.DirectTicketBookingResp
+    :> Post ('[JSON]) API.Types.UI.TicketService.DirectTicketBookingResp
 
 type GetTicketPlaceBookings =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "bookings" :> "list"
@@ -424,11 +708,20 @@ type GetTicketPlaceBookings =
     :> QueryParam
          "entryStatus"
          API.Types.UI.TicketService.ParkingEntryStatus
+    :> QueryParam
+         "vehicleNumber"
+         Kernel.Prelude.Text
+    :> QueryParam
+         "categoryId"
+         (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory)
+    :> QueryParam
+         "live"
+         Kernel.Prelude.Bool
     :> MandatoryQueryParam
          "status"
          Domain.Types.TicketBooking.BookingStatus
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.TicketService.TicketPlaceBookingList
 
 type GetTicketServiceOccupancy =
@@ -437,7 +730,7 @@ type GetTicketServiceOccupancy =
          "serviceId"
          (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
     :> "occupancy"
-    :> Get '[JSON] TicketServiceOccupancyResp
+    :> Get ('[JSON]) TicketServiceOccupancyResp
 
 type GetTicketPlaceRevenue =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "revenue"
@@ -445,14 +738,21 @@ type GetTicketPlaceRevenue =
          "from"
          Data.Time.Day
     :> MandatoryQueryParam "to" Data.Time.Day
-    :> Get '[JSON] [TicketServiceRevenue]
+    :> Get ('[JSON]) [TicketServiceRevenue]
 
 type GetTicketCityRevenue =
   "ticket" :> "revenue" :> QueryParam "placeType" Domain.Types.TicketPlace.PlaceType :> MandatoryQueryParam "from" Data.Time.Day
     :> MandatoryQueryParam
          "to"
          Data.Time.Day
-    :> Get '[JSON] [TicketServiceRevenue]
+    :> Get ('[JSON]) [TicketServiceRevenue]
+
+type PostTicketPlacePlateOcr =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "plateOcr"
+    :> ReqBody
+         ('[JSON])
+         ParkingPlateOcrReq
+    :> Post ('[JSON]) ParkingPlateOcrResp
 
 type PostTicketPlaceViolationMedia =
   "ticket" :> "places"
@@ -465,15 +765,15 @@ type PostTicketPlaceViolationMedia =
          Kernel.ServantMultipart.Tmp
          IssueManagement.Common.UI.Issue.IssueMediaUploadReq
     :> Post
-         '[JSON]
+         ('[JSON])
          IssueManagement.Common.UI.Issue.IssueMediaUploadRes
 
 type PostTicketPlaceViolations =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "violations"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          ParkingViolationReq
-    :> Post '[JSON] ParkingViolation
+    :> Post ('[JSON]) ParkingViolation
 
 type GetTicketPlaceViolations =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "violations"
@@ -485,8 +785,14 @@ type GetTicketPlaceViolations =
          "to"
          Kernel.Prelude.UTCTime
     :> QueryParam
+         "serviceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
+    :> QueryParam
          "vehicleNumber"
          Kernel.Prelude.Text
+    :> QueryParam
+         "violationType"
+         Domain.Types.Alert.VehicleViolation.VehicleViolationType
     :> QueryParam
          "limit"
          Kernel.Prelude.Int
@@ -494,7 +800,7 @@ type GetTicketPlaceViolations =
          "offset"
          Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          [ParkingViolation]
 
 type GetTicketPlaceViolation =
@@ -502,7 +808,7 @@ type GetTicketPlaceViolation =
     :> Capture
          "violationId"
          (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
-    :> Get '[JSON] ParkingViolation
+    :> Get ('[JSON]) ParkingViolation
 
 type PostTicketPlaceViolationRespond =
   "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "violations"
@@ -511,10 +817,10 @@ type PostTicketPlaceViolationRespond =
          (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
     :> "respond"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          ParkingViolationRespondReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type GetTicketCityViolations =
@@ -525,14 +831,164 @@ type GetTicketCityViolations =
     :> QueryParam "to" Kernel.Prelude.UTCTime
     :> QueryParam "vehicleNumber" Kernel.Prelude.Text
     :> QueryParam
+         "violationType"
+         Domain.Types.Alert.VehicleViolation.VehicleViolationType
+    :> QueryParam
          "limit"
          Kernel.Prelude.Int
     :> QueryParam
          "offset"
          Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          [ParkingViolation]
+
+type PostTicketPlaceDuties =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "duties"
+    :> ReqBody
+         ('[JSON])
+         ParkingDutyCreateReq
+    :> Post ('[JSON]) [ParkingDuty]
+
+type GetTicketPlaceDuties =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "duties"
+    :> MandatoryQueryParam
+         "from"
+         Kernel.Prelude.UTCTime
+    :> MandatoryQueryParam "to" Kernel.Prelude.UTCTime
+    :> Get ('[JSON]) [ParkingDuty]
+
+type GetTicketPlaceDutyOptions =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "duties" :> "options"
+    :> Get
+         ('[JSON])
+         ParkingDutyOptions
+
+type PostTicketPlaceDutyUpdate =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "duties"
+    :> Capture
+         "dutyId"
+         (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
+    :> "update"
+    :> ReqBody
+         ('[JSON])
+         ParkingDutyUpdateReq
+    :> Post
+         ('[JSON])
+         ParkingDuty
+
+type PostTicketPlaceDutyCheckIn =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "duties"
+    :> Capture
+         "dutyId"
+         (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
+    :> "checkIn"
+    :> ReqBody
+         ('[JSON])
+         ParkingDutyCheckInReq
+    :> Post
+         ('[JSON])
+         ParkingDuty
+
+type PostTicketPlaceDutyCheckOut =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "duties"
+    :> Capture
+         "dutyId"
+         (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
+    :> "checkOut"
+    :> ReqBody
+         ('[JSON])
+         ParkingDutyCheckOutReq
+    :> Post
+         ('[JSON])
+         ParkingDuty
+
+type GetTicketPlaceTowings =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
+    :> QueryParam
+         "status"
+         VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus
+    :> QueryParam "vehicleNumber" Kernel.Prelude.Text
+    :> QueryParam
+         "agentId"
+         Kernel.Prelude.Text
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "withAgents"
+         Kernel.Prelude.Bool
+    :> Get
+         ('[JSON])
+         TowingListResp
+
+type GetTicketPlaceTowingAgencies =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing" :> "agencies"
+    :> Get
+         ('[JSON])
+         TowingAgenciesResp
+
+type GetTicketPlaceTowing =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> Get ('[JSON]) TowingDetail
+
+type PostTicketPlaceTowingManage =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> "manage"
+    :> ReqBody
+         ('[JSON])
+         TowingManageReq
+    :> Post
+         ('[JSON])
+         TowingManageResp
+
+type PostTicketPlaceTowingAgency =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> "agency"
+    :> ReqBody
+         ('[JSON])
+         TowingAgencyReq
+    :> Post
+         ('[JSON])
+         TowingResp
+
+type PostTicketPlaceTowingField =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> "field"
+    :> ReqBody
+         ('[JSON])
+         TowingFieldReq
+    :> Post
+         ('[JSON])
+         TowingFieldResp
+
+type PostTicketPlaceTowingWaiveFee =
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "towing"
+    :> Capture
+         "recoveryId"
+         (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery)
+    :> "waiveFee"
+    :> ReqBody
+         ('[JSON])
+         TowingWaiveReq
+    :> Post
+         ('[JSON])
+         TowingResp
 
 data TicketsUserActionType
   = POST_TICKETS_VERIFY
@@ -569,13 +1025,33 @@ data TicketsUserActionType
   | GET_TICKET_SERVICE_OCCUPANCY
   | GET_TICKET_PLACE_REVENUE
   | GET_TICKET_CITY_REVENUE
+  | POST_TICKET_PLACE_PLATE_OCR
   | POST_TICKET_PLACE_VIOLATION_MEDIA
   | POST_TICKET_PLACE_VIOLATIONS
   | GET_TICKET_PLACE_VIOLATIONS
   | GET_TICKET_PLACE_VIOLATION
   | POST_TICKET_PLACE_VIOLATION_RESPOND
   | GET_TICKET_CITY_VIOLATIONS
+  | POST_TICKET_PLACE_DUTIES
+  | GET_TICKET_PLACE_DUTIES
+  | GET_TICKET_PLACE_DUTY_OPTIONS
+  | POST_TICKET_PLACE_DUTY_UPDATE
+  | POST_TICKET_PLACE_DUTY_CHECK_IN
+  | POST_TICKET_PLACE_DUTY_CHECK_OUT
+  | GET_TICKET_PLACE_TOWINGS
+  | GET_TICKET_PLACE_TOWING_AGENCIES
+  | GET_TICKET_PLACE_TOWING
+  | POST_TICKET_PLACE_TOWING_MANAGE
+  | POST_TICKET_PLACE_TOWING_AGENCY
+  | POST_TICKET_PLACE_TOWING_FIELD
+  | POST_TICKET_PLACE_TOWING_WAIVE_FEE
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [''TicketsUserActionType])
+$(mkHttpInstancesForEnum (''ParkingDutyAttendance))
+
+$(mkHttpInstancesForEnum (''TowingManageAction))
+
+$(mkHttpInstancesForEnum (''TowingPaymentMethod))
+
+$(Data.Singletons.TH.genSingletons [(''TicketsUserActionType)])
