@@ -196,6 +196,8 @@ data AppCfg = AppCfg
     dashboardToken :: Text,
     driverDashboardToken :: Maybe Text,
     issueLookupToken :: Maybe Text,
+    -- One shared key for control-center's /internal endpoints (routePolylines, tripActuals).
+    -- The name is historical: renaming it breaks every deployed config, so it stays.
     routePolylinesAPIKey :: Maybe Text,
     cacheConfig :: CacheConfig,
     cacheTranslationConfig :: CacheTranslationConfig,
@@ -370,6 +372,8 @@ data AppEnv = AppEnv
     dashboardToken :: Text,
     driverDashboardToken :: Maybe Text,
     issueLookupToken :: Maybe Text,
+    -- One shared key for control-center's /internal endpoints (routePolylines, tripActuals).
+    -- The name is historical: renaming it breaks every deployed config, so it stays.
     routePolylinesAPIKey :: Maybe Text,
     cacheConfig :: CacheConfig,
     cacheTranslationConfig :: CacheTranslationConfig,
