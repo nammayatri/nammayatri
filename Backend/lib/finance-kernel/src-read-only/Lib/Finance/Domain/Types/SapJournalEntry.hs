@@ -45,7 +45,10 @@ data SapJournalEntry = SapJournalEntry
   }
   deriving (Generic)
 
-data JournalEntryStatus = SUCCESS | FAILED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data JournalEntryStatus
+  = SUCCESS
+  | FAILED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data TransactionType
   = SubscriptionPurchase

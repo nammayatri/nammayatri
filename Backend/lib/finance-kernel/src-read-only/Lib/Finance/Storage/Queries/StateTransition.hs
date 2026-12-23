@@ -25,19 +25,26 @@ createMany = traverse_ create
 findByEntity ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Lib.Finance.Domain.Types.StateTransition.PaymentEntityType ->
-  (Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.StateTransition.StateTransition])
+  Kernel.Prelude.Text ->
+  m [Lib.Finance.Domain.Types.StateTransition.StateTransition]
 findByEntity entityType entityId = do findAllWithKV [Se.And [Se.Is Beam.entityType $ Se.Eq entityType, Se.Is Beam.entityId $ Se.Eq entityId]]
 
 findByEntityAndEvent ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Lib.Finance.Domain.Types.StateTransition.PaymentEntityType ->
-  (Kernel.Prelude.Text -> (Lib.Finance.Domain.Types.StateTransition.PaymentEvent -> m (Maybe Lib.Finance.Domain.Types.StateTransition.StateTransition)))
+  Kernel.Prelude.Text ->
+  Lib.Finance.Domain.Types.StateTransition.PaymentEvent ->
+  m (Maybe Lib.Finance.Domain.Types.StateTransition.StateTransition)
 findByEntityAndEvent entityType entityId event = do findOneWithKV [Se.And [Se.Is Beam.entityType $ Se.Eq entityType, Se.Is Beam.entityId $ Se.Eq entityId, Se.Is Beam.event $ Se.Eq event]]
 
 findByEntityTypeAndEventAndMocIdAndCreatedAtRange ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Lib.Finance.Domain.Types.StateTransition.PaymentEntityType ->
-  (Lib.Finance.Domain.Types.StateTransition.PaymentEvent -> (Kernel.Prelude.Text -> (Kernel.Prelude.UTCTime -> (Kernel.Prelude.UTCTime -> m [Lib.Finance.Domain.Types.StateTransition.StateTransition]))))
+  Lib.Finance.Domain.Types.StateTransition.PaymentEvent ->
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.UTCTime ->
+  m [Lib.Finance.Domain.Types.StateTransition.StateTransition]
 findByEntityTypeAndEventAndMocIdAndCreatedAtRange entityType event merchantOperatingCityId fromTime toTime = do
   findAllWithKV
     [ Se.And
