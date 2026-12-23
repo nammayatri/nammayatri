@@ -85,6 +85,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceTDSDeduction,
     walletReferenceTDSDeductionCancellation,
     cancellationDuesCarriedVoidReason,
+    walletReferenceTDSDeductionThreshold,
     walletReferenceTopup,
     walletReferencePayout,
     walletReferencePayoutSettlement,
@@ -328,6 +329,9 @@ walletReferenceTDSDeductionCancellation = "TDSDeductionCancellation"
 -- | Void reason on a cancellation's ledger legs once its dues are posted again on the rider's next ride.
 cancellationDuesCarriedVoidReason :: Text
 cancellationDuesCarriedVoidReason = "CancellationDuesPostedAtRideEnd"
+
+walletReferenceTDSDeductionThreshold :: Text
+walletReferenceTDSDeductionThreshold = "TDSDeductionThreshold"
 
 walletReferenceCommission :: Text
 walletReferenceCommission = "Commission"
