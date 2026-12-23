@@ -133,11 +133,10 @@ dashboardLoginVerifyS2SAction ::
 dashboardLoginVerifyS2SAction =
   VerificationActionWithPayloadS2S $ \payload pathSegments mbApiKey mbToken mbXff -> do
     tokenInfo <- inDashboardDbIfConfigured (verifyDashboardS2S payload pathSegments mbApiKey mbToken mbXff)
-    -- Only the S2S key path is rate-limited (a leaked key must not enumerate a PII endpoint
-    -- unthrottled). A token/operator session falls through here with the same behaviour it had
-    -- under plain DashboardAuth: no per-person limit -- so switching an endpoint to DashboardAuthS2S
-    -- does not start throttling ordinary dashboard users (e.g. /user/profile on every page load).
-    when (isJust mbApiKey) $ do
-      rateLimitOptions <- asks (.dashboardApiRateLimitOptions)
-      checkSlidingWindowLimitWithOptions (dashboardApiHitsCountKey tokenInfo.personId) rateLimitOptions
+    -- Rate-limit every caller (S2S key and the operator-token fallback alike), per the
+    -- resolved person. This matches the per-operator limit 'Tools.Auth.ApiAuth.verifyApi'
+    -- already applies to every management call under the same key, so a DashboardAuthS2S
+    -- endpoint is throttled consistently however it is authenticated.
+    rateLimitOptions <- asks (.dashboardApiRateLimitOptions)
+    checkSlidingWindowLimitWithOptions (dashboardApiHitsCountKey tokenInfo.personId) rateLimitOptions
     pure tokenInfo
