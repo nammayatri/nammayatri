@@ -16,8 +16,8 @@ import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
 import qualified Data.Text as T
 import Kernel.Prelude
-import Kernel.Types.Common (Currency, HighPrecMoney, PriceAPIEntity)
-import Kernel.Types.Price (getAccuracy, roundAmountByCurrency)
+import Kernel.Types.Common (HighPrecMoney, PriceItemAPIEntity)
+import Kernel.Types.Price (maxItemAccuracy, roundHighPrecMoney)
 
 data FareBreakupNode tag = FareBreakupNode
   { key :: Text,
@@ -63,7 +63,7 @@ data FareUIComponentType = Earning | Deduction | Info
 
 data FareUISubItem = FareUISubItem
   { title :: Text,
-    price :: PriceAPIEntity,
+    price :: PriceItemAPIEntity,
     uiTranslation :: Maybe Text,
     _type :: FareUIComponentType,
     subItems :: [FareUISubItem]
@@ -73,7 +73,7 @@ data FareUISubItem = FareUISubItem
 
 data FareUIComponent = FareUIComponent
   { title :: Text,
-    price :: PriceAPIEntity,
+    price :: PriceItemAPIEntity,
     uiTranslation :: Maybe Text,
     section :: FareUISection,
     _type :: FareUIComponentType,
@@ -85,11 +85,11 @@ data FareUIComponent = FareUIComponent
 maxDepth :: Int
 maxDepth = 4
 
-computeFareBreakupLines :: Ord tag => Currency -> [FareBreakupNode tag] -> Map.Map tag HighPrecMoney -> [FareBreakupLine]
-computeFareBreakupLines currency configuredSubItems amounts =
-  pruneLines (apportionLines unit (roundAmountByCurrency currency exactTotal) exactLines)
+computeFareBreakupLines :: Ord tag => [FareBreakupNode tag] -> Map.Map tag HighPrecMoney -> [FareBreakupLine]
+computeFareBreakupLines configuredSubItems amounts =
+  pruneLines (apportionLines unit (roundHighPrecMoney maxItemAccuracy exactTotal) exactLines)
   where
-    unit = 1 / 10 ^ getAccuracy currency
+    unit = 1 / 10 ^ maxItemAccuracy
     exactLines = map (exactLine amounts) (snd (resolveFirstOccurrences 1 [] configuredSubItems))
     exactTotal = sum (map (.amount) exactLines)
 

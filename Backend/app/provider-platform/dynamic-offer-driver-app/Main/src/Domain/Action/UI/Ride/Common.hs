@@ -352,7 +352,7 @@ instance FromJSON UiTranslationRaw where
 
 data FareUIComponentRaw = FareUIComponentRaw
   { title :: Text,
-    price :: PriceAPIEntity,
+    price :: PriceItemAPIEntity,
     uiTranslation :: Maybe UiTranslationRaw,
     section :: FareUISection,
     _type :: Maybe FareUIComponentType
@@ -482,7 +482,7 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
             Just
               FareUIComponent
                 { title = key,
-                  price = PriceAPIEntity (roundAmountByCurrency cur value) cur,
+                  price = PriceItemAPIEntity (HighPrecMoneyItem value) cur,
                   uiTranslation = fillTaxRates <$> mbLabel,
                   section = FareBreakup,
                   _type = componentType,
@@ -510,7 +510,7 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
         label <- fmap fillTaxRates <$> resolveConfiguredLabel inputs.inputCityId lang line.key
         kids <- mapM mkConfiguredSubItem line.subItems
         let lineType = if line.amount < 0 then Deduction else Earning
-        pure FareUISubItem {title = line.key, price = PriceAPIEntity (abs line.amount) cur, uiTranslation = label, _type = lineType, subItems = kids}
+        pure FareUISubItem {title = line.key, price = PriceItemAPIEntity (HighPrecMoneyItem (abs line.amount)) cur, uiTranslation = label, _type = lineType, subItems = kids}
       chargeBorneByDriver = customerBearsCharge || driverBearsCharge
   taxLabel <- resolveLabel inputs.inputCityId lang Tax
   commissionLabel <- taxInclusiveLabel CommissionInclTax lblCommission commissionTax
@@ -518,12 +518,12 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
   farePaidComponentSubItems <-
     mapM mkConfiguredSubItem $
       case mbCancellationDues of
-        Just dues -> computeFareBreakupLines cur (fromMaybe [] mbFarePaidSubItemsConfig) (Map.fromList [(CustomerCancellationChargeComponent, dues.cancellationAmount), (PaymentChargePaidByCustomerComponent, customerPaymentCharge)])
-        Nothing -> SFB.computeFareBreakup cur (fromMaybe [] mbFarePaidSubItemsConfig) (fromMaybe estimatedFareParam finalFareParam)
+        Just dues -> computeFareBreakupLines (fromMaybe [] mbFarePaidSubItemsConfig) (Map.fromList [(CustomerCancellationChargeComponent, dues.cancellationAmount), (PaymentChargePaidByCustomerComponent, customerPaymentCharge)])
+        Nothing -> SFB.computeFareBreakup (fromMaybe [] mbFarePaidSubItemsConfig) (fromMaybe estimatedFareParam finalFareParam)
   buyerDiscountLabel <- resolveLabel inputs.inputCityId lang BuyerDiscount
   let farePaidSubItems =
         farePaidComponentSubItems
-          <> [ FareUISubItem {title = "BUYER_DISCOUNT", price = PriceAPIEntity (roundAmountByCurrency cur discount) cur, uiTranslation = buyerDiscountLabel <|> lblDiscount, _type = Deduction, subItems = []}
+          <> [ FareUISubItem {title = "BUYER_DISCOUNT", price = PriceItemAPIEntity (HighPrecMoneyItem discount) cur, uiTranslation = buyerDiscountLabel <|> lblDiscount, _type = Deduction, subItems = []}
                | isJust mbFarePaidSubItemsConfig,
                  isNothing mbCancellationDues,
                  discount > 0
@@ -617,14 +617,13 @@ buildFootnotes lang booking ride estimatedFareParams finalFareParams mbFreeWaiti
 resolveRawComponent :: HM.HashMap Text Text -> FareUIComponentRaw -> Maybe FareUIComponent
 resolveRawComponent txMap raw =
   let ui = resolveUiTranslationFromMap txMap raw.title raw.uiTranslation
-      roundedAmount = roundAmountByCurrency raw.price.currency raw.price.amount
-   in if maybe False (T.isInfixOf "{{") ui || roundedAmount == 0
+   in if maybe False (T.isInfixOf "{{") ui || roundItemAmount raw.price.amount == 0
         then Nothing
         else
           Just
             FareUIComponent
               { title = raw.title,
-                price = PriceAPIEntity roundedAmount raw.price.currency,
+                price = raw.price,
                 uiTranslation = ui,
                 section = raw.section,
                 _type = fromMaybe Info raw._type,

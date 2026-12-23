@@ -1632,6 +1632,7 @@ toApiChargeComponent = \case
   FarePolicyD.BusinessDiscountComponent -> Common.BusinessDiscountComponent
   FarePolicyD.AirportEntryFeeComponent -> Common.AirportEntryFeeComponent
   FarePolicyD.AirportEntryFeeTaxComponent -> Common.AirportEntryFeeTaxComponent
+  FarePolicyD.FareRoundOffComponent -> Common.FareRoundOffComponent
 
 fromApiChargeComponent :: Common.FPV2FareChargeComponent -> FarePolicyD.FareChargeComponent
 fromApiChargeComponent = \case
@@ -1689,3 +1690,4 @@ fromApiChargeComponent = \case
   Common.BusinessDiscountComponent -> FarePolicyD.BusinessDiscountComponent
   Common.AirportEntryFeeComponent -> FarePolicyD.AirportEntryFeeComponent
   Common.AirportEntryFeeTaxComponent -> FarePolicyD.AirportEntryFeeTaxComponent
+  Common.FareRoundOffComponent -> FarePolicyD.FareRoundOffComponent

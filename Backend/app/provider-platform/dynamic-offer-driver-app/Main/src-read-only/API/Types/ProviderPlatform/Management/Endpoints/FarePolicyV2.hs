@@ -234,6 +234,7 @@ data FPV2FareChargeComponent
   | BusinessDiscountComponent
   | AirportEntryFeeComponent
   | AirportEntryFeeTaxComponent
+  | FareRoundOffComponent
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

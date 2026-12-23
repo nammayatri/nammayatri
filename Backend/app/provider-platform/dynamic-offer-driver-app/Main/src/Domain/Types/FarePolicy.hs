@@ -234,6 +234,7 @@ data FareChargeComponent
   | BusinessDiscountComponent
   | AirportEntryFeeComponent
   | AirportEntryFeeTaxComponent
+  | FareRoundOffComponent
   deriving stock (Show, Read, Eq, Ord, Enum, Bounded, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 

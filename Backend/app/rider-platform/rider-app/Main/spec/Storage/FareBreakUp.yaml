@@ -3,7 +3,7 @@ imports:
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   Booking: Domain.Types.Booking
   Price: Kernel.Types.Common
-  PriceAPIEntity: Kernel.Types.Common
+  PriceItemAPIEntity: Kernel.Types.Common
   Currency: Kernel.Types.Common
 
 FareBreakup:
@@ -42,7 +42,7 @@ FareBreakup:
     FareBreakupAPIEntity:
       description: Text
       amount: Money
-      amountWithCurrency: PriceAPIEntity
+      amountWithCurrency: PriceItemAPIEntity
       derive': "Generic, Show, FromJSON, ToJSON, ToSchema"
     FareBreakupEntityType:
       enum: "BOOKING_UPDATE_REQUEST, BOOKING, RIDE, INITIAL_BOOKING, ESTIMATE, QUOTE, COLLECTED_FARE"

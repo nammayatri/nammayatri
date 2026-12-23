@@ -623,7 +623,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       chargesDiscountAmount = FB.chargesDiscountTotal chargesDiscount
       rideDiscountAmount = customerDiscountAmount - chargesDiscountAmount
       rideFareDiscountAmount = min rideDiscountAmount (max 0 rawBaseFare)
-      rideTaxDiscountAmount = if isJust booking.fixedPriceIncludedCharges then min (rideDiscountAmount - rideFareDiscountAmount) taxAmount else 0
+      rideTaxDiscountAmount = min (rideDiscountAmount - rideFareDiscountAmount) taxAmount
       discountSubsidyAmount = rideFareDiscountAmount + rideTaxDiscountAmount + chargesDiscountAmount
       baseFare = rawBaseFare - rideFareDiscountAmount
       -- A fixed-price ride without a method is paid by hand.
