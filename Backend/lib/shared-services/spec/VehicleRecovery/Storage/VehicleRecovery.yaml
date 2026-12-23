@@ -15,7 +15,7 @@ VehicleRecovery:
 
   types:
     RecoveryType:
-      enum: "Towing, BreakdownRecovery"
+      enum: "Towing, BreakdownRecovery, Clamping"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
 
     RecoverySourceType:
@@ -23,7 +23,7 @@ VehicleRecovery:
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
 
     RecoveryStatus:
-      enum: "Requested, Accepted, Assigned, EnRoute, OnSite, InTransit, Delivered, Closed, Cancelled"
+      enum: "Requested, Accepted, Assigned, EnRoute, OnSite, InTransit, Delivered, Closed, Cancelled, Clamped"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
 
     RecoveryPaymentStatus:

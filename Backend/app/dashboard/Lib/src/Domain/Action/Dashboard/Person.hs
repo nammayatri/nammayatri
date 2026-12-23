@@ -35,6 +35,7 @@ import qualified Domain.Types.Entity as DE
 import qualified Domain.Types.EntityAccess as DEA
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantAccess as DAccess
+import qualified Domain.Types.ParkingRole as PR
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Person.API as AP
 import qualified Domain.Types.Person.Type as DPT
@@ -1655,11 +1656,8 @@ bulkUpsert tokenInfo merchantShortId req = do
       <> T.pack (show (length updatedIds))
   pure BulkUpsertPersonResp {totalCount = length createdIds + length updatedIds, createdPersonIds = createdIds, updatedPersonIds = updatedIds}
 
-towingAgentRoleName, towingAgencyRoleName, parkingAreaManagerRoleName, parkingMarshalRoleName :: Text
-towingAgentRoleName = "TOWING_AGENT"
-towingAgencyRoleName = "TOWING_AGENCY"
-parkingAreaManagerRoleName = "PARKING_AREA_MANAGER"
-parkingMarshalRoleName = "PARKING_MARSHAL"
+clusterRoles :: [PR.ParkingRole]
+clusterRoles = [PR.AreaManager, PR.Marshal, PR.TrafficPolice, PR.TowingAgency]
 
 -- | The clusters a person is limited to in (merchant, city); Nothing when unrestricted (no rows, or the "*" wildcard).
 clusterScopeOf :: BeamFlow m r => Id DPT.Person -> Id DMerchant.Merchant -> City.City -> m (Maybe [Text])
@@ -1679,10 +1677,10 @@ checkClusters callerScope clusters
   | Just own <- callerScope, not (all (`elem` own) clusters) = Left "clusterIds must be clusters assigned to you"
   | otherwise = Right ()
 
--- | Whether a caller may change the clusters of this person: a cluster role (area manager, marshal, towing agency), and for a non-admin one their role manages.
+-- | Whether a caller may change the clusters of this person: a cluster role (area manager, marshal, traffic police, towing agency), and for a non-admin one their role manages.
 canChangeClustersOf :: Bool -> [Id DRole.Role] -> DRole.Role -> Bool
 canChangeClustersOf callerIsAdmin accessibleRoles target =
-  target.name `elem` [parkingAreaManagerRoleName, parkingMarshalRoleName, towingAgencyRoleName]
+  PR.parkingRoleOf target.name `elem` map Just clusterRoles
     && (callerIsAdmin || target.id `elem` accessibleRoles)
 
 data SetPersonClustersReq = SetPersonClustersReq
@@ -1745,15 +1743,16 @@ setPersonClusters tokenInfo merchantShortId req = do
 --     can only grow its own entity,
 --   * a towing agency gets a NEW entity of its own (created in bulkUpsert, named by entityName or else by the agency's own name):
 --     the row may not name an existing entity, so an entity is never shared by two agencies,
---   * a cluster role (area manager, marshal, towing agency) must come with clusterIds, see checkClusters.
+--   * a cluster role (area manager, marshal, traffic police, towing agency) must come with clusterIds, see checkClusters.
 -- Adding only, never updating, is enforced in resolvePersonOp (createOnly).
 -- Takes what the caller holds (entity ids, cluster scope) and returns the row with its entities filled in, and for an agency the
 -- name of its new entity; Left is the message.
 staffRow :: [Text] -> Maybe [Text] -> BulkUpsertPerson -> DRole.Role -> Either Text BulkUpsertPerson
 staffRow actorEntities actorClusterScope p role = do
-  let isTowingAgent = role.name == towingAgentRoleName
-      isTowingAgency = role.name == towingAgencyRoleName
-      isClusterRole = role.name `elem` [parkingAreaManagerRoleName, parkingMarshalRoleName, towingAgencyRoleName]
+  let parkingRole = PR.parkingRoleOf role.name
+      isTowingAgent = parkingRole == Just PR.TowingAgent
+      isTowingAgency = parkingRole == Just PR.TowingAgency
+      isClusterRole = parkingRole `elem` map Just clusterRoles
       requested = nubOrd (maybeToList p.entityId <> fromMaybe [] p.entityIds)
       clusters = fromMaybe [] p.clusterIds
       agencyName = maybe (nonBlank (T.unwords (catMaybes [p.firstName, p.lastName]))) Just p.entityName

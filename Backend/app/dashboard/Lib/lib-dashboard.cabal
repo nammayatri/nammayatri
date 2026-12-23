@@ -84,6 +84,7 @@ library
       Domain.Types.MerchantAccess
       Domain.Types.MerchantCityList
       Domain.Types.MerchantPair
+      Domain.Types.ParkingRole
       Domain.Types.PasskeyCredential
       Domain.Types.Person
       Domain.Types.Person.API

@@ -9,6 +9,7 @@ module SharedLogic.ParkingViolation
     list,
     getOfPlace,
     decide,
+    initialStatus,
     uploadMedia,
     mediaOfPlace,
     fetchPhotos,
@@ -125,7 +126,7 @@ prepare merchantId place req = do
         entityType = Just DAET.VehiclePlateEntity,
         title = show req.violationType <> " · " <> plate,
         body = place.name <> maybe "" ((" · " <>) . (.service)) zone,
-        status = DARS.AWAITING_APPROVAL,
+        status = initialStatus req.violationType,
         reason = Nothing,
         createdAt = now,
         updatedAt = now,
@@ -216,6 +217,11 @@ decide place violationId status reason =
     )
     >>= either (const $ throwError $ InvalidRequest "This violation is being decided") pure
 
+-- | A warning only notifies, so it needs no approval; a fine (clamping, towing) waits for one.
+initialStatus :: VehicleViolationType -> DARS.AlertRequestStatus
+initialStatus Warning = DARS.ACCEPTED
+initialStatus _ = DARS.AWAITING_APPROVAL
+
 mediaDomain :: Text
 mediaDomain = "parking-violation"
 
@@ -262,17 +268,19 @@ toView alert = case alert.requestData of
           reporterType = alert.requestorType,
           createdAt = alert.createdAt,
           updatedAt = alert.updatedAt,
-          towingId = Nothing -- filled in by withTowings
+          towingId = Nothing, -- filled in by withTowings
+          clampingId = Nothing
         }
   _ -> Nothing
 
 -- | Fills in the towing of each Towing violation, with one query for all of them.
+-- | Links each approved towing or clamping violation to its recovery.
 withTowings :: [API.ParkingViolation] -> Flow [API.ParkingViolation]
 withTowings views = do
-  let towingViolationIds = [view.id.getId | view <- views, view.violationType == Towing]
-  towings <- if null towingViolationIds then pure [] else QVRE.findBySources DVR.ViolationRequest towingViolationIds
-  let towingOf (view :: API.ParkingViolation) = (.id) <$> find (\towing -> towing.sourceId == view.id.getId) towings
-  pure [(view :: API.ParkingViolation) {API.towingId = towingOf view} | view <- views]
+  let recoveryViolationIds = [view.id.getId | view <- views, view.violationType `elem` [Towing, Clamping]]
+  recoveries <- if null recoveryViolationIds then pure [] else QVRE.findBySources DVR.ViolationRequest recoveryViolationIds
+  let recoveryOf recoveryType (view :: API.ParkingViolation) = (.id) <$> find (\r -> r.sourceId == view.id.getId && r.recoveryType == recoveryType) recoveries
+  pure [(view :: API.ParkingViolation) {API.towingId = recoveryOf DVR.Towing view, API.clampingId = recoveryOf DVR.Clamping view} | view <- views]
 
 withTowing :: API.ParkingViolation -> Flow API.ParkingViolation
 withTowing view = fromMaybe view . listToMaybe <$> withTowings [view]

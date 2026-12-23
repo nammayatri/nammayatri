@@ -18,6 +18,10 @@ imports:
   IssueMediaUploadReq: IssueManagement.Common.UI.Issue
   IssueMediaUploadRes: IssueManagement.Common.UI.Issue
   LatLong: Kernel.External.Maps.Types
+  VehicleRecovery: VehicleRecovery.Domain.Types.VehicleRecovery
+  RecoveryType: VehicleRecovery.Domain.Types.VehicleRecovery
+  RecoveryStatus: VehicleRecovery.Domain.Types.VehicleRecovery
+  RecoveryPaymentStatus: VehicleRecovery.Domain.Types.VehicleRecovery
 
 module: ParkingBooking
 types:
@@ -32,10 +36,10 @@ types:
     derive: "Show"
 
   ParkingBookingResponse:
-    parkingLotId: Text
-    paymentLink: Text
+    parkingLotId: "!Text"
+    paymentLink: "!Text"
     orderId: Id PaymentOrder
-    orderShortId: Text
+    orderShortId: "!Text"
     derive: "Show"
 
   MarshalPersonReq:
@@ -91,6 +95,19 @@ types:
   ParkingStopResp:
     finalAmount: HighPrecMoney # tariff for the time actually parked; no refund is issued
     durationMinutes: Int
+
+  # A towing or clamping of a plate the rider has parked with (a plate on one of their paid parking bookings)
+  ParkingFineResp:
+    recoveryId: Id VehicleRecovery
+    recoveryType: RecoveryType
+    status: RecoveryStatus
+    paymentStatus: RecoveryPaymentStatus
+    vehicleNumber: "!Text"
+    placeId: "Maybe !Text"
+    placeName: "Maybe !Text"
+    amount: HighPrecMoney # due now: the fine, and for a towing its fee and storage
+    payable: Bool # true once the vehicle is clamped, or the towed vehicle is at the yard, and it is unpaid
+    createdAt: UTCTime
 
 apis:
   # deprecated: partner booking, replaced by the rider APIs below
@@ -154,3 +171,26 @@ apis:
         type: API.Types.UI.ParkingBooking.ParkingViolationReportReq
       response:
         type: API.Types.UI.ParkingBooking.ParkingViolationReportResp
+
+  # Fines of the rider's own plates, paid online without staff; the payment webhook marks the fine paid
+  - GET:
+      endpoint: /parking/fines
+      auth: TokenAuth
+      response:
+        type: "[API.Types.UI.ParkingBooking.ParkingFineResp]"
+
+  - GET:
+      endpoint: /parking/fines/{recoveryId}/status
+      auth: TokenAuth
+      params:
+        recoveryId: Id VehicleRecovery
+      response:
+        type: API.Types.UI.ParkingBooking.ParkingFineResp
+
+  - POST:
+      endpoint: /parking/fines/{recoveryId}/pay
+      auth: TokenAuth
+      params:
+        recoveryId: Id VehicleRecovery
+      response:
+        type: Kernel.External.Payment.Interface.Types.CreateOrderResp

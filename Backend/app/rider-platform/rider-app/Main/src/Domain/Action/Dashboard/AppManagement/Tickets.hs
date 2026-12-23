@@ -53,6 +53,11 @@ module Domain.Action.Dashboard.AppManagement.Tickets
     postTicketPlaceTowingManage,
     postTicketPlaceTowingField,
     postTicketPlaceTowingWaiveFee,
+    getTicketPlaceClampings,
+    getTicketPlaceClamping,
+    postTicketPlaceClampingManage,
+    postTicketPlaceClampingField,
+    postTicketPlaceClampingWaiveFee,
   )
 where
 
@@ -612,7 +617,7 @@ postTicketPlaceViolations merchantShortId opCity placeId mbRequestorId req = do
           reporterType = DDA.StaffGenerated
         }
   PV.create violation
-  PV.toView violation & fromMaybeM (InternalError "Parking violation view")
+  PV.toView violation & fromMaybeM (InternalError "Parking violation view") >>= PV.withTowing
 
 getTicketPlaceViolations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Prelude.Maybe Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id DTS.TicketService) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe DVV.VehicleViolationType -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.Flow [API.ParkingViolation]
 getTicketPlaceViolations merchantShortId opCity placeId status from to serviceId vehicleNumber violationType limit offset = do
@@ -631,7 +636,7 @@ getTicketPlaceViolation merchantShortId opCity placeId violationId = do
 
 -- | Approve (ACCEPTED) or reject (REJECTED, with a reason) a violation awaiting approval.
 postTicketPlaceViolationRespond :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DDA.DashboardAlert -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.ParkingViolationRespondReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess
-postTicketPlaceViolationRespond merchantShortId opCity placeId violationId _requestorId req = do
+postTicketPlaceViolationRespond merchantShortId opCity placeId violationId _mbRequestorId req = do
   reason <- case req.status of
     DARS.ACCEPTED -> pure Nothing
     DARS.REJECTED -> Just <$> (mfilter (not . T.null . T.strip) req.reason & fromMaybeM (InvalidRequest "reason is required to reject"))
@@ -639,8 +644,8 @@ postTicketPlaceViolationRespond merchantShortId opCity placeId violationId _requ
   city <- operatingCity merchantShortId opCity
   place <- placeInCity city placeId
   alert <- PV.getOfPlace place violationId
-  if req.status == DARS.ACCEPTED && alert.status == DARS.ACCEPTED && Towing.isTowingViolation alert
-    then -- approved earlier, but its towing was not created: make it now
+  if req.status == DARS.ACCEPTED && alert.status == DARS.ACCEPTED && isJust (Towing.recoveryTypeOf alert)
+    then -- approved earlier, but its towing or clamping was not created: make it now
       Towing.createFromViolation city place alert
     else do
       when (req.status == DARS.ACCEPTED) $ Towing.checkReady place alert
@@ -653,135 +658,116 @@ getTicketCityViolations merchantShortId opCity status from to vehicleNumber viol
   city <- operatingCity merchantShortId opCity
   PV.list city.id Nothing status from to Nothing vehicleNumber violationType limit offset
 
-getTicketPlaceTowings ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  Kernel.Prelude.Maybe DVR.RecoveryStatus ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  Environment.Flow API.TowingListResp
+-- | Towings (vehicle_recovery rows) of one place, or of every place of the city for "*". An agency lists only the towings given to it
+-- and an agent only its own; withAgents also gives an agency its own tow agents.
+getTicketPlaceTowings :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Prelude.Maybe DVR.RecoveryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow API.RecoveryListResp
 getTicketPlaceTowings merchantShortId opCity placeId status vehicleNumber agentId limit offset withAgents mbRequestorId = do
-  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
-  city <- operatingCity merchantShortId opCity
-  -- "*" lists the towings of every place of the city, so a tow agent or agency sees all its jobs without knowing the places.
-  mbPlace <- if placeId.getId == allPlaces then pure Nothing else Just <$> placeInCity city placeId
-  caller <- TA.callerKind requestorId
-  resp <- Towing.list city.id mbPlace caller requestorId status vehicleNumber agentId limit offset
-  -- Only an agency gets agents, and only its own (the TOWING_AGENT logins of its entity); any other caller gets none.
+  (resp, caller, requestorId) <- recoveries DVR.Towing merchantShortId opCity placeId status vehicleNumber agentId limit offset mbRequestorId
   if withAgents == Just True && caller == TA.CallerAgency
     then do
       agents <- TA.agentsOfAgency requestorId
-      pure resp {API.agents = Just [API.TowingAgentView {id = agent.agentId, name = agent.agentName, phone = agent.agentPhone} | agent <- agents]}
+      pure resp {API.agents = Just [API.RecoveryAgentView {id = agent.agentId, name = agent.agentName, phone = agent.agentPhone} | agent <- agents]}
     else pure resp
+
+-- | Clampings of one place, or of every place of the city for "*".
+getTicketPlaceClampings :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Prelude.Maybe DVR.RecoveryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow API.RecoveryListResp
+getTicketPlaceClampings merchantShortId opCity placeId status vehicleNumber limit offset mbRequestorId =
+  (\(resp, _, _) -> resp) <$> recoveries DVR.Clamping merchantShortId opCity placeId status vehicleNumber Nothing limit offset mbRequestorId
+
+recoveries :: DVR.RecoveryType -> Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Prelude.Maybe DVR.RecoveryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow (API.RecoveryListResp, TA.TowingCaller, Text)
+recoveries recoveryType merchantShortId opCity placeId status vehicleNumber agentId limit offset mbRequestorId = do
+  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
+  city <- operatingCity merchantShortId opCity
+  -- "*" lists every place of the city, so a tow agent or agency sees all its jobs without knowing the places.
+  mbPlace <- if placeId.getId == allPlaces then pure Nothing else Just <$> placeInCity city placeId
+  caller <- TA.callerKind requestorId
+  resp <- Towing.list recoveryType city.id mbPlace caller requestorId status vehicleNumber agentId limit offset
+  pure (resp, caller, requestorId)
   where
     allPlaces = "*"
 
-getTicketPlaceTowing ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  Kernel.Types.Id.Id DVR.VehicleRecovery ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  Environment.Flow API.TowingDetail
-getTicketPlaceTowing merchantShortId opCity placeId recoveryId mbRequestorId = do
+-- | Loads a recovery of the place, of the route's type, and checks that an agency or agent caller is the one it was given to.
+recoveryFor :: DVR.RecoveryType -> Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow (DMOC.MerchantOperatingCity, DTP.TicketPlace, DVR.VehicleRecovery, TA.TowingCaller, Text)
+recoveryFor recoveryType merchantShortId opCity placeId recoveryId mbRequestorId = do
   requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
   city <- operatingCity merchantShortId opCity
   place <- placeInCity city placeId
   recovery <- Towing.getOfPlace place recoveryId
+  unless (recovery.recoveryType == recoveryType) $ throwError $ InvalidRequest (show recoveryType <> " not found")
   caller <- TA.callerKind requestorId
   Towing.checkVisible caller requestorId recovery
+  pure (city, place, recovery, caller, requestorId)
+
+getTicketPlaceTowing :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow API.RecoveryDetail
+getTicketPlaceClamping :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow API.RecoveryDetail
+getTicketPlaceTowing = recoveryDetail DVR.Towing
+
+getTicketPlaceClamping = recoveryDetail DVR.Clamping
+
+recoveryDetail :: DVR.RecoveryType -> Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow API.RecoveryDetail
+recoveryDetail recoveryType merchantShortId opCity placeId recoveryId mbRequestorId = do
+  (_, _, recovery, _, _) <- recoveryFor recoveryType merchantShortId opCity placeId recoveryId mbRequestorId
   Towing.detail recovery
 
 -- | The agencies the city manager can choose from for a towing of this place.
-getTicketPlaceTowingAgencies ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  Environment.Flow API.TowingAgenciesResp
+getTicketPlaceTowingAgencies :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Environment.Flow API.RecoveryAgenciesResp
 getTicketPlaceTowingAgencies merchantShortId opCity placeId = do
   city <- operatingCity merchantShortId opCity
   place <- placeInCity city placeId
   Towing.agencies city place
 
 -- | The city manager gives a towing that has no agency to one agency.
-postTicketPlaceTowingAgency ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  Kernel.Types.Id.Id DVR.VehicleRecovery ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  API.TowingAgencyReq ->
-  Environment.Flow API.TowingResp
-postTicketPlaceTowingAgency merchantShortId opCity placeId recoveryId _mbRequestorId req = do
-  city <- operatingCity merchantShortId opCity
-  place <- placeInCity city placeId
-  recovery <- Towing.getOfPlace place recoveryId
+postTicketPlaceTowingAgency :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryAgencyReq -> Environment.Flow API.RecoveryResp
+postTicketPlaceTowingAgency merchantShortId opCity placeId recoveryId mbRequestorId req = do
+  (city, place, recovery, _, _) <- recoveryFor DVR.Towing merchantShortId opCity placeId recoveryId mbRequestorId
   updated <- Towing.assignAgency city place recovery req.agencyId
-  pure API.TowingResp {request = Towing.toSummary updated}
+  pure API.RecoveryResp {request = Towing.toSummary updated}
 
--- | Accept, assign an agent to, cancel, pay or release a towing: the actions of the agency and the city manager. An agency works only
--- the towings given to it.
-postTicketPlaceTowingManage ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  Kernel.Types.Id.Id DVR.VehicleRecovery ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  API.TowingManageReq ->
-  Environment.Flow API.TowingManageResp
-postTicketPlaceTowingManage merchantShortId opCity placeId recoveryId mbRequestorId req = do
-  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
-  city <- operatingCity merchantShortId opCity
-  place <- placeInCity city placeId
-  recovery <- Towing.getOfPlace place recoveryId
-  caller <- TA.callerKind requestorId
-  Towing.checkVisible caller requestorId recovery
+-- | Towing: accept, assign an agent, cancel, pay or release. Clamping: cancel before it is clamped, pay (cash or online), or release
+-- (unclamp) once the fine is settled.
+postTicketPlaceTowingManage :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryManageReq -> Environment.Flow API.RecoveryManageResp
+postTicketPlaceClampingManage :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryManageReq -> Environment.Flow API.RecoveryManageResp
+postTicketPlaceTowingManage = recoveryManage DVR.Towing
+
+postTicketPlaceClampingManage = recoveryManage DVR.Clamping
+
+recoveryManage :: DVR.RecoveryType -> Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryManageReq -> Environment.Flow API.RecoveryManageResp
+recoveryManage recoveryType merchantShortId opCity placeId recoveryId mbRequestorId req = do
+  (city, place, recovery, _, requestorId) <- recoveryFor recoveryType merchantShortId opCity placeId recoveryId mbRequestorId
+  when (recovery.recoveryType == DVR.Clamping && req.action `elem` [API.Accept, API.Assign]) $
+    throwError $ InvalidRequest "A clamping can only be cancelled, paid or released"
   (updated, orderResponse) <- case req.action of
     API.Accept -> (\r -> (r, Nothing)) <$> Towing.accept recovery requestorId
     API.Assign -> (\r -> (r, Nothing)) <$> Towing.assign recovery requestorId req
     API.Cancel -> (\r -> (r, Nothing)) <$> Towing.cancel recovery req
     API.Pay -> Towing.pay city place recovery requestorId req
     API.Release -> (\r -> (r, Nothing)) <$> Towing.release recovery req
-  pure API.TowingManageResp {request = Towing.toSummary updated, orderResponse = orderResponse}
+  pure API.RecoveryManageResp {request = Towing.toSummary updated, orderResponse = orderResponse}
 
--- | Moves a towing through its field steps and adds photos: the work of the agent.
-postTicketPlaceTowingField ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  Kernel.Types.Id.Id DVR.VehicleRecovery ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  API.TowingFieldReq ->
-  Environment.Flow API.TowingFieldResp
-postTicketPlaceTowingField merchantShortId opCity placeId recoveryId mbRequestorId req = do
-  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
-  city <- operatingCity merchantShortId opCity
-  place <- placeInCity city placeId
-  recovery <- Towing.getOfPlace place recoveryId
-  caller <- TA.callerKind requestorId
+-- | Field steps and photos: a towing's agent moves it on; a marshal clamps a clamping (Clamped, with a Clamp photo).
+postTicketPlaceTowingField :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryFieldReq -> Environment.Flow API.RecoveryFieldResp
+postTicketPlaceClampingField :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryFieldReq -> Environment.Flow API.RecoveryFieldResp
+postTicketPlaceTowingField = recoveryField DVR.Towing
+
+postTicketPlaceClampingField = recoveryField DVR.Clamping
+
+recoveryField :: DVR.RecoveryType -> Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryFieldReq -> Environment.Flow API.RecoveryFieldResp
+recoveryField recoveryType merchantShortId opCity placeId recoveryId mbRequestorId req = do
+  (_, place, recovery, caller, requestorId) <- recoveryFor recoveryType merchantShortId opCity placeId recoveryId mbRequestorId
   (updated, photosAdded) <- Towing.field place caller recovery requestorId req
-  pure API.TowingFieldResp {request = Towing.toSummary updated, photosAdded = photosAdded}
+  pure API.RecoveryFieldResp {request = Towing.toSummary updated, photosAdded = photosAdded}
 
-postTicketPlaceTowingWaiveFee ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  Kernel.Types.Id.Id DVR.VehicleRecovery ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  API.TowingWaiveReq ->
-  Environment.Flow API.TowingResp
-postTicketPlaceTowingWaiveFee merchantShortId opCity placeId recoveryId mbRequestorId req = do
-  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
-  city <- operatingCity merchantShortId opCity
-  place <- placeInCity city placeId
-  recovery <- Towing.getOfPlace place recoveryId
+postTicketPlaceTowingWaiveFee :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryWaiveReq -> Environment.Flow API.RecoveryResp
+postTicketPlaceClampingWaiveFee :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryWaiveReq -> Environment.Flow API.RecoveryResp
+postTicketPlaceTowingWaiveFee = recoveryWaive DVR.Towing
+
+postTicketPlaceClampingWaiveFee = recoveryWaive DVR.Clamping
+
+recoveryWaive :: DVR.RecoveryType -> Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DVR.VehicleRecovery -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.RecoveryWaiveReq -> Environment.Flow API.RecoveryResp
+recoveryWaive recoveryType merchantShortId opCity placeId recoveryId mbRequestorId req = do
+  (_, _, recovery, _, requestorId) <- recoveryFor recoveryType merchantShortId opCity placeId recoveryId mbRequestorId
   updated <- Towing.waive recovery requestorId req
-  pure API.TowingResp {request = Towing.toSummary updated}
+  pure API.RecoveryResp {request = Towing.toSummary updated}
 
 -- | Marshal duties (approval_request rows, see SharedLogic/ParkingDuty.hs). Zones without a marshal named are spread at random.
 postTicketPlaceDuties :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.Dashboard.AppManagement.Tickets.ParkingDutyCreateReq -> Environment.Flow [API.Types.Dashboard.AppManagement.Tickets.ParkingDuty]

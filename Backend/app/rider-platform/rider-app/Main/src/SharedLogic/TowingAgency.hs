@@ -19,6 +19,7 @@ import qualified Data.Text as T
 import qualified "lib-dashboard" Domain.Types.EntityAccess as DEA
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashMerchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified "lib-dashboard" Domain.Types.ParkingRole as PR
 import qualified "lib-dashboard" Domain.Types.Person as DDashPerson
 import qualified "lib-dashboard" Domain.Types.ResourceScope as DRS
 import qualified "lib-dashboard" Domain.Types.Role as DDashRole
@@ -42,12 +43,6 @@ import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
 data TowingCaller = CallerAgency | CallerAgent | CallerStaff
   deriving (Eq, Show)
 
-towingAgencyRole :: Text
-towingAgencyRole = "TOWING_AGENCY"
-
-towingAgentRole :: Text
-towingAgentRole = "TOWING_AGENT"
-
 roleNameOf :: Id DDashPerson.Person -> Flow (Maybe Text)
 roleNameOf personId = runInDashboardDb $ do
   mbPerson <- QDashboardPerson.findById personId
@@ -59,10 +54,10 @@ callerKind personId = do
   mbRoleName <- roleNameOf (Id personId)
   case mbRoleName of
     Nothing -> throwError $ InvalidRequest "Your dashboard login or its role was not found"
-    Just name
-      | name == towingAgencyRole -> pure CallerAgency
-      | name == towingAgentRole -> pure CallerAgent
-      | otherwise -> pure CallerStaff
+    Just name -> pure $ case PR.parkingRoleOf name of
+      Just PR.TowingAgency -> CallerAgency
+      Just PR.TowingAgent -> CallerAgent
+      _ -> CallerStaff
 
 -- | A towing agency login of the merchant, and what its cluster grants say about one cluster.
 data AgencyChoice = AgencyChoice
@@ -78,7 +73,7 @@ data AgencyChoice = AgencyChoice
 agenciesOfPlace :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> Flow [AgencyChoice]
 agenciesOfPlace city place = runInDashboardDb $ do
   mbMerchant <- QDashboardMerchant.findByShortId (ShortId city.merchantShortId.getShortId)
-  mbRole <- QDashboardRole.findByName towingAgencyRole
+  mbRole <- QDashboardRole.findByName (PR.roleName PR.TowingAgency)
   case (mbMerchant, mbRole) of
     (Just (merchant :: DDashMerchant.Merchant), Just role) -> do
       people <- QDashboardPerson.findAllByRole role.id
@@ -102,7 +97,7 @@ agencyForPlace city place = fmap (.agencyId) . find (.coversPlace) <$> agenciesO
 checkAgentOfAgency :: Text -> Text -> Flow ()
 checkAgentOfAgency agencyLoginId agentLoginId = do
   roleName <- roleNameOf (Id agentLoginId)
-  unless (roleName == Just towingAgentRole) $ throwError $ InvalidRequest "The agent must be a dashboard login with the TOWING_AGENT role"
+  unless ((roleName >>= PR.parkingRoleOf) == Just PR.TowingAgent) $ throwError $ InvalidRequest "The agent must be a dashboard login with the TOWING_AGENT role"
   shared <- runInDashboardDb $ do
     agentEntities <- map (\(access :: DEA.EntityAccess) -> access.entityId) <$> QEntityAccess.findAllByPersonId (Id agentLoginId)
     agencyEntities <- map (\(access :: DEA.EntityAccess) -> access.entityId) <$> QEntityAccess.findAllByPersonId (Id agencyLoginId)
@@ -122,7 +117,7 @@ agentsOfAgency :: Text -> Flow [AgentChoice]
 agentsOfAgency agencyLoginId = do
   people <- runInDashboardDb $ do
     agencyEntities <- map (\(access :: DEA.EntityAccess) -> access.entityId) <$> QEntityAccess.findAllByPersonId (Id agencyLoginId)
-    mbRole <- QDashboardRole.findByName towingAgentRole
+    mbRole <- QDashboardRole.findByName (PR.roleName PR.TowingAgent)
     case mbRole of
       Just role | not (null agencyEntities) -> do
         agents <- QDashboardPerson.findAllByRole role.id

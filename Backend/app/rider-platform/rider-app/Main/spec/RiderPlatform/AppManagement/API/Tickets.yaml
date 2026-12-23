@@ -48,6 +48,7 @@ imports:
   Currency: Kernel.Types.Common
   VehicleRecovery: VehicleRecovery.Domain.Types.VehicleRecovery
   RecoveryStatus: VehicleRecovery.Domain.Types.VehicleRecovery
+  RecoveryType: VehicleRecovery.Domain.Types.VehicleRecovery
   RecoveryPaymentStatus: VehicleRecovery.Domain.Types.VehicleRecovery
 
 importPackageOverrides:
@@ -641,9 +642,11 @@ apis:
       migrate:
         capability: city-operations.parking_duty.self
 
-  # Towing: vehicle_recovery rows (recoveryType Towing), created when a Towing violation is approved, see SharedLogic/Towing.hs
-  # Also the tow agent's list of its own jobs: the seed grants this route to parking_towing.field too, and an agent only gets its own.
-  # placeId "*" lists every place of the city (each row names its place), so an agent or agency sees all its jobs in one list.
+  # Recoveries: vehicle_recovery rows, made when a Towing or Clamping violation is approved (see SharedLogic/Towing.hs). Each type has
+  # its own routes and capabilities (parking_towing.*, parking_clamping.*), so role_capability alone decides who works on which.
+  # Towing: Requested -> Accepted -> Assigned -> EnRoute -> OnSite -> InTransit -> Delivered (yard) -> fee Paid or Waived -> Closed.
+  # An agency or agent only gets the towings given to it; the tow agent's list of its own jobs is the towing list too.
+  # placeId "*" lists every place of the city (each row names its place).
   - GET:
       endpoint: /ticket/places/{placeId}/towing
       name: GetTicketPlaceTowings
@@ -658,7 +661,7 @@ apis:
         - offset: Int
         - withAgents: Bool # an agency also gets its own tow agents in "agents"; ignored for every other caller
       response:
-        type: TowingListResp
+        type: RecoveryListResp
       helperApiExtra:
         query:
           - requestorId: Text
@@ -666,7 +669,7 @@ apis:
       migrate:
         capability: city-operations.parking_towing.read
 
-  # The agencies the city manager can give a towing to: logins with the TOWING_AGENCY role, and whether each holds this cluster.
+  # The agencies the city manager can give a towing to, and whether each holds this cluster.
   # Declared before /towing/{recoveryId} so that "agencies" is never read as a towing id.
   - GET:
       endpoint: /ticket/places/{placeId}/towing/agencies
@@ -675,7 +678,7 @@ apis:
       params:
         placeId: Id TicketPlace
       response:
-        type: TowingAgenciesResp
+        type: RecoveryAgenciesResp
       migrate:
         capability: city-operations.parking_towing.dispatch
 
@@ -687,7 +690,7 @@ apis:
         placeId: Id TicketPlace
         recoveryId: Id VehicleRecovery
       response:
-        type: TowingDetail
+        type: RecoveryDetail
       helperApiExtra:
         query:
           - requestorId: Text
@@ -703,9 +706,9 @@ apis:
         placeId: Id TicketPlace
         recoveryId: Id VehicleRecovery
       request:
-        type: TowingManageReq
+        type: RecoveryManageReq
       response:
-        type: TowingManageResp
+        type: RecoveryManageResp
       helperApiExtra:
         query:
           - requestorId: Text
@@ -722,9 +725,9 @@ apis:
         placeId: Id TicketPlace
         recoveryId: Id VehicleRecovery
       request:
-        type: TowingAgencyReq
+        type: RecoveryAgencyReq
       response:
-        type: TowingResp
+        type: RecoveryResp
       helperApiExtra:
         query:
           - requestorId: Text
@@ -740,9 +743,9 @@ apis:
         placeId: Id TicketPlace
         recoveryId: Id VehicleRecovery
       request:
-        type: TowingFieldReq
+        type: RecoveryFieldReq
       response:
-        type: TowingFieldResp
+        type: RecoveryFieldResp
       helperApiExtra:
         query:
           - requestorId: Text
@@ -758,15 +761,107 @@ apis:
         placeId: Id TicketPlace
         recoveryId: Id VehicleRecovery
       request:
-        type: TowingWaiveReq
+        type: RecoveryWaiveReq
       response:
-        type: TowingResp
+        type: RecoveryResp
       helperApiExtra:
         query:
           - requestorId: Text
         actorInfo: requestorId
       migrate:
         capability: city-operations.parking_towing.waive
+
+  # Clamping: Requested -> Clamped (a marshal of the cluster, Clamp photo) -> fine Paid or Waived -> Closed (unclamped).
+  # placeId "*" lists every place of the city (each row names its place).
+  - GET:
+      endpoint: /ticket/places/{placeId}/clamping
+      name: GetTicketPlaceClampings
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      query:
+        - status: RecoveryStatus
+        - vehicleNumber: Text
+        - limit: Int
+        - offset: Int
+      response:
+        type: RecoveryListResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_clamping.read
+
+  - GET:
+      endpoint: /ticket/places/{placeId}/clamping/{recoveryId}
+      name: GetTicketPlaceClamping
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      response:
+        type: RecoveryDetail
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_clamping.read
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/clamping/{recoveryId}/manage
+      name: PostTicketPlaceClampingManage
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      request:
+        type: RecoveryManageReq
+      response:
+        type: RecoveryManageResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_clamping.manage
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/clamping/{recoveryId}/field
+      name: PostTicketPlaceClampingField
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      request:
+        type: RecoveryFieldReq
+      response:
+        type: RecoveryFieldResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_clamping.field
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/clamping/{recoveryId}/waiveFee
+      name: PostTicketPlaceClampingWaiveFee
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      request:
+        type: RecoveryWaiveReq
+      response:
+        type: RecoveryResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_clamping.waive
 
 types:
   ParkingPlateOcrReq:
@@ -811,6 +906,7 @@ types:
     createdAt: UTCTime
     updatedAt: UTCTime
     towingId: Maybe (Id VehicleRecovery) # the towing of an approved Towing violation; Nothing when there is none
+    clampingId: Maybe (Id VehicleRecovery) # the clamping of an approved Clamping violation; Nothing when there is none
   ParkingDutyAssign:
     marshalId: Text # dashboard person id of a PARKING_MARSHAL of this place
     serviceId: Maybe (Id TicketService) # the zone; Nothing = assigned at random, spread over the place's zones
@@ -873,23 +969,23 @@ types:
     assignedBy: "!Text" # dashboard person id of the manager who allocated it
     createdAt: UTCTime
 
-  TowingManageAction:
+  RecoveryManageAction:
     enum: "Accept,Assign,Cancel,Pay,Release"
     derive: "HttpInstance"
 
-  TowingPaymentMethod:
+  RecoveryPaymentMethod:
     enum: "Online,Cash"
     derive: "HttpInstance"
 
-  TowingManageReq:
-    action: TowingManageAction
+  RecoveryManageReq:
+    action: RecoveryManageAction
     agentId: Maybe Text # Assign
     truckRegistration: Maybe Text # Assign
     destinationName: Maybe Text # Assign: the yard
     destinationLat: Maybe Double
     destinationLon: Maybe Double
     reason: Maybe Text # Cancel
-    paymentMethod: Maybe TowingPaymentMethod # Pay
+    paymentMethod: Maybe RecoveryPaymentMethod # Pay
     receiptNumber: Maybe Text # Pay by cash
     payerName: Maybe Text # Pay online: the vehicle owner, found or created by phone like an on-spot booking
     payerPhone: Maybe Text
@@ -900,37 +996,38 @@ types:
     receiverRelation: Maybe Text
     derive: "'HideSecrets"
 
-  TowingPhotoReq:
-    stage: Text # Pickup, Yard or Other
+  RecoveryPhotoReq:
+    stage: Text # Pickup, Yard, ReleaseVehicle or Other; for a clamping Clamp, ReleaseVehicle or Other
     mediaFileId: Text # uploaded through /violations/media of the same place
     caption: Maybe Text
     lat: Maybe Double
     lon: Maybe Double
 
-  TowingFieldReq:
-    status: Maybe RecoveryStatus # EnRoute, OnSite, InTransit or Delivered
-    newPhotos: "[TowingPhotoReq]"
+  RecoveryFieldReq:
+    status: Maybe RecoveryStatus # EnRoute, OnSite, InTransit or Delivered; for a clamping Clamped
+    newPhotos: "[RecoveryPhotoReq]"
     derive: "'HideSecrets"
 
-  TowingWaiveReq:
+  RecoveryWaiveReq:
     reason: Text
     derive: "'HideSecrets"
 
-  TowingAgencyReq:
+  RecoveryAgencyReq:
     agencyId: Text # the dashboard person id of the agency login
     derive: "'HideSecrets"
 
-  TowingAgencyView:
+  RecoveryAgencyView:
     id: "!Text"
     name: "!Text"
     coversPlace: Bool # holds this cluster, or all clusters, explicitly
     unrestricted: Bool # has no cluster assignment at all, so the dashboard lets it work in any cluster
 
-  TowingAgenciesResp:
-    agencies: "[TowingAgencyView]"
+  RecoveryAgenciesResp:
+    agencies: "[RecoveryAgencyView]"
 
-  TowingSummary:
+  RecoverySummary:
     id: Id VehicleRecovery
+    recoveryType: RecoveryType
     vehicleNumber: "!Text"
     vehicleType: "Maybe !Text"
     status: RecoveryStatus
@@ -945,28 +1042,28 @@ types:
     ticketPlaceId: "Maybe !Text"
     placeName: "Maybe !Text" # filled in lists only; a towing role may not read places
 
-  TowingListResp:
-    requests: "[TowingSummary]"
+  RecoveryListResp:
+    requests: "[RecoverySummary]"
     summary: Summary
-    agents: Maybe [TowingAgentView] # only for an agency that asked withAgents
+    agents: Maybe [RecoveryAgentView] # only for an agency that asked withAgents
 
-  TowingAgentView:
+  RecoveryAgentView:
     id: "!Text" # the agent's dashboard person id, what Assign takes
     name: "!Text"
     phone: "!Text"
 
-  TowingResp:
-    request: TowingSummary
+  RecoveryResp:
+    request: RecoverySummary
 
-  TowingManageResp:
-    request: TowingSummary
+  RecoveryManageResp:
+    request: RecoverySummary
     orderResponse: Maybe CreateOrderResp # Pay online: the payment order, as the on-spot booking returns it
 
-  TowingFieldResp:
-    request: TowingSummary
+  RecoveryFieldResp:
+    request: RecoverySummary
     photosAdded: Int
 
-  TowingPhotoView:
+  RecoveryPhotoView:
     stage: "!Text"
     mediaFileId: "!Text"
     url: "Maybe !Text"
@@ -977,18 +1074,18 @@ types:
     capturedBy: "!Text"
     capturedAt: UTCTime
 
-  TowingTimelineEntry:
+  RecoveryTimelineEntry:
     label: "!Text"
     time: UTCTime
 
-  TowingFeeView:
+  RecoveryFeeView:
     towingFee: HighPrecMoney
     parkingFine: HighPrecMoney
     storageFeePerDay: HighPrecMoney
     storageDays: Maybe Int # only while the fee is still running (Delivered and unpaid)
     total: HighPrecMoney
 
-  TowingPaymentView:
+  RecoveryPaymentView:
     status: RecoveryPaymentStatus
     paymentOrderId: "Maybe !Text"
     cashReceivedBy: "Maybe !Text"
@@ -997,26 +1094,26 @@ types:
     waivedBy: "Maybe !Text"
     waiveReason: "Maybe !Text"
 
-  TowingReleaseView:
+  RecoveryReleaseView:
     name: "!Text"
     idType: "Maybe !Text"
     relation: "Maybe !Text"
     phone: "Maybe !Text" # masked to the last 4 characters
     idNumber: "Maybe !Text" # masked to the last 4 characters
 
-  TowingDetail:
-    request: TowingSummary
+  RecoveryDetail:
+    request: RecoverySummary
     pickupLat: Maybe Double
     pickupLon: Maybe Double
     destinationLat: Maybe Double
     destinationLon: Maybe Double
     assignedBy: "Maybe !Text"
     cancelReason: "Maybe !Text"
-    fee: TowingFeeView
-    payment: TowingPaymentView
-    photoViews: "[TowingPhotoView]"
-    release: Maybe TowingReleaseView
-    timeline: "[TowingTimelineEntry]"
+    fee: RecoveryFeeView
+    payment: RecoveryPaymentView
+    photoViews: "[RecoveryPhotoView]"
+    release: Maybe RecoveryReleaseView
+    timeline: "[RecoveryTimelineEntry]"
     violation: Maybe ParkingViolation
 
   TicketServiceOccupancyResp:

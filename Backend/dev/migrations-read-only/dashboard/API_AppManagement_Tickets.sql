@@ -81,3 +81,78 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"GetTicketPlaceDutyOptions","migration":"capability","param":"city-operations.parking_duty.write","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_duty.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_DUTY_OPTIONS' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetTicketPlaceViolationKinds","migration":"capability","param":"city-operations.parking_violation.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_violation.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_VIOLATION_KINDS' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceClampings","migration":"capability","param":"city-operations.parking_clamping.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_clamping.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_CLAMPINGS' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceClamping","migration":"capability","param":"city-operations.parking_clamping.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_clamping.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_CLAMPING' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceClampingManage","migration":"capability","param":"city-operations.parking_clamping.manage","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_clamping.manage', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_MANAGE' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceClampingField","migration":"capability","param":"city-operations.parking_clamping.manage","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_clamping.manage', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_FIELD' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceClampingWaiveFee","migration":"capability","param":"city-operations.parking_clamping.waive","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_clamping.waive', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_WAIVE_FEE' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetTicketPlaceRecoveries","migration":"capability","param":"city-operations.parking_towing.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_RECOVERIES' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceRecoveryAgencies","migration":"capability","param":"city-operations.parking_towing.dispatch","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.dispatch', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_RECOVERY_AGENCIES' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceRecovery","migration":"capability","param":"city-operations.parking_towing.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_RECOVERY' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceRecoveryManage","migration":"capability","param":"city-operations.parking_towing.manage","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.manage', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_RECOVERY_MANAGE' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceRecoveryAgency","migration":"capability","param":"city-operations.parking_towing.dispatch","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.dispatch', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_RECOVERY_AGENCY' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceRecoveryField","migration":"capability","param":"city-operations.parking_towing.field","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_RECOVERY_FIELD' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceRecoveryWaiveFee","migration":"capability","param":"city-operations.parking_towing.waive","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.waive', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_RECOVERY_WAIVE_FEE' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetTicketPlaceRecoveries","migration":"capability","param":"city-operations.parking_recovery.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_recovery.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_RECOVERIES' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceRecoveryAgencies","migration":"capability","param":"city-operations.parking_recovery.dispatch","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_recovery.dispatch', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_RECOVERY_AGENCIES' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceRecovery","migration":"capability","param":"city-operations.parking_recovery.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_recovery.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_RECOVERY' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceRecoveryManage","migration":"capability","param":"city-operations.parking_recovery.manage","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_recovery.manage', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_RECOVERY_MANAGE' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceRecoveryAgency","migration":"capability","param":"city-operations.parking_recovery.dispatch","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_recovery.dispatch', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_RECOVERY_AGENCY' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceRecoveryField","migration":"capability","param":"city-operations.parking_recovery.field","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_recovery.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_RECOVERY_FIELD' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceRecoveryWaiveFee","migration":"capability","param":"city-operations.parking_recovery.waive","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_recovery.waive', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_RECOVERY_WAIVE_FEE' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"PostTicketPlaceClampingField","migration":"capability","param":"city-operations.parking_clamping.field","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_clamping.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_CLAMPING_FIELD' ) ON CONFLICT DO NOTHING;

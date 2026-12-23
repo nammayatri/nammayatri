@@ -6,15 +6,20 @@ module Domain.Action.UI.ParkingBooking
     postTicketBookingStop,
     postTicketPlacesViolationsMedia,
     postTicketPlacesViolationsReport,
+    getParkingFines,
+    getParkingFinesStatus,
+    postParkingFinesPay,
   )
 where
 
 import qualified API.Types.UI.ParkingBooking
 import qualified API.Types.UI.TicketService as TicketAPI
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
+import qualified Data.List
 import qualified Data.Text
 import qualified Domain.Action.UI.TicketService as TicketService
 import qualified Domain.Types.Alert.VehicleViolation as DVV
+import qualified Domain.Types.Extra.TicketBooking as DTBX
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
 import qualified Domain.Types.ParkingTransaction as DPT
@@ -41,6 +46,7 @@ import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified SharedLogic.ParkingViolation as PV
 import qualified SharedLogic.TimeWindowBooking as TWB
+import qualified SharedLogic.Towing as Towing
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -48,10 +54,14 @@ import qualified Storage.Queries.ParkingTransaction as QPT
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TicketBooking as QTB
 import qualified Storage.Queries.TicketBookingService as QTBS
+import qualified Storage.Queries.TicketPlace as QTP
 import qualified Storage.Queries.TicketService as QTicketService
+import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
 import qualified Tools.Payment as TPayment
+import qualified VehicleRecovery.Domain.Types.VehicleRecovery as DVR
+import qualified VehicleRecovery.Storage.Queries.VehicleRecovery as QVR
 
 postMultimodalParkingBook ::
   ( Kernel.Prelude.Maybe Data.Text.Text ->
@@ -400,3 +410,61 @@ postTicketPlacesViolationsReport (mbPersonId, merchantId) placeId req = do
   PV.checkCitizenLimits personId place req.vehicleNumber
   PV.create violation
   pure API.Types.UI.ParkingBooking.ParkingViolationReportResp {violationId = violation.id.getId}
+
+-- | Towings and clampings of the rider's own plates that are still to be paid.
+getParkingFines :: AuthInfo -> Environment.Flow [API.Types.UI.ParkingBooking.ParkingFineResp]
+getParkingFines (mbPersonId, _) = do
+  person <- riderOf mbPersonId
+  plates <- riderPlates person
+  QVRE.findUnpaidByVehicleNumbers plates >>= mapM fineView
+
+getParkingFinesStatus :: AuthInfo -> Id DVR.VehicleRecovery -> Environment.Flow API.Types.UI.ParkingBooking.ParkingFineResp
+getParkingFinesStatus (mbPersonId, _) recoveryId = do
+  person <- riderOf mbPersonId
+  riderFine person recoveryId >>= fineView
+
+-- | Online payment of the rider's fine; the payment webhook marks it paid and the marshal or the agency then releases the vehicle.
+postParkingFinesPay :: AuthInfo -> Id DVR.VehicleRecovery -> Environment.Flow Kernel.External.Payment.Interface.Types.CreateOrderResp
+postParkingFinesPay (mbPersonId, _) recoveryId = do
+  person <- riderOf mbPersonId
+  recovery <- riderFine person recoveryId
+  Towing.payByRider person recovery
+
+riderOf :: Maybe (Id SP.Person) -> Environment.Flow SP.Person
+riderOf mbPersonId = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+
+-- | Plates on the rider's paid parking bookings (the latest 50), normalized as violations store them.
+riderPlates :: SP.Person -> Environment.Flow [Text]
+riderPlates person = do
+  bookings <- QTB.getAllBookingsByPersonId (Just 50) Nothing person.id person.merchantOperatingCityId
+  rows <- concat <$> mapM (QTBS.findAllByBookingId . (.id)) (filter ((== DTBX.Booked) . (.status)) bookings)
+  pure $ Data.List.nub [plate | Just raw <- map (.vehicleNumber) rows, let plate = TicketService.normalizePlate raw, not (Data.Text.null plate)]
+
+-- | A fine of one of the rider's plates; any other is "not found", so the route reveals nothing about other vehicles.
+riderFine :: SP.Person -> Id DVR.VehicleRecovery -> Environment.Flow DVR.VehicleRecovery
+riderFine person recoveryId = do
+  let notFound = InvalidRequest "Fine not found"
+  recovery <- QVR.findByPrimaryKey recoveryId >>= fromMaybeM notFound
+  plates <- riderPlates person
+  unless (recovery.vehicleNumber `elem` plates) $ throwError notFound
+  pure recovery
+
+fineView :: DVR.VehicleRecovery -> Environment.Flow API.Types.UI.ParkingBooking.ParkingFineResp
+fineView recovery = do
+  now <- getCurrentTime
+  mbPlace <- maybe (pure Nothing) (QTP.findById . Id) recovery.ticketPlaceId
+  pure
+    API.Types.UI.ParkingBooking.ParkingFineResp
+      { recoveryId = recovery.id,
+        recoveryType = recovery.recoveryType,
+        status = recovery.status,
+        paymentStatus = recovery.paymentStatus,
+        vehicleNumber = recovery.vehicleNumber,
+        placeId = recovery.ticketPlaceId,
+        placeName = (.name) <$> mbPlace,
+        amount = Towing.amountDue recovery now,
+        payable = Towing.isPayable recovery,
+        createdAt = recovery.createdAt
+      }
