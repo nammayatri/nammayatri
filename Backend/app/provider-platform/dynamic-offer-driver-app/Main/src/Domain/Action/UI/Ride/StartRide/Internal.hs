@@ -12,8 +12,9 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Domain.Action.UI.Ride.StartRide.Internal (startRideTransaction, mkInProgressRideLtsInfo) where
+module Domain.Action.UI.Ride.StartRide.Internal (startRideTransaction, mkInProgressRideLtsInfo, ltsExpectedEndTs) where
 
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Domain.Action.Internal.DriverMode as DDriverMode
 import qualified Domain.Types as DTC
 import qualified Domain.Types.Booking as SRB
@@ -34,7 +35,7 @@ import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, HasShortDurationRetryCfg, fromMaybeM, logTagInfo)
+import Kernel.Utils.Common (CacheFlow, HasShortDurationRetryCfg, addUTCTime, fromMaybeM, logTagInfo)
 import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.SessionizerMetrics.Types.Event
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
@@ -66,24 +67,34 @@ startRideTransaction ::
   ) =>
   Id SP.Person ->
   SRide.Ride ->
-  Id SRB.Booking ->
+  SRB.Booking ->
   LatLong ->
   Id Dmerch.Merchant ->
   Maybe SRide.OdometerReading ->
   DTConf.TransporterConfig ->
   DDI.DriverInformation ->
   m ()
-startRideTransaction driverId ride bookingId firstPoint merchantId odometer transporterConfig driverInfo = do
+startRideTransaction driverId ride booking firstPoint merchantId odometer transporterConfig driverInfo = do
   triggerRideStartEvent RideEventData {ride = ride{SRide.status = SRide.INPROGRESS}, personId = driverId, merchantId = merchantId}
   -- LTS doesn't reset its pickup notification status at start, so without the flag it would report DRIVER_REACHED at the start point.
   rideInfo <- ltsRideInfo ride firstPoint transporterConfig.enableManualArrival
-  void $ LF.rideStart ride.id firstPoint.lat firstPoint.lon merchantId driverId (Just rideInfo)
+  startedAt <- maybe getCurrentTime pure ride.tripStartTime
+  void $ LF.rideStart ride.id firstPoint.lat firstPoint.lon merchantId driverId (Just rideInfo) (ltsExpectedEndTs booking.tripCategory startedAt booking.estimatedDuration booking.returnTime)
   QRide.updateStartTimeAndLoc ride.id firstPoint
   whenJust odometer $ \odometerReading -> QRide.updateStartOdometerReading ride.id odometerReading
   logTagInfo "startRide" ("Updating driver_flow_status to ON_RIDE for DriverId " <> getId driverId)
   DDriverMode.updateDriverModeAndFlowStatus driverId transporterConfig driverInfo.active Nothing DDFS.ON_RIDE driverInfo (Just True) Nothing
   QRide.updateStatus ride.id SRide.INPROGRESS
-  QBE.logRideCommencedEvent (cast driverId) bookingId ride.id ride.distanceUnit
+  QBE.logRideCommencedEvent (cast driverId) booking.id ride.id ride.distanceUnit
+
+-- | When an intercity or rental trip should be over, in epoch seconds: the later of its estimated end and its booked
+-- return. The location service keeps these rides linked past its default 24h expiry; every other trip sends nothing.
+ltsExpectedEndTs :: DTC.TripCategory -> UTCTime -> Maybe Seconds -> Maybe UTCTime -> Maybe Int64
+ltsExpectedEndTs tripCategory startedAt estimatedDuration returnTime
+  | DTC.isInterCityTrip tripCategory || DTC.isRentalTrip tripCategory = Just . floor . utcTimeToPOSIXSeconds $ maybe estimatedEnd (max estimatedEnd) returnTime
+  | otherwise = Nothing
+  where
+    estimatedEnd = addUTCTime (maybe 0 (fromIntegral . getSeconds) estimatedDuration) startedAt
 
 -- | What the location service tracks the ride as, by its trip category: a shared-route run as a bus on its route, any
 -- other ride as a car from its start.
