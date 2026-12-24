@@ -992,8 +992,8 @@ runDispatch booking = \case
   OUValidatedFarePaidReq _ -> toSeats Seats.Everyone
   OUValidatedBookingCancelledReq _ -> toSeats Seats.Everyone
   OUValidatedBookingReallocationReq _ -> toSeats Seats.Everyone
-  OUValidatedDriverArrivedReq _ -> ToSeats Seats.Boarding (Seats.firstStopReached booking)
-  OUValidatedDriverNearPickupReq _ -> toSeats Seats.Boarding
+  OUValidatedDriverArrivedReq _ -> ToSeats Seats.AtPickup (Seats.firstStopReached booking)
+  OUValidatedDriverNearPickupReq _ -> toSeats Seats.AtPickup
   -- the run is at the office: the riders on board are told, as on any ride
   OUValidatedDestinationReachedReq _ -> toSeats Seats.OnBoard
   OUValidatedNewMessageReq _ -> toSeats Seats.Everyone

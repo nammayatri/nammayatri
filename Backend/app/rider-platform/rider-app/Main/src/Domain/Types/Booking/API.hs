@@ -100,6 +100,7 @@ import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
 import qualified SharedLogic.Settlement as Settlement
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.Sos ()
 import qualified Storage.CachedQueries.BppDetails as CQBPP
@@ -696,7 +697,9 @@ lookupFleetEngineEnabled merchantId merchantOpCityId = do
 
 mkBookingAPIDetails :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r) => Booking -> Id Person.Person -> m BookingAPIDetails
 mkBookingAPIDetails booking requesterId = case booking.bookingDetails of
-  OneWayDetails details -> return $ OneWayAPIDetails . mkOneWayAPIDetails $ details
+  OneWayDetails details -> do
+    shownStops <- map snd <$> Passengers.runStopsInUse booking details.stops
+    return $ OneWayAPIDetails . mkOneWayAPIDetails $ withStops shownStops details
   RentalDetails details -> do
     -- Only the stops picked at search: destinations reached and replaced mid-ride also end up in the
     -- booking's stops, without a stop record, and would read as not yet visited.
@@ -710,6 +713,7 @@ mkBookingAPIDetails booking requesterId = case booking.bookingDetails of
   MeterRideDetails details -> return $ MeterRideAPIDetails . mkMeterRideAPIDetails $ details
   EasyBookingDetails details -> return $ EasyBookingAPIDetails . mkRentalAPIDetails $ details
   where
+    withStops shownStops OneWayBookingDetails {..} = OneWayBookingDetails {stops = shownStops, ..}
     mkOneWayAPIDetails OneWayBookingDetails {..} =
       OneWayBookingAPIDetails
         { toLocation = SLoc.makeLocationAPIEntity toLocation,
@@ -964,7 +968,7 @@ buildBookingStatusAPIEntity booking = do
   -- a seat on a shared-route run reads the run's stop progress, kept once under the run's BPP booking id (while it rides)
   stopsInfo <-
     if hasSharedRouteTrip booking.tripCategory
-      then maybe (pure []) (\_ -> maybe (pure []) (QSI.findAllByRideId . cast) booking.bppBookingId) mbActiveRide
+      then maybe (pure []) (\_ -> maybe (pure []) (QSI.findAllByRideId . cast) booking.bppBookingId >>= Passengers.runProgressInUse booking) mbActiveRide
       else if (fromMaybe False booking.hasStops) then maybe (pure []) (\ride -> QSI.findAllByRideId ride.id) mbActiveRide else return []
   let showPrevDropLocationLatLon = maybe False (.showDriversPreviousRideDropLoc) mbActiveRide
       driversPreviousRideDropLocLat = if showPrevDropLocationLatLon then fmap (.lat) (mbActiveRide >>= (.driversPreviousRideDropLoc)) else Nothing
@@ -1060,7 +1064,7 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
   mbDriverNumber <- getDriverMobileNumber ride
   stopsInfo <-
     if hasSharedRouteTrip booking.tripCategory
-      then maybe (pure []) (QSI.findAllByRideId . cast) booking.bppBookingId
+      then maybe (pure []) (QSI.findAllByRideId . cast) booking.bppBookingId >>= Passengers.runProgressInUse booking
       else if (fromMaybe False hasStops) then QSI.findAllByRideId id else return []
   let oneYearAgo = - (365 * 24 * 60 * 60)
       driverRegisteredAt' = fromMaybe (addUTCTime oneYearAgo createdAt) driverRegisteredAt

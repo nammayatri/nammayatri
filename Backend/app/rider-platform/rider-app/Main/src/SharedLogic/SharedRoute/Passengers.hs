@@ -26,6 +26,8 @@ module SharedLogic.SharedRoute.Passengers
     seatDrop,
     ridesOnRun,
     runPassengers,
+    runStopsInUse,
+    runProgressInUse,
   )
 where
 
@@ -39,6 +41,7 @@ import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.StopInformation as DSI
 import qualified Domain.Types.Trip as Trip
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
@@ -104,13 +107,40 @@ seatDrop seat = case seat.bookingDetails of
 -- bookings, read on the run's behalf (a seat's fellow riders, the driver's passenger list), so a rider's request reads
 -- them with its ownership check off, as Storage.Queries.RideExtra reads a ride's booking.
 ridesOnRun :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRide.BPPRide -> m [(DRide.Ride, DRB.Booking)]
-ridesOnRun bppRideId = do
+ridesOnRun bppRideId = onRunsBehalf $ do
+  rides <- QRide.findAllByBPPRideId bppRideId
+  catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+
+onRunsBehalf :: MonadFlow m => m a -> m a
+onRunsBehalf readRows = do
   checkWasOn <- L.getOptionLocal OwnershipCheckEnabledKey
   L.setOptionLocal OwnershipCheckEnabledKey False
-  rides <- QRide.findAllByBPPRideId bppRideId
-  seats <- catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+  rows <- readRows
   L.setOptionLocal OwnershipCheckEnabledKey (fromMaybe True checkWasOn)
-  pure seats
+  pure rows
+
+-- | The booking's stops as shown, each with its index among all it has. A shared-route run keeps every stop it was made
+-- with, as the driver platform numbers them; one that no seat boards or leaves at any more (its riders cancelled, or ops
+-- took them off) is not shown. Any other booking shows all its stops.
+runStopsInUse :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> [DL.Location] -> m [(Int, DL.Location)]
+runStopsInUse booking stops = case booking.bppBookingId of
+  Just runId | Trip.hasSharedRouteTrip booking.tripCategory && not (null stops) -> do
+    seats <- onRunsBehalf $ QRB.findAllByBPPBookingId runId
+    let riding = booking : filter (\seat -> seat.status == DRB.COMPLETED || not (seatEnded seat.status)) seats
+        inUse stop = any (\seat -> sameStop stop (seatPickup seat) || maybe False (sameStop stop) (seatDrop seat)) riding
+    pure (filter (inUse . snd) numbered)
+  _ -> pure numbered
+  where
+    numbered = zip [0 ..] stops
+
+-- | A shared-route run's stop progress, numbered as the stops shown ('runStopsInUse') are.
+runProgressInUse :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> [DSI.StopInformation] -> m [DSI.StopInformation]
+runProgressInUse _ [] = pure []
+runProgressInUse booking progress = case booking.bookingDetails of
+  DRB.OneWayDetails details -> do
+    shown <- map fst <$> runStopsInUse booking details.stops
+    pure [row {DSI.stopOrder = position} | row <- progress, (index, position) <- zip shown [0 ..], index == row.stopOrder]
+  _ -> pure progress
 
 -- | The passengers on this ride of the run, cancelled seats left out: what the driver platform's passenger list and a
 -- seat's fellow riders (Domain.Types.Booking.API) both show. Each comes with the rider's choice to share their number
