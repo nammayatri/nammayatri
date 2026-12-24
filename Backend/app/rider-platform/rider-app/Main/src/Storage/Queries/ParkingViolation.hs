@@ -1,4 +1,4 @@
-module Storage.Queries.ParkingViolation (findViolations) where
+module Storage.Queries.ParkingViolation (findViolations, findApprovedByPlates) where
 
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified DashboardAlert.Storage.Beam.DashboardAlert as Beam
@@ -38,3 +38,20 @@ findViolations cityId mbPlaceId mbStatus mbFrom mbTo mbPlate limit offset =
     (Se.Desc Beam.createdAt)
     limit
     offset
+
+-- | Approved violations of any of these normalized plates in a city, newest first.
+findApprovedByPlates :: BeamFlow m r => Text -> [Text] -> Int -> Int -> m [DDA.DashboardAlert]
+findApprovedByPlates _ [] _ _ = pure []
+findApprovedByPlates cityId plates limit offset =
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Is Beam.requestType $ Se.Eq (Just DART.VehicleViolationAlert),
+          Se.Is Beam.merchantOperatingCityId $ Se.Eq cityId,
+          Se.Is Beam.status $ Se.Eq DARS.ACCEPTED,
+          Se.Is Beam.entityType $ Se.Eq (Just DAET.VehiclePlateEntity),
+          Se.Is Beam.entityId $ Se.In (Just <$> plates)
+        ]
+    ]
+    (Se.Desc Beam.createdAt)
+    (Just limit)
+    (Just offset)
