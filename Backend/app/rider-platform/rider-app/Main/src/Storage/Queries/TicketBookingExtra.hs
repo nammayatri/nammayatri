@@ -1,5 +1,6 @@
 module Storage.Queries.TicketBookingExtra where
 
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TicketBooking as DTB
 import qualified Domain.Types.TicketPlace as DTP
 import Kernel.Beam.Functions
@@ -31,3 +32,16 @@ findAllByTicketPlaceIdAndStatus mbLimit mbOffset ticketPlaceId status = do
     (Se.Desc BeamR.createdAt)
     mbLimit
     mbOffset
+
+-- | A person's paid bookings, newest first, in any city: a booking's city need not be the person's current one.
+findBookedByPersonId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Int ->
+  Id.Id DP.Person ->
+  m [DTB.TicketBooking]
+findBookedByPersonId limit personId =
+  findAllWithOptionsKV
+    [Se.And [Se.Is BeamR.personId $ Se.Eq (getId personId), Se.Is BeamR.status $ Se.Eq DTB.Booked]]
+    (Se.Desc BeamR.createdAt)
+    (Just limit)
+    Nothing
