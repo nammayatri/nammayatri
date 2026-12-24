@@ -90,7 +90,7 @@ reviverStageCounter =
 reviverJobCounter :: P.Vector P.Label2 P.Counter
 reviverJobCounter =
   P.unsafeRegister . P.vector ("job_type", "status") . P.counter $
-    P.Info "scheduler_reviver_job_counter" "Jobs seen by the reviver, by job type and status (stuck_pending/revived)"
+    P.Info "scheduler_reviver_job_counter" "Jobs seen by the reviver, by job type and status (stuck_pending/revived/revival_exhausted)"
 
 data ReviverStage
   = ReviverTick
@@ -112,11 +112,13 @@ addReviverStageCount stage count =
 data ReviverJobStatus
   = ReviverStuckPending
   | ReviverRevived
+  | ReviverRevivalExhausted
 
 reviverJobStatusLabel :: ReviverJobStatus -> Text
 reviverJobStatusLabel = \case
   ReviverStuckPending -> "stuck_pending"
   ReviverRevived -> "revived"
+  ReviverRevivalExhausted -> "revival_exhausted"
 
 incrementReviverJobCounter :: MonadIO m => Text -> ReviverJobStatus -> m ()
 incrementReviverJobCounter jobType status =

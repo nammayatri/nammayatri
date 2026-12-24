@@ -77,6 +77,7 @@ data SchedulerConfig = SchedulerConfig
     secondaryKafkaProducerCfg :: Maybe KafkaProducerCfg,
     inMemConfig :: InMemConfig,
     blackListedJobs :: [Text],
+    maxErrorsByJobType :: M.Map Text Int,
     -- | How often (seconds) the per-pod reclaimer scans the PEL for idle entries to XCLAIM.
     reclaimIntervalSec :: Seconds,
     -- | Minimum idle time (ms) an entry must have been pending before it is eligible for reclaim.
@@ -144,6 +145,7 @@ data SchedulerEnv = SchedulerEnv
     inMemEnv :: InMemEnv,
     url :: Maybe Text,
     blackListedJobs :: [Text],
+    maxErrorsByJobType :: M.Map Text Int,
     jobRetryOnExceptionMap :: JobInfoMap
   }
   deriving (Generic)

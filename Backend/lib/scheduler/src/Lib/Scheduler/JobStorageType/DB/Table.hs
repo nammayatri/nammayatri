@@ -18,7 +18,8 @@ data SchedulerJobT f = SchedulerJobT
     status :: B.C f ST.JobStatus,
     parentJobId :: B.C f Text,
     merchantId :: B.C f (Maybe Text),
-    merchantOperatingCityId :: B.C f (Maybe Text)
+    merchantOperatingCityId :: B.C f (Maybe Text),
+    revivalCount :: B.C f (Maybe Int)
   }
   deriving (Generic, B.Beamable)
 
