@@ -79,6 +79,8 @@ types:
     - airportRideSubscription: Maybe HighPrecMoney
     - airportRideSubscriptionByTier: "Maybe [ServiceTierRideSubscriptionAPIEntity]"
     - mahilaShaktiRideSubscription: Maybe HighPrecMoney
+    - interCityRideSubscription: Maybe HighPrecMoney
+    - interCityRideSubscriptionByTier: "Maybe [ServiceTierRideSubscriptionAPIEntity]"
     - maxCreditLimit: HighPrecMoney
     - maxMandateAmount: HighPrecMoney
     - productOwnershipAmount: HighPrecMoney
@@ -100,22 +102,24 @@ types:
     - derive: "'HideSecrets"
   CreatePlanResp:
     - recordType: NewType
-    - planId: Text
+    - planId: "!Text"
   PlanAPIEntity:
-    - id: Text
-    - name: Text
-    - description: Text
+    - id: "!Text"
+    - name: "!Text"
+    - description: "!Text"
     - paymentMode: PlanPaymentMode
     - planType: PlanType
     - billingType: Maybe PlanBillingType
     - frequency: PlanFrequency
-    - planBaseAmount: Text
+    - planBaseAmount: "!Text"
     - maxAmount: HighPrecMoney
     - registrationAmount: HighPrecMoney
     - originalRegistrationAmount: Maybe HighPrecMoney
     - airportRideSubscription: Maybe HighPrecMoney
     - airportRideSubscriptionByTier: "Maybe [ServiceTierRideSubscriptionAPIEntity]"
     - mahilaShaktiRideSubscription: Maybe HighPrecMoney
+    - interCityRideSubscription: Maybe HighPrecMoney
+    - interCityRideSubscriptionByTier: "Maybe [ServiceTierRideSubscriptionAPIEntity]"
     - maxCreditLimit: HighPrecMoney
     - maxMandateAmount: HighPrecMoney
     - productOwnershipAmount: HighPrecMoney
@@ -128,22 +132,22 @@ types:
     - isDeprecated: Bool
     - allowStrikeOff: Bool
     - basedOnEntity: PlanBasedOnEntity
-    - serviceName: Text
-    - merchantId: Text
-    - merchantOpCityId: Text
-    - vehicleVariant: Maybe Text
-    - vehicleCategory: Text
+    - serviceName: "!Text"
+    - merchantId: "!Text"
+    - merchantOpCityId: "!Text"
+    - vehicleVariant: "Maybe !Text"
+    - vehicleCategory: "!Text"
     - listingPriority: Maybe Int
     - validityInDays: Maybe Int
     - isFleetOwnerPlan: Maybe Bool
   ServiceTierRideSubscriptionAPIEntity:
-    - serviceTier: Text
-    - serviceTierName: Maybe Text
+    - serviceTier: "!Text"
+    - serviceTierName: "Maybe !Text"
     - amount: HighPrecMoney
   ListPlansResp:
     - plans: "[PlanAPIEntity]"
   PlanTranslationAPIEntity:
-    - planId: Text
+    - planId: "!Text"
     - language: Language
-    - name: Text
-    - description: Text
+    - name: "!Text"
+    - description: "!Text"

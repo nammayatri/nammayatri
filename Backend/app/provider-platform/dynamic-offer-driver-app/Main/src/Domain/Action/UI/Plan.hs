@@ -146,6 +146,8 @@ data PlanEntity = PlanEntity
     airportRideSubscription :: Maybe HighPrecMoney,
     airportRideSubscriptionByTier :: Maybe [ServiceTierRideSubscription],
     mahilaShaktiRideSubscription :: Maybe HighPrecMoney,
+    interCityRideSubscription :: Maybe HighPrecMoney,
+    interCityRideSubscriptionByTier :: Maybe [ServiceTierRideSubscription],
     remainingPlanCreditLimit :: Maybe HighPrecMoney,
     planBaseAmount :: HighPrecMoney,
     -- | Payments and dues live on the Wallet page (the subscription is collected from the wallet).
@@ -1441,7 +1443,7 @@ createMandateInvoiceAndOrder serviceName driverId merchantId merchantOpCityId pl
 
 getDriverServiceTiersIfNeeded :: Id SP.Person -> [Plan] -> Flow (Maybe [DTC.ServiceTierType])
 getDriverServiceTiersIfNeeded driverId plans
-  | any (isJust . (.airportRideSubscriptionByTier)) plans = fmap (\locked -> locked.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
+  | any (isJust . (.airportRideSubscriptionByTier)) plans || any (isJust . (.interCityRideSubscriptionByTier)) plans = fmap (\locked -> locked.selectedServiceTiers) <$> DPLocks.findWithPreferenceLocks driverId
   | otherwise = pure Nothing
 
 convertPlanToPlanEntity :: Id SP.Person -> UTCTime -> Bool -> Maybe DriverPlan -> Maybe SubscriptionConfig -> ServiceNames -> Maybe [DTC.ServiceTierType] -> Plan -> Flow PlanEntity
@@ -1488,6 +1490,9 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
   let driverTierAirportCharges =
         airportRideSubscriptionByTier <&> \tierCharges ->
           maybe tierCharges (\tiers -> filter (\c -> c.serviceTier `elem` tiers) tierCharges) mbDriverServiceTiers
+      driverTierIntercityCharges =
+        interCityRideSubscriptionByTier <&> \tierCharges ->
+          maybe tierCharges (\tiers -> filter (\c -> c.serviceTier `elem` tiers) tierCharges) mbDriverServiceTiers
   return
     PlanEntity
       { id = plan.id.getId,
@@ -1507,6 +1512,7 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
         remainingPlanCreditLimit = Nothing,
         planBaseAmount = getPlanAmount plan.planBaseAmount,
         airportRideSubscriptionByTier = driverTierAirportCharges,
+        interCityRideSubscriptionByTier = driverTierIntercityCharges,
         isSubscriptionWalletManaged = Just (serviceNameParam == YATRI_SUBSCRIPTION && walletSubscriptionCity),
         ..
       }

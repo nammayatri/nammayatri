@@ -95,6 +95,8 @@ updateByPrimaryKeyP (Domain.Types.Plan.Plan {..}) = do
   updateWithKV
     ( [ Se.Set BeamP.airportRideSubscription airportRideSubscription,
         Se.Set BeamP.airportRideSubscriptionByTier (toJSON <$> airportRideSubscriptionByTier),
+        Se.Set BeamP.interCityRideSubscription interCityRideSubscription,
+        Se.Set BeamP.interCityRideSubscriptionByTier (toJSON <$> interCityRideSubscriptionByTier),
         Se.Set BeamP.allowStrikeOff (Just allowStrikeOff),
         Se.Set BeamP.basedOnEntity basedOnEntity,
         Se.Set BeamP.billingType billingType,

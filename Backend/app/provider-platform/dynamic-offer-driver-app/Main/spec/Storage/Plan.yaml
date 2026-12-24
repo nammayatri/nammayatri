@@ -76,6 +76,8 @@ Plan:
     airportRideSubscription : Maybe HighPrecMoney
     airportRideSubscriptionByTier : Maybe [ServiceTierRideSubscription]
     mahilaShaktiRideSubscription : Maybe HighPrecMoney
+    interCityRideSubscription : Maybe HighPrecMoney
+    interCityRideSubscriptionByTier : Maybe [ServiceTierRideSubscription]
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <PaymentMode>
@@ -163,6 +165,8 @@ Plan:
     airportRideSubscription: double precision
     mahilaShaktiRideSubscription: double precision
     airportRideSubscriptionByTier: json
+    interCityRideSubscription: double precision
+    interCityRideSubscriptionByTier: json
 
   default:
     subscribedFlagToggleAllowed: "true"
@@ -177,16 +181,19 @@ Plan:
     allowStrikeOff: Kernel.Prelude.fromMaybe True | I
     productOwnershipAmount: Kernel.Prelude.fromMaybe 0 | I
     airportRideSubscriptionByTier: Kernel.Utils.JSON.valueToMaybe =<< airportRideSubscriptionByTier|E
+    interCityRideSubscriptionByTier: Kernel.Utils.JSON.valueToMaybe =<< interCityRideSubscriptionByTier|E
   toTType:
     vehicleCategory: Kernel.Prelude.Just|I
     allowStrikeOff: Kernel.Prelude.Just|I
     productOwnershipAmount: Kernel.Prelude.Just|I
     airportRideSubscriptionByTier: Data.Aeson.toJSON <$> airportRideSubscriptionByTier|E
+    interCityRideSubscriptionByTier: Data.Aeson.toJSON <$> interCityRideSubscriptionByTier|E
   beamType:
     vehicleCategory: Maybe VehicleCategory
     allowStrikeOff : Maybe Bool
     productOwnershipAmount: Maybe HighPrecMoney
     airportRideSubscriptionByTier: Maybe Value
+    interCityRideSubscriptionByTier: Maybe Value
 
   extraOperations:
     - EXTRA_QUERY_FILE
