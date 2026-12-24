@@ -1,6 +1,7 @@
 imports:
   Text: Data.Text
   Person: Domain.Types.Person
+  Booking: Domain.Types.Booking
 module: TriggerFCM
 types:
   TriggerFcmReq :
@@ -10,6 +11,7 @@ types:
     channelId: Maybe Text
     source: Maybe MessageSource
     showNotification: Maybe Bool
+    bookingId: Maybe (Id Booking) # the sender's seat on a shared-route run: the message goes to the run's other riders, and chatPersonId is not read
 
   MessageSource:
     enum: "USER, TRUSTED_CONTACT"
