@@ -11,6 +11,7 @@ import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude hiding (on)
+import qualified Kernel.Types.Documents as Documents
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Sequelize as Se
@@ -104,9 +105,17 @@ updateRcErrorMessage (Id driverId) (Id rcId) errorMessage = updateWithKV [Se.Set
 
 -- | The latest RC takeover photo check, on the driver's current link to the RC. No link (a fleet RC the driver
 --   isn't linked to yet): nothing is written.
+--   Leaves the verdict column alone: for tally updates that keep the last verdict.
 updateTakeoverVerifyResponse :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Id VehicleRegistrationCertificate -> UTCTime -> A.Value -> m ()
 updateTakeoverVerifyResponse (Id driverId) (Id rcId) now response =
   updateWithKV [Se.Set BeamDRCA.takeoverVerifyResponse (Just response)] [Se.And [Se.Is BeamDRCA.driverId $ Se.Eq driverId, Se.Is BeamDRCA.rcId $ Se.Eq rcId, Se.Is BeamDRCA.associatedTill $ Se.GreaterThan $ Just now]]
+
+-- | A completed RC takeover photo check: the response and its verdict in one write, so they always match.
+updateTakeoverVerifyResult :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Id VehicleRegistrationCertificate -> UTCTime -> Documents.VerificationStatus -> A.Value -> m ()
+updateTakeoverVerifyResult (Id driverId) (Id rcId) now status response =
+  updateWithKV
+    [Se.Set BeamDRCA.takeoverVerifyResponse (Just response), Se.Set BeamDRCA.takeoverVerifyStatus (Just status)]
+    [Se.And [Se.Is BeamDRCA.driverId $ Se.Eq driverId, Se.Is BeamDRCA.rcId $ Se.Eq rcId, Se.Is BeamDRCA.associatedTill $ Se.GreaterThan $ Just now]]
 
 findLatestByRCIdAndDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id VehicleRegistrationCertificate -> Id Person -> m (Maybe DriverRCAssociation)
 findLatestByRCIdAndDriverId (Id rcId) (Id driverId) =

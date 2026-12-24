@@ -170,6 +170,7 @@ data DocumentType
   | ChallanStatus
   | ApplicantAadhaar
   | DriverAadhaar
+  | RCTakeoverPhoto
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 data FieldInfo = FieldInfo
