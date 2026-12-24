@@ -171,7 +171,7 @@ ensureGranted term = do
       Nothing -> pure ()
       Just pointsConfig ->
         void . withTryCatch "OnePass:ensureGranted" $
-          PassPoints.grantPoints t (DPassOverrideConfig.pointsMultiplier pointsConfig)
+          PassPoints.grantPoints t (DPassOverrideConfig.bonusPercentage pointsConfig)
 
 -- | Commit the points a booking reserved, now that its ticket exists.
 --

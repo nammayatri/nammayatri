@@ -256,8 +256,6 @@ types:
   # What the purse holds, plus the limits the client needs to keep its journey editor honest.
   OnePassAPIEntity:
     availablePoints: HighPrecMoney
-    # Credited in total across every purchase of this pass, so the client can show "x of y left"
-    # without adding up the terms itself.
     grantedPoints: HighPrecMoney
     savedJourneys: "[SavedJourneyAPIEntity]"
     maxSavedJourneys: Int
@@ -265,6 +263,8 @@ types:
     maxFarePerTicket: Maybe HighPrecMoney
     maxTicketsPerBooking: Maybe Int
     applicableVehicleTypes: "[VehicleCategory]"
+    topUpRecommendations: "Maybe [HighPrecMoney]"
+    bonusPercentage: Maybe HighPrecMoney
     derive: "Show"
 
   SavedJourneyAPIEntity:

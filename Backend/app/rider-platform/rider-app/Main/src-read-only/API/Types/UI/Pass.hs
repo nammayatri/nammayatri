@@ -59,12 +59,14 @@ data FrfsOverrideConfigAPIEntity = FrfsOverrideConfigAPIEntity
 data OnePassAPIEntity = OnePassAPIEntity
   { applicableVehicleTypes :: [BecknV2.FRFS.Enums.VehicleCategory],
     availablePoints :: Kernel.Types.Common.HighPrecMoney,
+    bonusPercentage :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     grantedPoints :: Kernel.Types.Common.HighPrecMoney,
     maxFarePerTicket :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     maxLegsPerJourney :: Kernel.Prelude.Int,
     maxSavedJourneys :: Kernel.Prelude.Int,
     maxTicketsPerBooking :: Data.Maybe.Maybe Kernel.Prelude.Int,
-    savedJourneys :: [SavedJourneyAPIEntity]
+    savedJourneys :: [SavedJourneyAPIEntity],
+    topUpRecommendations :: Data.Maybe.Maybe [Kernel.Types.Common.HighPrecMoney]
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

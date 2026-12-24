@@ -280,7 +280,7 @@ postMultimodalPassSelectUtil isDashboard (mbPersonId, merchantId) passId mbDevic
   let selection = fromMaybe (RoutePassPricing.PassPurchaseSelection Nothing Nothing Nothing Nothing Nothing Nothing) mbSelection
   -- A purse's purchaseAmount is otherwise the catalog's fixed pass.amount; a chosen top-up amount
   -- overrides it for this one purchase, same role mbRouteTerm plays for a route pass. The grant
-  -- itself is never a separate value -- always this amount times the pass's own pointsMultiplier.
+  -- itself is never a separate value -- always this amount plus the pass's own bonusPercentage.
   mbTopUpAmount <- case mbOverrideEntry of
     Just (FRFSPassOverride.PointsBenefit _) -> FRFSPassOverride.validateTopUpAmount selection.topUpAmount
     _ -> pure Nothing
@@ -1499,7 +1499,7 @@ grantOnePassPointsIfApplicable term =
   FRFSPassOverride.pointsConfigForPayment term >>= \case
     Nothing -> pure ()
     Just pointsConfig ->
-      PassPoints.grantPoints term (DPassOverrideConfig.pointsMultiplier pointsConfig) >>= \case
+      PassPoints.grantPoints term (DPassOverrideConfig.bonusPercentage pointsConfig) >>= \case
         Left err -> logError $ "Pass: One Pass grant refused termId=" <> term.id.getId <> " err=" <> show err
         Right _ -> pure ()
 
@@ -2621,9 +2621,13 @@ buildOnePassAPIEntity purchasedPass = do
       availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable purchasedPass.merchantId.getId purchasedPass.personId purchasedPass.merchantOperatingCityId purchasedPass.id
       allTerms <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
       savedJourneys <- buildSavedJourneyAPIEntities purchasedPass
-      -- Summed from the pass's own terms, not scanned out of the ledger: every grant is exactly one
-      -- term's amount, and a purse accumulates redemptions without bound. Display only.
+      -- Summed from the pass's own terms, not scanned out of the ledger -- a purse accumulates
+      -- redemptions without bound, and this is display only.
       grantedPoints <- sum <$> mapM termGrantedAmount (filter (\term -> PassPoints.isTermGranted term.status) allTerms)
+      -- Read off the catalog row, not the term's snapshot: a top-up is bought against the pass as it is now.
+      mbCatalogConfig <- case FRFSPassOverride.canonicalPointsTerm allTerms >>= (.passId) of
+        Nothing -> pure Nothing
+        Just passId -> CQPass.findById passId >>= maybe (pure Nothing) (fmap (FRFSPassOverride.entryPoints =<<) . FRFSPassOverride.entryFromPass)
       pure . Just $
         PassAPI.OnePassAPIEntity
           { availablePoints = availablePoints,
@@ -2633,16 +2637,21 @@ buildOnePassAPIEntity purchasedPass = do
             maxLegsPerJourney = DOnePassJourney.maxLegsPerJourney,
             maxFarePerTicket = config.maxFarePerTicket,
             maxTicketsPerBooking = config.maxTicketsPerBooking,
-            applicableVehicleTypes = config.applicableVehicleTypes
+            applicableVehicleTypes = config.applicableVehicleTypes,
+            topUpRecommendations = (fromMaybe config mbCatalogConfig).topUpRecommendations,
+            -- The pass's own configured value, not the math-resolved one: 'Nothing' here means no
+            -- bonus is set at all, distinct from an explicit 0.
+            bonusPercentage = (fromMaybe config mbCatalogConfig).bonusPercentage
           }
   where
     termGrantedAmount term = do
       mbConfig <- FRFSPassOverride.pointsConfigForPayment term
-      -- Same clamp as PassPoints.grantPoints: a multiplier that isn't positive defaults to 1.
-      let multiplier = case mbConfig >>= DPassOverrideConfig.pointsMultiplier of
-            Just m | m > 0 -> m
-            _ -> 1
-      pure (term.amount * multiplier)
+      pure (term.amount * (1 + effectiveBonusPercentage mbConfig / 100))
+    -- Same clamp as PassPoints.grantPoints: a bonus of -100 or below defaults to 0.
+    effectiveBonusPercentage :: Maybe FRFSPassOverride.PointsBenefitConfig -> HighPrecMoney
+    effectiveBonusPercentage mbConfig = case mbConfig >>= DPassOverrideConfig.bonusPercentage of
+      Just p | p > -100 -> p
+      _ -> 0
 
 -- ---------------------------------------------------------------------------
 -- Saved journeys
