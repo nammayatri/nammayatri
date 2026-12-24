@@ -4,6 +4,7 @@ module Domain.Action.Dashboard.Management.PlanManagement
     postPlanManagementActivatePlan,
     getPlanManagementListPlans,
     getPlanManagementPlanTranslations,
+    validatePlanSlabConfig,
     -- Exported for unit tests.
     containsMarkupOrTemplate,
   )
@@ -11,6 +12,7 @@ where
 
 import qualified API.Types.ProviderPlatform.Management.Endpoints.PlanManagement as Common
 import Data.Char (isAlpha)
+import Data.List (sortOn)
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Plan as DPlan
@@ -65,6 +67,22 @@ validatePlanDisplayText fieldName value = do
   when (containsMarkupOrTemplate value) $
     throwError $ InvalidRequest $ fieldName <> " cannot contain HTML tags or template expressions."
 
+validatePlanSlabConfig :: DPlan.Plan -> Flow ()
+validatePlanSlabConfig plan = whenJust plan.slabConfig $ \config -> do
+  let bands = sortOn (.minValue) config.bands
+      isPerRide = case plan.planBaseAmount of
+        DPlan.PERRIDE_BASE _ -> True
+        _ -> False
+      validBand band = maybe True (> band.minValue) band.maxValue && band.amount >= 0 && band.amount <= plan.maxAmount
+      coversAllValues =
+        ((.minValue) <$> listToMaybe bands) == Just 0
+          && and (zipWith (\band next -> band.maxValue == Just next.minValue) bands (drop 1 bands))
+          && maybe False (isNothing . (.maxValue)) (listToMaybe (reverse bands))
+  unless (isPerRide && plan.serviceName == DPlan.YATRI_SUBSCRIPTION && plan.billingType /= Just DPlan.PREPAID) $
+    throwError $ InvalidRequest "Slabs are supported only on postpaid per-ride YATRI_SUBSCRIPTION plans."
+  unless (coversAllValues && all validBand bands) $
+    throwError $ InvalidRequest "Slab bands must run from 0 to an open-ended last band without gaps or overlaps, each charging between 0 and the plan's max amount."
+
 postPlanManagementCreate ::
   ShortId DM.Merchant ->
   Context.City ->
@@ -116,8 +134,10 @@ postPlanManagementCreate merchantShortId opCity req = do
             vehicleCategory = read (toString req.vehicleCategory),
             listingPriority = req.listingPriority,
             validityInDays = req.validityInDays,
-            isFleetOwnerPlan = req.isFleetOwnerPlan
+            isFleetOwnerPlan = req.isFleetOwnerPlan,
+            slabConfig = req.slabConfig
           }
+  validatePlanSlabConfig plan
   QPlan.create plan
   CQPlan.clearPlanCacheForPlan plan
   pure $ Common.CreatePlanResp {planId = planId.getId}
@@ -221,7 +241,8 @@ toPlanAPIEntity plan =
       vehicleCategory = show plan.vehicleCategory,
       listingPriority = plan.listingPriority,
       validityInDays = plan.validityInDays,
-      isFleetOwnerPlan = plan.isFleetOwnerPlan
+      isFleetOwnerPlan = plan.isFleetOwnerPlan,
+      slabConfig = plan.slabConfig
     }
 
 castPaymentMode :: Common.PlanPaymentMode -> DPlan.PaymentMode

@@ -6,6 +6,7 @@ imports:
   VehicleCategory: Domain.Types.VehicleCategory
   ServiceNames:  Domain.Types.Extra.Plan
   ServiceTierType: Domain.Types.Common
+  Double: Kernel.Prelude
   Value: Data.Aeson
 
 Plan:
@@ -37,6 +38,22 @@ Plan:
       serviceTier: ServiceTierType
       serviceTierName: Maybe Text
       amount: HighPrecMoney
+      derive': "Generic, Eq, Show, ToJSON, FromJSON, ToSchema"
+
+    PlanSlabDimension:
+      enum: "RIDE_DISTANCE, RIDE_DURATION"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
+    PlanSlabBand:
+      minValue: Double
+      maxValue: Maybe Double
+      amount: HighPrecMoney
+      bandName: Maybe Text
+      derive': "Generic, Eq, Show, ToJSON, FromJSON, ToSchema"
+
+    PlanSlabConfig:
+      dimension: PlanSlabDimension
+      bands: "[PlanSlabBand]"
       derive': "Generic, Eq, Show, ToJSON, FromJSON, ToSchema"
 
 
@@ -76,6 +93,7 @@ Plan:
     airportRideSubscription : Maybe HighPrecMoney
     airportRideSubscriptionByTier : Maybe [ServiceTierRideSubscription]
     mahilaShaktiRideSubscription : Maybe HighPrecMoney
+    slabConfig : Maybe PlanSlabConfig
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <PaymentMode>
@@ -163,6 +181,7 @@ Plan:
     airportRideSubscription: double precision
     mahilaShaktiRideSubscription: double precision
     airportRideSubscriptionByTier: json
+    slabConfig: json
 
   default:
     subscribedFlagToggleAllowed: "true"
@@ -177,16 +196,19 @@ Plan:
     allowStrikeOff: Kernel.Prelude.fromMaybe True | I
     productOwnershipAmount: Kernel.Prelude.fromMaybe 0 | I
     airportRideSubscriptionByTier: Kernel.Utils.JSON.valueToMaybe =<< airportRideSubscriptionByTier|E
+    slabConfig: Kernel.Utils.JSON.valueToMaybe =<< slabConfig|E
   toTType:
     vehicleCategory: Kernel.Prelude.Just|I
     allowStrikeOff: Kernel.Prelude.Just|I
     productOwnershipAmount: Kernel.Prelude.Just|I
     airportRideSubscriptionByTier: Data.Aeson.toJSON <$> airportRideSubscriptionByTier|E
+    slabConfig: Data.Aeson.toJSON <$> slabConfig|E
   beamType:
     vehicleCategory: Maybe VehicleCategory
     allowStrikeOff : Maybe Bool
     productOwnershipAmount: Maybe HighPrecMoney
     airportRideSubscriptionByTier: Maybe Value
+    slabConfig: Maybe Value
 
   extraOperations:
     - EXTRA_QUERY_FILE

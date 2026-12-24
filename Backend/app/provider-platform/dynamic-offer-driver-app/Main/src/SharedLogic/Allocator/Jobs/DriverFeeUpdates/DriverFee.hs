@@ -779,7 +779,7 @@ getOrGenerateDriverFeeDataBasedOnServiceName serviceName startTime endTime merch
                   if isNothing mbExistingDFee
                     then do
                       currency <- SMerchant.getCurrencyByMerchantOpCity merchantOperatingCityId
-                      driverFee <- mkDriverFee serviceName now mbStartTime mbEndTime merchantId dPlan.driverId Nothing Nothing 0 0.0 0.0 0.0 currency transporterConfig Nothing False Nothing (Just subsConfig)
+                      driverFee <- mkDriverFee serviceName now mbStartTime mbEndTime merchantId dPlan.driverId Nothing Nothing 0 0.0 0.0 0.0 currency transporterConfig Nothing False Nothing (Just subsConfig) Nothing
                       updateLastBillGeneratedAt (cast dPlan.driverId) serviceName endTime
                       QDF.create driverFee
                       return $ Just driverFee
@@ -975,7 +975,7 @@ calcFinalOrderAmounts ::
 calcFinalOrderAmounts merchantId transporterConfig driver plan mandateSetupDate numRidesForPlanCharges planBaseFrequcency baseAmount driverFee waiveOffPercentage waiveOffMode waiveOffValidTill isMemberEligibleForOffers =
   case (planBaseFrequcency, plan.basedOnEntity) of
     ("PER_RIDE", RIDE) -> do
-      let feeWithoutDiscount = max 0 (min plan.maxAmount (baseAmount * HighPrecMoney (toRational numRidesForPlanCharges)))
+      let feeWithoutDiscount = max 0 (min plan.maxAmount perRideFee)
       getFinalOrderAmount feeWithoutDiscount merchantId transporterConfig driver plan mandateSetupDate numRidesForPlanCharges driverFee waiveOffPercentage waiveOffMode waiveOffValidTill isMemberEligibleForOffers
     ("DAILY", RIDE) -> do
       let feeWithoutDiscount = if numRidesForPlanCharges > 0 then baseAmount else 0
@@ -984,6 +984,10 @@ calcFinalOrderAmounts merchantId transporterConfig driver plan mandateSetupDate 
       let feeWithoutDiscount = baseAmount
       getFinalOrderAmount feeWithoutDiscount merchantId transporterConfig driver plan mandateSetupDate numRidesForPlanCharges driverFee waiveOffPercentage waiveOffMode waiveOffValidTill isMemberEligibleForOffers
     _ -> return (0.0, 0.0, Nothing, Nothing)
+  where
+    perRideFee = case (plan.slabConfig, driverFee.perRideBaseAmount) of
+      (Just _, Just perRideAccrued) -> perRideAccrued + baseAmount * HighPrecMoney (toRational driverFee.dailyBaseCount)
+      _ -> baseAmount * HighPrecMoney (toRational numRidesForPlanCharges)
 
 manualInvoiceGeneratedNudgeKey :: Text
 manualInvoiceGeneratedNudgeKey = "INVOICE_GENERATED_MANUAL"

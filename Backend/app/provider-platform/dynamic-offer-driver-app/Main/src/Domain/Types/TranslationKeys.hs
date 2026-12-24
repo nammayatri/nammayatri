@@ -105,6 +105,8 @@ data TranslationKey
   | DocumentField_ImageText DVC.DocumentType Text Text
   | -- A rider-feedback badge, by the key the rider platform sends with it
     FeedbackBadge_Name Text
+  | -- A plan slab band's name, by the English name ops gave the band
+    PlanSlab_BandName Text
   | OfferRedemption_Message DOffer.DriverRedemptionMethod
   | OfferRedemption_FareSplit FareSplitText
   | -- | Driver-facing reward type word on milestone overlays ({#rewardType#}).
@@ -159,6 +161,7 @@ instance Show TranslationKey where
     DocumentField_ImageTitle d f n -> dotted ["DocumentField", "ImageTitle", keyName d, f, n]
     DocumentField_ImageText d f n -> dotted ["DocumentField", "ImageText", keyName d, f, n]
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
+    PlanSlab_BandName name -> dotted ["PlanSlab", "BandName", name]
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
     OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
     IncentiveJourney_RewardType t -> dotted ["IncentiveJourney", "RewardType", keyName t]
@@ -263,6 +266,7 @@ instance IsTranslationKey TranslationKey where
     DocumentField_ImageTitle {} -> Nothing
     DocumentField_ImageText {} -> Nothing
     FeedbackBadge_Name _ -> Nothing
+    PlanSlab_BandName _ -> Nothing
     OfferRedemption_Message _ -> Nothing
     OfferRedemption_FareSplit _ -> Nothing
     IncentiveJourney_RewardType _ -> Nothing
