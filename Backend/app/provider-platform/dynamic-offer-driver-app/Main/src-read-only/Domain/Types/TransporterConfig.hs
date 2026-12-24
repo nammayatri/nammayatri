@@ -551,7 +551,8 @@ data DriverWalletConfig = DriverWalletConfig
     minimumWalletPayoutAmount :: Kernel.Types.Common.HighPrecMoney,
     payoutCutOffDays :: Kernel.Prelude.Int,
     payoutFee :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.PayoutFeeConfig,
-    requireBapSettlementConfirmation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+    requireBapSettlementConfirmation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    showWithdrawOption :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 

@@ -190,6 +190,7 @@ getWalletBalance (mbPersonId, _merchantId, mocId) = withCityCurrencyRounding moc
             blockerEnforced = Nothing,
             isSubscriptionWalletManaged = Nothing,
             withdrawableBalance = Nothing,
+            showWithdrawOption = Nothing,
             autopay = Nothing,
             pendingPayouts = Nothing
           }
@@ -214,6 +215,7 @@ getWalletBalance (mbPersonId, _merchantId, mocId) = withCityCurrencyRounding moc
           walletResponse =
             baseResponse
               { DriverWallet.withdrawableBalance = roundAmountByCurrency transporterConfig.currency <$> withdrawable,
+                DriverWallet.showWithdrawOption = dwc.showWithdrawOption,
                 DriverWallet.pendingPayouts = Just pendingPayouts
               }
       mbVariant <- fmap (.variant) <$> QVehicle.findById driverId

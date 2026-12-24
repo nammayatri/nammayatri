@@ -102,6 +102,7 @@ data WalletBalanceResponse = WalletBalanceResponse
     isSubscriptionWalletManaged :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     minimumBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     pendingPayouts :: Kernel.Prelude.Maybe [PendingPayoutInfo],
+    showWithdrawOption :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     walletStage :: Kernel.Prelude.Maybe WalletStage,
     withdrawableBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
