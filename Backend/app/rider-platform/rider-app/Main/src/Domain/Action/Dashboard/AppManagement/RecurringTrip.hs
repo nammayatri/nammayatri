@@ -14,7 +14,6 @@ import Control.Applicative ((<|>))
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
-import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -30,7 +29,6 @@ import qualified Kernel.Types.Id as Id
 import Kernel.Utils.Common
 import qualified SharedLogic.CorporateShuttle.Riders as Riders
 import qualified SharedLogic.CorporateShuttle.Sessions as Sessions
-import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.RecurringTrip.Store as Store
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.RecurringTrip as QRT
@@ -46,7 +44,7 @@ maxMapPoints = 5000
 getRecurringTripList :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe (Id.Id DPassOrganization.PassOrganization) -> Maybe DRT.RecurringTripStatus -> Maybe Int -> Maybe Int -> Environment.Flow API.RecurringTripListResp
 getRecurringTripList merchantShortId opCity mbProgramId mbStatus mbLimit mbOffset = do
   merchantOperatingCity <- Sessions.findCity merchantShortId opCity
-  let limit = min 100 (max 1 (fromMaybe 20 mbLimit))
+  let limit = min 500 (max 1 (fromMaybe 20 mbLimit))
       offset = max 0 (fromMaybe 0 mbOffset)
   rows <- cityTrips merchantOperatingCity mbProgramId mbStatus
   items <- itemsOf merchantOperatingCity (take limit (drop offset rows))
@@ -79,22 +77,16 @@ itemsOf merchantOperatingCity rows = do
   trips <- Store.loadMany rows
   companies <- Riders.corporateCompanies merchantOperatingCity.id
   names <- Riders.employeeNames (map (.riderId) rows)
-  stopNames <- baseStopNames merchantOperatingCity companies trips
+  stopNames <- baseStopNames merchantOperatingCity trips
   let companyNames = Map.fromList [(c.id, c.name) | c <- companies]
   pure (map (mkItem names companyNames stopNames) trips)
 
--- | A GIMS stopCode -> stopName map for the base stops the trips sit on, built once per programme that appears in them.
--- Degrades to no name when GIMS is unreachable, so the list still loads.
-baseStopNames :: DMOC.MerchantOperatingCity -> [DPassOrganization.PassOrganization] -> [Store.Trip] -> Environment.Flow (Map.Map Text Text)
-baseStopNames merchantOperatingCity companies trips
-  | Set.null wanted = pure Map.empty
-  | otherwise = do
-    let present = Set.fromList (mapMaybe (.trip.programId) trips)
-    perCompany <- forM (filter ((`Set.member` present) . (.id)) companies) $ \company ->
-      either (const []) (map (\(m :: NandiTypes.RouteStopMappingInMemoryServer) -> (m.stopCode, m.stopName))) <$> withTryCatch "recurringTripList:gimsStops" (Sessions.companyGimsMappings merchantOperatingCity company)
-    pure $ Map.restrictKeys (Map.fromList (concat perCompany)) wanted
-  where
-    wanted = Set.fromList [code | t <- trips, l <- t.legs, Just code <- [l.leg.baseStopCode]]
+-- | The names of the base stops the trips sit on, from the kept base: asking GIMS for every route's stops made the list
+-- slow. No names when the base cannot be read, so the list still loads.
+baseStopNames :: DMOC.MerchantOperatingCity -> [Store.Trip] -> Environment.Flow (Map.Map Text Text)
+baseStopNames merchantOperatingCity trips
+  | null [() | t <- trips, l <- t.legs, isJust l.leg.baseStopCode] = pure Map.empty
+  | otherwise = either (const Map.empty) identity <$> withTryCatch "recurringTripList:baseStops" (Sessions.baseStopNames merchantOperatingCity)
 
 mkItem :: Map.Map (Id.Id DPerson.Person) Text -> Map.Map (Id.Id DPassOrganization.PassOrganization) Text -> Map.Map Text Text -> Store.Trip -> API.RecurringTripItem
 mkItem names companyNames stopNames t =
