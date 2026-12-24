@@ -120,6 +120,8 @@ types:
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: Maybe [Int]
     routePassConfig: Maybe RoutePassConfigAPIEntity
+    topUpRecommendations: "Maybe [HighPrecMoney]"
+    bonusPercentage: Maybe HighPrecMoney
     derive: "Show"
 
   PassInfoAPIEntity:
@@ -263,8 +265,6 @@ types:
     maxFarePerTicket: Maybe HighPrecMoney
     maxTicketsPerBooking: Maybe Int
     applicableVehicleTypes: "[VehicleCategory]"
-    topUpRecommendations: "Maybe [HighPrecMoney]"
-    bonusPercentage: Maybe HighPrecMoney
     derive: "Show"
 
   SavedJourneyAPIEntity:

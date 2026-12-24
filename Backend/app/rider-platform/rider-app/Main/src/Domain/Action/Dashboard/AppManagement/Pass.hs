@@ -68,6 +68,7 @@ import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import qualified SharedLogic.EntityValueLog as SEntityValueLog
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.PassRestore as PassRestore
 import qualified SharedLogic.Payment as SPayment
 import qualified Storage.CachedQueries.Merchant as QM
@@ -431,6 +432,8 @@ terminatedRefundStatuses =
 ensureRefundable :: Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> Environment.Flow ()
 ensureRefundable payment = do
   when (payment.amount <= 0) $ throwError (InvalidRequest "This pass was not paid for, there is nothing to refund")
+  unspent <- OnePass.grantUnspent payment
+  unless unspent $ throwError (InvalidRequest "This One Pass has points already spent or on hold, it can be refunded only while its points are unused")
   order <- QPaymentOrder.findById payment.orderId >>= fromMaybeM (PaymentOrderNotFound payment.orderId.getId)
   unless (order.status == Payment.CHARGED) $
     throwError (InvalidRequest $ "Only a charged payment can be refunded, this one is " <> show order.status)

@@ -1109,6 +1109,7 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
       else pure Nothing
   let mbFrfsOverrideConfig = mkFrfsOverrideConfig . DPassOverrideConfig.entryBenefit <$> mbOverrideEntry
       mbRoutePassConfig = mkRoutePassConfig <$> (mbOverrideEntry >>= DPassOverrideConfig.entryPricing)
+      mbPointsConfig = mbOverrideEntry >>= DPassOverrideConfig.entryPoints
 
   return $
     PassAPI.PassAPIEntity
@@ -1141,7 +1142,9 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
         timeOverlappingFrfsBookingsLimit = pass.timeOverlappingFrfsBookingsLimit,
         dynamicDayCount = pass.dynamicDayCount,
         dayCountRecommendations = pass.dayCountRecommendations,
-        routePassConfig = mbRoutePassConfig
+        routePassConfig = mbRoutePassConfig,
+        topUpRecommendations = mbPointsConfig >>= (.topUpRecommendations),
+        bonusPercentage = mbPointsConfig >>= (.bonusPercentage)
       }
 
 -- Build Pass API Entity from PurchasedPass snapshot (for viewing purchased passes)
@@ -1215,7 +1218,10 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
         timeOverlappingFrfsBookingsLimit = Nothing,
         dynamicDayCount = Nothing,
         dayCountRecommendations = Nothing,
-        routePassConfig = Nothing
+        routePassConfig = Nothing,
+        -- Catalog-only: the app reads these from availablePasses, not from a purchased pass.
+        topUpRecommendations = Nothing,
+        bonusPercentage = Nothing
       }
 
 -- Build PurchasedPass API Entity
@@ -2621,13 +2627,19 @@ buildOnePassAPIEntity purchasedPass = do
       availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable purchasedPass.merchantId.getId purchasedPass.personId purchasedPass.merchantOperatingCityId purchasedPass.id
       allTerms <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
       savedJourneys <- buildSavedJourneyAPIEntities purchasedPass
-      -- Summed from the pass's own terms, not scanned out of the ledger -- a purse accumulates
-      -- redemptions without bound, and this is display only.
-      grantedPoints <- sum <$> mapM termGrantedAmount (filter (\term -> PassPoints.isTermGranted term.status) allTerms)
-      -- Read off the catalog row, not the term's snapshot: a top-up is bought against the pass as it is now.
-      mbCatalogConfig <- case FRFSPassOverride.canonicalPointsTerm allTerms >>= (.passId) of
-        Nothing -> pure Nothing
-        Just passId -> CQPass.findById passId >>= maybe (pure Nothing) (fmap (FRFSPassOverride.entryPoints =<<) . FRFSPassOverride.entryFromPass)
+      -- Off the ledger's own posted grants, not recomputed from today's bonus config: a term's
+      -- config can change after it was granted (a backfill, an edited bonus, ...), and only the
+      -- ledger still knows what actually landed. Bounded by the term count, unlike the purse's
+      -- unbounded redemption history.
+      -- Only unpaid terms are skipped: a term that left Active (refund pending or failed) still has
+      -- its points in the purse until the grant is reversed.
+      let neverGrantedStatuses = [DPurchasedPass.Pending, DPurchasedPass.Failed]
+      grantedPoints <-
+        PassPoints.grantedPointsTotal
+          purchasedPass.merchantId.getId
+          purchasedPass.personId
+          purchasedPass.id
+          (map (.id) (filter (\term -> term.status `notElem` neverGrantedStatuses) allTerms))
       pure . Just $
         PassAPI.OnePassAPIEntity
           { availablePoints = availablePoints,
@@ -2637,21 +2649,8 @@ buildOnePassAPIEntity purchasedPass = do
             maxLegsPerJourney = DOnePassJourney.maxLegsPerJourney,
             maxFarePerTicket = config.maxFarePerTicket,
             maxTicketsPerBooking = config.maxTicketsPerBooking,
-            applicableVehicleTypes = config.applicableVehicleTypes,
-            topUpRecommendations = (fromMaybe config mbCatalogConfig).topUpRecommendations,
-            -- The pass's own configured value, not the math-resolved one: 'Nothing' here means no
-            -- bonus is set at all, distinct from an explicit 0.
-            bonusPercentage = (fromMaybe config mbCatalogConfig).bonusPercentage
+            applicableVehicleTypes = config.applicableVehicleTypes
           }
-  where
-    termGrantedAmount term = do
-      mbConfig <- FRFSPassOverride.pointsConfigForPayment term
-      pure (term.amount * (1 + effectiveBonusPercentage mbConfig / 100))
-    -- Same clamp as PassPoints.grantPoints: a bonus of -100 or below defaults to 0.
-    effectiveBonusPercentage :: Maybe FRFSPassOverride.PointsBenefitConfig -> HighPrecMoney
-    effectiveBonusPercentage mbConfig = case mbConfig >>= DPassOverrideConfig.bonusPercentage of
-      Just p | p > -100 -> p
-      _ -> 0
 
 -- ---------------------------------------------------------------------------
 -- Saved journeys

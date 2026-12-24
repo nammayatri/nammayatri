@@ -33,6 +33,7 @@ module SharedLogic.OnePass
     releaseRedemption,
     reverseRedemption,
     reverseGrant,
+    grantUnspent,
   )
 where
 
@@ -224,6 +225,10 @@ reverseGrant ::
   Text ->
   m (Either FinanceError ())
 reverseGrant = PassPoints.reverseGrant
+
+-- | Whether a term's granted points are all still in its purse; always true for a non-points term.
+grantUnspent :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> m Bool
+grantUnspent = PassPoints.grantUnspent
 
 -- | Only act when the term resolves to an actual points purse -- most pass-covered bookings are a
 -- trip-count or route-ticket benefit, which has no purse and nothing for 'PassPoints' to do.
