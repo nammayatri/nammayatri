@@ -39,6 +39,7 @@ module SharedLogic.RCTakeoverVerification
     driverActivationBlocker,
     combineTakeoverScore,
     expectedGridVehicleType,
+    describeGridFailure,
   )
 where
 

@@ -1,0 +1,31 @@
+imports:
+  Ride: Domain.Types.Ride
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  IssueReport: IssueManagement.Domain.Types.Issue.IssueReport
+  PaymentDisputeReq: Domain.Types.PaymentDispute
+
+# PaymentDisputeReq is hand-written (Domain.Types.PaymentDispute): its image is a base64 screenshot (no Show of it)
+# and amountReceived is read exactly, not through Double.
+
+module: PaymentDispute
+
+types:
+  PaymentDisputeVerdict:
+    enum: "TICKET_CREATED, REJECTED"
+  PaymentDisputeRes:
+    verdict: PaymentDisputeVerdict
+    reason: Maybe TranslatedText
+    issueReportId: Maybe (Id IssueReport)
+    triesLeft: Maybe Int
+
+apis:
+  - POST:
+      endpoint: /driver/ride/{rideId}/paymentDispute
+      auth: TokenAuth PROVIDER_TYPE
+      params:
+        rideId: Id Ride
+      request:
+        type: PaymentDisputeReq
+      response:
+        type: PaymentDisputeRes

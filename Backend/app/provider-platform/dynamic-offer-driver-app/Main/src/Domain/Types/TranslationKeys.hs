@@ -29,6 +29,8 @@ module Domain.Types.TranslationKeys
     RcRuleFailure (..),
     DocumentRejectReason (..),
     documentRejectReasonText,
+    PaymentDisputeReason (..),
+    paymentDisputeReasonText,
     DriverPushKey (..),
     pushNotificationType,
     SmsKey (..),
@@ -86,6 +88,8 @@ data TranslationKey
   | DummyRide_SkipReason DummyRideSkipReason
   | RcRule_Failure RcRuleFailure
   | DocumentReason_Text DocumentRejectReason
+  | -- Why a partial-payment dispute screenshot was rejected
+    PaymentDispute_Reason PaymentDisputeReason
   | Coins_MetroMessage DCoins.MetroRideType
   | Coins_Message DCoins.CoinMessage
   | Coins_Label CoinLabel
@@ -143,6 +147,7 @@ instance Show TranslationKey where
     DummyRide_SkipReason r -> dotted ["DummyRide", "SkipReason", keyName r]
     RcRule_Failure f -> dotted ["RcRule", "Failure", keyName f]
     DocumentReason_Text r -> dotted ["DocumentReason", "Text", keyName r]
+    PaymentDispute_Reason r -> dotted ["PaymentDispute", "Reason", keyName r]
     Coins_MetroMessage m -> dotted ["Coins", "MetroMessage", keyName m]
     Coins_Message m -> dotted ["Coins", "Message", keyName m]
     Coins_Label l -> dotted ["Coins", "Label", keyName l]
@@ -190,6 +195,7 @@ instance IsTranslationKey TranslationKey where
         map DummyRide_SkipReason [minBound .. maxBound],
         map RcRule_Failure [minBound .. maxBound],
         map DocumentReason_Text [minBound .. maxBound],
+        map PaymentDispute_Reason [minBound .. maxBound],
         map Coins_MetroMessage [minBound .. maxBound],
         map Coins_Message [minBound .. maxBound],
         map Coins_Label [minBound .. maxBound],
@@ -247,6 +253,7 @@ instance IsTranslationKey TranslationKey where
     DummyRide_SkipReason _ -> Nothing
     RcRule_Failure f -> Just (keyName f)
     DocumentReason_Text _ -> Nothing
+    PaymentDispute_Reason _ -> Nothing
     Coins_MetroMessage m -> Just (keyName m)
     Coins_Message m -> Just (keyName m)
     Coins_Label _ -> Nothing
@@ -421,6 +428,28 @@ documentRejectReasonText = \case
   DocumentExpired -> "Document expired"
   VehicleDocumentExpiredReminder -> "Expired mandatory vehicle document reminder"
   VehicleInspectionExpiredReminder -> "Expired mandatory vehicle inspection reminder"
+
+-- | Why a partial-payment dispute screenshot was rejected, shown to the driver so they can try again.
+data PaymentDisputeReason
+  = NotPaymentScreenshot
+  | BadImage
+  | LooksEdited
+  | PaymentNotSuccessful
+  | WrongDate
+  | AmountMismatch
+  | ImageReused
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text of each reason: the fallback when no translation row exists.
+paymentDisputeReasonText :: PaymentDisputeReason -> Text
+paymentDisputeReasonText = \case
+  NotPaymentScreenshot -> "This doesn't look like a payment screenshot. Please upload the payment screen from your UPI or bank app."
+  BadImage -> "The screenshot is not clear. Please upload a clear JPG, PNG or WebP screenshot."
+  LooksEdited -> "The screenshot looks edited. Please upload the original screenshot."
+  PaymentNotSuccessful -> "The screenshot doesn't show a successful payment."
+  WrongDate -> "The payment date doesn't match this ride."
+  AmountMismatch -> "The amount on the screenshot doesn't match the amount you entered."
+  ImageReused -> "This screenshot was already used for another dispute."
 
 -- | Text stored in @merchant_push_notification@. The second segment names the recipient where
 -- the same event reaches more than one person.

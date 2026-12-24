@@ -1708,6 +1708,9 @@ TransporterConfig:
     useKaptureAsSourceForOngoingIssues: Maybe Bool
     kaptureCallbackConfig: Maybe KaptureCallbackConfig # Per-city gates for Kapture RESOLVED/Pending webhook side-effects. syncChatOnResolved=False skips auto-reply append + Kapture snapshot fetch + issue_chat write on RESOLVED (default True). driverPendingAsInProgress=True ORs with isOffUs in transformKaptureStatus so driver-created "Pending" also maps to IN_PROGRESS — mapping becomes `if isOffUs || driverPendingAsInProgress then IN_PROGRESS else PENDING_EXTERNAL` (default False, so legacy `if isOffUs then IN_PROGRESS else PENDING_EXTERNAL` is preserved). Nothing / absent fields = legacy. For deployments where driver chat UI is disabled (e.g. MSIL fleet)
     maxStopsOnOneWayRide: Maybe Int # Most stops (reached + unreached) a one-way ride can have after a stop change; Nothing = 2. Keep equal to riderConfig.maxStopsOnOneWayRide on the rider app: if the rider value is higher, the driver app refuses the change only after the rider has a fare preview request
+    enablePartialPaymentDispute: Maybe Bool # Whether drivers can raise a partial-payment dispute (/driver/ride/{rideId}/paymentDispute). Nothing = on; False = the endpoint fails with PAYMENT_DISPUTE_NOT_ENABLED
+    paymentDisputeMaxTries: Maybe Int # Rejected screenshot tries a driver gets per ride before PAYMENT_DISPUTE_TRY_LIMIT_REACHED; Nothing = 5
+    paymentDisputeWindow: Maybe Seconds # How long after a ride ends it can be disputed; also how long its rejected-try count, screenshot claim and raised marker are kept in Redis; Nothing = 7 days
 
   beamType:
     currency: Maybe Currency

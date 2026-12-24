@@ -126,7 +126,7 @@ domains :: [Domain]
 domains =
   map translationsDomain ["Document", "FleetOwnerDocument"]
     <> [onboardingStageDomain, onboardingFlowDomain]
-    <> map translationsDomain ["Verification", "ServiceTier", "OnboardingAs", "FleetType", "DocumentDecision", "RcRule", "DocumentReason", "AcUsage", "PreferenceLock", "DummyRide", "Coins", "Earnings", "PushValue", "OfferRedemption", "IncentiveJourney"]
+    <> map translationsDomain ["Verification", "ServiceTier", "OnboardingAs", "FleetType", "DocumentDecision", "RcRule", "DocumentReason", "AcUsage", "PreferenceLock", "DummyRide", "Coins", "Earnings", "PushValue", "OfferRedemption", "IncentiveJourney", "PaymentDispute"]
     <> [walletDomain, documentFieldDomain, pushDomain, smsDomain]
 
 -- | Finds a domain by name: one of 'domains', or one of the two untyped groups.
