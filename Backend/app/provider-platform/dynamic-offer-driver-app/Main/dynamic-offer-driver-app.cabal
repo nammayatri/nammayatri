@@ -796,6 +796,7 @@ library
       SharedLogic.FareProduct
       SharedLogic.Finance.AccountConfigRules
       SharedLogic.Finance.B2CQRCode
+      SharedLogic.Finance.DeductionInvoice
       SharedLogic.Finance.EInvoice
       SharedLogic.Finance.GstBreakdown
       SharedLogic.Finance.InvoiceDocument

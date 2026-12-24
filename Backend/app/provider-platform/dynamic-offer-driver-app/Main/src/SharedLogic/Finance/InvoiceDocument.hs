@@ -119,6 +119,7 @@ renderInvoicePdfBase64 inv = do
     _ -> pure (Nothing, Nothing, Nothing)
 
   mbQrDataUri <- mkInvoiceQrDataUri inv
+  renderLineItems <- RIFT.lineItemsForRender (Id inv.merchantOperatingCityId) ENGLISH inv.invoiceType items
 
   let lang = ENGLISH
       tz = maybe DT.utc (\tc -> DT.minutesToTimeZone (fromIntegral tc.timeDiffFromUtc `div` 60)) mbTransporterConfig
@@ -130,7 +131,7 @@ renderInvoicePdfBase64 inv = do
               sellerTradeName = mbTransporterConfig >>= (.invoiceConfig) >>= (.invoiceSellerTradeName),
               appName = mbTransporterConfig >>= (.invoiceConfig) >>= (.invoiceAppName),
               invoice = inv,
-              lineItems = items,
+              lineItems = renderLineItems,
               mbTaxTxn = mbTaxTxn,
               mbPaymentMode = mbPayType,
               mbCardBrand = mbBrand,
