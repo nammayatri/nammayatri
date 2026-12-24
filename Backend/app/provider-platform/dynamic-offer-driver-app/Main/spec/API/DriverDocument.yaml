@@ -1,6 +1,7 @@
 imports:
   DocumentRegisterReq: API.Types.ProviderPlatform.Management.DriverRegistration
   GetDocumentResponse: API.Types.ProviderPlatform.Management.DriverRegistration
+  DocumentsListResponse: API.Types.ProviderPlatform.Management.DriverRegistration
   EntityType: API.Types.ProviderPlatform.Management.DriverRegistration
   DocumentType: Domain.Types.DocumentVerificationConfig
   APISuccess: Kernel.Types.APISuccess
@@ -27,3 +28,11 @@ apis:
         entityType: EntityType
       response:
         type: GetDocumentResponse
+  # The logged-in driver's own documents, every version; with rcNumber, that vehicle's too
+  - GET:
+      endpoint: /driver/document/list
+      auth: TokenAuth PROVIDER_TYPE
+      query:
+        rcNumber: Text
+      response:
+        type: DocumentsListResponse

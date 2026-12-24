@@ -16,6 +16,7 @@ module Domain.Action.Dashboard.Management.DriverRegistration
   ( getDriverRegistrationDocumentsList,
     getDriverRegistrationGetDocument,
     getDocumentFor,
+    getOwnDocumentsList,
     getDriverRegistrationGetDocumentChecked,
     postDriverRegistrationDocumentUpload,
     postDriverRegistrationDocumentsCommon,
@@ -110,7 +111,7 @@ import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as DPlan
 import qualified Domain.Types.SubscriptionConfig as Fields
-import Domain.Types.TranslationKey (storedText, textAsReceived)
+import Domain.Types.TranslationKey (storedText, textAsReceived, translatedTextToText)
 import Domain.Types.TranslationKeys (DriverPushKey (..), TranslationKey (..))
 import qualified Domain.Types.VehicleCategory as DVCat
 import qualified Domain.Types.VehicleFitnessCertificate as DFC
@@ -293,7 +294,23 @@ extractInvoiceIds docData =
     Left _ -> []
 
 getDriverRegistrationDocumentsList :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Maybe Common.DocumentType -> Maybe Text -> Flow Common.DocumentsListResponse
-getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcId = do
+getDriverRegistrationDocumentsList = listDocuments Nothing
+
+-- | The driver app's list of the driver's own documents and, with a vehicle, that vehicle's. It holds what
+-- 'getDocumentFor' opens for them, with reject reasons in their language.
+getOwnDocumentsList :: ShortId DM.Merchant -> Context.City -> Id DP.Person -> Lang.Language -> Maybe Text -> Flow Common.DocumentsListResponse
+getOwnDocumentsList merchantShortId city driverId language mbRcId = do
+  uploaders <- readableUploaders driverId mbRcId
+  listDocuments (Just DriverView {readableFrom = uploaders, reasonLanguage = language}) merchantShortId city (cast driverId) Nothing mbRcId
+
+-- | A driver looking at their own documents: whose uploads they may see, and the language they read.
+data DriverView = DriverView
+  { readableFrom :: [Id DP.Person],
+    reasonLanguage :: Lang.Language
+  }
+
+listDocuments :: Maybe DriverView -> ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Maybe Common.DocumentType -> Maybe Text -> Flow Common.DocumentsListResponse
+listDocuments mbDriverView merchantShortId city driverId mbDocType mbRcId = do
   merchant <- findMerchantByShortId merchantShortId
   let matches dt = case mbDocType of
         Nothing -> True
@@ -327,18 +344,19 @@ getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcI
   policeVerificationCertificateImgs <- whenMatch DVC.PoliceVerificationCertificate $ getDriverImages merchant.id DVC.PoliceVerificationCertificate
   drivingSchoolCertificateImgs <- whenMatch DVC.DrivingSchoolCertificate $ getDriverImages merchant.id DVC.DrivingSchoolCertificate
   medicalCertificateImgs <- whenMatch DVC.MedicalCertificate $ getDriverImages merchant.id DVC.MedicalCertificate
-  commonDocumentsData <- runInReplica (QCommonDriverOnboardingDocuments.findByDriverId (Just (cast driverId)))
-  let commonDocuments = map toCommonDocumentItem $ filter (\doc -> matches doc.documentType) commonDocumentsData
+  commonDocumentsData <- getCommonDocuments
+  commonDocuments <- mapM toCommonDocumentItem $ filter (\doc -> matches doc.documentType) commonDocumentsData
   allDlImgs <- runInReplica (QDL.findAllByImageId (map (Id) $ mapMaybe listToMaybe dlImgs))
   allRCImgs <- runInReplica (QRC.findAllByImageId (map (.id) vehRegImgs))
   allDLDetails <- mapM convertDLToDLDetails allDlImgs
   allRCDetails <- mapM convertRCToRCDetails allRCImgs
-  ssnEntry <- QSSN.findByDriverId (cast driverId)
+  ssnEntry <- if isJust mbDriverView then pure Nothing else QSSN.findByDriverId (cast driverId)
   ssnUnenc <- case ssnEntry of
     Just ssnRecord -> do
       ssnDecrypt <- decrypt ssnRecord.ssn
       return $ Just ssnDecrypt
     _ -> return Nothing
+  imageDetails <- mapM toImageDetails (concat [dlImages, odometerImg, vehicleFrontImgs, vehicleBackImgs, vehicleRightImgs, vehicleLeftImgs, vehicleFrontInteriorImgs, vehicleBackInteriorImgs, pucImages, permitImages, vInspectionImgs, vehRegImgs, uploadProfImgs, vehicleFitnessCertImgs, vehicleInsImgs, profilePics, gstImgs, udyamImgs, panImgs, businessLicenseImgs, aadhaarImgs, vehicleNOCImgs, driverVehicleNOCImgs, localResidenceProofImgs, policeVerificationCertificateImgs, drivingSchoolCertificateImgs, medicalCertificateImgs])
   pure
     Common.DocumentsListResponse
       { driverLicense = dlImgs,
@@ -372,18 +390,18 @@ getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcI
         udyamCertificate = imageIds udyamImgs,
         medicalCertificate = imageIds medicalCertificateImgs,
         commonDocuments = commonDocuments,
-        imageDetails = map toImageDetails (concat [dlImages, odometerImg, vehicleFrontImgs, vehicleBackImgs, vehicleRightImgs, vehicleLeftImgs, vehicleFrontInteriorImgs, vehicleBackInteriorImgs, pucImages, permitImages, vInspectionImgs, vehRegImgs, uploadProfImgs, vehicleFitnessCertImgs, vehicleInsImgs, profilePics, gstImgs, udyamImgs, panImgs, businessLicenseImgs, aadhaarImgs, vehicleNOCImgs, driverVehicleNOCImgs, localResidenceProofImgs, policeVerificationCertificateImgs, drivingSchoolCertificateImgs, medicalCertificateImgs])
+        imageDetails = imageDetails
       }
   where
     getVehicleImages merchantId imageType = case mbRcId of
-      Just rcId -> runInReplica (findImagesByRCAndType merchantId (Just rcId) imageType Nothing)
+      Just rcId -> getImagesOfRc merchantId rcId imageType
       Nothing -> pure []
 
     -- Vehicle documents belong to the RC when the caller names one. Uploads from before rcId was
     -- recorded carry none, so when the RC has no tagged images the person's uploads are listed.
     getVehicleDocImages merchantId imageType = case mbRcId of
       Just rcId ->
-        runInReplica (findImagesByRCAndType merchantId (Just rcId) imageType Nothing) >>= \case
+        getImagesOfRc merchantId rcId imageType >>= \case
           [] -> getDriverImages merchantId imageType
           imagesTaggedWithRcId -> pure imagesTaggedWithRcId
       Nothing -> getDriverImages merchantId imageType
@@ -392,26 +410,52 @@ getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcI
     getRcImages merchantId = case mbRcId of
       Nothing -> getDriverImages merchantId DVC.VehicleRegistrationCertificate
       Just rcId -> do
-        imagesTaggedWithRcId <- runInReplica (findImagesByRCAndType merchantId (Just rcId) DVC.VehicleRegistrationCertificate Nothing)
+        imagesTaggedWithRcId <- getImagesOfRc merchantId rcId DVC.VehicleRegistrationCertificate
         mbRcDocRow <- runInReplica (QRC.findById (Id rcId))
         let docRowImageIds = maybe [] (\rcDocRow -> rcDocRow.documentImageId : maybeToList rcDocRow.documentImageId2) mbRcDocRow
             docRowImageIdsNotTagged = filter (`notElem` map (.id) imagesTaggedWithRcId) docRowImageIds
-        docRowImagesNotTagged <- if null docRowImageIdsNotTagged then pure [] else runInReplica (findImagesByIds docRowImageIdsNotTagged)
+        docRowImagesNotTagged <- if null docRowImageIdsNotTagged then pure [] else filter isReadable <$> runInReplica (findImagesByIds docRowImageIdsNotTagged)
         pure $ sortOn (Down . (.createdAt)) (imagesTaggedWithRcId <> docRowImagesNotTagged)
 
     getDriverImages merchantId imageType = runInReplica (findImagesByPersonAndType Nothing Nothing merchantId (cast driverId) imageType)
 
+    getImagesOfRc merchantId rcId imageType = filter isReadable <$> runInReplica (findImagesByRCAndType merchantId (Just rcId) imageType Nothing)
+
+    isReadable :: DImage.Image -> Bool
+    isReadable img = maybe True (\view -> img.personId `elem` view.readableFrom) mbDriverView
+
+    -- A driver sees one vehicle's documents at a time, with the ones their fleet uploaded for it.
+    getCommonDocuments = do
+      ownDocuments <- runInReplica (QCommonDriverOnboardingDocuments.findByDriverId (Just (cast driverId)))
+      case (mbDriverView, Id <$> mbRcId) of
+        (Just view, Just rcId) -> do
+          let fleetOwnerIds = filter (/= cast driverId) view.readableFrom
+          fleetDocuments <- forM fleetOwnerIds $ \fleetOwnerId ->
+            runInReplica (QCommonDriverOnboardingDocumentsExtra.findAllByOwner (QCommonDriverOnboardingDocumentsExtra.OwnedByDriverAndRc fleetOwnerId rcId))
+          pure $ filter (\doc -> maybe True (== rcId) doc.rcId) ownDocuments <> concat fleetDocuments
+        _ -> pure ownDocuments
+
+    showReason :: Maybe Text -> Flow (Maybe Text)
+    showReason mbReason = case (mbDriverView, mbReason >>= VDocs.documentRejectReasonByKey) of
+      (Just view, Just _) -> do
+        merchant <- findMerchantByShortId merchantShortId
+        merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just city)
+        fmap translatedTextToText <$> VDocs.translateRejectReason merchantOpCityId view.reasonLanguage mbReason
+      _ -> pure mbReason
+
     imageIds = map (.id.getId)
 
-    toImageDetails img =
-      Common.ImageDetails
-        { imageId = img.id.getId,
-          documentVersionId = img.documentVersionId,
-          verificationStatus = DCommon.castVerificationStatus <$> img.verificationStatus,
-          failureReason = VDocs.extractImageFailReason img.failureReason,
-          createdAt = img.createdAt,
-          updatedAt = img.updatedAt
-        }
+    toImageDetails img = do
+      failureReason <- showReason $ VDocs.extractImageFailReason img.failureReason
+      pure
+        Common.ImageDetails
+          { imageId = img.id.getId,
+            documentVersionId = img.documentVersionId,
+            verificationStatus = DCommon.castVerificationStatus <$> img.verificationStatus,
+            failureReason = failureReason,
+            createdAt = img.createdAt,
+            updatedAt = img.updatedAt
+          }
 
     groupByTxnIdInHM = handleNullTxnIds . foldl' (\acc img -> HM.insertWith (++) (fromMaybe "Nothing" img.workflowTransactionId) [img.id.getId] acc) (HM.empty :: HM.HashMap Text [Text])
     handleNullTxnIds hm = (maybe [] (map (: [])) $ HM.lookup "Nothing" hm) ++ (HM.elems $ HM.delete "Nothing" hm)
@@ -455,19 +499,21 @@ getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcI
             permitExpiry = rc.permitExpiry
           }
 
-    toCommonDocumentItem :: DCommonDoc.CommonDriverOnboardingDocuments -> Common.CommonDocumentItem
-    toCommonDocumentItem doc =
-      Common.CommonDocumentItem
-        { documentId = cast doc.id,
-          documentType = SDO.castDocumentType doc.documentType,
-          documentData = DCommonDocData.renderCommonDocumentData doc.documentData,
-          verificationStatus = DCommon.castVerificationStatus doc.verificationStatus,
-          rejectReason = doc.rejectReason,
-          documentImageId = getId <$> doc.documentImageId,
-          rcId = getId <$> doc.rcId,
-          createdAt = doc.createdAt,
-          updatedAt = doc.updatedAt
-        }
+    toCommonDocumentItem :: DCommonDoc.CommonDriverOnboardingDocuments -> Flow Common.CommonDocumentItem
+    toCommonDocumentItem doc = do
+      rejectReason <- showReason doc.rejectReason
+      pure
+        Common.CommonDocumentItem
+          { documentId = cast doc.id,
+            documentType = SDO.castDocumentType doc.documentType,
+            documentData = DCommonDocData.renderCommonDocumentData doc.documentData,
+            verificationStatus = DCommon.castVerificationStatus doc.verificationStatus,
+            rejectReason = rejectReason,
+            documentImageId = getId <$> doc.documentImageId,
+            rcId = getId <$> doc.rcId,
+            createdAt = doc.createdAt,
+            updatedAt = doc.updatedAt
+          }
 
 getDriverRegistrationCommonDocumentsList ::
   ShortId DM.Merchant ->
