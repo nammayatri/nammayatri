@@ -164,6 +164,12 @@ ensureInstantPayoutAllowed ctx = do
 payoutNotSentPrefix :: Text
 payoutNotSentPrefix = "Payout not sent: "
 
+connectedBalanceNegativePrefix :: Text
+connectedBalanceNegativePrefix = "CONNECTED_ACCOUNT_NEGATIVE_BALANCE: "
+
+connectedBalanceUnavailablePrefix :: Text
+connectedBalanceUnavailablePrefix = "CONNECTED_ACCOUNT_BALANCE_UNAVAILABLE: "
+
 -- | Failure reason prefix when the payout was never sent and its hold could not be given back.
 --   Ops find these by this prefix and reverse the hold.
 reversalPendingPrefix :: Text
@@ -302,19 +308,19 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
       when (isNothing mbBatchId) $
         throwError (InvalidRequest "A payout on the bulk rail must belong to a payout batch")
       pure Nothing
-  mbConnectedAvailable <- case (payoutServiceFlow, mbPersonBankAccount) of
+  connectedBalanceCheck <- case (payoutServiceFlow, mbPersonBankAccount) of
     (IPayout.StripeFlow, Just bankAccount) -> do
       chargeRouting <- TPayment.fetchEffectiveChargeRouting ctx.person.merchantOperatingCityId bankAccount.paymentMode
       if chargeRouting /= Just IPayment.PlatformOnlyCharge
-        then pure Nothing
-        else do
-          available <-
-            withTryCatch "getConnectedAccountAvailableBalance" (Payout.getConnectedAccountAvailableBalance payoutServiceName ctx.person.merchantOperatingCityId bankAccount.accountId ctx.transporterConfig.currency)
-              >>= either (\e -> throwError (InvalidRequest $ "Could not read the connected account balance for " <> ctx.driverId.getId <> ": " <> show e)) pure
-          when (available < 0) $
-            throwError (InvalidRequest $ "Connected account " <> bankAccount.accountId <> " has a negative balance of " <> show available <> " for " <> ctx.driverId.getId)
-          pure (Just available)
-    _ -> pure Nothing
+        then pure (Right Nothing)
+        else
+          withTryCatch "getConnectedAccountAvailableBalance" (Payout.getConnectedAccountAvailableBalance payoutServiceName ctx.person.merchantOperatingCityId bankAccount.accountId ctx.transporterConfig.currency)
+            <&> \case
+              Left e -> Left $ connectedBalanceUnavailablePrefix <> bankAccount.accountId <> ": " <> show e
+              Right available
+                | available < 0 -> Left $ connectedBalanceNegativePrefix <> show available <> " on " <> bankAccount.accountId
+                | otherwise -> Right (Just available)
+    _ -> pure (Right Nothing)
   let fee = computePayoutFee ctx.transporterConfig.driverWalletConfig.payoutFee payoutableBalance
       -- Floor (not round-half-up) to whole cents so the disbursed amount never exceeds the
       -- wallet balance; otherwise the hold can overdraw the wallet by a sub-cent rounding delta.
@@ -334,7 +340,7 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             amount = netAmount,
             currency = ctx.transporterConfig.currency,
             payoutFee = if fee > 0 then Just fee else Nothing,
-            transferAmount = Just $ maybe (min netAmount merchantTransferAmount) (\available -> max 0 (netAmount - available)) mbConnectedAvailable,
+            transferAmount = either (const Nothing) (Just . maybe (min netAmount merchantTransferAmount) (\available -> max 0 (netAmount - available))) connectedBalanceCheck,
             merchantId = ctx.merchantId.getId,
             merchantOpCityId = ctx.mocId.getId,
             city = show merchantOperatingCity.city,
@@ -386,85 +392,91 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
       -- closure keeps writing PayoutRequest/PayoutOrder statuses as derived views.
       pr <- PayoutRequest.buildPayoutRequest submission
       PayoutRequest.createPayoutRequest pr
-      walletAccount <-
-        getWalletAccountByOwner counterparty ctx.driverId.getId
-          >>= fromMaybeM (InternalError $ "Wallet account missing for payout " <> pr.id.getId)
-      let rail =
-            Rails.mkWalletPayoutRail
-              payoutServiceFlow
-              pr
-              submission.transferAmount
-              ctx.transporterConfig.currency
-              payoutCall
-              onOrderCreated
-              (\reason -> failBulkOrderIfAny mbBatchId pr.id (payoutNotSentPrefix <> reason))
-          spec =
-            Outbound.OutboundSpec
-              { ctx = ownerPayoutCtxFor pr,
-                account = walletAccount,
-                -- netAmount, not payoutableBalance: the hold has always been the disbursed
-                -- amount; the payout fee posts its own legs at settlement.
-                amount = Exact netAmount,
-                referenceType = walletReferencePayout,
-                referenceId = pr.id.getId,
-                ledgerRefs = walletPayoutLedgerRefs,
-                instant = payoutType == PR.INSTANT,
-                legacyOfferHoldKeys = [makeWalletOfferHoldsKey ctx.driverId.getId],
-                alwaysRedeemableRefs = alwaysRedeemableWalletRefs,
-                coveredEntryIds = Just (map Id redeemableEntryIds),
-                holdLedgerMetadata = Just metadata,
-                metadata = DTransfer.emptyTransferMetadata
-              }
-      result <- Outbound.initiateTransferOut runFinance rail spec
-      case result of
-        Left err -> do
-          -- Pre-submit rejection: nothing was sent and nothing is held.
-          failRequest pr.id (payoutNotSentPrefix <> "KERNEL_REJECTED")
-          logError $ "Wallet payout rejected by finance kernel for payoutRequest " <> pr.id.getId <> ": " <> show err
-          case err of
-            -- The pre-check (ensurePayoutsEnabled, same kernel config) passed, so a refusal here means the
-            -- finance_account_config row is missing or wrong — be loud, not silent.
-            TransferError TRANSFER_OUT_DISABLED _ -> throwError $ InvalidRequest "Payouts are disabled for this wallet class (finance_account_config)"
-            TransferError INSTANT_TRANSFER_NOT_ALLOWED _ -> throwError InstantPayoutNotAllowed
-            -- Same client-visible error the driver always got for the per-day cap; the kernel
-            -- only gates instant payouts, so scheduled sweeps never reach this.
-            TransferError TRANSFER_DAILY_LIMIT_REACHED _ -> throwError $ InvalidRequest "Maximum payouts per day reached"
-            -- The balance moved between the domain's read and the kernel's locked
-            -- re-read (cash-ride commission, a fresh offer hold): surface it — a
-            -- silent Success with nothing paid is worse than asking to retry.
-            AccountError InsufficientBalance _ -> throwError $ InvalidRequest "Wallet balance changed; please retry the payout"
-            _ -> throwError $ InternalError ("Wallet payout rejected by finance kernel: " <> show err)
-        Right transfer -> case transfer.status of
-          DTransfer.FAILED -> do
-            -- Kernel already compensated: hold reversed, covered entries released.
-            -- A bulk order was only written locally; a failed hold must not leave it in the batch.
-            failBulkOrderIfAny mbBatchId pr.id (payoutNotSentPrefix <> fromMaybe "FAILED" transfer.lastError)
-            failRequest pr.id (payoutNotSentPrefix <> fromMaybe "FAILED" transfer.lastError)
-            logError $ "Wallet payout not sent for " <> ctx.driverId.getId <> " | payoutRequest " <> pr.id.getId <> ": " <> fromMaybe "FAILED" transfer.lastError
-            pure Nothing
-          DTransfer.NEEDS_REVIEW -> do
-            -- Money stays parked on OwnerPayoutLiability; ops resolve via the transfer row.
-            -- The request keeps whatever status the rail left (PROCESSING on ambiguous
-            -- sends — the money may be with the partner). ONE exception: a failed
-            -- give-back (reversal pending) must also land on the PayoutRequest, because
-            -- the ops hold-release tool and the batch-close guards read
-            -- pr.failureReason for the REVERSAL_PENDING prefix — exactly as before the
-            -- kernel owned compensation.
-            let reviewReason = fromMaybe "" transfer.lastError
-            when (reversalPendingPrefix `T.isPrefixOf` reviewReason) $
-              failRequest pr.id reviewReason
-            logError $ "Wallet payout needs review for " <> ctx.driverId.getId <> " | payoutRequest " <> pr.id.getId <> ": " <> reviewReason
-            pure Nothing
-          _ -> do
-            mbOrder <- maybe (pure Nothing) QPayoutOrder.findByOrderId transfer.railOrderId
-            case mbOrder of
-              Just order
-                | payoutServiceFlow == IPayout.StripeFlow && isJust order.transferId && isPayoutOrderFailed order.status ->
-                  PayoutRetry.parkPayoutForRetry pr.id (fromMaybe (show order.status) order.responseMessage)
-              _ ->
-                -- Forked so the batch claim, under each wallet lock, does not wait on FCM.
-                fork ("WalletPayoutInitiatedNotify:" <> pr.id.getId) initiatedPush
-            pure mbOrder
+      case connectedBalanceCheck of
+        Left reason -> do
+          failRequest pr.id (payoutNotSentPrefix <> reason)
+          logError $ "Wallet payout not sent for " <> ctx.driverId.getId <> " | payoutRequest " <> pr.id.getId <> ": " <> reason
+          pure Nothing
+        Right _ -> do
+          walletAccount <-
+            getWalletAccountByOwner counterparty ctx.driverId.getId
+              >>= fromMaybeM (InternalError $ "Wallet account missing for payout " <> pr.id.getId)
+          let rail =
+                Rails.mkWalletPayoutRail
+                  payoutServiceFlow
+                  pr
+                  submission.transferAmount
+                  ctx.transporterConfig.currency
+                  payoutCall
+                  onOrderCreated
+                  (\reason -> failBulkOrderIfAny mbBatchId pr.id (payoutNotSentPrefix <> reason))
+              spec =
+                Outbound.OutboundSpec
+                  { ctx = ownerPayoutCtxFor pr,
+                    account = walletAccount,
+                    -- netAmount, not payoutableBalance: the hold has always been the disbursed
+                    -- amount; the payout fee posts its own legs at settlement.
+                    amount = Exact netAmount,
+                    referenceType = walletReferencePayout,
+                    referenceId = pr.id.getId,
+                    ledgerRefs = walletPayoutLedgerRefs,
+                    instant = payoutType == PR.INSTANT,
+                    legacyOfferHoldKeys = [makeWalletOfferHoldsKey ctx.driverId.getId],
+                    alwaysRedeemableRefs = alwaysRedeemableWalletRefs,
+                    coveredEntryIds = Just (map Id redeemableEntryIds),
+                    holdLedgerMetadata = Just metadata,
+                    metadata = DTransfer.emptyTransferMetadata
+                  }
+          result <- Outbound.initiateTransferOut runFinance rail spec
+          case result of
+            Left err -> do
+              -- Pre-submit rejection: nothing was sent and nothing is held.
+              failRequest pr.id (payoutNotSentPrefix <> "KERNEL_REJECTED")
+              logError $ "Wallet payout rejected by finance kernel for payoutRequest " <> pr.id.getId <> ": " <> show err
+              case err of
+                -- The pre-check (ensurePayoutsEnabled, same kernel config) passed, so a refusal here means the
+                -- finance_account_config row is missing or wrong — be loud, not silent.
+                TransferError TRANSFER_OUT_DISABLED _ -> throwError $ InvalidRequest "Payouts are disabled for this wallet class (finance_account_config)"
+                TransferError INSTANT_TRANSFER_NOT_ALLOWED _ -> throwError InstantPayoutNotAllowed
+                -- Same client-visible error the driver always got for the per-day cap; the kernel
+                -- only gates instant payouts, so scheduled sweeps never reach this.
+                TransferError TRANSFER_DAILY_LIMIT_REACHED _ -> throwError $ InvalidRequest "Maximum payouts per day reached"
+                -- The balance moved between the domain's read and the kernel's locked
+                -- re-read (cash-ride commission, a fresh offer hold): surface it — a
+                -- silent Success with nothing paid is worse than asking to retry.
+                AccountError InsufficientBalance _ -> throwError $ InvalidRequest "Wallet balance changed; please retry the payout"
+                _ -> throwError $ InternalError ("Wallet payout rejected by finance kernel: " <> show err)
+            Right transfer -> case transfer.status of
+              DTransfer.FAILED -> do
+                -- Kernel already compensated: hold reversed, covered entries released.
+                -- A bulk order was only written locally; a failed hold must not leave it in the batch.
+                failBulkOrderIfAny mbBatchId pr.id (payoutNotSentPrefix <> fromMaybe "FAILED" transfer.lastError)
+                failRequest pr.id (payoutNotSentPrefix <> fromMaybe "FAILED" transfer.lastError)
+                logError $ "Wallet payout not sent for " <> ctx.driverId.getId <> " | payoutRequest " <> pr.id.getId <> ": " <> fromMaybe "FAILED" transfer.lastError
+                pure Nothing
+              DTransfer.NEEDS_REVIEW -> do
+                -- Money stays parked on OwnerPayoutLiability; ops resolve via the transfer row.
+                -- The request keeps whatever status the rail left (PROCESSING on ambiguous
+                -- sends — the money may be with the partner). ONE exception: a failed
+                -- give-back (reversal pending) must also land on the PayoutRequest, because
+                -- the ops hold-release tool and the batch-close guards read
+                -- pr.failureReason for the REVERSAL_PENDING prefix — exactly as before the
+                -- kernel owned compensation.
+                let reviewReason = fromMaybe "" transfer.lastError
+                when (reversalPendingPrefix `T.isPrefixOf` reviewReason) $
+                  failRequest pr.id reviewReason
+                logError $ "Wallet payout needs review for " <> ctx.driverId.getId <> " | payoutRequest " <> pr.id.getId <> ": " <> reviewReason
+                pure Nothing
+              _ -> do
+                mbOrder <- maybe (pure Nothing) QPayoutOrder.findByOrderId transfer.railOrderId
+                case mbOrder of
+                  Just order
+                    | payoutServiceFlow == IPayout.StripeFlow && isJust order.transferId && isPayoutOrderFailed order.status ->
+                      PayoutRetry.parkPayoutForRetry pr.id (fromMaybe (show order.status) order.responseMessage)
+                  _ ->
+                    -- Forked so the batch claim, under each wallet lock, does not wait on FCM.
+                    fork ("WalletPayoutInitiatedNotify:" <> pr.id.getId) initiatedPush
+                pure mbOrder
   where
     -- HDFC CBX gives no bank name: use the IFSC bank code and the account's last 4 digits.
     bankLabel :: IPayout.PayoutServiceFlow -> Maybe DDBA.DriverBankAccount -> (Maybe Text, Maybe Text)

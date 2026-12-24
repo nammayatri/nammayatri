@@ -7,13 +7,16 @@ module Domain.Action.Dashboard.AppManagement.DriverWallet
     postDriverWalletWalletTopup,
     postDriverWalletWalletAirportCashRecharge,
     getDriverWalletWalletPayoutHistory,
+    getDriverWalletBankAccounts,
   )
 where
 
 import qualified API.Types.Dashboard.AppManagement.DriverWallet as DDashboardDriverWallet
 import qualified API.Types.UI.DriverWallet as DriverWallet
+import qualified Data.Map as Map
 import qualified Domain.Action.UI.DriverWallet as DDriverWallet
 import qualified Domain.Action.UI.Plan as Plan
+import qualified Domain.Types.DriverBankAccount as DDBA
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TransporterConfig as DTC
@@ -26,6 +29,8 @@ import qualified Kernel.Types.Id
 import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.Queries.DriverBankAccountExtra as QDBA
+import qualified Storage.Queries.PersonExtra as QPerson
 
 getDriverWalletWalletBalance ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -132,3 +137,38 @@ getDriverWalletWalletLedgerHistory merchantShortId opCity driverId mbFromDate mb
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
   DDriverWallet.getWalletLedgerHistory' DTC.walletItemGroupsDashboardConfig (Kernel.Prelude.fromMaybe Kernel.Prelude.False mbFetchEarnings) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset mbEntityId
+
+getDriverWalletBankAccounts ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Environment.Flow DDashboardDriverWallet.BankAccountListResponse
+getDriverWalletBankAccounts merchantShortId opCity mbAccountId mbLimit mbOffset = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
+  let limit = Kernel.Prelude.min 500 (Kernel.Prelude.fromMaybe 100 mbLimit)
+      offset = Kernel.Prelude.fromMaybe 0 mbOffset
+  accounts <- QDBA.findAllByCity merchantOpCityId mbAccountId limit offset
+  persons <- QPerson.findAllByPersonIds (Kernel.Prelude.map (\account -> Kernel.Types.Id.getId account.driverId) accounts)
+  let personById = Map.fromList [(person.id, person) | person <- persons]
+      items =
+        [ DDashboardDriverWallet.BankAccountItem
+            { accountId = account.accountId,
+              personId = Kernel.Types.Id.cast person.id,
+              role = person.role,
+              firstName = person.firstName,
+              lastName = person.lastName,
+              chargesEnabled = account.chargesEnabled,
+              payoutsEnabled = account.payoutsEnabled,
+              detailsSubmitted = account.detailsSubmitted,
+              bankName = account.bankName,
+              bankAccountLast4 = account.bankAccountLast4,
+              createdAt = account.createdAt,
+              updatedAt = account.updatedAt
+            }
+          | account <- accounts,
+            Kernel.Prelude.Just person <- [Map.lookup account.driverId personById]
+        ]
+  Kernel.Prelude.pure DDashboardDriverWallet.BankAccountListResponse {items = items, count = Kernel.Prelude.length items}

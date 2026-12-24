@@ -28,7 +28,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "driverWallet" :> (GetDriverWalletWalletBalance :<|> GetDriverWalletWalletTransactions :<|> PostDriverWalletWalletPayout :<|> PostDriverWalletWalletTopup :<|> PostDriverWalletWalletAirportCashRecharge :<|> GetDriverWalletWalletPayoutHistory :<|> GetDriverWalletWalletTransactionHistory :<|> GetDriverWalletWalletLedgerHistory)
+type API = "driverWallet" :> (GetDriverWalletWalletBalance :<|> GetDriverWalletWalletTransactions :<|> PostDriverWalletWalletPayout :<|> PostDriverWalletWalletTopup :<|> PostDriverWalletWalletAirportCashRecharge :<|> GetDriverWalletWalletPayoutHistory :<|> GetDriverWalletWalletTransactionHistory :<|> GetDriverWalletWalletLedgerHistory :<|> GetDriverWalletBankAccounts)
 
 type GetDriverWalletWalletBalance =
   DashboardUserAuth
@@ -78,8 +78,14 @@ type GetDriverWalletWalletLedgerHistory =
     "PROVIDER_APP_MANAGEMENT/DRIVER_WALLET/GET_DRIVER_WALLET_WALLET_LEDGER_HISTORY"
     :> API.Types.Dashboard.AppManagement.DriverWallet.GetDriverWalletWalletLedgerHistory
 
+type GetDriverWalletBankAccounts =
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_APP_MANAGEMENT/DRIVER_WALLET/GET_DRIVER_WALLET_BANK_ACCOUNTS"
+    :> API.Types.Dashboard.AppManagement.DriverWallet.GetDriverWalletBankAccounts
+
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
-handler merchantId city = getDriverWalletWalletBalance merchantId city :<|> getDriverWalletWalletTransactions merchantId city :<|> postDriverWalletWalletPayout merchantId city :<|> postDriverWalletWalletTopup merchantId city :<|> postDriverWalletWalletAirportCashRecharge merchantId city :<|> getDriverWalletWalletPayoutHistory merchantId city :<|> getDriverWalletWalletTransactionHistory merchantId city :<|> getDriverWalletWalletLedgerHistory merchantId city
+handler merchantId city = getDriverWalletWalletBalance merchantId city :<|> getDriverWalletWalletTransactions merchantId city :<|> postDriverWalletWalletPayout merchantId city :<|> postDriverWalletWalletTopup merchantId city :<|> postDriverWalletWalletAirportCashRecharge merchantId city :<|> getDriverWalletWalletPayoutHistory merchantId city :<|> getDriverWalletWalletTransactionHistory merchantId city :<|> getDriverWalletWalletLedgerHistory merchantId city :<|> getDriverWalletBankAccounts merchantId city
 
 getDriverWalletWalletBalance :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Person.Driver -> Environment.FlowHandler API.Types.UI.DriverWallet.WalletBalanceResponse
 getDriverWalletWalletBalance merchantShortId opCity dashboardUser driverId =
@@ -146,4 +152,12 @@ getDriverWalletWalletLedgerHistory merchantShortId opCity dashboardUser driverId
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.DriverWallet.getDriverWalletWalletLedgerHistory merchantShortId opCity driverId fromDate toDate limit offset entityId fetchEarnings
+    )
+
+getDriverWalletBankAccounts :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.Dashboard.AppManagement.DriverWallet.BankAccountListResponse
+getDriverWalletBankAccounts merchantShortId opCity dashboardUser accountId limit offset =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.DriverWallet.getDriverWalletBankAccounts merchantShortId opCity accountId limit offset
     )
