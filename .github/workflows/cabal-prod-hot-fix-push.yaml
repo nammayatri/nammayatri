@@ -54,6 +54,7 @@ jobs:
                 "${{ github.ref }}" == "refs/heads/prodHotPush-BAP" ||
                 "${{ github.ref }}" == "refs/heads/prodHotPush-BPP" ||
                 "${{ github.ref }}" == "refs/heads/prodHotPush-International" ||
+                "${{ github.ref }}" == "refs/heads/msilHotPush-UAT" ||
                 "${{ github.event.pull_request.merged }}" == "true" ]]; then
             echo "should_push_docker=true" >> $GITHUB_OUTPUT
           else
@@ -199,6 +200,7 @@ jobs:
         if: (matrix.system == 'x86_64-linux' || matrix.system == 'aarch64-linux') && needs.check-conditions.outputs.should-push-docker == 'true'
         env:
           DOCKER_REGISTRY: ghcr.io
+          DOCKER_TAG_PREFIX: "msil-"
         run: |
           export LOCAL_BINARIES_PATH=$HOME/ny-staging/${{ github.run_id }}
           nix build .#packages.${{ matrix.system }}.dockerImage --impure
