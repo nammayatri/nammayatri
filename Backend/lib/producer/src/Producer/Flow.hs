@@ -5,6 +5,8 @@ module Producer.Flow where
 import qualified Data.Aeson as Ae
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as BSL
+import Data.List (partition)
+import qualified Data.Map as M
 import Data.Singletons
 import qualified Data.Text.Encoding as TE
 import qualified Data.Time as T hiding (getCurrentTime)
@@ -108,6 +110,23 @@ countJobTypes reviverStatus jobs =
 mkRunningJobKey :: Text -> Text
 mkRunningJobKey jobId = "RunnningJob:" <> jobId
 
+getJobTypeText :: (JobProcessor t) => AnyJob t -> Text
+getJobTypeText (AnyJob Job {..}) = show (fromSing $ jobType jobInfo)
+
+failJobsBeyondMaxRevivals :: (JobProcessor t) => [AnyJob t] -> Flow [AnyJob t]
+failJobsBeyondMaxRevivals jobs = do
+  defaultMaxRevivals <- asks (.defaultMaxRevivals)
+  maxRevivalsByJobType <- asks (.maxRevivalsByJobType)
+  let maxRevivals job = M.findWithDefault defaultMaxRevivals (getJobTypeText job) maxRevivalsByJobType
+      isExhausted job@(AnyJob x) = x.revivalCount >= maxRevivals job
+      (exhaustedJobs, jobsToRevive) = partition isExhausted jobs
+  forM_ exhaustedJobs $ \job@(AnyJob x) -> do
+    logError $ "REVIVAL_LIMIT_EXCEEDED jobId=" <> x.id.getId <> " parentJobId=" <> x.parentJobId.getId <> " jobType=" <> getJobTypeText job <> " revivals=" <> show x.revivalCount <> "/" <> show (maxRevivals job)
+    updateStatusOfJobs Failed [x.id]
+    Hedis.withCrossAppRedis $ Hedis.unlockRedis (mkRunningJobKey x.id.getId)
+  countJobTypes ReviverRevivalExhausted exhaustedJobs
+  pure jobsToRevive
+
 runReviver' :: ProducerType -> Flow ()
 runReviver' producerType = do
   logDebug "Reviver is Running "
@@ -118,8 +137,9 @@ runReviver' producerType = do
       let jobsIds = map @_ @(Id AnyJob, Id AnyJob) (\(AnyJob Job {..}) -> (id, parentJobId)) pendingJobs
       filteredPendingJobs <- filterM (\(AnyJob Job {..}) -> Hedis.withCrossAppRedis $ Hedis.tryLockRedis (mkRunningJobKey id.getId) 65) pendingJobs
       logDebug $ "Total number of pendingJobs in DB : " <> show (length filteredPendingJobs) <> " Pending (JobsIDs, ParentJobIds) : " <> show jobsIds
+      jobsToRevive <- failJobsBeyondMaxRevivals filteredPendingJobs
       newJobsToExecute <-
-        forM filteredPendingJobs $ \(AnyJob x) -> do
+        forM jobsToRevive $ \(AnyJob x) -> do
           updateStatusOfJobs Revived [x.id]
           now <- getCurrentTime
           uuid <- generateGUIDText
@@ -131,10 +151,11 @@ runReviver' producerType = do
                 Job
                   { id = newid,
                     parentJobId = x.parentJobId,
+                    revivalCount = x.revivalCount + 1,
                     scheduledAt = now,
                     jobInfo = jobInfo,
                     shardId = shardId,
-                    maxErrors = 5,
+                    maxErrors = x.maxErrors,
                     createdAt = now,
                     updatedAt = now,
                     currErrors = 0,
@@ -160,8 +181,9 @@ runReviver' producerType = do
       let jobsIds = map @_ @(Id AnyJob, Id AnyJob) (\(AnyJob Job {..}) -> (id, parentJobId)) pendingJobs
       filteredPendingJobs <- filterM (\(AnyJob Job {..}) -> Hedis.withCrossAppRedis $ Hedis.tryLockRedis (mkRunningJobKey id.getId) 65) pendingJobs
       logDebug $ "Total number of pendingJobs in DB : " <> show (length filteredPendingJobs) <> " Pending (JobsIDs, ParentJobIds) : " <> show jobsIds
+      jobsToRevive <- failJobsBeyondMaxRevivals filteredPendingJobs
       newJobsToExecute <-
-        forM filteredPendingJobs $ \(AnyJob x) -> do
+        forM jobsToRevive $ \(AnyJob x) -> do
           updateStatusOfJobs Revived [x.id]
           now <- getCurrentTime
           uuid <- generateGUIDText
@@ -173,10 +195,11 @@ runReviver' producerType = do
                 Job
                   { id = newid,
                     parentJobId = x.parentJobId,
+                    revivalCount = x.revivalCount + 1,
                     scheduledAt = now,
                     jobInfo = jobInfo,
                     shardId = shardId,
-                    maxErrors = 5,
+                    maxErrors = x.maxErrors,
                     createdAt = now,
                     updatedAt = now,
                     currErrors = 0,

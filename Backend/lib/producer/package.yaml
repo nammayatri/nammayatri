@@ -87,6 +87,7 @@ dependencies:
   - dynamic-offer-driver-app
   - rider-app
   - yudhishthira
+  - containers
   - unordered-containers
   - warp
   - wai
