@@ -80,6 +80,17 @@ data RiderTranslationKey
     StopChange_Error_StopAlreadyReached
   | StopChange_Error_StopTooClose
   | StopChange_Error_StopNotPending
+  | -- The entries of a parking towing's timeline on the dashboard, and the photo stages in them
+    Towing_Timeline_Requested
+  | Towing_Timeline_Accepted
+  | Towing_Timeline_Assigned
+  | Towing_Timeline_Delivered
+  | Towing_Timeline_Closed
+  | Towing_Timeline_Cancelled
+  | Towing_Timeline_Photo_Pickup
+  | Towing_Timeline_Photo_Yard
+  | Towing_Timeline_Photo_ReleaseVehicle
+  | Towing_Timeline_Photo_Other
   | -- Untyped: a name held or built by a config row (a cancellation reason, a pass text), or sent
     -- by another service. Stored and read under the name as given.
     Untyped_Key Text
@@ -130,7 +141,17 @@ instance IsTranslationKey RiderTranslationKey where
           FareUpdate_Unit_Minutes,
           StopChange_Error_StopAlreadyReached,
           StopChange_Error_StopTooClose,
-          StopChange_Error_StopNotPending
+          StopChange_Error_StopNotPending,
+          Towing_Timeline_Requested,
+          Towing_Timeline_Accepted,
+          Towing_Timeline_Assigned,
+          Towing_Timeline_Delivered,
+          Towing_Timeline_Closed,
+          Towing_Timeline_Cancelled,
+          Towing_Timeline_Photo_Pickup,
+          Towing_Timeline_Photo_Yard,
+          Towing_Timeline_Photo_ReleaseVehicle,
+          Towing_Timeline_Photo_Other
         ]
       ]
     where
@@ -170,6 +191,16 @@ instance IsTranslationKey RiderTranslationKey where
     StopChange_Error_StopAlreadyReached -> Nothing
     StopChange_Error_StopTooClose -> Nothing
     StopChange_Error_StopNotPending -> Nothing
+    Towing_Timeline_Requested -> Nothing
+    Towing_Timeline_Accepted -> Nothing
+    Towing_Timeline_Assigned -> Nothing
+    Towing_Timeline_Delivered -> Nothing
+    Towing_Timeline_Closed -> Nothing
+    Towing_Timeline_Cancelled -> Nothing
+    Towing_Timeline_Photo_Pickup -> Nothing
+    Towing_Timeline_Photo_Yard -> Nothing
+    Towing_Timeline_Photo_ReleaseVehicle -> Nothing
+    Towing_Timeline_Photo_Other -> Nothing
     -- The offer rows are stored under the name the offer lookup builds from the offer id
     Offer_Title offerId -> Just ("OFFER_" <> offerId <> "_title")
     Offer_Description offerId -> Just ("OFFER_" <> offerId <> "_description")

@@ -10,8 +10,11 @@ module SharedLogic.ParkingViolation
     getOfPlace,
     decide,
     uploadMedia,
+    mediaOfPlace,
     fetchPhotos,
     toView,
+    withTowings,
+    withTowing,
   )
 where
 
@@ -50,13 +53,16 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import Storage.Beam.DashboardAlert ()
 import Storage.Beam.IssueManagement ()
+import Storage.Beam.VehicleRecovery ()
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.ParkingViolation as QPV
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TicketBookingService as QTBS
 import qualified Storage.Queries.TicketPlace as QTicketPlace
 import qualified Storage.Queries.TicketService as QTicketService
+import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import Tools.Error
+import qualified VehicleRecovery.Domain.Types.VehicleRecovery as DVR
 
 data RaiseReq = RaiseReq
   { serviceId :: Maybe (Id DTS.TicketService),
@@ -180,7 +186,7 @@ list cityId mbPlaceId mbStatus mbFrom mbTo mbVehicleNumber mbLimit mbOffset = do
   let limit = max 1 . min 100 $ fromMaybe 50 mbLimit
       offset = max 0 $ fromMaybe 0 mbOffset
       plate = mfilter (not . T.null) $ TicketService.normalizePlate <$> mbVehicleNumber
-  mapMaybe toView <$> QPV.findViolations cityId.getId ((.getId) <$> mbPlaceId) mbStatus mbFrom mbTo plate (Just limit) (Just offset)
+  withTowings . mapMaybe toView =<< QPV.findViolations cityId.getId ((.getId) <$> mbPlaceId) mbStatus mbFrom mbTo plate (Just limit) (Just offset)
 
 getOfPlace :: DTP.TicketPlace -> Id DDA.DashboardAlert -> Flow DDA.DashboardAlert
 getOfPlace place violationId = do
@@ -246,6 +252,18 @@ toView alert = case alert.requestData of
           reportedBy = alert.requestorId.getId,
           reporterType = alert.requestorType,
           createdAt = alert.createdAt,
-          updatedAt = alert.updatedAt
+          updatedAt = alert.updatedAt,
+          towingId = Nothing -- filled in by withTowings
         }
   _ -> Nothing
+
+-- | Fills in the towing of each Towing violation, with one query for all of them.
+withTowings :: [API.ParkingViolation] -> Flow [API.ParkingViolation]
+withTowings views = do
+  let towingViolationIds = [view.id.getId | view <- views, view.violationType == Towing]
+  towings <- if null towingViolationIds then pure [] else QVRE.findBySources DVR.ViolationRequest towingViolationIds
+  let towingOf (view :: API.ParkingViolation) = (.id) <$> find (\towing -> towing.sourceId == view.id.getId) towings
+  pure [(view :: API.ParkingViolation) {API.towingId = towingOf view} | view <- views]
+
+withTowing :: API.ParkingViolation -> Flow API.ParkingViolation
+withTowing view = fromMaybe view . listToMaybe <$> withTowings [view]

@@ -20,6 +20,7 @@ import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Environment (Flow)
 import Kernel.External.MasterCloudForward (HasMasterCloudForwarder)
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
@@ -42,8 +43,10 @@ import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import SharedLogic.JobScheduler
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
+import qualified SharedLogic.Towing as Towing
 import Storage.Beam.Payment ()
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics.BAPMetrics as Metrics
 import qualified Tools.Payment as Payment
@@ -72,7 +75,8 @@ paymentOrderStatusCheckJob ::
     HasMasterCloudForwarder r,
     HasField "enableAPILatencyLogging" r Bool,
     HasField "enableAPIPrometheusMetricLogging" r Bool,
-    MonadMask m
+    MonadMask m,
+    m ~ Flow
   ) =>
   Job 'PaymentOrderStatusCheck ->
   m ExecutionResult
@@ -139,7 +143,8 @@ processPaymentOrder ::
     HasMasterCloudForwarder r,
     HasField "enableAPILatencyLogging" r Bool,
     HasField "enableAPIPrometheusMetricLogging" r Bool,
-    MonadMask m
+    MonadMask m,
+    m ~ Flow
   ) =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
@@ -147,8 +152,9 @@ processPaymentOrder ::
   m ()
 processPaymentOrder merchantId merchantOperatingCityId paymentOrder = do
   person <- QPerson.findById (cast paymentOrder.personId) >>= fromMaybeM (PersonNotFound paymentOrder.personId.getId)
+  towingPlaceId <- SPayment.towingPlaceOfOrder paymentOrder
   let paymentServiceType = fromMaybe Payment.FRFSMultiModalBooking paymentOrder.paymentServiceType
-      orderStatusCall = Payment.orderStatus merchantId merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
+      orderStatusCall = Payment.orderStatus merchantId merchantOperatingCityId towingPlaceId paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
       fulfillmentHandler = mkFulfillmentHandler paymentServiceType (cast merchantId) paymentOrder.id
   void $ SPayment.orderStatusHandler merchantOperatingCityId fulfillmentHandler paymentServiceType paymentOrder orderStatusCall
   where
@@ -161,9 +167,13 @@ processPaymentOrder merchantId merchantOperatingCityId paymentOrder = do
       Payment.FRFSPassPurchase -> do
         status <- DPayment.getTransactionStatus paymentStatusResp
         Pass.passOrderStatusHandler orderId mId status
-      Payment.ParkingBooking -> do
-        status <- DPayment.getTransactionStatus paymentStatusResp
-        ParkingBooking.parkingBookingOrderStatusHandler orderId mId status
+      -- the online payment of a towing is of this type too; it is found by its payment order id, as on the webhook path
+      Payment.ParkingBooking ->
+        QVRE.findByPaymentOrderId orderId.getId >>= \case
+          Just recovery -> Towing.settlePayment recovery paymentStatusResp
+          Nothing -> do
+            status <- DPayment.getTransactionStatus paymentStatusResp
+            ParkingBooking.parkingBookingOrderStatusHandler orderId mId status
       Payment.BBPS -> do
         paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler mId paymentStatusResp
         pure (paymentFulfillStatus, Nothing, Nothing)
