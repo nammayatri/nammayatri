@@ -7,6 +7,7 @@ import qualified Domain.Types.DriverPanCard as DPan
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
+import qualified Domain.Types.VehicleRegistrationCertificate as Fields
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Types as Lang
