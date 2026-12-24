@@ -64,6 +64,7 @@ data ParkingStayResp = ParkingStayResp
   { amount :: Kernel.Types.Common.HighPrecMoney,
     bookingServiceId :: Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService,
     categoryId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory),
+    categoryName :: Kernel.Prelude.Maybe Data.Text.Text,
     endTime :: Kernel.Prelude.UTCTime,
     placeId :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace,
     placeName :: Data.Text.Text,

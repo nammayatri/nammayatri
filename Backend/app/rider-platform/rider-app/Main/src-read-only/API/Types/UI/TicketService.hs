@@ -54,7 +54,8 @@ data CategoriesResp = CategoriesResp
     isClosed :: Kernel.Prelude.Bool,
     maxSelection :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     name :: Data.Text.Text,
-    peopleCategories :: [PeopleCategoriesResp]
+    peopleCategories :: [PeopleCategoriesResp],
+    vehicleType :: Kernel.Prelude.Maybe Data.Text.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -247,6 +248,7 @@ data TicketBookingServiceDetails = TicketBookingServiceDetails
     amountWithCurrency :: Kernel.Types.Common.PriceAPIEntity,
     businessHourId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.BusinessHour.BusinessHour),
     categories :: [TicketBookingCategoryDetails],
+    categoryName :: Kernel.Prelude.Maybe Data.Text.Text,
     expiryDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     noteInfo :: Kernel.Prelude.Maybe Data.Text.Text,
     paymentMethod :: Kernel.Prelude.Maybe Domain.Types.TicketBooking.PaymentMethod,
@@ -267,7 +269,8 @@ data TicketBookingServicePeopleCategoryCancelReq = TicketBookingServicePeopleCat
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data TicketBookingServicesReq = TicketBookingServicesReq
-  { businessHourId :: Kernel.Types.Id.Id Domain.Types.BusinessHour.BusinessHour,
+  { anySlot :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    businessHourId :: Kernel.Types.Id.Id Domain.Types.BusinessHour.BusinessHour,
     categories :: [TicketBookingCategoryReq],
     durationMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     extendsBookingServiceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService),

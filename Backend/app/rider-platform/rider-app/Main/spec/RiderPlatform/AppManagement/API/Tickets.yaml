@@ -551,23 +551,24 @@ types:
     updatedAt: UTCTime
   TicketServiceOccupancyResp:
     serviceId: Id TicketService
-    name: Text
+    name: "!Text"
     vehicleTypes: "[TicketCategoryOccupancy]"
     stays: "[TicketServiceStay]" # time windows covering now
 
   TicketCategoryOccupancy:
     categoryId: Id ServiceCategory
-    name: Text
+    name: "!Text"
     capacity: Maybe Int
     occupiedNow: Int # paid stays covering now
     heldUnpaid: Int # unpaid bookings still inside their hold
     businessHourId: Id BusinessHour # with categoryId and peopleCategoryId: what a directBook request needs
     peopleCategoryId: Id ServicePeopleCategory
+    vehicleType: "Maybe !Text"
 
   TicketServiceStay:
     bookingServiceId: Id TicketBookingService # the original booking
     categoryId: Maybe (Id ServiceCategory)
-    vehicleNumber: Text
+    vehicleNumber: "!Text"
     startTime: UTCTime
     endTime: UTCTime # includes paid extensions
     amountPaid: HighPrecMoney
@@ -576,7 +577,7 @@ types:
 
   TicketServiceRevenue:
     serviceId: Id TicketService
-    name: Text
+    name: "!Text"
     placeId: Id TicketPlace
     paidBookings: Int # original bookings
     paidExtensions: Int
@@ -598,32 +599,32 @@ types:
     - otp: Text
   TicketDashboardRegisterResp:
     - success: Bool
-    - message: Maybe Text
-    - id: Maybe Text
+    - message: "Maybe !Text"
+    - id: "Maybe !Text"
   TicketDashboardLoginReq:
     - mobileNumber: Text
     - mobileCountryCode: Text
     - otp: Maybe Text
   TicketDashboardLoginResp:
-    - authToken: Maybe Text
+    - authToken: "Maybe !Text"
   TicketDashboardAgreementTemplateResp:
-    - template: Text
+    - template: "!Text"
   TicketDashboardUserInfo:
-    - firstName: Maybe Text
-    - lastName: Maybe Text
+    - firstName: "Maybe !Text"
+    - lastName: "Maybe !Text"
     - role: RequestorRole
-    - registeredNumber: Text
-    - agreementLetter: Maybe Text
-    - bankAccountNumber: Maybe Text
+    - registeredNumber: "!Text"
+    - agreementLetter: "Maybe !Text"
+    - bankAccountNumber: "Maybe !Text"
     - bankAccountType: Maybe BankAccountType
-    - bankBeneficiaryName: Maybe Text
-    - bankIfsc: Maybe Text
+    - bankBeneficiaryName: "Maybe !Text"
+    - bankIfsc: "Maybe !Text"
     - contactDetails: Maybe ContactDetails
-    - docCancelledCheque: Maybe Text
-    - docPan: Maybe Text
-    - gstin: Maybe Text
-    - orgAddress: Maybe Text
-    - orgName: Maybe Text
-    - pan: Maybe Text
-    - state: Maybe Text
+    - docCancelledCheque: "Maybe !Text"
+    - docPan: "Maybe !Text"
+    - gstin: "Maybe !Text"
+    - orgAddress: "Maybe !Text"
+    - orgName: "Maybe !Text"
+    - pan: "Maybe !Text"
+    - state: "Maybe !Text"
 

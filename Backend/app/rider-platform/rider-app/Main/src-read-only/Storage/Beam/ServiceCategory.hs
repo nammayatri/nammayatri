@@ -23,6 +23,7 @@ data ServiceCategoryT f = ServiceCategoryT
     peopleCategory :: B.C f [Kernel.Prelude.Text],
     placeId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     rules :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    vehicleType :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     createdAt :: B.C f Kernel.Prelude.UTCTime,

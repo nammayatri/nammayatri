@@ -36,3 +36,8 @@ ALTER TABLE atlas_app.service_category ADD COLUMN inclusion_points json ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.service_category ADD COLUMN max_selection integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.service_category ADD COLUMN vehicle_type text ;

@@ -475,7 +475,8 @@ getTicketServiceOccupancy merchantShortId opCity placeId serviceId = do
               occupiedNow = length (filter inType paid),
               heldUnpaid = length (filter inType held),
               businessHourId,
-              peopleCategoryId
+              peopleCategoryId,
+              vehicleType = category.vehicleType
             }
           | (businessHourId, category, peopleCategoryId) <- vehicleTypes,
             let inType r = r.serviceCategoryId == Just category.id
