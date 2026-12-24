@@ -29,3 +29,8 @@ CREATE INDEX CONCURRENTLY driver_rc_association_idx_rc_id ON atlas_driver_offer_
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.driver_rc_association ADD COLUMN takeover_verify_response json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_rc_association ADD COLUMN takeover_verify_status text ;
