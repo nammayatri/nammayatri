@@ -355,9 +355,8 @@ validateScheduledRideActivationAtPickup activator rideId driverLocation = do
   unless booking.isScheduled $ throwError $ InvalidRequest "Only scheduled rides can be activated"
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
   -- no window configured means the driver may activate any time they are at pickup
-  whenJust transporterConfig.scheduledRideConfig.driverActivationWindow $ \activationWindow -> do
+  whenJust (RideCommon.earliestScheduledActivationTime transporterConfig booking) $ \earliestActivationTime -> do
     now <- getCurrentTime
-    let earliestActivationTime = addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime
     when (now < earliestActivationTime) $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
   let pickupLoc = getCoordinates booking.fromLocation
       distance = distanceBetweenInMeters driverLocation pickupLoc
